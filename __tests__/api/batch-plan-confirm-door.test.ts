@@ -147,8 +147,9 @@ async function proposeThree(): Promise<{ proposalId: string; refs: string[] }> {
   const created = await createAskProposal({
     userId: "creator-1",
     items: [0, 1, 2].map((i) => ({
-      source: "TREND_VIDEO" as const,
-      videoId: `trend-${i}`,
+      referenceType: "TREND_VIDEO" as const,
+      referenceId: `trend-${i}`,
+      postUrl: null,
       handle: `@c${i}`,
       thumbnailUrl: null,
       postedAt: null,
@@ -261,8 +262,9 @@ describe("⛳ a stale confirm is refused, never partially applied", () => {
       userId: "creator-2",
       items: [
         {
-          source: "TREND_VIDEO" as const,
-          videoId: "trend-x",
+          referenceType: "TREND_VIDEO" as const,
+          referenceId: "trend-x",
+          postUrl: null,
           handle: "@x",
           thumbnailUrl: null,
           postedAt: null,
@@ -345,8 +347,9 @@ describe("re-authorised at CLICK time, not at proposal time", () => {
       campaignId: "camp-not-mine",
       items: [
         {
-          source: "TREND_VIDEO" as const,
-          videoId: "trend-0",
+          referenceType: "TREND_VIDEO" as const,
+          referenceId: "trend-0",
+          postUrl: null,
           handle: "@c0",
           thumbnailUrl: null,
           postedAt: null,
@@ -496,8 +499,9 @@ async function proposeScheduled(
     userId: "creator-1",
     schedule,
     items: Array.from({ length: count }, (_, i) => ({
-      source: "TREND_VIDEO" as const,
-      videoId: `trend-${i}`,
+      referenceType: "TREND_VIDEO" as const,
+      referenceId: `trend-${i}`,
+      postUrl: null,
       handle: `@c${i}`,
       thumbnailUrl: null,
       postedAt: null,
@@ -659,8 +663,9 @@ async function proposePhased(
     ...(phase ? { phase } : {}),
     items: [
       {
-        source: "TREND_VIDEO" as const,
-        videoId: "trend-0",
+        referenceType: "TREND_VIDEO" as const,
+        referenceId: "trend-0",
+        postUrl: null,
         handle: "@c0",
         thumbnailUrl: null,
         postedAt: null,
@@ -726,8 +731,9 @@ describe("⛳ absent phase is the column default", () => {
         items: [
           {
             ref: `${id}:0`,
-            source: "TREND_VIDEO",
-            videoId: "trend-0",
+            referenceType: "TREND_VIDEO",
+            referenceId: "trend-0",
+            postUrl: null,
             handle: "@c0",
             thumbnailUrl: null,
             postedAt: null,

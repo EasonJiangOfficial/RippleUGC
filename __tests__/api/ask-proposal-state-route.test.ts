@@ -48,8 +48,9 @@ async function propose(userId = "creator-1"): Promise<string> {
     campaignId: "camp-1",
     items: [
       {
-        source: "TREND_VIDEO",
-        videoId: "trend-0",
+        referenceType: "TREND_VIDEO",
+        referenceId: "trend-0",
+        postUrl: null,
         handle: "@c0",
         thumbnailUrl: null,
         postedAt: null,
@@ -127,8 +128,9 @@ describe("GET /api/inspiration/ask/proposal/[id]", () => {
       phase: "POSTED",
       items: [
         {
-          source: "TREND_VIDEO",
-          videoId: "trend-0",
+          referenceType: "TREND_VIDEO",
+          referenceId: "trend-0",
+          postUrl: null,
           handle: "@c0",
           thumbnailUrl: null,
           postedAt: null,
@@ -154,8 +156,9 @@ describe("GET /api/inspiration/ask/proposal/[id]", () => {
         items: [
           {
             ref: `${id}:0`,
-            source: "TREND_VIDEO",
-            videoId: "trend-0",
+            referenceType: "TREND_VIDEO",
+            referenceId: "trend-0",
+            postUrl: null,
             handle: "@c0",
             thumbnailUrl: null,
             postedAt: null,

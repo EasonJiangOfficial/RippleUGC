@@ -288,14 +288,58 @@ export function formatUSD(amount: number): string {
  * this function did the moment the caps were lifted.
  */
 function campaignLabel(count: number): string {
+  // "UGC deal" is production's product-wide rename of "campaign" (2026-08).
+  if (count === Infinity) return "Unlimited UGC deals";
   return count === 1 ? "1 UGC deal" : `${count} UGC deals`;
 }
 
-/** Short taglines shown under plan names on decide + landing surfaces. */
-export const PLAN_CARD_TAGLINES: Record<"free" | "pro" | "max", string> = {
-  free: "Essentials only: no inspiration or research agent.",
-  pro: "For creators scaling real output.",
-  max: "Maximum reach & the AI research agent.",
+/**
+ * Short taglines shown under plan names on decide + landing surfaces.
+ *
+ * Keyed by {@link SoldTier}, so `free` is not merely omitted — it is a TYPE
+ * ERROR to add. That is the mechanism that keeps the "no $0 tier on sale"
+ * decision from eroding one surface at a time.
+ */
+export const PLAN_CARD_TAGLINES: Record<SoldTier, string> = {
+  // ⬅️ REWRITTEN 2026-08-15. It read "Auto-posting essentials. No credits, no
+  // inspiration tools." — and the second half is now flatly false: LITE HAS the
+  // inspiration library, the research agent, Drive batch import, AI Video
+  // Feedback and daily view refreshes (owner: "give LITE everything except
+  // boosted"). Leaving it would have undersold the tier by naming, as its
+  // defining absence, the exact feature the owner named when unlocking it.
+  //
+  // What is genuinely absent is stated instead, and it is the SAME pair the Pro
+  // card sells: boosted campaigns, and the credits that buy editing + premium
+  // posting. Both halves are checked against PLAN_FEATURES.
+  lite: "Every feature. No credits, no boosted campaigns.",
+  // ⚠️ NEITHER TAGLINE MAY NAME A PRO-GATED FEATURE AS MAX'S DIFFERENTIATOR.
+  // MAX's used to read "Maximum reach & the AI research agent", which PRO has
+  // had since 2026-08. That constraint stands.
+  //
+  // ⬅️ BUT "at maximum volume" WAS THE WRONG ANSWER TO IT (fixed 2026-08-08).
+  // Volume is precisely what a PRO customer can BUY: credits are fungible and
+  // top-ups exist, so a tagline promising more of them describes something
+  // available one tier down for less money — the owner's finding that "MAX is
+  // dominated by Pro plus top-ups at every level of usage". The tagline now
+  // names the axis that is NOT purchasable at any price: API posting headroom,
+  // which has no credit price at all (`POST` is absent from rate-table v2).
+  //
+  // ⛳ AND NEITHER MAY USE SUPPLIER VOCABULARY (2026-08-15). PRO's read "the
+  // credits to run the phone-farm rail" — our word for our own SUPPLY, printed
+  // on a card a buyer reads about their own account, one line under
+  // `PLAN_RAILS_SUMMARY` (lib/plan-features.ts), which had the same defect and
+  // was fixed in the same change. Same rule the boosted-campaign benefit copy
+  // states outright (lib/plan/boosted-campaigns.ts): "no internal vocabulary
+  // ('partner rail', 'phone farm', 'fulfilment') — those are our words, not the
+  // customer's."
+  //
+  // ⬅️ AND THE OPENING CLAUSE MOVED TOO (2026-08-15, same day, second change).
+  // It read "Every feature, plus the credits…", which stopped being a
+  // differentiator the moment LITE got every feature as well. What PRO actually
+  // adds over LITE is exactly two things, so the tagline names them — in the
+  // customer's words, per the rule above.
+  pro: "Boosted campaigns, plus the credits for hands-on posting and editing.",
+  max: "The API-posting ceiling money can't buy on Pro: 100 a day.",
 };
 
 /**
@@ -339,27 +383,39 @@ export const PLAN_CARD_HIGHLIGHTS: Record<SoldTier, readonly string[]> = {
   ],
 };
 
-/** Full included-feature lists for landing pricing cards. */
-export const PLAN_LANDING_INCLUDED: Record<
-  "free" | "pro" | "max",
-  readonly string[]
-> = {
-  free: [
-    `${PLAN_LIMITS.free.postsPerDay} video uploads per day`,
-    campaignLabel(PLAN_LIMITS.free.campaigns),
-    // NOT `${PLAN_LIMITS.free.refreshesPerDay} view refresh per day`. Daily
-    // refresh is a PAID feature and the free cap is enforced at 0 (see
-    // PLAN_LIMITS in ./plan-features), so that line rendered as
-    // "0 view refresh per day" WITH A CHECKMARK in the landing card's
-    // included list — advertising the absence of a feature as a feature.
-    // PLAN_FEATURES already renders it as an ✗ for free; the not-included
-    // list below now agrees.
-    "Manual upload only",
-  ],
-  pro: [
-    `${PLAN_LIMITS.pro.postsPerDay} posts per day`,
-    campaignLabel(PLAN_LIMITS.pro.campaigns),
-    `${PLAN_LIMITS.pro.refreshesPerDay} view refreshes per day`,
+/**
+ * Full included-feature lists for landing pricing cards.
+ *
+ * LITE's bullets are generated from `PLAN_LIMITS.lite`. Its POSTS/DAY is now an
+ * owner number — 40, given 2026-08-08 — and `LITE_LIMITS_ARE_PROVISIONAL`
+ * (lib/plan-features.ts) is `false` accordingly. Its CAMPAIGN cap (1) and view
+ * refreshes (0) are still agent-chosen; see the per-field notes on that row.
+ * Either way these bullets follow the table automatically; do not hand-write
+ * them.
+ *
+ * ⬅️ 2026-08-15: this paragraph used to say LITE "deliberately does NOT list
+ * view refreshes (its cap is 0) or any Pro-gated feature". Both clauses are
+ * gone. LITE's refresh cap is a real number and the software features moved to
+ * `SOFTWARE_FEATURE_PLANS`, so its bullets now list them. What LITE still does
+ * NOT get — boosted campaigns and credits — is in
+ * {@link PLAN_LANDING_NOT_INCLUDED_LITE}.
+ */
+export const PLAN_LANDING_INCLUDED: Record<SoldTier, readonly string[]> = {
+  // ⬅️ REBUILT 2026-08-15. LITE's list used to be four bullets that stopped at
+  // "Manual video upload", because everything else was Pro-gated. Five of those
+  // gates moved to `SOFTWARE_FEATURE_PLANS` in the same commit, so the bullets
+  // follow. Every entry below is checked against a `lite: true` (or a real
+  // number) row in PLAN_FEATURES — that agreement is what
+  // lib/__tests__/lite-matrix-matches-gates.test.ts pins.
+  lite: [
+    `${PLAN_LIMITS.lite.postsPerDay} video uploads per day`,
+    campaignLabel(PLAN_LIMITS.lite.campaigns),
+    // Kept short deliberately: at the landing card's column width the longer
+    // "Schedule & auto-post to …" phrasing wrapped to THREE lines, which left
+    // its vertically-centred check mark floating beside the middle line and
+    // made the Lite card's bullet list read as ragged next to Pro's one-liners.
+    "Auto-post to Instagram, TikTok, YouTube & Facebook",
+    `${PLAN_LIMITS.lite.refreshesPerDay} view refresh per day`,
     "Google Drive batch import",
     "Video inspiration scraper",
     "AI research agent",
@@ -405,10 +461,75 @@ export const PLAN_LANDING_INCLUDED: Record<
   ],
 };
 
-/** Features explicitly absent on the Free tier (landing card footer). */
-export const PLAN_LANDING_NOT_INCLUDED_FREE = [
-  "Daily view refreshes",
-  "Google Drive batch import",
-  "Video inspiration scraper",
-  "Research agent",
+/**
+ * The two-rails sentence, re-exported for the pricing surfaces.
+ *
+ * It lives in lib/plan-features.ts beside the table it explains
+ * ({@link import("./plan-features").PLAN_RAILS_SUMMARY}) and is surfaced here
+ * because every consumer — the landing page, /pricing and /pricing/decide —
+ * already imports this module for `PRICING` and would otherwise reach for a
+ * second import or, far more likely, retype the sentence.
+ *
+ * ⚠️ IT IS THE SINGLE MOST LOAD-BEARING LINE ON ANY PRICING SURFACE. Without
+ * it a buyer reads "90 credits" as their posting budget, concludes LITE's
+ * 40/day and PRO's 60/day are somehow credit-funded, and prices the whole
+ * product wrong. API posting is free on every plan; credits buy the phone farm
+ * and editing, nothing else.
+ */
+export { PLAN_RAILS_SUMMARY };
+
+/**
+ * Features explicitly absent on LITE (landing card footer).
+ *
+ * ⬅️ EMPTIED OF SOFTWARE AND REFILLED WITH THE TWO REAL EXCLUSIONS
+ * (2026-08-15). All four previous entries — daily view refreshes, Drive batch
+ * import, the inspiration scraper and the research agent — are now INCLUDED on
+ * LITE (owner: "give LITE everything except boosted"), and a "not included"
+ * footer listing four features the tier ships with is the worst kind of lie a
+ * pricing page can tell: it argues the customer out of the product.
+ *
+ * What replaces them is the honest reason to upgrade, and it is exactly two
+ * things:
+ *   · BOOSTED CAMPAIGNS — the owner's explicit exclusion. A person warms the
+ *     accounts up and posts by hand; LITE has no premium rail at all
+ *     (lib/plan/publish-routing.ts).
+ *   · CREDITS — LITE is OUTSIDE the credit system, not on a zero balance
+ *     (lib/credits/plans.ts). Editing (4 credits) and premium posting (0.5 per
+ *     platform) are unreachable in consequence.
+ *
+ * Both are stated as the CAPABILITY the buyer misses, not as an internal
+ * mechanism, because "you have no credit balance" means nothing to someone who
+ * has never bought a credit.
+ */
+export const PLAN_LANDING_NOT_INCLUDED_LITE = [
+  "Boosted campaigns (warmed up & posted for you)",
+  "Credits for editing & premium posting",
 ] as const;
+
+/**
+ * ⛳ PRODUCTION'S LANDING-PAGE EARNINGS ASSUMPTIONS, KEPT.
+ *
+ * V2 replaced this record with the richer flow in lib/landing/earnings-flow.ts
+ * (`PLAN_CEILINGS`, `computePlanEarnings`), and the catch-up merge dropped the
+ * old constant while production's `app/page.tsx` still reads three fields off
+ * it directly. Deleting it 500s the landing page, so it stays until the landing
+ * page is ported to `earnings-flow`. The numbers are production's, unchanged.
+ */
+export const EARNINGS_ASSUMPTIONS = {
+  videosPerBrandPerDay: 3,
+  filmMinutesPerVideo: 54,
+  /** Upload + cross-posting time RippleUGC removes per video. */
+  minutesSavedPerVideo: 15,
+  payPerVideo: 20,
+  daysPerMonth: 30,
+} as const;
+
+/**
+ * Back-compat alias of {@link PLAN_LANDING_NOT_INCLUDED_LITE}.
+ *
+ * FREE is no longer a sold tier — LITE took its slot on every pricing surface
+ * (lib/plan-features.ts) — but production's `app/page.tsx` still imports the
+ * old name for the entry card's footer. Same list, so the two surfaces cannot
+ * drift; drop this once the landing page reads the LITE name.
+ */
+export const PLAN_LANDING_NOT_INCLUDED_FREE = PLAN_LANDING_NOT_INCLUDED_LITE;
