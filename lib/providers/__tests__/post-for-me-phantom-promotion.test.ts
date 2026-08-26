@@ -25,17 +25,26 @@ const mockPlatformPostFindUnique = vi.fn();
 const mockPlatformPostUpdateMany = vi.fn();
 const mockPlatformPostDelete = vi.fn();
 const mockPlatformPostUpdate = vi.fn();
+/**
+ * The twin's link write inside the merge transaction. It is an `updateMany`
+ * with a `scheduledPostTargetId: null` guard rather than a bare `update` —
+ * see PHANTOM_MERGE_RACE_LOST in lib/providers/phantom-duplicate.ts.
+ */
+const mockTxUpdateMany = vi.fn();
+type MergeTx = {
+  platformPost: {
+    delete: typeof mockPlatformPostDelete;
+    update: typeof mockPlatformPostUpdate;
+    updateMany: typeof mockTxUpdateMany;
+  };
+};
 const mockTransaction = vi.fn(
-  async (fn: (tx: {
-    platformPost: {
-      delete: typeof mockPlatformPostDelete;
-      update: typeof mockPlatformPostUpdate;
-    };
-  }) => Promise<unknown>) =>
+  async (fn: (tx: MergeTx) => Promise<unknown>) =>
     fn({
       platformPost: {
         delete: mockPlatformPostDelete,
         update: mockPlatformPostUpdate,
+        updateMany: mockTxUpdateMany,
       },
     }),
 );
@@ -204,17 +213,14 @@ beforeEach(() => {
   mockPlatformPostUpdateMany.mockResolvedValue({ count: 1 });
   mockPlatformPostDelete.mockResolvedValue({});
   mockPlatformPostUpdate.mockResolvedValue({});
+  mockTxUpdateMany.mockResolvedValue({ count: 1 });
   mockTransaction.mockImplementation(
-    async (fn: (tx: {
-      platformPost: {
-        delete: typeof mockPlatformPostDelete;
-        update: typeof mockPlatformPostUpdate;
-      };
-    }) => Promise<unknown>) =>
+    async (fn: (tx: MergeTx) => Promise<unknown>) =>
       fn({
         platformPost: {
           delete: mockPlatformPostDelete,
           update: mockPlatformPostUpdate,
+          updateMany: mockTxUpdateMany,
         },
       }),
   );
@@ -396,9 +402,11 @@ describe("phantom merge retries when a native-id row already exists", () => {
     expect(mockPlatformPostDelete).toHaveBeenCalledWith({
       where: { id: "phantom-tt" },
     });
-    expect(mockPlatformPostUpdate).toHaveBeenCalledWith({
-      where: { id: "twin-1" },
-      data: { scheduledPostTargetId: "target-stuck" },
+    // The link write is a compare-and-swap: `updateMany` guarded on the twin
+    // still being unlinked, never a bare `update` (PHANTOM_MERGE_RACE_LOST).
+    expect(mockTxUpdateMany).toHaveBeenCalledWith({
+      where: { id: "twin-1", scheduledPostTargetId: null },
+      data: expect.objectContaining({ scheduledPostTargetId: "target-stuck" }),
     });
     expect(mockPlatformPostUpsert).toHaveBeenCalledTimes(1);
   });
@@ -722,5 +730,209 @@ describe("phantom promotion runs on the SHARED 300s window, not 24 hours", () =>
     await promoteWithGap(23 * 60 * 60);
     expect(promotionClaim()).toBeNull();
     expect(mockPlatformPostUpsert).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * ⚠️ REGRESSION GUARD FOR THE MERGE TRANSACTION (ticket 1dec51cc).
+ *
+ * Two defects, both inside `prisma.$transaction` at the end of syncPosts.
+ *
+ * ONE — the TOCTOU. `twinTargetId` is read when candidates are collected,
+ * OUTSIDE the transaction, and all three worker services run this sync
+ * concurrently. The delete frees the phantom's UNIQUE `scheduledPostTargetId`
+ * FIRST, so a bare `update` on the twin then overwrites any link another
+ * process made in that gap — with no unique violation, so the existing P2002
+ * catch never fires and the other target's link vanishes silently. Production
+ * 2026-08-25: 2,770 rows had their link written in the last 7 days.
+ *
+ * TWO — the pay-snapshot substitution. The twin's `*Snapshot` columns were
+ * stamped at FEED-CREATE time, so a rate or override change between publish
+ * and first sync repriced the video. The phantom holds the publish-time basis
+ * and is about to be deleted. Production 2026-08-25: 4 of the 273
+ * merge-eligible pairs already disagree on `paymentPerVideoSnapshot`.
+ *
+ * The first case below drives the ACTUAL interleaving: the competing link
+ * lands during the delete, and the transaction's `updateMany` honours its
+ * `where` clause the way Postgres would.
+ */
+describe("the merge transaction survives a concurrent linker", () => {
+  /** One aged, mergeable pair 30s apart — the shape the vetted rule admits. */
+  function aMergeablePair(phantom: Partial<PhantomRow> = {}) {
+    servePhantoms([
+      {
+        id: "phantom-tt",
+        caption: "gym day",
+        postedAt: new Date(AGED_MS),
+        platformPostId: "v_pub_file~v2-1.7674891042742618120",
+        scheduledPostTargetId: "target-stuck",
+        ...phantom,
+      },
+    ]);
+    mockAxiosGet.mockResolvedValueOnce(
+      feedResponse([
+        {
+          platform: "tiktok",
+          platform_post_id: "7677475666245340424",
+          posted_at: agedIso(30),
+          caption: "gym day",
+          metrics: { view_count: 1451 },
+        },
+      ]),
+    );
+    mockPlatformPostFindUnique.mockResolvedValue(readTwin());
+  }
+
+  /**
+   * A stand-in for the twin row's stored `scheduledPostTargetId`, with an
+   * `updateMany` that enforces the `where` clause against it — exactly what
+   * the database does, and the only way a guard can actually be exercised.
+   */
+  function twinRow(initialLink: string | null) {
+    const state = { link: initialLink };
+    // A BARE, unguarded `update` — what the merge used to do. Modelling it is
+    // what makes the interleaving assertion meaningful: without this the old
+    // code would leave the state untouched and appear to pass.
+    mockPlatformPostUpdate.mockImplementation(
+      async (args: {
+        where: { id: string };
+        data: { scheduledPostTargetId: string };
+      }) => {
+        if (args.where.id === "twin-1") {
+          state.link = args.data.scheduledPostTargetId;
+        }
+        return {};
+      },
+    );
+    mockTxUpdateMany.mockImplementation(
+      async (args: {
+        where: { id: string; scheduledPostTargetId?: string | null };
+        data: { scheduledPostTargetId: string };
+      }) => {
+        if (args.where.id !== "twin-1") return { count: 0 };
+        if (
+          "scheduledPostTargetId" in args.where &&
+          args.where.scheduledPostTargetId === null &&
+          state.link !== null
+        ) {
+          return { count: 0 }; // WHERE matched nothing — someone got there first
+        }
+        state.link = args.data.scheduledPostTargetId;
+        return { count: 1 };
+      },
+    );
+    return state;
+  }
+
+  it("INTERLEAVING: a rival links the twin mid-transaction — its link SURVIVES", async () => {
+    aMergeablePair();
+    const twin = twinRow(null); // unlinked when the candidate was collected
+    // The rival worker commits its link in the gap between our delete and our
+    // write. This is the whole race: the delete has already freed the
+    // phantom's UNIQUE value, so nothing else stops us clobbering it.
+    mockPlatformPostDelete.mockImplementation(async () => {
+      twin.link = "target-rival";
+      return {};
+    });
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { postForMeProvider } = await import("../post-for-me");
+
+    const result = await postForMeProvider.syncPosts(makeAccount());
+
+    // The rival's link is intact — NOT replaced by the phantom's.
+    expect(twin.link).toBe("target-rival");
+    expect(mockTxUpdateMany).toHaveBeenCalledTimes(1);
+    // And the loss is visible rather than silent.
+    expect(
+      warnSpy.mock.calls.some((args) =>
+        args.some(
+          (a) =>
+            typeof a === "string" &&
+            a.includes("reason=twin-linked-concurrently"),
+        ),
+      ),
+    ).toBe(true);
+    // The sync itself still completes normally — the native row was upserted.
+    expect(result).toEqual({ synced: 1, errors: 0 });
+    warnSpy.mockRestore();
+  });
+
+  it("the losing merge THROWS out of the transaction so the delete rolls back", async () => {
+    // Prisma rolls an interactive transaction back on a throw, so the guard
+    // has to reject by throwing — returning quietly would commit the delete
+    // and destroy the phantom for nothing.
+    aMergeablePair();
+    const twin = twinRow(null);
+    mockPlatformPostDelete.mockImplementation(async () => {
+      twin.link = "target-rival";
+      return {};
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    let threw = false;
+    mockTransaction.mockImplementation(async (fn: (tx: MergeTx) => Promise<unknown>) => {
+      try {
+        return await fn({
+          platformPost: {
+            delete: mockPlatformPostDelete,
+            update: mockPlatformPostUpdate,
+            updateMany: mockTxUpdateMany,
+          },
+        });
+      } catch (err) {
+        threw = true; // Prisma would roll back here
+        throw err;
+      }
+    });
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    expect(threw).toBe(true);
+  });
+
+  it("an UNCONTESTED merge still links the twin", async () => {
+    aMergeablePair();
+    const twin = twinRow(null);
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    expect(twin.link).toBe("target-stuck");
+    expect(mockPlatformPostDelete).toHaveBeenCalledWith({
+      where: { id: "phantom-tt" },
+    });
+  });
+
+  it("carries the phantom's PUBLISH-TIME pay basis onto the twin", async () => {
+    // The twin's own snapshot was stamped at feed-create time, at whatever
+    // rate the campaign carried then. The phantom holds the rate the creator
+    // was actually promised at publish, and it is about to be deleted.
+    aMergeablePair({
+      paymentPerVideoSnapshot: 16.6,
+      basePayMinViewsSnapshot: 1000,
+      cpmRateSnapshot: 4,
+      cpmModeSnapshot: "REPLACE",
+      viewBonusesSnapshot: [{ views: 10_000, bonus: 5 }],
+      // Not held by this phantom — must NOT be written as null over whatever
+      // the twin already has.
+      cpmTiersSnapshot: null,
+    } as Partial<PhantomRow>);
+    twinRow(null);
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    const { data } = mockTxUpdateMany.mock.calls[0][0] as {
+      data: Record<string, unknown>;
+    };
+    expect(data.paymentPerVideoSnapshot).toBe(16.6);
+    expect(data.basePayMinViewsSnapshot).toBe(1000);
+    expect(data.cpmRateSnapshot).toBe(4);
+    expect(data.cpmModeSnapshot).toBe("REPLACE");
+    expect(data.viewBonusesSnapshot).toEqual([{ views: 10_000, bonus: 5 }]);
+    // Absent on the phantom → omitted entirely, never nulled out.
+    expect("cpmTiersSnapshot" in data).toBe(false);
+    // A per-row human decision, not a rate snapshot — deliberately not moved.
+    expect("manualEarningsOverride" in data).toBe(false);
   });
 });

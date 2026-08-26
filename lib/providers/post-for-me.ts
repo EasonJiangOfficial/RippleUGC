@@ -77,7 +77,9 @@ import {
   normalizeFacebookPlatformPostId,
 } from "./normalize-facebook-post-id";
 import {
+  PHANTOM_MERGE_RACE_LOST,
   PHANTOM_MERGE_WINDOW_MS,
+  inheritedPaySnapshot,
   phantomMergeSkipReason,
   phantomPayoutDollars,
   vettedPhantomMergeRefusal,
@@ -747,6 +749,18 @@ export const postForMeProvider: PostingProvider = {
           paymentPerVideoSnapshot: true,
           basePayMinViewsSnapshot: true,
           manualEarningsOverride: true,
+          // The rest of the PUBLISH-TIME pay basis. The merge below hands it
+          // to the twin, whose own snapshot was stamped later, at the
+          // campaign's feed-create-time rate (`inheritedPaySnapshot`).
+          viewBonusesSnapshot: true,
+          viewBonusModeSnapshot: true,
+          cpmRateSnapshot: true,
+          cpmViewUnitSnapshot: true,
+          cpmCapViewsSnapshot: true,
+          cpmTiersSnapshot: true,
+          cpmModeSnapshot: true,
+          cpmMinViewsSnapshot: true,
+          tierEvaluationModeSnapshot: true,
           // Read by the DELETING merge pass below (vettedPhantomMergeRefusal).
           // Selected rather than assumed from the WHERE clause so the guard
           // survives someone widening that clause.
@@ -1271,15 +1285,48 @@ export const postForMeProvider: PostingProvider = {
           await prisma.$transaction(async (tx) => {
             await tx.platformPost.delete({ where: { id: c.phantom.id } });
             if (c.phantom.scheduledPostTargetId) {
-              await tx.platformPost.update({
-                where: { id: c.twinId },
+              // ⚠️ COMPARE-AND-SWAP, not a bare update. `c.twinTargetId` was
+              // read at candidate-collection time, outside this transaction,
+              // and all three worker services run this sync concurrently. If
+              // another process linked the twin in that gap, the delete above
+              // has ALREADY freed the phantom's UNIQUE value — so a bare
+              // `update` would overwrite the other target's link, raise no
+              // unique violation, and leave no trace. Production 2026-08-25:
+              // 2,770 rows had their link written in the last 7 days.
+              //
+              // `scheduledPostTargetId: null` is the whole pre-flight
+              // condition, not a narrowing of it: `phantomMergeSkipReason`
+              // admits a twin only when its link is null or already equals the
+              // phantom's, and the phantom still HOLDS that unique value here,
+              // so "already equal" cannot occur.
+              //
+              // The same write carries the phantom's PUBLISH-TIME pay basis
+              // across (`inheritedPaySnapshot`) — the twin's own snapshot was
+              // stamped at feed-create time, so a rate change between publish
+              // and first sync silently repriced the video. Measured on
+              // production 2026-08-25: 4 of the 273 merge-eligible pairs
+              // already disagree on `paymentPerVideoSnapshot`.
+              const linked = await tx.platformPost.updateMany({
+                where: { id: c.twinId, scheduledPostTargetId: null },
                 data: {
                   scheduledPostTargetId: c.phantom.scheduledPostTargetId,
+                  ...inheritedPaySnapshot(c.phantom),
                 },
               });
+              // Roll the delete back rather than lose the other link. The
+              // pair heals on the next sync if it is still genuinely one.
+              if (linked.count === 0) throw new Error(PHANTOM_MERGE_RACE_LOST);
             }
           });
         } catch (err) {
+          if (err instanceof Error && err.message === PHANTOM_MERGE_RACE_LOST) {
+            console.warn(
+              `[POST_FOR_ME sync] account=${account.id} skip phantom merge ` +
+                `phantom=${c.phantom.id} twin=${c.twinId} ` +
+                `reason=twin-linked-concurrently`,
+            );
+            continue;
+          }
           // P2025 = phantom already gone; P2002 = twin already linked.
           // Either way the native row was upserted above — do not fail the sync.
           if (

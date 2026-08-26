@@ -69,6 +69,23 @@ export const PHANTOM_MERGE_MIN_AGE_MS = 7 * 24 * 60 * 60 * 1000;
  */
 export const PHANTOM_MERGE_PLATFORMS: readonly string[] = ["FACEBOOK", "TIKTOK"];
 
+/**
+ * Thrown inside the merge transaction when the twin acquired a
+ * `scheduledPostTargetId` between the pre-flight read and the write, to roll
+ * the phantom's delete back.
+ *
+ * The read at candidate-collection time and the write inside the transaction
+ * are two separate statements, and the THREE worker services run this sync
+ * concurrently. If another process links the twin in that gap, the phantom's
+ * delete has already freed its UNIQUE `scheduledPostTargetId`, so an
+ * unconditional `update` on the twin overwrites the link the other process
+ * just made — and because the value is free, NO unique violation is raised
+ * and the P2002 catch never fires. The other target's link is lost with no
+ * trace. Production 2026-08-25: 2,770 rows had their link written in the last
+ * 7 days, so the gap is not theoretical.
+ */
+export const PHANTOM_MERGE_RACE_LOST = "phantom-merge-race-lost";
+
 export type VettedMergeRefusal =
   | "outside-window"
   | "phantom-too-new"
@@ -139,10 +156,62 @@ export function phantomPayoutDollars(pair: PhantomPayFields): number {
 }
 
 /**
+ * The publish-time pay basis a merged phantom hands to its twin.
+ *
+ * The merge deletes the phantom and moves its `scheduledPostTargetId` onto
+ * the twin, so the twin BECOMES the row that represents a Ripple-published
+ * video. Its own `*Snapshot` columns were stamped at FEED-CREATE time — the
+ * campaign's rate whenever the account happened to sync, minutes to days
+ * after the publish. A rate edit or a per-creator override change in between
+ * silently repriced the video. The phantom carries the correct basis
+ * (`trackPublishedPost` stamps it at publish) and is about to be deleted, so
+ * the merge must carry it across.
+ *
+ * Only columns the phantom ACTUALLY holds are returned. A phantom minted
+ * outside a campaign carries nulls, and nulling out a twin's real snapshot
+ * would be worse than leaving it — so an absent value omits the key rather
+ * than writing null. That also keeps the Json columns clear of Prisma's
+ * `DbNull`/`JsonNull` distinction.
+ *
+ * `manualEarningsOverride` is deliberately NOT carried: it is a human's
+ * per-row decision rather than a rate snapshot, `phantomMergeSkipReason`
+ * already refuses any phantom whose override pays, and production carries
+ * ZERO merge-eligible phantoms with an override set (measured 2026-08-25 over
+ * all 273 eligible pairs).
+ */
+export function inheritedPaySnapshot(
+  phantom: Record<string, unknown>,
+): Record<string, unknown> {
+  const COLUMNS = [
+    "paymentPerVideoSnapshot",
+    "basePayMinViewsSnapshot",
+    "viewBonusesSnapshot",
+    "viewBonusModeSnapshot",
+    "cpmRateSnapshot",
+    "cpmViewUnitSnapshot",
+    "cpmCapViewsSnapshot",
+    "cpmTiersSnapshot",
+    "cpmModeSnapshot",
+    "cpmMinViewsSnapshot",
+    "tierEvaluationModeSnapshot",
+  ] as const;
+  const out: Record<string, unknown> = {};
+  for (const column of COLUMNS) {
+    const value = phantom[column];
+    if (value !== null && value !== undefined) out[column] = value;
+  }
+  return out;
+}
+
+/**
  * Per-pair refusals shared by the live sync merge and the repair script.
  *
  * `twin-claimed-twice` is batch-only (two phantoms nominate the same twin)
  * and stays in the script.
+ *
+ * ⚠️ `twinTargetId` is read BEFORE the merge transaction opens, so this
+ * refusal alone cannot make the merge safe — see `PHANTOM_MERGE_RACE_LOST`
+ * and the conditional link write in lib/providers/post-for-me.ts.
  */
 export function phantomMergeSkipReason(
   pair: PhantomPayFields & {
