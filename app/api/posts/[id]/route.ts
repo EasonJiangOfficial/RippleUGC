@@ -948,8 +948,13 @@ async function getHandler(_req: NextRequest, { params }: Params) {
 
   // Compute total views across all targets — shown in the UI as the
   // post's combined reach.
+  // `PostTarget.viewCount` is NOT a fallback here. PR #1553 deleted its only
+  // writer, so the column is write-dead: 8301 of 8303 rows hold 0 and the two
+  // that don't are QA fixtures. Reading it added nothing and, on
+  // `bestPlatformViews` below, re-opened the money path #1553 closed —
+  // `PlatformPost.viewCount` is the sole source of truth for views.
   const totalViews = enrichedTargets.reduce(
-    (sum, t) => sum + (t.metrics?.viewCount ?? t.viewCount ?? 0),
+    (sum, t) => sum + (t.metrics?.viewCount ?? 0),
     0
   );
 
@@ -959,7 +964,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
   // calcPay: two targets at 600 views each must NOT clear a 1000-view
   // minimum just because 600 + 600 = 1200.
   const bestPlatformViews = enrichedTargets.reduce(
-    (max, t) => Math.max(max, t.metrics?.viewCount ?? t.viewCount ?? 0),
+    (max, t) => Math.max(max, t.metrics?.viewCount ?? 0),
     0
   );
 

@@ -956,10 +956,65 @@ describe("getPublicCreatorProfile · stats accuracy", () => {
     });
     const profile = await getPublicCreatorProfile("katie");
     expect(profile!.totalViews).toBe(100);
-    expect(profile!.engagementRate).toBeCloseTo(0.06, 8);
+    // CORRECTED EXPECTATION, NOT A WEAKENED ONE. This used to assert 0.06 —
+    // (5 + 1) / 100 — because the row whose VIEWS never synced was dropped
+    // WHOLE, taking its 99 likes and 9 comments with it. `viewsSyncedAt` says
+    // nothing about likes/comments: those are real provider readings. The
+    // correct numerator is every interaction on every row, (5 + 1 + 99 + 9),
+    // over the views we actually know about. Every other assertion in this
+    // test is unchanged — totalViews still excludes the unknown reading.
+    expect(profile!.engagementRate).toBeCloseTo(114 / 100, 8);
     expect(profile!.viewDistribution.find((b) => b.label === "0")?.count).toBe(0);
     expect(profile!.videoCount).toBe(2);
     expect(profile!.analyticsPosts?.some((p) => p.viewCount == null)).toBe(true);
+  });
+
+  /**
+   * A public portfolio is a sales document a creator sends to brands. It used
+   * to render TWO engagement totals, one above the other, from two independent
+   * sums over the same rows: the KPI tile's rate dropped whole rows on
+   * `hasNoViewReading`, the chart card's "N likes · M comments" subtitle
+   * dropped none. Measured on production 2026-08-25: 3968 likes and 705
+   * comments discarded across 1927 rows; the worst single portfolio printed
+   * "38384 likes · 2946 comments" beside a rate computed from 36769
+   * interactions (3.94% instead of 4.43%).
+   *
+   * The rate is now DERIVED from the chart totals, so the fix is not "both
+   * happen to agree today" — there is only one sum left to disagree with.
+   */
+  it("engagement rate and the likes/comments subtitle come from ONE sum", async () => {
+    mockPrisma.portfolio.findFirst.mockResolvedValue(portfolioRow());
+    wireReads({
+      accounts: [],
+      stats: [
+        statsRow({
+          viewCount: 1000,
+          likeCount: 40,
+          commentCount: 10,
+          viewsSyncedAt: new Date("2026-08-01"),
+        }),
+        // Views never synced. Its 99 likes / 9 comments are real readings and
+        // must reach BOTH numbers.
+        statsRow({
+          viewCount: 0,
+          likeCount: 99,
+          commentCount: 9,
+          viewsSyncedAt: null,
+        }),
+      ],
+      display: [],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+
+    expect(profile!.totalLikes).toBe(139);
+    expect(profile!.totalComments).toBe(19);
+    // The tile's rate must be exactly the subtitle's numbers over known views.
+    expect(profile!.engagementRate).toBeCloseTo(
+      (profile!.totalLikes! + profile!.totalComments!) / profile!.totalViews,
+      10,
+    );
+    // The literal defect: the numerator short by the dropped row's 108.
+    expect(profile!.engagementRate).not.toBeCloseTo(50 / 1000, 8);
   });
 
   it("keeps every stats row on analyticsPosts and all-time series (no 400 cap)", async () => {

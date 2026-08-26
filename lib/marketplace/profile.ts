@@ -623,20 +623,50 @@ async function buildLiveProfileData(
   const campaignBrands = affiliations.brands;
   const campaignCommunities = affiliations.communities;
 
+  // ── Analytics rows: EVERY stats row, with only the unknown field nulled.
+  //    `hasNoViewReading` asks a question about VIEWS, so it may null a view
+  //    count — it must never drop the whole row. `likeCount`/`commentCount`
+  //    are synced independently of `viewsSyncedAt` and are real readings on a
+  //    row whose views never landed. Built HERE, above the totals, because the
+  //    totals now read their engagement numbers back out of it.
+  const analyticsPosts: PublicAnalyticsPost[] = statsRows.map((r) => ({
+    platform: r.platform,
+    viewCount: hasNoViewReading(r) ? null : r.viewCount,
+    likeCount: r.likeCount,
+    commentCount: r.commentCount,
+    postedAt: r.postedAt ? r.postedAt.toISOString() : null,
+    unifiedVideoId: r.unifiedVideoLink?.unifiedVideoId ?? null,
+    dealId: r.connectedAccount?.campaignId ?? null,
+    dealName: r.connectedAccount?.campaign?.name ?? null,
+  }));
+  const allTime = buildPublicAnalyticsForRange(analyticsPosts, "all", { now });
+
   // ── Stats (exact — computed over the uncapped light pass, never the display
   //    cap, so totalViews + campaignViews + engagementRate + deduped
   //    videoCount are not undercounts) ──
+  //
+  // ONE SOURCE FOR ENGAGEMENT. The "Engagement" KPI tile (its rate) and the
+  // "Engagement" chart card (its "N likes · M comments" subtitle) render one
+  // above the other on /portfolio/[slug]. They used to be two independent sums
+  // over the SAME rows under two DIFFERENT inclusion rules: this loop dropped
+  // whole rows on `hasNoViewReading`, `buildPublicPortfolioCharts` dropped
+  // none. Measured on production 2026-08-25 that discarded 3968 likes and 705
+  // comments across 1927 rows, and put two disagreeing engagement totals on one
+  // public sales document (worst portfolio: subtitle "38384 likes · 2946
+  // comments", tile rate computed from 36769 interactions → 3.94% instead of
+  // 4.43%). The rate is now DERIVED from the chart totals, so the two numbers
+  // cannot diverge again.
+  //
+  // The view sums keep the skip: a never-measured row must not assert 0 views.
   let totalViews = 0;
   let campaignViews = 0;
-  let likes = 0;
-  let comments = 0;
   for (const r of statsRows) {
     if (hasNoViewReading(r)) continue;
     totalViews += r.viewCount;
-    likes += r.likeCount ?? 0;
-    comments += r.commentCount ?? 0;
     if (r.connectedAccount?.campaignId) campaignViews += r.viewCount;
   }
+  const likes = allTime.charts.totalLikes;
+  const comments = allTime.charts.totalComments;
   const engagementRate = totalViews === 0 ? 0 : (likes + comments) / totalViews;
 
   const { totalVideosDeduped: videoCount } = buildPlatformVideos(
@@ -676,17 +706,6 @@ async function buildLiveProfileData(
     .slice(0, TRENDING_VIDEOS)
     .map(toVideo);
 
-  const analyticsPosts: PublicAnalyticsPost[] = statsRows.map((r) => ({
-    platform: r.platform,
-    viewCount: hasNoViewReading(r) ? null : r.viewCount,
-    likeCount: r.likeCount,
-    commentCount: r.commentCount,
-    postedAt: r.postedAt ? r.postedAt.toISOString() : null,
-    unifiedVideoId: r.unifiedVideoLink?.unifiedVideoId ?? null,
-    dealId: r.connectedAccount?.campaignId ?? null,
-    dealName: r.connectedAccount?.campaign?.name ?? null,
-  }));
-  const allTime = buildPublicAnalyticsForRange(analyticsPosts, "all", { now });
   return {
     totalViews,
     campaignViews,

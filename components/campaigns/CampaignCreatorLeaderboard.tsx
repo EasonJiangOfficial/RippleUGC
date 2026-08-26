@@ -37,6 +37,7 @@ import type {
 } from "@/lib/campaigns/creator-leaderboard/types";
 import { loadedTerminalThumbPixel } from "@/lib/inspiration/thumbnail-proxy";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+import { formatViewCount } from "@/lib/format-views";
 
 function fmtNum(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -138,7 +139,7 @@ function VideoCard({ video }: { video: CampaignCreatorVideo }) {
       <div className="p-2 flex items-center justify-between gap-2 text-xs">
         <span className="flex items-center gap-1 text-themed font-semibold tabular-nums">
           <Eye className="w-3 h-3 text-themed-dim" />
-          {fmtNum(video.views)}
+          {formatViewCount(video.views)}
         </span>
         <span className="flex items-center gap-1 text-themed-muted tabular-nums">
           <Heart className="w-3 h-3 text-themed-dim" />
