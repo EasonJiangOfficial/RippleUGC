@@ -158,6 +158,8 @@ import {
 // NOT widen the worker/Next.js boundary violation.
 import { createScheduledPostRow } from "@/lib/scheduling/create";
 import { isScheduleCreditsRefusedError } from "@/lib/scheduling/hooks";
+import { EDIT_GATE_REQUEST_SELECT } from "@/lib/posts/edit-gates";
+import { capRetryPendingMessage } from "@/lib/posts/cap-retry";
 import { loadEffectivePlan } from "@/lib/credits/effective-plan";
 import { runCreditCycle } from "@/lib/credits/cycle-driver";
 import { runBoostedCampaignCharges } from "@/lib/plan/boosted-campaign-billing";
@@ -5633,16 +5635,13 @@ async function dispatchDriveImportedPost(args: {
       // warmup reminders with the POST's own userId (there is no session on this
       // path) and minted NO `VaWarmupTask` rows. Gone with the warmup product.
     });
-    const delayMs = Math.max(0, scheduleTime.getTime() - Date.now());
-    await postQueue.add(
-      "publish-post",
-      { scheduledPostId: post.id } satisfies PublishJobData,
-      { delay: delayMs, jobId }
-    );
-    // Parity with the manual / planner / drive-batch scheduling paths: queue
-    // the ~5-min-before warm-up reminder so Drive auto-scheduled posts get
-    // the same nudge instead of silently skipping it.
-    await enqueuePostReminder(post.id, scheduleTime);
+    // ⛔ NO SECOND ENQUEUE HERE. Production's version of this branch minted its
+    // own jobId and called `postQueue.add` + `enqueuePostReminder` inline; the
+    // catch-up merge left that tail sitting under V2's
+    // `enqueueScheduledPublish` call, which already does the mint, the
+    // `publishJobId` persist, the queue add AND the reminder — so the row would
+    // have been enqueued twice, the second time with an undefined jobId the
+    // worker refuses. The shared layer owns this sequence.
   }
 }
 
