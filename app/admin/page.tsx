@@ -14,6 +14,8 @@ import {
   LayoutTemplate,
   AlertOctagon,
   Megaphone,
+  Link2,
+  PhoneCall,
   Gift,
   FileText,
   Film,
@@ -35,6 +37,8 @@ import AdminInspirationTab from "./components/AdminInspirationTab";
 import AdminPortfolioBuilderTab from "./components/AdminPortfolioBuilderTab";
 import AdminSystemHealthTab from "./components/AdminSystemHealthTab";
 import AdminEditJobQueue from "./components/AdminEditJobQueue";
+import AdminBoostedAccountsTab from "./components/AdminBoostedAccountsTab";
+import AdminPartnerCallsTab from "./components/AdminPartnerCallsTab";
 import { AdminNav, type AdminNavItem } from "./components/AdminNav";
 import { useAdminTab } from "@/lib/hooks/useAdminTab";
 import {
@@ -638,6 +642,10 @@ export default function AdminPage() {
     { id: "stats", label: "Stats", icon: BarChart3 },
     { id: "manage", label: "Manage", icon: Users },
     { id: "campaigns", label: "UGC Deals", icon: Megaphone },
+    { id: "boosted-accounts", label: "Boosted Accounts", icon: Link2 },
+    // Beside Boosted Accounts on purpose: a row in the partner-call queue is
+    // resolved by attaching an account on that tab.
+    { id: "partner-calls", label: "Partner Calls", icon: PhoneCall },
     { id: "settings", label: "Settings", icon: Settings },
     { id: "referrals", label: "Referrals", icon: Gift },
     { id: "costs", label: "Costs", icon: DollarSign },
@@ -739,6 +747,10 @@ export default function AdminPage() {
             />
           ) : activeTab === "campaigns" ? (
             <AdminCampaignsTab />
+          ) : activeTab === "boosted-accounts" ? (
+            <AdminBoostedAccountsTab />
+          ) : activeTab === "partner-calls" ? (
+            <AdminPartnerCallsTab />
           ) : activeTab === "settings" ? (
             <>
               <AdminSettingsTab
