@@ -14,6 +14,21 @@ import { prisma } from "@/lib/prisma";
 import { Prisma, type SiteSettings } from "@prisma/client";
 
 /**
+ * The seeded partner-call booking link (owner-supplied 2026-08-08).
+ *
+ * Kept in lock-step with the schema `@default(...)` on
+ * `SiteSettings.partnerCallBookingUrl` and with the migration's UPDATE; a test
+ * pins all three against each other. This is a DEFAULT, not a constant the
+ * product reads: every consumer goes through `getPartnerCallBookingUrl()`, so
+ * the owner can repoint it from the admin panel without a deploy.
+ *
+ * ⚠️ A Google appointment schedule, not Calendly. It exposes no webhook, which
+ * is why the booking marker is self-attested — see `User.partnerCallBookedAt`.
+ */
+export const DEFAULT_PARTNER_CALL_BOOKING_URL =
+  "https://calendar.app.google/qxYquvptmbEYugkJA";
+
+/**
  * Live `SiteSettings` is a singleton: `id TEXT PRIMARY KEY DEFAULT 'default'`.
  * `findUnique` is only valid against this unique field. The production
  * Auto View Refresh "Invalid prisma.siteSettings.findUnique() invocation"
