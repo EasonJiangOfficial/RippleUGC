@@ -45,7 +45,11 @@ function user(overrides: Partial<TrialGateUser> = {}): TrialGateUser {
     stripeSubscriptionId: null,
     trialEndsAt: PAST,
     trialDecisionMade: false,
-    trialPostsPublished: 0,
+    // ⛔ NO `trialPostsPublished: 0` DEFAULT. It is the PRE-COMPUTED form of the
+    // budget and it SHORT-CIRCUITS `scheduledPosts` (see `budgetSpent`), so
+    // baking a zero in here made every rows-based case below read "nothing
+    // spent" and the gate never fire. Cases that want the pre-computed form
+    // pass it explicitly; cases that want the real derivation pass rows.
     ...overrides,
   };
 }
