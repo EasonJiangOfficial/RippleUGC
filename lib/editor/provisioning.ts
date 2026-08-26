@@ -700,43 +700,6 @@ async function assertActorIsAdmin(actorUserId: string): Promise<boolean> {
   return actor?.adminRole === "ADMIN";
 }
 
-/**
- * Ensure a global editor holds an EDITOR seat in the RIPPLE PLATFORM ORG.
- *
- * This is what keeps global scope compatible with the one-org rule: the editor
- * gets ONE seat, in Ripple's own org, and `requireEditor()` resolves it as their
- * acting org exactly as it would any other seat. If they already hold an editor
- * seat (in this org or a brand org) nothing is created — they become "both".
- *
- * Returns the seat id when one was minted, else null.
- */
-async function ensurePlatformEditorSeat(
-  targetUserId: string,
-): Promise<string | null> {
-  const existingEditorSeat = await prisma.brandTeamMember.findFirst({
-    where: { userId: targetUserId, role: { in: [...EDITOR_STAFF_ROLES] } },
-    select: { id: true },
-  });
-  // Already an editor somewhere — do NOT mint a second confined seat. That is
-  // precisely the thing lib/team/provision.ts refuses, and global scope does not
-  // need it: reach comes from EditorProfile, not from seats.
-  if (existingEditorSeat) return null;
-
-  const platformOrg = await getOrCreatePlatformOrg(prisma);
-  const seat = await prisma.brandTeamMember.upsert({
-    where: {
-      brandId_userId: { brandId: platformOrg.id, userId: targetUserId },
-    },
-    create: {
-      brandId: platformOrg.id,
-      userId: targetUserId,
-      role: "EDITOR",
-    },
-    update: { role: "EDITOR" },
-    select: { id: true },
-  });
-  return seat.id;
-}
 
 /**
  * Flip the job-digest email for one editor.

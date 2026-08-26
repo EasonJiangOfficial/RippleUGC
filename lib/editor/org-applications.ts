@@ -39,6 +39,12 @@ import {
   CROSS_ORG_STAFF_ERROR,
   findCrossOrgConfinedSeatTx,
 } from "@/lib/team/seat-conflict";
+import {
+  teamInviteState,
+  extractInviteToken,
+  claimTeamInviteUse,
+  TeamInviteExhaustedError,
+} from "@/lib/team/invite-link";
 
 /** Plain strings, matching `EditorProfile.status`'s convention. */
 export const EDITOR_ORG_APPLICATION_PENDING = "PENDING";
@@ -50,6 +56,20 @@ const GRANTED_SEAT_ROLE = "EDITOR";
 
 /** Pitch length. Mirrors the column's `@db.VarChar(1000)` so zod fails before Postgres does. */
 export const EDITOR_ORG_APPLICATION_NOTE_MAX = 1000;
+
+/**
+ * The `EditorOrgApplication.status` values, as a type.
+ *
+ * V2 modelled this as a Prisma ENUM (`EditorOrgApplicationStatus`); the merged
+ * schema keeps production's plain `String` column with the same four values
+ * (see the model's docblock). The union below is that column's contract, so
+ * V2's ported surfaces keep a real type without the schema change.
+ */
+export type EditorOrgApplicationStatusValue =
+  | "PENDING"
+  | "ACCEPTED"
+  | "DECLINED"
+  | "WITHDRAWN";
 
 /** Org display name, resolved the same way lib/editor/exclusivity.ts resolves it. */
 function orgName(org: { brandName: string | null; name: string | null }): string {
@@ -344,7 +364,7 @@ export interface OpenOrgSummary {
   logo: string | null;
   orgType: string;
   /** null = the editor has never applied here. */
-  myApplicationStatus: EditorOrgApplicationStatus | null;
+  myApplicationStatus: EditorOrgApplicationStatusValue | null;
   /** Default true. False = a seat here costs new outside marketplace claims. */
   editorsMayWorkOutside: boolean;
 }
@@ -394,10 +414,10 @@ export async function listOpenOrgsForEditor(
     ids.length === 0
       ? []
       : await prisma.editorOrgApplication.findMany({
-          where: { orgId: { in: ids }, editorUserId },
-          select: { orgId: true, status: true },
+          where: { brandId: { in: ids }, editorUserId },
+          select: { brandId: true, status: true },
         });
-  const statusByOrg = new Map(myApps.map((a) => [a.orgId, a.status]));
+  const statusByOrg = new Map(myApps.map((a) => [a.brandId, a.status]));
 
   return {
     orgs: page_.map((r) => ({
@@ -405,7 +425,9 @@ export async function listOpenOrgsForEditor(
       name: r.brandName || r.name || "Untitled org",
       logo: r.brandLogo,
       orgType: r.orgType,
-      myApplicationStatus: statusByOrg.get(r.id) ?? null,
+      myApplicationStatus:
+        (statusByOrg.get(r.id) as EditorOrgApplicationStatusValue | undefined) ??
+        null,
       editorsMayWorkOutside: r.editorsMayWorkOutside,
     })),
     hasMore,
@@ -414,24 +436,25 @@ export async function listOpenOrgsForEditor(
 
 export interface OrgApplicationSummary {
   id: string;
-  orgId: string;
-  status: EditorOrgApplicationStatus;
-  message: string | null;
+  brandId: string;
+  status: EditorOrgApplicationStatusValue;
+  note: string | null;
   createdAt: string;
 }
 
 function toSummary(row: {
   id: string;
-  orgId: string;
-  status: EditorOrgApplicationStatus;
-  message: string | null;
+  brandId: string;
+  /** The plain `String` column — narrowed here, at the one boundary. */
+  status: string;
+  note: string | null;
   createdAt: Date;
 }): OrgApplicationSummary {
   return {
     id: row.id,
-    orgId: row.orgId,
-    status: row.status,
-    message: row.message,
+    brandId: row.brandId,
+    status: row.status as EditorOrgApplicationStatusValue,
+    note: row.note,
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -446,20 +469,20 @@ export interface OrgApplicationRow extends OrgApplicationSummary {
  * team-invite panel's queue reads.
  */
 export async function listOrgApplications(
-  orgId: string,
-  status: EditorOrgApplicationStatus | "all" = "PENDING",
+  brandId: string,
+  status: EditorOrgApplicationStatusValue | "all" = "PENDING",
 ): Promise<OrgApplicationRow[]> {
   const where: Prisma.EditorOrgApplicationWhereInput = {
-    orgId,
+    brandId,
     ...(status === "all" ? {} : { status }),
   };
   const rows = await prisma.editorOrgApplication.findMany({
     where,
     select: {
       id: true,
-      orgId: true,
+      brandId: true,
       status: true,
-      message: true,
+      note: true,
       createdAt: true,
       editor: { select: { id: true, name: true, email: true, image: true } },
     },
@@ -469,9 +492,9 @@ export async function listOrgApplications(
 }
 
 /**
- * Accept or decline application `id` on behalf of `orgId`, acted by
+ * Accept or decline application `id` on behalf of `brandId`, acted by
  * `actingUserId` (already verified as a true OWNER/MANAGER by the caller —
- * see `requireTeamInviteManager`). Scoped by `orgId` so a foreign
+ * see `requireTeamInviteManager`). Scoped by `brandId` so a foreign
  * application id is a 404, never a cross-org write (IDOR guard, same
  * convention as `revokeTeamInvite`).
  *
@@ -481,13 +504,13 @@ export async function listOrgApplications(
  * surfaces as 409 `already_decided`).
  */
 export async function decideOrgApplication(
-  orgId: string,
+  brandId: string,
   actingUserId: string,
   applicationId: string,
   decision: "accept" | "decline",
 ): Promise<{ status: "ACCEPTED" | "DECLINED" }> {
   const existing = await prisma.editorOrgApplication.findFirst({
-    where: { id: applicationId, orgId },
+    where: { id: applicationId, brandId },
     select: { id: true, status: true, editorUserId: true },
   });
   if (!existing) throw notFound("application_not_found");
@@ -497,7 +520,7 @@ export async function decideOrgApplication(
 
   await prisma.$transaction(async (tx) => {
     const flipped = await tx.editorOrgApplication.updateMany({
-      where: { id: applicationId, orgId, status: "PENDING" },
+      where: { id: applicationId, brandId, status: "PENDING" },
       data: { status: newStatus, decidedAt: new Date(), decidedByUserId: actingUserId },
     });
     if (flipped.count === 0) throw conflict("already_decided");
@@ -508,7 +531,7 @@ export async function decideOrgApplication(
     // a race with a separate invite accept), grant nothing new — mirrors
     // the token-invite accept route's "already a member" no-op.
     const alreadyMember = await tx.brandTeamMember.findUnique({
-      where: { brandId_userId: { brandId: orgId, userId: existing.editorUserId } },
+      where: { brandId_userId: { brandId: brandId, userId: existing.editorUserId } },
       select: { id: true },
     });
     if (alreadyMember) return;
@@ -520,13 +543,13 @@ export async function decideOrgApplication(
     // aborts entirely, so the updateMany above is undone and status reverts
     // to PENDING atomically. The org can retry once the editor resolves
     // their other seat.
-    const conflictSeat = await findCrossOrgConfinedSeatTx(tx, orgId, existing.editorUserId);
+    const conflictSeat = await findCrossOrgConfinedSeatTx(tx, brandId, existing.editorUserId, "EDITOR");
     if (conflictSeat) {
       throw new OrgApplicationHttpError(409, "cross_org_staff_conflict");
     }
 
     await tx.brandTeamMember.create({
-      data: { brandId: orgId, userId: existing.editorUserId, role: "EDITOR" },
+      data: { brandId: brandId, userId: existing.editorUserId, role: "EDITOR" },
     });
   });
 
@@ -619,7 +642,7 @@ export async function redeemTeamInviteCode(
     });
     if (existingSeat) return { kind: "already-member" as const };
 
-    const conflictSeat = await findCrossOrgConfinedSeatTx(tx, invite.brandId, editorUserId);
+    const conflictSeat = await findCrossOrgConfinedSeatTx(tx, invite.brandId, editorUserId, "EDITOR");
     if (conflictSeat) return { kind: "cross-org-conflict" as const };
 
     try {
