@@ -40,6 +40,8 @@
  * and aborts. Only the job whose id matches the current `publishJobId` can ever
  * publish — re-enqueuing can therefore never cause a duplicate post.
  */
+import { NOT_HANDED_OFF_WHERE } from "@/lib/scheduling/destination";
+import { NOT_EDIT_GATED_WHERE } from "@/lib/posts/edit-gates";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
@@ -399,6 +401,15 @@ export async function recoverOverdueScheduledPosts(
     scheduledAt: { lte: cutoff, gte: floor },
     videoId: { not: null },
     targets: { some: {} },
+    // ⛔ THE LOAD-BEARING EXCLUSIONS (V2). This sweep re-enqueues a publish job
+    // WITHOUT consulting `resolvePublishDestination`, so without the first a
+    // post handed to staff on the Sheet is dragged back onto the publish queue
+    // within ~2 minutes and auto-publishes to the platforms; without the second
+    // it re-publishes an auto-edited cut no editor delivered and no human
+    // approved. Both are `null` on every row that exists today, so they change
+    // nothing for anyone but PRO/MAX.
+    ...NOT_HANDED_OFF_WHERE,
+    ...NOT_EDIT_GATED_WHERE,
   };
   const overdue = await prisma.scheduledPost.findMany({
     where: publishableWhere,
@@ -460,6 +471,13 @@ export async function recoverOverdueScheduledPosts(
     scheduledAt: { lt: floor },
     videoId: { not: null },
     targets: { some: {} },
+    // Alert-only, but still excluded: a handed-off post past the floor is NOT
+    // "stranded content that will never auto-publish" — it was never going to
+    // auto-publish, by design, and the STRANDED message would send an operator
+    // to publish it a second time. Same argument for an edit-gated row, whose
+    // whole point is that "publish late" is the thing being prevented.
+    ...NOT_HANDED_OFF_WHERE,
+    ...NOT_EDIT_GATED_WHERE,
   };
   const skippedAncientPublishable = await prisma.scheduledPost.count({
     where: ancientPublishableWhere,
@@ -687,6 +705,10 @@ export async function recoverOverdueScheduledPosts(
     scheduledAt: { lte: cutoff },
     videoId: { not: null },
     targets: { none: {} },
+    // A handed-off row cannot be targetless, but exclude it anyway: this
+    // bucket's whole message is "it can never publish on its own", which is the
+    // intended state for a handoff and not an incident.
+    ...NOT_HANDED_OFF_WHERE,
   };
   const skippedTargetlessWithVideo = await prisma.scheduledPost.count({
     where: targetlessWithVideoWhere,
