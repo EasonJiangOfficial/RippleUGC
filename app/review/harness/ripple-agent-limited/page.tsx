@@ -1,8 +1,4 @@
 import { notFound } from "next/navigation";
-import {
-  ASK_CONTEXTUAL_CAMPAIGNS,
-  ASK_CONTEXTUAL_NICHES,
-} from "@/e2e/visual/fixtures/ask-suggestions";
 import { RippleAgentHarness } from "@/e2e/visual/harness-components/RippleAgentHarness";
 
 /**
@@ -16,10 +12,6 @@ export default function RippleAgentLimitedHarnessPage() {
   if (process.env.NODE_ENV === "production") notFound();
 
   return (
-    <RippleAgentHarness
-      access="limited"
-      campaigns={ASK_CONTEXTUAL_CAMPAIGNS}
-      niches={ASK_CONTEXTUAL_NICHES}
-    />
+    <RippleAgentHarness plan="free" />
   );
 }

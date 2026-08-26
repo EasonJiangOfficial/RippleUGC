@@ -1,7 +1,6 @@
 "use client";
 
 import { Download, FileEdit, Send, CheckCircle2, Ban, Trash2 } from "lucide-react";
-import { Table, type TableColumn } from "@/components/ui/Table";
 import type { InvoiceStatus, InvoiceUI } from "./invoice-ui-types";
 
 interface InvoiceTableProps {
@@ -158,86 +157,4 @@ export default function InvoiceTable({
       </table>
     </div>
   );
-
-  const columns: ReadonlyArray<TableColumn<InvoiceUI>> = [
-    {
-      key: "number",
-      header: "Number",
-      render: (i) => <span className="font-mono text-mono-data text-themed">{i.invoiceNumber}</span>,
-    },
-    {
-      key: "org",
-      header: "Org",
-      render: (i) => <span className="font-medium text-themed">{i.billToName}</span>,
-    },
-    {
-      key: "date",
-      header: "Invoice date",
-      render: (i) => (
-        <span className="font-mono text-mono-data tabular-nums text-themed-muted">
-          {fmtDate(i.invoiceDate)}
-        </span>
-      ),
-    },
-    {
-      key: "total",
-      header: "Total",
-      align: "right",
-      render: (i) => (
-        <span className="font-mono tabular-nums text-themed">{fmtMoney(i.total)}</span>
-      ),
-    },
-    {
-      key: "status",
-      header: "Status",
-      render: (i) => (
-        <span className={`inline-flex items-center gap-1.5 font-mono text-micro uppercase ${STATUS_INK[i.status]}`}>
-          <span className="h-[7px] w-[7px] shrink-0 bg-current" aria-hidden />
-          {STATUS_LABEL[i.status]}
-        </span>
-      ),
-    },
-    {
-      key: "actions",
-      header: "Actions",
-      align: "right",
-      render: (i) => {
-        const busy = busyId === i.id;
-        const accent = "text-[var(--color-primary)] hover:bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)]";
-        const ok = "text-[var(--color-success)] hover:bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)]";
-        const danger = "text-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)]";
-        return (
-          <div className="flex items-center justify-end gap-1.5">
-            {action(
-              "download",
-              i.status === "ISSUING" ? "Issuing…" : "Download PDF",
-              Download,
-              accent,
-              () => onDownload(i),
-              i.status === "VOID" || i.status === "ISSUING" || busy,
-            )}
-            {i.status === "DRAFT" &&
-              action("edit", "Edit", FileEdit, accent, () => onEdit(i), busy)}
-            {i.status === "DRAFT" &&
-              action("issue", "Issue", Send, ok, () => onIssue(i), busy)}
-            {i.status === "ISSUED" &&
-              action("paid", "Mark paid", CheckCircle2, ok, () => onMarkPaid(i), busy)}
-            {(i.status === "DRAFT" || i.status === "ISSUING" || i.status === "ISSUED") &&
-              action(
-                "void",
-                i.status === "ISSUING" ? "Void stuck issuance" : "Void",
-                Ban,
-                danger,
-                () => onVoid(i),
-                busy,
-              )}
-            {i.status === "DRAFT" &&
-              action("delete", "Delete", Trash2, danger, () => onDelete(i), busy)}
-          </div>
-        );
-      },
-    },
-  ];
-
-  return <Table columns={columns} rows={invoices} rowKey={(i) => i.id} />;
 }

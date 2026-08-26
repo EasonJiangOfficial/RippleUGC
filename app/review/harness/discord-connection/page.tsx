@@ -38,7 +38,7 @@ const NOOP = () => {};
 const UNLINKED: LinkStatus = {
   linked: false,
   linkedAt: null,
-  discordUserId: null,
+  discordUsername: null,
   configured: true,
   missingConfig: [],
   startPath: "/api/oauth/discord/link",
@@ -48,7 +48,7 @@ const LINKED: LinkStatus = {
   ...UNLINKED,
   linked: true,
   linkedAt: "2026-08-05T10:00:00.000Z",
-  discordUserId: "222222222222222222",
+  discordUsername: "ripple_member",
 };
 
 const UNCONFIGURED: LinkStatus = {
@@ -122,13 +122,11 @@ function view(over: Partial<Parameters<typeof DiscordConnectionCardView>[0]>) {
       loadFailed={false}
       confirmingDisconnect={false}
       isDisconnecting={false}
-      gate={null}
       onConnect={NOOP}
       onReload={NOOP}
       onStartDisconnect={NOOP}
       onCancelDisconnect={NOOP}
       onConfirmDisconnect={NOOP}
-      onGateRetry={NOOP}
       {...over}
     />
   );
@@ -164,9 +162,9 @@ export default function DiscordConnectionHarness() {
         <Case label="Card — connected, disconnect in flight">
           {view({ status: LINKED, confirmingDisconnect: true, isDisconnecting: true })}
         </Case>
-        <Case label="Card — connected but not in the guild">
-          {view({ status: LINKED, gate: GATES[0] })}
-        </Case>
+        {/* The auto-edit gate is no longer a prop on the card — it renders as
+            its own panel, so every gate reason is covered by the GATES map
+            below rather than as a card variant. */}
 
         {DISCORD_LINK_STATUSES.map((s) => (
           <Case key={s} label={`Callback — /settings?discord=${s}`}>

@@ -14,6 +14,9 @@ import { Donut, type DonutSlice } from "@/app/community/dashboard/charts/chart-k
 import type { WorkspacePersonRow } from "./types";
 import { formatDurationMs } from "./format";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+// The one monogram helper (components/ui/Avatar) — the inline copies this file
+// used to carry had the `??` bug that renders a blank plate for an empty name.
+import { avatarInitials } from "@/components/ui/Avatar";
 
 export interface WorkspacePersonBreakdownProps {
   title: string;
@@ -102,7 +105,7 @@ export function WorkspacePersonBreakdown({
                 )}
                 <UserAvatar
                   image={row.image}
-                  fallback={initials(row.name, row.email)}
+                  fallback={avatarInitials(row.name, row.email)}
                   className="h-8 w-8 shrink-0 rounded-full ring-1 ring-black/5 dark:ring-white/10"
                   fallbackClassName="bg-[var(--surface-secondary)] font-semibold text-themed"
                 />

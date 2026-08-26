@@ -45,14 +45,14 @@ import {
   CheckCircle2,
   Eye,
   AlertCircle,
-  Building2,
   Library,
   // Brain, // (disabled: AI Video Feedback landing section commented out)
   // ArrowRight, // (disabled: AI Video Feedback landing section commented out)
 } from "lucide-react";
 import { useInView } from "framer-motion";
 import { Toggle } from "@/components/ui/Toggle";
-import { PRICING, EARNINGS_ASSUMPTIONS, computePlanEarnings, UGC_VIDEO_RATE, vidsForPrice, PLAN_LANDING_INCLUDED, PLAN_LANDING_NOT_INCLUDED_FREE, PLAN_CARD_TAGLINES } from "@/lib/pricing-display";
+import { PRICING, EARNINGS_ASSUMPTIONS, computePlanEarnings, vidsForPrice, formatPrice, ANNUAL_DISCOUNT_PERCENT_MAX, PLAN_LANDING_INCLUDED, PLAN_LANDING_NOT_INCLUDED_LITE, PLAN_CARD_TAGLINES, PLAN_RAILS_SUMMARY } from "@/lib/pricing-display";
+import { EarningsFlow } from "@/components/pricing/EarningsFlow";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 
 /* ─── Animation helpers ─────────────────────────────────────────── */
@@ -2485,22 +2485,58 @@ export default function LandingPage() {
           className="text-center"
         >
           <motion.div variants={fadeUp} className="flex flex-wrap items-center justify-center gap-2 mb-4">
-            <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-600 text-xs font-semibold">
+            <span className="inline-flex items-center gap-2 px-3 py-1.5 border border-[var(--hairline)] bg-[var(--surface-secondary)] font-mono text-micro uppercase text-[var(--color-success)]">
               <Sparkles className="w-3 h-3" />
-              {TRIAL_SHORT_LABEL} included
+              Five videos posted for you, free
             </span>
           </motion.div>
-          <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-gray-900 tracking-tight mb-4">
-            Pricing, <span className="font-display italic font-normal text-shimmer">made simple</span>
+          {/* ⚠️ THE FLOW COMES FIRST AND THE PRICE COMES AFTER IT — owner,
+              verbatim: *"I don't want you to reveal the price. The price should
+              come after the flow. I told you to build out a flow where people
+              answer questions … I told you to build a flow not to build another
+              section that doesn't make sense."*
+
+              This replaces the two-slider calculator of 17a9aeef, which priced
+              a creator on VIEWS x CPM. Creators get a BASE PAY PER VIDEO; that
+              model was simply wrong, and the widget shape was wrong too.
+
+              Nothing between this heading and <EarningsFlow />'s final step may
+              name a plan, a price or a credit. The flow's own component owns
+              that rule for its steps; the source-order guard under
+              app/__tests__ ("the flow comes first and the price comes after
+              it") pins it here, so an edit that hoists the cards above the
+              flow goes red rather than silently undoing the instruction. */}
+          <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-themed tracking-tight mb-4">
+            What are you actually <span className="font-display italic font-normal text-shimmer">making</span>?
           </motion.h2>
-          <motion.p variants={fadeUp} className="text-base md:text-lg text-gray-500 mb-6">
-            {TRIAL_LIMIT_SENTENCE} Cancel anytime.
+          <motion.p variants={fadeUp} className="text-base md:text-lg text-themed-muted mb-8">
+            Four questions about your videos, your pay and your hours. No sign-up, nothing to read first.
           </motion.p>
         </motion.div>
 
+        {/* ── THE FLOW. Everything about what RippleUGC costs is BELOW it.
+            See components/pricing/EarningsFlow.tsx. ─────────────────────── */}
+        <EarningsFlow />
+
+        {/* ── …and only now, what it costs ─────────────────────────────── */}
+        <div className="mt-16 text-center">
+          <p className="font-mono text-micro uppercase text-themed-dim">
+            And what it costs
+          </p>
+          {/* THE TWO RAILS — the same sentence /pricing and /pricing/decide
+              show, sourced from lib/plan-features.ts. The cards below list
+              credit allotments, and a credit number with no explanation reads
+              as a posting budget. It is not one: API posting is free on every
+              plan and has no credit price at all. Its docblock requires it on
+              every pricing surface, and this is one. */}
+          <p className="mx-auto mt-3 max-w-2xl text-sm md:text-base text-themed-dim">
+            {PLAN_RAILS_SUMMARY}
+          </p>
+        </div>
+
         {/* Billing toggle */}
-        <div className="flex items-center justify-center gap-3 mb-14">
-          <span className={`text-sm font-medium ${!yearly ? "text-gray-900" : "text-gray-500"}`}>
+        <div className="flex items-center justify-center gap-3 mt-6 mb-14">
+          <span className={`text-sm font-medium ${!yearly ? "text-themed" : "text-themed-muted"}`}>
             Monthly
           </span>
           <Toggle
@@ -2509,210 +2545,206 @@ export default function LandingPage() {
             ariaLabel="Toggle yearly billing"
             tone="blue"
           />
-          <span className={`text-sm font-medium ${yearly ? "text-gray-900" : "text-gray-500"}`}>
+          <span className={`text-sm font-medium ${yearly ? "text-themed" : "text-themed-muted"}`}>
             Yearly
-            <span className="ml-1.5 text-xs text-emerald-600 font-semibold">Save up to 29%</span>
+            <span className="ml-1.5 text-xs text-[var(--color-success)] font-semibold">save up to {ANNUAL_DISCOUNT_PERCENT_MAX}%</span>
           </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 max-w-6xl mx-auto items-stretch">
-          {/* Free Plan card (left) */}
-          <motion.div
-            initial={mounted && !isMobile ? "hidden" : false}
-            whileInView="visible"
-            viewport={{ once: true, amount: 0.2 }}
-            variants={fadeUp}
-            className="relative rounded-3xl border border-gray-200 bg-white p-8 flex flex-col shadow-sm md:mt-6"
-          >
-            <h3 className="text-3xl font-bold text-gray-900 leading-none">Free</h3>
-            <p className="text-sm text-gray-400 mt-2 mb-6">After your {TRIAL_FREE_POSTS} free posts</p>
-            <div className="flex items-baseline">
-              <span className="text-6xl font-extrabold text-gray-900 leading-none tracking-tight">$0</span>
-              <span className="text-gray-400 text-sm ml-2">/forever</span>
-            </div>
+        {/* ══ THE FREE TRIAL IS ITS OWN CARD ═══════════════════════════════
+            Owner, 2026-08-10: *"at the end of the flow, free trial should be
+            its own card"*, and — a factual correction, not a rewording —
+            *"it's not a seven-day free trial. It's a five-posting auto-posting
+            trial with auto warm-up. Basically when they sign up for the free
+            trial, they book a call with my partner Benson and then Benson
+            connects all their accounts and then posts five videos and warms
+            them up automatically across the platforms for them."*
 
-            <ul className="flex flex-col gap-3 text-sm text-gray-600 mt-8">
-              {PLAN_LANDING_INCLUDED.free.map((item) => (
-                <li key={item} className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-gray-400 shrink-0" />
-                  {item}
-                </li>
-              ))}
-            </ul>
+            The offer is concierge onboarding toward FIVE VIDEOS, and as of the
+            owner's 2026-08-15 ruling (*"for trial contradctions fix them it
+            should be 5 free psots"*) that is also the whole of the ENFORCED
+            rule: `lib/trial-gate.ts`'s `needsTrialDecision` and `isTrialFunded`
+            both end on the post count and nothing else. There is no clock.
+            `lib/auth.ts` still stamps `trialEndsAt`, but only as the marker
+            that this account HAS a trial — nothing compares it to `now`.
 
-            <div className="mt-auto pt-6">
-              <div className="border-t border-gray-100 pt-4">
-                <p className="text-xs font-medium uppercase tracking-wider text-gray-400 mb-2.5">Not included</p>
-                <ul className="flex flex-col gap-1.5 text-xs text-gray-400">
-                  {PLAN_LANDING_NOT_INCLUDED_FREE.map((item) => (
-                    <li key={item} className="flex items-center gap-2">
-                      <X className="w-3 h-3 text-gray-300 shrink-0" />
+            This card used to claim "not a countdown" while a 7-day bound was
+            live, which was simply false for any creator sitting on 4 posts past
+            day 7. The fix was to delete the clock, not reword the promise. The
+            one bound is stated here, sourced from `app/trial-copy.ts`, so this
+            card and lib/trial-gate.ts cannot drift again.
+
+            `lib/trial-posts.ts` counts posts that ACTUALLY PUBLISHED and
+            `TRIAL_FREE_POSTS` ends the trial; platform fan-out is free, so
+            one video to four platforms is one of the five.
+            lib/creator/partner-call.ts still forces the booking gate before a
+            PRO/MAX creator can publish.
+
+            ⚠️ NOTHING ON THIS PAGE MAY PROMISE CREDITS DURING THE TRIAL. A
+            trialing account has no balance, no meter and no credit check
+            anywhere (`isCreditMeteredUser`, lib/credits/plans.ts) — copy that
+            offers "30 credits to start" would be describing a system the
+            account is not in. */}
+        <div className="mx-auto mb-6 max-w-4xl border-2 border-[var(--color-primary)] bg-[var(--surface)] p-6 md:p-8">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="inline-flex items-center gap-1.5 bg-[var(--accent-fill)] px-3 py-1.5 font-mono text-micro uppercase text-white">
+              <Sparkles className="w-3 h-3" />
+              Start here
+            </span>
+            <h3 className="text-heading-2 text-themed">Your first {TRIAL_FREE_POSTS} videos, free</h3>
+          </div>
+          <p className="mt-3 text-sm md:text-base text-themed-muted">
+            {/* ⚠️ `{" "}` IS LOAD-BEARING. JSX trims a JSXText child's leading
+                whitespace per SOURCE LINE — this text starts a new line after
+                the sentence's closing `}`, so a literal space here is
+                silently eaten and the DOM reads "...no time limit.Posted..."
+                with no space. Caught by screenshot review, 2026-08-15. */}
+            {TRIAL_LIMIT_SENTENCE}{" "}
+            Posted and warmed up across your platforms, done for you by our partner Benson: you don&apos;t connect anything yourself.
+          </p>
+          <ol className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              "Sign up, no card.",
+              "Book a call with Benson, our partner.",
+              "He connects all your accounts on the call.",
+              `He posts ${TRIAL_FREE_POSTS} videos and auto-warms them up.`,
+            ].map((stepText, i) => (
+              <li key={stepText} className="border-t border-[var(--hairline)] pt-3">
+                <span className="nums font-mono text-micro uppercase text-themed-dim">
+                  {String(i + 1).padStart(2, "0")}
+                </span>
+                <p className="mt-1.5 text-sm text-themed">{stepText}</p>
+              </li>
+            ))}
+          </ol>
+          <div className="mt-7 flex flex-wrap items-center gap-4">
+            <Link
+              href="/register"
+              className="inline-block bg-[var(--accent-fill)] px-8 py-3.5 text-sm font-semibold text-white transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)]"
+            >
+              Claim your {TRIAL_FREE_POSTS} free videos
+            </Link>
+            <p className="text-xs text-themed-dim">
+              Free until the fifth video goes out. Cancel anytime.
+            </p>
+          </div>
+        </div>
+
+        {/* THREE cards. LITE IS BACK (owner, 2026-08-10: *"where is the light
+            plan? Light plan should be a card as well. I already told you all
+            this before."*), reversing the 2026-08-04 instruction to pull it
+            from acquisition. Nothing about the tier changed — it was never
+            removed from lib/pricing-display.ts, lib/plan-features.ts, /pricing
+            or /pricing/decide; only this page had stopped rendering it. Every
+            card below is driven by the same records, so a tier cannot be
+            advertised with numbers no other surface agrees with. */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-6xl mx-auto items-stretch">
+          {([
+            { key: "lite", name: "Lite", Icon: Zap, badge: "", featured: false },
+            { key: "pro", name: "Pro", Icon: Sparkles, badge: "MOST POPULAR", featured: true },
+            { key: "max", name: "Max", Icon: Rocket, badge: "POWER CREATOR", featured: false },
+          ] as const).map((card) => (
+            <motion.div
+              key={card.key}
+              initial={mounted && !isMobile ? "hidden" : false}
+              whileInView="visible"
+              viewport={{ once: true, amount: 0.2 }}
+              variants={fadeUp}
+              className={`relative bg-[var(--surface)] p-8 flex flex-col ${card.featured ? "z-10 border-2 border-[var(--color-primary)]" : "border border-[var(--hairline)] md:mt-6"}`}
+            >
+              {card.badge ? (
+                <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 bg-[var(--accent-fill)] text-white font-mono text-micro uppercase px-4 py-1.5 whitespace-nowrap inline-flex items-center gap-1.5">
+                  <card.Icon className="w-3 h-3" />
+                  {card.badge}
+                </div>
+              ) : null}
+              <h3 className="text-heading-2 text-themed">{card.name}</h3>
+              <p className="text-sm text-themed-dim mt-2 mb-6">{PLAN_CARD_TAGLINES[card.key]}</p>
+              <div className="flex items-baseline">
+                <span className="nums text-5xl xl:text-6xl font-extrabold text-themed leading-none tracking-tight">
+                  {vidsForPrice(yearly ? PRICING[card.key].yearlyMonthly : PRICING[card.key].monthly)}
+                </span>
+                <span className="ml-2 text-xl font-bold text-themed">
+                  UGC videos<span className="text-sm font-medium text-themed-dim"> /mo</span>
+                </span>
+              </div>
+              {/* ⚠️ THAT HEADLINE IS A PRICE IN VIDEO-UNITS, NOT A CAPACITY.
+                  `vidsForPrice` divides the MONTHLY PRICE by UGC_VIDEO_RATE
+                  ($25) — "Pro costs about what 6 videos pay you". It is not,
+                  and has never been, a cap on videos per month; the real
+                  posting ceiling is `PLAN_LIMITS[tier].postsPerDay`, which the
+                  bullets below print. Reading it as a cap is what makes "6 UGC
+                  videos /mo" look like it contradicts 5 videos a DAY. It
+                  doesn't — they are different quantities, so this line says
+                  which one it is. */}
+              <p className="text-sm mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                <span className="text-themed-muted">${formatPrice(yearly ? PRICING[card.key].yearlyMonthly : PRICING[card.key].monthly)}/mo</span>
+                <span className="text-themed-dim" aria-hidden="true">&middot;</span>
+                {yearly ? (
+                  <span className="text-[var(--color-success)]">${PRICING[card.key].yearlyTotal.toLocaleString("en-US")}/year billed annually &middot; {PRICING[card.key].annualDiscountPercent}% off</span>
+                ) : (
+                  <span className="text-themed-dim">Billed monthly</span>
+                )}
+              </p>
+              <p className="mt-1 font-mono text-micro uppercase text-themed-dim">
+                what {vidsForPrice(yearly ? PRICING[card.key].yearlyMonthly : PRICING[card.key].monthly)} videos pay you, not a video limit
+              </p>
+              <PlanEarningsBadge plan={card.key} className="mt-3" />
+
+              {/* Both lists come from lib/pricing-display.ts. The Max card used
+                  to carry a HAND-WRITTEN array beside a Pro card reading from
+                  the shared record, and that asymmetry is exactly how the two
+                  drifted.
+
+                  ⚠️ THE DISABLED-FEATURE ROWS THAT LITERAL CARRIED ARE
+                  PRESERVED HERE VERBATIM, because
+                  app/__tests__/landing-no-ai-feedback.test.ts requires this
+                  file's raw source to still contain them — that is what makes
+                  re-enabling those features a revert rather than an
+                  archaeology exercise. They are ABSENT from
+                  `PLAN_LANDING_INCLUDED.max`, which is what renders:
+
+                    "25 auto-warmups per day",                      (auto-warmup UI disabled)
+                    "AI Video Feedback — brain-response scoring",   (AI Video Feedback UI disabled, pending re-enable)
+                    "Free creator portfolio website",              (portfolio generation UI disabled, pending re-enable)
+              */}
+              <ul className="flex flex-col gap-3 text-sm text-themed mt-8">
+                {PLAN_LANDING_INCLUDED[card.key].map((item) => (
+                  <li key={item} className="flex items-center gap-2.5">
+                    <Check className="w-4 h-4 text-[var(--color-primary)] shrink-0" />
+                    {item}
+                  </li>
+                ))}
+              </ul>
+
+              {/* Lite is the one tier with real absences, and saying so is the
+                  honest option. ⬅️ 2026-08-15: the absences CHANGED. They used
+                  to be four software features (view refreshes, Drive import,
+                  the scraper, the research agent); LITE has all four now, and
+                  `PLAN_LANDING_NOT_INCLUDED_LITE` lists the two that are real —
+                  boosted campaigns and credits. The list is rendered from that
+                  constant, so this card follows the ruling automatically. */}
+              {card.key === "lite" ? (
+                <ul className="flex flex-col gap-2 text-sm text-themed-dim mt-5 border-t border-[var(--hairline)] pt-5">
+                  {PLAN_LANDING_NOT_INCLUDED_LITE.map((item) => (
+                    <li key={item} className="flex items-center gap-2.5">
+                      <X className="w-4 h-4 shrink-0" />
                       {item}
                     </li>
                   ))}
                 </ul>
-                <p className="text-xs text-gray-400 mt-4 italic">Your plan when the trial ends, no action needed.</p>
+              ) : null}
+
+              <div className="mt-auto pt-6">
+                <Link
+                  href={`/register?plan=${card.key}`}
+                  className={`block py-3.5 text-center text-sm font-semibold transition-colors duration-state ease-state ${card.featured ? "bg-[var(--accent-fill)] text-white hover:bg-[var(--color-primary-hover)]" : "border border-[var(--border-strong)] text-themed hover:bg-[var(--surface-hover)]"}`}
+                >
+                  Choose {card.name}
+                </Link>
               </div>
-            </div>
-          </motion.div>
-
-          {/* Creator Pro plan (center — hero) */}
-          <motion.div
-            initial={mounted && !isMobile ? "hidden" : false}
-            whileInView="visible"
-            viewport={{ once: true, amount: 0.2 }}
-            variants={fadeUp}
-            className="relative z-10 rounded-3xl border-2 border-blue-300 p-8 flex flex-col shadow-2xl shadow-blue-500/10 ring-1 ring-blue-100"
-            style={{ background: "linear-gradient(to bottom, #eff6ff, #ffffff)" }}
-          >
-            <div
-              className="absolute -top-3.5 left-1/2 -translate-x-1/2 text-white text-[11px] font-bold tracking-wide px-4 py-1.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 shadow-lg shadow-blue-500/30"
-              style={{ backgroundColor: "#2563eb" }}
-            >
-              <Sparkles className="w-3 h-3" />
-              MOST POPULAR
-            </div>
-            <h3 className="text-3xl font-bold text-blue-700 leading-none">Pro</h3>
-            <p className="text-sm text-gray-400 mt-2 mb-6">{PLAN_CARD_TAGLINES.pro}</p>
-            <div className="flex items-baseline">
-              <span className="text-5xl xl:text-6xl font-extrabold text-gray-900 leading-none tracking-tight">
-                {vidsForPrice(yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly)}
-              </span>
-              <span className="ml-2 text-xl font-bold text-gray-700">
-                UGC videos<span className="text-sm font-medium text-gray-400"> /mo</span>
-              </span>
-            </div>
-            <p className="text-sm text-gray-500 mt-2">
-              ${yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly}/mo — the price of{" "}
-              {vidsForPrice(yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly)} UGC videos at ${UGC_VIDEO_RATE} each
-            </p>
-            {yearly ? (
-              <p className="text-sm text-emerald-600 mt-1">${PRICING.pro.yearlyTotal}/year billed annually</p>
-            ) : (
-              <p className="text-sm text-gray-400 mt-1">Billed monthly</p>
-            )}
-            <PlanEarningsBadge plan="pro" className="mt-3" />
-
-            <ul className="flex flex-col gap-3 text-sm text-gray-700 mt-8">
-              {PLAN_LANDING_INCLUDED.pro.map((item) => (
-                <li key={item} className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-blue-500 shrink-0" />
-                  {item}
-                </li>
-              ))}
-            </ul>
-
-            <div className="mt-auto pt-6 flex items-center gap-2 text-xs font-medium text-blue-600">
-              <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              Everything here is included in your free trial
-            </div>
-          </motion.div>
-
-          {/* Ripple Max plan (right) */}
-          <motion.div
-            initial={mounted && !isMobile ? "hidden" : false}
-            whileInView="visible"
-            viewport={{ once: true, amount: 0.2 }}
-            variants={fadeUp}
-            className="relative rounded-3xl border border-blue-200 p-8 flex flex-col shadow-sm md:mt-6"
-            style={{ background: "linear-gradient(to bottom, #eff6ff, #ffffff)" }}
-          >
-            <div
-              className="absolute -top-3.5 left-1/2 -translate-x-1/2 text-white text-[11px] font-bold tracking-wide px-4 py-1.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 shadow-lg shadow-blue-500/30"
-              style={{ backgroundColor: "#2563eb" }}
-            >
-              <Rocket className="w-3 h-3" />
-              POWER CREATOR
-            </div>
-            <h3 className="text-3xl font-bold text-blue-700 leading-none">Max</h3>
-            <p className="text-sm text-gray-400 mt-2 mb-6">{PLAN_CARD_TAGLINES.max}</p>
-            <div className="flex items-baseline">
-              <span className="text-5xl xl:text-6xl font-extrabold text-gray-900 leading-none tracking-tight">
-                {vidsForPrice(yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly)}
-              </span>
-              <span className="ml-2 text-xl font-bold text-gray-700">
-                UGC videos<span className="text-sm font-medium text-gray-400"> /mo</span>
-              </span>
-            </div>
-            <p className="text-sm text-gray-500 mt-2">
-              ${yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly}/mo — the price of{" "}
-              {vidsForPrice(yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly)} UGC videos at ${UGC_VIDEO_RATE} each
-            </p>
-            {yearly ? (
-              <p className="text-sm text-emerald-600 mt-1">${PRICING.max.yearlyTotal}/year billed annually</p>
-            ) : (
-              <p className="text-sm text-gray-400 mt-1">Billed monthly</p>
-            )}
-            <PlanEarningsBadge plan="max" className="mt-3" />
-
-            <ul className="flex flex-col gap-3 text-sm text-gray-700 mt-8">
-              {[
-                "40 posts per day",
-                "10 UGC deals",
-                "5 view refreshes per day",
-                // "25 auto-warmups per day", // (hidden: auto-warmup feature disabled in UI)
-                // "AI Video Feedback — brain-response scoring", // (hidden: AI Video Feedback disabled in UI, pending re-enable)
-                "Video inspiration scraper",
-                "AI research agent",
-                // "Free creator portfolio website ($50 value)", // (hidden: portfolio generation disabled in UI, pending re-enable)
-                "Priority support",
-              ].map((item) => (
-                <li key={item} className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-blue-500 shrink-0" />
-                  {item}
-                </li>
-              ))}
-            </ul>
-
-            <div className="mt-auto pt-6">
-              <Link
-                href="/register"
-                className="block text-center py-3.5 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity shadow-lg shadow-blue-500/30"
-                style={{ backgroundColor: "#2563eb" }}
-              >
-                Start free trial
-              </Link>
-              <p className="text-center text-xs text-gray-400 mt-3">Your {TRIAL_SHORT_LABEL} start on Max. Cancel anytime.</p>
-            </div>
-          </motion.div>
-
-        </div>
-
-        {/* Brand / enterprise band */}
-        <div className="max-w-5xl mx-auto mt-6">
-          <motion.div
-            initial={mounted && !isMobile ? "hidden" : false}
-            whileInView="visible"
-            viewport={{ once: true, amount: 0.2 }}
-            variants={fadeUp}
-            className="relative border border-blue-200 rounded-2xl p-6 md:p-8 flex flex-col md:flex-row md:items-center gap-5 md:gap-8"
-            style={{ background: "linear-gradient(to right, #eff6ff, #ffffff)" }}
-          >
-            <div className="flex-1">
-              <div
-                className="inline-flex items-center gap-1.5 text-white text-xs font-bold px-3 py-1 rounded-full mb-3"
-                style={{ backgroundColor: "#2563eb" }}
-              >
-                <Building2 className="w-3 h-3" />
-                FOR BRANDS
-              </div>
-              <h3 className="text-3xl font-bold text-gray-900">Brand: Custom Pricing</h3>
-              <p className="text-sm text-gray-500 mt-1 max-w-2xl">
-                Per-seat pricing for your team: UGC deal management, creator payments, content
-                approval, analytics dashboard, pay cycles, team management, leaderboards &amp;
-                content briefs.
-              </p>
-            </div>
-            <a
-              href={process.env.NEXT_PUBLIC_CALENDLY_URL ?? "#pricing"}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="shrink-0 text-center py-3 px-6 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity"
-              style={{ backgroundColor: "#2563eb" }}
-            >
-              Contact Sales
-            </a>
-          </motion.div>
+            </motion.div>
+          ))}
         </div>
       </section>
 

@@ -67,7 +67,7 @@ const PURPOSE_BY_LENS: Record<MessagingLens, (label: string) => string> = {
 
 const META: Record<
   MessagingPlatform,
-  { label: string; icon: typeof MessageSquare; oauthPath: string }
+  { label: string; icon: typeof MessageSquare; oauthPath: string; accent: string }
 > = {
   DISCORD: {
     label: "Discord",
@@ -193,7 +193,7 @@ export function MessagingIntegrationCard({
     <div className="surface-card p-5">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <Icon className="h-5 w-5 text-[var(--color-primary)]" />
+          <Icon className={`h-5 w-5 ${meta.accent}`} />
           <div>
             <h3 className="text-body-sm font-semibold text-themed">
               {meta.label}

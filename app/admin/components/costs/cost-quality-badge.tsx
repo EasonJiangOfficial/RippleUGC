@@ -71,6 +71,13 @@ const QUALITY_CLASSES: Record<CostDataQuality, string> = {
   "derived-retained-data": "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]",
   "snapshot-estimate": "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]",
   "allocated-estimate": "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]",
+  // Revenue-side qualities on the SAME trust ladder: a known amount reads
+  // neutral, a guessed one reads warning. "Legacy" is a cohort default but a
+  // KNOWN figure, so it stays neutral — only "List est." is a guess.
+  "billed-exact": "bg-[var(--surface-hover)] text-themed",
+  "list-price": "bg-[var(--surface-hover)] text-themed",
+  "legacy-price": "bg-[var(--surface-hover)] text-themed",
+  "list-price-estimate": "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]",
   unavailable: "bg-[var(--surface-hover)] text-themed-dim",
 };
 

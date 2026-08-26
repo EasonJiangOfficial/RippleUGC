@@ -872,6 +872,21 @@ export function PostPlannerTable({
   );
 
   /**
+   * ⛳ IS THIS ROW'S CAMPAIGN BOOSTED? (owner, 2026-08-14 — "the boosted ones
+   * should look different"). Same lookup source as the callbacks above, so a
+   * row can never disagree with its own campaign about its fulfilment.
+   * False for a placeholder/unattached row — renders no mark, matching
+   * `campaignNameFor`.
+   */
+  const campaignBoostedFor = useCallback(
+    (campaignId: string | null | undefined): boolean => {
+      if (!campaignId) return false;
+      return campaigns.find((c) => c.id === campaignId)?.fulfilment === "BOOSTED";
+    },
+    [campaigns],
+  );
+
+  /**
    * Campaign ORG for a row. Scopes the send-clips gate to the same org the
    * server HAND_OFF scopes it to, so an editor assigned in another community
    * can no longer light the button up on this brand's row and then 403.
@@ -2020,6 +2035,22 @@ export function PostPlannerTable({
        * there would make clicking a row look broken.
        */
       openAfterCreate = false,
+      /**
+       * Extra discriminator for the in-flight key, for the ONE case where the
+       * resolved timestamp is not unique per press.
+       *
+       * `nextAddRowSlot` searches 09:00-23:00 across a 14-day lookahead and,
+       * when every slot is taken, deliberately falls back to today 23:00 —
+       * its docblock accepts a duplicate timestamp because it wants
+       * "press the button, get a row" to be UNCONDITIONALLY true. But the key
+       * below is built from that timestamp, so on exactly that path two
+       * presses compute the same key and the second is swallowed as a
+       * double-click. That silently breaks the guarantee the module states.
+       * Found by a Codex review; low severity (it needs all 210 searched slots
+       * occupied) but it is a real contradiction, so the caller passes a
+       * per-press value there and only there.
+       */
+      dedupeSalt?: string,
     ): Promise<void> => {
       // In-flight guard: a single + Add button is keyed by its
       // (campaignId, slotIndex) so the user can click into different
@@ -2446,6 +2477,7 @@ export function PostPlannerTable({
                   }
                   brandColor={campaignColorFor(post.campaignId)}
                   campaignName={campaignNameFor(post.campaignId)}
+                  campaignBoosted={campaignBoostedFor(post.campaignId)}
                   brandId={campaignBrandIdFor(post.campaignId)}
                   isPlaceholder={isPlaceholderRow(post.id)}
                   onDeleteRequest={() =>
@@ -2660,6 +2692,7 @@ export function PostPlannerTable({
                     pendingPhase={pendingPhase}
                     onDeleteRequest={handleRowDeleteRequest}
                     campaignNameFor={campaignNameFor}
+                    campaignBoostedFor={campaignBoostedFor}
                     campaignBrandIdFor={campaignBrandIdFor}
                     isShowAll={isShowAll(phaseGroup.phase, brand.key, showAllSet)}
                     onToggleShowAll={() =>
@@ -2928,6 +2961,9 @@ interface BrandTableProps {
   /** Same campaign-name lookup the flat view uses — a brand can hold several
    *  campaigns, so the group header's `brand.label` alone doesn't say which. */
   campaignNameFor: (campaignId: string | null | undefined) => string | null;
+  /** ⛳ Boosted lookup. A brand group can hold a MIX of boosted and normal
+   *  campaigns, so this is resolved PER ROW, never on the group. */
+  campaignBoostedFor: (campaignId: string | null | undefined) => boolean;
   /** Campaign org lookup — scopes the row's send-clips gate. */
   campaignBrandIdFor: (campaignId: string | null | undefined) => string | null;
   pendingPhase: ReadonlyMap<string, CreativePhase>;
@@ -2949,6 +2985,7 @@ function BrandTable({
   onScheduleChange,
   onFootageUpdate,
   campaignNameFor,
+  campaignBoostedFor,
   campaignBrandIdFor,
   pendingPhase,
   onDeleteRequest,
@@ -3020,6 +3057,7 @@ function BrandTable({
                     onFootageUpdate={(patch) => onFootageUpdate(post.id, patch)}
                     brandColor={brand.color}
                     campaignName={campaignNameFor(post.campaignId)}
+                    campaignBoosted={campaignBoostedFor(post.campaignId)}
                     brandId={campaignBrandIdFor(post.campaignId)}
                     isPlaceholder={isPlaceholderRow(post.id)}
                     onDeleteRequest={() => onDeleteRequest(post as ApiPost)}
@@ -3177,6 +3215,7 @@ function Row({
   onFootageUpdate,
   brandColor,
   campaignName,
+  campaignBoosted,
   brandId,
   isPlaceholder,
   onDeleteRequest,
@@ -3258,7 +3297,18 @@ function Row({
       className={`group relative grid grid-cols-[28px_minmax(0,1fr)_auto] gap-x-2.5 gap-y-1 sm:grid-cols-[28px_minmax(0,3fr)_minmax(110px,1fr)_minmax(130px,165px)] sm:gap-3 px-2.5 py-2 text-xs items-center transition-colors border-b ${
         isPlaceholder
           ? "border-dashed border-themed bg-transparent text-themed-muted hover:bg-[var(--surface-hover)] cursor-pointer"
-          : `border-themed bg-[var(--surface)] hover:bg-[var(--surface-hover)] ${dragEnabled ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`
+          : `border-themed ${
+              // ⛳ A BOOSTED ROW IS A DIFFERENT KIND OF ROW (owner, 2026-08-14:
+              // "when a creator shows boosted it should change the color, or
+              // show some kind of effect"). A tag alone made it a LABELLED
+              // version of the same thing; a tinted ground makes the boosted
+              // rows a visibly separate population on the board. It is never
+              // the only signal — the mark on the title line carries the same
+              // fact in shape and in words.
+              campaignBoosted
+                ? "bg-[color-mix(in_srgb,var(--color-primary)_6%,var(--surface))] hover:bg-[color-mix(in_srgb,var(--color-primary)_11%,var(--surface))]"
+                : "bg-[var(--surface)] hover:bg-[var(--surface-hover)]"
+            } ${dragEnabled ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`
       } ${isDragging ? "overlay-shadow rounded-md border-b-0" : ""}`}
     >
       {/* Drag-handle visual cue. The actual drag listeners live on the
@@ -3313,18 +3363,30 @@ function Row({
       </div>
 
       <div role="cell" className="col-span-2 sm:col-span-1 min-w-0">
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onClick();
-          }}
-          className={`text-left w-full truncate rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--background)] ${
-            isPlaceholder ? "text-themed-dim italic" : "text-themed font-medium"
-          }`}
-        >
-          {isPlaceholder ? "Click to fill slot" : rowTitle(post)}
-        </button>
+        {/* ⛳ THE BOOSTED MARK SITS ON THE TITLE LINE (owner, 2026-08-14: "the
+            boosted ones should look different"). It used to hang off the end
+            of the campaign tag below — an 11px dim caption whose campaign name
+            truncates first, so on a long board the one fact that changes what a
+            post COSTS and WHO publishes it was the quietest thing in the row.
+            `shrink-0` so a long title can never squeeze it out. One shared mark
+            — see components/posts/BoostedMark.tsx. */}
+        <div className="flex min-w-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onClick();
+            }}
+            className={`text-left min-w-0 flex-1 truncate rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--background)] ${
+              isPlaceholder ? "text-themed-dim italic" : "text-themed font-medium"
+            }`}
+          >
+            {isPlaceholder ? "Click to fill slot" : rowTitle(post)}
+          </button>
+          {campaignBoosted && !isPlaceholder && (
+            <BoostedMark className="shrink-0" />
+          )}
+        </div>
         {/* Campaign tag — owner, 2026-08-12: "put back the tag of what
             campaign the vid belongs to". A colour stripe alone isn't
             identity on a board with several campaigns; this reuses the same

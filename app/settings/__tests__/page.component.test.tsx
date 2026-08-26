@@ -75,6 +75,9 @@ function tabLabels() {
   return screen.queryAllByRole("tab").map((el) => el.textContent);
 }
 
+const discordCards = () =>
+  screen.queryAllByTestId("discord-connection-card").length;
+
 // Membership claim shapes exactly as lib/auth.ts writes them.
 const ownsCommunity = { brandId: "org-c", role: "OWNER", orgType: "COMMUNITY" };
 const ownsBrand = { brandId: "org-b", role: "OWNER", orgType: "BRAND" };

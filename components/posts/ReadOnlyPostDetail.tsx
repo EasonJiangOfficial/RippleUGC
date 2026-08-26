@@ -64,6 +64,9 @@ const STATE_LABEL: Record<ViewerEditorState, { label: string; className: string 
   },
 };
 
+/** Media letterbox — the frame both the video and the reference share. */
+const LETTERBOX = "aspect-video w-full overflow-hidden rounded-xl bg-black/80";
+
 export function EditorStateTag({
   state,
   className,
@@ -71,12 +74,11 @@ export function EditorStateTag({
   readonly state: ViewerEditorState;
   readonly className?: string;
 }) {
-  const tone = EDITOR_STATE[state] ?? EDITOR_STATE.NOT_STARTED;
+  const tone = STATE_LABEL[state] ?? STATE_LABEL.NOT_STARTED;
   return (
     <span
-      className={`inline-flex items-center gap-1.5 font-mono text-micro uppercase ${tone.className} ${className ?? ""}`}
+      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${tone.className} ${className ?? ""}`}
     >
-      <span className="h-[7px] w-[7px] shrink-0 bg-current" aria-hidden="true" />
       {tone.label}
     </span>
   );

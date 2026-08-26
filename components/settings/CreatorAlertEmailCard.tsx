@@ -102,9 +102,7 @@ export function CreatorAlertEmailCard() {
           checked={enabled ?? true}
           onChange={handleToggle}
           disabled={saving || enabled === null}
-          onChange={(e) => handleToggle(e.target.checked)}
-          aria-label="Creator alert emails"
-          className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--color-primary)] disabled:opacity-50"
+          ariaLabel="Creator alert emails"
         />
       </div>
     </Card>

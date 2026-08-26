@@ -48,7 +48,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import { Avatar } from "@/components/ui/Avatar";
 import { StatCard } from "@/components/ui/StatCard";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -321,7 +320,7 @@ function ViewerStatsCard({ row }: { row: MemberLeaderboardRow }) {
       <div className="space-y-4 p-4">
         <div className="flex items-center gap-3">
           <RankBadge rank={row.rank} />
-          <Avatar name={row.name} src={row.image} size={40} />
+          <Avatar name={row.name} image={row.image} size={10} />
           <div className="min-w-0 flex-1">
             {/* No "You" badge here — the card is titled "Your stats" and the
                 badge lives on the viewer's ROSTER entry, so exactly one renders. */}
