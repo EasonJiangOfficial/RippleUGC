@@ -351,8 +351,6 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
         <WorkspacePeriodTabs value={period} onChange={setPeriod} />
       </div>
 
-      <WorkspaceOverviewTiles tiles={overviewTiles} loading={loading} columns={overviewColumns} />
-
       {/* MERGE NOTE: the alert card and `overviewColumns` arrived on two
           different branches and conflicted here. Both are kept. The literal
           `columns={7}` the alert branch carried is deliberately NOT restored —
