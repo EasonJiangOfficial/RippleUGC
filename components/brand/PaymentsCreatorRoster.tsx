@@ -49,6 +49,7 @@ import { ManualMatchPanel } from "@/components/campaigns/ManualMatchPanel";
 import { brandMatchPanelEndpoints } from "@/components/brand/BrandVideoMatchingSection";
 import { formatHandle } from "@/lib/platform-display";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+import { formatCompactCount } from "@/lib/format-views";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -170,9 +171,10 @@ function fmtMoney(n: number): string {
 }
 
 function fmtViews(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
+  if (n < 1_000) return n.toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 /** Views are considered STALE for pay-snapshot purposes after 6 hours. */
