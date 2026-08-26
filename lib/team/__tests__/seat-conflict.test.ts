@@ -103,7 +103,7 @@ describe("the platform-org pool seat", () => {
     state.rows = [
       { userId: USER, brandId: "org-ripple", role: "EDITOR", isPlatformOrg: true },
     ];
-    expect(await findCrossOrgConfinedSeat("org-B", USER)).toBeNull();
+    expect(await findCrossOrgConfinedSeat("org-B", USER, "EDITOR")).toBeNull();
   });
 
   it("…for HEAD_EDITOR too", async () => {
@@ -115,7 +115,7 @@ describe("the platform-org pool seat", () => {
         isPlatformOrg: true,
       },
     ];
-    expect(await findCrossOrgConfinedSeat("org-B", USER)).toBeNull();
+    expect(await findCrossOrgConfinedSeat("org-B", USER, "EDITOR")).toBeNull();
   });
 
   it("⛔ STILL blocks a platform VA seat — /va has no oldest-seat preference", async () => {
@@ -125,15 +125,21 @@ describe("the platform-org pool seat", () => {
     state.rows = [
       { userId: USER, brandId: "org-ripple", role: "VA", isPlatformOrg: true },
     ];
-    expect(await findCrossOrgConfinedSeat("org-B", USER)).toBe("VA");
+    expect(await findCrossOrgConfinedSeat("org-B", USER, "EDITOR")).toBe("VA");
   });
 
   it("⛔ STILL blocks a SECOND BRAND seat, exemption or not", async () => {
+    // The target role is VA on purpose: `conflictingRolesFor` (production,
+    // 2026-08) narrowed an EDITOR grant to conflict with VA seats only —
+    // editor seats co-exist, which the tx case below pins. A VA grant is the
+    // case where the platform-org exemption is actually load-bearing, and what
+    // this case exists to prove is that the exemption swallows the PLATFORM
+    // seat and NOT the real brand seat behind it.
     state.rows = [
       { userId: USER, brandId: "org-ripple", role: "EDITOR", isPlatformOrg: true },
       { userId: USER, brandId: "org-A", role: "EDITOR" },
     ];
-    expect(await findCrossOrgConfinedSeat("org-B", USER)).toBe("EDITOR");
+    expect(await findCrossOrgConfinedSeat("org-B", USER, "VA")).toBe("EDITOR");
   });
 });
 
@@ -284,6 +290,15 @@ describe("findCrossOrgConfinedSeatTx (in-transaction variant)", () => {
         userId: USER,
         role: { in: ["VA"] },
         brandId: { not: "org-B" },
+        // Production's platform-org pool carve-out (2026-08-11): a platform-org
+        // EDITOR/HEAD_EDITOR seat is the general pool, not "another Ripple
+        // team", so it must not block a brand or community invite.
+        NOT: {
+          AND: [
+            { brand: { isPlatformOrg: true } },
+            { role: { in: ["EDITOR", "HEAD_EDITOR"] } },
+          ],
+        },
       },
       select: { role: true },
     });
