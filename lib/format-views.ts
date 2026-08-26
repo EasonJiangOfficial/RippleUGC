@@ -80,6 +80,16 @@ export const NO_VIEW_READING = "—";
  * page. `lib/portfolio/live-examples.ts` keeps its own `formatViewsDisplay`
  * on purpose — it strips a trailing ".0" ("1M", not "1.0M"), a different
  * display contract, not a fifth copy of this one.
+ *
+ * SUB-1K IS SETTLED — DO NOT "UNIFY" IT. Callers wrap this with five different
+ * sub-1K branches (`String(n)`, `n.toLocaleString()`,
+ * `Math.round(n).toLocaleString()`, …), which reads as an inconsistency and is
+ * not one: below 1,000 none of them groups digits, so for a non-negative
+ * INTEGER — the only thing those surfaces render — all five are byte-identical.
+ * They separate only on fractions and on negatives at or beyond 1,000, and each
+ * of those reaches exactly the surfaces that document a deliberate choice about
+ * it. `__tests__/sub-1k-rendering.test.ts` pins both the agreement and the
+ * disagreement; read it before changing any wrapper's sub-1K branch.
  */
 const COMPACT_UNITS = [
   { div: 1_000_000_000, suffix: "B" },
