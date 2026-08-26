@@ -86,6 +86,28 @@ export const PHANTOM_MERGE_PLATFORMS: readonly string[] = ["FACEBOOK", "TIKTOK"]
  */
 export const PHANTOM_MERGE_RACE_LOST = "phantom-merge-race-lost";
 
+/**
+ * Thrown inside the merge transaction when the PHANTOM is no longer the row
+ * the pre-flight guards approved.
+ *
+ * `PHANTOM_MERGE_RACE_LOST` above guards the TWIN. Nothing guarded the
+ * phantom itself: it was deleted by primary key alone, on state read outside
+ * the transaction. The three worker services run this sync concurrently, so
+ * in that gap another process can PROMOTE the phantom onto the native id
+ * (it stops being a phantom and becomes the real row), RELINK it to a
+ * different `scheduledPostTargetId`, or record real views onto it. Deleting
+ * by id then destroys the new link, the new views, or the promoted row — and
+ * writes the STALE target and stale pay snapshot onto the twin. The twin is
+ * still unlinked, so `linked.count === 1`, no P2002 is raised, and neither
+ * the race-lost path nor the error log fires. The loss is silent.
+ *
+ * The delete is therefore a compare-and-swap too: it re-asserts every field
+ * the guards relied on (`platformPostId`, `scheduledPostTargetId`,
+ * `viewCount = 0`, `viewsSyncedAt IS NULL`) inside the transaction, and
+ * throws this when the row moved, rolling the whole merge back.
+ */
+export const PHANTOM_MERGE_PHANTOM_CHANGED = "phantom-merge-phantom-changed";
+
 export type VettedMergeRefusal =
   | "outside-window"
   | "phantom-too-new"
