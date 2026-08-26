@@ -49,6 +49,7 @@ import { MAX_PAY_RATE, MAX_PAY_VIEWS } from "@/lib/pay-validation";
 // The PURE constants module, deliberately NOT "@/lib/view-freeze" — that one
 // imports PrismaClient and this is a client component.
 import { DEFAULT_VIEW_FREEZE_DAYS } from "@/lib/view-freeze-defaults";
+import { formatCompactCount } from "@/lib/format-views";
 
 /** How the CPM lane composes against the base+bonus lane. */
 export type CpmMode = "ADD" | "REPLACE";
@@ -153,9 +154,10 @@ export function hasCpmValues(
 }
 
 function fmtViews(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
-  return n.toLocaleString();
+  if (n < 1_000) return n.toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n).replace(/\.0(?=[KMB]$)/, "");
 }
 
 // ─── Client-side sanity checks (server zod schema is the authority) ─────────

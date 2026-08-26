@@ -11,7 +11,7 @@ import { format } from "date-fns";
 import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
 import { ViewsOverTimeChart, type ViewHistorySeriesInput } from "@/components/posts/ViewsOverTimeChart";
 import { getPlatformPostUrl, platformStyles, formatHandle } from "@/lib/platform-display";
-import { formatViewCount } from "@/lib/format-views";
+import { formatViewCount, formatCompactCount } from "@/lib/format-views";
 import {
   selfHealingThumbUrl,
   loadedTerminalThumbPixel,
@@ -94,9 +94,10 @@ function PlatformIcon({ platform, className }: { platform: string; className?: s
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
 function fmtNumber(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
+  if (n < 1_000) return n.toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 // ─── Main Component ─────────────────────────────────────────────────────────
