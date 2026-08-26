@@ -13,6 +13,8 @@ import { prisma } from "@/lib/prisma";
 import { sortVideosByMostRecentMatch } from "@/lib/matching/sort";
 import { toNumOrNull } from "@/lib/money";
 import { checkBudgetCapAlerts } from "@/lib/alerts/budget-cap/check";
+import { resolveViewFreezeDays } from "@/lib/view-freeze";
+import { getSiteSettings } from "@/lib/site-settings";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -58,6 +60,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
       cpmTiers: true,
       cpmMode: true,
       cpmMinViews: true,
+      // Per-campaign view-freeze override (null = inherit the site setting).
+      // Resolved below and sent as `effectiveViewFreezeDays` — the campaign
+      // page's "older videos / lifetime views" banner reads it.
+      viewFreezeDays: true,
     },
   });
 
@@ -73,9 +79,21 @@ export async function GET(_req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
+  // The campaign's REAL counting window, campaign override over site setting.
+  // app/campaigns/[id]/page.tsx has read this field since the banner shipped,
+  // but nothing ever sent it, so the banner always fell through to its own
+  // `resolveViewFreezeDays(campaign.viewFreezeDays, null)` — i.e. the hardcoded
+  // 14-day default, which matches the rest of the system only while
+  // `SiteSettings.viewFreezeDays` happens to equal 14. Sent on BOTH returns so
+  // an empty-roster campaign still gets a truthful window.
+  const effectiveViewFreezeDays = resolveViewFreezeDays(
+    campaign.viewFreezeDays,
+    (await getSiteSettings()).viewFreezeDays,
+  );
+
   const accountIds = campaign.connectedAccounts.map((a) => a.id);
   if (accountIds.length === 0) {
-    return NextResponse.json({ videos: [] });
+    return NextResponse.json({ videos: [], effectiveViewFreezeDays });
   }
 
   // Get all platform posts for this campaign's accounts
@@ -211,5 +229,5 @@ export async function GET(_req: NextRequest, { params }: Params) {
     })),
   );
 
-  return NextResponse.json({ videos });
+  return NextResponse.json({ videos, effectiveViewFreezeDays });
 }

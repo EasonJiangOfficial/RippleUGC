@@ -41,8 +41,16 @@ export type PhantomMergeSkipReason = "twin-already-linked" | "phantom-is-paying"
  * 300 SECONDS, not a day. The pair exists because ONE publish produced two
  * rows seconds apart (the publish confirmation, then the account feed
  * 15–80s later). Anything further apart is two posts, not two rows for one
- * post. This is deliberately NOT the promotion window: promotion corrects a
- * row's id and can be undone, this deletes a row and cannot.
+ * post.
+ *
+ * Both halves of the Post-for-Me sync now use this ONE window: the
+ * non-destructive PROMOTION of a phantom onto a native id, and the
+ * row-DELETING merge. Promotion ran on 24 hours until 2026-08-25 on the
+ * reasoning that it deletes nothing — but it still hands one video another's
+ * `scheduledPostTargetId` and publish-time pay snapshot, and production said
+ * a 24h window risks 47% of its own candidates (see the promotion block in
+ * lib/providers/post-for-me.ts for the measurement). Two windows for one
+ * "is this the same video?" question is one too many.
  */
 export const PHANTOM_MERGE_WINDOW_MS = 300_000;
 

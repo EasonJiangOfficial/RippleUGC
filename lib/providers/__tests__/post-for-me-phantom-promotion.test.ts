@@ -70,6 +70,11 @@ vi.mock("@/lib/prisma", () => ({
     connectedAccount: {
       findUnique: async () => ({ campaign: null }),
     },
+    // getSiteSettings' only query — the sync reads the site view-freeze
+    // window when its caller supplies none (ticket dab2c1e3).
+    siteSettings: {
+      findUnique: async () => ({ id: "default", viewFreezeDays: 14 }),
+    },
   },
 }));
 
@@ -297,9 +302,14 @@ describe("phantom promotion covers every publish-time id shape", () => {
   });
 
   it("never promotes a row whose id the feed DOES return, even on an identical caption", async () => {
-    // Two posts, same caption, minutes apart. `known` is a healthy row the
+    // Two posts, same caption, seconds apart. `known` is a healthy row the
     // feed still serves; `stuck` holds a publish handle. Only `stuck` may be
     // promoted — promoting `known` would hand its identity to another post.
+    //
+    // Both sit inside PHANTOM_MERGE_WINDOW_MS (300s). `stuck` used to be an
+    // HOUR from its feed item, which only passed while promotion ran on the
+    // 24-hour window; the point of the case is candidate ELIGIBILITY, not the
+    // window, so the fixture moves inside it rather than the window widening.
     servePhantoms([
       {
         id: "known",
@@ -310,7 +320,7 @@ describe("phantom promotion covers every publish-time id shape", () => {
       {
         id: "stuck",
         caption: "same caption",
-        postedAt: new Date(RECENT_MS - 3_600_000),
+        postedAt: new Date(RECENT_MS - 120_000),
         platformPostId: "v_pub_file~v2-1.7674891042742618120",
       },
     ]);
@@ -639,5 +649,78 @@ describe("the phantom merge deletes only on the NARROW vetted rule", () => {
 
     expect(mockPlatformPostDelete).not.toHaveBeenCalled();
     expect(mockTransaction).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * ⚠️ REGRESSION GUARD FOR THE PROMOTION WINDOW (audit finding B).
+ *
+ * #1554 narrowed the row-DELETING merge to 300s but deliberately left
+ * PROMOTION on its own 24-hour window, on the reasoning that promotion
+ * deletes nothing. It does not delete — but it RENAMES the phantom onto the
+ * feed item's native id and hands that video the phantom's
+ * `scheduledPostTargetId` and publish-time pay snapshot. Fold the wrong pair
+ * and one video is paid on another's snapshot, while the real Ripple post
+ * loses its link and is re-created bare on a later sync.
+ *
+ * Measured on production 2026-08-25 over the 608 un-promoted Ripple phantoms
+ * that have a same-account, same-caption twin: 304 have their NEAREST twin
+ * within 300s — one publish, two rows seconds apart, the genuine split-pair
+ * shape — and 268 more sit between 300s and 24h, 250 of those over an HOUR
+ * apart. A real split pair is never an hour apart. The 24h window put 47% of
+ * its own in-window candidates at risk.
+ *
+ * Promotion now shares PHANTOM_MERGE_WINDOW_MS with the merge, so the two
+ * halves can no longer disagree about which pairs are one video.
+ */
+describe("phantom promotion runs on the SHARED 300s window, not 24 hours", () => {
+  /** One sync, phantom and its caption-identical feed item `gap` seconds apart. */
+  async function promoteWithGap(gapSeconds: number) {
+    servePhantoms([
+      {
+        id: "phantom-tt",
+        caption: "gym day",
+        postedAt: new Date(RECENT_MS),
+        platformPostId: "v_pub_file~v2-1.7674891042742618120",
+      },
+    ]);
+    mockAxiosGet.mockResolvedValueOnce(
+      feedResponse([
+        {
+          platform: "tiktok",
+          platform_post_id: "7677475666245340424",
+          posted_at: recentIso(gapSeconds),
+          caption: "gym day",
+          metrics: { view_count: 1451 },
+        },
+      ]),
+    );
+    const { postForMeProvider } = await import("../post-for-me");
+    await postForMeProvider.syncPosts(makeAccount());
+  }
+
+  it("promotes a pair 300s apart — the shared boundary, inclusive", async () => {
+    await promoteWithGap(300);
+    expect(promotionClaim()).not.toBeNull();
+    expect(mockPlatformPostUpsert).not.toHaveBeenCalled();
+  });
+
+  it("REFUSES a pair 301s apart — one second past the boundary", async () => {
+    await promoteWithGap(301);
+    expect(promotionClaim()).toBeNull();
+    // The feed item becomes its own row instead of stealing the phantom's.
+    expect(mockPlatformPostUpsert).toHaveBeenCalledTimes(1);
+  });
+
+  it("REFUSES a same-caption post an HOUR later (250 production candidates)", async () => {
+    await promoteWithGap(60 * 60);
+    expect(promotionClaim()).toBeNull();
+    expect(mockPlatformPostUpsert).toHaveBeenCalledTimes(1);
+  });
+
+  it("REFUSES a same-caption post the NEXT DAY (the old window's outer edge)", async () => {
+    await promoteWithGap(23 * 60 * 60);
+    expect(promotionClaim()).toBeNull();
+    expect(mockPlatformPostUpsert).toHaveBeenCalledTimes(1);
   });
 });
