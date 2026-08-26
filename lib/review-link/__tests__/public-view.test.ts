@@ -120,6 +120,11 @@ describe("toPublicReviewView — exact response shape (leak guard)", () => {
       // "approve the video or deny it", and a deny that required a written
       // paragraph (which is all `FEEDBACK` was) is not a deny button.
       availableActions: ["APPROVE", "DENY", "FEEDBACK"],
+      // A BOOLEAN CONSEQUENCE OF THE BUTTON, never an amount, a plan or a
+      // balance — the same class as `availableActions`. Derived from
+      // `premiumRail`, which is itself never serialized. See the cases further
+      // down that pin both directions.
+      approveSpendsCredits: false,
       campaignName: "Summer Glow Launch",
       caption: "Morning routine w/ the new serum ☀️ #ad",
       creatorName: "Ava Chen",
