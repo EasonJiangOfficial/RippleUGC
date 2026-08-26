@@ -264,6 +264,8 @@ import { runAlertCleanup } from "@/lib/alerts/cleanup";
 import { utcDateKey } from "@/lib/date-utc";
 import { runHealthAlertDigest } from "@/lib/health/digest";
 import { runCapacityCheck } from "@/lib/capacity/run";
+import { sweepEditGateHeldPosts } from "@/lib/posts/edit-gate-sweep";
+import { runPartnerAnalyticsRefresh } from "./partner-analytics-refresh";
 import {
   runStripeConnectFundJob,
   runStripeConnectFundingReconciliation,

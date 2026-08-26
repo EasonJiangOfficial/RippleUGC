@@ -20,6 +20,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { adminPlatformScopeHeader } from "@/lib/community/admin-platform-scope";
 
 type ResourceKind = "IMAGE" | "PDF" | "VIDEO" | "LINK";
 

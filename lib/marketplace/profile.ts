@@ -53,6 +53,7 @@ import {
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { listNiches } from "@/lib/inspiration/niches";
 import { hasNoViewReading } from "@/lib/format-views";
+import { getPublicUrlSafe } from "@/lib/media/safe-url";
 import type {
   CreatorProfileEditorData,
   CreatorProfileSettings,

@@ -20,6 +20,9 @@ import { requireOrgSession, requireOrgStaffSession } from "@/lib/brand-auth";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/gating";
 import { canManageTeamInvites } from "@/lib/team/invite-link-http";
 import { STAFF_TEAM_ROLE } from "@/lib/org/staff-content-access";
+import { requireAdmin } from "@/lib/admin-auth";
+import { getOrCreatePlatformOrg } from "@/lib/platform-org";
+import { ADMIN_PLATFORM_SCOPE_HEADER } from "@/lib/community/admin-platform-scope";
 
 type TeamRole = "OWNER" | "MANAGER";
 /** Org-content seat — see lib/org/staff-content-access.ts. */

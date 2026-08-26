@@ -13,6 +13,7 @@ import { findOwnedCourse } from "@/lib/community/courses";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 import { navFeatureKeyForCourseKind } from "@/lib/community/course-kind";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 const patchSchema = z
   .object({

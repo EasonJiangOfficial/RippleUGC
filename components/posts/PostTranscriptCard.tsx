@@ -13,15 +13,11 @@
  *
  * Renders nothing when the post has no playable uploaded video AND no stored
  * transcript (synced fallback posts, drafts without a video).
- *
- * V2.1 (Signal · Grid · Klein): flat `surface-card` frame (shadcn's Card still
- * carries a drop shadow the spec kills), the two header controls are real
- * `Button`s instead of two hand-rolled blue/amber chips, and the error notice
- * spends `--color-warning` rather than raw amber-500.
  */
 import { useEffect, useState } from "react";
 import { format } from "date-fns";
 import { AlertTriangle, Captions, Copy, RefreshCw } from "lucide-react";
+import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
@@ -111,32 +107,26 @@ export function PostTranscriptCard({
         </div>
         {transcript ? (
           <div className="flex items-center gap-2">
-            <Button size="sm" variant="secondary" onClick={handleCopy}>
-              <Copy className="mr-1.5 h-3 w-3" />
+            <button
+              onClick={handleCopy}
+              className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-themed-muted hover:text-themed surface-secondary border border-themed rounded-lg transition-colors"
+            >
+              <Copy className="w-3 h-3" />
               Copy
-            </Button>
+            </button>
             {hasVideo && (
-              <Button
-                size="sm"
-                variant="secondary"
+              <button
                 onClick={() => handleTranscribe(true)}
                 disabled={isTranscribing}
                 className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[var(--link)] hover:underline bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] rounded-lg transition-colors disabled:opacity-50"
               >
                 {isTranscribing ? (
-                  <RippleLoader
-                    variant="inline"
-                    hideLabel
-                    color="current"
-                    label="Transcribing"
-                    size={12}
-                    className="mr-1.5"
-                  />
+                  <RippleLoader variant="inline" hideLabel color="current" label="Transcribing" size={12} />
                 ) : (
-                  <RefreshCw className="mr-1.5 h-3 w-3" />
+                  <RefreshCw className="w-3 h-3" />
                 )}
-                {isTranscribing ? "Transcribing…" : "Re-transcribe"}
-              </Button>
+                {isTranscribing ? "Transcribing..." : "Re-transcribe"}
+              </button>
             )}
           </div>
         ) : (
@@ -146,7 +136,7 @@ export function PostTranscriptCard({
             onClick={() => handleTranscribe(false)}
             isLoading={isTranscribing}
           >
-            <Captions className="mr-1.5 h-3.5 w-3.5" />
+            <Captions className="w-3.5 h-3.5 mr-1.5" />
             Transcribe
           </Button>
         )}
@@ -167,24 +157,24 @@ export function PostTranscriptCard({
            *  purely a render-time pass through normalizeScriptSentences. */}
           <p
             data-testid="transcript-text"
-            className="mt-3 whitespace-pre-wrap text-body text-themed"
+            className="mt-3 text-sm text-themed leading-relaxed whitespace-pre-wrap"
           >
             {normalizeScriptSentences(transcript)}
           </p>
           {transcribedAt && (
-            <p className="mt-3 font-mono text-micro uppercase text-themed-dim">
+            <p className="mt-3 text-[10px] text-themed-dim">
               Transcribed {format(new Date(transcribedAt), "MMM d, yyyy · h:mm a")}
             </p>
           )}
         </>
       ) : (
         !errorMessage && (
-          <p className="mt-2 text-body-sm text-themed-muted">
+          <p className="mt-2 text-xs text-themed-muted">
             Generate a text transcript of this video&apos;s audio, handy for
             captions, scripts, and repurposing.
           </p>
         )
       )}
-    </section>
+    </Card>
   );
 }

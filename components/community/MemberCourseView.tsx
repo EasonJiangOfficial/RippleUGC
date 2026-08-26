@@ -37,6 +37,7 @@ import { useSearchParams } from "next/navigation";
 import { Loader2, PlayCircle, CheckCircle2, FileText, FileType2, VideoOff, LinkIcon } from "lucide-react";
 import type { CourseKind } from "@/lib/community/course-kind";
 import { OrgResourceAttachmentList } from "@/components/community/OrgResourceAttachmentList";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 interface Resource {
   label: string;

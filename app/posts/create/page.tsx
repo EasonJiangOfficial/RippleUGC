@@ -94,6 +94,8 @@ import type { PlannerView } from "@/lib/planner/view-control";
 import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
 import { useSpotlightTarget } from "@/lib/spotlight";
 import { useToast } from "@/lib/toast-context";
+import { CreatorOnboardingRoadmapCard } from "@/components/creator/CreatorOnboardingRoadmapCard";
+import { deriveCounterView } from "@/lib/planner/upload-counter";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 

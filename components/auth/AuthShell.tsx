@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { AlertCircle } from "lucide-react";
 import { RippleField } from "@/components/auth/RippleField";
 import { AlertCircle, type LucideIcon } from "lucide-react";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
  * RIPPLE x LINEAR redesign (docs/design/RIPPLE-LINEAR-SPEC.md) — the shared

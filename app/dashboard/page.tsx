@@ -4,14 +4,9 @@ import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
+import { Card } from "@/components/shadcn/card";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 import { Button } from "@/components/ui/Button";
-// Wave 0 primitives (plan §3 Wave 0 / unit 3.1): the creator dashboard was
-// THE outlier — its own stat strip, its own title block, its own empty state.
-// All three are now the shared ones.
-import { PageHeader } from "@/components/ui/PageHeader";
-import { StatCard, type StatTone } from "@/components/ui/StatCard";
-import { EmptyState } from "@/components/ui/EmptyState";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Confetti } from "@/components/ui/Confetti";
 import { ConsistencyHeatmap } from "@/components/dashboard/ConsistencyHeatmap";
@@ -50,14 +45,10 @@ const CreatorAnalyticsBands = dynamic(
     import("./CreatorAnalyticsBands").then((m) => m.CreatorAnalyticsBands),
   {
     ssr: false,
-    // STATIC placeholder frames. `skeleton-shimmer` is a 1.6s infinite sweep —
-    // ambience, and exactly the `animation-iteration-count: infinite` the
-    // design-language audit fails on outside RippleLoader. A held frame says
-    // "content lands here" just as well and says it without moving.
     loading: () => (
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         {Array.from({ length: 3 }).map((_, i) => (
-          <div key={i} className="chart-card h-[280px]" aria-hidden="true" />
+          <div key={i} className="chart-card skeleton-shimmer h-[280px]" />
         ))}
       </div>
     ),
@@ -75,7 +66,9 @@ const EarningsOverTimeCard = dynamic(
     import("./CreatorAnalyticsBands").then((m) => m.EarningsOverTimeCard),
   {
     ssr: false,
-    loading: () => <div className="chart-card h-[280px]" aria-hidden="true" />,
+    loading: () => (
+      <div className="chart-card skeleton-shimmer h-[280px]" />
+    ),
   },
 );
 import {
@@ -84,6 +77,7 @@ import {
   AlertOctagon,
   Eye,
   Heart,
+  MessageCircle,
   DollarSign,
   TrendingUp,
   RefreshCw,
@@ -282,20 +276,6 @@ function InstagramInsightsWidget() {
     };
   }, []);
 
-  // One header, three states. Was three near-identical copies of the same
-  // icon/title/handle row.
-  const header = (handle?: string) => (
-    <div className="mb-4 flex items-center gap-2">
-      <Instagram className="h-4 w-4 shrink-0 text-themed-muted" />
-      <h2 className="text-heading-3 text-themed">Instagram (last 30 days)</h2>
-      {handle && (
-        <span className="ml-auto font-mono text-mono-data text-themed-muted">
-          @{handle}
-        </span>
-      )}
-    </div>
-  );
-
   if (isLoading) {
     return (
       <Card className="p-5">
@@ -303,7 +283,7 @@ function InstagramInsightsWidget() {
         <div className="flex items-center justify-center py-8">
           <RippleLoader variant="inline" />
         </div>
-      </div>
+      </Card>
     );
   }
 
@@ -332,7 +312,7 @@ function InstagramInsightsWidget() {
             </Button>
           </Link>
         </div>
-      </div>
+      </Card>
     );
   }
 
@@ -349,7 +329,7 @@ function InstagramInsightsWidget() {
             {errorMessage ?? "Insights are temporarily unavailable. Try again in a few minutes."}
           </p>
         </div>
-      </div>
+      </Card>
     );
   }
 
@@ -358,20 +338,6 @@ function InstagramInsightsWidget() {
   const interactionsTotal = sumSeries(insights.totalInteractions);
   const profileTaps = insights.profileLinksTaps ?? 0;
   const netFollowers = insights.netFollowerChange ?? 0;
-
-  // Net followers is the one SEMANTIC figure here: the direction of travel is
-  // the information. It keeps its colour (now on the ok/danger tokens, which
-  // clear 4.5:1 in both themes — emerald-500 measured 2.9:1 on the Day card)
-  // AND its explicit sign, so the signal survives for anyone who can't
-  // resolve the hue.
-  const followerTone: StatTone =
-    netFollowers > 0 ? "ok" : netFollowers < 0 ? "danger" : "neutral";
-  const followerColor =
-    netFollowers > 0
-      ? "text-[var(--color-success)]"
-      : netFollowers < 0
-        ? "text-[var(--color-danger)]"
-        : "text-themed";
 
   return (
     <Card className="p-5">
@@ -738,7 +704,7 @@ export default function DashboardPage() {
           >
             Try again
           </Button>
-        </div>
+        </Card>
       </div>
     );
   }
@@ -898,7 +864,7 @@ export default function DashboardPage() {
         // Subtle range-refetch loading state (aria-busy + dimmed, the same
         // opacity treatment the section controls use while loading).
         aria-busy={isRangeLoading || undefined}
-        className={`grid grid-cols-2 divide-x divide-y divide-[var(--hairline)] border border-[var(--hairline)] bg-[var(--surface)] transition-opacity duration-state ease-state sm:grid-cols-3 lg:grid-cols-6 ${
+        className={`p-0 overflow-hidden transition-opacity ${
           isRangeLoading ? "opacity-60" : ""
         }`}
       >
@@ -1057,7 +1023,13 @@ export default function DashboardPage() {
           row. The 52-week grid now gets the whole content width instead of
           squeezing into 3-of-5 columns and relying on its own
           overflow-x-auto scroll on narrower viewports. */}
-      <ConsistencyHeatmap />
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.2 }}
+      >
+        <ConsistencyHeatmap />
+      </motion.div>
 
       {/* ── Engagement & earnings — two "totals so far" cards, side by side.
           Engagement already shows an Earnings tile itself, so pairing the
@@ -1140,7 +1112,12 @@ export default function DashboardPage() {
           /api/dashboard/latest-posts). Same side-by-side two-smaller-blocks
           layout as the brand + community dashboards; the wrapper keeps the
           `recent-activity` tutorial anchor (app/onboarding/brand targets it). */}
-      <div data-tutorial="recent-activity">
+      <motion.div
+        data-tutorial="recent-activity"
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.25 }}
+      >
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {/* Top Videos — interactive (brand/community parity): owns its
               Day/Week/Month/All/Custom range tabs, views/recent sort +
@@ -1182,7 +1159,7 @@ export default function DashboardPage() {
             campaignOptions={campaignOptions}
           />
         </div>
-      </div>
+      </motion.div>
         </>
       )}
     </div>

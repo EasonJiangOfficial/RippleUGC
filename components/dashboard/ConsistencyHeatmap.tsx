@@ -5,12 +5,10 @@
  *
  * 7 rows (Sun-Sat) × N week-columns showing how many posts went live on
  * each day over the trailing window. Intensity scales 0 / 1 / 2-3 / 4-5 /
- * 6+ (owner: "the consistent trackers are green right now. Make it blue" —
- * V2.1 keeps that call and makes the blue the ONE pigment, Klein, mixed
- * against the ground so every step is a real ramp in both themes rather than
- * five hardcoded `blue-500` alphas). Each cell is a hover-tooltipped fixed-px
- * square — no day-of-month labels (matches GitHub). Month labels render above
- * the first column of each month.
+ * 6+ (blue ramp — the app-wide "shades of blue" pass, owner: "the
+ * consistent trackers are green right now. Make it blue"). Each cell is a
+ * hover-tooltipped fixed-px square — no day-of-month labels (matches
+ * GitHub). Month labels render above the first column of each month.
  *
  * ── Column count fills the card, cell size never grows ─────────────────
  * A first pass (rejected, owner verbatim: "The post consistency GitHub
@@ -58,6 +56,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Flame, CalendarDays, Trophy } from "lucide-react";
+import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 interface DayBucket {
@@ -150,17 +149,9 @@ function useFittedColumns(naturalWeeks: number) {
   return { measureRef, weeks, cellPx };
 }
 
-/**
- * The Klein ramp. `--color-primary` is #0B62C4 in Day and the lifted #7C96FF
- * in Night, and each step is mixed toward `--surface` (the card's own fill)
- * rather than toward transparent — so the ramp reads as one pigment at four
- * densities in BOTH themes instead of a light-theme wash that vanishes on the
- * near-black ground. The empty cell is the neutral surface tint with a
- * hairline, so a zero day is still a visible cell, not a hole.
- */
 function intensityClass(count: number): string {
   if (count === 0) {
-    return "bg-[var(--surface-secondary)] border border-[var(--hairline)]";
+    return "bg-black/[0.04] dark:bg-white/[0.05] border border-black/[0.04] dark:border-white/[0.04]";
   }
   if (count === 1) return "bg-[color-mix(in_srgb,var(--color-primary)_25%,transparent)]";
   if (count <= 3) return "bg-[color-mix(in_srgb,var(--color-primary)_45%,transparent)]";
@@ -416,17 +407,17 @@ export function ConsistencyHeatmap() {
               <span className="tabular-nums font-medium text-themed">
                 {data.currentStreak}
               </span>{" "}
-              <span>day streak</span>
+              <span className="text-themed-dim">day streak</span>
             </span>
             <span className="inline-flex items-center gap-1.5">
               <Trophy className="h-3.5 w-3.5 text-[var(--color-primary)]" />
               <span className="tabular-nums font-medium text-themed">
                 {data.longestStreak}
               </span>{" "}
-              <span>best</span>
+              <span className="text-themed-dim">best</span>
             </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="tabular-nums text-themed">
+            <span className="inline-flex items-center gap-1.5 text-themed-dim">
+              <span className="tabular-nums font-medium text-themed">
                 {data.totalPosts}
               </span>{" "}
               posts
@@ -484,7 +475,7 @@ export function ConsistencyHeatmap() {
                   return (
                     <div
                       key={`m-${i}`}
-                      className="whitespace-nowrap font-mono text-[10px] uppercase tracking-[0.08em] text-themed-muted"
+                      className="text-[10px] text-themed-dim font-medium whitespace-nowrap"
                     >
                       {label ?? ""}
                     </div>
@@ -508,7 +499,7 @@ export function ConsistencyHeatmap() {
                 {DAY_LABELS.map((d, i) => (
                   <div
                     key={d}
-                    className="flex items-center whitespace-nowrap font-mono text-[10px] text-themed-muted"
+                    className="text-[10px] text-themed-dim flex items-center whitespace-nowrap"
                     style={{
                       height: cellPx,
                       visibility: i % 2 === 1 ? "visible" : "hidden",
@@ -541,8 +532,6 @@ export function ConsistencyHeatmap() {
                     }
                     const title = `${formatDateLabel(day.date)}: ${day.count} post${day.count === 1 ? "" : "s"}`;
                     return (
-                      // rounded-sm = --radius-sm (2px): the spec's ONE radius
-                      // exception, for elements under 24px tall.
                       <div
                         key={cellKey}
                         title={title}
@@ -561,17 +550,18 @@ export function ConsistencyHeatmap() {
             {data.totalPosts > 0 && (
             <div className="flex items-center justify-end gap-1.5 mt-3 text-[10px] text-themed-dim">
               <span>Less</span>
-              <div className={`h-2.5 w-2.5 rounded-sm ${intensityClass(0)}`} />
-              <div className={`h-2.5 w-2.5 rounded-sm ${intensityClass(1)}`} />
-              <div className={`h-2.5 w-2.5 rounded-sm ${intensityClass(3)}`} />
-              <div className={`h-2.5 w-2.5 rounded-sm ${intensityClass(5)}`} />
-              <div className={`h-2.5 w-2.5 rounded-sm ${intensityClass(6)}`} />
+              <div className={`w-2.5 h-2.5 rounded-sm ${intensityClass(0)}`} />
+              <div className={`w-2.5 h-2.5 rounded-sm ${intensityClass(1)}`} />
+              <div className={`w-2.5 h-2.5 rounded-sm ${intensityClass(3)}`} />
+              <div className={`w-2.5 h-2.5 rounded-sm ${intensityClass(5)}`} />
+              <div className={`w-2.5 h-2.5 rounded-sm ${intensityClass(6)}`} />
               <span>More</span>
             </div>
             )}
           </div>
         </div>
       ) : null}
-    </div>
+
+    </Card>
   );
 }

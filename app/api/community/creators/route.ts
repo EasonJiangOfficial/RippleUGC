@@ -52,6 +52,7 @@ import {
 import { aggregateMembers } from "../dashboard/aggregate";
 import { orgVisibleAccountWhere } from "@/lib/brand/member-visibility";
 import { collapseLiveAccountCards } from "@/lib/accounts/collapse-live-cards";
+import { COMMUNITY_ROSTER_MEMBERSHIP_SELECT } from "@/lib/org/roster-query";
 
 /** An empty tracker payload for a member with no tracker data set. */
 const EMPTY_TRACKER: TrackerFieldsPayload = {

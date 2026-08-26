@@ -16,23 +16,11 @@
  * several students. There is no cap.
  *
  * MONEY-FREE: shows only names/emails — never pay/payout.
- *
- * ═══ V2.1 (Signal · Grid · Klein) ══════════════════════════════════════════
- * ⚠️ THIS BLOCK IS A SECTION, NOT A PAGE. All three hosts — /editor/assignments,
- * /brand/team and /community/team — render their own `PageHeader` above it, so
- * the heading here is an <h2>. It used to be an <h1>, which shipped two
- * competing page titles on every one of those routes.
- *
- * Cards are flat `surface-card` plates (radius 0, one hairline, no entry
- * animation); the assigned-student chips are tags — 1px current-colour border,
- * 2px radius, transparent fill — with Klein spent only on the PREFERRED chip,
- * so a roster of twenty students does not read as twenty primary actions.
  */
 import { useCallback, useEffect, useState } from "react";
 import { Plus, Star, X, UserPlus } from "lucide-react";
-import { Button } from "@/components/ui/Button";
-import { EmptyState } from "@/components/ui/EmptyState";
-import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { GlassCard } from "@/components/ui/GlassCard";
+import { Spinner } from "@/components/ui/Spinner";
 
 interface Person {
   userId: string;
@@ -168,7 +156,7 @@ export function EditorManager({
   if (data === null && !error) {
     return (
       <div className="flex min-h-[30vh] items-center justify-center">
-        <RippleLoader variant="inline" hideLabel label="Loading editors" size={28} />
+        <Spinner />
       </div>
     );
   }
@@ -210,10 +198,6 @@ export function EditorManager({
             <UserPlus className="h-4 w-4" /> Invite an editor
           </h2>
           <form onSubmit={inviteEditor} className="flex flex-col gap-2 sm:flex-row">
-            {/* `glass-input` is the canonical flat input: raised fill, the
-                load-bearing 1px `--input-border` (3.47:1), radius 0, and a
-                Klein border + 1px ring on focus. It replaces three hand-rolled
-                copies of roughly the same declaration. */}
             <input
               type="email"
               required
@@ -235,17 +219,17 @@ export function EditorManager({
               className="rounded-md bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition-opacity hover:bg-[var(--color-primary-hover)] disabled:opacity-50"
             >
               Invite
-            </Button>
+            </button>
           </form>
-        </div>
+        </GlassCard>
       )}
 
       {!hidePreferences && studentsWithPreference.length > 0 ? (
         <GlassCard className="space-y-3">
           <h2 className="text-caption text-themed">
             Student editor preferences
-          </h3>
-          <p className="text-body-sm text-themed-muted">
+          </h2>
+          <p className="text-xs text-[var(--glass-text-muted)]">
             Legacy saved preferences (if any). Editors are assigned by leaders, not chosen by creators.
           </p>
           <ul className="space-y-1.5">
@@ -256,7 +240,7 @@ export function EditorManager({
               return (
                 <li
                   key={student.userId}
-                  className="surface-secondary flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-body-sm"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg surface-secondary px-3 py-2 text-xs"
                 >
                   <span className="font-medium text-themed">
                     {student.name ?? student.email}
@@ -269,13 +253,10 @@ export function EditorManager({
               );
             })}
           </ul>
-        </div>
+        </GlassCard>
       ) : null}
 
-      {/* Editor roster + assignments. The empty state is the one display
-          surface this block is allowed, and its copy follows `hideInvite`:
-          "invite one above" is a lie on /editor/assignments, where the invite
-          form is hidden and editors are invited from the team page. */}
+      {/* Editor roster + assignments */}
       {(data?.editors ?? []).length === 0 ? (
         <GlassCard className="py-8 text-center">
           <p className="text-sm text-[var(--glass-text-muted)]">
@@ -297,35 +278,31 @@ export function EditorManager({
               (c) => !assignedSet.has(c.userId),
             );
             return (
-              <div key={editor.userId} className="surface-card space-y-3 p-6">
-                <div className="flex items-center justify-between gap-3">
+              <GlassCard key={editor.userId} className="space-y-3">
+                <div className="flex items-center justify-between">
                   <div className="min-w-0">
-                    <p className="truncate text-body-sm font-medium text-themed">
+                    <p className="truncate text-sm font-semibold text-themed">
                       {editor.name ?? editor.email}
                     </p>
-                    <p className="truncate font-mono text-micro text-themed-muted">
+                    <p className="truncate text-xs text-[var(--glass-text-muted)]">
                       {editor.email}
                     </p>
                   </div>
-                  <span className="shrink-0 font-mono text-micro uppercase tabular-nums text-themed-dim">
+                  <span className="text-xs text-[var(--glass-text-dim)]">
                     {myStudentIds.length} student
                     {myStudentIds.length === 1 ? "" : "s"}
                   </span>
                 </div>
 
-                {/* Assigned students — tag variant (1px current-colour border,
-                    2px radius, transparent fill). Klein marks the PREFERRED
-                    editor only; the rest carry the decorative hairline, so the
-                    accent still means something in a long roster. */}
+                {/* Assigned students */}
                 <div className="flex flex-wrap gap-2">
                   {myStudentIds.length === 0 ? (
-                    <span className="text-body-sm text-themed-muted">
+                    <span className="text-xs text-[var(--glass-text-muted)]">
                       No students assigned.
                     </span>
                   ) : (
                     myStudentIds.map((sid) => {
                       const s = studentById.get(sid);
-                      const preferred = s?.preferredEditorUserId === editor.userId;
                       return (
                         <span
                           key={sid}
@@ -343,7 +320,7 @@ export function EditorManager({
                             type="button"
                             disabled={busy}
                             onClick={() => unassign(editor.userId, sid)}
-                            className="text-themed-dim transition-colors duration-state ease-state hover:text-[var(--color-danger)] disabled:opacity-50"
+                            className="text-[var(--glass-text-dim)] hover:text-[var(--color-danger)] disabled:opacity-50"
                             aria-label="Unassign student"
                           >
                             <X className="h-3 w-3" />
@@ -357,7 +334,7 @@ export function EditorManager({
                 {/* Add a student */}
                 {availableStudents.length > 0 && (
                   <div className="flex items-center gap-2">
-                    <Plus className="h-3.5 w-3.5 shrink-0 text-themed-muted" aria-hidden="true" />
+                    <Plus className="h-3.5 w-3.5 text-[var(--glass-text-muted)]" />
                     <select
                       disabled={busy}
                       defaultValue=""
@@ -366,7 +343,7 @@ export function EditorManager({
                         e.target.value = "";
                         if (v) void assign(editor.userId, v);
                       }}
-                      className="glass-input h-9 px-2 text-body-sm outline-none"
+                      className="rounded-lg border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed outline-none"
                     >
                       <option value="" disabled>
                         Assign a student…
@@ -379,7 +356,7 @@ export function EditorManager({
                     </select>
                   </div>
                 )}
-              </div>
+              </GlassCard>
             );
           })}
         </div>

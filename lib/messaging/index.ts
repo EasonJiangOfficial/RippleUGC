@@ -55,6 +55,7 @@ import { resolveMessagingSourceCampaignId } from "./source-campaign";
 import { postSharedRejectionFeedback } from "./feedback";
 import type { ApprovalPostInfo } from "./discord";
 import { premiumApproveCredits } from "@/lib/plan/premium-rail";
+import { writeScheduledPostToHandoffSheet } from "@/lib/sheets/handoff-writer";
 
 // Re-export for the existing import sites (the resolver moved to its own
 // module so ./feedback.ts can use it without importing this barrel back).

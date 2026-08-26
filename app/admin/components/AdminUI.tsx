@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { Card } from "@/components/shadcn/card";
 
 // ─── Types (shared across admin tabs) ───────────────────────────────────────
 

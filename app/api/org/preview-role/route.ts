@@ -40,6 +40,7 @@ import {
 } from "@/lib/org/preview-role-cookie";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 import { previewHomeForRole } from "@/lib/org/preview-role-home";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function postHandler(req: NextRequest) {
   // NO NESTING (admin act-as wins): runs the FULL admin claim validation.

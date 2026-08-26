@@ -64,6 +64,7 @@ import { uploadLessonFile } from "@/lib/upload/lesson-upload";
 import { isUploadCancelled } from "@/lib/upload/multipart-upload";
 import type { CourseKind } from "@/lib/community/course-kind";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { adminPlatformScopeHeader } from "@/lib/community/admin-platform-scope";
 
 const BUILDER_COPY = {
   COURSE: {

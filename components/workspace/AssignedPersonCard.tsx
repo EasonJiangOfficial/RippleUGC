@@ -1,12 +1,13 @@
 "use client";
 import { useRouter } from "next/navigation";
+import { GlassCard } from "@/components/ui/GlassCard";
 import { type LucideIcon } from "lucide-react";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 
 export interface AssignedPersonStat { label: string; value: string | number; icon: LucideIcon; }
 export interface AssignedPersonCardProps {
   id: string; name: string | null; email: string; image?: string | null;
-  href: string; stats: AssignedPersonStat[];
+  href: string; stats: AssignedPersonStat[]; accentColor?: string;
 }
 
 function initials(name: string | null, email: string): string {
@@ -43,7 +44,7 @@ export function AssignedPersonCard({ name, email, image, href, stats }: Assigned
           {name && <p className="text-label truncate text-themed-muted">{email}</p>}
         </div>
       </div>
-      <div className="mt-auto divide-y divide-[var(--hairline)] border-t border-[var(--hairline)]">
+      <div className="mt-auto space-y-2">
         {stats.map((stat) => { const Icon = stat.icon; return (
           <div key={stat.label} className="text-caption flex items-center gap-2 text-themed-muted">
             <Icon className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
@@ -51,6 +52,6 @@ export function AssignedPersonCard({ name, email, image, href, stats }: Assigned
           </div>
         ); })}
       </div>
-    </div>
+    </GlassCard>
   );
 }

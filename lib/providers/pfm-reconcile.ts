@@ -40,6 +40,7 @@ import {
   parseRetryAfterMs,
 } from "@/lib/providers/pfm-backoff";
 import type { ConnectedAccount, Platform } from "@prisma/client";
+import { refuseAdminControlledCampaignWrite } from "@/lib/connected-account/campaign-bind-guard";
 
 interface PfmSocialAccount {
   id: string;

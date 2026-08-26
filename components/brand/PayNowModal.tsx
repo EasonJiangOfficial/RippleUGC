@@ -1,7 +1,7 @@
 "use client";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import Link from "next/link";
 import {
@@ -18,7 +18,6 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { Avatar } from "@/components/ui/Avatar";
 import { useToast } from "@/lib/toast-context";
 import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 
@@ -234,23 +233,13 @@ export const PayNowModal = ({ payment, onClose, onPaid, kind = "PAYMENT" }: PayN
     onClose();
   };
 
-  const handleRemindCreator = async () => {
-    if (!payment || remindInFlightRef.current) return;
-    if (!payment.creatorId || !payment.creator) {
-      toast.error("This payment has no creator to remind.");
-      return;
-    }
-    if (payment.status === "SENT" || payment.status === "CONFIRMED") {
-      toast.error("This payment is already paid.");
-      return;
-    }
-    remindInFlightRef.current = true;
+  const handleRemindCreator = () => {
     setRemindLoading(true);
     // TODO: wire to real notification endpoint — stub for now
     armTimeout(() => {
       toast.success("Reminder sent");
       setRemindLoading(false);
-    }
+    }, 400);
   };
 
   const handleSend = async () => {
@@ -286,7 +275,7 @@ export const PayNowModal = ({ payment, onClose, onPaid, kind = "PAYMENT" }: PayN
       if (body?.reconciling === true) {
         setState({ kind: "reconciling", method });
         toast.info(
-          `Sent to ${method === "PAYPAL" ? "PayPal" : "Wise"}, confirming payout`,
+          `Sent to ${method === "PAYPAL" ? "PayPal" : "Wise"} — confirming payout`,
         );
         armTimeout(() => {
           onPaid();
@@ -310,10 +299,9 @@ export const PayNowModal = ({ payment, onClose, onPaid, kind = "PAYMENT" }: PayN
 
   return (
     <AnimatePresence>
-      {/* V2.1 kills blur: the scrim is a flat, per-theme token. */}
       <motion.div
         key="overlay"
-        className="fixed inset-0 z-50 bg-[var(--scrim)]"
+        className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm"
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
@@ -324,16 +312,12 @@ export const PayNowModal = ({ payment, onClose, onPaid, kind = "PAYMENT" }: PayN
         key="container"
         className="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none"
       >
-        {/* The frame (visual spec § Components → Modals): a full 1px
-            load-bearing border plus a second 1px hairline at outline-offset 5px,
-            like a technical drawing's registration frame. No blur, no plate
-            shadow. 200ms is the spec's reveal duration. */}
         <motion.div
-          className="glass-panel pointer-events-auto w-full max-w-md border border-[var(--border-strong)] p-6 outline outline-1 outline-offset-[5px] outline-[var(--hairline)]"
-          initial={{ opacity: 0, scale: 0.98, y: 12 }}
+          className="glass-panel w-full max-w-md p-6 shadow-2xl pointer-events-auto"
+          initial={{ opacity: 0, scale: 0.95, y: 20 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.98, y: 12 }}
-          transition={{ duration: 0.2, ease: [0.2, 0, 0, 1] }}
+          exit={{ opacity: 0, scale: 0.95, y: 20 }}
+          transition={{ type: "spring", damping: 25, stiffness: 400 }}
         >
           <ModalBody
             payment={payment}
@@ -380,6 +364,7 @@ function ModalBody({
     payment.deletedCreatorName ??
     payment.deletedCreatorEmail ??
     "Deleted creator";
+  const initial = (creatorName[0] ?? "?").toUpperCase();
 
   return (
     <div>
@@ -390,7 +375,7 @@ function ModalBody({
             {initial}
           </div>
           <div className="min-w-0">
-            <h2 className="truncate text-heading-3 text-themed">
+            <h2 className="text-lg font-semibold text-themed truncate">
               {creatorName}
             </h2>
             <p className="text-xs text-themed-muted truncate">
@@ -402,19 +387,19 @@ function ModalBody({
           type="button"
           onClick={onClose}
           disabled={state.kind === "sending"}
-          className="p-1 text-themed-dim transition-colors duration-state ease-state hover:bg-themed-hover hover:text-themed disabled:opacity-50"
+          className="p-1 rounded-lg text-themed-dim hover:bg-themed-hover hover:text-themed transition-colors disabled:opacity-50"
           aria-label="Close"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
 
-      {/* Amount — always visible. The figure is the data voice: mono, tabular. */}
+      {/* Amount — always visible */}
       <div className="mb-5 flex items-baseline gap-2">
-        <span className="font-mono text-[32px] font-semibold leading-none tabular-nums tracking-tight text-themed">
+        <span className="text-3xl font-bold tabular-nums text-themed">
           {formatCurrency(payment.amount, payment.currency)}
         </span>
-        <span className="font-mono text-micro uppercase text-themed-dim">
+        <span className="text-xs uppercase tracking-wide text-themed-dim">
           {payment.currency}
         </span>
       </div>
@@ -489,7 +474,7 @@ function LoadingBody() {
   return (
     <div className="flex items-center justify-center py-8 text-themed-muted">
       <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={20} className="mr-2" />
-      <span className="text-body">Checking payout details…</span>
+      <span className="text-sm">Checking payout details…</span>
     </div>
   );
 }
@@ -532,14 +517,14 @@ function NoCreatorInfoBody({
 }) {
   return (
     <div>
-      <div className="mb-4 border border-[var(--hairline)] bg-[var(--surface-secondary)] p-4">
+      <div className="mb-4 rounded-xl border border-themed p-4 bg-themed-hover">
         <div className="flex items-start gap-3">
           <UserX className="h-5 w-5 text-[var(--color-warning)] flex-shrink-0 mt-0.5" />
           <div>
-            <h3 className="text-body font-medium text-themed">
+            <h3 className="text-sm font-medium text-themed">
               Creator hasn&apos;t saved payout info
             </h3>
-            <p className="mt-1 text-body-sm leading-relaxed text-themed-muted">
+            <p className="mt-1 text-xs text-themed-muted leading-relaxed">
               This creator needs to add their PayPal or Wise details on their
               UGC deal page before you can send a payout.
             </p>
@@ -596,23 +581,23 @@ function MissingIntegrationBody({
   const isPaypal = method === "PAYPAL";
   return (
     <div>
-      <div className="mb-4 border border-[var(--hairline)] bg-[var(--surface-secondary)] p-4">
+      <div className="mb-4 rounded-xl border border-themed p-4 bg-themed-hover">
         <div className="flex items-start gap-3">
           <MethodIcon
             method={method}
-            className="h-5 w-5 text-themed-muted flex-shrink-0 mt-0.5"
+            className="h-5 w-5 text-[var(--color-primary)] flex-shrink-0 mt-0.5"
           />
           <div>
-            <h3 className="text-body font-medium text-themed">
+            <h3 className="text-sm font-medium text-themed">
               {isPaypal
                 ? "PayPal payouts aren't available"
                 : "Wise not connected"}
             </h3>
-            <p className="mt-1 text-body-sm leading-relaxed text-themed-muted">
+            <p className="mt-1 text-xs text-themed-muted leading-relaxed">
               {isPaypal ? (
                 <>
                   This creator is set up to receive payouts via PayPal, but
-                  PayPal isn&apos;t available for your account: there&apos;s no
+                  PayPal isn&apos;t available for your account — there&apos;s no
                   PayPal connection to set up in your settings. Ask them to
                   switch their payout method to Wise, then pay this one again.
                 </>
@@ -666,29 +651,29 @@ function ReadyBody({
 }) {
   return (
     <div>
-      <div className="mb-4 border border-[var(--hairline)] bg-[var(--surface-secondary)] p-4">
+      <div className="mb-4 rounded-xl border border-themed p-4 bg-themed-hover">
         <div className="flex items-center justify-between">
-          <span className="font-mono text-micro uppercase text-themed-muted">
+          <span className="text-xs text-themed-dim uppercase tracking-wide">
             Method
           </span>
-          <div className="flex items-center gap-1.5 text-body-sm font-medium text-themed">
+          <div className="flex items-center gap-1.5 text-sm font-medium text-themed">
             <MethodIcon method={method} className="h-4 w-4" />
             <span>{methodLabel(method)}</span>
           </div>
         </div>
         {payoutInfo && (
           <div className="mt-2 flex items-center justify-between">
-            <span className="font-mono text-micro uppercase text-themed-muted">
+            <span className="text-xs text-themed-dim uppercase tracking-wide">
               Recipient
             </span>
-            <span className="font-mono text-mono-data tabular-nums text-themed-muted">
+            <span className="text-sm text-themed-muted tabular-nums">
               {recipientDetails(payoutInfo)}
             </span>
           </div>
         )}
       </div>
 
-      <p className="mb-4 text-body-sm leading-relaxed text-themed-dim">
+      <p className="mb-4 text-xs text-themed-dim leading-relaxed">
         {kind === "MATURITY_PAYMENT"
           ? `Maturity-window top-up for a closed pay cycle, paid via ${methodLabel(method)}. Escrow-backed cycles are funded from Ripple's treasury; otherwise funds come from your ${methodLabel(method)} account.`
           : `Funds come from your ${methodLabel(method)} account. Ripple never holds funds.`}
@@ -718,8 +703,8 @@ function SuccessBody() {
       >
         <Check className="h-7 w-7" />
       </motion.div>
-      <p className="text-body font-medium text-themed">Payout sent!</p>
-      <p className="mt-1 flex items-center gap-1 text-body-sm text-themed-muted">
+      <p className="text-sm font-medium text-themed">Payout sent!</p>
+      <p className="text-xs text-themed-muted mt-1 flex items-center gap-1">
         <CheckCircle2 className="h-3 w-3" />
         Recorded on your payment ledger
       </p>
@@ -729,7 +714,7 @@ function SuccessBody() {
 
 // Codex G15: a payout lane came back reconciling (202) — the provider was asked to
 // move the money but the result isn't confirmed yet. Distinct from SuccessBody:
-// the warn pigment for "confirming", not the ok pigment for "sent!".
+// amber "confirming", not green "sent!".
 //
 // Named by rail rather than hardcoded to Wise: PayPal reaches this state too, via
 // an INDETERMINATE or DUPLICATE send outcome, and telling a brand its PayPal payout
@@ -746,12 +731,12 @@ function ReconcilingBody({ method }: { method: "PAYPAL" | "WISE" }) {
       >
         <Clock className="h-7 w-7" />
       </motion.div>
-      <p className="text-body font-medium text-themed">
-        Sent to {rail}, confirming
+      <p className="text-sm font-medium text-themed">
+        Sent to {rail} — confirming
       </p>
-      <p className="mt-1 max-w-xs text-center text-body-sm text-themed-muted">
+      <p className="mt-1 max-w-xs text-center text-xs text-themed-muted">
         This payout is being reconciled. We&apos;ll confirm it once {rail} reports the
-        transfer, no need to send it again.
+        transfer — no need to send it again.
       </p>
     </div>
   );

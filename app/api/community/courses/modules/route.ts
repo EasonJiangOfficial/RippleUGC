@@ -12,6 +12,7 @@ import { findOwnedCourse, nextModuleSortOrder } from "@/lib/community/courses";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 import { navFeatureKeyForCourseKind } from "@/lib/community/course-kind";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 const schema = z.object({
   courseId: z.string().min(1),

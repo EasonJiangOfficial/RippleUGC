@@ -44,6 +44,7 @@ import {
 import { recomputeLessonStepsForMember } from "@/lib/community/roadmap";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function postHandler(
   _req: NextRequest,

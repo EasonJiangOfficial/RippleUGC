@@ -8,6 +8,8 @@ import { AlertCircle, CheckCircle2, Clock } from "lucide-react";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { InviteLandingCard } from "@/components/invites/InviteLandingCard";
 import { InviteShell, InviteLoading } from "@/components/invites/InviteShell";
+import { GlassCard } from "@/components/ui/GlassCard";
+import { Button } from "@/components/ui/Button";
 import {
   stashPendingInviteToken,
   clearPendingInvite,

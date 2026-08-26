@@ -52,6 +52,7 @@ import {
   limitKeepLiveByPortfolio,
 } from "@/lib/portfolio/rate-limit";
 import { verifyManageLink } from "@/lib/portfolio/magic-link";
+import { buildStatusUrl, createMagicLink } from "@/lib/portfolio/magic-link";
 
 const bodySchema = z.object({
   email: z.string().email().max(254),

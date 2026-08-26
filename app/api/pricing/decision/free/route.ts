@@ -54,6 +54,7 @@ import { needsTrialDecision } from "@/lib/trial-gate";
 import { EFFECTIVE_PLAN_SELECT } from "@/lib/plan";
 import { cancelStripeSubscription, isRealStripeSubscriptionId } from "@/lib/plan";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function postHandler() {
   const { userId, error } = await requireSession();

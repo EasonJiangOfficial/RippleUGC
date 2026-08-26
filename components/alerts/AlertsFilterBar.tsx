@@ -21,6 +21,7 @@
 import { useState } from "react";
 import { SlidersHorizontal } from "lucide-react";
 import { tabClass } from "@/components/ui/Tabs";
+import { cn } from "@/lib/utils";
 
 export interface AlertsFilters {
   status: "unread" | "all";

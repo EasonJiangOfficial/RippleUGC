@@ -16,6 +16,7 @@ import {
 } from "@/lib/brand-inspiration";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 import { campaignPlatformTakenMessage } from "@/lib/accounts/campaign-slot-conflict";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 const schema = z.object({
   accountId: z.string().min(1),

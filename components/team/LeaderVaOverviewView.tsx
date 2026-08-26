@@ -9,6 +9,7 @@ import { AssignedPersonGrid } from "@/components/workspace/AssignedPersonGrid";
 import { WorkspacePeriodTabs } from "@/components/workspace/dashboard/WorkspacePeriodTabs";
 import { WorkspaceOverviewTiles } from "@/components/workspace/dashboard/WorkspaceOverviewTiles";
 import type { WorkspacePeriod } from "@/lib/workspace/period";
+import { Flame, Percent } from "lucide-react";
 
 /**
  * TOMBSTONE (2026-08-08): each row also carried `warmupCompleted`,

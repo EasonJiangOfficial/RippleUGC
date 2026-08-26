@@ -13,10 +13,7 @@ import dynamic from "next/dynamic";
 const Brain3D = dynamic(() => import("@/components/sapient/Brain3D"), {
   ssr: false,
   loading: () => (
-    // Static placeholder, not a pulse: V2.1 allows no infinite animation
-    // outside RippleLoader, and this fallback re-arms the moment the AI
-    // Video Feedback section below is un-commented.
-    <div className="mx-auto h-[420px] w-full max-w-[460px] border border-[var(--loud-hairline)] bg-[var(--loud)]" />
+    <div className="mx-auto h-[420px] w-full max-w-[460px] animate-pulse rounded-3xl bg-white/[0.03]" />
   ),
 });
 import { useEffect, useState, useRef, useCallback } from "react";
@@ -26,7 +23,6 @@ import { useTheme } from "@/lib/theme-context";
 // stays in the tree and is still imported/rendered by app/pricing/page.tsx;
 // do not delete it.)
 import { InteractiveDemo } from "@/components/landing/InteractiveDemo";
-import { TRIAL_FREE_POSTS, TRIAL_LIMIT_SENTENCE } from "@/app/trial-copy";
 import { motion, AnimatePresence, useMotionValue, useSpring } from "framer-motion";
 import {
   CalendarDays,
@@ -49,15 +45,15 @@ import {
   CheckCircle2,
   Eye,
   AlertCircle,
+  Building2,
   Library,
   // Brain, // (disabled: AI Video Feedback landing section commented out)
   // ArrowRight, // (disabled: AI Video Feedback landing section commented out)
 } from "lucide-react";
 import { useInView } from "framer-motion";
 import { Toggle } from "@/components/ui/Toggle";
-import { PRICING, DAYS_PER_MONTH, computePlanEarnings, formatHours, vidsForPrice, formatPrice, ANNUAL_DISCOUNT_PERCENT_MAX, PLAN_LANDING_INCLUDED, PLAN_LANDING_NOT_INCLUDED_LITE, PLAN_CARD_TAGLINES, PLAN_RAILS_SUMMARY } from "@/lib/pricing-display";
+import { PRICING, EARNINGS_ASSUMPTIONS, computePlanEarnings, UGC_VIDEO_RATE, vidsForPrice, PLAN_LANDING_INCLUDED, PLAN_LANDING_NOT_INCLUDED_FREE, PLAN_CARD_TAGLINES } from "@/lib/pricing-display";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
-import { EarningsFlow } from "@/components/pricing/EarningsFlow";
 
 /* ─── Animation helpers ─────────────────────────────────────────── */
 const fadeUp = {
@@ -75,49 +71,35 @@ const stagger = {
 /* ─── Hero-specific spring config ──────────────────────────────── */
 const SPRING_CONFIG = { stiffness: 150, damping: 20, mass: 0.5 };
 
-/* ─── Social icon SVG paths ────────────────────────────────────
- * The hero particle field, in the Klein family. Every colour here is a TOKEN
- * reference, never a literal: this ramp used to be seven hand-picked blues,
- * two of which (#3E64D4, #00237E) were copies of the V2.1 --chart-2 / --chart-3
- * navy steps. V2.2 replaced that eight-step navy ramp with eight real hues, and
- * the copies stayed behind — so the hero was rendering two shades that no
- * longer exist anywhere else in the product.
- *
- * The blue-family slots of the new ramp are --chart-1 (Klein), --chart-5
- * (indigo) and --chart-7 (deep sky). The lighter steps that give the field its
- * depth are DERIVED from those by mixing toward the ground, so they stay
- * legible against it in both themes and can never drift from the pigment.
- * These are inline SVG stroke/fill values, not Tailwind classes, so there is no
- * safelist to keep in sync.
- */
+/* ─── Social icon SVG paths — all blue shades ─────────────────── */
 const SOCIAL_ICONS = [
   { // Heart
     path: "M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z",
-    color: "var(--chart-5)", fill: true,
+    color: "#3b82f6", fill: true,
   },
   { // Comment bubble
     path: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z",
-    color: "var(--chart-1)", fill: true,
+    color: "#60a5fa", fill: true,
   },
   { // Share/repost
     path: "M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8 M16 6l-4-4-4 4 M12 2v13",
-    color: "var(--link)", fill: false,
+    color: "#2563eb", fill: false,
   },
   { // Send
     path: "M22 2L11 13 M22 2l-7 20-4-9-9-4z",
-    color: "color-mix(in srgb, var(--chart-1) 45%, var(--background))", fill: false,
+    color: "#93c5fd", fill: false,
   },
   { // Bookmark
     path: "M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z",
-    color: "var(--chart-7)", fill: true,
+    color: "#1d4ed8", fill: true,
   },
   { // Eye/view
     path: "M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
-    color: "color-mix(in srgb, var(--chart-5) 70%, var(--background))", fill: false,
+    color: "#38bdf8", fill: false,
   },
   { // Thumbs up
     path: "M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3H14zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3",
-    color: "color-mix(in srgb, var(--chart-7) 55%, var(--background))", fill: false,
+    color: "#7dd3fc", fill: false,
   },
 ];
 
@@ -574,17 +556,22 @@ function HeroImage({ mouseX, mouseY, src, placeholder }: {
         onHoverEnd={() => scale.set(1)}
         className="relative"
       >
+        {/* Reflection/glow under the image */}
+        <div
+          className="absolute -bottom-8 left-[10%] right-[10%] h-32 rounded-full blur-3xl opacity-20"
+          style={{ background: "linear-gradient(90deg, #93c5fd, #3b82f6, #1d4ed8)" }}
+        />
         {imgErr ? (
           <ImgPlaceholder
             label={placeholder}
-            className="w-full aspect-video border border-[var(--hairline)]"
+            className="w-full rounded-2xl aspect-video border border-gray-200"
           />
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={src}
             alt={placeholder}
-            className="w-full border border-[var(--hairline)] relative z-10"
+            className="w-full rounded-2xl shadow-2xl shadow-gray-400/30 border border-gray-200 relative z-10"
             width={1200}
             height={722}
             onError={() => setImgErr(true)}
@@ -595,12 +582,20 @@ function HeroImage({ mouseX, mouseY, src, placeholder }: {
   );
 }
 
-/* ─── Hero CTA ────────────────────────────────────────────────────
-   Was "glow-follow": a cursor-tracked radial wash inside the button. V2.1
-   makes hover a 120ms fill darken, so the wash is gone — and with it the
-   `btnRef` + `handleMouseMove` pair, which MagneticButton never accepted a
-   ref or a mouse handler for and so had been dead since it was written. */
+/* ─── Glow-follow CTA button ──────────────────────────────────── */
 function HeroCTA() {
+  const btnRef = useRef<HTMLAnchorElement>(null);
+  const [glowPos, setGlowPos] = useState({ x: 50, y: 50 });
+
+  const handleMouseMove = useCallback((e: React.MouseEvent) => {
+    if (!btnRef.current) return;
+    const rect = btnRef.current.getBoundingClientRect();
+    setGlowPos({
+      x: ((e.clientX - rect.left) / rect.width) * 100,
+      y: ((e.clientY - rect.top) / rect.height) * 100,
+    });
+  }, []);
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 20 }}
@@ -609,8 +604,15 @@ function HeroCTA() {
     >
       <MagneticButton
         href="/register"
-        className="group mt-7 relative inline-block bg-[var(--accent-fill)] px-8 py-4 text-base font-bold text-white transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)]"
+        className="group mt-7 relative inline-block px-8 py-4 text-base font-bold text-white bg-gray-900 rounded-xl overflow-hidden transition-shadow hover:shadow-lg hover:shadow-gray-900/20"
       >
+        {/* Radial glow that follows cursor */}
+        <span
+          className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none"
+          style={{
+            background: `radial-gradient(circle 80px at ${glowPos.x}% ${glowPos.y}%, rgba(255,255,255,0.15), transparent)`,
+          }}
+        />
         <span className="relative z-10 flex items-center gap-2">
           Start your free trial
           <span className="inline-block transition-transform duration-200 group-hover:translate-x-1">
@@ -773,13 +775,13 @@ function ScrollDrawLine({ className = "" }: { className?: string }) {
   return (
     <div ref={containerRef} className={`absolute ${className}`}>
       {/* Background track */}
-      <div className="absolute inset-0 bg-[var(--hairline)]" />
+      <div className="absolute inset-0 bg-gray-200 rounded-full" />
       {/* Animated fill */}
       <div
         ref={fillRef}
-        className="absolute inset-0 origin-left"
+        className="absolute inset-0 rounded-full origin-left"
         style={{
-          background: "var(--color-primary)",
+          background: "linear-gradient(90deg, #93c5fd, #3b82f6, #1d4ed8)",
           transform: "scaleX(0)",
           transition: "transform 0.1s linear",
         }}
@@ -828,19 +830,16 @@ function ParallaxLayer({ children, speed = 0.05, className = "" }: { children: R
 }
 
 /* ─── Scroll-driven timeline (line + node activation) ────────────── */
-// Owner directive 2026-08-08 ("in v2 remove coming soon from everything"):
-// the per-step `comingSoon` flag and its 9px "Coming Soon" label are GONE.
-// They contradicted the row they sat on — the same "Editing" / "Warming Up
-// Account" rows carry `automated: true`, which paints the green Automated
-// check, so the strip simultaneously claimed a step was included-and-
-// automated AND not available yet. Every step here is presented as shipped;
-// the only axis left is `automated` (us) vs not (you). Do NOT reintroduce a
-// per-step availability flag — say it in the plan/pricing copy instead.
+// "Editing" and "Warming Up Account" ship as "Automated" (owner-approved
+// small-UI batch, 2026-07-24) but aren't live yet — `comingSoon` keeps them
+// distinguishable from the genuinely-shipped automated steps (Finding
+// Inspiration, Posting, Tracking Payment) via a small label, without
+// splitting the chip/node-color logic that already keys off `automated`.
 const TIMELINE_STEPS = [
   { step: "Finding Inspiration", icon: Sparkles, automated: true },
   { step: "Filming", icon: Play, automated: false },
-  { step: "Editing", icon: LayoutGrid, automated: true },
-  { step: "Warming Up Account", icon: Zap, automated: true },
+  { step: "Editing", icon: LayoutGrid, automated: true, comingSoon: true },
+  { step: "Warming Up Account", icon: Zap, automated: true, comingSoon: true },
   { step: "Posting", icon: CloudUpload, automated: true, note: "Doesn't affect views" },
   { step: "Tracking Payment", icon: DollarSign, automated: true },
 ];
@@ -881,30 +880,22 @@ function ScrollTimeline() {
 
           const tag = tagRefs.current[i];
 
-          // Token-driven, not literal hex: these three states used to be
-          // hardcoded light-mode-only greys/greens (#ecfdf5, #e5e7eb, ...) set
-          // via direct style writes, so they never adapted to Night — a
-          // dark-mode regression regardless of which V2.1 direction ships
-          // (verified: Night rendered these as bright unthemed boxes punched
-          // into the near-black ground). CSS custom properties resolve live
-          // against whichever theme is active, so plain var() references here
-          // fix it for both themes at once.
           if (active && step.automated) {
-            node.style.backgroundColor = "color-mix(in srgb, var(--color-success) 12%, var(--surface))";
-            node.style.borderColor = "var(--color-success)";
-            node.style.color = "var(--color-success)";
+            node.style.backgroundColor = "#ecfdf5";
+            node.style.borderColor = "#a7f3d0";
+            node.style.color = "#059669";
             label.style.opacity = "1";
             if (tag) { tag.style.transform = "scale(1)"; tag.style.opacity = "1"; }
           } else if (active && !step.automated) {
-            node.style.backgroundColor = "var(--surface)";
-            node.style.borderColor = "var(--border-strong)";
-            node.style.color = "var(--glass-text-muted)";
+            node.style.backgroundColor = "#ffffff";
+            node.style.borderColor = "#e5e7eb";
+            node.style.color = "#9ca3af";
             label.style.opacity = "1";
             if (tag) { tag.style.transform = "scale(1)"; tag.style.opacity = "1"; }
           } else {
-            node.style.backgroundColor = "var(--surface-secondary)";
-            node.style.borderColor = "var(--hairline)";
-            node.style.color = "var(--glass-text-dim)";
+            node.style.backgroundColor = "#f9fafb";
+            node.style.borderColor = "#e5e7eb";
+            node.style.color = "#d1d5db";
             label.style.opacity = "0.4";
             if (tag) { tag.style.transform = "scale(0)"; tag.style.opacity = "0"; }
           }
@@ -923,13 +914,13 @@ function ScrollTimeline() {
   return (
     <motion.div variants={fadeUp} ref={containerRef} className="relative hidden md:block">
       {/* Background track */}
-      <div className="absolute top-[32px] left-0 right-0 h-0.5 bg-[var(--hairline)] z-0" />
+      <div className="absolute top-[32px] left-0 right-0 h-0.5 bg-gray-200 z-0" />
       {/* Animated fill */}
       <div
         ref={fillRef}
         className="absolute top-[32px] left-0 right-0 h-0.5 z-[1] origin-left"
         style={{
-          background: "var(--color-primary)",
+          background: "linear-gradient(90deg, #93c5fd, #3b82f6, #1d4ed8)",
           transform: "scaleX(0)",
         }}
       />
@@ -941,7 +932,7 @@ function ScrollTimeline() {
             <div key={item.step} className="flex flex-col items-center text-center">
               <div
                 ref={(el) => { nodeRefs.current[i] = el; }}
-                className="w-16 h-16 flex items-center justify-center mb-3 border-2 bg-[var(--surface)] border-[var(--hairline)] text-themed-dim"
+                className="w-16 h-16 rounded-2xl flex items-center justify-center mb-3 border-2 bg-gray-50 border-gray-200 text-gray-300"
                 style={{ transition: "all 0.4s ease" }}
               >
                 <Icon className="w-6 h-6" />
@@ -950,22 +941,25 @@ function ScrollTimeline() {
                 ref={(el) => { labelRefs.current[i] = el; }}
                 style={{ opacity: 0.4, transition: "opacity 0.4s ease" }}
               >
-                <p className={`text-sm font-medium mb-1.5 ${item.automated ? "text-themed" : "text-themed-muted"}`}>{item.step}</p>
+                <p className={`text-sm font-medium mb-1.5 ${item.automated ? "text-gray-900" : "text-gray-500"}`}>{item.step}</p>
                 {item.automated ? (
                   <span
                     ref={(el) => { tagRefs.current[i] = el; }}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 border border-[var(--color-success)] font-mono text-micro uppercase text-[var(--color-success)]"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-semibold"
                     style={{ transform: "scale(0)", opacity: 0, transition: "transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.3s ease" }}
                   ><Check className="w-3 h-3" />Automated</span>
                 ) : (
                   <span
                     ref={(el) => { tagRefs.current[i] = el; }}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 border border-[var(--hairline)] font-mono text-micro uppercase text-themed-muted"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gray-100 text-gray-500 text-[10px] font-medium"
                     style={{ transform: "scale(0)", opacity: 0, transition: "transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.3s ease" }}
                   >You</span>
                 )}
+                {"comingSoon" in item && item.comingSoon ? (
+                  <p className="mt-1 text-[9px] font-medium text-gray-400">Coming Soon</p>
+                ) : null}
                 {"note" in item && item.note ? (
-                  <p className="mt-1.5 text-[10px] text-themed-muted">{item.note}</p>
+                  <p className="mt-1.5 text-[10px] text-gray-500">{item.note}</p>
                 ) : null}
               </div>
             </div>
@@ -1198,18 +1192,13 @@ function ScrollRevealChart() {
 
   return (
     <svg ref={svgRef} className="absolute inset-0 w-full h-full" viewBox="0 0 400 160" preserveAspectRatio="none" fill="none">
-      {/* Token-driven, not literal hex: these were #3b82f6/#f59e0b (off-palette
-          blue/amber matching nothing in --chart-*) and never adapted to Night.
-          Now keyed to the same tokens the legend below already uses — Base Pay
-          = --accent-fill (Klein), View Bonus = --color-warning — so the lines
-          and the legend swatches finally agree, in both themes. */}
-      <path ref={blueLineRef} d="M40,120 C80,115 120,110 160,105 S240,90 280,70 S340,60 380,55" stroke="var(--accent-fill)" strokeWidth="2" fill="none" strokeLinecap="round" />
+      <path ref={blueLineRef} d="M40,120 C80,115 120,110 160,105 S240,90 280,70 S340,60 380,55" stroke="#3b82f6" strokeWidth="2" fill="none" strokeLinecap="round" />
       <path ref={blueFillRef} d="M40,120 C80,115 120,110 160,105 S240,90 280,70 S340,60 380,55 V160 H40 Z" fill="url(#blueGrad)" style={{ opacity: ready ? 0 : 0.15 }} />
-      <path ref={amberLineRef} d="M40,130 C80,125 120,115 160,95 S240,60 280,40 S340,30 380,35" stroke="var(--color-warning)" strokeWidth="2" fill="none" strokeLinecap="round" />
+      <path ref={amberLineRef} d="M40,130 C80,125 120,115 160,95 S240,60 280,40 S340,30 380,35" stroke="#f59e0b" strokeWidth="2" fill="none" strokeLinecap="round" />
       <path ref={amberFillRef} d="M40,130 C80,125 120,115 160,95 S240,60 280,40 S340,30 380,35 V160 H40 Z" fill="url(#amberGrad)" style={{ opacity: ready ? 0 : 0.15 }} />
       <defs>
-        <linearGradient id="blueGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--accent-fill)" /><stop offset="100%" stopColor="var(--accent-fill)" stopOpacity="0" /></linearGradient>
-        <linearGradient id="amberGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--color-warning)" /><stop offset="100%" stopColor="var(--color-warning)" stopOpacity="0" /></linearGradient>
+        <linearGradient id="blueGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#3b82f6" /><stop offset="100%" stopColor="#3b82f6" stopOpacity="0" /></linearGradient>
+        <linearGradient id="amberGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#f59e0b" /><stop offset="100%" stopColor="#f59e0b" stopOpacity="0" /></linearGradient>
       </defs>
     </svg>
   );
@@ -1223,8 +1212,8 @@ const smallFeatures = [
     desc: "See your entire content schedule at a glance. Month, week, or day view. Drag and drop to reschedule.",
     image: "/features/content-calendar.webp",
     placeholder: "Visual content calendar with month view showing scheduled Instagram and TikTok posts",
-    iconBg: "bg-[var(--sel)]",
-    iconColor: "text-[var(--color-primary)]",
+    iconBg: "bg-blue-50",
+    iconColor: "text-blue-600",
   },
   {
     icon: Sparkles,
@@ -1232,8 +1221,8 @@ const smallFeatures = [
     desc: "Scrape competitor accounts to see what's going viral. View counts, likes, engagement. Find what works.",
     image: "/features/inspiration-scraper.webp",
     placeholder: "Video inspiration scraper showing competitor TikTok and Instagram videos with view counts and engagement",
-    iconBg: "bg-[var(--surface-secondary)]",
-    iconColor: "text-[var(--color-warning)]",
+    iconBg: "bg-amber-50",
+    iconColor: "text-amber-600",
   },
   {
     icon: CloudUpload,
@@ -1241,8 +1230,8 @@ const smallFeatures = [
     desc: "Upload once, reuse forever. All your videos stored securely, ready to schedule to any account.",
     image: "/features/video-library.webp",
     placeholder: "Cloud video library with uploaded UGC videos ready to schedule across social accounts",
-    iconBg: "bg-[var(--surface-secondary)]",
-    iconColor: "text-[var(--color-success)]",
+    iconBg: "bg-emerald-50",
+    iconColor: "text-emerald-600",
   },
   {
     icon: Layers,
@@ -1250,8 +1239,8 @@ const smallFeatures = [
     desc: "Paste a Drive folder link, scan all videos, and schedule in bulk with auto-spaced times.",
     image: "/features/batch-upload.webp",
     placeholder: "Batch upload videos from Google Drive with auto-spaced scheduling times",
-    iconBg: "bg-[var(--sel)]",
-    iconColor: "text-[var(--color-primary)]",
+    iconBg: "bg-blue-50",
+    iconColor: "text-blue-600",
   },
   {
     icon: Library,
@@ -1259,8 +1248,8 @@ const smallFeatures = [
     desc: "Save trending videos to your library and ask the AI research agent what's working: winning formats, hooks, and niches pulled from real creators.",
     image: "/features/inspiration-scraper.webp",
     placeholder: "Inspiration library of saved trending videos with an AI research agent answering what's working",
-    iconBg: "bg-[var(--sel)]",
-    iconColor: "text-[var(--color-primary)]",
+    iconBg: "bg-blue-50",
+    iconColor: "text-blue-600",
   },
 ];
 
@@ -1283,8 +1272,8 @@ function ImgPlaceholder({ label, className = "", dark = false }: { label: string
     <div
       className={`flex items-center justify-center text-sm font-medium ${
         dark
-          ? "bg-[var(--loud)] text-[var(--loud-muted)]"
-          : "bg-[var(--surface-secondary)] border border-[var(--hairline)] text-themed-muted"
+          ? "bg-slate-800/50 text-slate-400"
+          : "bg-gray-100 border border-gray-200 text-gray-500"
       } ${className}`}
     >
       {label}
@@ -1394,58 +1383,50 @@ export default function LandingPage() {
   // its own nonce, which a client component cannot read.
 
   return (
-    <div className="min-h-screen bg-[var(--background)] text-themed">
+    <div className="min-h-screen text-gray-900 bg-white">
       {/* ── SECTION 1: Nav (scroll-aware) ────────────────────────── */}
       <nav
         className={`fixed top-0 inset-x-0 z-50 flex items-center justify-between px-6 h-14 transition-all duration-300 ${
           navScrolled
-            ? "bg-[var(--surface)] border-b border-[var(--border-strong)]"
+            ? "bg-white/80 backdrop-blur-xl border-b border-gray-200 shadow-sm"
             : "bg-transparent border-b border-transparent"
         }`}
       >
-        {/* Black lockup with NO dark: swap is correct here: this page force-lights
-            itself on mount (see "Force light mode on landing page" above), so the
-            nav never sits on a dark ground. Adding `dark:hidden` + `hidden dark:block`
-            would render the WHITE lockup on the light nav — invisible. If the
-            force-light effect is ever removed, both logos on this page need the swap. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/logo-black.webp" alt="RippleUGC logo" className="h-7 w-auto" width={1353} height={341} />
 
-        <div className="hidden md:flex items-center gap-7 text-[13px] text-themed-muted absolute left-1/2 -translate-x-1/2">
-          <a href="#features" className="hover:text-themed transition-colors">
+        <div className="hidden md:flex items-center gap-7 text-[13px] text-gray-500 absolute left-1/2 -translate-x-1/2">
+          <a href="#features" className="hover:text-gray-900 transition-colors">
             Features
           </a>
-          <a href="#how-it-works" className="hover:text-themed transition-colors">
+          <a href="#how-it-works" className="hover:text-gray-900 transition-colors">
             How It Works
           </a>
-          <a href="#pricing" className="hover:text-themed transition-colors">
+          <a href="#pricing" className="hover:text-gray-900 transition-colors">
             Pricing
           </a>
           {/* Marketplace disabled (owner directive 2026-07-17 — /marketplace route killed). Restore this link when the route is re-enabled.
-          <Link href="/marketplace" className="hover:text-themed transition-colors">
+          <Link href="/marketplace" className="hover:text-gray-900 transition-colors">
             Marketplace
           </Link>
           */}
-          <Link href="/editors" className="hover:text-themed transition-colors">
-            For Editors
-          </Link>
         </div>
 
         <div className="flex items-center gap-3">
           <div className="hidden md:flex items-center gap-3">
-            <Link href="/login" className="px-3 py-1.5 text-[13px] text-themed-muted hover:text-themed transition-colors">
+            <Link href="/login" className="px-3 py-1.5 text-[13px] text-gray-500 hover:text-gray-900 transition-colors">
               Sign In
             </Link>
             <Link
               href="/register"
-              className="px-4 py-1.5 text-[13px] font-semibold text-white bg-[var(--accent-fill)] hover:bg-[var(--color-primary-hover)] transition-colors"
+              className="px-4 py-1.5 text-[13px] font-semibold text-white bg-gray-900 rounded-xl hover:bg-gray-800 transition-colors"
             >
               Get Started
             </Link>
           </div>
           <button
             type="button"
-            className="md:hidden p-2 text-themed-muted hover:text-themed transition-colors"
+            className="md:hidden p-2 text-gray-500 hover:text-gray-900 transition-colors"
             onClick={() => setMobileNavOpen(prev => !prev)}
             aria-label="Toggle navigation menu"
           >
@@ -1465,19 +1446,18 @@ export default function LandingPage() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -10 }}
             transition={{ duration: 0.2 }}
-            className="fixed top-14 inset-x-0 z-40 bg-[var(--surface)] border-b border-[var(--border-strong)] md:hidden"
+            className="fixed top-14 inset-x-0 z-40 bg-white/95 backdrop-blur-xl border-b border-gray-200 md:hidden"
           >
             <div className="flex flex-col px-6 py-4 gap-1">
-              <a href="#features" onClick={() => setMobileNavOpen(false)} className="text-sm text-themed-muted hover:text-themed py-2 transition-colors">Features</a>
-              <a href="#how-it-works" onClick={() => setMobileNavOpen(false)} className="text-sm text-themed-muted hover:text-themed py-2 transition-colors">How It Works</a>
-              <a href="#pricing" onClick={() => setMobileNavOpen(false)} className="text-sm text-themed-muted hover:text-themed py-2 transition-colors">Pricing</a>
+              <a href="#features" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Features</a>
+              <a href="#how-it-works" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">How It Works</a>
+              <a href="#pricing" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Pricing</a>
               {/* Marketplace disabled (owner directive 2026-07-17 — /marketplace route killed). Restore when re-enabled.
-              <Link href="/marketplace" onClick={() => setMobileNavOpen(false)} className="text-sm text-themed-muted hover:text-themed py-2 transition-colors">Marketplace</Link>
+              <Link href="/marketplace" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Marketplace</Link>
               */}
-              <Link href="/editors" onClick={() => setMobileNavOpen(false)} className="text-sm text-themed-muted hover:text-themed py-2 transition-colors">For Editors</Link>
-              <div className="border-t border-[var(--hairline)] my-2" />
-              <Link href="/login" onClick={() => setMobileNavOpen(false)} className="text-sm text-themed-muted hover:text-themed py-2 transition-colors">Sign In</Link>
-              <Link href="/register" onClick={() => setMobileNavOpen(false)} className="block text-sm font-semibold text-white bg-[var(--accent-fill)] py-2.5 text-center hover:bg-[var(--color-primary-hover)] transition-colors">Get Started</Link>
+              <div className="border-t border-gray-200 my-2" />
+              <Link href="/login" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Sign In</Link>
+              <Link href="/register" onClick={() => setMobileNavOpen(false)} className="block text-sm font-semibold text-white bg-gray-900 rounded-xl py-2.5 text-center hover:bg-gray-800 transition-colors">Get Started</Link>
             </div>
           </motion.div>
         )}
@@ -1505,18 +1485,15 @@ export default function LandingPage() {
             initial={mounted && !isMobile ? { opacity: 0, y: 20, filter: "blur(8px)" } : false}
             animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
             transition={{ duration: 0.6, delay: 0.1 }}
-            className="inline-flex items-center gap-2 border border-[var(--hairline)] bg-[var(--surface-secondary)] px-4 py-1.5 font-mono text-micro uppercase text-themed-muted mb-5"
+            className="inline-flex items-center gap-2 bg-gray-100 border border-gray-200 px-4 py-1.5 rounded-full text-sm text-gray-600 mb-5"
           >
-            {/* 7px status square + micro mono label — typographic status, per
-                the spec. The old dot carried `animate-pulse`, an infinite
-                ambient loop; V2.1 allows none outside RippleLoader. */}
-            <span className="w-[7px] h-[7px] bg-[var(--color-success)]" aria-hidden="true" />
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
             Now posting to Instagram, TikTok, YouTube &amp; Facebook
           </motion.div>
 
           {/* Headline — morphing accent word on desktop, static on mobile */}
           <motion.h1
-            className="text-4xl md:text-6xl font-extrabold tracking-tight max-w-4xl leading-[1.12] text-themed"
+            className="text-4xl md:text-6xl font-extrabold tracking-tight max-w-4xl leading-[1.12] text-gray-900"
           >
             {mounted && isMobile ? (
               <><span className="font-display italic text-shimmer text-[1.12em]">Automate</span>{" "}</>
@@ -1553,7 +1530,7 @@ export default function LandingPage() {
             initial={mounted && !isMobile ? { opacity: 0, y: 20, filter: "blur(6px)" } : false}
             animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
             transition={{ duration: 0.6, delay: 0.5 }}
-            className="mt-4 text-sm md:text-base text-themed-muted max-w-2xl leading-relaxed"
+            className="mt-4 text-sm md:text-base text-gray-500 max-w-2xl leading-relaxed"
           >
             Schedule videos to Instagram, TikTok, YouTube and Facebook across all your accounts. Upload
             once, set your time, and let RippleUGC handle the rest, even while you sleep.
@@ -1568,13 +1545,13 @@ export default function LandingPage() {
       </section>
 
       {/* ── SECTION 3: Logo Bar (Auto-Scrolling) ──────────────────── */}
-      <section className="py-12">
+      <section className="py-12 bg-white">
         <motion.p
           initial={mounted && !isMobile ? "hidden" : false}
           whileInView="visible"
           viewport={{ once: true, amount: 0.2 }}
           variants={fadeIn}
-          className="text-center font-mono text-micro uppercase text-themed-muted mb-8"
+          className="text-center text-sm text-gray-500 uppercase tracking-widest font-medium mb-8"
         >
           Used by creators from these brands
         </motion.p>
@@ -1596,7 +1573,7 @@ export default function LandingPage() {
       </section>
 
       {/* ── Workflow Automation Timeline ─────────────────────────────── */}
-      <section className="py-[6vh] md:py-[10vh] noise-bg">
+      <section className="py-[6vh] md:py-[10vh] bg-gray-50 noise-bg">
         <motion.div
           initial={mounted && !isMobile ? "hidden" : false}
           whileInView="visible"
@@ -1605,13 +1582,13 @@ export default function LandingPage() {
           className="w-[90vw] max-w-[1200px] mx-auto flex flex-col"
         >
           <motion.div variants={fadeUp} className="text-center mb-10 md:mb-14">
-            <div className="inline-flex items-center gap-2 bg-[var(--surface-secondary)] border border-[var(--hairline)] px-3 py-1 font-mono text-micro uppercase text-[var(--color-success)] mb-4">
+            <div className="inline-flex items-center gap-2 bg-emerald-50 border border-emerald-100 px-3 py-1 rounded-full text-xs text-emerald-600 uppercase tracking-widest mb-4">
               WORKFLOW
             </div>
-            <h2 className="text-fluid-heading font-bold tracking-[-0.03em] text-themed mb-4">
+            <h2 className="text-fluid-heading font-bold text-gray-900 mb-4">
               You create. We handle <span className="font-display italic text-shimmer text-[1.12em]">the rest.</span>
             </h2>
-            <p className="text-themed-muted text-base md:text-lg max-w-2xl mx-auto leading-relaxed">
+            <p className="text-gray-500 text-base md:text-lg max-w-2xl mx-auto leading-relaxed">
               RippleUGC automates every step of your content workflow except the creative part, so you can focus on what matters.
             </p>
           </motion.div>
@@ -1620,34 +1597,34 @@ export default function LandingPage() {
           <motion.div variants={fadeUp} className="md:hidden">
             {/* Stats row */}
             <div className="grid grid-cols-3 gap-2">
-              <div className="bg-[var(--surface)] border border-[var(--hairline)] px-2 py-3 text-center">
-                <p className="text-lg font-bold text-themed"><AnimatedCounter value={5} /> of 6</p>
-                <p className="text-[9px] text-themed-muted">automated</p>
+              <div className="bg-white rounded-xl border border-gray-200 px-2 py-3 text-center shadow-sm">
+                <p className="text-lg font-bold text-gray-900"><AnimatedCounter value={5} /> of 6</p>
+                <p className="text-[9px] text-gray-500">automated</p>
               </div>
-              <div className="bg-[var(--surface)] border border-[var(--hairline)] px-2 py-3 text-center">
-                <p className="nums text-lg font-bold text-themed">{formatHours(maxEarnings.hoursSavedPerMonth)} hrs</p>
-                <p className="text-[9px] text-themed-muted">saved / mo</p>
+              <div className="bg-white rounded-xl border border-gray-200 px-2 py-3 text-center shadow-sm">
+                <p className="text-lg font-bold text-gray-900"><AnimatedCounter value={maxEarnings.hoursSavedPerMonth} suffix=" hrs" /></p>
+                <p className="text-[9px] text-gray-500">saved / mo</p>
               </div>
-              <div className="bg-[var(--surface)] border border-[var(--hairline)] px-2 py-3 text-center">
-                <p className="text-lg font-bold text-[var(--color-success)]"><AnimatedCounter value={maxEarnings.monthlyEarnings} prefix="$" suffix="+" /></p>
-                <p className="text-[9px] text-themed-muted">extra / mo</p>
+              <div className="bg-white rounded-xl border border-emerald-200 px-2 py-3 text-center shadow-sm">
+                <p className="text-lg font-bold text-emerald-600"><AnimatedCounter value={maxEarnings.monthlyEarnings} prefix="$" suffix="+" /></p>
+                <p className="text-[9px] text-gray-500">extra / mo</p>
               </div>
             </div>
-            <p className="text-[9px] text-themed-dim text-center mt-1.5 mb-6">
-              Max plan: {maxEarnings.videosPerDay} videos/day. Not including view bonuses.
+            <p className="text-[9px] text-gray-400 text-center mt-1.5 mb-6">
+              Max plan: {maxEarnings.brands} brands × {EARNINGS_ASSUMPTIONS.videosPerBrandPerDay}/day. Not including view bonuses.
             </p>
 
             {/* Compact vertical timeline */}
             <div className="relative pl-8">
               {/* Vertical line */}
-              <div className="absolute left-[15px] top-2 bottom-2 w-0.5 bg-[var(--hairline)]" />
+              <div className="absolute left-[15px] top-2 bottom-2 w-0.5 bg-gray-200" />
 
               <div className="flex flex-col gap-3">
                 {[
                   { step: "Finding Inspiration", icon: Sparkles, automated: true },
                   { step: "Filming", icon: Play, automated: false },
-                  { step: "Editing", icon: LayoutGrid, automated: true },
-                  { step: "Warming Up Account", icon: Zap, automated: true },
+                  { step: "Editing", icon: LayoutGrid, automated: true, comingSoon: true },
+                  { step: "Warming Up Account", icon: Zap, automated: true, comingSoon: true },
                   { step: "Posting", icon: CloudUpload, automated: true, note: "Doesn't affect views" },
                   { step: "Tracking Payment", icon: DollarSign, automated: true },
                 ].map((item) => {
@@ -1656,20 +1633,23 @@ export default function LandingPage() {
                     <div key={item.step} className="flex items-center gap-3 relative">
                       {/* Dot on the line */}
                       <div className={`absolute -left-8 w-[9px] h-[9px] rounded-full border-2 ${
-                        item.automated ? "border-[var(--color-success)] bg-[var(--surface-secondary)]" : "border-[var(--border-strong)] bg-[var(--surface)]"
+                        item.automated ? "border-emerald-400 bg-emerald-100" : "border-gray-300 bg-white"
                       }`} style={{ top: "50%", transform: "translateY(-50%) translateX(11px)" }} />
-                      <div className={`w-9 h-9 flex items-center justify-center shrink-0 ${
- item.automated ? "bg-[var(--surface-secondary)] text-[var(--color-success)]" : "bg-[var(--surface)] border border-[var(--hairline)] text-themed-dim"
- }`}>
+                      <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                        item.automated ? "bg-emerald-50 text-emerald-600" : "bg-gray-50 text-gray-400"
+                      }`}>
                         <Icon className="w-4 h-4" />
                       </div>
                       <div className="flex flex-col min-w-0">
-                        <p className={`text-sm font-medium ${item.automated ? "text-themed" : "text-themed-dim"}`}>{item.step}</p>
+                        <p className={`text-sm font-medium ${item.automated ? "text-gray-900" : "text-gray-400"}`}>{item.step}</p>
+                        {"comingSoon" in item && item.comingSoon ? (
+                          <p className="text-[9px] font-medium text-gray-400 mt-0.5">Coming Soon</p>
+                        ) : null}
                         {"note" in item && item.note ? (
-                          <p className="text-[10px] text-themed-muted mt-0.5">{item.note}</p>
+                          <p className="text-[10px] text-gray-500 mt-0.5">{item.note}</p>
                         ) : null}
                       </div>
-                      {item.automated && <Check className="w-3.5 h-3.5 text-[var(--color-success)] ml-auto shrink-0" />}
+                      {item.automated && <Check className="w-3.5 h-3.5 text-emerald-500 ml-auto shrink-0" />}
                     </div>
                   );
                 })}
@@ -1683,21 +1663,21 @@ export default function LandingPage() {
           {/* Desktop stats row — below timeline */}
           <motion.div variants={fadeUp} className="hidden md:block mt-14">
             <div className="flex items-center justify-center gap-3">
-              <div className="bg-[var(--surface)] border border-[var(--hairline)] px-6 py-5 text-center transition-all duration-300 conic-border">
-                <p className="text-4xl font-bold text-themed"><AnimatedCounter value={5} /> of 6</p>
-                <p className="text-sm text-themed-muted mt-1">steps automated</p>
+              <div className="bg-white rounded-2xl border border-gray-200 px-6 py-5 text-center shadow-sm hover:shadow-lg hover:-translate-y-2 transition-all duration-300 conic-border">
+                <p className="text-4xl font-bold text-gray-900"><AnimatedCounter value={5} /> of 6</p>
+                <p className="text-sm text-gray-500 mt-1">steps automated</p>
               </div>
-              <div className="bg-[var(--surface)] border border-[var(--hairline)] px-6 py-5 text-center transition-all duration-300 conic-border">
-                <p className="nums text-4xl font-bold text-themed">{formatHours(maxEarnings.hoursSavedPerMonth)} hrs</p>
-                <p className="text-sm text-themed-muted mt-1">saved per month</p>
+              <div className="bg-white rounded-2xl border border-gray-200 px-6 py-5 text-center shadow-sm hover:shadow-lg hover:-translate-y-2 transition-all duration-300 conic-border">
+                <p className="text-4xl font-bold text-gray-900"><AnimatedCounter value={maxEarnings.hoursSavedPerMonth} suffix=" hrs" /></p>
+                <p className="text-sm text-gray-500 mt-1">saved per month</p>
               </div>
-              <div className="bg-[var(--surface)] border border-[var(--hairline)] px-6 py-5 text-center transition-all duration-300 conic-border">
-                <p className="text-4xl font-bold text-[var(--color-success)]"><AnimatedCounter value={maxEarnings.monthlyEarnings} prefix="$" suffix="+" /></p>
-                <p className="text-sm text-themed-muted mt-1">extra earning potential/mo</p>
+              <div className="bg-white rounded-2xl border border-emerald-200 px-6 py-5 text-center shadow-sm hover:shadow-lg hover:-translate-y-2 transition-all duration-300 conic-border">
+                <p className="text-4xl font-bold text-emerald-600"><AnimatedCounter value={maxEarnings.monthlyEarnings} prefix="$" suffix="+" /></p>
+                <p className="text-sm text-gray-500 mt-1">extra earning potential/mo</p>
               </div>
             </div>
-            <p className="text-center text-xs text-themed-dim mt-4 max-w-lg mx-auto">
-              Max earnings: {maxEarnings.videosPerDay} videos/day × {maxEarnings.minutesSavedPerVideo} min automated × {DAYS_PER_MONTH} days = {formatHours(maxEarnings.hoursSavedPerMonth)} hrs back. Reinvested at your own pace, that&apos;s ~{maxEarnings.extraVideosPerMonth.toLocaleString()} more videos/mo. Not including view bonuses.
+            <p className="text-center text-xs text-gray-400 mt-4 max-w-lg mx-auto">
+              Max earnings: {maxEarnings.brands} brands × {EARNINGS_ASSUMPTIONS.videosPerBrandPerDay} videos/day = {maxEarnings.videosPerDay}/day. Automating upload &amp; posting saves ~{EARNINGS_ASSUMPTIONS.minutesSavedPerVideo} min/video. Reinvested into filming, that&apos;s ~{maxEarnings.extraVideosPerMonth.toLocaleString()} more videos/mo at ${EARNINGS_ASSUMPTIONS.payPerVideo} each. Not including view bonuses.
             </p>
           </motion.div>
         </motion.div>
@@ -1717,17 +1697,17 @@ export default function LandingPage() {
           className="w-[90vw] max-w-[1400px] mx-auto grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-16 items-center"
         >
           <motion.div variants={fadeUp}>
-            <div className="inline-flex items-center gap-2 bg-[var(--sel)] border border-[var(--hairline)] px-3 py-1 font-mono text-micro uppercase text-[var(--color-primary)] mb-4">
+            <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-100 px-3 py-1 rounded-full text-xs text-blue-600 uppercase tracking-widest mb-4">
               SCHEDULING
             </div>
-            <h2 className="text-fluid-heading font-bold tracking-[-0.03em] text-themed mb-6">
+            <h2 className="text-fluid-heading font-bold text-gray-900 mb-6">
               Schedule once, publish <span className="font-display italic text-shimmer text-[1.12em]">everywhere</span>
             </h2>
-            <p className="text-themed-muted text-sm md:text-base leading-relaxed mb-8">
+            <p className="text-gray-500 text-sm md:text-base leading-relaxed mb-8">
               Connect all your Instagram, TikTok, YouTube and Facebook accounts. Pick your video, write your caption,
               choose the time, and RippleUGC posts it automatically across every account you select. Drag
               and drop in the calendar to reschedule instantly. Posts publish through the platforms&apos;
-              official APIs, so auto-posting <span className="font-medium text-themed">never affects your view count or reach</span>.
+              official APIs, so auto-posting <span className="font-medium text-gray-700">never affects your view count or reach</span>.
             </p>
             <ul className="space-y-3">
               {[
@@ -1737,8 +1717,8 @@ export default function LandingPage() {
                 "Drag and drop to reschedule posts",
                 "Automatic retry on temporary failures",
               ].map((b) => (
-                <li key={b} className="flex items-start gap-3 text-themed-muted">
-                  <Check className="w-5 h-5 text-[var(--color-primary)] mt-0.5 shrink-0" />
+                <li key={b} className="flex items-start gap-3 text-gray-600">
+                  <Check className="w-5 h-5 text-blue-600 mt-0.5 shrink-0" />
                   {b}
                 </li>
               ))}
@@ -1747,56 +1727,56 @@ export default function LandingPage() {
           <motion.div variants={fadeUp} className="relative hidden md:block h-[580px]">
             {/* Card 1 (back-left): Caption + Script + Hashtags */}
             <ParallaxLayer speed={-0.04} className="absolute left-0 top-0 w-[65%] z-0">
-            <div className="bg-[var(--surface)] border border-[var(--hairline)] p-6 transition-all duration-300 conic-border">
+            <div className="bg-white rounded-2xl shadow-xl shadow-gray-200/60 border border-gray-200 p-6 hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300 conic-border">
               <div className="flex items-center justify-between mb-5">
-                <h3 className="text-base font-semibold text-themed">New Post</h3>
-                <div className="w-6 h-6 rounded-full bg-[var(--surface-secondary)] flex items-center justify-center">
-                  <X className="w-3.5 h-3.5 text-themed-dim" />
+                <h3 className="text-base font-semibold text-gray-900">New Post</h3>
+                <div className="w-6 h-6 rounded-full bg-gray-100 flex items-center justify-center">
+                  <X className="w-3.5 h-3.5 text-gray-400" />
                 </div>
               </div>
 
               {/* Caption */}
               <div className="mb-4">
                 <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-medium text-themed-muted">Caption</label>
-                  <span className="text-[10px] text-themed-dim">0 / 5000</span>
+                  <label className="text-xs font-medium text-gray-500">Caption</label>
+                  <span className="text-[10px] text-gray-400">0 / 5000</span>
                 </div>
-                <p className="text-[10px] text-themed-dim mb-1.5">This will be posted as the caption on Instagram, TikTok, YouTube & Facebook</p>
-                <div className="border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2.5">
-                  <p className="text-xs text-themed-dim">Write an engaging caption...</p>
+                <p className="text-[10px] text-gray-400 mb-1.5">This will be posted as the caption on Instagram, TikTok, YouTube & Facebook</p>
+                <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
+                  <p className="text-xs text-gray-400">Write an engaging caption...</p>
                 </div>
               </div>
 
               {/* Script */}
               <div className="mb-4">
-                <label className="text-xs font-medium text-themed-muted flex items-center gap-1.5 mb-1.5">
+                <label className="text-xs font-medium text-gray-500 flex items-center gap-1.5 mb-1.5">
                   <MessageSquare className="w-3 h-3" /> Script
                 </label>
-                <p className="text-[10px] text-themed-dim mb-1.5">Personal notes only, not included when posting</p>
-                <div className="border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2.5">
-                  <p className="text-xs text-themed-dim">Your talking points, script notes...</p>
+                <p className="text-[10px] text-gray-400 mb-1.5">Personal notes only, not included when posting</p>
+                <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
+                  <p className="text-xs text-gray-400">Your talking points, script notes...</p>
                 </div>
               </div>
 
               {/* Hashtags */}
               <div className="mb-4">
-                <label className="text-xs font-medium text-themed-muted flex items-center gap-1.5 mb-1.5">
+                <label className="text-xs font-medium text-gray-500 flex items-center gap-1.5 mb-1.5">
                   # Hashtags
                 </label>
-                <div className="border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2.5">
-                  <p className="text-xs text-themed">#studying #college #essays #midterms #student</p>
+                <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
+                  <p className="text-xs text-gray-700">#studying #college #essays #midterms #student</p>
                 </div>
-                <p className="text-[10px] text-themed-dim mt-1">Appended to description at posting time</p>
+                <p className="text-[10px] text-gray-400 mt-1">Appended to description at posting time</p>
               </div>
 
               {/* Video (partial) */}
               <div>
-                <label className="text-xs font-medium text-themed-muted flex items-center gap-1.5 mb-1.5">
+                <label className="text-xs font-medium text-gray-500 flex items-center gap-1.5 mb-1.5">
                   <CalendarDays className="w-3 h-3" /> Video
                 </label>
-                <div className="flex gap-1 p-0.5 bg-[var(--surface-secondary)] w-fit">
-                  <span className="px-3 py-1 text-[10px] font-medium bg-[var(--surface)] text-[var(--color-primary)]">File</span>
-                  <span className="px-3 py-1 text-[10px] font-medium text-themed-dim">Drive</span>
+                <div className="flex gap-1 p-0.5 bg-gray-100 rounded-lg w-fit">
+                  <span className="px-3 py-1 text-[10px] font-medium rounded-md bg-white text-blue-600 shadow-sm">File</span>
+                  <span className="px-3 py-1 text-[10px] font-medium rounded-md text-gray-400">Drive</span>
                 </div>
               </div>
             </div>
@@ -1804,62 +1784,62 @@ export default function LandingPage() {
 
             {/* Card 2 (front-right): Video + Schedule + Accounts */}
             <ParallaxLayer speed={0.03} className="absolute right-0 top-10 w-[65%] z-10">
-            <div className="bg-[var(--surface)] border border-[var(--hairline)] p-5 md:p-6 transition-all duration-300 conic-border">
+            <div className="bg-white rounded-2xl shadow-2xl shadow-gray-300/50 border border-gray-200 p-5 md:p-6 hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300 conic-border">
               {/* Video upload */}
               <div className="mb-4">
-                <label className="text-xs font-medium text-themed-muted flex items-center gap-1.5 mb-1.5">
+                <label className="text-xs font-medium text-gray-500 flex items-center gap-1.5 mb-1.5">
                   <CalendarDays className="w-3 h-3" /> Video
                 </label>
-                <div className="flex gap-1 p-0.5 bg-[var(--surface-secondary)] w-fit mb-2">
-                  <span className="px-3 py-1 text-[10px] font-medium bg-[var(--surface)] text-[var(--color-primary)]">File</span>
-                  <span className="px-3 py-1 text-[10px] font-medium text-themed-dim">Drive</span>
+                <div className="flex gap-1 p-0.5 bg-gray-100 rounded-lg w-fit mb-2">
+                  <span className="px-3 py-1 text-[10px] font-medium rounded-md bg-white text-blue-600 shadow-sm">File</span>
+                  <span className="px-3 py-1 text-[10px] font-medium rounded-md text-gray-400">Drive</span>
                 </div>
-                <div className="border-2 border-dashed border-[var(--hairline)] bg-[var(--surface-secondary)] py-6 flex flex-col items-center gap-1">
-                  <CloudUpload className="w-5 h-5 text-themed-dim" />
-                  <p className="text-xs font-medium text-themed-muted">Click or drag to upload</p>
-                  <p className="text-[10px] text-themed-dim">MP4, MOV, WebM up to 500MB</p>
+                <div className="rounded-xl border-2 border-dashed border-gray-200 bg-gray-50 py-6 flex flex-col items-center gap-1">
+                  <CloudUpload className="w-5 h-5 text-gray-300" />
+                  <p className="text-xs font-medium text-gray-500">Click or drag to upload</p>
+                  <p className="text-[10px] text-gray-400">MP4, MOV, WebM up to 500MB</p>
                 </div>
               </div>
 
               {/* Schedule */}
               <div className="mb-4">
-                <label className="text-xs font-medium text-themed-muted flex items-center gap-1.5 mb-1.5">
+                <label className="text-xs font-medium text-gray-500 flex items-center gap-1.5 mb-1.5">
                   <Clock className="w-3 h-3" /> Schedule
                 </label>
-                <div className="border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2.5">
-                  <p className="text-xs text-themed">Apr 1, 2026 at 9:00 AM</p>
+                <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
+                  <p className="text-xs text-gray-700">Apr 1, 2026 at 9:00 AM</p>
                 </div>
               </div>
 
               {/* Accounts */}
               <div className="mb-4">
-                <label className="text-xs font-medium text-themed-muted mb-2 block">Accounts</label>
+                <label className="text-xs font-medium text-gray-500 mb-2 block">Accounts</label>
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between bg-[var(--sel)] border border-[var(--color-primary)]/40 px-3 py-2.5">
+                  <div className="flex items-center justify-between rounded-xl bg-blue-50 border border-blue-200 px-3 py-2.5">
                     <div className="flex items-center gap-2">
-                      <div className="w-5 h-5 rounded-full bg-[var(--color-tiktok)] flex items-center justify-center">
+                      <div className="w-5 h-5 rounded-full bg-gray-900 flex items-center justify-center">
                         <svg className="w-3 h-3 fill-white" viewBox="0 0 448 512"><path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" /></svg>
                       </div>
                       <div>
-                        <p className="text-xs font-medium text-themed">@writingwitheason</p>
-                        <p className="text-[10px] text-themed-dim">TIKTOK</p>
+                        <p className="text-xs font-medium text-gray-900">@writingwitheason</p>
+                        <p className="text-[10px] text-gray-400">TIKTOK</p>
                       </div>
                     </div>
-                    <div className="w-5 h-5 rounded-full border-2 border-[var(--color-primary)] bg-[var(--accent-fill)] flex items-center justify-center">
+                    <div className="w-5 h-5 rounded-full border-2 border-blue-500 bg-blue-500 flex items-center justify-center">
                       <Check className="w-3 h-3 text-white" />
                     </div>
                   </div>
-                  <div className="flex items-center justify-between bg-[var(--sel)] border border-[var(--color-primary)]/40 px-3 py-2.5">
+                  <div className="flex items-center justify-between rounded-xl bg-blue-50 border border-blue-200 px-3 py-2.5">
                     <div className="flex items-center gap-2">
-                      <div className="w-5 h-5 rounded-full bg-[var(--color-instagram)] flex items-center justify-center">
+                      <div className="w-5 h-5 rounded-full bg-blue-600 flex items-center justify-center">
                         <Instagram className="w-3 h-3 text-white" />
                       </div>
                       <div>
-                        <p className="text-xs font-medium text-themed">@writingwitheason</p>
-                        <p className="text-[10px] text-themed-dim">INSTAGRAM</p>
+                        <p className="text-xs font-medium text-gray-900">@writingwitheason</p>
+                        <p className="text-[10px] text-gray-400">INSTAGRAM</p>
                       </div>
                     </div>
-                    <div className="w-5 h-5 rounded-full border-2 border-[var(--color-primary)] bg-[var(--accent-fill)] flex items-center justify-center">
+                    <div className="w-5 h-5 rounded-full border-2 border-blue-500 bg-blue-500 flex items-center justify-center">
                       <Check className="w-3 h-3 text-white" />
                     </div>
                   </div>
@@ -1867,8 +1847,8 @@ export default function LandingPage() {
               </div>
 
               {/* Submit */}
-              <div className="w-full py-2.5 bg-[var(--surface-secondary)] text-center">
-                <span className="text-xs font-semibold text-themed-muted">Submit for Approval</span>
+              <div className="w-full py-2.5 rounded-xl bg-gray-100 text-center">
+                <span className="text-xs font-semibold text-gray-500">Submit for Approval</span>
               </div>
             </div>
             </ParallaxLayer>
@@ -1876,56 +1856,56 @@ export default function LandingPage() {
 
           {/* Mobile: single card (no overlap) */}
           <motion.div variants={fadeUp} className="md:hidden">
-            <div className="bg-[var(--surface)] border border-[var(--hairline)] p-5">
+            <div className="bg-white rounded-2xl shadow-xl shadow-gray-200/60 border border-gray-200 p-5">
               <div className="flex items-center justify-between mb-4">
-                <h3 className="text-base font-semibold text-themed">New Post</h3>
-                <div className="w-6 h-6 rounded-full bg-[var(--surface-secondary)] flex items-center justify-center">
-                  <X className="w-3.5 h-3.5 text-themed-dim" />
+                <h3 className="text-base font-semibold text-gray-900">New Post</h3>
+                <div className="w-6 h-6 rounded-full bg-gray-100 flex items-center justify-center">
+                  <X className="w-3.5 h-3.5 text-gray-400" />
                 </div>
               </div>
               <div className="space-y-3">
                 <div>
-                  <label className="text-xs font-medium text-themed-muted mb-1 block">Caption</label>
-                  <div className="border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2.5">
-                    <p className="text-xs text-themed-dim">Write an engaging caption...</p>
+                  <label className="text-xs font-medium text-gray-500 mb-1 block">Caption</label>
+                  <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Write an engaging caption...</p>
                   </div>
                 </div>
                 <div>
-                  <label className="text-xs font-medium text-themed-muted mb-1 block"># Hashtags</label>
-                  <div className="border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2.5">
-                    <p className="text-xs text-themed">#studying #college #essays #midterms</p>
+                  <label className="text-xs font-medium text-gray-500 mb-1 block"># Hashtags</label>
+                  <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
+                    <p className="text-xs text-gray-700">#studying #college #essays #midterms</p>
                   </div>
                 </div>
                 <div>
-                  <label className="text-xs font-medium text-themed-muted mb-1 block flex items-center gap-1.5">
+                  <label className="text-xs font-medium text-gray-500 mb-1 block flex items-center gap-1.5">
                     <Clock className="w-3 h-3" /> Schedule
                   </label>
-                  <div className="border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2.5">
-                    <p className="text-xs text-themed">Apr 1, 2026 at 9:00 AM</p>
+                  <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
+                    <p className="text-xs text-gray-700">Apr 1, 2026 at 9:00 AM</p>
                   </div>
                 </div>
                 <div className="space-y-2">
-                  <label className="text-xs font-medium text-themed-muted block">Accounts</label>
-                  <div className="flex items-center justify-between bg-[var(--sel)] border border-[var(--color-primary)]/40 px-3 py-2">
+                  <label className="text-xs font-medium text-gray-500 block">Accounts</label>
+                  <div className="flex items-center justify-between rounded-xl bg-blue-50 border border-blue-200 px-3 py-2">
                     <div className="flex items-center gap-2">
-                      <div className="w-5 h-5 rounded-full bg-[var(--color-tiktok)] flex items-center justify-center">
+                      <div className="w-5 h-5 rounded-full bg-gray-900 flex items-center justify-center">
                         <svg className="w-3 h-3 fill-white" viewBox="0 0 448 512"><path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" /></svg>
                       </div>
-                      <span className="text-xs font-medium text-themed">@writingwitheason</span>
+                      <span className="text-xs font-medium text-gray-900">@writingwitheason</span>
                     </div>
-                    <Check className="w-4 h-4 text-[var(--color-primary)]" />
+                    <Check className="w-4 h-4 text-blue-500" />
                   </div>
-                  <div className="flex items-center justify-between bg-[var(--sel)] border border-[var(--color-primary)]/40 px-3 py-2">
+                  <div className="flex items-center justify-between rounded-xl bg-blue-50 border border-blue-200 px-3 py-2">
                     <div className="flex items-center gap-2">
-                      <div className="w-5 h-5 rounded-full bg-[var(--color-instagram)] flex items-center justify-center">
+                      <div className="w-5 h-5 rounded-full bg-blue-600 flex items-center justify-center">
                         <Instagram className="w-3 h-3 text-white" />
                       </div>
-                      <span className="text-xs font-medium text-themed">@writingwitheason</span>
+                      <span className="text-xs font-medium text-gray-900">@writingwitheason</span>
                     </div>
-                    <Check className="w-4 h-4 text-[var(--color-primary)]" />
+                    <Check className="w-4 h-4 text-blue-500" />
                   </div>
                 </div>
-                <div className="w-full py-2.5 bg-[var(--accent-fill)] text-center">
+                <div className="w-full py-2.5 rounded-xl bg-gray-900 text-center">
                   <span className="text-xs font-semibold text-white">Schedule Post</span>
                 </div>
               </div>
@@ -1935,7 +1915,7 @@ export default function LandingPage() {
       </section>
 
       {/* ── SOLO 2: Earnings ──────────────────────────────────────── */}
-      <section className="py-[6vh] md:py-[10vh] noise-bg">
+      <section className="py-[6vh] md:py-[10vh] bg-gray-50 noise-bg">
         <motion.div
           initial={mounted && !isMobile ? "hidden" : false}
           whileInView="visible"
@@ -1944,10 +1924,10 @@ export default function LandingPage() {
           className="w-[90vw] max-w-[1400px] mx-auto"
         >
           <motion.div variants={fadeUp} className="text-center mb-12">
-            <div className="inline-flex items-center gap-2 bg-[var(--surface-secondary)] border border-[var(--hairline)] px-3 py-1 font-mono text-micro uppercase text-[var(--color-warning)] mb-4">
+            <div className="inline-flex items-center gap-2 bg-amber-50 border border-amber-100 px-3 py-1 rounded-full text-xs text-amber-600 uppercase tracking-widest mb-4">
               EARNINGS
             </div>
-            <h2 className="text-fluid-heading font-bold tracking-[-0.03em] text-themed mb-6">
+            <h2 className="text-fluid-heading font-bold text-gray-900 mb-6">
               Track <span className="font-display italic text-shimmer text-[1.12em]">every</span> dollar you earn
             </h2>
             <p className="text-gray-500 text-sm md:text-base leading-relaxed max-w-2xl mx-auto">
@@ -1957,14 +1937,14 @@ export default function LandingPage() {
             </p>
           </motion.div>
           <motion.div variants={fadeUp}>
-            <div className="bg-[var(--surface)] border border-[var(--hairline)] p-5 md:p-7 w-[80vw] max-w-[1100px] mx-auto transition-all duration-300 conic-border">
+            <div className="bg-white rounded-2xl shadow-xl shadow-gray-200/60 border border-gray-200 p-5 md:p-7 w-[80vw] max-w-[1100px] mx-auto hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300 conic-border">
               {/* Header */}
               <div className="flex items-center justify-between mb-5">
                 <div>
                   <h3 className="text-lg font-bold text-gray-900">Finances</h3>
                   <p className="text-xs text-gray-400 mt-0.5">Track your earnings across all UGC deals and videos.</p>
                 </div>
-                <div className="flex items-center gap-1.5 px-3 py-1.5 border border-[var(--hairline)] text-xs text-themed-muted">
+                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-200 text-xs text-gray-500">
                   <CloudUpload className="w-3 h-3" /> Export CSV
                 </div>
               </div>
@@ -1972,34 +1952,34 @@ export default function LandingPage() {
               {/* Stat cards */}
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
                 {[
-                  { label: "Total Earned", value: "$1,847.10", icon: DollarSign, color: "text-[var(--color-success)]", bg: "bg-[var(--surface-secondary)]" },
-                  { label: "This Month", value: "$625.10", icon: BarChart3, color: "text-[var(--color-primary)]", bg: "bg-[var(--sel)]" },
-                  { label: "Avg per Video", value: "$39.30", icon: DollarSign, color: "text-[var(--color-warning)]", bg: "bg-[var(--surface-secondary)]" },
-                  { label: "Total Videos", value: "47", icon: CalendarDays, color: "text-[var(--color-primary)]", bg: "bg-[var(--sel)]" },
+                  { label: "Total Earned", value: "$1,847.10", icon: DollarSign, color: "text-emerald-500", bg: "bg-emerald-50" },
+                  { label: "This Month", value: "$625.10", icon: BarChart3, color: "text-blue-500", bg: "bg-blue-50" },
+                  { label: "Avg per Video", value: "$39.30", icon: DollarSign, color: "text-amber-500", bg: "bg-amber-50" },
+                  { label: "Total Videos", value: "47", icon: CalendarDays, color: "text-blue-500", bg: "bg-blue-50" },
                 ].map((s) => (
-                  <div key={s.label} className="border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3 flex items-center gap-3">
-                    <div className={`w-8 h-8 ${s.bg} flex items-center justify-center`}>
+                  <div key={s.label} className="rounded-xl border border-gray-100 bg-gray-50/50 p-3 flex items-center gap-3">
+                    <div className={`w-8 h-8 rounded-lg ${s.bg} flex items-center justify-center`}>
                       <s.icon className={`w-4 h-4 ${s.color}`} />
                     </div>
                     <div>
-                      <p className="text-[10px] text-themed-dim">{s.label}</p>
-                      <p className="text-sm font-bold text-themed">{s.value}</p>
+                      <p className="text-[10px] text-gray-400">{s.label}</p>
+                      <p className="text-sm font-bold text-gray-900">{s.value}</p>
                     </div>
                   </div>
                 ))}
               </div>
 
               {/* Chart mockup */}
-              <div className="border border-[var(--hairline)] bg-[var(--surface-secondary)] p-4">
+              <div className="rounded-xl border border-gray-100 bg-gray-50/30 p-4">
                 <div className="flex items-center justify-between mb-4">
                   <div className="flex items-center gap-2">
-                    <BarChart3 className="w-4 h-4 text-themed-dim" />
-                    <span className="text-sm font-semibold text-themed">Earnings Over Time</span>
+                    <BarChart3 className="w-4 h-4 text-gray-400" />
+                    <span className="text-sm font-semibold text-gray-700">Earnings Over Time</span>
                   </div>
-                  <div className="flex gap-0.5 p-0.5 bg-[var(--surface-secondary)]">
-                    <span className="px-2.5 py-1 text-[10px] font-medium text-themed-dim">Week</span>
-                    <span className="px-2.5 py-1 text-[10px] font-medium bg-[var(--surface)] text-[var(--color-primary)]">Month</span>
-                    <span className="px-2.5 py-1 text-[10px] font-medium text-themed-dim">Year</span>
+                  <div className="flex gap-0.5 p-0.5 bg-gray-100 rounded-lg">
+                    <span className="px-2.5 py-1 text-[10px] font-medium rounded-md text-gray-400">Week</span>
+                    <span className="px-2.5 py-1 text-[10px] font-medium rounded-md bg-white text-blue-600 shadow-sm">Month</span>
+                    <span className="px-2.5 py-1 text-[10px] font-medium rounded-md text-gray-400">Year</span>
                   </div>
                 </div>
                 {/* SVG chart lines */}
@@ -2008,8 +1988,8 @@ export default function LandingPage() {
                   <div className="absolute inset-0 flex flex-col justify-between">
                     {["$800", "$600", "$400", "$200", "$0"].map((label) => (
                       <div key={label} className="flex items-center gap-2">
-                        <span className="text-[9px] text-themed-dim w-7 text-right shrink-0">{label}</span>
-                        <div className="flex-1 border-t border-dashed border-[var(--hairline)]" />
+                        <span className="text-[9px] text-gray-400 w-7 text-right shrink-0">{label}</span>
+                        <div className="flex-1 border-t border-dashed border-gray-200" />
                       </div>
                     ))}
                   </div>
@@ -2018,19 +1998,19 @@ export default function LandingPage() {
                   {/* X-axis labels */}
                   <div className="absolute bottom-0 left-9 right-0 flex justify-between">
                     {["Oct", "Nov", "Dec", "Jan", "Feb", "Mar", "Apr"].map((m) => (
-                      <span key={m} className="text-[9px] text-themed-dim">{m}</span>
+                      <span key={m} className="text-[9px] text-gray-400">{m}</span>
                     ))}
                   </div>
                 </div>
                 {/* Legend */}
                 <div className="flex items-center gap-5 mt-3">
                   <div className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 bg-[var(--accent-fill)]" />
-                    <span className="text-[10px] text-themed-muted">Base Pay</span>
+                    <span className="w-2 h-2 rounded-full bg-blue-500" />
+                    <span className="text-[10px] text-gray-500">Base Pay</span>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 bg-[var(--color-warning)]" />
-                    <span className="text-[10px] text-themed-muted">View Bonus</span>
+                    <span className="w-2 h-2 rounded-full bg-amber-500" />
+                    <span className="text-[10px] text-gray-500">View Bonus</span>
                   </div>
                 </div>
               </div>
@@ -2042,8 +2022,8 @@ export default function LandingPage() {
               "Filter by UGC deal, time period, or platform",
               "Export your earnings to CSV anytime",
             ].map((b) => (
-              <div key={b} className="flex items-center gap-2 text-themed-muted">
-                <Check className="w-5 h-5 text-[var(--color-primary)] shrink-0" />
+              <div key={b} className="flex items-center gap-2 text-gray-600">
+                <Check className="w-5 h-5 text-blue-600 shrink-0" />
                 <span className="text-sm">{b}</span>
               </div>
             ))}
@@ -2061,13 +2041,13 @@ export default function LandingPage() {
           className="w-[90vw] max-w-[1400px] mx-auto grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-16 items-center"
         >
           <motion.div variants={fadeUp}>
-            <div className="inline-flex items-center gap-2 bg-[var(--surface-secondary)] border border-[var(--hairline)] px-3 py-1 font-mono text-micro uppercase text-[var(--color-success)] mb-4">
+            <div className="inline-flex items-center gap-2 bg-emerald-50 border border-emerald-100 px-3 py-1 rounded-full text-xs text-emerald-600 uppercase tracking-widest mb-4">
               DASHBOARD
             </div>
-            <h2 className="text-fluid-heading font-bold tracking-[-0.03em] text-themed mb-6">
+            <h2 className="text-fluid-heading font-bold text-gray-900 mb-6">
               Your <span className="font-display italic text-shimmer text-[1.12em]">command center</span><br />at a glance
             </h2>
-            <p className="text-themed-muted text-sm md:text-base leading-relaxed mb-8">
+            <p className="text-gray-500 text-sm md:text-base leading-relaxed mb-8">
               See exactly how many posts are scheduled, how many went live today, and flag any failures,
               all from one dashboard. Real-time stats, recent activity, and actionable insights
               without digging through menus.
@@ -2078,31 +2058,31 @@ export default function LandingPage() {
                 "Recent post activity with live status",
                 "Instant failure alerts so nothing slips through",
               ].map((b) => (
-                <li key={b} className="flex items-start gap-3 text-themed-muted">
-                  <Check className="w-5 h-5 text-[var(--color-primary)] mt-0.5 shrink-0" />
+                <li key={b} className="flex items-start gap-3 text-gray-600">
+                  <Check className="w-5 h-5 text-blue-600 mt-0.5 shrink-0" />
                   {b}
                 </li>
               ))}
             </ul>
           </motion.div>
           <motion.div variants={fadeUp}>
-            <div className="bg-[var(--surface)] border border-[var(--hairline)] p-4 md:p-5 transition-all duration-300 conic-border">
+            <div className="bg-white rounded-2xl shadow-xl shadow-gray-200/60 border border-gray-200 p-4 md:p-5 hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300 conic-border">
               <div className="grid grid-cols-3 gap-2.5">
                 {[
-                  { label: "Total Posted", value: "847", icon: CheckCircle2, color: "text-[var(--color-success)]", bg: "bg-[var(--surface-secondary)]" },
-                  { label: "Scheduled", value: "12", icon: CalendarDays, color: "text-[var(--color-primary)]", bg: "bg-[var(--sel)]" },
-                  { label: "Total Views", value: "2,483,219", icon: Eye, color: "text-[var(--color-primary)]", bg: "bg-[var(--sel)]" },
-                  { label: "Earnings", value: "$18,725", icon: DollarSign, color: "text-[var(--color-warning)]", bg: "bg-[var(--surface-secondary)]" },
-                  { label: "This Week", value: "23", icon: BarChart3, color: "text-[var(--color-primary)]", bg: "bg-[var(--sel)]" },
-                  { label: "Failed", value: "1", icon: AlertCircle, color: "text-[var(--color-danger)]", bg: "bg-[var(--surface-secondary)]" },
+                  { label: "Total Posted", value: "847", icon: CheckCircle2, color: "text-emerald-500", bg: "bg-emerald-50" },
+                  { label: "Scheduled", value: "12", icon: CalendarDays, color: "text-blue-500", bg: "bg-blue-50" },
+                  { label: "Total Views", value: "2,483,219", icon: Eye, color: "text-blue-500", bg: "bg-blue-50" },
+                  { label: "Earnings", value: "$18,725", icon: DollarSign, color: "text-amber-500", bg: "bg-amber-50" },
+                  { label: "This Week", value: "23", icon: BarChart3, color: "text-blue-500", bg: "bg-blue-50" },
+                  { label: "Failed", value: "1", icon: AlertCircle, color: "text-red-400", bg: "bg-red-50" },
                 ].map((s) => (
-                  <div key={s.label} className="border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3 flex items-center gap-2.5">
-                    <div className={`w-7 h-7 ${s.bg} flex items-center justify-center shrink-0`}>
+                  <div key={s.label} className="rounded-xl border border-gray-100 bg-gray-50/50 p-3 flex items-center gap-2.5">
+                    <div className={`w-7 h-7 rounded-lg ${s.bg} flex items-center justify-center shrink-0`}>
                       <s.icon className={`w-3.5 h-3.5 ${s.color}`} />
                     </div>
                     <div className="min-w-0">
-                      <p className="text-[9px] text-themed-dim truncate">{s.label}</p>
-                      <p className="text-sm font-bold text-themed tabular-nums">{s.value}</p>
+                      <p className="text-[9px] text-gray-400 truncate">{s.label}</p>
+                      <p className="text-sm font-bold text-gray-900 tabular-nums">{s.value}</p>
                     </div>
                   </div>
                 ))}
@@ -2113,7 +2093,7 @@ export default function LandingPage() {
       </section>
 
       {/* ── SOLO 4: Google Drive Auto-Schedule ─────────────────────── */}
-      <section className="py-[6vh] md:py-[10vh] noise-bg">
+      <section className="py-[6vh] md:py-[10vh] bg-gray-50 noise-bg">
         <motion.div
           initial={mounted && !isMobile ? "hidden" : false}
           whileInView="visible"
@@ -2123,28 +2103,28 @@ export default function LandingPage() {
         >
           <motion.div variants={fadeUp} className="order-2 lg:order-1 justify-self-start lg:justify-self-auto">
             <ParallaxLayer speed={0.04} className="w-full">
-            <div className="relative aspect-[4/5] max-w-md lg:max-w-[480px]">
-              <div className="absolute inset-0 bg-[var(--surface-secondary)]" />
-              <div className="absolute inset-6 bg-[var(--surface)] border border-[var(--hairline)] p-6 flex flex-col justify-center conic-border">
+            <div className="relative aspect-[4/5] max-w-md lg:max-w-[480px] hover:-translate-y-2 transition-transform duration-300 rounded-3xl">
+              <div className="absolute inset-0 bg-gradient-to-br from-blue-100 to-blue-50 rounded-3xl" />
+              <div className="absolute inset-6 bg-white rounded-2xl shadow-lg border border-gray-100 p-6 flex flex-col justify-center conic-border">
                 <div className="flex items-center gap-3 mb-6">
-                  <div className="w-10 h-10 bg-[var(--sel)] flex items-center justify-center">
-                    <HardDrive className="w-5 h-5 text-[var(--color-primary)]" />
+                  <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center">
+                    <HardDrive className="w-5 h-5 text-blue-600" />
                   </div>
                   <div>
-                    <p className="text-sm font-semibold text-themed">Google Drive</p>
-                    <p className="text-xs text-themed-muted">Connected</p>
+                    <p className="text-sm font-semibold text-gray-900">Google Drive</p>
+                    <p className="text-xs text-gray-500">Connected</p>
                   </div>
-                  <div className="ml-auto w-2 h-2 rounded-full bg-[var(--color-success)]" />
+                  <div className="ml-auto w-2 h-2 rounded-full bg-emerald-400" />
                 </div>
                 <div className="space-y-3">
                   {["Morning_Routine.mp4", "GRWM_Date_Night.mp4", "Product_Review.mp4"].map((name, i) => (
-                    <div key={name} className="flex items-center gap-3 p-3 bg-[var(--surface-secondary)] border border-[var(--hairline)]">
-                      <div className="w-8 h-8 bg-[var(--sel)] flex items-center justify-center text-xs font-bold text-[var(--color-primary)]">{i + 1}</div>
+                    <div key={name} className="flex items-center gap-3 p-3 rounded-xl bg-gray-50 border border-gray-100">
+                      <div className="w-8 h-8 rounded-lg bg-blue-100 flex items-center justify-center text-xs font-bold text-blue-600">{i + 1}</div>
                       <div className="flex-1 min-w-0">
-                        <p className="text-xs font-medium text-themed truncate">{name}</p>
-                        <p className="text-[10px] text-themed-muted">{["9:00 AM", "12:00 PM", "6:00 PM"][i]} · Auto-scheduled</p>
+                        <p className="text-xs font-medium text-gray-900 truncate">{name}</p>
+                        <p className="text-[10px] text-gray-500">{["9:00 AM", "12:00 PM", "6:00 PM"][i]} · Auto-scheduled</p>
                       </div>
-                      <Check className="w-4 h-4 text-[var(--color-success)]" />
+                      <Check className="w-4 h-4 text-emerald-500" />
                     </div>
                   ))}
                 </div>
@@ -2153,10 +2133,10 @@ export default function LandingPage() {
             </ParallaxLayer>
           </motion.div>
           <motion.div variants={fadeUp} className="order-1 lg:order-2">
-            <div className="inline-flex items-center gap-2 bg-[var(--sel)] border border-[var(--hairline)] px-3 py-1 font-mono text-micro uppercase text-[var(--color-primary)] mb-4">
+            <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-100 px-3 py-1 rounded-full text-xs text-blue-600 uppercase tracking-widest mb-4">
               AUTO-SCHEDULE
             </div>
-            <h2 className="text-fluid-heading font-bold tracking-[-0.03em] text-themed mb-6">
+            <h2 className="text-fluid-heading font-bold text-gray-900 mb-6">
               <span className="block whitespace-nowrap">Drop videos in Drive,</span>
               <span className="block whitespace-nowrap">we handle <span className="font-display italic text-shimmer text-[1.12em]">the&nbsp;rest</span></span>
             </h2>
@@ -2172,8 +2152,8 @@ export default function LandingPage() {
                 "Uses filename as caption + UGC deal default hashtags",
                 "Supports personal and shared Google Drive folders",
               ].map((b) => (
-                <li key={b} className="flex items-start gap-3 text-themed-muted">
-                  <Check className="w-5 h-5 text-[var(--color-primary)] mt-0.5 shrink-0" />
+                <li key={b} className="flex items-start gap-3 text-gray-600">
+                  <Check className="w-5 h-5 text-blue-600 mt-0.5 shrink-0" />
                   {b}
                 </li>
               ))}
@@ -2185,7 +2165,7 @@ export default function LandingPage() {
       {/* ════════════════════════════════════════════════════════════════
           SMALL FEATURES CARD GRID
           ════════════════════════════════════════════════════════════════ */}
-      <section id="how-it-works" className="py-[6vh] md:py-[10vh] noise-bg">
+      <section id="how-it-works" className="py-[6vh] md:py-[10vh] bg-gray-50 noise-bg">
         <motion.div
           initial={mounted && !isMobile ? "hidden" : false}
           whileInView="visible"
@@ -2194,13 +2174,13 @@ export default function LandingPage() {
           className="w-[90vw] max-w-[1400px] mx-auto"
         >
           <motion.div variants={fadeUp} className="text-center mb-16">
-            <div className="inline-flex items-center gap-2 bg-[var(--surface-secondary)] border border-[var(--hairline)] px-3 py-1 font-mono text-micro uppercase text-themed-muted mb-3">
+            <div className="inline-flex items-center gap-2 bg-gray-100 border border-gray-200 px-3 py-1 rounded-full text-xs text-gray-600 uppercase tracking-widest mb-3">
               AND MORE
             </div>
-            <h2 className="text-fluid-heading font-bold tracking-[-0.03em] text-themed max-w-3xl mx-auto">
+            <h2 className="text-fluid-heading font-bold text-gray-900 max-w-3xl mx-auto">
               Everything <span className="font-display italic text-shimmer text-[1.12em]">else</span> you need
             </h2>
-            <p className="mt-3 text-sm md:text-base text-themed-muted max-w-2xl mx-auto">
+            <p className="mt-3 text-sm md:text-base text-gray-500 max-w-2xl mx-auto">
               Powerful tools that round out your content workflow.
             </p>
           </motion.div>
@@ -2209,76 +2189,76 @@ export default function LandingPage() {
             features={smallFeatures}
             renderCard={(f) => (
               <div
-                className="bg-[var(--surface)] border border-[var(--hairline)] transition-shadow duration-300 flex flex-col conic-border h-full"
+                className="bg-white border border-gray-200 rounded-2xl hover:shadow-xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-shadow duration-300 flex flex-col conic-border h-full"
               >
                 <div className="p-6 flex-shrink-0">
-                  <div className={`w-10 h-10 ${f.iconBg} flex items-center justify-center mb-4`}>
+                  <div className={`w-10 h-10 rounded-lg ${f.iconBg} flex items-center justify-center mb-4`}>
                     <f.icon className={`w-5 h-5 ${f.iconColor}`} />
                   </div>
-                  <h3 className="text-base font-semibold text-themed mb-2">{f.title}</h3>
-                  <p className="text-themed-muted text-sm leading-relaxed">{f.desc}</p>
+                  <h3 className="text-base font-semibold text-gray-900 mb-2">{f.title}</h3>
+                  <p className="text-gray-500 text-sm leading-relaxed">{f.desc}</p>
                 </div>
                 <div className="flex-1 px-4 pb-4">
                   {f.title === "Visual Content Calendar" && (
-                    <div className="border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3 text-[10px]">
+                    <div className="rounded-xl border border-gray-100 bg-gray-50 p-3 text-[10px]">
                       <div className="flex items-center justify-between mb-2">
-                        <span className="font-semibold text-themed">April 2026</span>
+                        <span className="font-semibold text-gray-700">April 2026</span>
                         <div className="flex gap-1">
-                          <span className="px-1.5 py-0.5 bg-[var(--surface)] text-themed-dim border border-[var(--hairline)]">Week</span>
-                          <span className="px-1.5 py-0.5 bg-[var(--accent-fill)] text-white">Month</span>
+                          <span className="px-1.5 py-0.5 rounded bg-white text-gray-400 border border-gray-200">Week</span>
+                          <span className="px-1.5 py-0.5 rounded bg-blue-600 text-white">Month</span>
                         </div>
                       </div>
-                      <div className="grid grid-cols-7 gap-px bg-[var(--hairline)] overflow-hidden">
+                      <div className="grid grid-cols-7 gap-px bg-gray-200 rounded overflow-hidden">
                         {["M","T","W","T","F","S","S"].map((d,i) => (
-                          <div key={i} className="bg-[var(--surface-secondary)] py-1 text-center text-[8px] text-themed-dim font-medium">{d}</div>
+                          <div key={i} className="bg-gray-50 py-1 text-center text-[8px] text-gray-400 font-medium">{d}</div>
                         ))}
                         {Array.from({length: 28}, (_, i) => (
-                          <div key={i} className={`bg-[var(--surface)] py-2 text-center ${i === 7 || i === 14 ? "relative" : ""}`}>
-                            <span className="text-themed-muted">{i + 1}</span>
-                            {(i === 3 || i === 10 || i === 17 || i === 22) && <div className="mx-auto mt-0.5 w-4 h-0.5 bg-[var(--accent-fill)]" />}
-                            {(i === 5 || i === 12 || i === 19) && <div className="mx-auto mt-0.5 w-4 h-0.5 bg-[var(--color-primary)]/40" />}
+                          <div key={i} className={`bg-white py-2 text-center ${i === 7 || i === 14 ? "relative" : ""}`}>
+                            <span className="text-gray-500">{i + 1}</span>
+                            {(i === 3 || i === 10 || i === 17 || i === 22) && <div className="mx-auto mt-0.5 w-4 h-0.5 rounded-full bg-blue-500" />}
+                            {(i === 5 || i === 12 || i === 19) && <div className="mx-auto mt-0.5 w-4 h-0.5 rounded-full bg-blue-300" />}
                           </div>
                         ))}
                       </div>
                     </div>
                   )}
                   {f.title === "Video Inspiration Scraper" && (
-                    <div className="border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3">
+                    <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
                       <div className="flex items-center gap-2 mb-2">
-                        <span className="text-[10px] font-semibold text-themed">Trending Videos</span>
-                        <span className="text-[9px] text-themed-dim">@competitor</span>
+                        <span className="text-[10px] font-semibold text-gray-700">Trending Videos</span>
+                        <span className="text-[9px] text-gray-400">@competitor</span>
                       </div>
                       <div className="grid grid-cols-3 gap-1.5">
                         {[
-                          { views: "2.1M", color: "bg-[var(--sel)]" },
-                          { views: "847K", color: "bg-[var(--surface-secondary)]" },
-                          { views: "1.5M", color: "bg-[var(--sel)]" },
-                          { views: "523K", color: "bg-[var(--surface-secondary)]" },
-                          { views: "3.2M", color: "bg-[var(--surface-secondary)]" },
-                          { views: "978K", color: "bg-[var(--surface-secondary)]" },
+                          { views: "2.1M", color: "bg-blue-100" },
+                          { views: "847K", color: "bg-gray-100" },
+                          { views: "1.5M", color: "bg-blue-100" },
+                          { views: "523K", color: "bg-amber-100" },
+                          { views: "3.2M", color: "bg-emerald-100" },
+                          { views: "978K", color: "bg-gray-100" },
                         ].map((v, i) => (
-                          <div key={i} className={`${v.color} aspect-[9/16] flex items-end justify-center pb-1.5`}>
-                            <span className="text-[8px] font-bold text-themed-muted bg-[var(--surface)] px-1">{v.views}</span>
+                          <div key={i} className={`${v.color} rounded-lg aspect-[9/16] flex items-end justify-center pb-1.5`}>
+                            <span className="text-[8px] font-bold text-gray-600 bg-white/80 px-1 rounded">{v.views}</span>
                           </div>
                         ))}
                       </div>
                     </div>
                   )}
                   {f.title === "Cloud Video Library" && (
-                    <div className="border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3">
+                    <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
                       <div className="flex items-center justify-between mb-2">
-                        <span className="text-[10px] font-semibold text-themed">Your Videos</span>
-                        <span className="text-[9px] text-themed-dim">12 files</span>
+                        <span className="text-[10px] font-semibold text-gray-700">Your Videos</span>
+                        <span className="text-[9px] text-gray-400">12 files</span>
                       </div>
                       <div className="space-y-1.5">
                         {["Morning_Routine.mp4", "GRWM_Skincare.mp4", "Product_Unboxing.mp4", "Day_In_My_Life.mp4"].map((name, i) => (
-                          <div key={i} className="flex items-center gap-2 bg-[var(--surface)] px-2.5 py-2 border border-[var(--hairline)]">
-                            <div className={`w-8 h-8 ${["bg-[var(--sel)]", "bg-[var(--surface-secondary)]", "bg-[var(--sel)]", "bg-[var(--surface-secondary)]"][i]} flex items-center justify-center`}>
-                              <svg className="w-3 h-3 text-themed-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polygon points="5 3 19 12 5 21 5 3" /></svg>
+                          <div key={i} className="flex items-center gap-2 bg-white rounded-lg px-2.5 py-2 border border-gray-100">
+                            <div className={`w-8 h-8 rounded ${["bg-blue-100", "bg-gray-100", "bg-blue-100", "bg-amber-100"][i]} flex items-center justify-center`}>
+                              <svg className="w-3 h-3 text-gray-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polygon points="5 3 19 12 5 21 5 3" /></svg>
                             </div>
                             <div className="flex-1 min-w-0">
-                              <p className="text-[10px] font-medium text-themed truncate">{name}</p>
-                              <p className="text-[8px] text-themed-dim">{["1:24", "0:58", "2:15", "3:02"][i]} · {["24MB", "18MB", "45MB", "62MB"][i]}</p>
+                              <p className="text-[10px] font-medium text-gray-700 truncate">{name}</p>
+                              <p className="text-[8px] text-gray-400">{["1:24", "0:58", "2:15", "3:02"][i]} · {["24MB", "18MB", "45MB", "62MB"][i]}</p>
                             </div>
                           </div>
                         ))}
@@ -2286,45 +2266,45 @@ export default function LandingPage() {
                     </div>
                   )}
                   {f.title === "Batch Upload from Google Drive" && (
-                    <div className="border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3">
+                    <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
                       <div className="flex items-center gap-2 mb-2">
-                        <div className="w-5 h-5 bg-[var(--sel)] flex items-center justify-center"><svg className="w-3 h-3 text-[var(--color-primary)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="3" width="20" height="18" rx="2" /><path d="M2 10h20" /></svg></div>
-                        <span className="text-[10px] font-semibold text-themed">Batch Upload</span>
+                        <div className="w-5 h-5 rounded bg-blue-50 flex items-center justify-center"><svg className="w-3 h-3 text-blue-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="3" width="20" height="18" rx="2" /><path d="M2 10h20" /></svg></div>
+                        <span className="text-[10px] font-semibold text-gray-700">Batch Upload</span>
                       </div>
                       <div className="space-y-1">
                         {["video_01.mp4", "video_02.mp4", "video_03.mp4"].map((name, i) => (
-                          <div key={i} className="flex items-center justify-between bg-[var(--surface)] px-2.5 py-1.5 border border-[var(--hairline)]">
+                          <div key={i} className="flex items-center justify-between bg-white rounded-lg px-2.5 py-1.5 border border-gray-100">
                             <div className="flex items-center gap-2">
-                              <div className="w-5 h-5 bg-[var(--sel)] flex items-center justify-center text-[8px] font-bold text-[var(--color-primary)]">{i + 1}</div>
-                              <span className="text-[10px] text-themed">{name}</span>
+                              <div className="w-5 h-5 rounded bg-blue-100 flex items-center justify-center text-[8px] font-bold text-blue-600">{i + 1}</div>
+                              <span className="text-[10px] text-gray-700">{name}</span>
                             </div>
-                            <span className="text-[8px] text-themed-dim">{["9:00 AM", "12:00 PM", "6:00 PM"][i]}</span>
+                            <span className="text-[8px] text-gray-400">{["9:00 AM", "12:00 PM", "6:00 PM"][i]}</span>
                           </div>
                         ))}
                       </div>
-                      <div className="mt-2 w-full py-1.5 bg-[var(--accent-fill)] text-center">
+                      <div className="mt-2 w-full py-1.5 rounded-lg bg-blue-600 text-center">
                         <span className="text-[9px] font-semibold text-white">Upload & Schedule (3)</span>
                       </div>
                     </div>
                   )}
                   {f.title === "Inspiration Library & Research Agent" && (
-                    <div className="border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3">
+                    <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
                       <div className="grid grid-cols-3 gap-1.5 mb-2">
                         {["2.4M", "890K", "1.1M"].map((v, i) => (
                           <div
                             key={i}
-                            className="aspect-[9/16] bg-[var(--sel)] flex items-end p-1"
+                            className="aspect-[9/16] rounded-md bg-blue-100 flex items-end p-1"
                           >
-                            <span className="text-[8px] font-semibold text-themed-muted">{v} views</span>
+                            <span className="text-[8px] font-semibold text-gray-600">{v} views</span>
                           </div>
                         ))}
                       </div>
-                      <div className="bg-[var(--surface)] px-2.5 py-2 border border-[var(--hairline)]">
+                      <div className="bg-white rounded-lg px-2.5 py-2 border border-gray-100">
                         <div className="flex items-center gap-1.5 mb-1">
-                          <div className="w-3 h-3 rounded-full bg-[var(--sel)] flex items-center justify-center"><span className="text-[6px] font-semibold text-[var(--color-primary)]">AI</span></div>
-                          <span className="text-[10px] font-medium text-themed">Research agent</span>
+                          <div className="w-3 h-3 rounded-full bg-blue-100 flex items-center justify-center"><span className="text-[6px] font-semibold text-blue-600">AI</span></div>
+                          <span className="text-[10px] font-medium text-gray-700">Research agent</span>
                         </div>
-                        <p className="text-[9px] text-themed-muted leading-snug">
+                        <p className="text-[9px] text-gray-500 leading-snug">
                           &ldquo;A hook in the first 2s plus a question caption is driving the most saves in your niche right now.&rdquo;
                         </p>
                       </div>
@@ -2333,10 +2313,10 @@ export default function LandingPage() {
                   {/* (hidden: auto-warmup feature disabled in UI — "Auto
                       Engagement Warmup Bot" feature card render branch removed.)
                   {f.title === "Auto Engagement Warmup Bot" && (
-                    <div className="border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3">
+                    <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
                       <div className="flex items-center justify-between mb-2">
-                        <span className="text-[10px] font-semibold text-themed">Warmup Session</span>
-                        <span className="text-[9px] text-[var(--color-success)] font-medium">Active</span>
+                        <span className="text-[10px] font-semibold text-gray-700">Warmup Session</span>
+                        <span className="text-[9px] text-emerald-500 font-medium">Active</span>
                       </div>
                       <div className="space-y-1.5">
                         {[
@@ -2345,19 +2325,19 @@ export default function LandingPage() {
                           { action: "Followed", count: 3, icon: "\u{1F464}" },
                           { action: "Commented", count: 2, icon: "\u{1F4AC}" },
                         ].map((a, i) => (
-                          <div key={i} className="flex items-center justify-between bg-[var(--surface)] px-2.5 py-1.5 border border-[var(--hairline)]">
+                          <div key={i} className="flex items-center justify-between bg-white rounded-lg px-2.5 py-1.5 border border-gray-100">
                             <div className="flex items-center gap-1.5">
                               <span className="text-[10px]">{a.icon}</span>
-                              <span className="text-[10px] text-themed-muted">{a.action}</span>
+                              <span className="text-[10px] text-gray-600">{a.action}</span>
                             </div>
-                            <span className="text-[10px] font-bold text-themed tabular-nums">{a.count}</span>
+                            <span className="text-[10px] font-bold text-gray-900 tabular-nums">{a.count}</span>
                           </div>
                         ))}
                       </div>
-                      <div className="mt-2 h-1 rounded-full bg-[var(--hairline)] overflow-hidden">
-                        <div className="h-full w-[65%] rounded-full bg-[var(--color-success)]" />
+                      <div className="mt-2 h-1 rounded-full bg-gray-200 overflow-hidden">
+                        <div className="h-full w-[65%] rounded-full bg-emerald-400" />
                       </div>
-                      <p className="text-[8px] text-themed-dim mt-1">Session 65% complete · 4m 12s</p>
+                      <p className="text-[8px] text-gray-400 mt-1">Session 65% complete · 4m 12s</p>
                     </div>
                   )}
                   */}
@@ -2381,7 +2361,7 @@ export default function LandingPage() {
         <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
           <div className="absolute left-1/2 top-[16%] h-[640px] w-[640px] -translate-x-1/2 rounded-full bg-blue-600/25 blur-[140px]" />
           <div className="absolute right-[10%] bottom-[6%] h-[420px] w-[420px] rounded-full bg-blue-500/15 blur-[120px]" />
-          <div className="absolute left-[6%] top-[10%] h-[320px] w-[320px] rounded-full bg-[var(--sel)] blur-[120px]" />
+          <div className="absolute left-[6%] top-[10%] h-[320px] w-[320px] rounded-full bg-blue-600/10 blur-[120px]" />
           <div
             className="absolute inset-0 opacity-[0.05]"
             style={{
@@ -2457,7 +2437,7 @@ export default function LandingPage() {
                 <motion.div
                   key={m.label}
                   variants={fadeUp}
-                  className="border border-white/10 bg-white/[0.04] p-5"
+                  className="rounded-2xl border border-white/10 bg-white/[0.04] p-5"
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/45">{m.label}</span>
@@ -2482,7 +2462,7 @@ export default function LandingPage() {
               <motion.div variants={fadeUp} className="mt-1 flex flex-col items-start gap-3 sm:flex-row sm:items-center">
                 <Link
                   href="/register"
-                  className="group inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-[var(--surface)] px-5 py-2.5 text-sm font-semibold text-themed transition hover:bg-[var(--sel)]"
+                  className="group inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-white px-5 py-2.5 text-sm font-semibold text-gray-900 transition hover:bg-blue-50"
                 >
                   Try AI Video Feedback
                   <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
@@ -2505,58 +2485,22 @@ export default function LandingPage() {
           className="text-center"
         >
           <motion.div variants={fadeUp} className="flex flex-wrap items-center justify-center gap-2 mb-4">
-            <span className="inline-flex items-center gap-2 px-3 py-1.5 border border-[var(--hairline)] bg-[var(--surface-secondary)] font-mono text-micro uppercase text-[var(--color-success)]">
+            <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-600 text-xs font-semibold">
               <Sparkles className="w-3 h-3" />
               {TRIAL_SHORT_LABEL} included
             </span>
           </motion.div>
-          {/* ⚠️ THE FLOW COMES FIRST AND THE PRICE COMES AFTER IT — owner,
-              verbatim: *"I don't want you to reveal the price. The price should
-              come after the flow. I told you to build out a flow where people
-              answer questions … I told you to build a flow not to build another
-              section that doesn't make sense."*
-
-              This replaces the two-slider calculator of 17a9aeef, which priced
-              a creator on VIEWS x CPM. Creators get a BASE PAY PER VIDEO; that
-              model was simply wrong, and the widget shape was wrong too.
-
-              Nothing between this heading and <EarningsFlow />'s final step may
-              name a plan, a price or a credit. The flow's own component owns
-              that rule for its steps; the source-order guard under
-              app/__tests__ ("the flow comes first and the price comes after
-              it") pins it here, so an edit that hoists the cards above the
-              flow goes red rather than silently undoing the instruction. */}
-          <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-themed tracking-tight mb-4">
-            What are you actually <span className="font-display italic font-normal text-shimmer">making</span>?
+          <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-gray-900 tracking-tight mb-4">
+            Pricing, <span className="font-display italic font-normal text-shimmer">made simple</span>
           </motion.h2>
           <motion.p variants={fadeUp} className="text-base md:text-lg text-gray-500 mb-6">
             {TRIAL_LIMIT_SENTENCE} Cancel anytime.
           </motion.p>
         </motion.div>
 
-        {/* ── THE FLOW. Everything about what RippleUGC costs is BELOW it.
-            See components/pricing/EarningsFlow.tsx. ─────────────────────── */}
-        <EarningsFlow />
-
-        {/* ── …and only now, what it costs ─────────────────────────────── */}
-        <div className="mt-16 text-center">
-          <p className="font-mono text-micro uppercase text-themed-dim">
-            And what it costs
-          </p>
-          {/* THE TWO RAILS — the same sentence /pricing and /pricing/decide
-              show, sourced from lib/plan-features.ts. The cards below list
-              credit allotments, and a credit number with no explanation reads
-              as a posting budget. It is not one: API posting is free on every
-              plan and has no credit price at all. Its docblock requires it on
-              every pricing surface, and this is one. */}
-          <p className="mx-auto mt-3 max-w-2xl text-sm md:text-base text-themed-dim">
-            {PLAN_RAILS_SUMMARY}
-          </p>
-        </div>
-
         {/* Billing toggle */}
-        <div className="flex items-center justify-center gap-3 mt-6 mb-14">
-          <span className={`text-sm font-medium ${!yearly ? "text-themed" : "text-themed-muted"}`}>
+        <div className="flex items-center justify-center gap-3 mb-14">
+          <span className={`text-sm font-medium ${!yearly ? "text-gray-900" : "text-gray-500"}`}>
             Monthly
           </span>
           <Toggle
@@ -2565,9 +2509,9 @@ export default function LandingPage() {
             ariaLabel="Toggle yearly billing"
             tone="blue"
           />
-          <span className={`text-sm font-medium ${yearly ? "text-themed" : "text-themed-muted"}`}>
+          <span className={`text-sm font-medium ${yearly ? "text-gray-900" : "text-gray-500"}`}>
             Yearly
-            <span className="ml-1.5 text-xs text-[var(--color-success)] font-semibold">save up to {ANNUAL_DISCOUNT_PERCENT_MAX}%</span>
+            <span className="ml-1.5 text-xs text-emerald-600 font-semibold">Save up to 29%</span>
           </span>
         </div>
 
@@ -2587,188 +2531,27 @@ export default function LandingPage() {
               <span className="text-gray-400 text-sm ml-2">/forever</span>
             </div>
 
-            The offer is concierge onboarding toward FIVE VIDEOS, and as of the
-            owner's 2026-08-15 ruling (*"for trial contradctions fix them it
-            should be 5 free psots"*) that is also the whole of the ENFORCED
-            rule: `lib/trial-gate.ts`'s `needsTrialDecision` and `isTrialFunded`
-            both end on the post count and nothing else. There is no clock.
-            `lib/auth.ts` still stamps `trialEndsAt`, but only as the marker
-            that this account HAS a trial — nothing compares it to `now`.
+            <ul className="flex flex-col gap-3 text-sm text-gray-600 mt-8">
+              {PLAN_LANDING_INCLUDED.free.map((item) => (
+                <li key={item} className="flex items-center gap-2.5">
+                  <Check className="w-4 h-4 text-gray-400 shrink-0" />
+                  {item}
+                </li>
+              ))}
+            </ul>
 
-            This card used to claim "not a countdown" while a 7-day bound was
-            live, which was simply false for any creator sitting on 4 posts past
-            day 7. The fix was to delete the clock, not reword the promise. The
-            one bound is stated here, sourced from `app/trial-copy.ts`, so this
-            card and lib/trial-gate.ts cannot drift again.
-
-            `lib/trial-posts.ts` counts posts that ACTUALLY PUBLISHED and
-            `TRIAL_FREE_POSTS` ends the trial; platform fan-out is free, so
-            one video to four platforms is one of the five.
-            lib/creator/partner-call.ts still forces the booking gate before a
-            PRO/MAX creator can publish.
-
-            ⚠️ NOTHING ON THIS PAGE MAY PROMISE CREDITS DURING THE TRIAL. A
-            trialing account has no balance, no meter and no credit check
-            anywhere (`isCreditMeteredUser`, lib/credits/plans.ts) — copy that
-            offers "30 credits to start" would be describing a system the
-            account is not in. */}
-        <div className="mx-auto mb-6 max-w-4xl border-2 border-[var(--color-primary)] bg-[var(--surface)] p-6 md:p-8">
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="inline-flex items-center gap-1.5 bg-[var(--accent-fill)] px-3 py-1.5 font-mono text-micro uppercase text-white">
-              <Sparkles className="w-3 h-3" />
-              Start here
-            </span>
-            <h3 className="text-heading-2 text-themed">Your first {TRIAL_FREE_POSTS} videos, free</h3>
-          </div>
-          <p className="mt-3 text-sm md:text-base text-themed-muted">
-            {/* ⚠️ `{" "}` IS LOAD-BEARING. JSX trims a JSXText child's leading
-                whitespace per SOURCE LINE — this text starts a new line after
-                the sentence's closing `}`, so a literal space here is
-                silently eaten and the DOM reads "...no time limit.Posted..."
-                with no space. Caught by screenshot review, 2026-08-15. */}
-            {TRIAL_LIMIT_SENTENCE}{" "}
-            Posted and warmed up across your platforms, done for you by our partner Benson: you don&apos;t connect anything yourself.
-          </p>
-          <ol className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {[
-              "Sign up, no card.",
-              "Book a call with Benson, our partner.",
-              "He connects all your accounts on the call.",
-              `He posts ${TRIAL_FREE_POSTS} videos and auto-warms them up.`,
-            ].map((stepText, i) => (
-              <li key={stepText} className="border-t border-[var(--hairline)] pt-3">
-                <span className="nums font-mono text-micro uppercase text-themed-dim">
-                  {String(i + 1).padStart(2, "0")}
-                </span>
-                <p className="mt-1.5 text-sm text-themed">{stepText}</p>
-              </li>
-            ))}
-          </ol>
-          <div className="mt-7 flex flex-wrap items-center gap-4">
-            <Link
-              href="/register"
-              className="inline-block bg-[var(--accent-fill)] px-8 py-3.5 text-sm font-semibold text-white transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)]"
-            >
-              Claim your {TRIAL_FREE_POSTS} free videos
-            </Link>
-            <p className="text-xs text-themed-dim">
-              Free until the fifth video goes out. Cancel anytime.
-            </p>
-          </div>
-        </div>
-
-        {/* THREE cards. LITE IS BACK (owner, 2026-08-10: *"where is the light
-            plan? Light plan should be a card as well. I already told you all
-            this before."*), reversing the 2026-08-04 instruction to pull it
-            from acquisition. Nothing about the tier changed — it was never
-            removed from lib/pricing-display.ts, lib/plan-features.ts, /pricing
-            or /pricing/decide; only this page had stopped rendering it. Every
-            card below is driven by the same records, so a tier cannot be
-            advertised with numbers no other surface agrees with. */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-6xl mx-auto items-stretch">
-          {([
-            { key: "lite", name: "Lite", Icon: Zap, badge: "", featured: false },
-            { key: "pro", name: "Pro", Icon: Sparkles, badge: "MOST POPULAR", featured: true },
-            { key: "max", name: "Max", Icon: Rocket, badge: "POWER CREATOR", featured: false },
-          ] as const).map((card) => (
-            <motion.div
-              key={card.key}
-              initial={mounted && !isMobile ? "hidden" : false}
-              whileInView="visible"
-              viewport={{ once: true, amount: 0.2 }}
-              variants={fadeUp}
-              className={`relative bg-[var(--surface)] p-8 flex flex-col ${card.featured ? "z-10 border-2 border-[var(--color-primary)]" : "border border-[var(--hairline)] md:mt-6"}`}
-            >
-              {card.badge ? (
-                <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 bg-[var(--accent-fill)] text-white font-mono text-micro uppercase px-4 py-1.5 whitespace-nowrap inline-flex items-center gap-1.5">
-                  <card.Icon className="w-3 h-3" />
-                  {card.badge}
-                </div>
-              ) : null}
-              <h3 className="text-heading-2 text-themed">{card.name}</h3>
-              <p className="text-sm text-themed-dim mt-2 mb-6">{PLAN_CARD_TAGLINES[card.key]}</p>
-              <div className="flex items-baseline">
-                <span className="nums text-5xl xl:text-6xl font-extrabold text-themed leading-none tracking-tight">
-                  {vidsForPrice(yearly ? PRICING[card.key].yearlyMonthly : PRICING[card.key].monthly)}
-                </span>
-                <span className="ml-2 text-xl font-bold text-themed">
-                  UGC videos<span className="text-sm font-medium text-themed-dim"> /mo</span>
-                </span>
-              </div>
-              {/* ⚠️ THAT HEADLINE IS A PRICE IN VIDEO-UNITS, NOT A CAPACITY.
-                  `vidsForPrice` divides the MONTHLY PRICE by UGC_VIDEO_RATE
-                  ($25) — "Pro costs about what 6 videos pay you". It is not,
-                  and has never been, a cap on videos per month; the real
-                  posting ceiling is `PLAN_LIMITS[tier].postsPerDay`, which the
-                  bullets below print. Reading it as a cap is what makes "6 UGC
-                  videos /mo" look like it contradicts 5 videos a DAY. It
-                  doesn't — they are different quantities, so this line says
-                  which one it is. */}
-              <p className="text-sm mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                <span className="text-themed-muted">${formatPrice(yearly ? PRICING[card.key].yearlyMonthly : PRICING[card.key].monthly)}/mo</span>
-                <span className="text-themed-dim" aria-hidden="true">&middot;</span>
-                {yearly ? (
-                  <span className="text-[var(--color-success)]">${PRICING[card.key].yearlyTotal.toLocaleString("en-US")}/year billed annually &middot; {PRICING[card.key].annualDiscountPercent}% off</span>
-                ) : (
-                  <span className="text-themed-dim">Billed monthly</span>
-                )}
-              </p>
-              <p className="mt-1 font-mono text-micro uppercase text-themed-dim">
-                what {vidsForPrice(yearly ? PRICING[card.key].yearlyMonthly : PRICING[card.key].monthly)} videos pay you, not a video limit
-              </p>
-              <PlanEarningsBadge plan={card.key} className="mt-3" />
-
-              {/* Both lists come from lib/pricing-display.ts. The Max card used
-                  to carry a HAND-WRITTEN array beside a Pro card reading from
-                  the shared record, and that asymmetry is exactly how the two
-                  drifted.
-
-                  ⚠️ THE DISABLED-FEATURE ROWS THAT LITERAL CARRIED ARE
-                  PRESERVED HERE VERBATIM, because
-                  app/__tests__/landing-no-ai-feedback.test.ts requires this
-                  file's raw source to still contain them — that is what makes
-                  re-enabling those features a revert rather than an
-                  archaeology exercise. They are ABSENT from
-                  `PLAN_LANDING_INCLUDED.max`, which is what renders:
-
-                    "25 auto-warmups per day",                      (auto-warmup UI disabled)
-                    "AI Video Feedback — brain-response scoring",   (AI Video Feedback UI disabled, pending re-enable)
-                    "Free creator portfolio website",              (portfolio generation UI disabled, pending re-enable)
-              */}
-              <ul className="flex flex-col gap-3 text-sm text-themed mt-8">
-                {PLAN_LANDING_INCLUDED[card.key].map((item) => (
-                  <li key={item} className="flex items-center gap-2.5">
-                    <Check className="w-4 h-4 text-[var(--color-primary)] shrink-0" />
-                    {item}
-                  </li>
-                ))}
-              </ul>
-
-              {/* Lite is the one tier with real absences, and saying so is the
-                  honest option. ⬅️ 2026-08-15: the absences CHANGED. They used
-                  to be four software features (view refreshes, Drive import,
-                  the scraper, the research agent); LITE has all four now, and
-                  `PLAN_LANDING_NOT_INCLUDED_LITE` lists the two that are real —
-                  boosted campaigns and credits. The list is rendered from that
-                  constant, so this card follows the ruling automatically. */}
-              {card.key === "lite" ? (
-                <ul className="flex flex-col gap-2 text-sm text-themed-dim mt-5 border-t border-[var(--hairline)] pt-5">
-                  {PLAN_LANDING_NOT_INCLUDED_LITE.map((item) => (
-                    <li key={item} className="flex items-center gap-2.5">
-                      <X className="w-4 h-4 shrink-0" />
+            <div className="mt-auto pt-6">
+              <div className="border-t border-gray-100 pt-4">
+                <p className="text-xs font-medium uppercase tracking-wider text-gray-400 mb-2.5">Not included</p>
+                <ul className="flex flex-col gap-1.5 text-xs text-gray-400">
+                  {PLAN_LANDING_NOT_INCLUDED_FREE.map((item) => (
+                    <li key={item} className="flex items-center gap-2">
+                      <X className="w-3 h-3 text-gray-300 shrink-0" />
                       {item}
                     </li>
                   ))}
                 </ul>
-              ) : null}
-
-              <div className="mt-auto pt-6">
-                <Link
-                  href={`/register?plan=${card.key}`}
-                  className={`block py-3.5 text-center text-sm font-semibold transition-colors duration-state ease-state ${card.featured ? "bg-[var(--accent-fill)] text-white hover:bg-[var(--color-primary-hover)]" : "border border-[var(--border-strong)] text-themed hover:bg-[var(--surface-hover)]"}`}
-                >
-                  Choose {card.name}
-                </Link>
+                <p className="text-xs text-gray-400 mt-4 italic">Your plan when the trial ends, no action needed.</p>
               </div>
             </div>
           </motion.div>
@@ -2938,7 +2721,7 @@ export default function LandingPage() {
           app/pricing/page.tsx still renders CompetitorComparisonTable.) */}
 
       {/* ── Final CTA ──────────────────────────────────────────────── */}
-      <section className="py-[6vh] md:py-[10vh] noise-bg">
+      <section className="py-[6vh] md:py-[10vh] bg-gray-50 noise-bg">
         <motion.div
           initial={mounted && !isMobile ? "hidden" : false}
           whileInView="visible"
@@ -2946,17 +2729,17 @@ export default function LandingPage() {
           variants={stagger}
           className="w-[90vw] max-w-[900px] mx-auto text-center"
         >
-          <motion.h2 variants={fadeUp} className="text-fluid-heading font-bold tracking-[-0.03em] text-themed mb-4 [text-wrap:balance]">
+          <motion.h2 variants={fadeUp} className="text-fluid-heading font-bold text-gray-900 mb-4 [text-wrap:balance]">
             Ready to stop posting{" "}
             <span className="font-display italic text-shimmer text-[1.12em]">manually</span>?
           </motion.h2>
-          <motion.p variants={fadeUp} className="text-sm md:text-base text-themed-muted mx-auto mb-10 md:whitespace-nowrap">
+          <motion.p variants={fadeUp} className="text-sm md:text-base text-gray-500 mx-auto mb-10 md:whitespace-nowrap">
             Join creators automating their UGC content pipeline with&nbsp;RippleUGC.
           </motion.p>
           <motion.div variants={fadeUp}>
             <MagneticButton
               href="/register"
-              className="inline-block px-10 py-4 text-lg font-semibold text-white bg-[var(--accent-fill)] hover:bg-[var(--color-primary-hover)] transition-colors"
+              className="inline-block px-10 py-4 text-lg font-semibold rounded-xl text-white bg-gray-900 hover:bg-gray-800 transition-colors"
             >
               Get started free
             </MagneticButton>
@@ -2969,59 +2752,56 @@ export default function LandingPage() {
       </section>
 
       {/* ── Footer ─────────────────────────────────────────────────── */}
-      <footer className="border-t border-[var(--hairline)] py-16">
+      <footer className="border-t border-gray-200 py-16">
         <div className="w-[90vw] max-w-[1400px] mx-auto">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-6 md:gap-12">
             <div className="col-span-2 md:col-span-1">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src="/logo-black.webp" alt="RippleUGC logo" className="h-8 mb-4 w-auto" width={1353} height={341} />
-              <p className="text-sm text-themed-muted max-w-xs">
+              <p className="text-sm text-gray-500 max-w-xs">
                 Automate your UGC content workflow.
               </p>
             </div>
             <div>
-              <h4 className="font-mono text-micro uppercase text-themed mb-4">
+              <h4 className="text-sm font-semibold text-gray-900 uppercase tracking-wider mb-4">
                 Product
               </h4>
-              <ul className="space-y-2 text-sm text-themed-muted">
-                <li><a href="#features" className="hover:text-themed transition-colors">Features</a></li>
-                <li><a href="#pricing" className="hover:text-themed transition-colors">Pricing</a></li>
-                <li><a href="#how-it-works" className="hover:text-themed transition-colors">How It Works</a></li>
+              <ul className="space-y-2 text-sm text-gray-500">
+                <li><a href="#features" className="hover:text-gray-900 transition-colors">Features</a></li>
+                <li><a href="#pricing" className="hover:text-gray-900 transition-colors">Pricing</a></li>
+                <li><a href="#how-it-works" className="hover:text-gray-900 transition-colors">How It Works</a></li>
                 {/* Marketplace disabled (owner directive 2026-07-17 — /marketplace route killed). Restore when re-enabled.
-                <li><Link href="/marketplace" className="hover:text-themed transition-colors">Marketplace</Link></li>
+                <li><Link href="/marketplace" className="hover:text-gray-900 transition-colors">Marketplace</Link></li>
                 */}
-                <li><Link href="/editors" className="hover:text-themed transition-colors">For Editors</Link></li>
               </ul>
             </div>
             <div>
-              <h4 className="font-mono text-micro uppercase text-themed mb-4">
+              <h4 className="text-sm font-semibold text-gray-900 uppercase tracking-wider mb-4">
                 Company
               </h4>
-              <ul className="space-y-2 text-sm text-themed-muted">
-                {/* /about and /blog have no route in app/ — these links 404 if
-                    uncommented. Restore them when those pages actually ship;
-                    do NOT re-add them as disabled or "not yet" affordances. */}
-                {/* <li><a href="/about" className="hover:text-themed transition-colors">About</a></li> */}
-                {/* <li><a href="/blog" className="hover:text-themed transition-colors">Blog</a></li> */}
+              <ul className="space-y-2 text-sm text-gray-500">
+                {/* COMING SOON */}
+                {/* <li><a href="/about" className="hover:text-gray-900 transition-colors">About</a></li> */}
+                {/* <li><a href="/blog" className="hover:text-gray-900 transition-colors">Blog</a></li> */}
                 <li>
-                  <button onClick={() => setShowContact(true)} className="hover:text-themed transition-colors cursor-pointer">
+                  <button onClick={() => setShowContact(true)} className="hover:text-gray-900 transition-colors cursor-pointer">
                     Contact
                   </button>
                 </li>
               </ul>
             </div>
             <div>
-              <h4 className="font-mono text-micro uppercase text-themed mb-4">
+              <h4 className="text-sm font-semibold text-gray-900 uppercase tracking-wider mb-4">
                 Legal
               </h4>
-              <ul className="space-y-2 text-sm text-themed-muted">
-                <li><a href="/privacy" className="hover:text-themed transition-colors">Privacy Policy</a></li>
-                <li><a href="/terms" className="hover:text-themed transition-colors">Terms of Service</a></li>
+              <ul className="space-y-2 text-sm text-gray-500">
+                <li><a href="/privacy" className="hover:text-gray-900 transition-colors">Privacy Policy</a></li>
+                <li><a href="/terms" className="hover:text-gray-900 transition-colors">Terms of Service</a></li>
               </ul>
             </div>
           </div>
-          <div className="border-t border-[var(--hairline)] mt-12 pt-8 text-center">
-            <p className="text-sm text-themed-muted">
+          <div className="border-t border-gray-100 mt-12 pt-8 text-center">
+            <p className="text-sm text-gray-500">
               &copy; {new Date().getFullYear()} RippleUGC. All rights reserved.
             </p>
           </div>
@@ -3031,26 +2811,24 @@ export default function LandingPage() {
       {/* ── Contact Sales Modal ────────────────────────────────────── */}
       {showContact && (
         <div
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--scrim)]"
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 backdrop-blur-sm"
           onClick={() => { setShowContact(false); setContactStatus("idle"); }}
         >
-          <div
-            className="w-full max-w-md mx-4 border border-[var(--border-strong)] bg-[var(--surface)] p-8 outline outline-1 outline-offset-[5px] outline-[var(--hairline)]"
-            onClick={(e) => e.stopPropagation()}
-          >
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md mx-4 p-8" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-6">
-              <h3 className="text-heading-3 text-themed">Talk to Sales</h3>
-              <button onClick={() => { setShowContact(false); setContactStatus("idle"); }} className="text-themed-muted transition-colors duration-state ease-state hover:text-themed text-2xl leading-none">&times;</button>
+              <h3 className="text-xl font-bold text-gray-900">Talk to Sales</h3>
+              <button onClick={() => { setShowContact(false); setContactStatus("idle"); }} className="text-gray-500 hover:text-gray-600 text-2xl leading-none">&times;</button>
             </div>
 
             {contactStatus === "sent" ? (
               <div className="text-center py-8">
                 <div className="text-4xl mb-4">&#10003;</div>
-                <p className="text-lg font-semibold text-themed mb-2">Message sent!</p>
-                <p className="text-sm text-themed-muted">We&apos;ll get back to you shortly.</p>
+                <p className="text-lg font-semibold text-gray-900 mb-2">Message sent!</p>
+                <p className="text-sm text-gray-500">We&apos;ll get back to you shortly.</p>
                 <button
                   onClick={() => { setShowContact(false); setContactStatus("idle"); setContactForm({ name: "", email: "", company: "", message: "" }); }}
-                  className="mt-6 bg-[var(--accent-fill)] px-6 py-2 text-sm font-semibold text-white transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)]"
+                  className="mt-6 px-6 py-2 text-sm font-semibold rounded-xl text-white"
+                  style={{ backgroundColor: "#2563eb" }}
                 >
                   Close
                 </button>
@@ -3075,25 +2853,25 @@ export default function LandingPage() {
                 className="flex flex-col gap-4"
               >
                 <div>
-                  <label className="block font-mono text-micro uppercase text-themed-muted mb-1">Name *</label>
-                  <input required value={contactForm.name} onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })} className="w-full border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2.5 text-sm text-themed focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]" placeholder="Your name" />
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Name *</label>
+                  <input required value={contactForm.name} onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })} className="w-full px-4 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent" placeholder="Your name" />
                 </div>
                 <div>
-                  <label className="block font-mono text-micro uppercase text-themed-muted mb-1">Email *</label>
-                  <input required type="email" value={contactForm.email} onChange={(e) => setContactForm({ ...contactForm, email: e.target.value })} className="w-full border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2.5 text-sm text-themed focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]" placeholder="you@company.com" />
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Email *</label>
+                  <input required type="email" value={contactForm.email} onChange={(e) => setContactForm({ ...contactForm, email: e.target.value })} className="w-full px-4 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent" placeholder="you@company.com" />
                 </div>
                 <div>
-                  <label className="block font-mono text-micro uppercase text-themed-muted mb-1">Company</label>
-                  <input value={contactForm.company} onChange={(e) => setContactForm({ ...contactForm, company: e.target.value })} className="w-full border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2.5 text-sm text-themed focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]" placeholder="Your company name" />
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Company</label>
+                  <input value={contactForm.company} onChange={(e) => setContactForm({ ...contactForm, company: e.target.value })} className="w-full px-4 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent" placeholder="Your company name" />
                 </div>
                 <div>
-                  <label className="block font-mono text-micro uppercase text-themed-muted mb-1">Message *</label>
-                  <textarea required rows={3} value={contactForm.message} onChange={(e) => setContactForm({ ...contactForm, message: e.target.value })} className="w-full resize-none border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2.5 text-sm text-themed focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]" placeholder="Tell us about your needs..." />
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Message *</label>
+                  <textarea required rows={3} value={contactForm.message} onChange={(e) => setContactForm({ ...contactForm, message: e.target.value })} className="w-full px-4 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none" placeholder="Tell us about your needs..." />
                 </div>
                 {contactStatus === "error" && (
-                  <p className="text-sm text-[var(--color-danger)]">Something went wrong. Please try again.</p>
+                  <p className="text-sm text-red-600">Something went wrong. Please try again.</p>
                 )}
-                <button type="submit" disabled={contactStatus === "sending"} className="bg-[var(--accent-fill)] py-3 text-sm font-semibold text-white transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)] disabled:opacity-50">
+                <button type="submit" disabled={contactStatus === "sending"} className="py-3 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity disabled:opacity-50" style={{ backgroundColor: "#2563eb" }}>
                   {contactStatus === "sending" ? "Sending..." : "Send Message"}
                 </button>
               </form>

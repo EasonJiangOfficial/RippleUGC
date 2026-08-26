@@ -5,6 +5,7 @@ import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { tabClass } from "@/components/ui/Tabs";
 import type { AdminTab } from "@/lib/admin/admin-tabs";
+import { motion } from "framer-motion";
 
 /**
  * AdminNav — brand-aligned tab strip for the admin dashboard.

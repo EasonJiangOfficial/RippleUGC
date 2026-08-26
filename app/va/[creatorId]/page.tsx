@@ -18,6 +18,8 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { Spinner } from "@/components/ui/Spinner";
 import { WorkspacePersonStatsBand } from "@/components/workspace/dashboard/WorkspacePersonStatsBand";
 import type { WorkspaceOverviewTile } from "@/components/workspace/dashboard/types";
+import Link from "next/link";
+import { Flame } from "lucide-react";
 
 interface CreatorHead {
   id: string;

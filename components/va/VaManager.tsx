@@ -13,10 +13,8 @@
  * MONEY-FREE: shows only names/emails — never pay/payout.
  */
 import { useCallback, useEffect, useState } from "react";
-import { Plus, X, UserPlus, Users } from "lucide-react";
-import { Avatar } from "@/components/ui/Avatar";
-import { EmptyState } from "@/components/ui/EmptyState";
-import { PageHeader } from "@/components/ui/PageHeader";
+import { Plus, X, UserPlus } from "lucide-react";
+import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { VaShiftEditor } from "@/components/va/VaShiftEditor";
 
@@ -219,7 +217,7 @@ export function VaManager({
               Invite
             </button>
           </form>
-        </div>
+        </GlassCard>
       )}
 
       {/* VA roster + assignments */}
@@ -239,18 +237,17 @@ export function VaManager({
               .map((a) => a.creatorUserId);
             const atCap = myCreatorIds.length >= data!.maxPerVa;
             return (
-              <div key={va.userId} className="surface-card space-y-3 p-5">
-                <div className="flex items-center gap-3">
-                  <Avatar name={va.name} fallback={va.email} src={va.image} size={36} />
+              <GlassCard key={va.userId} className="space-y-3">
+                <div className="flex items-center justify-between">
                   <div className="min-w-0">
-                    <p className="truncate text-body-sm font-medium text-themed">
+                    <p className="truncate text-sm font-semibold text-themed">
                       {va.name ?? va.email}
                     </p>
-                    <p className="truncate font-mono text-mono-data text-themed-muted">
+                    <p className="truncate text-xs text-[var(--glass-text-muted)]">
                       {va.email}
                     </p>
                   </div>
-                  <span className="ml-auto shrink-0 font-mono text-micro uppercase tabular-nums text-themed-muted">
+                  <span className="text-xs text-[var(--glass-text-dim)]">
                     {myCreatorIds.length}/{data!.maxPerVa} creators
                   </span>
                 </div>
@@ -258,7 +255,7 @@ export function VaManager({
                 {/* Assigned creators */}
                 <div className="flex flex-wrap gap-2">
                   {myCreatorIds.length === 0 ? (
-                    <span className="text-body-sm text-themed-muted">
+                    <span className="text-xs text-[var(--glass-text-muted)]">
                       No creators assigned.
                     </span>
                   ) : (
@@ -267,14 +264,14 @@ export function VaManager({
                       return (
                         <span
                           key={cid}
-                          className="flex items-center gap-1.5 rounded-sm border border-current px-2 py-0.5 text-body-sm text-themed-muted"
+                          className="flex items-center gap-1 rounded-lg bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed"
                         >
                           {c?.name ?? c?.email ?? cid}
                           <button
                             type="button"
                             disabled={busy}
                             onClick={() => unassign(cid)}
-                            className="text-themed-dim transition-colors duration-state ease-state hover:text-[var(--color-danger)] disabled:opacity-50"
+                            className="text-[var(--glass-text-dim)] hover:text-[var(--color-danger)] disabled:opacity-50"
                             aria-label="Unassign creator"
                           >
                             <X className="h-3 w-3" />
@@ -288,7 +285,7 @@ export function VaManager({
                 {/* Add a creator */}
                 {!atCap && availableCreators.length > 0 && (
                   <div className="flex items-center gap-2">
-                    <Plus className="h-3.5 w-3.5 text-themed-muted" />
+                    <Plus className="h-3.5 w-3.5 text-[var(--glass-text-muted)]" />
                     <select
                       disabled={busy}
                       defaultValue=""
@@ -297,7 +294,7 @@ export function VaManager({
                         e.target.value = "";
                         if (v) void assign(va.userId, v);
                       }}
-                      className="glass-input h-9 px-2 text-body-sm"
+                      className="rounded-lg border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed outline-none"
                     >
                       <option value="" disabled>
                         Assign a creator…
@@ -311,7 +308,7 @@ export function VaManager({
                   </div>
                 )}
                 {atCap && (
-                  <p className="text-body-sm text-themed-muted">
+                  <p className="text-xs text-[var(--glass-text-dim)]">
                     At the {data!.maxPerVa}-creator limit.
                   </p>
                 )}
@@ -322,7 +319,7 @@ export function VaManager({
                   vaUserId={va.userId}
                   vaLabel={va.name ?? va.email}
                 />
-              </div>
+              </GlassCard>
             );
           })}
         </div>

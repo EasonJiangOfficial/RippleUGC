@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { useSession } from "next-auth/react";
-import { AnimatePresence } from "framer-motion";
+import { motion, AnimatePresence } from "framer-motion";
 import {
   Lock,
   Users,
@@ -26,8 +26,6 @@ import type {
 import AdminStatsTab from "./components/AdminStatsTab";
 import AdminManageTab from "./components/AdminManageTab";
 import AdminCampaignsTab from "./components/AdminCampaignsTab";
-import AdminBoostedAccountsTab from "./components/AdminBoostedAccountsTab";
-import AdminPartnerCallsTab from "./components/AdminPartnerCallsTab";
 import AdminSettingsTab from "./components/AdminSettingsTab";
 import AdminPayoutTreasuryCard from "./components/AdminPayoutTreasuryCard";
 import AdminReferralsTab from "./components/AdminReferralsTab";
@@ -38,10 +36,7 @@ import AdminPortfolioBuilderTab from "./components/AdminPortfolioBuilderTab";
 import AdminSystemHealthTab from "./components/AdminSystemHealthTab";
 import AdminEditJobQueue from "./components/AdminEditJobQueue";
 import { AdminNav, type AdminNavItem } from "./components/AdminNav";
-import { PageHeader } from "@/components/ui/PageHeader";
-import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useAdminTab } from "@/lib/hooks/useAdminTab";
-import { nextAdminPlan } from "@/app/admin/plan-cycle";
 import {
   readAdminApiResponse,
   describeAdminApiError,
@@ -53,10 +48,9 @@ export default function AdminPage() {
   const { data: sessionData } = useSession();
   const currentUserId = (sessionData?.user as { id?: string } | undefined)?.id ?? null;
   const [authenticated, setAuthenticated] = useState(false);
-  // Distinguishes "still asking the server" from "asked, and you are not an
-  // admin" — the retired password form conflated the two and flashed a login
-  // box at every legitimate admin on first paint.
-  const [authChecked, setAuthChecked] = useState(false);
+  const [password, setPassword] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [authLoading, setAuthLoading] = useState(false);
 
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [settings, setSettings] = useState<SiteSettingsData | null>(null);
@@ -162,7 +156,7 @@ export default function AdminPage() {
     }
   }, [usageRange]);
 
-  // ─── Try loading stats on mount (checks the ADMIN session) ───────────────
+  // ─── Try loading stats on mount (checks if cookie is valid) ──────────────
 
   const loadStats = useCallback(async () => {
     try {
@@ -174,8 +168,6 @@ export default function AdminPage() {
       }
     } catch {
       // Not authenticated
-    } finally {
-      setAuthChecked(true);
     }
   }, []);
 
@@ -210,15 +202,34 @@ export default function AdminPage() {
     }
   }, [usageRange, authenticated, loadUsageData]);
 
-  // ─── Login handler ────────────────────────────────────────────────────────
-  //
-  // DELETED (redesign unit 6.1). It POSTed a password to /api/admin, and that
-  // endpoint exports GET and PATCH only — the password-login route was removed
-  // when admin access moved to `User.adminRole = "ADMIN"` over the normal
-  // NextAuth session (see the header comment in app/api/admin/route.ts). Every
-  // submit therefore 405'd and rendered "Invalid password", so the form could
-  // not let anyone in and told everyone who tried that their password was
-  // wrong. The gate below states the real requirement instead.
+  // ─── Login handler ─────────────────────────────────────────────────────────
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError("");
+    setAuthLoading(true);
+
+    try {
+      const res = await fetch("/api/admin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password }),
+      });
+
+      if (!res.ok) {
+        setAuthError("Invalid password");
+        return;
+      }
+
+      setAuthenticated(true);
+      setPassword("");
+      loadStats();
+    } catch {
+      setAuthError("Connection error");
+    } finally {
+      setAuthLoading(false);
+    }
+  };
 
   // ─── Settings save ─────────────────────────────────────────────────────────
 
@@ -318,7 +329,7 @@ export default function AdminPage() {
     const planCycle: Record<string, string> = { FREE: "PRO", PRO: "MAX", MAX: "ADMIN", ADMIN: "FREE" };
     const newPlan = planCycle[currentPlan];
     if (!newPlan) {
-      alert(`Unknown plan "${currentPlan}", not cycling.`);
+      alert(`Unknown plan "${currentPlan}" — not cycling.`);
       return;
     }
     setTogglingPlanId(userId);
@@ -343,10 +354,8 @@ export default function AdminPage() {
   };
 
   // Flip a user's adminRole between USER and ADMIN. Separate from plan —
-  // adminRole controls /admin access AND (as REVIEWER) direct Meta/TikTok
-  // provider routing at OAuth-connect time. It is NOT a posting gate: the
-  // old user-level `canPostForUser` gate is gone and posting is enabled for
-  // everyone. Lets us downgrade/promote without DB tooling.
+  // adminRole controls /admin access AND the posting-gate bypass in
+  // canPostForUser(). Lets us downgrade/promote without DB tooling.
   const handleToggleAdminRole = async (userId: string, currentRole: string) => {
     const nextRole = currentRole === "ADMIN" ? "USER" : "ADMIN";
     const isSelfDemote =
@@ -560,7 +569,7 @@ export default function AdminPage() {
     }
   }, [authenticated, activeTab, loadCreatorList]);
 
-  // ─── Access gate ───────────────────────────────────────────────────────────
+  // ─── Password gate ─────────────────────────────────────────────────────────
 
   if (!authenticated) {
     return (
@@ -616,7 +625,7 @@ export default function AdminPage() {
               </button>
             </form>
           </div>
-        </div>
+        </motion.div>
       </div>
     );
   }
@@ -730,8 +739,6 @@ export default function AdminPage() {
             />
           ) : activeTab === "campaigns" ? (
             <AdminCampaignsTab />
-          ) : activeTab === "boosted-accounts" ? (
-            <AdminBoostedAccountsTab />
           ) : activeTab === "settings" ? (
             <>
               <AdminSettingsTab

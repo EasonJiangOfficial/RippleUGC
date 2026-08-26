@@ -30,9 +30,14 @@ const portfolioFindUniqueMock = vi.fn();
 const grantFreePortfolioMock = vi.fn();
 const limitIpMock = vi.fn();
 const limitPortfolioMock = vi.fn();
+const createMagicLinkMock = vi.fn();
+const buildStatusUrlMock = vi.fn(
+  (t: string) => `https://rippleugc.com/portfolio-maker/status?token=${t}`,
+);
 
 vi.mock("@/lib/portfolio/magic-link", () => ({
-  verifyManageLink: (t: string) => verifyManageLinkMock(t),
+  createMagicLink: (args: unknown) => createMagicLinkMock(args),
+  buildStatusUrl: (t: string) => buildStatusUrlMock(t),
 }));
 
 // No `user` delegate on purpose — see the file header.
@@ -62,10 +67,9 @@ function makeParams() {
   return { params: Promise.resolve({ id: PORTFOLIO_ID }) };
 }
 
-function makeReq(body: unknown, token?: string): NextRequest {
-  const qs = token ? `?token=${encodeURIComponent(token)}` : "";
+function makeReq(body: unknown): NextRequest {
   return new NextRequest(
-    `https://rippleugc.com/api/portfolio/${PORTFOLIO_ID}/keep${qs}`,
+    `https://rippleugc.com/api/portfolio/${PORTFOLIO_ID}/keep`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -84,12 +88,6 @@ function makeReqRaw(body: string | null): NextRequest {
     },
   );
 }
-
-const GRANTED = {
-  granted: true,
-  alreadyPermanent: false,
-  restored: false,
-} as const;
 
 describe("POST /api/portfolio/[id]/keep", () => {
   beforeEach(() => {
@@ -117,13 +115,12 @@ describe("POST /api/portfolio/[id]/keep", () => {
     const res = await POST(req, { params: Promise.resolve({ id: "!@#" }) });
     expect(res.status).toBe(401);
     expect(portfolioFindUniqueMock).not.toHaveBeenCalled();
-    expect(grantFreePortfolioMock).not.toHaveBeenCalled();
   });
 
   it("returns 401 (generic) when the body is missing email", async () => {
     const res = await POST(makeReq({}), makeParams());
     expect(res.status).toBe(401);
-    expect(grantFreePortfolioMock).not.toHaveBeenCalled();
+    expect(portfolioFindUniqueMock).not.toHaveBeenCalled();
   });
 
   it("returns 401 (generic) when the body is not JSON", async () => {
@@ -175,7 +172,7 @@ describe("POST /api/portfolio/[id]/keep", () => {
     expect(createMagicLinkMock).not.toHaveBeenCalled();
   });
 
-  it("verifies the email case-insensitively and grants for FREE", async () => {
+  it("verifies the email case-insensitively", async () => {
     portfolioFindUniqueMock.mockResolvedValue({
       id: PORTFOLIO_ID,
       email: STORED_EMAIL,
@@ -198,15 +195,6 @@ describe("POST /api/portfolio/[id]/keep", () => {
 
     const res = await POST(makeReq({ email: STORED_EMAIL }), makeParams());
 
-  it("accepts a MANAGE magic-link token INSTEAD of the email body (absorbed /checkout route)", async () => {
-    verifyManageLinkMock.mockResolvedValue({ portfolioId: PORTFOLIO_ID });
-    portfolioFindUniqueMock.mockResolvedValue({
-      id: PORTFOLIO_ID,
-      email: STORED_EMAIL,
-      status: "LIVE_TRIAL",
-    });
-    // No email in the body at all — the token is the ownership proof.
-    const res = await POST(makeReq({}, "tok_raw"), makeParams());
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json).toMatchObject({ granted: true, restored: false });
@@ -220,20 +208,8 @@ describe("POST /api/portfolio/[id]/keep", () => {
     expect(createMagicLinkMock).toHaveBeenCalledWith({
       portfolioId: PORTFOLIO_ID,
       email: STORED_EMAIL,
-      status: "PAID",
+      purpose: "MANAGE",
     });
-    grantFreePortfolioMock.mockResolvedValue({
-      granted: true,
-      alreadyPermanent: true,
-      restored: false,
-    });
-    const res = await POST(makeReq({ email: STORED_EMAIL }), makeParams());
-    // The old contract 409'd with "This portfolio is already paid for." There
-    // is nothing to pay for now, so a second press is simply a no-op success.
-    expect(res.status).toBe(200);
-    const json = await res.json();
-    expect(json.free).toBe(true);
-    expect(json.kept).toBe(true);
   });
 
   it.each(["PENDING", "GENERATING", "GENERATION_FAILED"] as const)(

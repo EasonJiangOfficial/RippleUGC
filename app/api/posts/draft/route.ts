@@ -45,6 +45,7 @@ import {
   plannableCampaignWhere,
 } from "@/lib/campaigns/creator-scope";
 import { EDITOR_HOLD_PHASE } from "@/lib/posts/editor-hold";
+import { requireLinkedAccountCampaign } from "@/lib/posts/require-linked-account-campaign";
 
 // ─── Schema ────────────────────────────────────────────────────────────────
 

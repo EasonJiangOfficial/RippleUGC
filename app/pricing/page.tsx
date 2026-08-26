@@ -17,6 +17,11 @@ import {
 } from "@/lib/pricing-display";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 import { TRIAL_LIMIT_SENTENCE } from "@/app/trial-copy";
+import { Suspense } from "react";
+import { useSearchParams } from "next/navigation";
+import { safeInternalPath } from "@/lib/safe-redirect";
+import { Sparkles } from "lucide-react";
+import { planRefusalAction } from "@/lib/plan/refusal-action";
 
 /**
  * RIPPLE x LINEAR redesign (docs/design/RIPPLE-LINEAR-SPEC.md) — the in-app

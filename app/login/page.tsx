@@ -1,6 +1,7 @@
 "use client";
 
-import { signOut } from "next-auth/react";
+import { useState } from "react";
+import { signIn, signOut } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
@@ -48,8 +49,46 @@ export default function LoginPage() {
   // know the role pre-auth; non-creator sessions get bounced to their own
   // workspace by the role guards, same as the old /dashboard default did.
   const callbackUrl = safeInternalPath(rawCallback, "/posts/create");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
 
-  const handleAuthenticated = async () => {
+  // 2FA step state — shown when /2fa/start says a code was emailed.
+  const [twoFactor, setTwoFactor] = useState(false);
+  const [code, setCode] = useState("");
+  const [emailHint, setEmailHint] = useState("");
+  const [codeDelayed, setCodeDelayed] = useState(false);
+
+  const handleGoogleSignIn = async () => {
+    setIsGoogleLoading(true);
+    try {
+      await signIn("google", { callbackUrl });
+    } catch {
+      setError("Failed to start Google sign-in");
+      setIsGoogleLoading(false);
+    }
+  };
+
+  /**
+   * Complete a credential sign-in once the device is allowed to proceed
+   * (recognized, or just passed the 2FA code). NextAuth re-verifies the
+   * password; the `authorize` 2FA gate then admits the now-trusted device.
+   */
+  const completeSignIn = async () => {
+    const res = await signIn("credentials", {
+      redirect: false,
+      email,
+      password,
+    });
+
+    if (res?.error) {
+      setError("Invalid email or password");
+      setIsLoading(false);
+      return;
+    }
+
     // Brand accounts must use the brand login
     const sessionRes = await fetch("/api/auth/session");
     const session = await sessionRes.json();
@@ -73,7 +112,11 @@ export default function LoginPage() {
         router.push(`/login/brand?callbackUrl=${encodeURIComponent(fwd)}`);
         return;
       }
-      return "This is the creator login. Sign in at /login/brand with your brand account.";
+      setError(
+        "This is the creator login. Sign in at /login/brand with your brand account."
+      );
+      setIsLoading(false);
+      return;
     }
 
     // VA / editor / coaching-account / default-creator landing: ONE shared
@@ -85,9 +128,60 @@ export default function LoginPage() {
     // coaching account homes in its org workspace unless an explicit
     // callbackUrl deep link overrides it; everyone else gets the
     // account-home default (Auto Poster for creators).
+    //
+    // Keep the button disabled (isLoading stays true) through the redirect so a
+    // fast double-tap can't fire a SECOND login before navigation completes
+    // (Codex). The component unmounts on navigation, so the spinner never sticks.
     const sessionUser = session?.user as AccountHomeUser | undefined;
     router.push(resolveLoginRedirect(sessionUser, rawCallback));
     router.refresh();
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsLoading(true);
+    setError("");
+
+    try {
+      // Pre-login: verify password + device. Recognized device → proceed;
+      // unrecognized → a code is emailed and we show the code step.
+      const start = await startTwoFactor(email, password);
+      if (start.kind === "error") {
+        setError(start.message);
+        setIsLoading(false);
+        return;
+      }
+      if (start.kind === "2fa_required") {
+        setEmailHint(start.emailHint);
+        setCodeDelayed(start.delayed);
+        setTwoFactor(true);
+        setIsLoading(false);
+        return;
+      }
+      await completeSignIn();
+    } catch {
+      setError("An unexpected error occurred");
+      setIsLoading(false);
+    }
+  };
+
+  const handleVerifyCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsLoading(true);
+    setError("");
+
+    try {
+      const verify = await verifyTwoFactorCode(email, password, code);
+      if (verify.kind === "error") {
+        setError(verify.message);
+        setIsLoading(false);
+        return;
+      }
+      await completeSignIn();
+    } catch {
+      setError("An unexpected error occurred");
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -258,14 +352,9 @@ export default function LoginPage() {
             <Link href="/login/brand" className={AUTH_LINK_MUTED}>
               Looking for Brand login?
             </Link>
-          </>
-        }
-        altLink={
-          <Link href="/login/brand" className={AUTH_ALT_LINK_CLASS}>
-            Looking for Brand login?
-          </Link>
-        }
-      />
+          </div>
+        </>
+      )}
     </AuthShell>
   );
 }

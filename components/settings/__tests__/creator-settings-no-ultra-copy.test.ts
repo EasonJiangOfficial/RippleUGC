@@ -1,28 +1,17 @@
 /**
- * CreatorSettingsSections · Plan & Billing — Ultra tier purge, both halves.
+ * CreatorSettingsSections · Plan & Billing — Ultra tier user-facing purge
+ * (owner directive 2026-07-23).
  *
- * Static-source guard (see app/__tests__/landing-no-ultra-tier.test.ts for the
- * convention this mirrors).
- *
- * ═══ TWO SEPARATE PURGES, AND THIS FILE NOW COVERS BOTH ═══════════════════
- * 1. The COPY purge (owner directive 2026-07-23) removed the dedicated
- *    "Ultra: managed plan with full access — contact support to change
- *    billing." sentence. At that point the plan-comparison checks were
- *    deliberately KEPT — they were functional gates (badge colour, billing
- *    button) that never rendered the word "Ultra" to a user.
- * 2. The TIER deletion (spec Q17) removed the plan itself, so those comparisons
- *    went too: `profile?.plan === "ULTRA"` is now unrepresentable in the app's
- *    `PlanTier` union and would be a compile error, not merely dead.
- *
- * The behaviour that the copy purge cared about is unchanged and still pinned
- * below: a residual ULTRA row must never be stranded on the "Upgrade to PRO"
- * fallback, which would be actively wrong for an account that already has full
- * access. It gets there by a different route now — `planTierFromDb` maps ULTRA
- * to MAX at the boundary, so this component only ever sees MAX.
+ * Static-source guard (see app/__tests__/landing-no-ultra-tier.test.ts for
+ * the convention this mirrors). The dedicated "Ultra: managed plan with full
+ * access — contact support to change billing." copy is removed; a
+ * hypothetical ULTRA-flagged account now degrades into the SAME "You have
+ * full access to all features." branch as PRO/MAX (never the "Upgrade to
+ * PRO" fallback, which would be actively wrong for an account that already
+ * has full access) — it does not crash or lose its billing message.
  */
 import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
-import { planTierFromDb } from "@/lib/plan-tiers";
 
 const source = readFileSync(
   new URL("../CreatorSettingsSections.tsx", import.meta.url),
@@ -42,5 +31,6 @@ describe("CreatorSettingsSections has no user-facing Ultra tier copy", () => {
     expect(source).not.toMatch(
       /Connected Accounts[\s\S]{0,400}xl:grid-cols-3/,
     );
+  });
 
 });

@@ -11,6 +11,7 @@ import {
   FileText,
   Instagram,
   Youtube,
+  User as UserIcon,
   AlertOctagon,
 } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
@@ -90,21 +91,10 @@ const METRIC_SERIES: ReadonlyArray<{
   { key: "saved", label: "Saved", color: "var(--chart-5)" },
 ];
 
-const RANGE_TABS: readonly { id: "7" | "30" | "90"; label: string }[] = [
-  { id: "7", label: "7d" },
-  { id: "30", label: "30d" },
-  { id: "90", label: "90d" },
-];
-
-/** V2.1 card: raised surface + hairline, radius 0, flat. */
-const CARD = "surface-card";
-const SUBPANEL = "surface-secondary border border-[var(--hairline)]";
-const MICRO = "font-mono text-micro uppercase text-themed-muted";
+const RANGE_OPTIONS: ReadonlyArray<RangeDays> = [7, 30, 90];
 
 interface CampaignStatsCardProps {
   campaignId: string;
-  /** Boosted campaigns wait for admin/partner handles, not OAuth. */
-  boosted?: boolean;
 }
 
 // Match the compact-number format used in dashboard + PlannerSlideout
@@ -116,9 +106,27 @@ function fmtNumber(n: number): string {
   return formatCompactCount(n);
 }
 
-// (removed: MetricTile — a sixth hand-rolled stat tile. ui/StatCard is the
-// one metric tile now; `bare` drops its frame for the tiles that sit inside
-// this already-framed card.)
+interface MetricTileProps {
+  icon: React.ReactNode;
+  label: string;
+  value: number;
+}
+
+function MetricTile({ icon, label, value }: MetricTileProps) {
+  return (
+    <div className="surface-secondary border border-themed rounded-xl p-3">
+      <div className="flex items-center gap-1.5 text-themed-dim mb-1">
+        {icon}
+        <span className="text-[10px] font-medium uppercase tracking-wider">
+          {label}
+        </span>
+      </div>
+      <p className="text-lg font-semibold text-themed tabular-nums">
+        {fmtNumber(value)}
+      </p>
+    </div>
+  );
+}
 
 function PlatformGlyph({
   platform,
@@ -179,7 +187,7 @@ function AccountRow({ account }: { account: ConnectedAccountSummary }) {
           </span>
         </div>
         {metaParts.length > 0 && (
-          <div className="font-mono text-mono-data tabular-nums text-themed-muted">
+          <div className="text-xs text-themed-dim tabular-nums">
             {metaParts.join(" · ")}
           </div>
         )}
@@ -188,38 +196,41 @@ function AccountRow({ account }: { account: ConnectedAccountSummary }) {
   );
 }
 
-/**
- * Loading placeholder. Deliberately STATIC: shadcn's `Skeleton` is
- * `animate-pulse`, an infinite loop, which the design-language audit fails
- * outside RippleLoader — and motion is an event, never an ambience.
- */
 function StatsSkeleton() {
-  const block = "bg-[var(--surface-secondary)]";
   return (
-    <div aria-busy="true">
-      <div className={`mb-4 h-4 w-40 ${block}`} />
-      <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+    <div>
+      <Skeleton className="h-4 w-40 mb-4" />
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-3">
         {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className={`h-[68px] ${block}`} />
+          <Skeleton
+            key={i}
+            className="border border-themed rounded-xl h-[68px]"
+          />
         ))}
       </div>
-      <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
         {Array.from({ length: 2 }).map((_, i) => (
-          <div key={i} className={`h-[68px] ${block}`} />
+          <Skeleton
+            key={i}
+            className="border border-themed rounded-xl h-[68px]"
+          />
         ))}
       </div>
-      <div className={`mb-5 h-[240px] ${block}`} />
-      <div className={`mb-3 h-3 w-32 ${block}`} />
+      <Skeleton className="border border-themed rounded-xl mb-5 h-[240px]" />
+      <Skeleton className="h-3 w-32 mb-3" />
       <div className="space-y-2">
         {Array.from({ length: 2 }).map((_, i) => (
-          <div key={i} className={`h-[60px] ${block}`} />
+          <Skeleton
+            key={i}
+            className="border border-themed rounded-xl h-[60px]"
+          />
         ))}
       </div>
     </div>
   );
 }
 
-export function CampaignStatsCard({ campaignId, boosted = false }: CampaignStatsCardProps) {
+export function CampaignStatsCard({ campaignId }: CampaignStatsCardProps) {
   const [data, setData] = useState<CampaignStatsResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -268,22 +279,46 @@ export function CampaignStatsCard({ campaignId, boosted = false }: CampaignStats
         {isLoading ? (
           <StatsSkeleton />
         ) : errorMessage ? (
-          <div className="flex items-center gap-2 py-4">
-            <AlertOctagon className="h-4 w-4 text-[var(--color-danger)]" />
-            <p className="text-body-sm text-themed-muted">{errorMessage}</p>
+          <div className="py-4 flex items-center gap-2">
+            <AlertOctagon className="h-4 w-4 text-themed-dim" />
+            <p className="text-xs text-themed-muted">{errorMessage}</p>
           </div>
         ) : data ? (
           <>
-            <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <StatCard bare className={SUBPANEL} label="Posts" value={fmtNumber(data.postCount)} icon={FileText} />
-              <StatCard bare className={SUBPANEL} label="Views" value={fmtNumber(data.viewCount)} icon={Eye} />
-              <StatCard bare className={SUBPANEL} label="Likes" value={fmtNumber(data.likeCount)} icon={Heart} />
-              <StatCard bare className={SUBPANEL} label="Comments" value={fmtNumber(data.commentCount)} icon={MessageCircle} />
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-3">
+              <MetricTile
+                icon={<FileText className="w-3.5 h-3.5" />}
+                label="Posts"
+                value={data.postCount}
+              />
+              <MetricTile
+                icon={<Eye className="w-3.5 h-3.5" />}
+                label="Views"
+                value={data.viewCount}
+              />
+              <MetricTile
+                icon={<Heart className="w-3.5 h-3.5" />}
+                label="Likes"
+                value={data.likeCount}
+              />
+              <MetricTile
+                icon={<MessageCircle className="w-3.5 h-3.5" />}
+                label="Comments"
+                value={data.commentCount}
+              />
             </div>
 
-            <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <StatCard bare className={SUBPANEL} label="Shares" value={fmtNumber(data.shareCount)} icon={Share2} />
-              <StatCard bare className={SUBPANEL} label="Saved" value={fmtNumber(data.savedCount)} icon={Bookmark} />
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
+              <MetricTile
+                icon={<Share2 className="w-3.5 h-3.5" />}
+                label="Shares"
+                value={data.shareCount}
+              />
+              <MetricTile
+                icon={<Bookmark className="w-3.5 h-3.5" />}
+                label="Saved"
+                value={data.savedCount}
+              />
             </div>
 
             {/* Engagement-over-time chart. Renders even on sparse data
@@ -323,7 +358,7 @@ export function CampaignStatsCard({ campaignId, boosted = false }: CampaignStats
                   />
                   <XAxis
                     dataKey="date"
-                    tick={{ fill: "var(--chart-axis)", fontSize: 10 }}
+                    tick={{ fill: "var(--glass-text-dim)", fontSize: 10 }}
                     axisLine={false}
                     tickLine={false}
                     tickFormatter={(d: string) => {
@@ -337,7 +372,7 @@ export function CampaignStatsCard({ campaignId, boosted = false }: CampaignStats
                     minTickGap={20}
                   />
                   <YAxis
-                    tick={{ fill: "var(--chart-axis)", fontSize: 10 }}
+                    tick={{ fill: "var(--glass-text-dim)", fontSize: 10 }}
                     axisLine={false}
                     tickLine={false}
                     tickFormatter={(v: number) => fmtNumber(v)}
@@ -372,22 +407,21 @@ export function CampaignStatsCard({ campaignId, boosted = false }: CampaignStats
                       dataKey={series.key}
                       name={series.label}
                       stroke={series.color}
-                      strokeWidth={1.5}
+                      strokeWidth={2}
                       dot={false}
-                      activeDot={{ r: 3 }}
+                      activeDot={{ r: 4 }}
                     />
                   ))}
                 </LineChart>
               </ResponsiveContainer>
             </div>
 
-            <h3 className={`${MICRO} mb-2`}>Connected accounts</h3>
+            <h3 className="text-xs font-medium uppercase tracking-wider text-themed-dim mb-2">
+              Connected accounts
+            </h3>
             {data.connectedAccounts.length === 0 ? (
-              <p
-                className="py-2 text-body-sm text-themed-muted"
-                data-testid={boosted ? "boosted-accounts-empty" : undefined}
-              >
-                {boosted ? BOOSTED_EMPTY_ACCOUNTS_COPY : "No accounts connected yet."}
+              <p className="text-xs text-themed-muted py-2">
+                No accounts connected yet.
               </p>
             ) : (
               <div className="space-y-2">
@@ -398,7 +432,7 @@ export function CampaignStatsCard({ campaignId, boosted = false }: CampaignStats
             )}
           </>
         ) : null}
-      </div>
-    </div>
+      </motion.div>
+    </Card>
   );
 }

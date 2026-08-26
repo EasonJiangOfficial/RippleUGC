@@ -5,10 +5,8 @@
  *
  * An org OWNER shares this URL so an EDITOR / VA / MANAGER can join. The role
  * is fixed by the token (server-set) — this page only shows it, never lets the
- * invitee choose it. It now RENDERS app/invites/[token]'s card rather than
- * mirroring its shape by hand (map §3A #10): `InviteLandingCard` is the one
- * accept surface, and this page passes its logged-out forms in through
- * `unauthenticatedActions` — the only branch that genuinely differs.
+ * invitee choose it. Mirrors the visual shape of app/invites/[token]/page.tsx
+ * (the creator magic-link accept) so the auth flow feels consistent.
  *
  * Logged OUT → a two-step flow: (1) a register form (name, email, password +
  * confirm) provisions an UNVERIFIED account and emails a 6-digit code; (2) a
@@ -20,6 +18,8 @@
 import { useEffect, useState, use } from "react";
 import { useSession, signIn } from "next-auth/react";
 import { useRouter } from "next/navigation";
+import { motion } from "framer-motion";
+import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
 import { AlertCircle, Sparkles, LogIn, UserPlus, Lock } from "lucide-react";
@@ -97,7 +97,6 @@ export default function TeamInviteAcceptPage({
 
   const roleLabel = meta ? (ROLE_LABEL[meta.role] ?? "team member") : "";
   const orgName = meta?.orgName ?? "the team";
-  const loginHref = `/login?callbackUrl=${encodeURIComponent(`/team-invite/${token}`)}`;
 
   // Logged-in join: no creds, the session user is the joiner.
   const handleJoin = async () => {
@@ -190,10 +189,7 @@ export default function TeamInviteAcceptPage({
       const verifyRes = await fetch("/api/auth/verify-email", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: email.trim().toLowerCase(),
-          code: code.trim(),
-        }),
+        body: JSON.stringify({ email: email.trim().toLowerCase(), code: code.trim() }),
       });
       if (!verifyRes.ok) {
         const vd = await verifyRes.json().catch(() => ({}));
@@ -210,8 +206,10 @@ export default function TeamInviteAcceptPage({
         redirect: false,
       });
       if (signInRes?.error) {
-        toast.success("Account verified. Please log in to finish joining.");
-        router.push(loginHref);
+        toast.success("Account verified — please log in to finish joining.");
+        router.push(
+          `/login?callbackUrl=${encodeURIComponent(`/team-invite/${token}`)}`,
+        );
         return;
       }
 
@@ -224,34 +222,57 @@ export default function TeamInviteAcceptPage({
   };
 
   if (loading || authStatus === "loading") {
-    return <InviteLoading />;
+    return (
+      <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
+        <GlassCard variant="glass" className="max-w-md w-full text-center">
+          <div className="animate-pulse text-themed-muted">Loading invite…</div>
+        </GlassCard>
+      </div>
+    );
   }
 
   if (loadError || !meta || !meta.valid) {
     return (
-      <InviteShell>
-        <EmptyState
-          icon={AlertCircle}
-          title="Invite unavailable"
-          description={loadError ?? "This invite link is no longer valid."}
-          action={{ label: "Go to RippleUGC", href: "/" }}
-        />
-      </InviteShell>
+      <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
+        <GlassCard variant="glass" className="max-w-md w-full text-center">
+          <AlertCircle className="w-12 h-12 text-yellow-500 mx-auto mb-4" />
+          <h1 className="text-2xl font-bold text-themed mb-2">
+            Invite unavailable
+          </h1>
+          <p className="text-themed-muted mb-6">
+            {loadError ?? "This invite link is no longer valid."}
+          </p>
+          <Button onClick={() => router.push("/")} variant="secondary">
+            Go to RippleUGC
+          </Button>
+        </GlassCard>
+      </div>
     );
   }
 
   const sessionEmail = (session?.user as { email?: string } | undefined)?.email;
 
   return (
-    <InviteShell>
-      <InviteLandingCard
-        // A staff invite carries no org branding, so the monogram plate falls
-        // back to Klein and the headline reads "Join {org}".
-        brand={{ brandName: orgName, brandLogo: null, brandColors: null }}
-        campaign={{ paymentPerVideo: null }}
-        eyebrow="Staff invite"
-        description={
-          <>
+    <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ type: "spring", stiffness: 200, damping: 22 }}
+        className="w-full max-w-md"
+      >
+        <GlassCard variant="glass" className="text-center">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-themed-hover text-themed-muted text-xs font-medium mb-3">
+            <Sparkles className="w-3.5 h-3.5" />
+            Staff invite
+          </div>
+
+          <h1 className="text-2xl font-bold tracking-tight text-themed mb-2">
+            Join{" "}
+            <span className="font-display italic text-blue-600 dark:text-blue-400">
+              {orgName}
+            </span>
+          </h1>
+          <p className="text-themed-muted mb-6">
             You&apos;ve been invited to join {orgName} as a{" "}
             <span className="font-semibold text-themed">{roleLabel}</span>.
           </p>
@@ -296,8 +317,8 @@ export default function TeamInviteAcceptPage({
             </div>
           ) : step === "verify" ? (
             <form onSubmit={handleVerify} className="space-y-3 text-left">
-              <div className="surface-card p-4">
-                <p className="text-body text-themed">
+              <div className="surface-card p-4 rounded-xl">
+                <p className="text-sm text-themed">
                   {pendingMessage ??
                     "Almost there. If this is a new account, check your email for a 6-digit code to verify it. Already have an account? Log in instead."}
                 </p>
@@ -314,7 +335,7 @@ export default function TeamInviteAcceptPage({
                 onChange={(e) =>
                   setCode(e.target.value.replace(/\D/g, "").slice(0, 6))
                 }
-                className="glass-input nums h-11 w-full px-3 text-center font-mono text-body tracking-[0.3em]"
+                className="glass-input h-11 w-full px-3 text-sm tracking-[0.3em] text-center"
                 aria-label="Email verification code"
               />
               <Button
@@ -328,10 +349,14 @@ export default function TeamInviteAcceptPage({
               <div className="text-center">
                 <button
                   type="button"
-                  onClick={() => router.push(loginHref)}
-                  className="inline-flex items-center gap-1 text-body-sm text-[var(--link)] underline underline-offset-2"
+                  onClick={() =>
+                    router.push(
+                      `/login?callbackUrl=${encodeURIComponent(`/team-invite/${token}`)}`,
+                    )
+                  }
+                  className="text-xs text-themed-muted hover:text-themed underline inline-flex items-center gap-1"
                 >
-                  <LogIn className="h-3.5 w-3.5" />
+                  <LogIn className="w-3.5 h-3.5" />
                   Already have an account? Log in instead
                 </button>
               </div>
@@ -341,83 +366,61 @@ export default function TeamInviteAcceptPage({
               <input
                 type="text"
                 placeholder="Your name"
-                aria-label="Your name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="glass-input h-11 w-full px-3 text-body"
+                className="glass-input h-11 w-full px-3 text-sm"
               />
               <input
                 type="email"
                 required
                 placeholder="you@email.com"
-                aria-label="Email address"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="glass-input h-11 w-full px-3 text-body"
+                className="glass-input h-11 w-full px-3 text-sm"
               />
               <input
                 type="password"
                 required
                 minLength={8}
                 placeholder="Choose a password (min 8 chars)"
-                aria-label="Password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="glass-input h-11 w-full px-3 text-body"
+                className="glass-input h-11 w-full px-3 text-sm"
               />
               <input
                 type="password"
                 required
                 minLength={8}
                 placeholder="Confirm password"
-                aria-label="Confirm password"
                 value={confirm}
                 onChange={(e) => setConfirm(e.target.value)}
-                className="glass-input h-11 w-full px-3 text-body"
+                className="glass-input h-11 w-full px-3 text-sm"
               />
-              <Button type="submit" isLoading={submitting} className="w-full">
-                <UserPlus className="mr-2 h-4 w-4" />
+              <Button
+                type="submit"
+                isLoading={submitting}
+                className="w-full"
+              >
+                <UserPlus className="w-4 h-4 mr-2" />
                 Create account & join
               </Button>
               <div className="text-center">
                 <button
                   type="button"
-                  onClick={() => router.push(loginHref)}
-                  className="text-body-sm text-[var(--link)] underline underline-offset-2"
+                  onClick={() =>
+                    router.push(
+                      `/login?callbackUrl=${encodeURIComponent(`/team-invite/${token}`)}`,
+                    )
+                  }
+                  className="text-xs text-themed-muted hover:text-themed underline"
                 >
                   Already have an account? Log in
                 </button>
               </div>
             </form>
-          )
-        }
-        notice={
-          (meta.role === "EDITOR" || meta.role === "HEAD_EDITOR") &&
-          meta.editorsMayWorkOutside === false ? (
-            <div className="surface-card p-4">
-              <div className="flex items-start gap-2">
-                <AlertCircle
-                  className="mt-0.5 h-5 w-5 flex-shrink-0 text-[var(--color-warning)]"
-                  aria-hidden="true"
-                />
-                <p className="text-body-sm text-themed">
-                  {orgSeatCostsOutsideWorkCopy(orgName)}
-                </p>
-              </div>
-            </div>
-          ) : null
-        }
-        footer={
-          authStatus === "authenticated" && sessionEmail ? (
-            <p className="pt-3 text-body-sm text-themed-dim">
-              Signed in as{" "}
-              <span className="font-mono text-themed-muted">
-                {sessionEmail}
-              </span>
-            </p>
-          ) : null
-        }
-      />
-    </InviteShell>
+          )}
+        </GlassCard>
+      </motion.div>
+    </div>
   );
 }

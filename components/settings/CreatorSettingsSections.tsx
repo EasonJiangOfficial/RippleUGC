@@ -5,8 +5,7 @@
  *
  * Moved verbatim from the old app/settings/page.tsx (composition/reflow, NOT a
  * rewrite): profile, password, appearance, email notifications, plan & billing,
- * connected accounts, editor roster, creator payouts, setup guide, and the
- * account danger zone.
+ * connected accounts, creator payouts, setup guide, and the account danger zone.
  * The unified page (app/settings/page.tsx) decides WHETHER to mount this group
  * (creator-role OR creator-enabled users); this component renders the same cards
  * a pure creator saw before.
@@ -20,13 +19,13 @@
  */
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { fullLogout } from "@/lib/auth/logout";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { Badge } from "@/components/ui/Badge";
 import { Spinner } from "@/components/ui/Spinner";
 import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { platformLabel } from "@/lib/community/platform-labels";
@@ -38,12 +37,10 @@ import {
 import { MyDashboardVisibilityCard } from "@/components/settings/MyDashboardVisibilityCard";
 import { AutoEditingCard } from "@/components/settings/AutoEditingCard";
 import { ConnectPayoutsCard } from "@/components/creator/ConnectPayoutsCard";
-import { CreatorEditorRoster } from "@/components/editor/CreatorEditorRoster";
 import { useToast } from "@/lib/toast-context";
 import { useTheme } from "@/lib/theme-context";
 import { safeJson } from "@/lib/safe-json";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
-import { PLAN_BILLING_HREF } from "@/lib/plan/refusal-action";
 import {
   User,
   Mail,
@@ -74,27 +71,7 @@ interface UserProfile {
   name: string | null;
   email: string;
   image: string | null;
-  /**
-   * ⚠️ THE RAW COLUMN — registration writes "MAX" for every signup, so this is
-   * NOT an entitlement. Never render it as one; read `effectivePlan` /
-   * `proFeaturesAvailable` below. Kept on the type because it is still what the
-   * PATCH response echoes back.
-   */
   plan: string;
-  /** The plan the server's own gates enforce (a lapsed trial reads FREE). */
-  effectivePlan?: string;
-  /** May this account use the PRO/MAX feature set? Excludes a trial. */
-  proFeaturesAvailable?: boolean;
-  /**
-   * May this account use the SOFTWARE feature set — every SOLD tier including
-   * LITE, still excluding a trial? This, not `proFeaturesAvailable`, is what
-   * separates "paying" from "trialing": since 2026-08-15 a paying LITE
-   * subscriber has `proFeaturesAvailable === false`, so the old test read them
-   * as a trial user and told them they were on a free trial.
-   */
-  softwareFeaturesAvailable?: boolean;
-  /** Is there a Stripe customer for `POST /api/stripe/portal` to open? */
-  hasBillingAccount?: boolean;
   role: string;
   createdAt: string;
   creatorHeadline: string | null;
@@ -428,33 +405,6 @@ export function CreatorSettingsSections() {
       toast.error("Failed to remove picture");
     }
   };
-
-  // ─── Plan & Billing, read from the SERVER'S answers ───────────────────────
-  // Every value here is transported, not computed: see the drift note on the
-  // Plan & Billing card. The only local logic is the fallback for an OLDER
-  // BUNDLE / an in-flight profile — `effectivePlan` absent means "we do not
-  // know yet", and the honest render for that is the least-entitled one
-  // (FREE, no Pro claim), never the raw `plan` column that started this bug.
-  const shownPlan = profile?.effectivePlan ?? "FREE";
-  const softwareFeaturesAvailable =
-    profile?.softwareFeaturesAvailable === true;
-  const planIsAdmin = shownPlan === "ADMIN";
-  const planIsLite = shownPlan === "LITE";
-  /**
-   * Trial-funded: the server resolved a paid-tier plan (an ACTIVE trial reads
-   * MAX) yet withheld the feature set. That pairing is what a trial IS — and it
-   * is exactly the state the old badge rendered as "full access".
-   *
-   * ⚠️ 2026-08-15 — TESTED ON `softwareFeaturesAvailable`, NOT
-   * `proFeaturesAvailable`. A paying LITE subscriber now has
-   * `proFeaturesAvailable === false` (that field narrowed to the VA seats), so
-   * the old test classified every LITE payer as trialing and showed them
-   * "Free trial: auto-posting, auto-warmup and auto-editing" — a sentence that
-   * is wrong in both directions for someone who has paid. The software field
-   * is false for exactly one non-FREE cohort: a genuine trial.
-   */
-  const planIsTrial =
-    !planIsAdmin && shownPlan !== "FREE" && !softwareFeaturesAvailable;
 
   if (isLoading) {
     return (
@@ -827,14 +777,10 @@ export function CreatorSettingsSections() {
                   : "default"
               }
             >
-              <span
-                aria-hidden="true"
-                className="h-[7px] w-[7px] shrink-0 bg-current"
-              />
-              {shownPlan}
-            </span>
+              {profile?.plan ?? "FREE"}
+            </Badge>
             <span className="text-sm text-themed-muted">
-              {planIsAdmin
+              {profile?.plan === "ADMIN"
                 ? "Admin: unlimited access to all features."
                 : profile?.plan === "PRO" || profile?.plan === "MAX"
                 ? "You have full access to all features."
@@ -868,8 +814,8 @@ export function CreatorSettingsSections() {
                 }
               }}
             >
-              Manage subscription
-            </Link>
+              Manage Subscription
+            </Button>
           ) : (
             <Button
               variant="primary"
@@ -877,7 +823,7 @@ export function CreatorSettingsSections() {
               className="shrink-0"
               onClick={() => router.push("/pricing")}
             >
-              Choose a plan
+              Upgrade to PRO
             </Button>
           )}
         </div>

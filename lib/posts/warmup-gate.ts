@@ -53,6 +53,7 @@
  */
 
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { WARMUP_FEATURE_ENABLED } from "@/lib/feature-flags";
 
 /** The minimal account shape the warmup-eligibility predicate needs. */
 export interface WarmupEligibleAccountInput {

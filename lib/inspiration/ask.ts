@@ -87,6 +87,7 @@ export {
   type AskSubjectRung,
 } from "./ask-fallback";
 import { formatHandle } from "@/lib/platform-display";
+import { describeAskTimeWindow } from "./ask-time";
 
 /**
  * Top-K entities retrieved as grounding context when the question names NO

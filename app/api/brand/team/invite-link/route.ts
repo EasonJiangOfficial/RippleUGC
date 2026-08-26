@@ -24,6 +24,7 @@ import {
 } from "@/lib/team/invite-link-http";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 export async function GET() {
   const { userId, brandId, error } = await requireBrandSession();

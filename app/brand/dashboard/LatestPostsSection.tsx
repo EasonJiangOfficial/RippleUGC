@@ -52,6 +52,7 @@ import { ChartCard, ChartEmpty, fmtCompact } from "@/app/community/dashboard/cha
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import { getPlatformVideoUrl, formatHandle } from "@/lib/platform-display";
 import { formatViewCount } from "@/lib/format-views";
+import { CardPager, PagerError } from "./card-chrome";
 
 /**
  * Fetch one page of latest posts. Injectable so tests (and future callers)

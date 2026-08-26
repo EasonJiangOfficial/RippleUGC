@@ -27,6 +27,7 @@ import {
   postingPausedResponseBody,
 } from "@/lib/posting/maintenance";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 const schema = z.object({
   targetId: z.string().min(1),

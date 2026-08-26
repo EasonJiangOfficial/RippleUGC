@@ -52,6 +52,7 @@ import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { shouldSuppressUnchangedSetAlert } from "@/lib/alerts/unchanged-set-suppression";
 import { hasActiveProductionMarker } from "@/lib/posts/active-production-marker";
 import { isPostingPaused } from "@/lib/posting/maintenance";
+import { NOT_EDIT_GATED_WHERE } from "@/lib/posts/edit-gates";
 
 // Re-exported for existing importers (lib/drive/recover-targetless-shells.ts,
 // scripts/cleanup-abandoned-shells.ts) — the implementation itself now lives

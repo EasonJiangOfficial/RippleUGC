@@ -9,6 +9,7 @@
 import { prisma } from "@/lib/prisma";
 import { getPublicUrl } from "@/lib/storage";
 import { resolveDisplayImage } from "@/lib/resolve-image";
+import { getPublicUrlSafe } from "@/lib/media/safe-url";
 
 export interface EditorVideoRow {
   id: string;

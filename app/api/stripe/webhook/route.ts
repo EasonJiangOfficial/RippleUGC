@@ -69,6 +69,9 @@ import {
   handleEscrowDepositPaymentIntentSucceeded,
 } from "@/lib/escrow/deposits";
 import { handleEscrowConnectTransferReversed } from "@/lib/escrow/connect-webhook";
+import { isWarmupPriceId } from "@/lib/stripe";
+import { markPortfolioPaidFree } from "@/lib/portfolio/lifecycle";
+import { isPortfolioFreeForEmail } from "@/lib/portfolio/entitlement";
 
 /**
  * Handle a one-time portfolio payment.

@@ -14,6 +14,7 @@ import { getCoursesForLeader } from "@/lib/community/courses";
 import { parseCourseKind, navFeatureKeyForCourseKind } from "@/lib/community/course-kind";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 export async function GET(req: NextRequest) {
   const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });

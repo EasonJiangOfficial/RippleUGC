@@ -1,33 +1,5 @@
 "use client";
 
-/**
- * /posts/[id] — the creator's own post detail page (Ripple V2.1 · Signal ·
- * Grid · Klein).
- *
- * WHY THIS IS NOT `components/posts/ReadOnlyPostDetail` (redesign plan unit
- * 3.7 asked the question; this is the reasoned answer, not a skipped one):
- * that component is a MODAL, is money-free by construction, and is driven
- * entirely by a `ViewerPlannerPost` value the caller already holds — it never
- * fetches. This page is the opposite on all three axes. It is a route, it
- * fetches `GET /api/posts/[id]` (revenue, CPM, connected accounts, logs) and
- * polls it on two cadences, and essentially all of it is WRITE surface:
- * caption/hashtag editing, reschedule, video replacement (upload + Drive),
- * per-target retry, resubmit-for-review, delete, comments, transcription.
- * The only genuinely shared shape is "video + caption + script", ~15% of this
- * file, and ReadOnlyPostDetail's own docblock records that it was deliberately
- * built money-free BECAUSE the money-coupled viewer was unsafe to reuse
- * read-only. Folding a mutating, money-bearing page into it would re-introduce
- * exactly the coupling it exists to avoid. Restyled in place instead.
- *
- * V2.1 notes: chrome is Wave-0 primitives (PageHeader / StatCard / Tabs /
- * EmptyState); surfaces are `surface-card` (flat, hairline, radius 0 — the
- * shadcn `Card` still carries a drop `shadow`, which the spec kills); status
- * is TYPOGRAPHIC (7px square dot + micro mono label in the status colour),
- * never a filled pill; every figure is mono + tabular; framer-motion is gone
- * (motion is an event, not an ambience) and with it the `animate-pulse`
- * publishing dot, which was an infinite loop the design-language audit fails.
- */
-
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
@@ -37,14 +9,9 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
-import { PageHeader } from "@/components/ui/PageHeader";
-import { StatCard } from "@/components/ui/StatCard";
-import { Tabs } from "@/components/ui/Tabs";
-import { EmptyState } from "@/components/ui/EmptyState";
-import { TikTokIcon } from "@/components/ui/PlatformIcon";
-import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 import { useToast } from "@/lib/toast-context";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
+import { motion } from "framer-motion";
 import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
 import { PostCommentThread } from "@/components/posts/PostCommentThread";
 import { PostTranscriptCard } from "@/components/posts/PostTranscriptCard";
@@ -61,6 +28,7 @@ import { formatViewCount, formatCompactCount } from "@/lib/format-views";
 import {
   isTargetlessIncomplete,
   targetlessIncompleteReason,
+  targetlessIncompletePillClasses,
   TARGETLESS_INCOMPLETE_LABEL,
 } from "@/lib/posts/targetless-status";
 import {
@@ -185,14 +153,6 @@ interface PostData {
    * never disagree.
    */
   readonly reviewDecidedVideoId?: string | null;
-  /**
-   * THE AUTO-EDIT PUBLISH HOLD, derived server-side by `GET /api/posts/[id]`
-   * (`lib/posts/edit-gates.ts`). `null` on every post the gates do not govern
-   * and on every governed post that is simply going to publish — so
-   * `EditGateNotice` renders unconditionally and shows nothing when there is
-   * nothing to say. Optional so an older cached payload still typechecks.
-   */
-  readonly editGate?: EditGateSurface | null;
   /** Raw column, alongside the joined `video` below; either may be present. */
   readonly videoId?: string | null;
   /** Latest decided ApprovalRecord (who/when) — owner-only, from the GET. */
@@ -270,98 +230,13 @@ interface PostData {
   readonly referenceVideoId?: string | null;
 }
 
-// ─── Chrome ─────────────────────────────────────────────────────────────────
+// ─── Icons ──────────────────────────────────────────────────────────────────
 
-/** One framed panel: flat `--surface`, hairline, radius 0. Replaces eight
- *  hand-rolled `<Card className="p-5">` blocks (shadcn's Card still ships a
- *  drop shadow, which the V2.1 spec kills outright). */
-function Panel({
-  title,
-  icon: Icon,
-  action,
-  className,
-  bodyClassName,
-  children,
-}: {
-  readonly title?: string;
-  readonly icon?: React.ComponentType<{ className?: string }>;
-  readonly action?: React.ReactNode;
-  readonly className?: string;
-  readonly bodyClassName?: string;
-  readonly children: React.ReactNode;
-}) {
-  return (
-    <section className={`surface-card p-5 ${className ?? ""}`}>
-      {title && (
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 className="flex items-center gap-2 text-heading-3 text-themed">
-            {Icon && <Icon className="h-4 w-4 shrink-0 text-themed-dim" />}
-            {title}
-          </h2>
-          {action}
-        </div>
-      )}
-      <div className={bodyClassName}>{children}</div>
-    </section>
-  );
-}
-
-/**
- * Status, typographic — a 7px square dot plus a micro mono caps label in the
- * status colour. The spec is explicit that status is information, never
- * decoration, so this replaces every filled `Badge` pill on the page (the
- * shared Badge is still stadium-shaped and spends raw emerald/amber/red).
- *
- * Contrast: every colour below is a measured token — success 5.54:1 (Day) /
- * 10.11:1 (Night), warning 5.68 / 11.33, danger 6.02 / 6.88, Klein 10.24 /
- * 7.26, muted 6.64 / 8.58. All clear the 4.5:1 body floor on `bg`, and lose
- * <7% of that on the slightly-lighter Night `raised` these sit on.
- */
-function statusColorVar(status: string): string {
-  switch (status) {
-    case "PUBLISHED":
-      return "var(--color-success)";
-    case "FAILED":
-    case "REJECTED":
-      return "var(--color-danger)";
-    case "PUBLISHING":
-    case "PARTIALLY_PUBLISHED":
-    case "PENDING_APPROVAL":
-      return "var(--color-warning)";
-    case "SCHEDULED":
-      return "var(--color-primary)";
-    default:
-      return "var(--glass-text-muted)";
-  }
-}
-
-function StatusMark({
-  status,
-  className,
-  title,
-  color = statusColorVar(status),
-}: {
-  readonly status: string;
-  readonly className?: string;
-  readonly title?: string;
-  /** Override for a label that is not a `ScheduledPost.status` value. */
-  readonly color?: string;
-}) {
-  return (
-    <span
-      title={title}
-      className={`inline-flex shrink-0 items-center gap-2 whitespace-nowrap font-mono text-micro uppercase ${className ?? ""}`}
-      style={{ color }}
-    >
-      <i
-        aria-hidden="true"
-        className="h-[7px] w-[7px] shrink-0"
-        style={{ background: color }}
-      />
-      {status}
-    </span>
-  );
-}
+const TikTokIcon = ({ className }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 448 512" fill="currentColor">
+    <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
+  </svg>
+);
 
 function PlatformIcon({ platform, className }: { platform: string; className?: string }) {
   const p = platform.toLowerCase();
@@ -428,6 +303,17 @@ function fmtBytes(bytes: number): string {
   if (bytes >= 1_000_000_000) return `${(bytes / 1_000_000_000).toFixed(1)} GB`;
   if (bytes >= 1_000_000) return `${(bytes / 1_000_000).toFixed(1)} MB`;
   return `${(bytes / 1_000).toFixed(1)} KB`;
+}
+
+function getStatusBadgeVariant(status: string) {
+  switch (status) {
+    case "PUBLISHED": return "success" as const;
+    case "FAILED": return "error" as const;
+    case "REJECTED": return "error" as const;
+    case "SCHEDULED": return "default" as const;
+    case "PUBLISHING": return "warning" as const;
+    default: return "glass" as const;
+  }
 }
 
 function getLogIcon(level: string) {
@@ -514,48 +400,58 @@ function InstagramInsightsSection({ postId, hasReel }: InstagramInsightsSectionP
         </div>
       ) : insights === null ? (
         <div className="py-6 text-center">
-          <Clock className="mx-auto mb-2 h-5 w-5 text-themed-dim" />
-          <p className="text-body text-themed-muted">
+          <Clock className="w-5 h-5 text-themed-dim mx-auto mb-2" />
+          <p className="text-sm text-themed-muted">
             Insights are populating. Check back in a few minutes after publishing.
           </p>
         </div>
       ) : (
-        // A divided grid of bare tiles: one frame, 1px rules BOTH ways, rather
-        // than eight nested boxes inside an already-framed panel. `gap-px` over
-        // the hairline fill (not `divide-y`, which in a grid draws a rule above
-        // every cell of the first row too).
-        <div className="grid grid-cols-2 gap-px border border-[var(--hairline)] bg-[var(--hairline)] sm:grid-cols-4">
-          <StatCard bare className="bg-[var(--surface)]" layout="row" icon={Eye} label="Reach" value={fmt(insights.reach)} />
-          <StatCard bare className="bg-[var(--surface)]" layout="row" icon={TrendingUp} label="Views" value={fmt(insights.views)} />
-          <StatCard bare className="bg-[var(--surface)]" layout="row" icon={Heart} label="Likes" value={fmt(insights.likes)} />
-          <StatCard bare className="bg-[var(--surface)]" layout="row" icon={MessageCircle} label="Comments" value={fmt(insights.comments)} />
-          <StatCard bare className="bg-[var(--surface)]" layout="row" icon={Bookmark} label="Saves" value={fmt(insights.saved)} />
-          <StatCard bare className="bg-[var(--surface)]" layout="row" icon={Share2} label="Shares" value={fmt(insights.shares)} />
-          <StatCard
-            bare
-            className="bg-[var(--surface)]"
-            layout="row"
-            icon={TrendingUp}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <InsightStat icon={<Eye className="w-4 h-4" />} label="Reach" value={fmt(insights.reach)} />
+          <InsightStat icon={<TrendingUp className="w-4 h-4" />} label="Views" value={fmt(insights.views)} />
+          <InsightStat icon={<Heart className="w-4 h-4" />} label="Likes" value={fmt(insights.likes)} />
+          <InsightStat icon={<MessageCircle className="w-4 h-4" />} label="Comments" value={fmt(insights.comments)} />
+          <InsightStat icon={<Bookmark className="w-4 h-4" />} label="Saves" value={fmt(insights.saved)} />
+          <InsightStat icon={<Share2 className="w-4 h-4" />} label="Shares" value={fmt(insights.shares)} />
+          <InsightStat
+            icon={<TrendingUp className="w-4 h-4" />}
             label="Engagement"
-            value={engagementRate !== null ? `${engagementRate.toFixed(1)}%` : "—"}
+            value={engagementRate !== null ? `${engagementRate.toFixed(1)}%` : "-"}
           />
           {hasReel && (
-            <StatCard
-              bare
-              className="bg-[var(--surface)]"
-              layout="row"
-              icon={Timer}
-              label="Avg watch"
+            <InsightStat
+              icon={<Timer className="w-4 h-4" />}
+              label="Avg Watch"
               value={
                 insights.avgWatchTimeMs !== null
                   ? `${(insights.avgWatchTimeMs / 1000).toFixed(1)}s`
-                  : "—"
+                  : "-"
               }
             />
           )}
         </div>
       )}
-    </Panel>
+    </Card>
+  );
+}
+
+function InsightStat({
+  icon,
+  label,
+  value,
+}: {
+  readonly icon: React.ReactNode;
+  readonly label: string;
+  readonly value: string;
+}) {
+  return (
+    <div className="surface-secondary border border-themed rounded-xl p-3">
+      <div className="flex items-center gap-1.5 text-themed-dim mb-1">
+        {icon}
+        <span className="text-[10px] font-medium uppercase tracking-wider">{label}</span>
+      </div>
+      <p className="text-lg font-semibold text-themed tabular-nums">{value}</p>
+    </div>
   );
 }
 
@@ -826,7 +722,7 @@ export default function PostDetailPage() {
       toast.success(
         brandGated
           ? "Sent back to the brand for review."
-          : "Sent back for review. Share the review link again.",
+          : "Sent back for review — share the review link again.",
       );
       // Re-read rather than trusting the echo: whether the row landed at
       // PENDING_APPROVAL or SCHEDULED is the GATE's decision.
@@ -1009,55 +905,46 @@ export default function PostDetailPage() {
   const targetlessIncomplete = isTargetlessIncomplete(targetlessStatusArgs);
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
-      {/* Back link sits ABOVE the header — PageHeader owns the title row only. */}
-      <button
-        onClick={() => router.back()}
-        className="inline-flex items-center gap-2 text-body-sm text-themed-muted transition-colors duration-state ease-state hover:text-themed"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        Back
-      </button>
-
-      {/* No `description`: the schedule/created line already lives in the
-          caption card below, next to the control that changes it. */}
-      <PageHeader
-        title="Post"
-        actions={
-          <>
-            {targetlessIncomplete ? (
-              // Task #129 — actionable "why" + "fix", visible without a hover.
-              <StatusMark
-                status={TARGETLESS_INCOMPLETE_LABEL}
-                color="var(--color-danger)"
-                title={targetlessIncompleteReason(targetlessStatusArgs)}
-              />
-            ) : (
-              <StatusMark status={post.status} />
-            )}
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={isDeleting}
-              className="text-[var(--color-danger)] hover:text-[var(--color-danger)]"
-              onClick={async () => {
-                if (!confirm("Are you sure you want to delete this post? This will remove the video and all data permanently.")) return;
-                setIsDeleting(true);
-                try {
-                  const res = await fetch(`/api/posts/${post.id}`, { method: "DELETE" });
-                  const data = await res.json();
-                  if (res.ok) {
-                    deletedRef.current = true;
-                    toast.success("Post deleted");
-                    router.replace("/posts/create");
-                    router.refresh();
-                  } else {
-                    toast.error(data.error || "Failed to delete");
-                  }
-                } catch {
-                  toast.error("Failed to delete post");
-                } finally {
-                  setIsDeleting(false);
+    <div className="max-w-4xl mx-auto space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+      {/* Back + Header */}
+      <div className="flex items-center justify-between">
+        <button
+          onClick={() => router.back()}
+          className="flex items-center gap-2 text-themed-muted hover:text-themed transition-colors"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span className="text-sm">Back</span>
+        </button>
+        <div className="flex items-center gap-2">
+          {targetlessIncomplete ? (
+            // Task #129 — actionable "why" + "fix", visible without a hover.
+            <span
+              className={targetlessIncompletePillClasses("md")}
+              title={targetlessIncompleteReason(targetlessStatusArgs)}
+            >
+              <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+              {TARGETLESS_INCOMPLETE_LABEL}
+            </span>
+          ) : (
+            <Badge variant={getStatusBadgeVariant(post.status)}>
+              {post.status}
+            </Badge>
+          )}
+          <button
+            disabled={isDeleting}
+            onClick={async () => {
+              if (!confirm("Are you sure you want to delete this post? This will remove the video and all data permanently.")) return;
+              setIsDeleting(true);
+              try {
+                const res = await fetch(`/api/posts/${post.id}`, { method: "DELETE" });
+                const data = await res.json();
+                if (res.ok) {
+                  deletedRef.current = true;
+                  toast.success("Post deleted");
+                  router.replace("/posts/create");
+                  router.refresh();
+                } else {
+                  toast.error(data.error || "Failed to delete");
                 }
               } catch {
                 toast.error("Failed to delete post");
@@ -1089,18 +976,6 @@ export default function PostDetailPage() {
           reviewer feedback is precisely the drift that produced three copies of
           the reference-video preview (#1202). Its decider byline is carried
           over inside ReviewOutcomePanel. */}
-      {/* ─── The auto-edit publish hold (owner 2026-08-04) ──────────────────
-          ABOVE the review outcome, and above the fold, for the same reason
-          `ReviewOutcomePanel` was moved here: a creator opening a post that did
-          not go out needs the WHY at the top, next to the badge that still says
-          SCHEDULED next to a time that has already passed.
-
-          `post.editGate` is derived server-side by `GET /api/posts/[id]` from
-          the exact facts the worker and both sweeps act on, so this cannot
-          disagree with the pipeline. It is `null` for every post that has
-          nothing to say, which is why it renders unconditionally. */}
-      <EditGateNotice surface={post.editGate} />
-
       <ReviewOutcomePanel
         post={post}
         brandOwnsApproval={!!post.campaign?.brandId}
@@ -1146,29 +1021,27 @@ export default function PostDetailPage() {
               return thumbUrl ? (
                 <img src={thumbUrl} alt="Video thumbnail" className="w-full h-full object-cover" />
               ) : (
-                <div className="flex h-full items-center justify-center">
-                  <Video className="h-12 w-12 text-[var(--loud-muted)]" />
+                <div className="flex items-center justify-center h-full">
+                  <Video className="w-12 h-12 text-themed-dim" />
                 </div>
               );
             })()}
           </div>
           {post.video && (
-            <div className="border-t border-[var(--hairline)] p-3">
-              <p className="truncate font-mono text-mono-data text-themed-muted">
-                {post.video.filename}
-              </p>
-              <p className="mt-1 font-mono text-micro uppercase text-themed-dim">
+            <div className="p-3 border-t border-themed">
+              <p className="text-xs text-themed-dim truncate">{post.video.filename}</p>
+              <p className="text-[10px] text-themed-dim mt-0.5">
                 {fmtBytes(Number(post.video.sizeBytes))} · {post.video.mimeType}
               </p>
             </div>
           )}
           {canReplaceVideo && (
-            <div className="border-t border-[var(--hairline)] p-3">
+            <div className="p-3 border-t border-themed">
               <button
                 onClick={() => setShowReplace(!showReplace)}
                 className="w-full flex items-center justify-center gap-2 text-xs text-[var(--link)] hover:underline transition-colors py-1.5"
               >
-                <Upload className="h-3.5 w-3.5" />
+                <Upload className="w-3.5 h-3.5" />
                 Replace Video
               </button>
             </div>
@@ -1314,69 +1187,61 @@ export default function PostDetailPage() {
                 {canReschedule && (
                   <button
                     onClick={() => {
-                      setEditCaption(post.description ?? "");
-                      setEditHashtags(post.hashtags ?? "");
-                      setIsEditingCaption(true);
+                      setRescheduleDate(format(new Date(post.scheduledAt), "yyyy-MM-dd'T'HH:mm"));
+                      setShowReschedule(!showReschedule);
                     }}
                     className="flex items-center gap-1.5 text-xs text-[var(--link)] hover:underline transition-colors ml-auto"
                   >
-                    <Pencil className="h-3 w-3" />
-                    Edit
+                    <CalendarDays className="w-3.5 h-3.5" />
+                    {post.status === "FAILED" ? "Reschedule" : "Change Time"}
                   </button>
                 )}
               </div>
-              {isEditingCaption ? (
-                <div className="space-y-3">
-                  <textarea
-                    value={editCaption}
-                    onChange={(e) => setEditCaption(e.target.value)}
-                    rows={3}
-                    className="glass-input w-full resize-none px-4 py-2.5 text-body focus:outline-none"
-                    placeholder="Write your caption..."
+
+              {/* Reschedule panel */}
+              {showReschedule && canReschedule && (
+                <div className="flex items-center gap-3 pt-3 border-t border-themed">
+                  <DateTimePicker
+                    value={rescheduleDate}
+                    onChange={(v) => setRescheduleDate(v)}
+                    min={format(new Date(), "yyyy-MM-dd'T'HH:mm")}
+                    size="sm"
+                    className="flex-1"
                   />
-                  <input
-                    type="text"
-                    value={editHashtags}
-                    onChange={(e) => setEditHashtags(e.target.value)}
-                    className="glass-input w-full px-4 py-2.5 font-mono text-body-sm focus:outline-none"
-                    placeholder="#hashtags #here"
-                  />
-                  <div className="flex items-center gap-2">
-                    <Button size="sm" variant="primary" onClick={handleSaveCaption} isLoading={isSavingCaption}>
-                      <Save className="mr-1 h-3 w-3" />
-                      Save
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={() => setIsEditingCaption(false)}>
-                      <X className="mr-1 h-3 w-3" />
-                      Cancel
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <p className="text-body text-themed">
-                    {post.description || <span className="italic text-themed-dim">No caption</span>}
-                  </p>
-                  {post.hashtags && (
-                    // Handles, tags and tokens are the data voice, not links —
-                    // Klein is reserved for action, selection, focus and links.
-                    <p className="mt-2 font-mono text-mono-data text-themed-muted">{post.hashtags}</p>
-                  )}
-                </>
-              )}
-              {post.firstComment && (
-                <div className="surface-secondary mt-3 border border-[var(--hairline)] p-2.5">
-                  <p className="mb-1 font-mono text-micro uppercase text-themed-dim">First comment</p>
-                  <p className="text-body-sm text-themed-muted">{post.firstComment}</p>
+                  <Button
+                    size="sm"
+                    onClick={handleReschedule}
+                    isLoading={isRescheduling}
+                    disabled={!rescheduleDate}
+                  >
+                    {post.status === "FAILED" ? "Reschedule" : "Update"}
+                  </Button>
+                  <button
+                    onClick={() => setShowReschedule(false)}
+                    className="text-xs text-themed-dim hover:text-themed transition-colors"
+                  >
+                    Cancel
+                  </button>
                 </div>
               )}
-              {post.script && (
-                <div className="surface-secondary mt-3 border border-[var(--hairline)] p-2.5">
-                  <p className="mb-1.5 font-mono text-micro uppercase text-themed-muted">Script</p>
-                  <p className="whitespace-pre-wrap text-body-sm text-themed">{post.script}</p>
+
+              {/* Campaign */}
+              {post.campaign && (
+                <div className="flex items-center gap-2 pt-2">
+                  <div
+                    className="w-3 h-3 rounded-full"
+                    style={{ backgroundColor: post.campaign.color }}
+                  />
+                  <Link
+                    href={`/campaigns/${post.campaign.id}`}
+                    className="text-sm text-themed-muted hover:text-themed transition-colors"
+                  >
+                    {post.campaign.name}
+                  </Link>
                 </div>
               )}
             </div>
+          </Card>
 
           {/* Stats overview */}
           <div className="grid grid-cols-3 gap-3">
@@ -1415,21 +1280,10 @@ export default function PostDetailPage() {
 
       {/* ─── Video replacement panel ──────────────────────────────────────── */}
       {showReplace && canReplaceVideo && (
-        <Panel
-          title="Replace video"
-          icon={Upload}
-          action={
-            <Tabs
-              variant="segmented"
-              label="Replacement source"
-              value={replaceMode}
-              onChange={(m) => setReplaceMode(m)}
-              items={[
-                { id: "upload" as const, label: "File upload" },
-                { id: "drive" as const, label: "Google Drive" },
-              ]}
-            />
-          }
+        <motion.div
+          initial={{ opacity: 0, height: 0 }}
+          animate={{ opacity: 1, height: "auto" }}
+          exit={{ opacity: 0, height: 0 }}
         >
           <Card className="p-5">
             <h3 className="text-sm font-semibold text-themed mb-4">Replace Video</h3>
@@ -1515,65 +1369,18 @@ export default function PostDetailPage() {
                   className="flex-1 px-3 py-2 rounded-lg bg-[var(--surface-secondary)] border border-themed text-themed text-sm placeholder:text-themed-dim focus:outline-none focus:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
                   disabled={isReplacing}
                 />
-              </label>
-              {/* Shown for the whole upload, not only once progress > 0 —
-                  the cancel affordance has to exist from the first moment,
-                  which is exactly when a user realises the file is huge. */}
-              {isReplacing && (
-                <div className="mt-3">
-                  <div className="mb-1 flex items-center justify-between font-mono text-micro uppercase text-themed-muted">
-                    <span className="inline-flex items-center gap-2">
-                      <RippleLoader
-                        variant="inline"
-                        hideLabel
-                        color="current"
-                        label="Uploading"
-                        size={12}
-                      />
-                      Uploading
-                    </span>
-                    <span className="flex items-center gap-2">
-                      <span className="tabular-nums">{uploadProgress}%</span>
-                      <button
-                        type="button"
-                        onClick={() => uploadAbortRef.current?.abort()}
-                        aria-label="Cancel upload"
-                        className="p-1 text-themed-dim transition-colors duration-state ease-state hover:text-themed"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full overflow-hidden bg-[var(--surface-hover)]">
-                    <div
-                      className="h-full bg-[var(--color-primary)] transition-[width] duration-state ease-state"
-                      style={{ width: `${uploadProgress}%` }}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="flex gap-2">
-              <input
-                type="url"
-                value={driveUrl}
-                onChange={(e) => setDriveUrl(e.target.value)}
-                placeholder="https://drive.google.com/file/d/..."
-                className="glass-input h-9 flex-1 px-3 font-mono text-body-sm focus:outline-none"
-                disabled={isReplacing}
-              />
-              <Button
-                size="sm"
-                onClick={handleDriveReplace}
-                isLoading={isReplacing}
-                disabled={!driveUrl.trim()}
-              >
-                Replace
-              </Button>
-            </div>
-          )}
-        </Panel>
+                <Button
+                  size="sm"
+                  onClick={handleDriveReplace}
+                  isLoading={isReplacing}
+                  disabled={!driveUrl.trim()}
+                >
+                  Replace
+                </Button>
+              </div>
+            )}
+          </Card>
+        </motion.div>
       )}
 
       {/* ─── Revenue card ─────────────────────────────────────────────────── */}
@@ -1586,7 +1393,7 @@ export default function PostDetailPage() {
           {/* CPM column renders only when the deal has a CPM component, so
               Base + Bonus (+ CPM) always sum to the Total shown. */}
           <div
-            className={`grid divide-x divide-[var(--hairline)] border border-[var(--hairline)] ${
+            className={`grid gap-4 ${
               (post.revenue.cpm ?? 0) > 0 ? "grid-cols-4" : "grid-cols-3"
             }`}
           >
@@ -1613,7 +1420,7 @@ export default function PostDetailPage() {
               </p>
             </div>
           </div>
-        </Panel>
+        </Card>
       )}
 
       {/* ─── Publishing progress bar ─────────────────────────────────────── */}
@@ -1631,9 +1438,9 @@ export default function PostDetailPage() {
             const pct = total > 0 ? Math.round((done / total) * 100) : 0;
             return (
               <div>
-                <div className="mb-1.5 flex justify-between font-mono text-micro uppercase text-themed-muted">
+                <div className="flex justify-between text-xs text-themed-muted mb-1.5">
                   <span>{done} of {total} targets complete</span>
-                  <span className="tabular-nums">{pct}%</span>
+                  <span>{pct}%</span>
                 </div>
                 <div className="w-full h-2.5 bg-[var(--surface-secondary)] rounded-full overflow-hidden">
                   <motion.div
@@ -1643,13 +1450,13 @@ export default function PostDetailPage() {
                     transition={{ duration: 0.6, ease: "easeOut" }}
                   />
                 </div>
-                <p className="mt-2 text-body-sm text-themed-dim">
+                <p className="text-xs text-themed-dim mt-2">
                   Updating live. You can leave this page and come back anytime.
                 </p>
               </div>
             );
           })()}
-        </Panel>
+        </Card>
       )}
 
       {/* Reflect CURRENT state, not log history: once the post is fully
@@ -1663,19 +1470,9 @@ export default function PostDetailPage() {
       )}
 
       {/* ─── Platform breakdown ───────────────────────────────────────────── */}
-      {post.targets.length === 0 ? (
-        // A post with zero targets can never publish (the worker's
-        // `targets.length > 0` precondition) — the same defect the status mark
-        // above flags. Say so where the platforms would have been, and point at
-        // the fix rather than rendering an empty frame.
-        <EmptyState
-          icon={Link2}
-          title="No platforms yet"
-          description="This post has no destination accounts, so it can't publish. Connect an account and add it to the post."
-          action={{ label: "Go to Accounts", href: ACCOUNTS_SURFACE_PATH }}
-        />
-      ) : (
-        <Panel title="Platform performance" bodyClassName="space-y-3">
+      <Card className="p-5">
+        <h3 className="text-sm font-semibold text-themed mb-4">Platform Performance</h3>
+        <div className="space-y-3">
           {post.targets.map((target) => {
             // `?? target.viewCount ?? 0` used to sit here. `PostTarget.viewCount`
             // is write-dead (PR #1553 deleted its only writer), so it could only
@@ -1693,7 +1490,7 @@ export default function PostDetailPage() {
                 // clipping the Retry button and pushing the view/like counts
                 // off the card edge, excess items reflow onto a second line.
                 // Desktop stays single-row because everything still fits.
-                className="surface-secondary flex flex-wrap items-center gap-x-4 gap-y-2 border border-[var(--hairline)] p-4"
+                className="flex flex-wrap items-center gap-x-4 gap-y-2 p-4 rounded-xl surface-secondary border border-themed"
               >
                 {/* Platform icon + username. min-w-0 on mobile lets this
                     block (and the truncating handle inside it) shrink below
@@ -1736,14 +1533,10 @@ export default function PostDetailPage() {
                         : null;
                     return (
                       <>
-                        {/* Neutral plate in every theme, for every platform:
-                            identity is carried by the GLYPH (structure), not by
-                            four hand-mixed brand tints (decoration) — and it
-                            retires the last `bg-white/10`, invisible on Day. */}
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center border border-[var(--hairline)] bg-[var(--surface)]">
+                        <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${containerClass}`}>
                           <PlatformIcon
                             platform={target.connectedAccount.platform}
-                            className="h-4 w-4 text-themed-muted"
+                            className={`w-4 h-4 ${iconClass}`}
                           />
                         </div>
                         <div className="min-w-0">
@@ -1762,7 +1555,7 @@ export default function PostDetailPage() {
                               {formatHandle(target.connectedAccount.username)}
                             </p>
                           )}
-                          <p className="truncate font-mono text-micro uppercase text-themed-dim">
+                          <p className="text-[10px] text-themed-dim capitalize truncate">
                             {target.connectedAccount.platform.toLowerCase()}
                           </p>
                         </div>
@@ -1771,8 +1564,10 @@ export default function PostDetailPage() {
                   })()}
                 </div>
 
-                {/* Per-target status — typographic, never a filled pill. */}
-                <StatusMark status={target.status} />
+                {/* Per-target status badge */}
+                <Badge variant={getStatusBadgeVariant(target.status)} className="shrink-0">
+                  {target.status}
+                </Badge>
 
                 {/* A FAILED target with a scheduled cap auto-retry (TikTok's
                     daily limit) shows the next attempt time INSTEAD of a manual
@@ -1803,8 +1598,9 @@ export default function PostDetailPage() {
                       {retryingTargetId !== target.id && (
                         <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
                       )}
-                  </div>
-                )}
+                      {retryingTargetId === target.id ? "Retrying..." : "Retry"}
+                    </Button>
+                  ))}
 
                 {/* Metrics — flex-wrap lets views/likes/comments break onto
                     their own line rather than overflow the card; ml-auto
@@ -1826,7 +1622,7 @@ export default function PostDetailPage() {
 
                 {/* Published time */}
                 {target.publishedAt && (
-                  <div className="shrink-0 font-mono text-micro uppercase text-themed-dim">
+                  <div className="text-xs text-themed-dim shrink-0">
                     {format(new Date(target.publishedAt), "MMM d, h:mm a")}
                   </div>
                 )}
@@ -1842,8 +1638,8 @@ export default function PostDetailPage() {
               </div>
             );
           })}
-        </Panel>
-      )}
+        </div>
+      </Card>
 
       {/* ─── Instagram Insights ──────────────────────────────────────────── */}
       {post.status === "PUBLISHED" &&
@@ -1886,15 +1682,9 @@ export default function PostDetailPage() {
                   preload="metadata"
                 />
               </div>
-              <video
-                src={session.recordingUrl}
-                controls
-                className="max-h-[400px] w-full bg-[var(--loud)]"
-                preload="metadata"
-              />
-            </div>
-          ))}
-        </Panel>
+            ))}
+          </div>
+        </Card>
       )}
 
       {/* ─── Comment thread ───────────────────────────────────────────────── */}
@@ -1921,9 +1711,9 @@ export default function PostDetailPage() {
                   </p>
                 </div>
               </div>
-            </div>
-          ))}
-        </Panel>
+            ))}
+          </div>
+        </Card>
       )}
     </div>
   );

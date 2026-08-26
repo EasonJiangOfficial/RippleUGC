@@ -38,6 +38,7 @@ import {
   workspaceDashboard,
 } from "@/lib/team/workspace";
 import { CREATOR_HOME } from "@/lib/onboarding/home";
+import { V1MigrationNotice } from "@/components/plan/V1MigrationNotice";
 
 export const AppLayout = ({
   children,

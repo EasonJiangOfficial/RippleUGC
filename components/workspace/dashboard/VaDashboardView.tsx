@@ -23,6 +23,14 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { AssignedPersonGrid } from "@/components/workspace/AssignedPersonGrid";
 import { VaShiftCard } from "./VaShiftCard";
 import type { VaDashboardResponse } from "./types";
+import { greeting } from "./format";
+import { useMemo } from "react";
+import dynamic from "next/dynamic";
+import { WorkspacePeriodTabs } from "./WorkspacePeriodTabs";
+import { WorkspaceOverviewTiles } from "./WorkspaceOverviewTiles";
+import { WorkspacePersonBreakdown } from "./WorkspacePersonBreakdown";
+import { WorkspaceActivityFeed } from "./WorkspaceActivityFeed";
+import { WorkspaceQueueBars } from "./WorkspaceQueueBars";
 import {
   greetingNameForPreview,
   usePreviewRoleStatus,

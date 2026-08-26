@@ -57,6 +57,7 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
 import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
+import { cn } from "@/lib/utils";
 
 /** Which org's invite API this card talks to. */
 export type OrgInviteKind = "brand" | "community";

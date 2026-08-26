@@ -44,6 +44,10 @@ import { CreatorTracker } from "@/components/org/CreatorTracker";
 import { CreatorsSectionHeader } from "@/components/org/CreatorsSectionHeader";
 import type { TrackerPhasePayload } from "@/lib/org/tracker";
 import type { OrgRosterCreator } from "@/lib/org/roster-row";
+import { motion } from "framer-motion";
+import { Eye, Video } from "lucide-react";
+import { GlassCard } from "@/components/ui/GlassCard";
+import { fmtCompact } from "@/components/leaderboard/format";
 
 /**
  * The roster row is the SHARED contract now (lib/org/roster-row.ts) — the SAME

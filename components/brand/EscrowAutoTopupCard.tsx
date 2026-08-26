@@ -10,8 +10,8 @@ import { useState } from "react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { Toggle } from "@/components/ui/Toggle";
 import { RefreshCw } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { type EscrowAutoTopupConfig } from "@/components/brand/EscrowTypes";
 
 export interface EscrowAutoTopupCardProps {
@@ -64,18 +64,11 @@ export function EscrowAutoTopupCard({ config, onSave }: EscrowAutoTopupCardProps
           <RefreshCw className="h-4 w-4 text-themed-dim" />
           <h3 className="text-sm font-semibold text-themed">Auto top-up</h3>
         </div>
-        {/* The canonical switch, not a fifth private copy. The hand-rolled one
-            this replaces had a `bg-black/10` track and a `bg-white` knob with
-            NO ring: OFF, the track measured 1.25:1 against the white card and
-            the knob 1.14:1 against the track, so a brand could not see that
-            auto-top-up existed at all. `components/ui/Toggle` carries
-            `ring-1 ring-[var(--glass-border)]` on the off state, which is the
-            edge that makes the control visible. Same geometry (h-6 w-11 track,
-            h-5 w-5 thumb) and the default `blue` tone is the same bg-blue-600. */}
-        <Toggle
-          checked={enabled}
-          onChange={handleToggle}
-          ariaLabel="Auto top-up"
+        <button
+          type="button"
+          role="switch"
+          aria-checked={enabled}
+          onClick={handleToggle}
           disabled={saving}
           className={cn(
             "relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50",
@@ -92,7 +85,7 @@ export function EscrowAutoTopupCard({ config, onSave }: EscrowAutoTopupCardProps
       </div>
       <p className="text-xs text-themed-dim leading-relaxed">
         Off by default. When on, we automatically pull from your saved bank
-        account to keep your balance funded, no manual top-ups needed.
+        account to keep your balance funded — no manual top-ups needed.
       </p>
       {enabled && (
         <div className="grid grid-cols-2 gap-3 pt-1">

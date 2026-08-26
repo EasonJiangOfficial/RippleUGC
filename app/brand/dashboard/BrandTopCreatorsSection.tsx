@@ -54,6 +54,7 @@ import {
   PLATFORM_LABELS,
 } from "@/app/community/dashboard/charts/chart-kit";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+import { CardError, CardPager, PagerError } from "./card-chrome";
 
 /**
  * Fetch one page of top creators. The PARENT owns the network call (it knows

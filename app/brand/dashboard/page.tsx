@@ -25,8 +25,8 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { RefreshCw, AlertOctagon, DollarSign } from "lucide-react";
+import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
-import { PageHeader } from "@/components/ui/PageHeader";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
 import { WindowedCreatorLeaderboard } from "@/components/leaderboard/WindowedCreatorLeaderboard";
@@ -82,10 +82,10 @@ const DashboardCharts = dynamic(
     ssr: false,
     loading: () => (
       <div className="space-y-5">
-        <div className="chart-card h-[372px]" />
+        <div className="chart-card skeleton-shimmer h-[372px]" />
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           {Array.from({ length: 3 }).map((_, i) => (
-            <div key={i} className="chart-card h-[292px]" />
+            <div key={i} className="chart-card skeleton-shimmer h-[292px]" />
           ))}
         </div>
       </div>
@@ -101,7 +101,7 @@ const CreatorShareSection = dynamic(() => import("./CreatorShareSection"), {
   loading: () => (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
       {Array.from({ length: 4 }).map((_, i) => (
-        <div key={i} className="chart-card h-[320px]" />
+        <div key={i} className="chart-card skeleton-shimmer h-[320px]" />
       ))}
     </div>
   ),
@@ -209,7 +209,7 @@ export default function BrandDashboardPage() {
       setRefreshNonce((n) => n + 1);
       await fetchData(window);
     } catch {
-      toast.error("Refresh failed. Please try again");
+      toast.error("Refresh failed — please try again");
     } finally {
       setIsSyncing(false);
     }
@@ -329,7 +329,7 @@ export default function BrandDashboardPage() {
           <h2 className="text-body-sm mb-1 text-themed">
             Could not load dashboard
           </h2>
-          <p className="mt-1 text-body-sm text-themed-muted">{error}</p>
+          <p className="text-themed-muted text-sm">{error}</p>
           <Button
             variant="primary"
             size="sm"
@@ -339,7 +339,7 @@ export default function BrandDashboardPage() {
             <RefreshCw className="h-4 w-4 mr-2" />
             Retry
           </Button>
-        </div>
+        </Card>
       </div>
     );
   }
@@ -532,10 +532,6 @@ export default function BrandDashboardPage() {
 /**
  * On-brand loading state mirroring the real layout (header → hero KPI row →
  * lead chart → 3-up grid → table) so the page doesn't jump on hydrate.
- *
- * The placeholders are STATIC plates (`--surface-secondary`), not the
- * `skeleton-shimmer` sweep: that sweep is an `animation-iteration-count:
- * infinite`, and V2.1 allows no infinite loop outside RippleLoader.
  */
 function DashboardSkeleton() {
   return (
@@ -543,31 +539,31 @@ function DashboardSkeleton() {
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-2">
-          <div className="h-7 w-64 bg-[var(--surface-secondary)]" />
-          <div className="h-4 w-44 bg-[var(--surface-secondary)]" />
+          <div className="skeleton-shimmer h-7 w-64 rounded-lg bg-[var(--surface-secondary)]" />
+          <div className="skeleton-shimmer h-4 w-44 rounded bg-[var(--surface-secondary)]" />
         </div>
-        <div className="h-9 w-40 bg-[var(--surface-secondary)]" />
+        <div className="skeleton-shimmer h-9 w-40 rounded-lg bg-[var(--surface-secondary)]" />
       </div>
 
       {/* Hero KPI row */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className="chart-card h-[148px]" />
+          <div key={i} className="chart-card skeleton-shimmer h-[148px]" />
         ))}
       </div>
 
       {/* Lead chart + 3-up */}
       <div className="space-y-5">
-        <div className="chart-card h-[372px]" />
+        <div className="chart-card skeleton-shimmer h-[372px]" />
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           {Array.from({ length: 3 }).map((_, i) => (
-            <div key={i} className="chart-card h-[292px]" />
+            <div key={i} className="chart-card skeleton-shimmer h-[292px]" />
           ))}
         </div>
       </div>
 
       {/* Table */}
-      <div className="chart-card h-[320px]" />
+      <div className="chart-card skeleton-shimmer h-[320px]" />
     </div>
   );
 }

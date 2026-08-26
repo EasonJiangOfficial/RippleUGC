@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Card } from "@/components/shadcn/card";
 import { MousePointerClick } from "lucide-react";
 
 interface Props {
@@ -41,6 +42,6 @@ export function SponsoredClickStats({ campaignId }: Props) {
           across creators
         </p>
       </div>
-    </div>
+    </Card>
   );
 }

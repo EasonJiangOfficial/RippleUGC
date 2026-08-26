@@ -66,6 +66,7 @@ import {
   type OrgResourceOpt,
 } from "@/components/org/OrgResourcePicker";
 import { adminPlatformScopeHeader } from "@/lib/community/admin-platform-scope";
+import Link from "next/link";
 
 type FieldType = "TEXT" | "NUMBER" | "URL" | "PHONE" | "EMAIL";
 type FieldMapping = "NONE" | "PORTFOLIO_URL" | "PHONE";

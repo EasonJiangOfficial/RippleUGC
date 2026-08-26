@@ -20,8 +20,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { Trophy, Users } from "lucide-react";
-import { Tabs, type TabItem } from "@/components/ui/Tabs";
-import { EmptyState } from "@/components/ui/EmptyState";
+import { GlassCard } from "@/components/ui/GlassCard";
 import { RankedCreatorRows } from "@/components/leaderboard/RankedCreatorRows";
 import type {
   CommunityLeaderboardEntry,
@@ -38,10 +37,10 @@ interface CommunityLeaderboardProps {
   title?: string;
 }
 
-const WINDOWS: readonly TabItem<LeaderboardWindow>[] = [
-  { id: "7d", label: "7 days" },
-  { id: "30d", label: "30 days" },
-  { id: "all", label: "All time" },
+const WINDOWS: { value: LeaderboardWindow; label: string }[] = [
+  { value: "7d", label: "7 days" },
+  { value: "30d", label: "30 days" },
+  { value: "all", label: "All time" },
 ];
 
 export function CommunityLeaderboard({
@@ -100,9 +99,7 @@ export function CommunityLeaderboard({
       </div>
 
       {isLoading ? (
-        // STATIC placeholder rows — `animate-pulse` is an infinite loop, and
-        // V2.1 motion is an event, never an ambience.
-        <div className="space-y-3 p-5" aria-busy="true" aria-label="Loading leaderboard">
+        <div className="p-5 space-y-3">
           {Array.from({ length: 5 }).map((_, i) => (
             <div key={i} className="flex items-center gap-3 animate-pulse">
               <div className="w-7 h-7 rounded-full bg-[var(--surface-hover)]" />
@@ -113,11 +110,10 @@ export function CommunityLeaderboard({
           ))}
         </div>
       ) : entries.length === 0 ? (
-        <EmptyState
-          icon={Users}
-          title="Nothing published yet"
-          description="No member published a video inside this window. Widen the range, or check back once the next posts land."
-        />
+        <div className="p-8 text-center">
+          <Users className="w-10 h-10 mx-auto mb-3 text-themed-dim" />
+          <p className="text-themed-muted">No published videos in this window</p>
+        </div>
       ) : (
         <div className="p-4">
           {/* Server-ranked window payload — rank is positional, identical to
@@ -131,6 +127,6 @@ export function CommunityLeaderboard({
           />
         </div>
       )}
-    </div>
+    </GlassCard>
   );
 }

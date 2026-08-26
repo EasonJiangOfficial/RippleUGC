@@ -1,6 +1,7 @@
 "use client";
 
-import { signOut } from "next-auth/react";
+import { useState } from "react";
+import { signIn, signOut } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
@@ -38,8 +39,45 @@ export default function BrandLoginPage() {
     searchParams?.get("callbackUrl"),
     "/brand/dashboard",
   );
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
 
-  const handleAuthenticated = async () => {
+  // 2FA step state — shown when /2fa/start says a code was emailed.
+  const [twoFactor, setTwoFactor] = useState(false);
+  const [code, setCode] = useState("");
+  const [emailHint, setEmailHint] = useState("");
+  const [codeDelayed, setCodeDelayed] = useState(false);
+
+  const handleGoogleSignIn = async () => {
+    setIsGoogleLoading(true);
+    try {
+      await signIn("google", { callbackUrl });
+    } catch {
+      setError("Failed to start Google sign-in");
+      setIsGoogleLoading(false);
+    }
+  };
+
+  /**
+   * Complete a credential sign-in once the device is allowed to proceed
+   * (recognized, or just passed the 2FA code).
+   */
+  const completeSignIn = async () => {
+    const res = await signIn("credentials", {
+      redirect: false,
+      email,
+      password,
+    });
+
+    if (res?.error) {
+      setError("Invalid email or password");
+      setIsLoading(false);
+      return;
+    }
+
     // Verify this is a brand account — creators must use the creator login
     const sessionRes = await fetch("/api/auth/session");
     const session = await sessionRes.json();
@@ -49,13 +87,64 @@ export default function BrandLoginPage() {
       // Sign them out of the just-created session so they aren't left in an
       // inconsistent state, then show a clear error.
       await signOut({ redirect: false });
-      return "This is the brand login. Use the creator login to sign in with this account.";
+      setError(
+        "This is the brand login. Use the creator login to sign in with this account."
+      );
+      setIsLoading(false);
+      return;
     }
 
-    // The destination is the validated callbackUrl (default /brand/dashboard)
-    // — see its guard above.
+    // Keep isLoading true through the redirect so a double-tap can't fire a
+    // second login before navigation completes (Codex); the component unmounts
+    // on navigation so the spinner never sticks. The destination is the
+    // validated callbackUrl (default /brand/dashboard) — see its guard above.
     router.push(callbackUrl);
     router.refresh();
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsLoading(true);
+    setError("");
+
+    try {
+      const start = await startTwoFactor(email, password);
+      if (start.kind === "error") {
+        setError(start.message);
+        setIsLoading(false);
+        return;
+      }
+      if (start.kind === "2fa_required") {
+        setEmailHint(start.emailHint);
+        setCodeDelayed(start.delayed);
+        setTwoFactor(true);
+        setIsLoading(false);
+        return;
+      }
+      await completeSignIn();
+    } catch {
+      setError("An unexpected error occurred");
+      setIsLoading(false);
+    }
+  };
+
+  const handleVerifyCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsLoading(true);
+    setError("");
+
+    try {
+      const verify = await verifyTwoFactorCode(email, password, code);
+      if (verify.kind === "error") {
+        setError(verify.message);
+        setIsLoading(false);
+        return;
+      }
+      await completeSignIn();
+    } catch {
+      setError("An unexpected error occurred");
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -192,14 +281,9 @@ export default function BrandLoginPage() {
             <Link href="/login" className={AUTH_LINK_MUTED}>
               Looking for Creator login?
             </Link>
-          </>
-        }
-        altLink={
-          <Link href="/login" className={AUTH_ALT_LINK_CLASS}>
-            Looking for Creator login?
-          </Link>
-        }
-      />
+          </div>
+        </>
+      )}
     </AuthShell>
   );
 }

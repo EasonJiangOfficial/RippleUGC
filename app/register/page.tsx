@@ -24,6 +24,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { stashPendingInviteToken } from "@/lib/invites/pending-invite-storage";
 import { safeInternalPath } from "@/lib/safe-redirect";
 import { TRIAL_INCLUDES_SENTENCE } from "@/app/trial-copy";
+import { SOLD_TIERS } from "@/lib/pricing-display";
 
 /**
  * RIPPLE x LINEAR redesign: left-aligned heading above a token-driven

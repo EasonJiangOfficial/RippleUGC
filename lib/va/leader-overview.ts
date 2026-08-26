@@ -13,6 +13,7 @@ import { prisma } from "@/lib/prisma";
 import { getVaCreatorStats } from "@/lib/va/creator-stats";
 import { VA_ROLE } from "@/lib/va/auth";
 import { resolveDisplayImage } from "@/lib/resolve-image";
+import { getVaSelfPerformance } from "@/lib/va/analytics";
 
 export interface LeaderVaOverviewRow {
   userId: string;

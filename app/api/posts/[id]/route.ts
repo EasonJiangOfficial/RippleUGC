@@ -93,6 +93,10 @@ import {
   plannableCampaignWhere,
 } from "@/lib/campaigns/creator-scope";
 import { formatHandle } from "@/lib/platform-display";
+import { requireLinkedAccountCampaign } from "@/lib/posts/require-linked-account-campaign";
+import { PlanTier } from "@/lib/plan-tiers";
+import { ScheduleIntent } from "@/lib/scheduling/types";
+import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 
 const patchSchema = z.object({
   // Caption is optional and may be cleared to empty — a post can have no

@@ -1,15 +1,6 @@
 "use client";
 
-/**
- * WorkspaceOverviewTiles — the metric strip (Ripple V2.1 · Signal · Grid · Klein).
- *
- * `components/ui/StatCard` was generalised FROM this file, so this is now the
- * thin part that was never generic: the divided strip frame and the column
- * reflow. One tile implementation, not two.
- */
-
-import { StatCard, type StatTone } from "@/components/ui/StatCard";
-import { cn } from "@/lib/utils";
+import { GlassCard } from "@/components/ui/GlassCard";
 import type { WorkspaceOverviewTile } from "./types";
 
 export interface WorkspaceOverviewTilesProps {
@@ -21,19 +12,7 @@ export interface WorkspaceOverviewTilesProps {
 
 // Each option reflows INTENTIONALLY at narrow widths (a clean 2-/4-wide grid)
 // instead of orphaning a single tile onto a second row with a truncated label.
-//
-// ⚠️ 7 AND 8 CAP AT FOUR WIDE, AND THAT IS THE POINT (owner: "it's too
-// cramped"). They used to reach a single `xl:grid-cols-8` row, which at 1440
-// leaves each tile roughly 150px — LESS after the icon and padding — so the
-// band failed three ways at once: labels broke mid-phrase ("AVG EDIT / TIME",
-// "COMPLETED / THIS / WEEK"), the figure "1h 38m" wrapped under its own label,
-// and the widest tile ("EARNED (30D)  $31.50") ran past the right edge.
-//
-// The fix is the WRAP, never shorter labels: "Earned (30d)" has to keep saying
-// which window it covers, because an implicit window is the exact defect an
-// external review already caught on this page. Eight tiles at four wide is a
-// clean 4x2; seven is 4+3, whose ragged trailing cell the container's own
-// hairline fill closes (see the grid comment below and this file's test).
+// 7 and 8 only reach a single row at xl so long labels get their full width.
 const COL_CLASS: Record<NonNullable<WorkspaceOverviewTilesProps["columns"]>, string> = {
   2: "grid-cols-2",
   3: "grid-cols-2 sm:grid-cols-3",
@@ -43,29 +22,6 @@ const COL_CLASS: Record<NonNullable<WorkspaceOverviewTilesProps["columns"]>, str
   8: "grid-cols-2 sm:grid-cols-4",
 };
 
-/**
- * Compat shim for the deprecated `colorClass` (see `types.ts`). Delete it and
- * the field together once `components/team/Leader*View` pass `tone` instead —
- * this exists only so those two files keep a status tint without unit 5.1
- * editing files unit 4.1 owns. Anything unrecognised falls through to neutral,
- * which is the right answer for an off-brand hue.
- */
-// ⚠️ These strings are LOOKUP KEYS matched against what callers pass, not
-// classes this file renders. A palette sweep must not rewrite them to new
-// tokens unless every caller is rewritten in the same change — otherwise the
-// lookup silently misses and the tile loses its tint with nothing failing.
-// (A sweep did exactly that here: it rewrote a dead "text-emerald-500" entry
-// onto the live success token, which tsc caught only because it collided.)
-const TONE_FROM_COLOR_CLASS: Record<string, StatTone> = {
-  "text-[var(--color-warning)]": "warn",
-  "text-[var(--color-success)]": "ok",
-  "text-[var(--color-danger)]": "danger",
-};
-
-function toneOf(tile: WorkspaceOverviewTile): StatTone | undefined {
-  return tile.tone ?? (tile.colorClass ? TONE_FROM_COLOR_CLASS[tile.colorClass] : undefined);
-}
-
 export function WorkspaceOverviewTiles({
   tiles,
   loading,
@@ -73,6 +29,21 @@ export function WorkspaceOverviewTiles({
   className,
 }: WorkspaceOverviewTilesProps) {
   const skeletonCount = Math.max(tiles.length, columns);
+
+  if (loading) {
+    return (
+      <GlassCard className={`p-0 overflow-hidden ${className ?? ""}`}>
+        <div className={`grid ${COL_CLASS[columns]} divide-x divide-[var(--glass-border)]`}>
+          {Array.from({ length: skeletonCount }).map((_, i) => (
+            <div key={i} className="p-4 2xl:p-5">
+              <div className="h-4 w-16 animate-pulse rounded bg-[var(--surface-secondary)]" />
+              <div className="mt-2 h-7 w-12 animate-pulse rounded bg-[var(--surface-secondary)]" />
+            </div>
+          ))}
+        </div>
+      </GlassCard>
+    );
+  }
 
   return (
     <GlassCard className={`p-0 overflow-hidden ${className ?? ""}`}>
@@ -106,6 +77,6 @@ export function WorkspaceOverviewTiles({
           );
         })}
       </div>
-    </div>
+    </GlassCard>
   );
 }

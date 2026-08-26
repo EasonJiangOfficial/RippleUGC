@@ -4,6 +4,7 @@ import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Toggle, type ToggleTone } from "@/components/ui/Toggle";
 import { tabClass } from "@/components/ui/Tabs";
+import { motion } from "framer-motion";
 
 /**
  * AdminPrimitives — small shared building blocks used across every admin

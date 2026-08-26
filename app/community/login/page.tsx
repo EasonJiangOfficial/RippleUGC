@@ -26,6 +26,10 @@ import Link from "next/link";
 import { AuthShell, AUTH_ALT_LINK_CLASS } from "@/components/auth/AuthShell";
 import { LoginForm } from "@/components/auth/LoginForm";
 import { safeInternalPath } from "@/lib/safe-redirect";
+import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
+import { AlertCircle, ShieldCheck } from "lucide-react";
+import { motion } from "framer-motion";
 
 export default function CommunityLoginPage() {
   const router = useRouter();

@@ -6,6 +6,7 @@ import { requireOrgLeader } from "@/lib/community/auth";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 import { createFolder, createFolderSchema } from "@/lib/org/resources";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function postHandler(req: NextRequest) {
   const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
