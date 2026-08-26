@@ -565,7 +565,6 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/stripe/portal/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/stripe/warmup-checkout/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/stripe/webhook/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
-  "app/api/targets/[id]/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/team-invite/[token]/accept/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/team-invite/[token]/route.ts": "exempt: public capability-token (no session acting-user)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/telemetry/oauth/route.ts": "mutation-only (middleware-blocked)", // POST-only 204 OAuth-failure beacon sink; no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
