@@ -183,55 +183,6 @@ export function countTrialPostsPublished(user: {
 }
 
 /**
- * How many posts the trial includes before the decision is forced.
- *
- * Owner (V2): "the first 5 videos posting for free … after that it triggers the
- * decide page". The trial is ONE budget — 5 posted videos. There is no day
- * bound. `trialEndsAt` marks that a trial exists; it is not an expiry.
- *
- * ═══ THE TRIAL IS NOT CREDIT-METERED (owner, 2026-08-13) ═══════════════════
- * Verbatim: *"honestly just dont even do credits for the trial, just do 5 posts
- * actually posted, doesnt matter if they use or dont use editing, they post 5
- * with autowarmup or autoposting across all platfroms if they want and then
- * they get the decision screen"*.
- *
- * The trial USED to be funded by a credit grant at registration
- * (`grantTrialCredits`, lib/credits/trial-grant.ts — DELETED by that ruling),
- * which made the budget a BALANCE. It is now a COUNT, and the difference is the
- * whole design:
- *
- *   · NOTHING IS GRANTED. A trialing account has no CreditAccount, no balance,
- *     no meter, and no credit check — outside the credit system exactly the way
- *     LITE is (`isCreditMeteredUser`, lib/credits/plans.ts). Modelling the trial
- *     as "a metered account that happens to hold 30 credits" is the same
- *     damaging regression lib/credits/plans.ts's header forbids for LITE.
- *   · PLATFORM FAN-OUT IS FREE. The old grant multiplied 5 posts by
- *     `TRIAL_PLATFORM_COUNT` because each platform target cost credits. One
- *     video to four platforms is now ONE of the five, full stop — it is one
- *     `ScheduledPost` row.
- *   · EDITING DOES NOT CONSUME A POST. The edit budget is a SEPARATE quantity
- *     with its own enforcement — see {@link TRIAL_FREE_EDITS}.
- *
- * ═══ "POSTS ACTUALLY POSTED", AND WHY IT IS DERIVED, NOT COUNTED ═══════════
- * The budget is spent by posts that GENUINELY WENT OUT, and it is read as a
- * live COUNT of settled `ScheduledPost` rows — see
- * `countTrialPostsPublished` (lib/trial-posts.ts) for the status set and the
- * reasoning. There is deliberately NO counter column any more:
- *
- *   · `User.trialPostsUsed` was incremented at post CREATION, so a post that
- *     was scheduled and then FAILED to publish burned a trial slot — charging
- *     the creator for our failure. A derived count cannot do that.
- *   · A counter has to be incremented exactly once. The settle path
- *     (`runPublishOutcomeEffects`) is idempotent BY DESIGN and runs again when
- *     a PARTIALLY_PUBLISHED post is later repaired to PUBLISHED, so an
- *     `increment: 1` there would double-count. A count of rows cannot.
- *   · It was measurably wrong in the wild. In the production clone, 159 of 160
- *     trial users sat at 0 and the one non-zero row read 2 against 124
- *     genuinely-published posts.
- */
-export const TRIAL_FREE_POSTS = 5;
-
-/**
  * How many EDITS the trial includes — and therefore how many an account may
  * ever have Ripple pay a human editor for while it is trial-funded.
  *
@@ -309,7 +260,7 @@ export interface TrialGateUser {
 }
 
 /** The budget, from whichever of the two forms the caller supplied. */
-function budgetSpent(user: TrialGateUser): number {
+function budgetSpent(user: TrialFundedUser): number {
   return user.trialPostsPublished ?? countTrialPostsPublished(user);
 }
 
@@ -372,9 +323,161 @@ export function needsTrialDecision(
  * creator who picks Free on video two is still spending Ripple's money for
  * videos three to five.
  */
-export function isTrialFunded(user: TrialGateUser): boolean {
+export function isTrialFunded(
+  user: TrialFundedUser,
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  now: Date = new Date(),
+): boolean {
   if (user.stripeSubscriptionId) return false;
   if (user.plan === "ADMIN") return false;
   if (!user.trialEndsAt) return false;
   return budgetSpent(user) < TRIAL_FREE_POSTS;
+}
+
+/**
+ * ═══ IS THIS ACCOUNT RUNNING ON FREE-TRIAL MONEY RIGHT NOW? ════════════════
+ *
+ * The predicate behind everything the owner subsidises. It answers exactly one
+ * question — "is this user's paid-tier access being funded by Ripple rather
+ * than by the user?" — and it is deliberately NOT the same question as
+ * `needsTrialDecision`, which asks whether the trial is OVER.
+ *
+ * TRUE iff ALL THREE hold:
+ *   1. NO subscription id at all. Any truthy value counts as committed: a real
+ *      `sub_...`, the `admin-override` sentinel, `dual-account-max`. This is the
+ *      SAME truthiness test `needsTrialDecision` uses two functions up, on
+ *      purpose — a comped or operator-granted account is somebody's deliberate
+ *      decision, not a free trial, and must never be metered as one.
+ *   2. `trialEndsAt` is SET — the marker that this account HAS a trial at all.
+ *      Truthiness, not a date comparison: it is NOT an expiry any more (see
+ *      `needsTrialDecision`), so an ABSENT field reads as "no trial" and a PAST
+ *      one reads as "has a trial", exactly like the gate above.
+ *   3. The trial's post budget is NOT yet spent — `trialPostsPublished <
+ *      TRIAL_FREE_POSTS`. Absent reads as 0.
+ *
+ * ═══ THERE IS NO CLOCK HERE EITHER (owner ruling, 2026-08-15) ══════════════
+ * This used to return `trialEndsAt > now`, which was the last place a DATE
+ * ended anything. Trial-funded now ends on the SAME condition that ends the
+ * trial — the budget being spent — because those are one fact: Ripple is paying
+ * for exactly the five videos it promised, and not one more.
+ *
+ * ⚠️ `trialPostsPublished` IS OPTIONAL, AND WITH IT ABSENT THIS STAYS TRUE
+ * INDEFINITELY. That is deliberate and it is BOUNDED, not a leak. Every current
+ * caller builds this shape from a Prisma `select` of two columns and cannot
+ * supply a COUNT QUERY (the same constraint documented on `TrialGateUser`), so
+ * they all read the count as 0. What that costs, per consumer:
+ *   · `lib/editor/trial-subsidy.ts` — the ONLY money one. `assertTrialEditBudget`
+ *     caps a trial-funded account at `TRIAL_FREE_EDITS` (5) NON-CANCELLED
+ *     `EditRequest` rows, LIFETIME-per-account, under a per-creator advisory
+ *     lock, with no date filter anywhere. So the ceiling is still 5 x $3.50 =
+ *     $17.50 per account, forever — the same number a date-based predicate gave.
+ *   · `isCreditMeteredUser` / `debitCreditsInTx` / `rollUserCycle` — the account
+ *     stays unmetered and is GRANTED NOTHING. Strictly less money, not more.
+ *   · `isProTierFeatureEligible`, `requirePlanAccess`, `redirectIfMissingAccess`,
+ *     `evaluateDriveWatchPlan` — all DENY when true. Staying true is strictly
+ *     more restrictive.
+ *   · `lib/plan.ts#canCreatePost` — this one gets STRICTLY BETTER. It gates the
+ *     `countTrialPostBudgetUsed` read behind `isTrialFunded`, so a date-based
+ *     predicate skipped the count for every past-`trialEndsAt` account and let
+ *     it post forever once the clock stopped ending the trial. Staying true
+ *     means the 5-post gate actually fires.
+ *
+ * ⚠️ `trialDecisionMade` IS DELIBERATELY NOT READ, and that is not an omission.
+ * `POST /api/pricing/decision/free` sets `trialDecisionMade = true` and leaves
+ * `trialEndsAt` alone, so a creator who downgrades on day 2 still resolves to
+ * MAX for the rest of the window (`resolveEffectivePlan`: `needsTrialDecision`
+ * is false, `trialActive` is true → MAX). They are STILL spending Ripple's
+ * money, and reading the decision flag here would quietly exempt precisely the
+ * cohort that has already told us it will never pay.
+ *
+ * ⚠️ AND IT IS NOT `effectivePlan(...) === "MAX"` EITHER. A stored-MAX account
+ * with no subscription and no trial (`lib/team/provision.ts` provisions exactly
+ * that shape) resolves to MAX and is NOT trial-funded — nobody is subsidising a
+ * seat the operator handed out on purpose.
+ *
+ * PURE, like the rest of this module: `now` is injected, nothing is read.
+ */
+export interface TrialFundedUser {
+  /** Any truthy value ⇒ committed ⇒ NOT trial-funded. See above. */
+  stripeSubscriptionId: string | null;
+  /** Marker that this account HAS a trial. NEVER compared to `now`. */
+  trialEndsAt: Date | null;
+  /**
+   * ⚠️ OPTIONAL, AND ONLY `"ADMIN"` IS EVER READ — the same operator-tier
+   * exemption `needsTrialDecision` applies two functions up.
+   *
+   * This was NOT needed while the predicate was date-based, and that is exactly
+   * how the hole opened. An operator-granted ADMIN row that happens to carry a
+   * stale `trialEndsAt` used to fall out at `trialEndsAt > now` being false; now
+   * that a past date means nothing, it would read as trial-funded forever and
+   * every `isTrialFunded`-guarded feature gate (`isProTierFeatureEligible`,
+   * `requirePlanAccess`, `evaluateDriveWatchPlan`) would DENY an admin.
+   * Caught by `lib/drive/__tests__/plan-gate.test.ts`'s "allows an ADMIN owner".
+   *
+   * In practice the admin route also writes the `admin-override` sentinel into
+   * `stripeSubscriptionId`, which short-circuits above — but relying on that is
+   * relying on two columns agreeing, and this is the one that NAMES the tier.
+   * Every current caller passes an `EffectivePlanUser`, which already has it.
+   */
+  plan?: string | null;
+  /**
+   * Settled posts this trial has spent — `countTrialPostsPublished`
+   * (lib/trial-posts.ts). OPTIONAL, absent reads as 0, exactly as on
+   * {@link TrialGateUser} and for the same reason: a dozen callers build this
+   * from a Prisma `select` and cannot supply a COUNT QUERY. See the docblock
+   * above for what "absent" costs, consumer by consumer.
+   */
+  trialPostsPublished?: number | null;
+  /** Trial window start — see `countTrialPostsPublished`. */
+  creatorTrialGrantedAt?: Date | null;
+  /** The at-most-five settled posts from {@link TRIAL_POSTS_SELECT}. */
+  scheduledPosts?: readonly TrialCountedPost[] | null;
+}
+
+/**
+ * ═══ V2: THE FREE PLAN WAS RETIRED (owner ruling, 2026-08-11) ══════════════
+ *
+ * "Currently everyone needs to be moved to LITE when V2 goes live, no matter
+ * what plan they're on, unless it's a free plan. There will no longer be a
+ * free plan. For Free Plan users when they log in, show a screen that says
+ * you must upgrade... Except for admin plans. Admin plans stay admins."
+ *
+ * `prisma/manual/20260814120000_v2_all_users_to_lite.sql` handles the
+ * migration half (PRO/MAX → LITE, FREE and ADMIN left alone). This is the
+ * app-behaviour half: any CREATOR whose stored plan is FREE must be walled
+ * off at `/pricing/decide` until they pick a paid plan — no matter how they
+ * got to FREE (a lapsed, already-decided trial, or a legacy FREE row) and
+ * regardless of `trialDecisionMade`.
+ *
+ * ⚠️ DELIBERATELY A SEPARATE PREDICATE FROM `needsTrialDecision`, NOT AN EDIT
+ * TO IT. `needsTrialDecision` has a pinned, extensively-tested contract that
+ * a MADE decision (`trialDecisionMade: true`) is never re-gated — that
+ * contract is still correct for its own question ("is the trial-end decision
+ * outstanding?"). This predicate answers a different, unconditional question
+ * ("is the free plan itself still valid?") and callers OR the two together.
+ *
+ * ⚠️ THE COACHING CARVE-OUT KEYS ON `isCoachingAccount`, THE COLUMN THAT NAMES
+ * IT — never on `trialEndsAt !== null` again. `lib/team/provision.ts`
+ * auto-provisions org staff (coaches) on the FREE default with no trial ever
+ * set — "a coach is an org-side role, not a creator subscription, so it must
+ * never consume or require a plan tier" — and `trialEndsAt: null` LOOKED like a
+ * proxy for that. It is not: BOTH live writers of a FREE creator row NULL the
+ * same column, so the date test exempted exactly the two cohorts the wall is
+ * for and nobody else.
+ *   · `deactivatePro` (app/api/stripe/webhook/route.ts) writes
+ *     `{ plan: "FREE", trialEndsAt: null }` for a CANCELLED EX-CUSTOMER.
+ *   · the anti-recycle guard (lib/connected-account/trial-fingerprint.ts)
+ *     writes `{ plan: "FREE", trialEndsAt: null, trialDecisionMade: true }`
+ *     for a CAUGHT TRIAL-RECYCLER.
+ * Both then also short-circuit `needsTrialDecision` at its own `!trialEndsAt`
+ * check, so nothing else was left to gate them: FREE, 3 posts/day, forever.
+ */
+export interface FreePlanUser {
+  plan: string;
+  /** `User.isCoachingAccount` — an org-side seat, never a creator subscription. */
+  isCoachingAccount: boolean;
+}
+
+export function needsFreePlanUpgrade(user: FreePlanUser): boolean {
+  return user.plan === "FREE" && !user.isCoachingAccount;
 }
