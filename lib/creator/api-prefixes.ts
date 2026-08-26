@@ -194,9 +194,6 @@ export const CREATOR_SELF_SCOPED_API_ROUTES = [
   "/api/creator/referrals/link",
   "/api/creator/referrals/withdraw",
 
-  // ── /api/targets — [id] PATCH ownership-checked via scheduledPost.userId ─────
-  "/api/targets/[id]",
-
   // ── /api/drive — folders; requireProUser (session plan gate), userId-scoped ──
   "/api/drive/folders",
 

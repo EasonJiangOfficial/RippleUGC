@@ -1733,27 +1733,6 @@ export default function CampaignDetailPage() {
     }
   };
 
-  const handleUpdateViews = async (targetId: string, viewCount: number) => {
-    const res = await fetch(`/api/targets/${targetId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ viewCount }),
-    });
-    if (res.ok) {
-      setCampaign((prev) => {
-        if (!prev) return prev;
-        return {
-          ...prev,
-          scheduledPosts: prev.scheduledPosts.map((post) => ({
-            ...post,
-            targets: post.targets.map((t) =>
-              t.id === targetId ? { ...t, viewCount } : t
-            ),
-          })),
-        };
-      });
-    }
-  };
 
   // Revenue calculations — must be before early returns to satisfy Rules of Hooks
   const payPerVideo = campaign?.paymentPerVideo ?? 0;
