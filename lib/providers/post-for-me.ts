@@ -78,6 +78,7 @@ import {
 } from "./normalize-facebook-post-id";
 import {
   PHANTOM_MERGE_RACE_LOST,
+  PHANTOM_MERGE_PHANTOM_CHANGED,
   PHANTOM_MERGE_WINDOW_MS,
   inheritedPaySnapshot,
   phantomMergeSkipReason,
@@ -1283,7 +1284,30 @@ export const postForMeProvider: PostingProvider = {
         try {
           // Delete first so UNIQUE scheduledPostTargetId is free for the twin.
           await prisma.$transaction(async (tx) => {
-            await tx.platformPost.delete({ where: { id: c.phantom.id } });
+            // ⚠️ COMPARE-AND-SWAP, exactly like the twin's link write below.
+            // Every field named here is one the pre-flight guards read
+            // OUTSIDE this transaction, and all three worker services run
+            // this sync concurrently. In that gap a rival can promote this
+            // phantom onto the native id (`platformPostId` changes and it
+            // stops being a phantom), relink it to a different
+            // `scheduledPostTargetId`, or record real views onto it. A
+            // delete by primary key destroys that work AND writes the stale
+            // target + stale pay snapshot onto the twin — silently, because
+            // the twin is still unlinked so `linked.count === 1` and no
+            // P2002 is raised. Re-asserting the state inside the transaction
+            // is the only thing that closes it.
+            const removed = await tx.platformPost.deleteMany({
+              where: {
+                id: c.phantom.id,
+                platformPostId: c.phantom.platformPostId,
+                scheduledPostTargetId: c.phantom.scheduledPostTargetId,
+                viewCount: 0,
+                viewsSyncedAt: null,
+              },
+            });
+            if (removed.count === 0) {
+              throw new Error(PHANTOM_MERGE_PHANTOM_CHANGED);
+            }
             if (c.phantom.scheduledPostTargetId) {
               // ⚠️ COMPARE-AND-SWAP, not a bare update. `c.twinTargetId` was
               // read at candidate-collection time, outside this transaction,
@@ -1324,6 +1348,17 @@ export const postForMeProvider: PostingProvider = {
               `[POST_FOR_ME sync] account=${account.id} skip phantom merge ` +
                 `phantom=${c.phantom.id} twin=${c.twinId} ` +
                 `reason=twin-linked-concurrently`,
+            );
+            continue;
+          }
+          if (
+            err instanceof Error &&
+            err.message === PHANTOM_MERGE_PHANTOM_CHANGED
+          ) {
+            console.warn(
+              `[POST_FOR_ME sync] account=${account.id} skip phantom merge ` +
+                `phantom=${c.phantom.id} twin=${c.twinId} ` +
+                `reason=phantom-changed-concurrently`,
             );
             continue;
           }
