@@ -43,24 +43,29 @@ const YESTERDAY = new Date(Date.now() - 24 * 60 * 60 * 1000);
 beforeEach(() => {
   vi.clearAllMocks();
   prismaMock.scheduledPost.count.mockResolvedValue(0);
+  published.count = 0;
   prismaMock.campaign.count.mockResolvedValue(0);
 });
 
 /**
- * `getPlanStatus` issues TWO `scheduledPost.count` calls — today's created
- * posts (the daily quota) and the trial's published posts. They are told apart
- * by the `status` filter, which only the trial count carries.
+ * ⬅️ REWIRED 2026-08-26. The trial budget no longer costs a second query:
+ * `EFFECTIVE_PLAN_SELECT` carries the at-most-five settled posts on the user
+ * row itself (`TRIAL_POSTS_SELECT`), and `getPlanStatus` counts them
+ * synchronously. `scheduledPost.count` is now ONLY today's created posts — the
+ * daily quota — so the budget is expressed as ROWS here instead.
+ *
+ * Held in a mutable box and read lazily, because every case calls
+ * `mockTrialingUser()` before it says how many videos have gone out.
  */
-function mockPublishedPosts(published: number) {
-  prismaMock.scheduledPost.count.mockImplementation(
-    async (args: { where?: { status?: unknown } }) =>
-      args?.where?.status ? published : 0,
-  );
+const published = { count: 0 };
+
+function mockPublishedPosts(n: number) {
+  published.count = n;
 }
 
 /** A trialing creator exactly as registration creates them: MAX, no Stripe. */
 function mockTrialingUser(overrides: Record<string, unknown> = {}) {
-  prismaMock.user.findUnique.mockResolvedValue({
+  prismaMock.user.findUnique.mockImplementation(async () => ({
     plan: "MAX",
     planExpiresAt: null,
     trialEndsAt: IN_SIX_DAYS,
@@ -68,8 +73,15 @@ function mockTrialingUser(overrides: Record<string, unknown> = {}) {
     trialDecisionMade: false,
     stripeSubscriptionId: null,
     managedByVa: null,
+    creatorTrialGrantedAt: null,
+    // The at-most-five settled posts the select takes. `take: TRIAL_FREE_POSTS`
+    // means a real read can never hand back more than five, so an "overshoot"
+    // case is capped by the counter, not by the fixture.
+    scheduledPosts: Array.from({ length: published.count }, (_, i) => ({
+      createdAt: new Date(2026, 0, i + 1),
+    })),
     ...overrides,
-  });
+  }));
 }
 
 describe("the trial budget counts PUBLISHED posts, never created ones", () => {
@@ -79,14 +91,16 @@ describe("the trial budget counts PUBLISHED posts, never created ones", () => {
 
     await getPlanStatus("u1");
 
-    const trialCall = prismaMock.scheduledPost.count.mock.calls
-      .map((c) => c[0])
-      .find((a) => a?.where?.status);
-    expect(trialCall).toBeDefined();
-    expect(trialCall.where.status).toEqual({
+    // ⬅️ The filter moved from a second `scheduledPost.count` onto the user
+    // row's own select (`TRIAL_POSTS_SELECT`), so that is where it is read.
+    // The FACT being pinned is unchanged: only settled, published statuses.
+    const userCall = prismaMock.user.findUnique.mock.calls[0]?.[0];
+    expect(userCall).toBeDefined();
+    expect(userCall.where.id).toBe("u1");
+    expect(userCall.select.scheduledPosts.where.status).toEqual({
       in: [...TRIAL_COUNTED_POST_STATUSES],
     });
-    expect(trialCall.where.userId).toBe("u1");
+    expect(userCall.select.scheduledPosts.take).toBe(TRIAL_FREE_POSTS);
   });
 
   it("counts PUBLISHED and PARTIALLY_PUBLISHED, and nothing else", () => {

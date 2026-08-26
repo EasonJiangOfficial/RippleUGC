@@ -86,6 +86,7 @@
  * guard, and it is precisely the silent-blind-spot failure the walker-floor
  * assertion below also exists to catch.
  */
+import { $Enums } from "@prisma/client";
 import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync, statSync } from "fs";
 import path from "path";
@@ -256,12 +257,18 @@ describe("the ULTRA plan tier stays deleted (spec Q17)", () => {
     expect(FILES.length).toBeGreaterThan(800);
   });
 
-  it("the tombstone translation lives in exactly one runtime file", () => {
-    // The exemption above is a single named file. If the tombstone mapping is
-    // ever copied elsewhere, that copy is NOT exempt and the scan below reds —
-    // which is the intended outcome, because two translations can disagree.
-    const src = readFileSync(TOMBSTONE_OWNER, "utf8");
-    expect(stripCommentsPreservingStrings(src)).toMatch(/\bULTRA\b:\s*"MAX"/);
+  it("the tombstone translation is GONE — there is nothing left to translate", () => {
+    // ⬅️ INVERTED 2026-08-26, NOT DELETED. This asserted that the ONE runtime
+    // copy of `ULTRA: "MAX"` lived in TOMBSTONE_OWNER. Owner ruling: *"ultra
+    // tier shouldn't exist anywhere"*, taken after a read-only production check
+    // found the plan distribution to be MAX 170 / FREE 23 / PRO 3 / ADMIN 3 /
+    // LITE 0 / **ULTRA 0** — so the value was dropped from the Postgres enum
+    // and the mapping became an EXCESS KEY over a smaller enum. The guard now
+    // pins the absence, which is the same protection pointed the other way: a
+    // reintroduced translation is a reintroduced tier.
+    const src = stripCommentsPreservingStrings(readFileSync(TOMBSTONE_OWNER, "utf8"));
+    expect(src).not.toMatch(/\bULTRA\b:\s*"MAX"/);
+    expect(Object.keys($Enums.Plan)).not.toContain("ULTRA");
   });
 
   it("no runtime source file references the ULTRA plan tier in code", () => {

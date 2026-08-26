@@ -49,7 +49,11 @@
 import type { Plan as DbPlan } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { planTierFromDb, type PlanTier as Plan } from "@/lib/plan-tiers";
-import { needsTrialDecision } from "@/lib/trial-gate";
+import {
+  needsTrialDecision,
+  TRIAL_POSTS_SELECT,
+  type TrialCountedPost,
+} from "@/lib/trial-gate";
 import type { PrismaTx } from "./tx";
 
 /**
@@ -63,14 +67,23 @@ export const CREDIT_EFFECTIVE_PLAN_SELECT = {
   trialEndsAt: true,
   stripeSubscriptionId: true,
   trialDecisionMade: true,
+  // ⬅️ The last two arrived with production's post-budget trial: the trial ends
+  // on FIVE POSTED VIDEOS, so the budget rides inside this select or the mirror
+  // answers a different question from the canonical one.
+  creatorTrialGrantedAt: true,
+  scheduledPosts: TRIAL_POSTS_SELECT,
 } as const;
 
 export interface CreditEffectivePlanUser {
-  /** The RAW column — may still hold the ULTRA tombstone; narrowed on the way out. */
+  /** The RAW column, narrowed on the way out. */
   plan: DbPlan;
   trialEndsAt: Date | null;
   stripeSubscriptionId: string | null;
   trialDecisionMade: boolean;
+  /** Trial window start — see `countTrialPostsPublished` (lib/trial-gate.ts). */
+  creatorTrialGrantedAt?: Date | null;
+  /** The at-most-five settled posts from `TRIAL_POSTS_SELECT`. */
+  scheduledPosts?: readonly TrialCountedPost[] | null;
   /** Optional. Same contract as `EffectivePlanUser.trialPostsPublished`. */
   trialPostsPublished?: number | null;
 }
