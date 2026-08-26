@@ -78,12 +78,25 @@ export const NO_VIEW_READING = "—";
  * Four byte-identical private copies of this used to sit in
  * InspirationCard, UnifiedVideoCard, ManualMatchPanel and the finances video
  * page. `lib/portfolio/live-examples.ts` keeps its own `formatViewsDisplay`
- * on purpose — it renders billions and strips a trailing ".0" ("1M", not
- * "1.0M"), a different display contract, not a fifth copy of this one.
+ * on purpose — it strips a trailing ".0" ("1M", not "1.0M"), a different
+ * display contract, not a fifth copy of this one.
  */
+const COMPACT_UNITS = [
+  { div: 1_000_000_000, suffix: "B" },
+  { div: 1_000_000, suffix: "M" },
+  { div: 1_000, suffix: "K" },
+] as const;
+
 export function formatCompactCount(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  for (const { div, suffix } of COMPACT_UNITS) {
+    // The threshold is the ROUNDING boundary, not the raw divisor. Picking the
+    // unit off `n >= div` and rounding afterwards printed "1000.0K" for
+    // 999,950 — `.toFixed(1)` rounds 999.95 up to a full thousand of the unit
+    // below, which belongs one unit UP. `div * 0.99995` is the smallest value
+    // that rounds to 1000.0 at one decimal place, so anything at or above it
+    // is formatted in this unit and comes out as "1.0", never "1000.0".
+    if (n >= div * 0.99995) return `${(n / div).toFixed(1)}${suffix}`;
+  }
   return String(n);
 }
 
