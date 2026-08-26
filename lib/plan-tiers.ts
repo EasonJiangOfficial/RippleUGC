@@ -96,13 +96,16 @@ export type PlanTier = (typeof PLAN_TIERS)[number];
  * error here, naming the tier. Exported (rather than a throwaway local) so it
  * is unmistakably load-bearing and no cleanup pass deletes it as dead code.
  *
- * ⚠️ `ULTRA: "MAX"` IS NOT A TYPO. Spec Q17 deleted ULTRA; spec Q5 names MAX as
- * the migration target for the (zero) existing ULTRA customers. The row exists
- * so that a legacy `ULTRA` byte still sitting in the column — which the data
- * migration should have rewritten, but which we must handle if it has not yet
- * run, or if a stale replica serves one — resolves to the tier that carries the
- * same entitlements, rather than crashing a `PLAN_LIMITS[plan]` lookup with
- * `undefined`. It is a tombstone translation, never a live product tier.
+ * ⚠️ THERE IS NO `ULTRA` ROW ANY MORE, AND THAT IS DELIBERATE (2026-08-26).
+ * This record used to carry `ULTRA: "MAX"` as a tombstone translation for a
+ * legacy byte in the column. Owner ruling: *"ultra tier shouldn't exist
+ * anywhere"*, and the value was dropped from the Postgres enum after a
+ * read-only check of production found the plan distribution to be
+ * MAX 170 / FREE 23 / PRO 3 / ADMIN 3 / LITE 0 / **ULTRA 0** — so the byte the
+ * tombstone guarded exists in zero rows and the failure mode it was built for
+ * cannot occur. Do NOT re-add the key: it would be an excess property over the
+ * smaller enum and would re-document a tier that no longer exists.
+ * `lib/__tests__/plan-tombstone-and-membership.test.ts` pins the absence.
  */
 export const PRISMA_PLAN_TO_TIER: Readonly<Record<PrismaPlan, PlanTier>> =
   Object.freeze({
@@ -110,19 +113,17 @@ export const PRISMA_PLAN_TO_TIER: Readonly<Record<PrismaPlan, PlanTier>> =
     LITE: "LITE",
     PRO: "PRO",
     MAX: "MAX",
-    // Tombstone — see the warning above. Q17 deleted the tier, Q5 sends its
-    // customers to MAX.
-    ULTRA: "MAX",
     ADMIN: "ADMIN",
   });
 
 /**
- * Narrow a RAW DATABASE plan (the Prisma enum, which still contains the ULTRA
- * tombstone) to the app-level {@link PlanTier} union.
+ * Narrow a RAW DATABASE plan (the Prisma enum) to the app-level
+ * {@link PlanTier} union.
  *
  * Call this at the boundary — immediately after reading `User.plan` — so that
- * everything downstream holds a `PlanTier` and `plan === "ULTRA"` is a compile
- * error rather than a plausible-looking branch a future reader will trust.
+ * everything downstream holds a `PlanTier`. `plan === "ULTRA"` is now a compile
+ * error on BOTH sides: the tier is gone from the Prisma enum as well as from
+ * this union.
  *
  * Total by construction: {@link PRISMA_PLAN_TO_TIER} is a `Record` over the
  * whole Prisma enum, so there is no `undefined` case and no default branch.

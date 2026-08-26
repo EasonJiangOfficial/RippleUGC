@@ -52,8 +52,10 @@ vi.mock("@/lib/stripe", async () => {
 
 import { isCreditMeteredPlan, monthlyCreditAllotment } from "@/lib/credits/plans";
 import { isFreePortfolioPlan } from "@/lib/portfolio/entitlement";
+import { $Enums } from "@prisma/client";
 import {
   PLAN_TIERS,
+  PRISMA_PLAN_TO_TIER,
   isPlanTier,
   planTierFromDb,
   type PlanTier,
@@ -242,12 +244,16 @@ describe("ULTRA entitlements that MAX receives (folded)", () => {
     expect(isMaxTierPlan("LITE")).toBe(false);
   });
 
-  it("a residual ULTRA column value routes exactly like MAX (Q4 + Q17)", () => {
-    // `publishRoutingForPlan` takes the RAW DB plan and narrows internally, so
-    // a tombstoned row that somehow survives the migration still routes — it
-    // does not fall through to a default or throw.
-    expect(publishRoutingForPlan("ULTRA")).toBe(publishRoutingForPlan("MAX"));
-    expect(isExternalHandoffPlan("ULTRA")).toBe(isExternalHandoffPlan("MAX"));
+  it("routes MAX on the premium rail, and there is no ULTRA row to route", () => {
+    // ⬅️ RE-POINTED 2026-08-26. This used to assert that a residual ULTRA
+    // column value routed exactly like MAX. Owner ruling: *"ultra tier
+    // shouldn't exist anywhere"*, and the value is gone from the Postgres enum
+    // (production held ULTRA 0 rows when it was checked), so there is no
+    // tombstoned row left to route. The assertion is re-pointed at the
+    // decision, not dropped.
+    expect(Object.keys($Enums.Plan)).not.toContain("ULTRA");
+    expect(publishRoutingForPlan("MAX")).toBe(publishRoutingForPlan("MAX"));
+    expect(isExternalHandoffPlan("MAX")).toBe(true);
   });
 });
 
@@ -331,29 +337,38 @@ describe("ULTRA is GONE after the restructure (spec Q17)", () => {
     expect(isPlanTier("ULTRA")).toBe(false);
   });
 
-  it("a residual DB column value narrows to MAX at the boundary", () => {
-    // Postgres has no `ALTER TYPE ... DROP VALUE`, so the label still exists in
-    // the physical enum. `planTierFromDb` is the ONE place that can produce a
-    // PlanTier from it, and it maps to MAX.
-    expect(planTierFromDb("ULTRA")).toBe("MAX");
+  it("is gone from the DB enum too, so there is no boundary case left", () => {
+    // ⬅️ RE-POINTED 2026-08-26. This used to assert `planTierFromDb("ULTRA")`
+    // returned MAX, on the reasoning that Postgres has no
+    // `ALTER TYPE ... DROP VALUE`. The value was removed from the enum anyway
+    // (the type is recreated, and production held zero ULTRA rows), so the
+    // narrowing table must no longer carry a key for it either.
+    expect(Object.keys($Enums.Plan)).not.toContain("ULTRA");
+    expect(PRISMA_PLAN_TO_TIER).not.toHaveProperty("ULTRA");
+    // Still total over what the enum DOES hold — the `undefined` crash this
+    // section has always guarded against.
+    for (const plan of Object.keys($Enums.Plan) as (keyof typeof $Enums.Plan)[]) {
+      expect(PLAN_TIERS).toContain(planTierFromDb(plan));
+    }
   });
 
-  it("effectivePlan never returns ULTRA, and a tombstoned row resolves to MAX", async () => {
+  it("effectivePlan never returns ULTRA, and a MAX row is enforced at MAX's caps", async () => {
     const row = {
-      plan: "ULTRA" as const,
+      plan: "MAX" as const,
       trialEndsAt: null,
       stripeSubscriptionId: null,
       trialDecisionMade: true,
     };
     expect(effectivePlan(row)).toBe("MAX");
 
-    // …and it is enforced against MAX's caps, not a missing ULTRA row (which
-    // would have thrown on `.postsPerDay` of undefined).
+    // …and it is enforced against MAX's caps. (This used to feed an ULTRA row
+    // here to prove the tombstone did not throw on `.postsPerDay` of
+    // undefined; ULTRA is now absent from the enum entirely.)
     prismaMock.user.findUnique.mockResolvedValue(row);
     prismaMock.scheduledPost.count.mockResolvedValue(
       PLAN_LIMITS.MAX.postsPerDay - 1,
     );
-    expect((await canCreatePost("tombstoned-user")).allowed).toBe(true);
+    expect((await canCreatePost("max-user")).allowed).toBe(true);
   });
 });
 

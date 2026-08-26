@@ -61,8 +61,15 @@ const POST = {
   refId: "g1",
 };
 
-/** Every plan the credit system must leave completely alone. */
-const NOT_METERED = ["LITE", "FREE", "ADMIN", "ULTRA"] as const;
+/**
+ * Every plan the credit system must leave completely alone.
+ *
+ * ⬅️ `ULTRA` REMOVED 2026-08-26 — owner ruling *"ultra tier shouldn't exist
+ * anywhere"*; the value is gone from the Prisma enum, so it is no longer a
+ * plan the credit system could be asked about. `CREDIT_METERED_PLANS` staying
+ * exactly `["MAX","PRO"]` is what still pins the rule.
+ */
+const NOT_METERED = ["LITE", "FREE", "ADMIN"] as const;
 
 describe("the credit policy table (owner spec Q7/Q8)", () => {
   it("meters PRO and MAX, and NOTHING else", () => {

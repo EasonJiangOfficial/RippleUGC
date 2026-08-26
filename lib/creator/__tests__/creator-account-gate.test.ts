@@ -253,12 +253,15 @@ describe("decideCreatorPlacement — recycle-denied (the anti-trial-recycle rail
     ).toEqual({ kind: "already-provisioned" });
   });
 
-  it("taint NEVER downgrades a re-homed ULTRA grant (sentinel-anchored) → already-provisioned", () => {
+  it("taint NEVER downgrades an operator-granted MAX (sentinel-anchored) → already-provisioned", () => {
     // Post-Q17 the row reads MAX + 'admin-override'. Same protection, reached
     // through the sentinel branch instead of a dedicated operator-tier branch.
+    // ⬅️ The fixture used to be a re-homed ULTRA row; the tier is gone from the
+    // Prisma enum entirely (owner, 2026-08-26), and MAX + the sentinel is
+    // exactly what such a row was migrated to.
     expect(
       decideCreatorPlacement(
-        snapshot({ plan: "ULTRA", stripeSubscriptionId: "admin-override" }),
+        snapshot({ plan: "MAX", stripeSubscriptionId: "admin-override" }),
         TAINTED,
       ),
     ).toEqual({ kind: "already-provisioned" });

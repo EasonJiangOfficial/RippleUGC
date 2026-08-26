@@ -298,7 +298,9 @@ describe("the charge itself", () => {
 
 // ═══════════════════════════════════════════════════════════════════════════
 describe("OWNER SPEC Q8 — a LITE creator is outside the credit system", () => {
-  it.each(["LITE", "FREE", "ADMIN", "ULTRA"] as const)(
+  // ⬅️ `ULTRA` dropped 2026-08-26 with the tier (owner ruling); it is no
+  // longer a value the plan column can hold.
+  it.each(["LITE", "FREE", "ADMIN"] as const)(
     "%s schedules a post with NO charge, NO block, and NO credit row of any kind",
     async (plan) => {
       const create = insert("post_lite");
