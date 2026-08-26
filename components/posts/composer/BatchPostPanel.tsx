@@ -860,6 +860,8 @@ export function BatchPostPanel({
       <Card className="p-5 sm:p-6">
         {screen === "source" && (
           <BatchSourceScreen
+            heading="Upload your finished videos"
+            subtitle="Drop in every cut that is ready to go out. Each one becomes its own scheduled post."
             source={source}
             onSource={setSource}
             items={items}
