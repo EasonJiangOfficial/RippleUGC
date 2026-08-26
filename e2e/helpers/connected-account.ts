@@ -63,6 +63,13 @@ export async function connectAccountForTestUser(): Promise<void> {
         userId: user.id,
         platform: "INSTAGRAM",
         platformUserId: FIXTURE_PLATFORM_USER_ID,
+        // Explicit, even though the schema default META_DIRECT happens to be
+        // correct for INSTAGRAM. Leaning on that default is how a FACEBOOK or
+        // TIKTOK fixture becomes a permanently-unusable row — META_DIRECT
+        // serves INSTAGRAM only, so every publish and sync throws
+        // PROVIDER_PLATFORM_MISMATCH. Guarded by
+        // lib/accounts/__tests__/no-unusable-live-accounts-guard.test.ts.
+        provider: "META_DIRECT",
         username: "e2e_fixture_account",
         // Never a real credential. Nothing in these specs calls a platform
         // API; the row exists only to be counted.

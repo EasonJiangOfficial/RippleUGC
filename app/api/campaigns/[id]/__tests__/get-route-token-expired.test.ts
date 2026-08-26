@@ -145,7 +145,12 @@ describe("GET /api/campaigns/[id] — tokenExpired for PFM accounts", () => {
             platform: "INSTAGRAM",
             username: "creator2",
             platformUserId: "ig-1",
-            provider: "INSTAGRAM",
+            // META_DIRECT, not "INSTAGRAM". This fixture used to read
+            // `provider: "INSTAGRAM"` — a PLATFORM name in a PROVIDER field,
+            // which names no provider at all. Nothing caught it because the
+            // predicate only ever looked at `tokenExpiresAt` for non-PFM rows.
+            // The assertion below is untouched; only the fixture is now legal.
+            provider: "META_DIRECT",
             // Direct provider: needsReauthAt is set (shouldn't matter — only
             // PFM rows read it), but tokenExpiresAt is in the future.
             tokenExpiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24 * 30),

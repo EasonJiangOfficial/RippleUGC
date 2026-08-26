@@ -19,7 +19,16 @@ export type LiveAccountCard = {
   provider: string;
   tokenExpiresAt: Date | null;
   needsReauthAt: Date | null;
-  userId?: string;
+  /**
+   * REQUIRED, deliberately. It used to be optional with a `?? ""` fallback in
+   * `groupKey`, which meant a multi-user caller that forgot `userId: true` in
+   * its Prisma select would silently merge two creators' identically-handled
+   * accounts into one card. No caller does that today; making the field
+   * mandatory is what keeps it that way — the next one fails to compile.
+   * A single-user caller passes its own scoping id (see
+   * app/api/accounts/route.ts).
+   */
+  userId: string;
 };
 
 /** Trim, strip leading @, lowercase — same identity retire-superseded uses. */
@@ -31,7 +40,7 @@ function groupKey(row: LiveAccountCard): string {
   const handle = cardHandle(row.username);
   // Nameless rows are not the same account; never fold them together.
   if (!handle) return `__id:${row.id}`;
-  return `${row.userId ?? ""}:${row.platform}:${handle}`;
+  return `${row.userId}:${row.platform}:${handle}`;
 }
 
 function preferUsableCredential<T extends LiveAccountCard>(a: T, b: T): T {
@@ -43,7 +52,10 @@ function preferUsableCredential<T extends LiveAccountCard>(a: T, b: T): T {
   if (aLiveProvider !== bLiveProvider) {
     return aLiveProvider > bLiveProvider ? a : b;
   }
-  return a;
+  // Full tie. Callers order by `platform` only, which is not a total order, so
+  // "first wins" makes the survivor depend on whatever order the DB returned.
+  // Break on id so the same two rows always collapse to the same card.
+  return a.id <= b.id ? a : b;
 }
 
 /**
