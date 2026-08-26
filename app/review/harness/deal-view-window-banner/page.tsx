@@ -11,6 +11,7 @@ import { DealViewWindowBanner } from "@/components/campaigns/DealViewWindowBanne
  * Gated out of production, like every other /review/harness route.
  *
  * ?state=shown|hidden
+ * ?atRiskViews=<n>  drift exposure the dismissal baselines against
  */
 function Inner() {
   if (process.env.NODE_ENV === "production") notFound();
@@ -18,6 +19,7 @@ function Inner() {
   const params = useSearchParams();
   const shown = params.get("state") !== "hidden";
   const dealId = params.get("dealId") ?? "harness-deal";
+  const atRiskViews = Number(params.get("atRiskViews") ?? "100000");
 
   return (
     <div className="min-h-[100dvh] bg-[var(--background)] px-6 py-8 text-themed">
@@ -27,7 +29,11 @@ function Inner() {
           <h1 className="text-2xl font-bold text-themed">Phrasly</h1>
         </div>
 
-        <DealViewWindowBanner visible={shown} dealId={dealId} />
+        <DealViewWindowBanner
+          visible={shown}
+          dealId={dealId}
+          atRiskViews={Number.isFinite(atRiskViews) ? atRiskViews : 0}
+        />
 
         <div className="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {[

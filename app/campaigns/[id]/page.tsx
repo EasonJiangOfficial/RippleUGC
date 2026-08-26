@@ -31,7 +31,7 @@ import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
 import { CreatorPayoutPrompt } from "@/components/creator/CreatorPayoutPrompt";
 import { RequiredPlatformsNudge } from "@/components/creator/RequiredPlatformsNudge";
 import { DealViewWindowBanner } from "@/components/campaigns/DealViewWindowBanner";
-import { shouldShowDealViewWindowBanner } from "@/lib/campaigns/deal-view-window";
+import { dealViewWindowRisk } from "@/lib/campaigns/deal-view-window";
 import { resolveViewFreezeDays } from "@/lib/view-freeze";
 import { parseBrandThemeColors, readableForeground } from "@/lib/brand-theme";
 import { isFinishedCampaignPostStatus } from "@/lib/campaigns/scheduled-post-window";
@@ -1779,17 +1779,20 @@ export default function CampaignDetailPage() {
     // a campaign rate edit that changes the view minimum has to recompute.
   }, [campaignVideos, payPerVideo, bonusTiers, bonusMode, campaign?.basePayMinViews, cpmRateVal, cpmViewUnitVal, cpmCapViewsVal, cpmTiersVal, cpmModeVal, cpmMinViewsVal, campaign?.viewAggregationMode]);
 
-  const showViewWindowBanner = useMemo(() => {
-    if (!campaign) return false;
+  // Both the banner's visibility AND the exposure its dismissal baselines
+  // against come from one pass — see deal-view-window-dismiss.ts.
+  const viewWindowRisk = useMemo(() => {
+    if (!campaign) return { atRiskPosts: 0, atRiskViews: 0 };
     const freezeDays =
       effectiveViewFreezeDays ??
       resolveViewFreezeDays(campaign.viewFreezeDays, null);
-    return shouldShowDealViewWindowBanner({
+    return dealViewWindowRisk({
       posts: campaignVideos.flatMap((video) => video.posts),
       dealCreatedAt: campaign.createdAt,
       freezeDays,
     });
   }, [campaign, campaignVideos, effectiveViewFreezeDays]);
+  const showViewWindowBanner = viewWindowRisk.atRiskPosts > 0;
   // Retainer (Stack 2): the campaign's fixed PER-PAY-CYCLE amount, paid to
   // every active roster member regardless of views. retainerAmount arrives as
   // a Decimal (may be a string) and is inactive unless enabled AND > 0 —
@@ -2214,6 +2217,7 @@ export default function CampaignDetailPage() {
       <DealViewWindowBanner
         visible={showViewWindowBanner}
         dealId={campaign.id}
+        atRiskViews={viewWindowRisk.atRiskViews}
       />
 
       {/* Brand onboarding documents (only for brand campaigns) */}

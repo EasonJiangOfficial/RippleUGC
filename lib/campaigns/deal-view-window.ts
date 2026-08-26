@@ -21,6 +21,8 @@ import { differenceInDays } from "date-fns";
 export type DealViewWindowPost = {
   postedAt: Date | string | null;
   platform?: string;
+  /** Lifetime views as last synced. Absent or invalid counts as 0. */
+  viewCount?: number | null;
 };
 
 function asDate(value: Date | string): Date | null {
@@ -46,7 +48,28 @@ export function isPostViewsFrozen(
  * Hide when there are no dated posts, or every dated post was made on or
  * after the deal was created AND is still inside the trackable window.
  */
-export function shouldShowDealViewWindowBanner({
+export function shouldShowDealViewWindowBanner(args: {
+  posts: ReadonlyArray<DealViewWindowPost>;
+  dealCreatedAt: Date | string;
+  freezeDays: number;
+  now?: Date;
+}): boolean {
+  return dealViewWindowRisk(args).atRiskPosts > 0;
+}
+
+/**
+ * The SUBSTANCE behind the banner: how many connected posts are at risk of
+ * earnings drift, and how many views those posts carry.
+ *
+ * `atRiskViews` is the drift EXPOSURE — the view total whose earnings the
+ * page can no longer reconcile against payout-time numbers. It is what the
+ * dismissal baselines against (lib/campaigns/deal-view-window-dismiss.ts):
+ * dismiss is permanent until this figure grows materially, i.e. until posts
+ * carrying real views newly entered the at-risk set. A frozen post's
+ * viewCount stops moving (the sync paths honour `viewsFrozen`), so this
+ * number only climbs when there is genuinely new drift to warn about.
+ */
+export function dealViewWindowRisk({
   posts,
   dealCreatedAt,
   freezeDays,
@@ -56,17 +79,24 @@ export function shouldShowDealViewWindowBanner({
   dealCreatedAt: Date | string;
   freezeDays: number;
   now?: Date;
-}): boolean {
+}): { atRiskPosts: number; atRiskViews: number } {
   const dealAt = asDate(dealCreatedAt);
-  if (!dealAt) return false;
+  if (!dealAt) return { atRiskPosts: 0, atRiskViews: 0 };
 
-  return posts.some((post) => {
-    if (post.postedAt == null) return false;
+  let atRiskPosts = 0;
+  let atRiskViews = 0;
+  for (const post of posts) {
+    if (post.postedAt == null) continue;
     const postedAt = asDate(post.postedAt);
-    if (!postedAt) return false;
-    return (
+    if (!postedAt) continue;
+    if (
       postedAt.getTime() < dealAt.getTime() ||
       isPostViewsFrozen(postedAt, freezeDays, now)
-    );
-  });
+    ) {
+      atRiskPosts += 1;
+      const views = Number(post.viewCount);
+      if (Number.isFinite(views) && views > 0) atRiskViews += views;
+    }
+  }
+  return { atRiskPosts, atRiskViews };
 }
