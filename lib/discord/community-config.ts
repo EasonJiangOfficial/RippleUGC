@@ -18,9 +18,6 @@
  * PRISMA-FREE / FETCH-FREE / next-FREE: this module reads process.env and
  * nothing else, so both the Next app and the Railway worker can import it.
  */
-import { isSnowflake } from "./link-state";
-
-export { isSnowflake };
 
 /** Env var names for the MEMBERSHIP check, in the order a failure reports them. */
 export const DISCORD_MEMBERSHIP_ENV_VARS = [
@@ -338,4 +335,94 @@ export function categoryEnvVarFor(
   return kind === "support"
     ? "DISCORD_COMMUNITY_MEMBER_CATEGORY_ID"
     : "DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID";
+}
+
+export const DEFAULT_DISCORD_COMMUNITY_INVITE_URL = "https://discord.gg/WvJnGbxJ6p";
+
+/**
+ * A Discord snowflake is a 64-bit id rendered as decimal digits. Discord's
+ * oldest ids are 17 digits and new ones are 19-20; we accept 15-21 so this
+ * never becomes the reason a valid id is rejected, while still refusing
+ * mentions, names and empty strings.
+ */
+export function isSnowflake(value: unknown): value is string {
+  return typeof value === "string" && /^\d{15,21}$/.test(value);
+}
+
+/** The invite link shown to a creator who has to join before auto-editing. */
+export function discordCommunityInviteUrl(): string {
+  return readTrimmed("DISCORD_COMMUNITY_INVITE_URL") ?? DEFAULT_DISCORD_COMMUNITY_INVITE_URL;
+}
+
+/**
+ * ─── The OWNER-ONLY alert channel (owner 2026-08-14) ───────────────────────
+ *
+ * Owner, verbatim: *"when the editor hits the request button it should ping me
+ * in the discord, their paypal email, and how much I owe them"*.
+ *
+ * ⚠️ THIS CHANNEL RECEIVES AN EDITOR'S REAL PAYPAL ADDRESS. That is PII, and
+ * the destination is therefore an EXPLICIT operator decision with NO default
+ * and NO fallback. There is no "well, post it in the community channel" path:
+ * unset means the ping is skipped and the omission is reported, because the
+ * only thing worse than the owner missing a Discord ping is several hundred
+ * editors reading each other's payout addresses. The owner still gets the
+ * email (`lib/editor/withdrawal-notify.ts`) either way.
+ *
+ * ⛔ NOTHING IN THIS REPO CAN VERIFY A DISCORD CHANNEL'S PERMISSIONS OFFLINE.
+ * What CAN be verified is that the operator has not pointed it at a channel
+ * this product itself creates for members — see
+ * `lib/discord/owner-alert.ts`'s `assertNotAMemberVisibleChannel`.
+ */
+export function discordOwnerAlertChannelId(): string | null {
+  const raw = readTrimmed("DISCORD_OWNER_ALERT_CHANNEL_ID");
+  return isSnowflake(raw) ? raw : null;
+}
+
+/**
+ * The owner's own Discord user id, so the ping is an actual @mention rather
+ * than a message he has to notice. OPTIONAL: without it the message still
+ * lands in the owner-only channel, it just does not light up his client.
+ */
+export function discordOwnerUserId(): string | null {
+  const raw = readTrimmed("DISCORD_OWNER_USER_ID");
+  return isSnowflake(raw) ? raw : null;
+}
+
+/**
+ * ─── The PER-USER identity link (a THIRD config set) ───────────────────────
+ *
+ * The two sets above answer "can the bot look a member up?" and "can it
+ * provision a channel?". Neither answers "can a creator START the link flow?",
+ * which needs an entirely different pair: the OAuth app credentials
+ * (app/api/oauth/discord/link) and NEXTAUTH_SECRET (to sign the state).
+ *
+ * The settings card asks this BEFORE it offers a Connect button — an
+ * unconfigured deployment must say so in place, not send the creator to a
+ * route that answers with a 503 JSON blob they cannot read.
+ *
+ * DISCORD_CLIENT_ID is listed (not DISCORD_APP_ID) because that is the name in
+ * `.env.example`; DISCORD_APP_ID is accepted as an alias exactly as the link
+ * route accepts it. NOTE the deliberate ASYMMETRY with the guild id: a client
+ * id is NOT validated as a snowflake here, because the link route does not
+ * validate it either and inventing a stricter rule in one of two places is how
+ * a deployment ends up "configured" for one caller and not the other.
+ */
+export const DISCORD_LINK_ENV_VARS = ["DISCORD_CLIENT_ID", "NEXTAUTH_SECRET"] as const;
+
+/** The OAuth client id for the per-user link, or null. Accepts the alias. */
+export function discordLinkClientId(): string | null {
+  return readTrimmed("DISCORD_CLIENT_ID") ?? readTrimmed("DISCORD_APP_ID");
+}
+
+/** Names (fixed order) of link env vars missing or blank right now. */
+export function missingDiscordLinkEnvVars(): string[] {
+  const missing: string[] = [];
+  if (discordLinkClientId() === null) missing.push("DISCORD_CLIENT_ID");
+  if (readTrimmed("NEXTAUTH_SECRET") === null) missing.push("NEXTAUTH_SECRET");
+  return missing;
+}
+
+/** True when a creator can actually be sent into the Discord consent screen. */
+export function isDiscordLinkConfigured(): boolean {
+  return missingDiscordLinkEnvVars().length === 0;
 }

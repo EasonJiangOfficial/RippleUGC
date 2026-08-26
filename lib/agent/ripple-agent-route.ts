@@ -52,6 +52,7 @@
  * PURE — no React, no Prisma, no network — so the panel can route BEFORE it
  * posts anything, and so every rule below is unit-testable directly.
  */
+import type { AskRetrievalContext } from "@/lib/inspiration/ask";
 import { classifyAskEntityIntent } from "@/lib/inspiration/ask-intent";
 
 /**
@@ -256,4 +257,57 @@ export function rippleAgentAccess(plan: {
  */
 export function referencesSpecificVideos(question: string): boolean {
   return PASTED_VIDEO_LINK.test(question);
+}
+
+/**
+ * How many citations a LIMITED (paying LITE) research answer may retrieve.
+ *
+ * "LITE can look, PRO/MAX can act" is the line, and the depth of the look is
+ * the second half of it. Applied by slicing the retrieval context AFTER
+ * retrieval (see `capAskContext` in lib/inspiration/ask.ts) rather than by
+ * narrowing the queries, so the citation numbering stays 1..N and the LITE
+ * answer is a genuine prefix of the PRO answer instead of a differently-ranked
+ * one.
+ */
+export const LIMITED_ASK_CITATION_CAP = 3;
+
+/**
+ * Trim a retrieval context to its first `max` citations — the LOOK-BUT-DO-NOT-
+ * ACT half of the LIMITED tier.
+ *
+ * ═══ WHY A SLICE, AND NOT NARROWER QUERIES ═════════════════════════════════
+ * `retrieveAskContext` stitches `citations` and `videoBlocks`/`contextBlocks`
+ * together in ONE pass with a single 1-based numbering (the loop at the end of
+ * that function), so index `i` of one array is always index `i` of the other.
+ * Slicing both to the same length therefore leaves the numbering a contiguous
+ * 1..max and the `[n]` markers in the answer still resolve. Passing a per-tier
+ * K down into the three retrieval paths instead would have changed which rows
+ * RANK, so a LIMITED answer would be a differently-ordered answer rather than
+ * a shorter one, and every widen/floor/weak-match flag in the scope note would
+ * have to be re-derived for the smaller set.
+ *
+ * `scopeNote`, `widened`, `timeWindow` and `intent` are carried through
+ * untouched on purpose: they describe how the retrieval was PERFORMED, and it
+ * was performed identically. A LIMITED answer must still say "nothing matched
+ * those words" when nothing did.
+ *
+ * A context already at or under the cap is returned as-is, so the full-agent
+ * path costs nothing.
+ *
+ * It lives HERE rather than beside `retrieveAskContext` because it is pure and
+ * that module is not: keeping it out of `lib/inspiration/ask.ts` is what lets
+ * the route's own tests exercise the real cap while still stubbing retrieval.
+ */
+export function capAskContext(
+  context: AskRetrievalContext,
+  max: number,
+): AskRetrievalContext {
+  if (max < 0 || context.citations.length <= max) return context;
+  const blocks = context.videoBlocks.slice(0, max);
+  return {
+    ...context,
+    citations: context.citations.slice(0, max),
+    videoBlocks: blocks,
+    contextBlocks: blocks,
+  };
 }

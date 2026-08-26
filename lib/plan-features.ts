@@ -25,7 +25,20 @@
  * there; `SoldTier` exists to make that a compile error.
  */
 
-export type Plan = "FREE" | "PRO" | "MAX" | "ADMIN";
+// Aliased to the ONE canonical union (lib/plan-tiers.ts) — this used to be a
+// fourth hand-written copy of the Prisma enum. `import type` only, so nothing
+// from @prisma/client reaches the client bundles that import this module.
+import {
+  BOOSTED_BENEFIT_HEADLINE,
+  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+  INCLUDED_BOOSTED_CAMPAIGNS,
+} from "@/lib/plan/boosted-campaigns";
+import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
+import {
+  PLANNER_RUNWAY_ROWS_MAX,
+  PREMIUM_POST_CREDITS,
+} from "@/lib/plan/max-benefits";
+import type { PlanTier } from "@/lib/plan-tiers";
 
 export type { PlanTier } from "@/lib/plan-tiers";
 export type Plan = import("@/lib/plan-tiers").PlanTier;
@@ -158,7 +171,228 @@ export const PLAN_LIMITS = {
     postsPerDay: 40,
     refreshesPerDay: 1,
   },
-} as const satisfies Record<"free" | "pro" | "max", PlanLimit>;
+  /**
+   * `postsPerDay` 60 — OWNER, 2026-08-08: *"for pro do 60"* (his first message
+   * said 70; he corrected it in the same conversation, and also confirmed
+   * *"70/100 is per day"*, i.e. these are DAILY caps, not monthly). An INCREASE
+   * from 10.
+   *
+   * ⚠️ THIS COUNTS API POSTS ONLY, AND IT IS NOT A CREDIT BUDGET. PRO's 90
+   * monthly credits (lib/credits/plans.ts) buy PREMIUM posts, edits and extra
+   * boosted campaigns; they place no bound at all on API posting. The two must not
+   * be reconciled with each other — that arithmetic ("100 credits ≈ 3.3
+   * posts/day, so LITE must stay near that") is what held the LITE row at 3,
+   * and it was reasoning about the wrong rail.
+   *
+   * `campaigns` is `Infinity` — see the LITE row: normal campaigns cost Ripple
+   * nothing, so every sold tier gets unlimited ones. `refreshesPerDay` is
+   * UNCHANGED; the owner gave posts/day and campaigns.
+   */
+  pro: {
+    campaigns: Infinity,
+    postsPerDay: 60,
+    refreshesPerDay: 3,
+  },
+  /**
+   * `postsPerDay` 100 — OWNER, 2026-08-08: *"for max do 100"*, *"70/100 is per
+   * day"*. An INCREASE from 40. Same note as PRO: this is the API rail, and
+   * MAX's 190 monthly credits are a separate budget for the PREMIUM rail.
+   */
+  max: {
+    campaigns: Infinity,
+    postsPerDay: 100,
+    refreshesPerDay: 5,
+  },
+} as const satisfies Record<"free" | "lite" | "pro" | "max", PlanLimit>;
+
+/**
+ * ✅ RESOLVED 2026-08-08 — `false`. `PLAN_LIMITS.lite.postsPerDay` is now the
+ * owner's number, not a fail-closed floor: *"for lite keep it at 40 posts a day
+ * on api posting"*.
+ *
+ * KEPT, NOT DELETED, and kept as `false` rather than removed, for two reasons:
+ * the flag is what the marketing surfaces in lib/pricing-display.ts point at
+ * when they explain where LITE's bullets come from, and flipping it back to
+ * `true` is the correct move if a future tier is ever introduced on a floor
+ * again. Nothing branches on it; it is documentation with a type.
+ *
+ * ⚠️ IT SAYS THE **METERING SURFACE** IS DECIDED — NOT EVERY FIELD ON THE ROW.
+ * `postsPerDay` (40) and `campaigns` (unlimited) are both the owner's, and
+ * together they are the whole bound on the tier: LITE is outside the credit
+ * system, so nothing else limits it. `refreshesPerDay` (0) is STILL
+ * agent-chosen and still flagged individually in the per-field notes above —
+ * it is a provider-cost decision, not a metering one.
+ */
+export const LITE_LIMITS_ARE_PROVISIONAL = false;
+
+/**
+ * LITE REPLACED FREE in `PLAN_FEATURES` below (2026-07-31).
+ *
+ * `PLAN_FEATURES` is the MARKETED comparison table rendered on the landing
+ * pricing cards, the post-trial decide page, and the in-app pricing page. It
+ * shows exactly the tiers on sale, so the columns are now LITE / PRO / MAX.
+ *
+ * ═══ ⚠️ THE `lite:` COLUMN WAS REWRITTEN ON 2026-08-15 (OWNER) ═════════════
+ * This header used to read: *"EVERY `lite:` VALUE BELOW IS `false` OR THE
+ * FLOOR, AND THAT IS DELIBERATE"*, on the reasoning that LITE sits outside the
+ * credit system (spec Q8) and outside `PRO_TIER_PLANS`. The owner has now drawn
+ * the line somewhere else entirely:
+ *
+ *   *"make sure the lite plan has the inspiration library and basically all the
+ *    features unlocked except the boosted campaigns and posting"*
+ *   — asked whether that included the AI features that cost real money per use:
+ *   *"Yes — give LITE everything except boosted."*
+ *   — asked whether LITE may request an edit, given editing costs 4 credits and
+ *     LITE can never hold credits: *"No — credit-metered things stay PRO+."*
+ *
+ * SO THE LINE IS: **software features on every sold tier; credit-metered
+ * services and human fulfilment are not.** The old reasoning conflated the two
+ * — "LITE has no credits" is a true statement about editing and premium
+ * posting, and simply not an argument about the inspiration scraper, which
+ * costs a provider call and no credits on any tier.
+ *
+ * The entitlement side moved WITH this table, in the same commit, and it moved
+ * by ADDING A PREDICATE rather than by widening `PRO_TIER_PLANS`:
+ * `SOFTWARE_FEATURE_PLANS` / `isSoftwareFeatureEligible` /
+ * `requireSoftwareFeatureUser` (lib/plan-entitlement.ts, lib/plan.ts) admit
+ * LITE; `PRO_TIER_PLANS` was left alone because the VA seats still key off it
+ * and widening it would have handed LITE a human being's working hours.
+ *
+ * WHAT IS STILL `false` FOR LITE, AND WHY IT IS NOT NEGOTIABLE:
+ *   · Boosted campaigns — the owner's explicit exclusion and the paid
+ *     differentiator. A person warms the accounts up and posts by hand.
+ *   · The credits row — LITE is OUTSIDE the credit system, not on a zero
+ *     balance (lib/credits/plans.ts, and `lite-not-metered.test.ts` pins it).
+ *     Editing (4 credits) and premium posting (0.5/platform) are unreachable in
+ *     consequence, not by a separate gate.
+ *   · Planner runway — additive MAX-only, never existed for any other tier.
+ *
+ * The rule that governs this table is UNCHANGED and now cuts both ways: a row
+ * must never claim more than the gate allows, and never less. Before flipping a
+ * `lite:` cell, check the route actually admits `SOFTWARE_FEATURE_PLANS` — a
+ * source-scan guard (lib/__tests__/lite-matrix-matches-gates.test.ts) fails the
+ * build when a row says `true` and its gate still says `requireProUser`.
+ *
+ * ⚠️ PRO vs MAX: spec Q17 says the two are "differentiated by credit volume
+ * only, not by feature access". As of 2026-08 that is TRUE of the FEATURE rows
+ * below — the owner directed it explicitly ("make sure the pro and max plans
+ * have access to the same things now — insp section, auto editing, auto
+ * posting, all the features"), on the finding that every current PRO and MAX
+ * subscriber is on the SAME legacy $49/mo plan. The research agent, AI Video
+ * Feedback and Discord/Slack auto-feedback gates were widened to PRO-or-above
+ * in the same commit that flipped their `pro:` columns here.
+ *
+ * ONE ROW IS STILL NOT FLAT, AND IT IS DELIBERATE:
+ *   · The NUMERIC rows (campaigns, posts/day, view refreshes) still differ.
+ *     Those are QUOTA, not feature access, and they mirror `PLAN_LIMITS` which
+ *     the enforcement side still applies. "Same features" ≠ "same quota" — the
+ *     credit allotment (PRO 90 / MAX 190, lib/credits/plans.ts) is the same
+ *     axis. As of 2026-08-08 BOTH are owner numbers: posts/day 60 vs 100, and
+ *     the allotments re-derived from the partner's and the editor's real costs.
+ *     A THIRD numeric axis joined them — bundled boosted campaigns, PRO 1 vs
+ *     MAX 3 (lib/plan/boosted-campaigns.ts) — which is where campaign volume
+ *     went when the free kind became unlimited.
+ *
+ * "Creator portfolio website" WAS the second one — a "$50 one-time" string for
+ * Lite/Pro against "Included free" for Max, held open as spec Q17 item 3. The
+ * owner closed it on 2026-08-08: "For the free portfolio just include that in
+ * the plans. It shouldn't cost anything. Remove the $50 or payment thing." It
+ * is now a flat boolean `true` on every tier, and the $50 charge behind it has
+ * been removed from the tree entirely (lib/portfolio/entitlement.ts).
+ *
+ * A row here must never claim MORE than the gate allows, and must never claim
+ * LESS either — a PRO customer reading `false` beside a feature their plan now
+ * unlocks is a page that lies in the other direction.
+ */
+
+/**
+ * Render the campaigns cell. `Infinity` is a real, deliberate value in
+ * `PLAN_LIMITS` (normal campaigns cost Ripple nothing), and `${Infinity}` in a
+ * template literal prints the word "Infinity" — so the formatting lives in one
+ * function rather than being a bug waiting at three call sites.
+ */
+function campaignsCell(count: number): string {
+  if (count === Infinity) return "Unlimited";
+  return count === 1 ? "1 campaign" : `${count} campaigns`;
+}
+
+/**
+ * "1 included, then 50 credits/mo each" — both halves DERIVED, never re-typed.
+ * The inclusion is the owner's bundling decision (and real money: $25/month of
+ * partner cost per bundled campaign) and the price is the rate table.
+ *
+ * Returns `false` — the table's "not available" value — for a tier that includes
+ * none, because on those tiers it is not "0 included" but genuinely unreachable:
+ * LITE/FREE/ADMIN have no premium rail at all
+ * (`boostedCampaignEntitlement` returns 0 for them however many add-ons they
+ * hold), so a cell reading "0 included, then 50 credits/mo each" would advertise
+ * a purchase that cannot be made.
+ */
+function boostedCampaignsCell(tier: PlanTier): string | boolean {
+  const included = INCLUDED_BOOSTED_CAMPAIGNS[tier];
+  if (included === 0) return false;
+  return `${included} included, then ${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits/mo each`;
+}
+
+/**
+ * Render the monthly credit allotment cell.
+ *
+ * `false` for LITE is NOT "0 credits" — it is the one thing this codebase most
+ * insists on (lib/credits/plans.ts): LITE is OUTSIDE the credit system
+ * entirely, so `MONTHLY_CREDIT_ALLOTMENT` has deliberately no LITE key at all
+ * and a cell reading "0 credits" would model it as an empty balance, which is
+ * exactly the misreading that would block every LITE user with
+ * INSUFFICIENT_CREDITS the day the credit gate goes live.
+ *
+ * DERIVED from the allotment record, so the owner's 90/190 can never be
+ * re-typed here and drift from what the ledger actually grants.
+ */
+function creditsCell(tier: "LITE" | "PRO" | "MAX"): string | boolean {
+  const allotment = MONTHLY_CREDIT_ALLOTMENT[tier as "PRO" | "MAX"];
+  if (allotment === undefined) return false;
+  return `${allotment} credits / month`;
+}
+
+/**
+ * ═══ THE TWO RAILS, IN ONE SENTENCE, FOR EVERY PRICING SURFACE ═════════════
+ *
+ * The single most important thing a buyer must understand about V2 pricing, and
+ * the thing every surface omitted until 2026-08-08: **there are two fulfilment
+ * rails and only one of them costs credits.**
+ *
+ *   API RAIL      Post-for-Me. Scheduling and auto-posting to every platform.
+ *                 On EVERY plan including LITE, bounded only by
+ *                 `PLAN_LIMITS[plan].postsPerDay`, and priced at ZERO credits —
+ *                 `POST` was REMOVED from the rate table in v2, not zeroed
+ *                 (lib/credits/rates.ts), so there is no price to charge.
+ *   PREMIUM RAIL  The partner's phone farm: the account is warmed up and the
+ *                 post is placed by hand. OPT-IN, per post, PRO/MAX only
+ *                 (lib/plan/publish-routing.ts), and the ONLY posting that
+ *                 spends credits.
+ *
+ * Credits therefore buy exactly two things — the premium rail and editing — and
+ * a customer who never opts in never spends one. A pricing page that presents
+ * credits as "your posting budget" is describing a product we do not sell.
+ *
+ * ═══ ⛳ IT IS WRITTEN IN CUSTOMER LANGUAGE, NOT SUPPLIER LANGUAGE ═══════════
+ * Through 2026-08-15 this sentence told a paying customer their credits were
+ * "only for the phone-farm rail (warm up + post by hand)". "Phone farm" is how
+ * we describe our own SUPPLY — the docblock above still uses it, correctly,
+ * because a docblock is read by us. The STRING is read by a buyer on
+ * app/page.tsx, /pricing, /pricing/decide and the campaign wizard, and what a
+ * buyer needs to know is what they GET, not how we source it.
+ *
+ * The replacement is not a new phrasing: the benefit half is `BOOSTED_BENEFIT_
+ * HEADLINE` itself (lib/plan/boosted-campaigns.ts), IMPORTED rather than
+ * re-typed, so this surface and the campaign wizard make the customer the
+ * identical promise and cannot drift apart later. Pinned by
+ * lib/__tests__/pricing-two-rails-honesty.test.ts, which fails both on supplier
+ * vocabulary reappearing AND on the benefit sentence being replaced by a
+ * private wording of the same promise.
+ */
+export const PLAN_RAILS_SUMMARY =
+  "Auto-posting through the API is free on every plan: credits are only for " +
+  `hands-on posting and for editing. ${BOOSTED_BENEFIT_HEADLINE}`;
 
 export const PLAN_FEATURES: readonly PlanFeature[] = [
   {
@@ -169,11 +403,18 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     max: true,
   },
   {
+    // ⬅️ 2026-08-08: no longer a per-tier NUMBER. A normal campaign is API
+    // posting only and costs Ripple $0, so all three tiers are `Infinity` in
+    // PLAN_LIMITS and rendering `${Infinity} campaigns` would literally print
+    // "Infinity campaigns". Still DERIVED from the table rather than a flat
+    // string, so re-capping a tier shows up here automatically.
+    // ⬅️ RENAMED "Campaigns" → "UGC Deals" on production (2026-08). Product-wide
+    // rename; the surfaces (app/posts/create, app/admin) all say UGC Deals now.
     feature: "UGC Deals",
     name: "UGC Deals",
-    free: `${PLAN_LIMITS.free.campaigns} UGC deal`,
-    pro: `${PLAN_LIMITS.pro.campaigns} UGC deals`,
-    max: `${PLAN_LIMITS.max.campaigns} UGC deals`,
+    lite: campaignsCell(PLAN_LIMITS.lite.campaigns),
+    pro: campaignsCell(PLAN_LIMITS.pro.campaigns),
+    max: campaignsCell(PLAN_LIMITS.max.campaigns),
   },
   {
     // The one campaign axis that DOES cost money — the partner's phone farm
@@ -317,12 +558,34 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     max: true,
   },
   {
-    // Portfolio Maker is included free on EVERY plan since 2026-08-08 — see
-    // lib/portfolio/entitlement.ts. There is no paid tier of it left.
+    // Included free on EVERY plan since 2026-08-08 — the one-time charge is
+    // gone, not merely waived. See lib/portfolio/entitlement.ts (spec Q17 §3,
+    // resolved). A price string here would re-advertise a charge that no code
+    // path can take.
     feature: "Creator portfolio website",
     name: "Creator portfolio website",
-    free: "Included free",
-    pro: "Included free",
-    max: "Included free",
+    lite: true,
+    pro: true,
+    max: true,
+  },
+  {
+    // ⬅️ THE FIRST MAX-ONLY ROW SINCE THE 2026-08 PARITY PASS, AND IT IS
+    // ADDITIVE. `lite`/`pro` are `false` because the allowance did not exist
+    // for ANY tier before this row did — LITE and PRO keep the exact same 30
+    // open slots per campaign they have always had
+    // (`PLANNER_RUNWAY_ROWS_BASE`), and a guard
+    // (lib/plan/__tests__/max-benefits.test.ts) pins that 30 so it can never be
+    // lowered to flatter this row.
+    //
+    // Why it is worth a row at all: `ensureDailyRows` pre-creates empty,
+    // fillable planner slots per campaign and stops at the runway. 30 was sized
+    // as "ten days at 3/day" — for a MAX creator entitled to 100 API posts a
+    // day it is about two hours of one campaign. Marginal cost to Ripple: zero
+    // (empty Postgres rows with no video, no targets and no publish job).
+    feature: "Planner runway: open slots held per campaign",
+    name: "Planner runway: open slots held per campaign",
+    lite: false,
+    pro: false,
+    max: `${PLANNER_RUNWAY_ROWS_MAX} slots`,
   },
 ] as const;

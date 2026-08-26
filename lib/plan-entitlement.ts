@@ -32,7 +32,12 @@
 import type { Plan as PrismaPlan } from "@prisma/client";
 
 import { type PlanTier, planTierFromDb } from "@/lib/plan-tiers";
-import { isTrialFunded, needsTrialDecision } from "@/lib/trial-gate";
+import {
+  isTrialFunded,
+  needsTrialDecision,
+  TRIAL_POSTS_SELECT,
+  type TrialCountedPost,
+} from "@/lib/trial-gate";
 
 /** The app-level plan union. Aliased so this module reads standalone. */
 export type Plan = PlanTier;
@@ -100,6 +105,14 @@ export interface EffectivePlanUser {
    * flips this to FREE. A Prisma `select` cannot supply it.
    */
   trialPostsPublished?: number | null;
+  /**
+   * The trial window's start (production, 2026-08). Absent means "count the
+   * whole lifetime", which is what a fresh signup wants — see
+   * `countTrialPostsPublished` in lib/trial-gate.ts.
+   */
+  creatorTrialGrantedAt?: Date | null;
+  /** The at-most-five settled posts from `TRIAL_POSTS_SELECT`. */
+  scheduledPosts?: readonly TrialCountedPost[] | null;
 }
 
 export const EFFECTIVE_PLAN_SELECT = {
@@ -107,6 +120,11 @@ export const EFFECTIVE_PLAN_SELECT = {
   trialEndsAt: true,
   stripeSubscriptionId: true,
   trialDecisionMade: true,
+  // The trial budget rides along INSIDE the plan select, because `effectivePlan`
+  // is pure + synchronous and is called from ~30 places; making the budget a
+  // second `await` would have been ~30 extra round trips. Bounded to 5 rows.
+  creatorTrialGrantedAt: true,
+  scheduledPosts: TRIAL_POSTS_SELECT,
 } as const;
 
 export function effectivePlan(user: EffectivePlanUser): Plan {
