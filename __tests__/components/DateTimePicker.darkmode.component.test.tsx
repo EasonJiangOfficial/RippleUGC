@@ -47,7 +47,7 @@ function renderPicker(theme: 'dark' | 'light') {
   );
 }
 
-function getPopoverSurface(): HTMLElement {
+function getPopoverWrapper(): HTMLElement {
   const wrapper = document.querySelector('.fixed.z-\\[9999\\]') as HTMLElement | null;
   expect(wrapper).not.toBeNull();
   return wrapper!;

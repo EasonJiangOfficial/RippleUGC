@@ -27,6 +27,9 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { KeepLiveForm } from '@/components/portfolio/KeepLiveForm';
 
+/** The primary call to action. Kept as a regex so a copy tweak does not break the suite. */
+const SUBMIT = /keep my portfolio online/i;
+
 /** Anything that would read to a creator as "this costs money". */
 const PRICE_OR_PAYMENT = /\$|\bpay\b|\bpaid\b|\bpayment\b|\bcheckout\b|\bsubscription\b/i;
 
