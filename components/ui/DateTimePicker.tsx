@@ -25,9 +25,8 @@
  * So every branch was choosing between two values the cascade already knew.
  * The ternaries are gone and the classes are tokens.
  *
- * ⚠️ The `theme` PROP is kept: it is a deliberate OVERRIDE for a caller that
- * needs the popover rendered in a specific mode regardless of the app theme.
- * That is a real feature; inheriting-by-default is what was missing.
+ * The `theme` PROP went with them: no caller ever passed it, and the cascade
+ * already delivers the right mode.
  */
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useId, useMemo } from "react";
 import { createPortal } from "react-dom";
@@ -714,13 +713,10 @@ export function DateTimePicker({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -4, scale: 0.98 }}
             transition={{ duration: 0.15 }}
-            // `effectiveTheme` is applied as a CLASS rather than consumed by
-            // branches. The tokens live under `.light` / `.dark`, so stamping
-            // the class here re-scopes every token in the popover's subtree —
-            // the same mechanism the app root uses. Without the `theme` prop
-            // this simply re-states the inherited theme (harmless); with it,
-            // the caller genuinely gets the popover in the mode they asked for.
-            className={cn(effectiveTheme, "fixed z-[9999] focus:outline-none")}
+            // No theme class is stamped here: the popover portals into
+            // document.body, which INHERITS the `.light` / `.dark` class on
+            // <html> like any other node (see the docblock at the top).
+            className="fixed z-[9999] focus:outline-none"
             style={{
               top: popoverPos.top,
               left: popoverPos.left,

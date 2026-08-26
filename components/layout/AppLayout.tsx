@@ -418,7 +418,7 @@ export const AppLayout = ({
             <Menu className="h-[18px] w-[18px]" />
           </button>
           <Link href="/dashboard" className="flex items-center">
-            <RippleWordmark />
+            <RippleWordmark className="h-8" />
           </Link>
         </div>
 

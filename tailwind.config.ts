@@ -111,7 +111,37 @@ const config: Config = {
   			// with the content it acts on. Sentence case, UI voice, no tracking —
   			// caps and the +8% tracking belong to `micro` labels only.
   			control: ['12px', { lineHeight: '1.4', letterSpacing: '0', fontWeight: '500' }],
-  			micro: ['11px', { lineHeight: '1.4', letterSpacing: '0.08em', fontWeight: '500' }]
+  			micro: ['11px', { lineHeight: '1.4', letterSpacing: '0.08em', fontWeight: '500' }],
+
+			// ── MERGED IN BY THE 2026-08-26 CATCH-UP MERGE ─────────────────────
+			// These lived in a SECOND `fontSize:` key on this same object. A second
+			// key does not extend the first, it REPLACES it — so every named role
+			// above (text-display-1, text-heading-1 …) was silently dead and the
+			// components using them fell back to Tailwind's defaults. The two sets
+			// do not overlap, so one block holds both.
+  		// Tailwind's default fontSize entries carry no tracking at all.
+  		// Sizes are unchanged (changing them would reflow 654 components);
+  		// what changes is the optical treatment — the tight negative
+  		// tracking and low line-heights of spec §3, which only ever make a
+  		// line narrower, so nothing can overflow because of this. The exact
+  		// px roles from the spec live as named classes in app/globals.css
+  		// (.text-display … .text-micro) for surfaces that want them.
+  			xs: ['0.75rem', { lineHeight: '1.4', letterSpacing: '0' }],
+  			sm: ['0.875rem', { lineHeight: '1.45', letterSpacing: '-0.006em' }],
+  			base: ['1rem', { lineHeight: '1.5', letterSpacing: '0' }],
+  			lg: ['1.125rem', { lineHeight: '1.45', letterSpacing: '-0.011em' }],
+  			xl: ['1.25rem', { lineHeight: '1.33', letterSpacing: '-0.012em' }],
+  			'2xl': ['1.5rem', { lineHeight: '1.33', letterSpacing: '-0.012em' }],
+  			'3xl': ['1.875rem', { lineHeight: '1.2', letterSpacing: '-0.018em' }],
+  			'4xl': ['2.25rem', { lineHeight: '1.1', letterSpacing: '-0.022em' }],
+  			// 40px and up take Notion's tighter display tracking
+  			// (NOTION-LAYER.md §5). 4xl is 36px and stays at -0.022em with
+  			// everything below it: body and small text keep their tracking.
+  			'5xl': ['3rem', { lineHeight: '1', letterSpacing: '-0.035em' }],
+  			'6xl': ['3.75rem', { lineHeight: '1', letterSpacing: '-0.030em' }],
+  			'7xl': ['4.5rem', { lineHeight: '1', letterSpacing: '-0.028em' }],
+  			'8xl': ['4.5rem', { lineHeight: '1', letterSpacing: '-0.028em' }],
+  			'9xl': ['4.5rem', { lineHeight: '1', letterSpacing: '-0.028em' }]
   		},
   		colors: {
   			background: 'var(--background)',
@@ -233,31 +263,6 @@ const config: Config = {
   			bold: '590',
   			extrabold: '590',
   			black: '590'
-  		},
-  		// Tailwind's default fontSize entries carry no tracking at all.
-  		// Sizes are unchanged (changing them would reflow 654 components);
-  		// what changes is the optical treatment — the tight negative
-  		// tracking and low line-heights of spec §3, which only ever make a
-  		// line narrower, so nothing can overflow because of this. The exact
-  		// px roles from the spec live as named classes in app/globals.css
-  		// (.text-display … .text-micro) for surfaces that want them.
-  		fontSize: {
-  			xs: ['0.75rem', { lineHeight: '1.4', letterSpacing: '0' }],
-  			sm: ['0.875rem', { lineHeight: '1.45', letterSpacing: '-0.006em' }],
-  			base: ['1rem', { lineHeight: '1.5', letterSpacing: '0' }],
-  			lg: ['1.125rem', { lineHeight: '1.45', letterSpacing: '-0.011em' }],
-  			xl: ['1.25rem', { lineHeight: '1.33', letterSpacing: '-0.012em' }],
-  			'2xl': ['1.5rem', { lineHeight: '1.33', letterSpacing: '-0.012em' }],
-  			'3xl': ['1.875rem', { lineHeight: '1.2', letterSpacing: '-0.018em' }],
-  			'4xl': ['2.25rem', { lineHeight: '1.1', letterSpacing: '-0.022em' }],
-  			// 40px and up take Notion's tighter display tracking
-  			// (NOTION-LAYER.md §5). 4xl is 36px and stays at -0.022em with
-  			// everything below it: body and small text keep their tracking.
-  			'5xl': ['3rem', { lineHeight: '1', letterSpacing: '-0.035em' }],
-  			'6xl': ['3.75rem', { lineHeight: '1', letterSpacing: '-0.030em' }],
-  			'7xl': ['4.5rem', { lineHeight: '1', letterSpacing: '-0.028em' }],
-  			'8xl': ['4.5rem', { lineHeight: '1', letterSpacing: '-0.028em' }],
-  			'9xl': ['4.5rem', { lineHeight: '1', letterSpacing: '-0.028em' }]
   		},
   		// DEFAULT is the whole point, not `state`.
   		//

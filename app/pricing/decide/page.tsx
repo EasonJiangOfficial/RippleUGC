@@ -14,6 +14,7 @@ import {
   PRICING,
   UGC_VIDEO_RATE,
   vidsForPrice,
+  type SoldTier,
 } from "@/lib/pricing-display";
 import { cn } from "@/lib/utils";
 import { AlertCircle, Check, X } from "lucide-react";
@@ -26,7 +27,7 @@ type Action = SoldTier | null;
  * Forced pricing decision page (post-trial, and now post-free-plan-retirement).
  *
  * Trial users are on MAX during the trial. When it ends they must choose:
- * Keep Max (checkout), Downgrade to Pro (checkout), or Downgrade to Free.
+ * Keep Max (checkout), Downgrade to Pro (checkout), or step down to Lite.
  * The card is never charged until they pick a paid tier. TrialGate routes
  * expired-trial users here and blocks the rest of the app until they decide.
  *
@@ -34,7 +35,7 @@ type Action = SoldTier | null;
  * Three filled blue buttons stood side by side here, which is spec §6 broken
  * three times over. Only ONE choice is being recommended — Max, the plan the
  * user is already on and the one the badge calls out — so Max keeps the filled
- * accent and Pro and Free become neutral ghosts. Every button still fires the
+ * accent and Pro and Lite become neutral ghosts. Every button still fires the
  * same handler it did before.
  *
  * ⚠️ A REAL COPY DEFECT, not a restyle: this page hand-wrote its own
@@ -144,12 +145,12 @@ export default function PricingDecidePage() {
   // rendered under the grid, not a card.
   const cards = [
     {
-      key: "free" as const,
-      label: "Free",
-      price: null,
+      key: "lite" as const,
+      label: "Lite",
+      price: PRICING.lite,
       badge: "",
-      cta: "Downgrade to Free",
-      onClick: chooseFree,
+      cta: "Continue with Lite",
+      onClick: () => choosePaid("lite"),
       /** The ONE filled accent on this view (spec §6). */
       primary: false,
     },
@@ -168,7 +169,6 @@ export default function PricingDecidePage() {
       price: PRICING.max,
       badge: "Your trial plan",
       cta: "Keep Max",
-      badge: "Recommended",
       onClick: () => choosePaid("max"),
       primary: true,
     },
@@ -188,7 +188,7 @@ export default function PricingDecidePage() {
         </h1>
         <p className="mt-3 text-[15px] leading-[1.6] tracking-[-0.011em] text-[var(--text-muted)]">
           You&apos;ve been on Max during your trial. Keep it, step down to Pro,
-          or continue on Free.{" "}
+          or step down to Lite.{" "}
           <span className="text-[var(--text-body)]">
             No charge until you pick a paid plan.
           </span>
@@ -292,25 +292,7 @@ export default function PricingDecidePage() {
                   </p>
                   <PlanEarningsBadge plan={c.key} className="mt-4" />
                 </>
-              ) : (
-                <>
-                  <div className="mt-6 flex items-baseline gap-2">
-                    <span className="nums text-[44px] font-medium leading-none tracking-[-0.022em] text-[var(--text-primary)]">
-                      $0
-                    </span>
-                    <span className="text-[13px] text-[var(--text-muted)]">
-                      /forever
-                    </span>
-                  </div>
-                  <p className="mt-2 text-[13px] leading-[1.45] text-[var(--text-muted)]">
-                    Free forever after your trial.
-                  </p>
-                  {/* Reserves the row the paid cards give PlanEarningsBadge, so
-                      the three feature lists start on the same baseline. */}
-                  <div className="mt-1 h-[13px]" aria-hidden />
-                  <div className="mt-4 h-5" aria-hidden />
-                </>
-              )}
+              ) : null}
 
               <ul className="mt-6 flex flex-1 flex-col gap-2.5 border-t border-[var(--glass-border)] pt-6 text-[13px] leading-[1.45] text-[var(--text-body)]">
                 {PLAN_CARD_HIGHLIGHTS[c.key].map((item) => (
@@ -318,7 +300,7 @@ export default function PricingDecidePage() {
                     <Check
                       className={cn(
                         "mt-px h-3.5 w-3.5 shrink-0",
-                        c.key === "free"
+                        c.key === "lite"
                           ? "text-[var(--text-faint)]"
                           : "text-[var(--color-primary)]",
                       )}
@@ -344,7 +326,7 @@ export default function PricingDecidePage() {
                 {action === c.key ? (
                   <>
                     <Spinner size="sm" />
-                    {c.key === "free" ? "Switching..." : "Redirecting..."}
+                    Redirecting...
                   </>
                 ) : (
                   c.cta
@@ -361,7 +343,7 @@ export default function PricingDecidePage() {
           <div className="border-b border-[var(--glass-border)] px-5 py-3 text-[12px] text-[var(--text-faint)]">
             Compare plans
           </div>
-          {(["Free", "Pro", "Max"] as const).map((label) => (
+          {(["Lite", "Pro", "Max"] as const).map((label) => (
             <div
               key={label}
               className="border-b border-l border-[var(--glass-border)] px-3 py-3 text-center text-[12px] font-medium text-[var(--text-body)]"
@@ -427,7 +409,7 @@ function FeatureRow({
       >
         {feature.name}
       </div>
-      <Cell value={feature.free} last={last} />
+      <Cell value={feature.lite} last={last} />
       <Cell value={feature.pro} last={last} />
       <Cell value={feature.max} last={last} />
     </>

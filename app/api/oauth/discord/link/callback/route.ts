@@ -29,7 +29,7 @@ import { httpRequest } from "@/lib/messaging/http";
 import { verifyDiscordLinkState } from "@/lib/discord/link-state";
 import { clearDiscordMembershipCache } from "@/lib/discord/membership";
 import { isSnowflake } from "@/lib/discord/community-config";
-import { DISCORD_API } from "@/lib/discord/rest";
+import { DISCORD_REST_API } from "@/lib/discord/rest";
 import { appUrl } from "@/lib/email/app-url";
 import { sessionIsEditor, type EditorSessionUser } from "@/lib/editor/session";
 
@@ -108,7 +108,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       redirect_uri: `${baseUrl}/api/oauth/discord/link/callback`,
     });
     const token = await httpRequest<{ access_token?: string }>(
-      `${DISCORD_API}/oauth2/token`,
+      `${DISCORD_REST_API}/oauth2/token`,
       {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -129,7 +129,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
   let discordUserId: string;
   try {
-    const me = await httpRequest<{ id?: string }>(`${DISCORD_API}/users/@me`, {
+    const me = await httpRequest<{ id?: string }>(`${DISCORD_REST_API}/users/@me`, {
       method: "GET",
       headers: { Authorization: `Bearer ${accessToken}` },
     });

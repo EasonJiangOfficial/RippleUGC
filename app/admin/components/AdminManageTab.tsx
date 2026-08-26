@@ -7,9 +7,11 @@ import { Card } from "@/components/shadcn/card";
 import { Badge } from "@/components/ui/Badge";
 import { AffiliationTag } from "@/components/ui/AffiliationTag";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
-import { Users, Building2, Users2, Trash2, LogIn, RotateCcw } from "lucide-react";
+import { useState } from "react";
+import { Users, Building2, Users2, Trash2, LogIn, RotateCcw, Coins, MailCheck } from "lucide-react";
 import type { AdminStats } from "./AdminUI";
 import CreateOrgCard from "./CreateOrgCard";
+import { AdminUserCreditsPanel } from "./AdminUserCreditsPanel";
 import type { CreateOrgForm } from "./createOrgForm";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
@@ -64,6 +66,52 @@ export default function AdminManageTab({
   onCreateBrand,
   onLoadStats,
 }: AdminManageTabProps) {
+  /** Which creator's credit panel is open, if any. One at a time — an
+   *  operator adjusting money should be looking at one account. */
+  const [creditsUserId, setCreditsUserId] = useState<string | null>(null);
+
+  /**
+   * Mark an account's email verified by hand — THE support escape hatch.
+   * Login refuses an unverified account and /support needs a session they
+   * cannot get, so a verification mail lost to a spam folder used to be an
+   * unrecoverable account with no human able to help.
+   *
+   * Self-contained (own fetch, no prop drilling) like AdminUserCreditsPanel
+   * next to it: the parent page holds a dozen handlers already and this one
+   * needs nothing from it.
+   */
+  const [verifyingId, setVerifyingId] = useState<string | null>(null);
+  const handleVerifyEmail = async (id: string, who: string) => {
+    if (
+      !confirm(
+        `Mark ${who}'s email as VERIFIED?\n\nOnly do this once you have confirmed they own the address (support ticket, reply from the address, etc.). It lets them sign in immediately.`,
+      )
+    )
+      return;
+    setVerifyingId(id);
+    try {
+      const res = await fetch("/api/admin/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: id, action: "verify-email" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert(data.error ?? "Failed to verify email");
+        return;
+      }
+      alert(
+        data.alreadyVerified
+          ? "That email was already verified — nothing changed."
+          : "Email marked verified. They can sign in now.",
+      );
+    } catch {
+      alert("Failed to verify email");
+    } finally {
+      setVerifyingId(null);
+    }
+  };
+
   return (
     <motion.div
       key="manage"
@@ -182,7 +230,8 @@ export default function AdminManageTab({
           </h2>
           <div className="space-y-2">
             {stats.posts.allUsers.map((u) => (
-              <div key={u.id} className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-[var(--surface-hover)] transition-colors">
+              <div key={u.id}>
+              <div className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-[var(--surface-hover)] transition-colors">
                 <span className="flex-1 min-w-0 flex items-center gap-1.5">
                   <span className="text-sm text-themed truncate">
                     {u.name || u.email}
@@ -307,12 +356,43 @@ export default function AdminManageTab({
                   Log in as
                 </button>
                 <button
+                  onClick={() => handleVerifyEmail(u.id, u.name || u.email)}
+                  disabled={verifyingId === u.id}
+                  title="Mark this account's email verified by hand (support escape hatch for a verification email lost to spam). Confirm they own the address first."
+                  data-testid={`admin-verify-email-${u.id}`}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[var(--color-primary)] hover:text-[color-mix(in_srgb,var(--color-primary)_78%,var(--foreground))] hover:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] text-xs font-medium transition-colors disabled:opacity-50"
+                >
+                  {verifyingId === u.id ? (
+                    <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />
+                  ) : (
+                    <MailCheck className="w-3 h-3" />
+                  )}
+                  Verify email
+                </button>
+                <button
                   onClick={() => onRestoreTrial(u.id)}
                   title="Undo a false-positive trial-recycle drop: restore this user's MAX trial and re-point their social fingerprints to them"
                   className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[var(--color-success)] hover:text-[color-mix(in_srgb,var(--color-success)_78%,var(--foreground))] hover:bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] text-xs font-medium transition-colors"
                 >
                   <RotateCcw className="w-3 h-3" />
                   Restore trial
+                </button>
+                {/* Credits — the operator's balance/ledger/adjust surface for
+                    this user. Opened in place, because THIS list is already
+                    the "find a user" screen; a second user search would have
+                    been a second thing to keep in sync. The panel does its own
+                    fetching, so a closed panel costs nothing. */}
+                <button
+                  onClick={() =>
+                    setCreditsUserId((cur) => (cur === u.id ? null : u.id))
+                  }
+                  aria-expanded={creditsUserId === u.id}
+                  title="Balance, ledger, and audited credit adjustments"
+                  data-testid={`admin-credits-toggle-${u.id}`}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[var(--color-primary)] hover:text-[color-mix(in_srgb,var(--color-primary)_78%,var(--foreground))] hover:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] text-xs font-medium transition-colors"
+                >
+                  <Coins className="w-3 h-3" />
+                  Credits
                 </button>
                 <button
                   onClick={() => onDeleteUser(u.id)}
@@ -322,6 +402,8 @@ export default function AdminManageTab({
                   {deletingId === u.id ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <Trash2 className="w-3 h-3" />}
                   Delete
                 </button>
+              </div>
+              {creditsUserId === u.id && <AdminUserCreditsPanel userId={u.id} />}
               </div>
             ))}
           </div>

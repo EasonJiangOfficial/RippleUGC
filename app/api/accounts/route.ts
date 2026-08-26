@@ -111,6 +111,9 @@ export async function GET(req: NextRequest) {
         (n, id) => n + (byId.get(id)?._count.platformPosts ?? 0),
         0,
       );
+      // Display marker for a boosted handle. Safety stays on the token
+      // (hasApiRail / FORBIDDEN_SELECT). accessToken is never selected here.
+      const partnerManaged = a.provider === "PARTNER";
       return {
         ...rest,
         partnerManaged,

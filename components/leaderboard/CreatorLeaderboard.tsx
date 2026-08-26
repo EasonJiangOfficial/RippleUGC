@@ -49,7 +49,6 @@ import {
   type CreatorLeaderboardEntry,
   type LeaderboardMetric,
 } from "./shared";
-import { UserAvatar } from "@/components/ui/UserAvatar";
 
 export type { CreatorLeaderboardEntry } from "./shared";
 
@@ -163,13 +162,16 @@ function LeaderCard({
         )}
       </span>
 
-      {/* Big avatar — image, or an initial in the rank's hue. */}
-      <UserAvatar
-        image={entry.image}
+      {/* Profile picture — the shared V2 Avatar plate: the payload image, or
+          the mono monogram on the hairline surface when there is none. It is
+          DECORATIVE by design (aria-hidden, alt="") because the name renders
+          directly beneath it; labelling it would make a screen reader say the
+          creator's name twice. #1 gets the medal-gold ring. */}
+      <Avatar
         name={entry.name}
-        alt={entry.name ?? "Creator"}
-        className={`h-16 w-16 shrink-0 rounded-full ${rank === 1 ? "ring-2 ring-amber-400" : ""}`}
-        fallbackClassName={`text-xl ${RANK_AVATAR_HUES[(rank - 1) % RANK_AVATAR_HUES.length]}`}
+        src={entry.image}
+        size={64}
+        className={rank === 1 ? RANK_ONE_AVATAR_RING : undefined}
       />
 
       {/* Numbered rank chip, tucked under the avatar. */}

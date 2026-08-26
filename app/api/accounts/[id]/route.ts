@@ -14,6 +14,10 @@ import {
   type RecomputeOutcome,
 } from "@/lib/posts/recompute-status";
 import { campaignPlatformTakenMessage } from "@/lib/accounts/campaign-slot-conflict";
+import {
+  refuseAdminControlledCampaignWrite,
+  adminControlledCampaignWriteResponse,
+} from "@/lib/connected-account/campaign-bind-guard";
 
 const patchSchema = z.object({
   /**

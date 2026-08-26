@@ -2,29 +2,28 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Users } from "lucide-react";
+import { Flame, Percent, Users } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { AssignedPersonGrid } from "@/components/workspace/AssignedPersonGrid";
 import { WorkspacePeriodTabs } from "@/components/workspace/dashboard/WorkspacePeriodTabs";
 import { WorkspaceOverviewTiles } from "@/components/workspace/dashboard/WorkspaceOverviewTiles";
 import type { WorkspacePeriod } from "@/lib/workspace/period";
-import { Flame, Percent } from "lucide-react";
 
-/**
- * TOMBSTONE (2026-08-08): each row also carried `warmupCompleted`,
- * `warmupTodayDone` and `warmupTodayTotal`, and this view rendered them as a
- * "Warmups done" tile, a "Today completion" rate and two per-VA stat chips.
- * Every one of those was a `WarmupTask` count and went with the in-app warmup
- * product — see lib/posts/warmup-gate.ts. `getOrgVasOverview` no longer returns
- * them, so leaving the JSX would have rendered `undefined` / `NaN%`.
- */
 interface VaRow {
   userId: string;
   name: string | null;
   email: string;
   image: string | null;
+  warmupCompleted: number;
+  warmupTodayDone: number;
+  warmupTodayTotal: number;
   assignedCreators: number;
+}
+
+function formatRate(done: number, total: number): string {
+  if (total <= 0) return "—";
+  return `${Math.round((done / total) * 100)}%`;
 }
 
 export interface LeaderVaOverviewViewProps {
@@ -73,15 +72,25 @@ export function LeaderVaOverviewView({
 
   const totals = useMemo(() => {
     const rows = vas ?? [];
+    const todayTotal = rows.reduce((n, r) => n + r.warmupTodayTotal, 0);
+    const todayDone = rows.reduce((n, r) => n + r.warmupTodayDone, 0);
     return {
       vas: rows.length,
+      warmups: rows.reduce((n, r) => n + r.warmupCompleted, 0),
       creators: rows.reduce((n, r) => n + r.assignedCreators, 0),
+      todayRate: formatRate(todayDone, todayTotal),
     };
   }, [vas]);
 
   const tiles = useMemo(
     () => [
       { label: "VAs", value: totals.vas, icon: Users },
+      {
+        label: "Warmups done",
+        value: totals.warmups,
+        icon: Flame,
+        colorClass: "text-[var(--color-warning)]",
+      },
       { label: "Assigned creators", value: totals.creators, icon: Users },
       {
         label: "Today completion",
@@ -131,29 +140,30 @@ export function LeaderVaOverviewView({
 
   return (
     <div className="space-y-6">
-      <div
-        className="flex flex-wrap items-center justify-between gap-4"
-      >
-        {hideHeader && (
+      {hideHeader ? (
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <h2 className="text-caption text-themed">VA activity</h2>
-        )}
-        {!hideHeader && (
-          <div>
-            <p className="text-xs text-[var(--glass-text-muted)]">
-              <Link href={teamHref} className="hover:underline">
-                Team
-              </Link>
-              {" / "}
-              <span className="text-themed">VA overview</span>
-            </p>
-            <h1 className="mt-1 text-heading-3 text-themed">VA overview</h1>
-            <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
-              Warmup throughput and assigned creators for every VA.
-            </p>
-          </div>
-        )}
-        <WorkspacePeriodTabs value={period} onChange={setPeriod} />
-      </div>
+          <WorkspacePeriodTabs value={period} onChange={setPeriod} />
+        </div>
+      ) : (
+        <div>
+          <p className="mb-2 font-mono text-micro uppercase text-themed-muted">
+            <Link
+              href={teamHref}
+              className="text-[var(--color-primary)] hover:underline"
+            >
+              Team
+            </Link>
+            {" / "}
+            <span className="text-themed">VA overview</span>
+          </p>
+          <PageHeader
+            title="VA overview"
+            description="Warmup throughput and assigned creators for every VA."
+            actions={<WorkspacePeriodTabs value={period} onChange={setPeriod} />}
+          />
+        </div>
+      )}
 
       <WorkspaceOverviewTiles tiles={tiles} loading={loading} columns={2} />
 

@@ -17,7 +17,7 @@
  * — is what this panel obeys, and an ineligible creator is TOLD rather than
  * handed an uploader that the create route would refuse.
  */
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 vi.mock("@/lib/toast-context", () => ({
   useToast: () => ({ success: vi.fn(), error: vi.fn() }),
@@ -28,6 +28,32 @@ import type {
   EditRequestGateDto,
   StagedIngredient,
 } from "@/components/editing/edit-request-dto";
+
+/**
+ * ⏰ THE CLOCK IS PINNED, AND IT HAS TO BE.
+ *
+ * The overdue states below are expressed as ABSOLUTE deadlines — a not-yet-late
+ * CLAIMED request at 2026-08-20 and two genuinely-late ones at 2026-08-11. Read
+ * against the real wall clock those fixtures mean opposite things on different
+ * days: on 2026-08-21 the "not late" row silently became late and the assertion
+ * that no late-choice card renders started failing, five days after anyone
+ * touched this file.
+ *
+ * Freezing at 2026-08-15 puts the wall clock BETWEEN the two sets, so "late"
+ * and "not late" keep the meaning they were written with, permanently. Any new
+ * deadline fixture must sit on the correct side of this instant.
+ *
+ * `shouldAdvanceTime` keeps timers moving so React Testing Library's scheduling
+ * still works — this pins the date, it does not stop time.
+ */
+const FROZEN_NOW = new Date("2026-08-15T12:00:00.000Z");
+beforeAll(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.setSystemTime(FROZEN_NOW);
+});
+afterAll(() => {
+  vi.useRealTimers();
+});
 
 const POST_ID = "post_1";
 

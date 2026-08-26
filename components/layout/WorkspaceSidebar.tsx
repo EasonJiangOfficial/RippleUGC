@@ -30,7 +30,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
 import { cn } from "@/lib/utils";
-import { Avatar } from "@/components/ui/Avatar";
+import { avatarInitials } from "@/components/ui/Avatar";
 import { RippleWordmark } from "./AppShellFrame";
 import {
   ChevronUp,
@@ -125,6 +125,10 @@ export const WorkspaceSidebarContent = ({
     session?.user?.name || session?.user?.email || "Staff";
   const userEmail = session?.user?.email ?? "";
   const userImage = session?.user?.image ?? null;
+  // `avatarInitials` (components/ui/Avatar) is the one monogram helper — the
+  // inline copies this file used to carry had the `??` bug that renders a
+  // blank plate for an empty name.
+  const initials = avatarInitials(session?.user?.name, userEmail);
 
   // Dual-account: a staffer (editor/VA) who opted INTO a creator account gets a
   // "Creator" switch to their own creator dashboard. Gated on brand access +

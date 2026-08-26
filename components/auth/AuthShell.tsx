@@ -2,7 +2,6 @@
 
 import React from "react";
 import { cn } from "@/lib/utils";
-import { AlertCircle } from "lucide-react";
 import { RippleField } from "@/components/auth/RippleField";
 import { AlertCircle, type LucideIcon } from "lucide-react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -125,12 +124,20 @@ const HEADING_CHIPS = {
 export function AuthHeading({
   icon: Icon,
   tone = "accent",
+  eyebrow,
   title,
+  description,
   children,
 }: {
   icon?: LucideIcon;
   tone?: keyof typeof HEADING_CHIPS;
-  title: string;
+  /** Micro-caps mono line above the title — tells otherwise-identical
+   *  "Welcome back" entries apart (V2). */
+  eyebrow?: string;
+  title: React.ReactNode;
+  /** Body line under the title. `children` is the same slot, kept for the
+   *  pages that pass their supporting copy as children. */
+  description?: React.ReactNode;
   children?: React.ReactNode;
 }) {
   return (
@@ -145,13 +152,23 @@ export function AuthHeading({
           <Icon size={17} />
         </div>
       ) : null}
+      {eyebrow ? (
+        <p className="mb-2.5 font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+          {eyebrow}
+        </p>
+      ) : null}
       <h1 className="text-[24px] font-medium leading-[1.2] tracking-[-0.018em] text-[var(--text-primary)]">
         {title}
       </h1>
-      {children ? (
+      {description ? (
         <p className="mt-2 text-[14px] leading-[1.5] text-[var(--text-muted)]">
-          {children}
+          {description}
         </p>
+      ) : null}
+      {children ? (
+        <div className="mt-2 text-[14px] leading-[1.5] text-[var(--text-muted)]">
+          {children}
+        </div>
       ) : null}
     </div>
   );
@@ -188,23 +205,8 @@ export function AuthCard({
   );
 }
 
-/**
- * AuthHeading — the block above the card: a micro-caps mono eyebrow (which is
- * what tells the three otherwise-identical "Welcome back" entries apart), the
- * page title at `heading-1`, and the body line. `children` takes any extra
- * note that belongs with the heading (e.g. the delayed-email warning).
- */
-export function AuthHeading({
-  eyebrow,
-  title,
-  description,
-  children,
-}: {
-  eyebrow?: string;
-  title: React.ReactNode;
-  description?: React.ReactNode;
-  children?: React.ReactNode;
-}) {
+/** Hairline "or continue with" divider — background-independent. */
+export function AuthDivider({ label = "or continue with" }: { label?: string }) {
   return (
     <div className="my-4 flex items-center gap-3 text-[12px] text-[var(--text-faint)]">
       <span aria-hidden="true" className="h-px flex-1 bg-[var(--glass-border)]" />
@@ -334,3 +336,52 @@ export const AUTH_LINK_CLASS =
 /** The quiet alternate-entry link that sits under the card. */
 export const AUTH_ALT_LINK_CLASS =
   "text-body-sm text-themed-muted transition-colors hover:text-[var(--link)]";
+
+/**
+ * AuthError — the one banner shape for every auth surface (V2). Thin wrapper
+ * over AuthNotice so the plate, hairline and contrast stay production's.
+ */
+export function AuthError({
+  children,
+  tone = "danger",
+  testId,
+}: {
+  children: React.ReactNode;
+  tone?: "danger" | "warn";
+  testId?: string;
+}) {
+  return (
+    <AuthNotice
+      tone={tone === "warn" ? "warning" : "danger"}
+      role="alert"
+      data-testid={testId}
+    >
+      {children}
+    </AuthNotice>
+  );
+}
+
+/**
+ * CodeInput — the 6-digit readout as a CONTROLLED field (V2). Same plate as
+ * AuthCodeInput; this one owns the digits-only filter so the five call sites
+ * stop repeating it.
+ */
+export function CodeInput({
+  label,
+  value,
+  onChange,
+}: {
+  /** Accessible name. The field carries no visible label. */
+  label: string;
+  value: string;
+  onChange: (next: string) => void;
+}) {
+  return (
+    <AuthCodeInput
+      aria-label={label}
+      value={value}
+      onChange={(e) => onChange(e.target.value.replace(/\D/g, "").slice(0, 6))}
+      required
+    />
+  );
+}

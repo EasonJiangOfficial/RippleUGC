@@ -139,6 +139,8 @@ export function CustomRangePicker({
   startAriaLabel = "Custom range start",
   endAriaLabel = "Custom range end",
 }: CustomRangePickerProps) {
+  const labelCls =
+    "flex items-center gap-1.5 font-mono text-micro uppercase text-themed-muted";
   return (
     <div className="flex flex-wrap items-center gap-2">
       <label className={labelCls}>

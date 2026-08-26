@@ -69,11 +69,6 @@ const communityFields = {
   // the stable block keys a manager switched OFF for members. See
   // prisma/schema.prisma User.hiddenMemberBlocks, lib/org/member-blocks.ts.
   hiddenMemberBlocks: true,
-  // Editor-applications opt-in (Settings → Team) — present on BOTH settings
-  // routes (like todosAndWeeklyGoalsEnabled), unlike opportunitiesEnabled.
-  // See prisma/schema.prisma User.openToEditorApplications,
-  // lib/editor/org-applications.ts.
-  openToEditorApplications: true,
   // Seated-editor outside-work switch (Team page). Default true.
   // See prisma/schema.prisma User.editorsMayWorkOutside.
   editorsMayWorkOutside: true,
@@ -143,13 +138,6 @@ const patchSchema = z.object({
   // hiddenNavItems, whose allowlist lives client-side, this one is a PRIVACY
   // setting, so only keys the shared list knows about are ever written.
   hiddenMemberBlocks: z.array(z.string().max(50)).max(50).optional(),
-  // Editor-applications opt-in (Settings → Team): when true this org appears
-  // at GET /api/editor/orgs, the browsable directory an editor uses to apply
-  // to join (lib/editor/org-applications.ts). Default false — opt-IN, unlike
-  // marketplaceHidden's opt-out convention. Owner-only (gate below), like
-  // roadmapEnabled/alertsEnabled/opportunitiesEnabled — an org-wide decision
-  // to expose the org to unsolicited applications.
-  openToEditorApplications: z.boolean().optional(),
   // Seated-editor outside-work switch. Default true. Owner-only (gate below).
   editorsMayWorkOutside: z.boolean().optional(),
   brandColors: z

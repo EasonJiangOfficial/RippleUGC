@@ -16,6 +16,8 @@ import { AccountStatusIndicator } from "@/components/campaigns/AccountStatusIndi
 import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { ColorPickerPanel, DEFAULT_COLOR } from "@/components/ui/ColorPicker";
 import { CampaignStatsCard } from "@/components/campaigns/CampaignStatsCard";
+import { BoostCampaignPanel } from "@/components/campaigns/BoostCampaignPanel";
+import { BOOSTED_EMPTY_ACCOUNTS_COPY } from "@/lib/creator/partner-call";
 import { RevenueTrackingCard } from "@/components/campaigns/RevenueTrackingCard";
 import { DealStatusControl } from "@/components/campaigns/DealStatusControl";
 import {
@@ -228,6 +230,8 @@ interface Campaign {
   createdAt: string;
   /** Soft-archive (deactivate) timestamp; null = active. */
   archivedAt: string | null;
+  /** Absent on stale payloads → treated as not boosted. */
+  fulfilment?: "NORMAL" | "BOOSTED" | null;
   paymentPerVideo: number | null;
   basePayMinViews: number;
   viewBonuses: ViewBonusTier[] | null;
@@ -2355,6 +2359,15 @@ export default function CampaignDetailPage() {
           genuinely different things and stay as they are.) The row height is
           set by the tallest card's real content, which is why the Facebook
           caveat below was cut to the one line that changes what you do. */}
+      {/* A BOOSTED campaign gets its handles attached by a Ripple partner after
+          the call — it never connects OAuth here. Telling that creator to
+          "Connect an account" is a lie, so the whole connect grid is replaced
+          by the one sentence that is true. */}
+      {campaign.fulfilment === "BOOSTED" && campaign.connectedAccounts.length === 0 ? (
+      <Card className="p-5" data-tutorial="campaign-accounts" data-testid="boosted-accounts-empty">
+        <p className="text-sm text-themed-muted">{BOOSTED_EMPTY_ACCOUNTS_COPY}</p>
+      </Card>
+      ) : (
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4" data-tutorial="campaign-accounts">
         {/* Instagram */}
         <Card className="p-5">
@@ -2640,6 +2653,7 @@ export default function CampaignDetailPage() {
           />
         </Card>
       </div>
+      )}
 
       {/* Default Hashtags + Posting Target — same row (owner request: "put
           these in the same row on the campaign page"). Formerly "Budget &
@@ -2802,7 +2816,17 @@ export default function CampaignDetailPage() {
           shares/saved across the campaign's connected accounts, plus the
           per-account follower/post counts. Shows up immediately after a
           campaign has connected accounts with synced PlatformPost rows. */}
-      <CampaignStatsCard campaignId={id} />
+      {/* HOW THIS CAMPAIGN IS FULFILLED, and the only control that changes it.
+          A boosted campaign runs on the partner's phone farm and is the one
+          RECURRING charge in the product (50 credits/month beyond the 1 that
+          Pro includes and the 3 that Max does), so the panel quotes the price
+          and the inclusion BEFORE the creator confirms. It renders nothing on a
+          joined replica, or on a database where the fulfilment migrations are
+          not deployed. `fetchCampaign` re-reads the row so the header's
+          fulfilment copy cannot go stale after a flip. */}
+      <BoostCampaignPanel campaignId={id} onChanged={fetchCampaign} />
+
+      <CampaignStatsCard campaignId={id} boosted={campaign.fulfilment === "BOOSTED"} />
 
       {/* Activity Chart */}
       <Card className="p-5 space-y-5">

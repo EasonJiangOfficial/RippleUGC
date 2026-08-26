@@ -86,6 +86,16 @@ export function PostCommentThread({ scheduledPostId }: PostCommentThreadProps) {
     }
   };
 
+  function getInitials(author: CommentAuthor): string {
+    const name = author.name ?? author.email ?? "?";
+    return name
+      .split(" ")
+      .slice(0, 2)
+      .map((s) => s[0])
+      .join("")
+      .toUpperCase();
+  }
+
   const heading = (
     <h2 className="mb-4 flex items-center gap-2 text-heading-3 text-themed">
       <MessageCircle className="h-4 w-4 shrink-0 text-themed-dim" />

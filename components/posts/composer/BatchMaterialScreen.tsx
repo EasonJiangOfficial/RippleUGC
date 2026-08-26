@@ -396,13 +396,6 @@ export function BatchMaterialScreen({
         </div>
       ) : (
         <BatchSourceScreen
-          // "clips", NOT "videos". BatchSourceScreen's own docblock draws the
-          // line this heading has to respect: the PLAN flow takes raw clips,
-          // the POST flow takes finished cuts ("Upload your finished videos",
-          // BatchPostPanel). Calling this one "videos" made the two flows read
-          // as the same thing at the step where the creator picks between them.
-          heading="Upload your clips"
-          subtitle="Each one becomes its own planner row. Drop in everything you want scheduled."
           source={source}
           onSource={onSource}
           items={items}
@@ -413,6 +406,7 @@ export function BatchMaterialScreen({
           scanning={scanning}
           scanError={scanError}
           onScan={onScan}
+          blocked={null}
           onOpenDriveAutoPost={onOpenDriveAutoPost}
           onNext={onNext}
         />

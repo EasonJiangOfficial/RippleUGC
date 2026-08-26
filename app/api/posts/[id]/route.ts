@@ -94,8 +94,29 @@ import {
 } from "@/lib/campaigns/creator-scope";
 import { formatHandle } from "@/lib/platform-display";
 import { requireLinkedAccountCampaign } from "@/lib/posts/require-linked-account-campaign";
-import { PlanTier } from "@/lib/plan-tiers";
-import { ScheduleIntent } from "@/lib/scheduling/types";
+import type { PlanTier } from "@/lib/plan-tiers";
+import type { ScheduleIntent } from "@/lib/scheduling/types";
+import {
+  isScheduleCreditsRefusedError,
+  premiumPostChargeState,
+  reconcilePremiumPostCharge,
+  recordScheduledPostPublishable,
+  refundUnplaceableScheduledPost,
+  type PremiumPostReconciliation,
+} from "@/lib/scheduling/hooks";
+import {
+  BOOSTED_CHANGE_FREEZE_MS,
+  boostedChangeFrozenFrom,
+  loadCampaignBoosted,
+  resolvePublishDestination,
+  SHEET_HANDOFF_CLAIM_DATA,
+} from "@/lib/scheduling/destination";
+import {
+  writeScheduledPostToHandoffSheet,
+  retractHandoffSheetRowsForPost,
+  syncHandoffSheetRowContent,
+  utcToEtCells,
+} from "@/lib/sheets/handoff-writer";
 import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 
 const patchSchema = z.object({
@@ -1522,7 +1543,7 @@ async function patchHandler(
     );
   }
 
-  const { description, hashtags, script, scheduledAt, videoId, editedVideoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings, instagramSettings, campaignId: nextCampaignId, footageAction, handOffEditorUserId, revisionNote, creatorRequireApproval: nextCreatorRequireApproval, resubmitForReview } = parsed.data;
+  const { description, hashtags, script, scheduledAt, videoId, editedVideoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings, instagramSettings, campaignId: nextCampaignId, footageAction, handOffEditorUserId, revisionNote, creatorRequireApproval: nextCreatorRequireApproval, resubmitForReview, premiumRail: requestedPremiumRail } = parsed.data;
 
   // ── POSTING MAINTENANCE MODE (lib/posting/maintenance.ts) ────────────────
   // Refuse only the fields that COMMIT A POST TO PUBLICATION, never the
@@ -1543,6 +1564,134 @@ async function patchHandler(
       status: POSTING_PAUSED_STATUS,
     });
   }
+
+  // ⛳ THE BOOSTED CHANGE FREEZE — REFUSED HERE, BEFORE ANY WRITE (2026-08-15).
+  //
+  // Owner: *"if a creator is posting with boosted they should be able to change
+  // the posting time 3 hours before, after it's within 3 hours they can't cancel
+  // or switch to normal posting or change the posting time"*. A boosted post is
+  // published BY HAND by partner staff on a real device; inside the window a
+  // person may already have it open. See `boostedChangeFrozenFrom`.
+  //
+  // PLACED IMMEDIATELY AFTER THE PARSE, ~1,100 lines above the first write, so
+  // there is no half-applied edit to undo and no Sheet call to walk back. Every
+  // refusal below carries its OWN `reason`, distinguishable from the CAS 409s,
+  // the credits 402 and the rail-exit 409s that share this route.
+  //
+  // ⚠️ THE THREE THE OWNER NAMED, PLUS DELETE. A hard delete is a cancel that
+  // also destroys the video the staff row points at, and leaving it open would
+  // make the cancel refusal a formality the creator routes around with the next
+  // button along. The other half of that pair is in `deleteHandler`.
+  const boostedFrozenFrom = boostedChangeFrozenFrom(post);
+  if (boostedFrozenFrom && post.scheduledAt && !isExistingTutorialPost) {
+    const freeze = { frozenFrom: boostedFrozenFrom, scheduledAt: post.scheduledAt };
+    if (scheduledAt !== undefined) {
+      return boostedFreezeResponse({
+        ...freeze,
+        reason: "boosted-freeze-reschedule",
+        attempted: "moved to a different time",
+      });
+    }
+    if (nextStatus === "CANCELLED") {
+      return boostedFreezeResponse({
+        ...freeze,
+        reason: "boosted-freeze-cancel",
+        attempted: "cancelled",
+      });
+    }
+    if (requestedPremiumRail === false) {
+      return boostedFreezeResponse({
+        ...freeze,
+        reason: "boosted-freeze-unboost",
+        attempted: "switched back to normal posting",
+      });
+    }
+  }
+
+  // ⛳ THE RAIL BELONGS TO THE CAMPAIGN. Per-post rail-exit is refused HERE,
+  // BEFORE any write — same discipline as the freeze above and hooks.ts:310.
+  if (
+    requestedPremiumRail === false &&
+    post.premiumRail &&
+    !isExistingTutorialPost
+  ) {
+    if (await loadCampaignBoosted(post.campaignId)) {
+      return NextResponse.json(
+        {
+          error:
+            "This campaign is boosted, so this post stays on boosted posting. " +
+            "Turn boosting off on the campaign first.",
+          reason: "boosted-campaign-rail-locked",
+        },
+        { status: 409 },
+      );
+    }
+  }
+
+  // ═══ ⛳ THE FULFILMENT RAIL — WHEN A PATCH MAY STILL MOVE IT ═══════════════
+  //
+  // ONCE, BEFORE THE ROW IS PUBLISHABLE. After that it is frozen.
+  //
+  // ─── WHY THE FREEZE IS THE WHOLE OF THE SAFETY ARGUMENT ─────────────────
+  // The PREMIUM_POST charge falls at PROMOTION (`promotesToPublishable`
+  // below, and `enqueueScheduledPublish` for the other paths) — the moment a row
+  // gains a video AND targets AND a publish job. Every LATER re-enqueue path
+  // (reschedule, release-from-hold, brand approve, managed dispatch) re-resolves
+  // the destination FROM THE ROW's `premiumRail` column and does NOT re-charge,
+  // by design: `scheduledPostChargeKey` is a function of the post id, so a second
+  // pass replay-acks. That design is only sound while the column cannot change
+  // after the charge:
+  //
+  //   false → true on a charged-nothing row  =  a partner post, at ~$0.53 of the
+  //           owner's money, for FREE. The reschedule path would hand it to the
+  //           Sheet and nothing would ever bill it.
+  //   true → false on a charged row          =  credits taken for an API post.
+  //           There is no refund path for a rail the creator chose to leave.
+  //
+  // So the flag is honoured only while BOTH markers are still null — i.e. while
+  // the row has never been enqueued (`publishJobId`) and never been handed off
+  // (`publishHandoff`). That is exactly the window the two compose paths write
+  // in: the blank-draft PATCH and the composer's finalize PATCH both promote the
+  // row in the SAME request that carries the flag, so the charge below sees the
+  // new value and the freeze costs the product nothing.
+  //
+  // IGNORED, NOT REFUSED, when the window has closed. A stray flag on a
+  // drag-reschedule must not fail a paying customer's edit — the same fail-safe
+  // direction `resolvePublishRouting` takes when it downgrades instead of
+  // throwing. The rail simply stays what it was.
+  //
+  // ─── THE THIRD LOCK: A ROW THAT IS NO LONGER `SCHEDULED` ────────────────
+  // A HELD row (PENDING_APPROVAL) carries `publishJobId = NULL` **and**
+  // `publishHandoff = NULL`, so neither marker above catches it — yet the brand
+  // /approve path (`handleApprovalDecision`, BYPASS SITE 4) re-resolves the
+  // destination from `post.premiumRail` and mints the handoff WITHOUT charging,
+  // because the charge already fell when the row was created or promoted.
+  // Letting a later PATCH flip the column on a held row would therefore buy a
+  // partner post for nothing. FAILED / REJECTED are locked for the same reason:
+  // their re-queue path re-derives the rail from the row and does not re-charge.
+  //
+  // This costs the product nothing: both compose surfaces write the flag on the
+  // request that FINALIZES a `SCHEDULED`, never-enqueued draft — the one shape
+  // `isDraftFinalize` charges for — and neither renders the control on a row in
+  // any other state.
+  const railLocked =
+    post.publishJobId !== null ||
+    post.publishHandoff !== null ||
+    post.status !== "SCHEDULED";
+  // Request-derived only. A BOOSTED schedule write overwrites this later —
+  // a missing or leftover-false field must not leave the freeze stamp off
+  // while routing still uses the campaign. Caption autosaves stay omitted.
+  let nextPremiumRail: boolean | undefined =
+    requestedPremiumRail !== undefined && !railLocked
+      ? requestedPremiumRail
+      : undefined;
+  /**
+   * The rail this post will be on AFTER this write — the value the promotion
+   * charge must be computed from. Reading `post.premiumRail` alone would charge
+   * nothing for the request that OPTS IN, since the column is still false when
+   * the charge runs (the parent write is ~700 lines below).
+   */
+  let effectivePremiumRail = nextPremiumRail ?? post.premiumRail;
 
   let footageWorkflowPatch: Record<string, unknown> | null = null;
   /** The editor a HAND_OFF named, once verified. Only this one is notified. */
@@ -2040,7 +2189,7 @@ async function patchHandler(
   if (nextCampaignId) {
     const campaign = await prisma.campaign.findFirst({
       where: { id: nextCampaignId, ...plannableCampaignWhere(userId!) },
-      select: { id: true, userId: true, brandId: true },
+      select: { id: true, userId: true, brandId: true, fulfilment: true },
     });
     // Dual-account F1: an `isCreatorEnabled` brand owner's session userId IS the
     // brand id, so this ownership match ALSO matches the org's ROOT program
@@ -4705,12 +4854,9 @@ async function patchHandler(
   if (updated.status === "CANCELLED") {
     try {
       await cancelPostReminderJob(id);
-      // Clear the warmupScheduled flag so the "Cancel warmup" button
-      // never shows for a cancelled post.
-      await prisma.scheduledPost.update({
-        where: { id },
-        data: { warmupScheduled: false },
-      });
+      // TOMBSTONE (2026-08-08): a `warmupScheduled: false` write lived here, to
+      // hide the "Cancel warmup" button on a cancelled post. It went with the
+      // in-app warmup product.
     } catch (err) {
       console.warn(`[posts] Failed to cancel the reminder job on status=CANCELLED for ${id}:`, err);
     }
@@ -4883,6 +5029,50 @@ async function patchHandler(
     nextCreatorRequireApproval !== (post.creatorRequireApproval === true)
   ) {
     await applyApprovalToggleToReviewLinkSafe(id, nextCreatorRequireApproval);
+  }
+
+  // ⛳ THE FIFTH EXIT THAT ISN'T AN EXIT (2026-08-15). See `syncStaffSheetRow`.
+  //
+  // Gated on the request BODY carrying a Sheet-visible field, not on a value
+  // diff: a body-shape check cannot silently miss a column the way a hand-written
+  // diff of five fields eventually does, and it keeps an ordinary planner drag
+  // (`sortOrder` only) off the Google round-trip entirely.
+  //
+  // The three states that have their OWN repair are excluded explicitly rather
+  // than left to the sync's own skip: cancel, detach and re-hold all retract the
+  // row, and that retraction is BEST-EFFORT — if it failed, `ripple_status` is
+  // still blank and the sync would happily rewrite fresh content into a row that
+  // is supposed to be dead.
+  const sheetVisibleFieldSent =
+    description !== undefined ||
+    hashtags !== undefined ||
+    videoId !== undefined ||
+    postToAccountIds !== undefined;
+  let handoffSheetStale: { kind?: string; error?: string } | undefined;
+  // ⛳ AND INSIDE THE FREEZE THE ROW IS LEFT ALONE ENTIRELY (2026-08-15).
+  //
+  // The same instinct as the `post_link`-filled branch inside
+  // `syncHandoffSheetRowContent`, applied EARLIER: there the row is left alone
+  // because a staff member has already answered it; here because one may already
+  // be acting on it. Rewriting the caption or the video link under someone
+  // mid-post is the exact damage the window exists to prevent, and unlike a
+  // reschedule or a cancel this arrives on an edit the owner did NOT ask to
+  // refuse — so the edit is saved and only the Sheet write is withheld.
+  //
+  // The creator is told, rather than left to assume it propagated: the response
+  // carries `boostedFreezeActive`, so the UI can say the change will not reach
+  // the copy going out.
+  const boostedFreezeActive = boostedChangeFrozenFrom(updated) !== null;
+  if (
+    sheetVisibleFieldSent &&
+    updated.publishHandoff != null &&
+    updated.status !== "CANCELLED" &&
+    updated.videoId != null &&
+    !reHoldForApproval &&
+    !boostedFreezeActive
+  ) {
+    const synced = await syncStaffSheetRow(id, updated.publishHandoff);
+    if (!synced.ok) handoffSheetStale = { kind: synced.kind, error: synced.error };
   }
 
   if (videoId !== undefined) {

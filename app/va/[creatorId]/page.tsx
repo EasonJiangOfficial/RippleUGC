@@ -13,8 +13,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { CalendarClock, Link2 } from "lucide-react";
 import { PlannerViewerBoard } from "@/components/posts/PlannerViewerBoard";
-import { Avatar } from "@/components/ui/Avatar";
-import { PageHeader } from "@/components/ui/PageHeader";
 import { Spinner } from "@/components/ui/Spinner";
 import { WorkspacePersonStatsBand } from "@/components/workspace/dashboard/WorkspacePersonStatsBand";
 import type { WorkspaceOverviewTile } from "@/components/workspace/dashboard/types";
@@ -25,6 +23,13 @@ interface CreatorHead {
   id: string;
   name: string | null;
   email: string;
+}
+
+function initials(name: string | null, email: string): string {
+  const base = (name ?? email).trim();
+  const parts = base.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return base.slice(0, 2).toUpperCase();
 }
 
 export default function VaStudentPlannerPage() {
@@ -104,6 +109,8 @@ export default function VaStudentPlannerPage() {
       </div>
     );
   }
+
+  const label = creator.name ?? creator.email;
 
   return (
     <div className="space-y-6">

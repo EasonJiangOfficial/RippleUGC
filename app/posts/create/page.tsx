@@ -95,7 +95,7 @@ import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnbo
 import { useSpotlightTarget } from "@/lib/spotlight";
 import { useToast } from "@/lib/toast-context";
 import { CreatorOnboardingRoadmapCard } from "@/components/creator/CreatorOnboardingRoadmapCard";
-import { deriveCounterView } from "@/lib/planner/upload-counter";
+import { deriveCounterView, type UploadLimit } from "@/lib/planner/upload-counter";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -256,10 +256,14 @@ function AutoPosterPageInner() {
   const [editingAvailable, setEditingAvailable] = useState<boolean | undefined>(
     undefined,
   );
+  // Videos-today counter. Same /api/user/plan payload, so it rides the one
+  // fetch below rather than opening a second.
+  const [uploadLimit, setUploadLimit] = useState<UploadLimit | null>(null);
   useEffect(() => {
     fetch("/api/user/plan")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
+        if (data?.uploads) setUploadLimit(data.uploads);
         setCreditMetered(Boolean(data?.creditMetered));
         setCreditUnlimited(Boolean(data?.creditUnlimited));
         // Only narrowed once the field actually arrives — an older cached

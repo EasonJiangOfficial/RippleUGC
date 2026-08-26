@@ -37,7 +37,6 @@ import type {
 } from "@/lib/campaigns/creator-leaderboard/types";
 import { Avatar } from "@/components/ui/Avatar";
 import { loadedTerminalThumbPixel } from "@/lib/inspiration/thumbnail-proxy";
-import { UserAvatar } from "@/components/ui/UserAvatar";
 import { formatViewCount, formatCompactCount } from "@/lib/format-views";
 
 function fmtNum(n: number): string {
@@ -51,16 +50,10 @@ function fmtPct(rate: number): string {
   return `${(rate * 100).toFixed(1)}%`;
 }
 
-function Avatar({ name, image }: { name: string | null; image: string | null }) {
-  return (
-    <UserAvatar
-      image={image}
-      name={name}
-      alt={name ?? "Creator"}
-      className="h-9 w-9 shrink-0 rounded-full"
-    />
-  );
-}
+// The avatar plate is the shared `components/ui/Avatar` (square, hairline
+// border, mono monogram) — same primitive as both shared leaderboard views.
+// The local <img>/initial-circle fork this file used to carry is NOT coming
+// back.
 
 function RankBadge({ rank }: { rank: number }) {
   if (rank === 1)

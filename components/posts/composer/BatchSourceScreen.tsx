@@ -131,6 +131,15 @@ export interface BatchSourceScreenProps {
   readonly blocked: string | null;
   /** Opens Accounts, where the watched Drive folder actually lives. */
   readonly onOpenDriveAutoPost?: () => void;
+  /**
+   * Standalone header override. The plan flow's wording is the DEFAULT, so the
+   * common caller passes nothing. `BatchPostPanel` is the second caller and its
+   * batch is finished cuts going OUT, not clips being planned — one flow's
+   * sentence would be false in the other. Only read when `onNext` is present;
+   * as a step body the composer prints the heading itself.
+   */
+  readonly heading?: string;
+  readonly subtitle?: string;
 }
 
 export function BatchSourceScreen({
@@ -148,6 +157,8 @@ export function BatchSourceScreen({
   onNext,
   blocked,
   onOpenDriveAutoPost,
+  heading = "Add the videos you want to plan",
+  subtitle = "Each one becomes its own planner row. You write the caption and pick the accounts on the row afterwards.",
 }: BatchSourceScreenProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   /**
@@ -167,13 +178,8 @@ export function BatchSourceScreen({
           two screens later, not "on the row afterwards". */}
       {onNext && (
         <div>
-          <h2 className="text-base font-semibold text-themed">
-            Add the videos you want to plan
-          </h2>
-          <p className="mt-1 text-sm text-themed-muted">
-            Each one becomes its own planner row. You write the caption and pick
-            the accounts on the row afterwards.
-          </p>
+          <h2 className="text-base font-semibold text-themed">{heading}</h2>
+          <p className="mt-1 text-sm text-themed-muted">{subtitle}</p>
         </div>
       )}
 

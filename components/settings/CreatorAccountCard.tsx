@@ -104,9 +104,7 @@ export function CreatorAccountCard() {
           checked={enabled}
           onChange={handleToggle}
           disabled={saving}
-          onChange={(e) => handleToggle(e.target.checked)}
-          aria-label="Enable creator account"
-          className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--color-primary)] disabled:opacity-50"
+          ariaLabel="Enable creator account"
         />
       </div>
 

@@ -260,6 +260,31 @@ const advanceButton = () =>
   screen.getByRole("button", { name: /Continue|Schedule it/ });
 
 /**
+ * Walk forward to the step whose <h2> reads `title`, pressing Continue.
+ *
+ * ⚠️ DELIBERATELY NOT A FIXED NUMBER OF CLICKS. The Plan flow's length is
+ * data-dependent by design — `stepsForPath` adds and drops steps — and its own
+ * docblock says callers must never hard-code the length. A fixed click count
+ * here made every case in this file fail on the WALK, one step short of the
+ * platform gate they exist to pin.
+ *
+ * Stops early if Continue is disabled, so a step that legitimately BLOCKS still
+ * fails the assertion below rather than silently spinning — the blocked-step
+ * cases in this file depend on that.
+ */
+async function advanceTo(
+  user: ReturnType<typeof userEvent.setup>,
+  title: string,
+) {
+  for (let i = 0; i < 8 && heading() !== title; i++) {
+    const btn = advanceButton();
+    if (btn.hasAttribute("disabled")) break;
+    await user.click(btn);
+  }
+  expect(heading()).toBe(title);
+}
+
+/**
  * Plan path, single deal: reference → caption → platforms.
  *
  * ⚠️ ONE STEP LONGER SINCE 2026-08-23. The Plan path gained an optional

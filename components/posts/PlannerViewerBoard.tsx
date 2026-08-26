@@ -103,23 +103,25 @@ function formatScheduled(iso: string): string {
   }
 }
 
-const EDITOR_STATE_BADGE: Record<
-  ViewerEditorState,
-  { label: string; className: string }
-> = {
-  NOT_STARTED: {
-    label: "Not started editing",
-    className: "bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] text-[var(--text-muted)]",
-  },
-  IN_PROGRESS: {
-    label: "Editing",
-    className: "bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--link)]",
-  },
-  DONE: {
-    label: "Done",
-    className: "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]",
-  },
+/**
+ * Phase tone for the group header's typographic status. `PHASE_PILL_STYLES`
+ * carries the LABEL, but its `className` is dead on arrival: Tailwind only
+ * scans `app/**` and `components/**`, so every class literal declared in
+ * `lib/` is purged from the build. The label is data and survives; the tone is
+ * declared here, where the scanner can see it.
+ */
+const PHASE_TONE: Record<string, string> = {
+  NOT_STARTED: "text-themed-dim",
+  FILMING: "text-themed-muted",
+  EDITING: "text-themed",
+  FEEDBACK: "text-[var(--color-warning)]",
+  ERROR: "text-[var(--color-danger)]",
+  POSTED: "text-[var(--color-success)]",
 };
+
+// The editor-state vocabulary lives in ReadOnlyPostDetail (`EditorStateTag`),
+// which this file already imports for the detail modal. The byte-identical
+// copy that used to sit here is gone — one concept, one implementation.
 
 /** Compact row action. Primary = Klein fill; secondary = load-bearing outline. */
 const ACTION_BASE =

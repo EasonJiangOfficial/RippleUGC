@@ -28,6 +28,7 @@ import {
   Film,
 } from "lucide-react";
 import { PostingPausedNote } from "@/components/PostingPausedGate";
+import { formatHandle } from "@/lib/platform-display";
 import { Button } from "@/components/ui/Button";
 import {
   TikTokIcon,
@@ -178,9 +179,9 @@ export function ApprovalCardShell({
             <UserIcon className="h-4 w-4 text-themed-dim" />
             {creator}
           </span>
-          {post.campaign && (
-            <span className="inline-flex items-center rounded-md bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)] px-2 py-0.5 text-xs font-medium">
-              {post.campaign.name}
+          {tag && (
+            <span className="inline-flex items-center rounded-sm border border-current px-2 py-0.5 font-mono text-micro uppercase text-themed-muted">
+              {tag}
             </span>
           )}
           <span className="inline-flex items-center gap-1.5 font-mono text-mono-data tabular-nums text-themed-muted">
@@ -197,7 +198,7 @@ export function ApprovalCardShell({
                 className="inline-flex items-center gap-1.5 font-mono text-mono-data text-themed-muted"
               >
                 <PlatformGlyph platform={p.platform} />
-                {p.username ? `@${p.username}` : null}
+                {p.username ? formatHandle(p.username) : null}
               </span>
             ))}
           </div>

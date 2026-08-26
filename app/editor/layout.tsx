@@ -32,7 +32,7 @@
  * editor roster has NO `EditorProfile` row and must never see a spinner, let
  * alone a bounce, because of a feature they were never part of.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { useSession } from "next-auth/react";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -85,7 +85,6 @@ function isOnboardingLockExempt(pathname: string | null): boolean {
 }
 
 const EDITOR_HOME = "/editor/dashboard";
-const EDITOR_ONBOARDING = "/editor/onboarding";
 
 const EDITOR_NAV = [
   { name: "Dashboard", href: EDITOR_HOME, icon: LayoutDashboard },
@@ -108,6 +107,17 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
   const isEditor = sessionIsEditor(user);
   const sessionHeadEditor = sessionIsHeadEditor(user);
   const confirmedImpersonating = adminActAs === "impersonating";
+  // ⚠️ ONLY for a session-carried editor, and ONLY off an exempt path — an
+  // admin act-as session never needs its own onboarding (there is no editor
+  // account of the admin's own to onboard), and there is no point fetching
+  // the roadmap for a page the lock would never touch anyway.
+  const onboardingExempt = isOnboardingLockExempt(pathname);
+  const { status: onboardingStatus, roadmap: onboardingRoadmap } =
+    useEditorOnboardingRoadmap({ enabled: isEditor && !onboardingExempt });
+  const onboardingConfirmedIncomplete =
+    onboardingStatus === "ready" &&
+    onboardingRoadmap !== null &&
+    !isEditorOnboardingComplete(onboardingRoadmap);
   // An org owner previewing one of their EDITOR/HEAD_EDITOR seats carries no
   // editor JWT claim and is not an admin acting-as, so without this they were
   // bounced to /dashboard the instant middleware let them in. Same three-valued
@@ -152,40 +162,6 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
     }),
     [],
   );
-
-  // null = not answered yet (loading, failed, or never asked). Only `false`
-  // moves anybody. See the docblock.
-  const [onboardingComplete, setOnboardingComplete] = useState<boolean | null>(
-    null,
-  );
-
-  useEffect(() => {
-    // The previewing OWNER is not the editor being onboarded — never send them
-    // to the editor onboarding brief.
-    if (status !== "authenticated" || !isEditor) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch("/api/editor/onboarding");
-        if (!res.ok) return;
-        const body = (await res.json()) as { complete?: boolean };
-        if (!cancelled && typeof body.complete === "boolean") {
-          setOnboardingComplete(body.complete);
-        }
-      } catch {
-        // Unanswered. The workspace renders; requireEditor is still the gate.
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [status, isEditor]);
-
-  useEffect(() => {
-    if (onboardingComplete !== false) return;
-    if (pathname === EDITOR_ONBOARDING) return;
-    router.replace(EDITOR_ONBOARDING);
-  }, [onboardingComplete, pathname, router]);
 
   useEffect(() => {
     if (status === "unauthenticated") {

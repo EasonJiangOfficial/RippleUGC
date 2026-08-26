@@ -59,6 +59,9 @@ import { safeJson } from "@/lib/safe-json";
 import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 import { cn } from "@/lib/utils";
 
+/** Field label voice — micro caps mono, the spec's label idiom. */
+const LABEL_CLASS = "mb-1.5 block font-mono text-micro uppercase text-themed-muted";
+
 /** Which org's invite API this card talks to. */
 export type OrgInviteKind = "brand" | "community";
 
