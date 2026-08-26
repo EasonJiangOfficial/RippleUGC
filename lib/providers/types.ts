@@ -23,7 +23,13 @@ export type ProviderName =
   | "POST_FOR_ME"
   | "OUTSTAND";
 
-const PROVIDER_NAMES: readonly ProviderName[] = [
+/**
+ * Exported so the support-matrix guard
+ * (lib/accounts/__tests__/no-unusable-live-accounts-guard.test.ts) can sweep
+ * EVERY provider rather than a hand-copied list that silently goes stale the
+ * next time one is added.
+ */
+export const PROVIDER_NAMES: readonly ProviderName[] = [
   "META_DIRECT",
   "TIKTOK_DIRECT",
   "YOUTUBE_DIRECT",
