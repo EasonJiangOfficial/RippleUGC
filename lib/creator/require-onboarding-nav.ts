@@ -100,6 +100,11 @@ export async function redirectOwnerFromPortfolioIfOnboardingLocked(
   if (!owns) return;
 
   const roadmap = await getCreatorOnboardingRoadmap(acting.actingUserId);
-  if (isNavUnlocked("/dashboard/portfolio", roadmap.steps)) return;
+  // The THIRD argument is not optional in practice: without it this reader
+  // falls back to the CODE table and silently ignores the admin's configured
+  // rules, so a lock an operator turned off here stays on. Pinned by
+  // lib/creator/__tests__/nav-rule-consumers.test.ts.
+  if (isNavUnlocked("/dashboard/portfolio", roadmap.steps, roadmap.navRules))
+    return;
   redirect("/campaigns?reason=add-ugc-deal");
 }

@@ -37,12 +37,16 @@ describe("requiresDriveForPlan — now false for EVERYONE (owner directive 2026-
   // ULTRA is absent: spec Q17 deleted the tier, and `CreatorPlan` is the
   // app-level `PlanTier` union, so naming it here would not even compile.
   // A residual DB row narrows to MAX before it reaches this function.
+  // ⬅️ The merge restored the PRE-INVERSION expectations under this block's
+  // post-inversion title, so the file contradicted both its own docblock and
+  // no-drive-onboarding.test.ts. The cases are kept one-for-one — same plans,
+  // same trialing flags — so the diff still reads as "the answer flipped".
   it.each([
     ["FREE", false, false],
-    ["FREE", true, true],
-    ["PRO", false, true],
-    ["MAX", false, true],
-    ["ADMIN", false, true],
+    ["FREE", true, false],
+    ["PRO", false, false],
+    ["MAX", false, false],
+    ["ADMIN", false, false],
   ] as const)("plan=%s trialing=%s → %s", (plan, trialing, expected) => {
     expect(requiresDriveForPlan(plan, trialing)).toBe(expected);
   });

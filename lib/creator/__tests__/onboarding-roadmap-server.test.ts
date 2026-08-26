@@ -683,7 +683,7 @@ describe("admin roadmap overrides reach the creator", () => {
     // outage on the creator dashboard.
     mocks.getSiteSettings.mockRejectedValue(new Error("P2022 column does not exist"));
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
-    expect(roadmap.steps.find((s) => s.id === "campaign")?.title).toBe("Set up your deal");
+    expect(roadmap.steps.find((s) => s.id === "campaign")?.title).toBe("Set up your UGC deal");
     expect(roadmap.steps.map((s) => s.id)).toEqual([
       "discord",
       "campaign",
@@ -697,7 +697,7 @@ describe("admin roadmap overrides reach the creator", () => {
   it("a garbage blob is ignored rather than applied", async () => {
     mocks.getSiteSettings.mockResolvedValue({ creatorRoadmapOverrides: "not an object" });
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
-    expect(roadmap.steps.find((s) => s.id === "campaign")?.title).toBe("Set up your deal");
+    expect(roadmap.steps.find((s) => s.id === "campaign")?.title).toBe("Set up your UGC deal");
   });
 
   /**
@@ -734,6 +734,6 @@ describe("admin roadmap overrides reach the creator", () => {
     mocks.getPartnerCallBookingUrl.mockRejectedValue(new Error("P2022"));
     mocks.getSiteSettings.mockRejectedValue(new Error("P2022"));
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
-    expect(roadmap.steps.find((s) => s.id === "campaign")?.title).toBe("Set up your deal");
+    expect(roadmap.steps.find((s) => s.id === "campaign")?.title).toBe("Set up your UGC deal");
   });
 });
