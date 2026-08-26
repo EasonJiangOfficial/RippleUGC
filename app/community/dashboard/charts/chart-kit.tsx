@@ -35,6 +35,7 @@ import type {
 // The single compact-number implementation (pure module, no client boundary —
 // see the re-export below).
 import { fmtCompact } from "@/components/leaderboard/format";
+import { formatCompactCount } from "@/lib/format-views";
 
 // ───────────────────────────── palette ──────────────────────────────────
 //
@@ -133,8 +134,9 @@ export function fmtCurrency(n: number): string {
 export function fmtCurrencyCompact(n: number): string {
   const v = Number(n ?? 0);
   const abs = Math.abs(v);
-  if (abs >= 1_000_000) return `$${(v / 1_000_000).toFixed(1)}M`;
-  if (abs >= 1_000) return `$${(v / 1_000).toFixed(1)}K`;
+  // Sign stays INSIDE the `$` ("$-1.2K") — that is what this axis has always
+  // rendered. Ladder, carry rule and B tier: formatCompactCount.
+  if (abs >= 1_000) return `$${v < 0 ? "-" : ""}${formatCompactCount(abs)}`;
   return `$${Math.round(v)}`;
 }
 
