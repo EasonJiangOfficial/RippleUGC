@@ -31,11 +31,13 @@ const NOW = new Date("2026-07-31T12:00:00.000Z");
 const PAST = new Date("2026-07-01T00:00:00.000Z");
 const FUTURE = new Date("2026-08-30T00:00:00.000Z");
 
-// Every plan the DB column can hold, INCLUDING the ULTRA tombstone: spec Q17
-// deleted the tier from the application, but Postgres has no
-// `ALTER TYPE ... DROP VALUE`, so the label survives in the physical enum and a
-// residual row is exactly the input this mirror must not diverge on.
-const ALL_PLANS: readonly Plan[] = ["FREE", "LITE", "PRO", "MAX", "ULTRA", "ADMIN"];
+// Every plan the DB column can hold.
+//
+// ⬅️ `ULTRA` REMOVED 2026-08-26. Owner ruling: *"ultra tier shouldn't exist
+// anywhere."* The label was dropped from the Prisma enum after production was
+// checked read-only and held ZERO ULTRA rows, so it is no longer an input this
+// mirror can be handed.
+const ALL_PLANS: readonly Plan[] = ["FREE", "LITE", "PRO", "MAX", "ADMIN"];
 const TRIAL_ENDS: readonly (Date | null)[] = [null, PAST, FUTURE, NOW];
 const SUBSCRIPTIONS: readonly (string | null)[] = [null, "sub_live_1", "admin-override"];
 const DECISIONS: readonly boolean[] = [true, false];
@@ -216,25 +218,28 @@ describe("the specific cases that make this rule load-bearing for billing", () =
     ).toBe("ADMIN");
   });
 
-  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "a residual ULTRA row is NOT
-  // trial-exempt — it folds to MAX and then obeys the trial rule", which
-  // asserted that a lapsed, undecided, unsubscribed ULTRA row resolves to
-  // FREE on the date alone. Owner ruling: the trial ends on 5 posted videos,
-  // not a date. `resolveEffectivePlan` narrows ULTRA to MAX exactly as before
-  // (spec Q17's behaviour change stands — ULTRA no longer short-circuits ahead
-  // of the trial branch), but `CreditEffectivePlanUser` carries no post count,
-  // so the trial branch it now "obeys" can never fire from a date alone: both
-  // the bare-null-subscription row and the admin-override-sentinel row keep
-  // MAX. Coverage for a spent budget actually ending an ULTRA-turned-MAX trial
-  // lives where a real count exists — `lib/plan.ts#canCreatePost`.
-  it("a residual ULTRA row folds to MAX regardless of trial date — no post count means the trial rule never fires from a date", () => {
+  // ⚠️ INVERTED TWICE, NEVER DELETED.
+  //
+  // 2026-08-15: was "a residual ULTRA row is NOT trial-exempt — it folds to MAX
+  // and then obeys the trial rule", i.e. a lapsed, undecided, unsubscribed row
+  // resolved to FREE on the date alone. Owner ruling: the trial ends on 5
+  // posted videos, not a date, and `CreditEffectivePlanUser` carries no post
+  // count — so the trial branch can never fire from a date.
+  //
+  // 2026-08-26: the ULTRA half is gone with the tier (owner: *"ultra tier
+  // shouldn't exist anywhere"*). What the case was really pinning survives, on
+  // the plan the tombstone used to fold INTO: a lapsed-by-date MAX row keeps
+  // MAX, both bare and behind the operator sentinel. Coverage for a spent
+  // budget actually ending that trial lives where a real count exists —
+  // `lib/plan.ts#canCreatePost`.
+  it("a lapsed trial DATE alone never downgrades MAX — no post count means the trial rule cannot fire", () => {
     const lapsed = { trialEndsAt: PAST, trialDecisionMade: false } as const;
     expect(
-      resolveEffectivePlan({ plan: "ULTRA", ...lapsed, stripeSubscriptionId: null }, NOW),
+      resolveEffectivePlan({ plan: "MAX", ...lapsed, stripeSubscriptionId: null }, NOW),
     ).toBe("MAX");
     expect(
       resolveEffectivePlan(
-        { plan: "ULTRA", ...lapsed, stripeSubscriptionId: "admin-override" },
+        { plan: "MAX", ...lapsed, stripeSubscriptionId: "admin-override" },
         NOW,
       ),
     ).toBe("MAX");

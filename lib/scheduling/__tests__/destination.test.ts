@@ -185,14 +185,17 @@ describe("resolvePublishDestination — the tier split is ELIGIBILITY, and the r
 
   /**
    * Spec Q17 deleted ULTRA, which used to have its own row above (it routed to
-   * EXTERNAL_SHEET, "folded into MAX (Q5) and already staff-fulfilled in its own
-   * right"). The ROUTING it asserted is preserved rather than dropped: a residual
-   * ULTRA row narrows to MAX at the DB boundary, and MAX routes to EXTERNAL_SHEET
-   * — so the destination for those users is byte-identical, by construction.
+   * EXTERNAL_SHEET). The ROUTING it asserted is preserved rather than dropped:
+   * those users were migrated to MAX, and MAX routes to EXTERNAL_SHEET — so the
+   * destination is byte-identical, by construction.
+   *
+   * ⬅️ 2026-08-26: the fixture no longer names ULTRA at all. Owner ruling
+   * *"ultra tier shouldn't exist anywhere"*; the value is gone from the Prisma
+   * enum (production held zero such rows), so `planTierFromDb("ULTRA")` is a
+   * compile error rather than a case to cover.
    */
-  it("a residual ULTRA row still lands on EXTERNAL_SHEET, via the MAX fold", async () => {
-    expect(planTierFromDb("ULTRA")).toBe("MAX");
-    const { client } = clientReturning(settledUser(planTierFromDb("ULTRA")));
+  it("a migrated ULTRA user lands on EXTERNAL_SHEET, as the MAX they became", async () => {
+    const { client } = clientReturning(settledUser(planTierFromDb("MAX")));
     await expect(
       resolvePublishDestination(premiumIntent(), client),
     ).resolves.toBe("EXTERNAL_SHEET");

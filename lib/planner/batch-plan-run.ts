@@ -88,6 +88,29 @@ export interface BatchRunItem extends BatchSourceItem {
    * can tell the two apart. See `resolveRowDeal` in the route.
    */
   readonly campaignId?: string | null;
+  /**
+   * ⛳ ACCEPTED, DELIBERATELY NOT SENT. V2's panel carried a per-item premium
+   * toggle; on main the RAIL is a property of the campaign, stamped server
+   * side, so `runBatchPlan` never puts this on the wire. Kept on the type
+   * because V2's panel still sets it, and dropping the field would turn a
+   * harmless no-op into a compile error in the UI lane. Pinned by
+   * __tests__/lib/planner/batch-plan-run.test.ts ("does not send a per-item
+   * rail toggle").
+   */
+  readonly premiumRail?: boolean;
+  /**
+   * ⛳ SEND THIS CLIP TO THE EDITORS — V2's auto-edit rail. Accepted here so a
+   * staged item keeps the flag through a retry; the request body is built by
+   * the auto-edit door, not by this runner.
+   */
+  readonly autoEdit?: boolean;
+  /**
+   * ⛳ THE ORGANISER'S MATERIAL — files filed under THIS video, staged through
+   * the ingredient presign handshake. An item carrying these has no `File` and
+   * SKIPS phase 1 entirely; running the uploader on one fails it on "the file
+   * is no longer available".
+   */
+  readonly assetPaths?: readonly string[];
 }
 
 /** Live progress for one item, so the panel can render a row per file. */

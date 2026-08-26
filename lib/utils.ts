@@ -22,26 +22,44 @@ import { extendTailwindMerge } from 'tailwind-merge';
  * scale class with a colour class. Naming the scale as font sizes here fixes it
  * once for all ~650 components instead of at each call site.
  */
-const TYPE_SCALE = [
-  'display',
-  'hero',
+/**
+ * The project's NAMED TYPE SCALE, exported.
+ *
+ * ⬅️ Renamed from the local `TYPE_SCALE` in the V2 catch-up merge. V2 exported
+ * the same list as `FONT_SIZE_UTILITIES` so the guard in
+ * __tests__/design/typography-hierarchy.test.ts can hold it identical to
+ * `tailwind.config.ts § fontSize`; a local const gave that guard nothing to
+ * read, and the two silently diverging is the exact failure the list exists to
+ * prevent.
+ */
+export const FONT_SIZE_UTILITIES = [
+  // ── tailwind.config.ts § fontSize (the NAMED ROLE scale) ──────────────────
+  'display-1',
+  'display-2',
   'heading-1',
   'heading-2',
   'heading-3',
-  'body-lg',
   'body',
   'body-sm',
-  'caption',
-  'control',
-  'label',
-  'micro',
   'mono-data',
+  'control',
+  'micro',
+  // ── app/globals.css named classes (production's V2.2 redesign scale) ──────
+  // A UNION, not a replacement: both sets ship, both are `text-*` utilities
+  // tailwind-merge cannot recognise on its own, and leaving either out makes
+  // `cn("<size>", "<colour>")` silently drop the size — the 16px-instead-of-13px
+  // sidebar bug this list exists to prevent.
+  'display',
+  'hero',
+  'body-lg',
+  'caption',
+  'label',
 ];
 
 const twMerge = extendTailwindMerge({
   extend: {
     classGroups: {
-      'font-size': [{ text: TYPE_SCALE }],
+      'font-size': [{ text: FONT_SIZE_UTILITIES }],
     },
   },
 });

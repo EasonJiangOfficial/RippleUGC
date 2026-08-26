@@ -1,25 +1,21 @@
 /**
  * Leader-facing VA overview — org-wide roster + per-VA drill-down.
- * MONEY-FREE: assignment + post/account counts only.
- *
- * TOMBSTONE (2026-08-08): every row also carried `warmupCompleted`,
- * `warmupTodayDone` and `warmupTodayTotal` (from `lib/va/analytics.ts`, which
- * counted `WarmupTask` rows), and the roster was SORTED by `warmupCompleted`
- * desc. The in-app warmup product was deleted, so the rows carry only
- * `assignedCreators` and the sort falls back to the name/email tiebreak it
- * always had.
+ * MONEY-FREE: warmup counts only.
  */
 import { prisma } from "@/lib/prisma";
+import { getVaSelfPerformance } from "@/lib/va/analytics";
 import { getVaCreatorStats } from "@/lib/va/creator-stats";
 import { VA_ROLE } from "@/lib/va/auth";
 import { resolveDisplayImage } from "@/lib/resolve-image";
-import { getVaSelfPerformance } from "@/lib/va/analytics";
 
 export interface LeaderVaOverviewRow {
   userId: string;
   name: string | null;
   email: string;
   image: string | null;
+  warmupCompleted: number;
+  warmupTodayDone: number;
+  warmupTodayTotal: number;
   assignedCreators: number;
 }
 
@@ -81,7 +77,12 @@ export async function getOrgVasOverview(
     }),
   );
 
-  rows.sort((a, b) => (a.name ?? a.email).localeCompare(b.name ?? b.email));
+  rows.sort((a, b) => {
+    if (b.warmupCompleted !== a.warmupCompleted) {
+      return b.warmupCompleted - a.warmupCompleted;
+    }
+    return (a.name ?? a.email).localeCompare(b.name ?? b.email);
+  });
 
   return rows;
 }
@@ -91,6 +92,8 @@ export interface LeaderVaDetailCreator {
   name: string | null;
   email: string;
   image: string | null;
+  warmupTodayDone: number;
+  warmupTodayTotal: number;
   connectedAccounts: number;
   upcomingPosts: number;
 }
@@ -124,6 +127,9 @@ export async function getOrgVaDetail(
       name: user.name,
       email: user.email,
       image: user.image,
+      warmupCompleted: 0,
+      warmupTodayDone: 0,
+      warmupTodayTotal: 0,
       assignedCreators: 0,
     };
   }
@@ -153,7 +159,7 @@ export async function getOrgVaDetail(
 
   const creatorStats = await Promise.all(
     creators.map(async (creator) => {
-      const stats = await getVaCreatorStats(creator.id);
+      const stats = await getVaCreatorStats(vaUserId, creator.id);
       return {
         id: creator.id,
         name: creator.name,

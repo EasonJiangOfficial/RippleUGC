@@ -75,7 +75,12 @@ export type CreatorOnboardingStepId =
   | "plan"
   | "publish";
 
-export type CreatorPlan = "FREE" | "PRO" | "MAX" | "ADMIN";
+/**
+ * ⬅️ `LITE` ADDED in the V2 catch-up merge. The roadmap is reached with an
+ * `effectivePlan(...)` value, and that union gained LITE when the tier shipped
+ * (lib/plan-tiers.ts) — leaving it out here made every caller a type error.
+ */
+export type CreatorPlan = "FREE" | "LITE" | "PRO" | "MAX" | "ADMIN";
 
 export interface CreatorOnboardingStep {
   id: CreatorOnboardingStepId;

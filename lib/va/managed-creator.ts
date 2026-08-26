@@ -284,3 +284,33 @@ export function isVaManagedFulfilmentActive(
 ): boolean {
   return isVaManagedCreator(user) && hasManagedFulfilmentEntitlement(user);
 }
+
+/**
+ * Is this row VA-grid managed (so its time must be snapped, not client-chosen)?
+ *
+ * PRODUCT MODEL (owner): a staff-fulfilled creator only films; the VA + editors
+ * handle scheduling. So EVERY post of a ROSTERED creator is grid-managed,
+ * brand-sponsored or not. Managed iff the creator holds a `VaAssignment` AND
+ * still holds the entitlement that pays for it.
+ *
+ * ⬅️ MOVED HERE 2026-08-26. It used to live in `lib/ultra/snap-schedule.ts`.
+ * That module is gone with the tier (owner: "ultra tier shouldn't exist
+ * anywhere") and must never come back, but the PREDICATE was never about Ultra
+ * — it is membership × entitlement, which is exactly what this module owns. It
+ * is kept as a named alias rather than folded into its one-line body because
+ * `lib/va/__tests__/managed-fulfilment-entitlement.test.ts` pins the grid-snap
+ * SITE separately from the Drive-watch site, and a site that stops having a
+ * name stops having a guard.
+ *
+ * ⚠️ `creator` MUST be loaded with {@link MANAGED_FULFILMENT_SELECT}. A payload
+ * carrying only `managedByVa` fails closed here, which sends a genuinely managed
+ * row down the self-serve path (client-chosen time, no grid snap) rather than
+ * crashing — safe, but wrong, so widen the caller's `select`.
+ */
+export function isVaGridManaged(
+  creator: ManagedFulfilmentUser | null | undefined,
+  campaign?: unknown,
+): boolean {
+  void campaign;
+  return isVaManagedFulfilmentActive(creator);
+}

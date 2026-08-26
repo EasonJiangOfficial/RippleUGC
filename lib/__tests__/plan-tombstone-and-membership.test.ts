@@ -30,18 +30,25 @@
  * permutation, as before.
  */
 import { describe, it, expect } from "vitest";
-import type { Plan as PrismaPlan } from "@prisma/client";
+import { $Enums, type Plan as PrismaPlan } from "@prisma/client";
 import { effectivePlan, type EffectivePlanUser } from "@/lib/plan";
-import { PLAN_TIERS, planTierFromDb } from "@/lib/plan-tiers";
+import { PLAN_TIERS, PRISMA_PLAN_TO_TIER, planTierFromDb } from "@/lib/plan-tiers";
 import { isVaManagedCreator } from "@/lib/va/managed-creator";
 
-/** Every value the COLUMN can hold — including the tombstone. */
+/**
+ * Every value the COLUMN can hold.
+ *
+ * ⬅️ `ULTRA` REMOVED 2026-08-26. Owner ruling: *"ultra tier shouldn't exist
+ * anywhere."* The value was dropped from the Postgres enum after a read-only
+ * check of production found the plan distribution to be MAX 170 / FREE 23 /
+ * PRO 3 / ADMIN 3 / LITE 0 / **ULTRA 0** — the byte the tombstone guarded
+ * exists in zero rows, so the failure mode it was built for cannot occur.
+ */
 const ALL_DB_PLANS = [
   "FREE",
   "LITE",
   "PRO",
   "MAX",
-  "ULTRA",
   "ADMIN",
 ] as const satisfies readonly PrismaPlan[];
 
@@ -61,7 +68,7 @@ function permutations(plan: EffectivePlanUser["plan"]): EffectivePlanUser[] {
   return out;
 }
 
-describe("the ULTRA tombstone always resolves to a real tier", () => {
+describe("ULTRA does not exist anywhere", () => {
   it("no plan/trial/subscription permutation EVER resolves to 'ULTRA'", () => {
     // The old invariant, inverted. A stored ULTRA used to resolve to ULTRA; now
     // nothing does, in either direction.
@@ -83,16 +90,27 @@ describe("the ULTRA tombstone always resolves to a real tier", () => {
     }
   });
 
-  it("maps a residual ULTRA column value to MAX (spec Q5's migration target)", () => {
-    expect(planTierFromDb("ULTRA")).toBe("MAX");
+  it("ULTRA is absent from the Prisma enum itself", () => {
+    // The owner ruling, pinned at the source. This used to assert the opposite
+    // — that a residual ULTRA byte narrowed to MAX — and the assertion is
+    // re-pointed rather than removed so the DECISION keeps a guard.
+    expect(Object.keys($Enums.Plan)).not.toContain("ULTRA");
   });
 
-  it("a stored ULTRA row is treated EXACTLY like the same MAX row", () => {
-    // The tombstone must not be a special case downstream — it must be
-    // indistinguishable from MAX once narrowed, including under trial lapse.
-    const ultra = permutations("ULTRA");
-    const max = permutations("MAX");
-    expect(ultra.map(effectivePlan)).toEqual(max.map(effectivePlan));
+  it("PRISMA_PLAN_TO_TIER covers the enum exactly, with no ULTRA key", () => {
+    // Both directions. A missing key is the `undefined` crash
+    // `planTierFromDb`'s docblock warns about; an EXTRA key is a tier that no
+    // longer exists being re-documented as if it did.
+    expect(Object.keys(PRISMA_PLAN_TO_TIER).sort()).toEqual(
+      Object.keys($Enums.Plan).sort(),
+    );
+    expect(PRISMA_PLAN_TO_TIER).not.toHaveProperty("ULTRA");
+  });
+
+  it("narrows every enum value to a member of the app-level union", () => {
+    for (const plan of ALL_DB_PLANS) {
+      expect(PLAN_TIERS).toContain(planTierFromDb(plan));
+    }
   });
 });
 

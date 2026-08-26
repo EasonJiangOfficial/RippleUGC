@@ -31,6 +31,7 @@
  *   7. un-boosting refunds nothing, and that is written down as a value.
  */
 import { describe, it, expect } from "vitest";
+import { $Enums } from "@prisma/client";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -123,10 +124,16 @@ describe("what each plan includes (owner, 2026-08-08)", () => {
     expect(Object.keys(INCLUDED_BOOSTED_CAMPAIGNS).sort()).toEqual([...PLAN_TIERS].sort());
   });
 
-  it("resolves through the ULTRA tombstone, like every other plan lookup", () => {
-    // A residual ULTRA row narrows to MAX (lib/plan-tiers.ts), so it must get
-    // MAX's inclusion rather than crash a Record lookup.
-    expect(includedBoostedCampaigns("ULTRA")).toBe(INCLUDED_BOOSTED_CAMPAIGNS.MAX);
+  it("resolves every DB plan the enum can hold, with no ULTRA left to resolve", () => {
+    // ⬅️ RE-POINTED 2026-08-26. This used to assert a residual ULTRA row got
+    // MAX's inclusion. ULTRA is gone from the Prisma enum (owner ruling;
+    // production held zero ULTRA rows), so what matters now is that the lookup
+    // is total over what the column CAN hold and never crashes on a Record
+    // miss.
+    expect(Object.keys($Enums.Plan)).not.toContain("ULTRA");
+    for (const plan of Object.keys($Enums.Plan) as (keyof typeof $Enums.Plan)[]) {
+      expect(Number.isInteger(includedBoostedCampaigns(plan)), plan).toBe(true);
+    }
   });
 });
 

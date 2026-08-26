@@ -86,6 +86,23 @@ function contrast(a: RGB, b: RGB): number {
 function over(fg: { rgb: RGB; a: number }, bg: RGB): RGB {
   return [0, 1, 2].map((i) => Math.round(fg.rgb[i] * fg.a + bg[i] * (1 - fg.a))) as RGB;
 }
+/**
+ * Production's plain hex reader — the merge dropped it while keeping the
+ * blocks below that use it. Distinct from `resolve` above on purpose: these
+ * tokens must be OPAQUE hex, so an rgba() value is an error rather than
+ * something to composite.
+ */
+function hex(theme: Record<string, string>, token: string, label: string): RGB {
+  const raw = theme[token];
+  if (raw === undefined) throw new Error(`${label}: token ${token} missing from globals.css`);
+  const rgb = parseHex(raw);
+  if (!rgb) throw new Error(`${label}: token ${token} is not a hex value (${raw})`);
+  return rgb;
+}
+
+/** WCAG AA floor for anything carrying text. */
+const AA_TEXT_FLOOR = 4.5;
+
 /** Resolve a token to an opaque RGB, compositing an alpha token over `bgToken`. */
 function resolve(theme: Record<string, string>, token: string, bgToken: string, label: string): RGB {
   const raw = theme[token];

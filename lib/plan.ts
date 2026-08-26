@@ -1373,6 +1373,11 @@ export async function getPlanStatus(userId: string) {
       // videos. The decide page has to be able to say "you have used your 5", so
       // the cap here is the trial's own budget and `postsRemaining` is derived
       // from it rather than recomputed by each client.
+      // Production's explicit names for the SAME two numbers, kept because they
+      // say which budget they mean at the call site and several suites read
+      // them. They are aliases, not a second meter.
+      trialPostsUsed: trialPostsPublished,
+      trialPostsLimit: TRIAL_FREE_POSTS,
       postsUsed: trialPostsPublished,
       postsLimit: TRIAL_FREE_POSTS,
       postsRemaining: Math.max(0, TRIAL_FREE_POSTS - trialPostsPublished),
@@ -1478,6 +1483,8 @@ export function impersonationViewPlanStatus() {
       // impersonation view is not on a trial, so nothing is used and the whole
       // budget reads as remaining. Shape parity matters: a consumer reading
       // `postsRemaining` must not get `undefined` here.
+      trialPostsUsed: 0,
+      trialPostsLimit: TRIAL_FREE_POSTS,
       postsUsed: 0,
       postsLimit: TRIAL_FREE_POSTS,
       postsRemaining: TRIAL_FREE_POSTS,

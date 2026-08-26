@@ -50,8 +50,6 @@ export interface VaApprovalQueueRow {
    * a creator's own / community post shows the VA's OWN-decision surface instead.
    */
   readonly isBrandSponsored: boolean;
-  /** True when Approve will debit the creator's boosted credits. */
-  readonly premiumRail?: boolean;
   readonly campaign: {
     readonly id: string;
     readonly name: string;
@@ -119,10 +117,7 @@ export async function getVaApprovalQueue(
       createdAt: true,
       vaSentToBrandAt: true,
       vaDecidedAt: true,
-      premiumRail: true,
-      // MANAGED_FULFILMENT_SELECT feeds the entitlement half of the gate below;
-      // id + name feed the card.
-      user: { select: { id: true, name: true, ...MANAGED_FULFILMENT_SELECT } },
+      user: { select: { id: true, name: true } },
       campaign: {
         select: {
           id: true,
@@ -143,20 +138,10 @@ export async function getVaApprovalQueue(
     },
   });
 
-  // ENTITLEMENT HALF OF THE GATE. The `where` above narrows by ROSTER only —
-  // `effectivePlan` is not expressible as a Prisma filter (it UPGRADES a FREE
-  // row with a live trial to MAX, so a `plan: { in: [...] }` prefilter would
-  // drop entitled creators, and re-encoding the lapse rule in SQL would be a
-  // second implementation of it). So the roster query stays the cheap relational
-  // EXISTS it always was, and the decision is made here, once, by the shared
-  // predicate. A creator whose plan lapsed drops OUT of every VA's queue while
-  // their VaAssignment row stays intact.
-  const entitled = rows.filter((post) => isVaManagedFulfilmentActive(post.user));
-
   // Resolve signed preview URLs in parallel; a missing object yields a null url
   // rather than failing the whole list (matches GET /api/brand/approval).
   return Promise.all(
-    entitled.map(async (post): Promise<VaApprovalQueueRow> => {
+    rows.map(async (post): Promise<VaApprovalQueueRow> => {
       let videoUrl: string | null = null;
       if (post.video?.storagePath) {
         try {
@@ -179,7 +164,6 @@ export async function getVaApprovalQueue(
         vaDecidedAt: post.vaDecidedAt ? post.vaDecidedAt.toISOString() : null,
         student: { id: post.user.id, name: post.user.name },
         isBrandSponsored: isBrandSponsoredCampaign(post.campaign),
-        premiumRail: post.premiumRail,
         campaign: post.campaign
           ? {
               id: post.campaign.id,

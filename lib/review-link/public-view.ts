@@ -594,5 +594,8 @@ export function toPublicReviewView(
         ? (row.scheduledAt?.toISOString() ?? null)
         : null,
     reference: publicReference(row, referenceStats),
+    // Derived, never echoed: `premiumRail` decides the charge server-side and
+    // is not serialized. See PublicReviewView#approveSpendsCredits.
+    approveSpendsCredits: row.premiumRail === true,
   };
 }

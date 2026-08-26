@@ -847,3 +847,37 @@ async function enqueueNotificationEmail(
     html: emailShell(inner),
   });
 }
+
+
+export async function notifyVaThroughputStrong(params: {
+  vaUserId: string;
+  warmupCompleted7d: number;
+}): Promise<void> {
+  const title = "Strong warmup week";
+  const body = `You completed ${params.warmupCompleted7d} warmup${params.warmupCompleted7d === 1 ? "" : "s"} in the last 7 days — great momentum.`;
+  await createNotification({
+    userId: params.vaUserId,
+    type: "VA_WARMUP_STRONG",
+    title,
+    body,
+    linkUrl: "/va",
+    dedupeKey: `va-throughput-strong:${params.vaUserId}:${new Date().toISOString().slice(0, 10)}`,
+  });
+}
+
+
+export async function notifyVaQueueReminder(params: {
+  vaUserId: string;
+  warmupTodayPending: number;
+}): Promise<void> {
+  const title = "Warmup tasks waiting";
+  const body = `${params.warmupTodayPending} warmup task${params.warmupTodayPending === 1 ? "" : "s"} still open today.`;
+  await createNotification({
+    userId: params.vaUserId,
+    type: "VA_WARMUP_BACKLOG",
+    title,
+    body,
+    linkUrl: "/va",
+    dedupeKey: `va-queue-reminder:${params.vaUserId}:${new Date().toISOString().slice(0, 10)}`,
+  });
+}

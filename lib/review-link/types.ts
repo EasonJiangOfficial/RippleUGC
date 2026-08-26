@@ -216,6 +216,15 @@ export interface PublicReviewView {
   readonly scheduledAt: string | null;
   /** The reference video, or null when none is attached. */
   readonly reference: PublicReviewReference | null;
+  /**
+   * True when Approve will debit the creator's boosted credits.
+   *
+   * ⛳ THE CHARGE HAPPENS ON APPROVE (2026-08-15). A boolean, never an amount
+   * or a plan — those are money. Same class as `availableActions`: it answers
+   * what the Approve button does. Default false. `premiumRail` on the row is
+   * read only to derive this and is never serialized.
+   */
+  readonly approveSpendsCredits: boolean;
 }
 
 /** Successful public GET body. */

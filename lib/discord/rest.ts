@@ -315,6 +315,7 @@ export async function postChannelMessage(
   channelId: string,
   content: string,
   mentionUserIds: readonly string[] = [],
+  nonce?: string,
 ): Promise<DiscordResult<{ id: string }>> {
   try {
     const message = await httpRequest<{ id: string }>(
@@ -325,6 +326,13 @@ export async function postChannelMessage(
         body: JSON.stringify({
           content,
           allowed_mentions: { parse: [], users: [...mentionUserIds] },
+          // OPTIONAL and OMITTED unless a caller supplies one, so every
+          // existing call site sends a byte-identical body. `enforce_nonce`
+          // makes Discord itself reject a repeat of the same nonce in the same
+          // channel, which is the only de-duplication that survives two app
+          // replicas — see `postChannelEmbed`, which has always done this.
+          // ⚠️ Discord caps a nonce at 25 characters; the caller must clamp.
+          ...(nonce ? { nonce, enforce_nonce: true } : {}),
         }),
       },
     );

@@ -80,6 +80,12 @@ export const ALERT_SOURCES = {
   CRON_CAPACITY_CHECK: "cron/capacity-check",
   CRON_CREATOR_TREND_ALERTS: "cron/creator-trend-alerts",
   CRON_EDITOR_TREND_ALERTS: "cron/editor-trend-alerts",
+  // Editing-marketplace release reconciler (lib/alerts/editor-releases.ts),
+  // folded into the existing 5-minute edit-request timeout sweep. Owner,
+  // 2026-08-15: "if theres an editor thats cancelling a lot of jobs I should get
+  // notified". Emits AND resolves per editor from the SAME rolling-window query,
+  // never from "did anything happen this tick".
+  CRON_EDITOR_RELEASE_ALERTS: "cron/editor-release-alerts",
   CRON_VA_TREND_ALERTS: "cron/va-trend-alerts",
   CRON_CAMPAIGN_PACE_ALERTS: "cron/campaign-pace-alerts",
   CRON_CREATOR_PERFORMANCE_EMAILS: "cron/creator-performance-emails",

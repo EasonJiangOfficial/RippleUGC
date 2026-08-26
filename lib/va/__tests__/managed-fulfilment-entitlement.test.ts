@@ -38,7 +38,11 @@ import path from "node:path";
 import { describe, it, expect } from "vitest";
 
 import { isVaManagedDriveOwner } from "@/lib/drive/va-working-hours";
-import { isVaGridManaged } from "@/lib/ultra/snap-schedule";
+// ⬅️ REPOINTED 2026-08-26. `isVaGridManaged` used to live in
+// `lib/ultra/snap-schedule.ts`; that module is gone with the tier and must not
+// return. The predicate itself was never about Ultra — it is membership ×
+// entitlement — so it moved to the module that owns that question.
+import { isVaGridManaged } from "@/lib/va/managed-creator";
 import {
   hasManagedFulfilmentEntitlement,
   isVaManagedCreator,
@@ -121,13 +125,18 @@ describe("isVaManagedFulfilmentActive — BOTH halves are required", () => {
     ).toBe(true);
   });
 
-  it("the ULTRA tombstone resolves to MAX and is still fulfilled (spec Q5)", () => {
+  // ⬅️ REPOINTED 2026-08-26. This used to feed `plan: "ULTRA"` and assert the
+  // tombstone narrowed to MAX and stayed fulfilled. ULTRA is gone from the
+  // Prisma enum entirely (owner: "ultra tier shouldn't exist anywhere";
+  // production held zero such rows), so what survives is the half that still
+  // has meaning: the legacy subscriber those rows became is still fulfilled.
+  it("a legacy paid MAX subscriber is still fulfilled", () => {
     expect(
       isVaManagedFulfilmentActive({
         ...ROSTER,
-        plan: "ULTRA",
+        plan: "MAX",
         trialEndsAt: null,
-        stripeSubscriptionId: "sub_legacy_ultra",
+        stripeSubscriptionId: "sub_legacy_max",
         trialDecisionMade: true,
       }),
     ).toBe(true);
@@ -286,16 +295,17 @@ describe("SITE — isVaManagedDriveOwner (worker Drive-watch READY hold)", () =>
  */
 const ROOT = path.resolve(__dirname, "..", "..", "..");
 
-/** The nine fulfilment sites, plus the shared helper module itself. */
+/** The fulfilment sites, plus the shared helper module itself. */
+// TOMBSTONE (2026-08-26): `lib/ultra/dispatch.ts`, `lib/ultra/schedule-context.ts`
+// and `lib/ultra/snap-schedule.ts` were three more modules here, and
+// `lib/ultra/script-drop.ts` a fourth (2026-08-14). `lib/ultra/**` is GONE —
+// owner: "ultra tier shouldn't exist anywhere". The one predicate of theirs
+// that was never about the tier, `isVaGridManaged`, moved into
+// lib/va/managed-creator.ts and is covered by the first entry below.
 const FULFILMENT_MODULES = [
   "lib/va/managed-creator.ts",
   "lib/messaging/index.ts",
-  "lib/ultra/dispatch.ts",
   "lib/va/approval-queue.ts",
-  "lib/ultra/schedule-context.ts",
-  // TOMBSTONE (2026-08-14): `lib/ultra/script-drop.ts` was a tenth module here.
-  // It went with the Ripple-operated managed-creator program.
-  "lib/ultra/snap-schedule.ts",
   "lib/posts/ensure-daily-rows.ts",
   "lib/drive/va-working-hours.ts",
   "lib/connected-account/trial-fingerprint.ts",
@@ -306,10 +316,10 @@ const FULFILMENT_MODULES = [
 // was a third authorized deleter. It went with the Ripple-operated
 // managed-creator program; the org-side and remaining admin routes below still
 // own roster teardown.
-const AUTHORIZED_DELETERS = [
-  "app/api/brand/team/va-assignments/route.ts",
-  "app/api/admin/ultra/va-assignments/route.ts",
-];
+// TOMBSTONE (2026-08-26): `app/api/admin/ultra/va-assignments/route.ts` was the
+// second authorized deleter. It went with `app/api/admin/ultra/**`; the org-side
+// route below now owns roster teardown on its own.
+const AUTHORIZED_DELETERS = ["app/api/brand/team/va-assignments/route.ts"];
 
 /** `prisma.vaAssignment.delete(…)` / `.deleteMany(…)`, however it is spelled. */
 const VA_DELETE_RE = /vaAssignment\s*\.\s*delete(Many)?\s*\(/;
