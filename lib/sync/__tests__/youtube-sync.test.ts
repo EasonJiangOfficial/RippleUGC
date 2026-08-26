@@ -20,6 +20,12 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 vi.mock("axios");
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    // getSiteSettings' only query. The sync reads the SITE view-freeze window
+    // when its caller supplies none, instead of silently falling through to
+    // the hardcoded 14-day default (ticket dab2c1e3).
+    siteSettings: {
+      findUnique: async () => ({ id: "default", viewFreezeDays: 14 }),
+    },
     postViewSnapshot: {
       findFirst: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockResolvedValue({ id: "snap-mock" }),

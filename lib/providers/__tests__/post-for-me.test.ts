@@ -21,6 +21,16 @@ import {
 } from "vitest";
 import type { ConnectedAccount } from "@prisma/client";
 
+/**
+ * PFM's feed carries `posted_at` on every real item, and the sync now
+ * REFUSES an item without one rather than reading it as "posted now"
+ * (ticket d0615eb0). Fixtures below state a recent, in-window timestamp so
+ * they keep exercising the branch they are about.
+ */
+const PFM_POSTED_AT = new Date(
+  Date.now() - 2 * 24 * 60 * 60 * 1000,
+).toISOString();
+
 const ORIGINAL_ENV = process.env;
 const mockAxiosPost = vi.fn();
 const mockAxiosGet = vi.fn();
@@ -41,6 +51,12 @@ vi.mock("axios", async () => {
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    // getSiteSettings' only query. The sync reads the SITE view-freeze window
+    // when its caller supplies none, instead of silently falling through to
+    // the hardcoded 14-day default (ticket dab2c1e3).
+    siteSettings: {
+      findUnique: async () => ({ id: "default", viewFreezeDays: 14 }),
+    },
     postViewSnapshot: {
       findFirst: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockResolvedValue({ id: "snap-mock" }),
@@ -764,8 +780,8 @@ describe("POST_FOR_ME provider", () => {
       mockAxiosGet.mockResolvedValueOnce({
         data: {
           data: [
-            { platform: "instagram", platform_post_id: null, metrics: {} },
-            { platform: "instagram", platform_post_id: "ig_ok", metrics: { likes: 1 } },
+            { platform: "instagram", platform_post_id: null, posted_at: PFM_POSTED_AT, metrics: {} },
+            { platform: "instagram", platform_post_id: "ig_ok", posted_at: PFM_POSTED_AT, metrics: { likes: 1 } },
           ],
           meta: { cursor: null, has_more: false },
         },
@@ -795,7 +811,7 @@ describe("POST_FOR_ME provider", () => {
         .mockResolvedValueOnce({
           data: {
             data: [
-              { platform: "instagram", platform_post_id: "p1", metrics: {}, media: [] },
+              { platform: "instagram", platform_post_id: "p1", posted_at: PFM_POSTED_AT, metrics: {}, media: [] },
             ],
             meta: { cursor: "cur-2", has_more: true },
           },
@@ -803,7 +819,7 @@ describe("POST_FOR_ME provider", () => {
         .mockResolvedValueOnce({
           data: {
             data: [
-              { platform: "instagram", platform_post_id: "p2", metrics: {}, media: [] },
+              { platform: "instagram", platform_post_id: "p2", posted_at: PFM_POSTED_AT, metrics: {}, media: [] },
             ],
             meta: { cursor: "cur-3", has_more: true },
           },
@@ -811,7 +827,7 @@ describe("POST_FOR_ME provider", () => {
         .mockResolvedValueOnce({
           data: {
             data: [
-              { platform: "instagram", platform_post_id: "p3", metrics: {}, media: [] },
+              { platform: "instagram", platform_post_id: "p3", posted_at: PFM_POSTED_AT, metrics: {}, media: [] },
             ],
             meta: { cursor: null, has_more: false },
           },
@@ -840,7 +856,7 @@ describe("POST_FOR_ME provider", () => {
       const EXPECTED_MAX_PAGES = 40;
       mockAxiosGet.mockResolvedValue({
         data: {
-          data: [{ platform: "instagram", platform_post_id: "loop", metrics: {}, media: [] }],
+          data: [{ platform: "instagram", platform_post_id: "loop", posted_at: PFM_POSTED_AT, metrics: {}, media: [] }],
           meta: { cursor: "next", has_more: true },
         },
       });

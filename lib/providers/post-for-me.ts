@@ -42,6 +42,7 @@ import { prisma } from "@/lib/prisma";
 import { meterPostForMePublish } from "@/lib/capacity/instrument";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import { resolveViewFreezeDays } from "@/lib/view-freeze";
+import { getSiteSettings } from "@/lib/site-settings";
 import { differenceInDays } from "date-fns";
 import { highestTierReached } from "@/lib/milestones/select";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
@@ -76,7 +77,9 @@ import {
   normalizeFacebookPlatformPostId,
 } from "./normalize-facebook-post-id";
 import {
+  PHANTOM_MERGE_RACE_LOST,
   PHANTOM_MERGE_WINDOW_MS,
+  inheritedPaySnapshot,
   phantomMergeSkipReason,
   phantomPayoutDollars,
   vettedPhantomMergeRefusal,
@@ -660,9 +663,14 @@ export const postForMeProvider: PostingProvider = {
     // meant the owner-ruled counting window — and all 38 per-campaign
     // overrides — bound nothing at all, and views kept counting toward pay
     // forever. Owner ruling 2026-08-24: "for postforme view freeze apply it".
+    //
+    // A caller that supplies NO site value gets it read here rather than
+    // silently landing on the 14-day default — see the same block in
+    // lib/sync/instagram-sync.ts for the five entry points that supply
+    // nothing. `getSiteSettings` is cached 30s, not a per-sync query.
     const viewFreezeDays = resolveViewFreezeDays(
       campaignViewFreezeDays ?? null,
-      options.viewFreezeDays,
+      options.viewFreezeDays ?? (await getSiteSettings()).viewFreezeDays,
     );
 
     // ── Ripple-published de-duplication ──────────────────────────────────
@@ -706,10 +714,25 @@ export const postForMeProvider: PostingProvider = {
     // reuse its row (keeping its scheduledPostTargetId + publish-time pay
     // snapshot) and correct its platformPostId to the native one. Match is
     // precision-biased — same account + identical (normalized, non-empty)
-    // caption + nearest publish time within a day — so a Ripple post is
-    // recognised as already-posted and never duplicated, while two genuinely
-    // different videos are never merged. The deterministic linker then groups
-    // the promoted rows by their shared ScheduledPost.
+    // caption + nearest publish time within PHANTOM_MERGE_WINDOW_MS — so a
+    // Ripple post is recognised as already-posted and never duplicated, while
+    // two genuinely different videos are never merged. The deterministic
+    // linker then groups the promoted rows by their shared ScheduledPost.
+    //
+    // ⚠️ 300 SECONDS, the SHARED window — not the 24 hours this path used
+    // until now. Promotion deletes no row, so #1554 left it alone, but it is
+    // not harmless: it RENAMES the phantom onto the feed item's native id and
+    // hands that video the phantom's `scheduledPostTargetId` and publish-time
+    // pay snapshot. Fold the wrong pair and one video is paid on another's
+    // snapshot while the real Ripple post loses its link and is re-created
+    // bare on a later sync. Measured on production 2026-08-25 over the 608
+    // un-promoted Ripple phantoms that have a same-account same-caption twin:
+    // 304 have their NEAREST twin within 300s (the genuine split-pair shape —
+    // one publish, two rows seconds apart), and 268 more sit between 300s and
+    // 24h, 250 of those over an HOUR apart. A real split pair is never an hour
+    // apart; those are two different posts sharing a caption, which is
+    // ordinary UGC behaviour. The 24h window put 47% of its own in-window
+    // candidates at risk.
     const ripplePhantoms = (
       await prisma.platformPost.findMany({
         where: {
@@ -726,6 +749,18 @@ export const postForMeProvider: PostingProvider = {
           paymentPerVideoSnapshot: true,
           basePayMinViewsSnapshot: true,
           manualEarningsOverride: true,
+          // The rest of the PUBLISH-TIME pay basis. The merge below hands it
+          // to the twin, whose own snapshot was stamped later, at the
+          // campaign's feed-create-time rate (`inheritedPaySnapshot`).
+          viewBonusesSnapshot: true,
+          viewBonusModeSnapshot: true,
+          cpmRateSnapshot: true,
+          cpmViewUnitSnapshot: true,
+          cpmCapViewsSnapshot: true,
+          cpmTiersSnapshot: true,
+          cpmModeSnapshot: true,
+          cpmMinViewsSnapshot: true,
+          tierEvaluationModeSnapshot: true,
           // Read by the DELETING merge pass below (vettedPhantomMergeRefusal).
           // Selected rather than assumed from the WHERE clause so the guard
           // survives someone widening that clause.
@@ -737,7 +772,6 @@ export const postForMeProvider: PostingProvider = {
     const consumedPhantomIds = new Set<string>();
     const normCaption = (c: string | null | undefined): string =>
       (c ?? "").trim().toLowerCase().replace(/\s+/g, " ");
-    const PROMOTE_WINDOW_MS = 24 * 60 * 60 * 1000;
 
     // ─── Durable thumbnail mirroring ────────────────────────────────────────
     // PFM is the REAL production ingest path for Instagram (most connected
@@ -850,7 +884,26 @@ export const postForMeProvider: PostingProvider = {
             }
           }
         }
-        const postedAt = item.posted_at ? new Date(item.posted_at) : new Date();
+        // `posted_at` is OPTIONAL on PFM's PlatformPostDto, and an item without
+        // one has no time to measure a window against. The old
+        // `: new Date()` fallback read "unknown" as "posted NOW", which places
+        // the row back INSIDE the freeze window: `isFrozen` computes false and
+        // the update below UN-FREEZES a post whose views were already final,
+        // resuming both view rewrites and pay counting on it. It also stamps
+        // that fabricated timestamp onto `postedAt` itself.
+        //
+        // Skipped instead — the same convention #1554 applied to the
+        // phantom-merge pass below ("an item with NO posted_at has no time to
+        // compare"). Counted as an error, like an item with no id, so a
+        // provider that starts omitting the field shows up in the sync result
+        // instead of silently corrupting freeze state. Measured on production
+        // 2026-08-25: 22 non-Ripple rows carry the fabricated timestamp
+        // (postedAt within 2s of createdAt) and all 22 read `viewsFrozen=false`.
+        const postedAt = item.posted_at ? new Date(item.posted_at) : null;
+        if (!postedAt || !Number.isFinite(postedAt.getTime())) {
+          errors++;
+          continue;
+        }
         // Past the counting window the post's views are final: display and
         // pay freeze TOGETHER. Same rule and same comparison the direct
         // syncs use (lib/sync/instagram-sync.ts). `force` does NOT bypass it
@@ -917,7 +970,7 @@ export const postForMeProvider: PostingProvider = {
             }
           }
 
-          if (bestPhantom && bestDiff <= PROMOTE_WINDOW_MS) {
+          if (bestPhantom && bestDiff <= PHANTOM_MERGE_WINDOW_MS) {
             // Mark consumed locally regardless of outcome so this process never
             // tries the same phantom for two different native ids.
             consumedPhantomIds.add(bestPhantom.id);
@@ -1119,10 +1172,11 @@ export const postForMeProvider: PostingProvider = {
     // `vettedPhantomMergeRefusal` (300s window, 7-day age, phantom at 0
     // views and never read, FACEBOOK/TIKTOK only, twin actually read) plus
     // `phantomMergeSkipReason` (money guard, twin not already linked) plus
-    // the twin-claimed-twice refusal below. It is deliberately NOT
-    // PROMOTE_WINDOW_MS: promotion corrects an id and is reversible, this
-    // is not. #1517 used the 24h promotion window here and nominated 572
-    // phantoms for deletion where the vetted rule nominates 270.
+    // the twin-claimed-twice refusal below. #1517 used the 24h promotion
+    // window here and nominated 572 phantoms for deletion where the vetted
+    // rule nominates 270. The promotion path above now shares this same
+    // 300s window, so the two halves can no longer disagree about which
+    // pairs are one video.
     const remainingPhantoms = ripplePhantoms.filter(
       (p) => !consumedPhantomIds.has(p.id),
     );
@@ -1231,15 +1285,48 @@ export const postForMeProvider: PostingProvider = {
           await prisma.$transaction(async (tx) => {
             await tx.platformPost.delete({ where: { id: c.phantom.id } });
             if (c.phantom.scheduledPostTargetId) {
-              await tx.platformPost.update({
-                where: { id: c.twinId },
+              // ⚠️ COMPARE-AND-SWAP, not a bare update. `c.twinTargetId` was
+              // read at candidate-collection time, outside this transaction,
+              // and all three worker services run this sync concurrently. If
+              // another process linked the twin in that gap, the delete above
+              // has ALREADY freed the phantom's UNIQUE value — so a bare
+              // `update` would overwrite the other target's link, raise no
+              // unique violation, and leave no trace. Production 2026-08-25:
+              // 2,770 rows had their link written in the last 7 days.
+              //
+              // `scheduledPostTargetId: null` is the whole pre-flight
+              // condition, not a narrowing of it: `phantomMergeSkipReason`
+              // admits a twin only when its link is null or already equals the
+              // phantom's, and the phantom still HOLDS that unique value here,
+              // so "already equal" cannot occur.
+              //
+              // The same write carries the phantom's PUBLISH-TIME pay basis
+              // across (`inheritedPaySnapshot`) — the twin's own snapshot was
+              // stamped at feed-create time, so a rate change between publish
+              // and first sync silently repriced the video. Measured on
+              // production 2026-08-25: 4 of the 273 merge-eligible pairs
+              // already disagree on `paymentPerVideoSnapshot`.
+              const linked = await tx.platformPost.updateMany({
+                where: { id: c.twinId, scheduledPostTargetId: null },
                 data: {
                   scheduledPostTargetId: c.phantom.scheduledPostTargetId,
+                  ...inheritedPaySnapshot(c.phantom),
                 },
               });
+              // Roll the delete back rather than lose the other link. The
+              // pair heals on the next sync if it is still genuinely one.
+              if (linked.count === 0) throw new Error(PHANTOM_MERGE_RACE_LOST);
             }
           });
         } catch (err) {
+          if (err instanceof Error && err.message === PHANTOM_MERGE_RACE_LOST) {
+            console.warn(
+              `[POST_FOR_ME sync] account=${account.id} skip phantom merge ` +
+                `phantom=${c.phantom.id} twin=${c.twinId} ` +
+                `reason=twin-linked-concurrently`,
+            );
+            continue;
+          }
           // P2025 = phantom already gone; P2002 = twin already linked.
           // Either way the native row was upserted above — do not fail the sync.
           if (
