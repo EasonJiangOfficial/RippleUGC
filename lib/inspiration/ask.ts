@@ -87,7 +87,6 @@ export {
   type AskSubjectRung,
 } from "./ask-fallback";
 import { formatHandle } from "@/lib/platform-display";
-import { describeAskTimeWindow } from "./ask-time";
 
 /**
  * Top-K entities retrieved as grounding context when the question names NO
@@ -747,6 +746,20 @@ export interface AskRetrievalContext {
    * carries the prose form of the same value.
    */
   fallback?: AskFallbackReport | null;
+  /**
+   * ⛳ THE TIME-WINDOW HONESTY CHANNEL (V2, restored in the catch-up merge).
+   *
+   * NULL when the question named no window. Otherwise the window as asked for,
+   * plus `satisfied: false` when NO enabled retrieval path could answer inside
+   * it and every item returned is older. The cards and the prose both key off
+   * this, so an answer about "this week" cannot be rendered over two-month-old
+   * material without saying so.
+   *
+   * Deliberately NOT folded into `widened`: that flag decides whether the WEB
+   * TOOL is granted (worker/inspiration-ask.ts), and being out of date is a
+   * labelling problem, not a reason to go to the web behind the user's back.
+   */
+  timeWindow?: AskTimeWindowContext | null;
 }
 
 /**
@@ -812,6 +825,41 @@ export function formatVideoBlock(
     }
   }
   return lines.join("\n");
+}
+
+/**
+ * Render the one-line "this item is not from the period you asked about" note
+ * appended to a prompt block. Empty string when the item IS in window (or no
+ * window was asked for), so every existing block renders byte-identically.
+ *
+ * The scope note already instructs the model at the whole-retrieval level; this
+ * repeats it per item because the model cites items INDIVIDUALLY, and an item
+ * quoted in isolation is exactly where an out-of-window date gets silently
+ * re-presented as current.
+ */
+function windowMarkerLine(
+  marker: AskCitationWindowMarker | undefined,
+  dated: string | null,
+): string | null {
+  if (!marker?.outsideRequestedWindow) return null;
+  const label = marker.requestedWindowLabel ?? "the requested period";
+  return `    ⚠ OUTSIDE ${label}${dated ? ` — dated ${dated}` : ""}: do not present this item as being from ${label}.`;
+}
+
+/** Wire shape of {@link AskRetrievalContext.timeWindow} — plain JSON so it
+ *  survives the BullMQ payload round-trip that `Date`s would not. */
+export interface AskTimeWindowContext {
+  /** "this week" / "the last 7 days" / "recently". */
+  label: string;
+  kind: AskTimeWindow["kind"];
+  /** ISO instant the window opens (inclusive). */
+  start: string;
+  /** ISO instant the window closes (exclusive). */
+  end: string;
+  /** True for a soft cue ("recently") that named no explicit boundary. */
+  vague: boolean;
+  /** FALSE when nothing in the corpus fell inside the window. */
+  satisfied: boolean;
 }
 
 /** Format one retrieved creator as a numbered context block for the prompt. */
@@ -1659,15 +1707,16 @@ export async function searchFormats(
     let rows: AskFormatRow[] = await runQuery(true, window);
     let widenedTokens: string[] | null = null;
 
-  // Layer 2 — semantic top-up when the keyword layer ran short.
-  if (tokenOr.length > 0 && rows.length < limit) {
-    const semantic = await searchFormatsSemantic(question, {
-      nicheIds,
-      excludeIds: rows.map((r) => r.id),
-      limit,
-    });
-    rows = [...rows, ...semantic];
-  }
+    // Layer 2 — semantic top-up when the keyword layer ran short.
+    if (tokenOr.length > 0 && rows.length < limit) {
+      const semantic = await searchFormatsSemantic(question, {
+        nicheIds,
+        excludeIds: rows.map((r) => r.id),
+        limit,
+        timeWindow: window,
+      });
+      rows = [...rows, ...semantic];
+    }
 
     // Layer 3 — corpus-first widening on a total keyword+semantic miss.
     if (rows.length === 0 && tokenOr.length > 0) {
@@ -2552,34 +2601,6 @@ export async function retrieveAskContext(
       ? tokenizeAskQuestionForNames(question)
       : [];
 
-  // ─── Time-window honesty ──────────────────────────────────────────────────
-  // The window is "satisfied" only when every ENABLED path that returned
-  // anything returned it from INSIDE the window. A path that had to widen out
-  // of the window makes the whole retrieval out-of-window as far as the answer
-  // is concerned: the user asked one question about one period.
-  //
-  // Note what this deliberately does NOT do: it never feeds `widened` above.
-  // `widened` drives `hasCorpusContext` in worker/inspiration-ask.ts, which
-  // decides whether the WEB TOOL is granted — folding time-widening into it
-  // would hand a web grant to corpus questions the 2026-07-29 fix took it away
-  // from (see SOFT_FRESHNESS_PATTERNS). Being out of date is a labelling
-  // problem, not a reason to go to the web behind the user's back.
-  const timeWindowSatisfied = !(
-    videosOutsideWindow ||
-    creatorOutcome.outsideWindow === true ||
-    formatOutcome.outsideWindow === true
-  );
-  const timeWindowContext: AskTimeWindowContext | null = askWindow
-    ? {
-        label: askWindow.label,
-        kind: askWindow.kind,
-        start: askWindow.start.toISOString(),
-        end: askWindow.end.toISOString(),
-        vague: askWindow.vague,
-        satisfied: timeWindowSatisfied,
-      }
-    : null;
-
   const scopeNote = describeAskScope(intent, {
     campaignName: filters.campaignName,
     nicheName: filters.nicheName,
@@ -2606,14 +2627,6 @@ export async function retrieveAskContext(
             nicheNames: formatNicheScope.nicheNames,
           }
         : null,
-    timeWindow: askWindow
-      ? {
-          label: askWindow.label,
-          range: describeAskTimeWindow(askWindow),
-          vague: askWindow.vague,
-          satisfied: timeWindowSatisfied,
-        }
-      : null,
   });
 
   // Every enabled source empty — caller treats this as the "no data" case.
@@ -2673,6 +2686,16 @@ export async function retrieveAskContext(
     }
   }
 
+  // The window is "satisfied" only when every ENABLED path that returned
+  // anything returned it from INSIDE the window. A path that had to drop the
+  // window makes the whole retrieval out-of-window as far as the answer is
+  // concerned: the user asked one question about one period.
+  const timeWindowSatisfied = !(
+    videoOutcome.widenedTimeWindow !== null ||
+    creatorOutcome.outsideWindow === true ||
+    formatOutcome.outsideWindow === true
+  );
+
   return {
     citations,
     videoBlocks: blocks,
@@ -2682,6 +2705,16 @@ export async function retrieveAskContext(
     widened,
     campaignName: filters.campaignName ?? null,
     fallback: videoOutcome.fallback,
+    timeWindow: timeWindow
+      ? {
+          label: timeWindow.label,
+          kind: timeWindow.kind,
+          start: timeWindow.start.toISOString(),
+          end: timeWindow.end.toISOString(),
+          vague: timeWindow.vague,
+          satisfied: timeWindowSatisfied,
+        }
+      : null,
   };
 }
 

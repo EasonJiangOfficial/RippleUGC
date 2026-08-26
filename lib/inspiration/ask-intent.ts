@@ -550,6 +550,24 @@ export function describeAskScope(
      */
     widenedTokens?: readonly string[] | null;
     /**
+     * The SUBJECT words that matched nothing at all — no niche, no campaign,
+     * no creator (V2, restored in the catch-up merge).
+     *
+     * This is the TOTAL miss, and it is the one widen-on-miss cannot express
+     * (owner report 2026-08-16). Widening is right when the subject matched
+     * and the WINDOW was thin: the items are the right subject, just older,
+     * and `timeWindow.satisfied: false` labels them. It is wrong when the
+     * subject never matched anything, because then the widened set is the top
+     * of the UNFILTERED corpus — which is how *"the top 10 viral videos in Ai
+     * tool from this week"* came back as a college video, a coding video, a
+     * gym video and a study video, every one badged "Outside this week". The
+     * badge was honest; the eight results were not an answer.
+     *
+     * Empty/absent when the question named no subject at all ("what's trending
+     * this week?"), which the whole-corpus top genuinely DOES answer.
+     */
+    unmatchedSubjectTokens?: readonly string[] | null;
+    /**
      * True when EVERY video the vector search returned scored below the
      * Ask-path similarity floor (see ./ask.ts#VIDEO_SEMANTIC_SIMILARITY_FLOOR).
      * The rows are still returned — a nearest-neighbour set is better context
