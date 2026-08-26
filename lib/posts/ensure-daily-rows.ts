@@ -58,6 +58,15 @@ import { prisma } from "@/lib/prisma";
 import { createScheduledPostRows } from "@/lib/scheduling/create";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import {
+  EFFECTIVE_PLAN_SELECT,
+  effectivePlan,
+  type EffectivePlanUser,
+} from "@/lib/plan-entitlement";
+import {
+  PLANNER_RUNWAY_ROWS_BASE,
+  plannerRunwayRows,
+} from "@/lib/plan/max-benefits";
 import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
 
 /**
@@ -225,6 +234,19 @@ export async function ensureDailyRows(
   args: EnsureDailyRowsArgs,
 ): Promise<EnsureDailyRowsResult> {
   const { userId, today, tzOffsetMinutes } = args;
+
+  // The planner runway is PER-PLAN (lib/plan/max-benefits.ts) — MAX's larger
+  // runway is a marketed row in PLAN_FEATURES. Resolve the EFFECTIVE plan, never
+  // the raw column: most stored MAX rows are trial-created and a lapsed trial
+  // must get the base runway. A missing row falls through to the base 30, i.e.
+  // fail-closed onto the value every tier had before this existed.
+  const owner = await prisma.user.findUnique({
+    where: { id: userId },
+    select: EFFECTIVE_PLAN_SELECT,
+  });
+  const runwayRows = owner
+    ? plannerRunwayRows(effectivePlan(owner as EffectivePlanUser))
+    : PLANNER_RUNWAY_ROWS_BASE;
 
   const window = localDayWindowUtc(today, tzOffsetMinutes);
   if (window === null) {
