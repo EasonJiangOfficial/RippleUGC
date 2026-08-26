@@ -465,48 +465,54 @@ export async function remainingTrialPosts(
 }
 
 
+/** How much of today's posting allowance is left. */
+export interface DailyPostAllowance {
+  /** `PLAN_LIMITS[effectivePlan].postsPerDay`. `Infinity` for ADMIN. */
+  readonly limit: number;
+  /** Rows created today WITH a video — the meter `canCreatePost` reads. */
+  readonly usedToday: number;
+  /** `limit - usedToday`, floored at 0. `Infinity` when uncapped. */
+  readonly remaining: number;
+}
+
 /**
- * How many more posts this creator may create today, or `null` when the plan is
- * uncapped (MAX-tier `postsPerDay` is `Infinity`).
+ * ⛳ HOW MANY MORE POSTS FIT IN TODAY — the QUANTITY behind `canCreatePost`.
  *
- * ⛳ THE SAME ARITHMETIC AS `canCreatePost`, EXPOSED AS A NUMBER RATHER THAN A
- * VERDICT — never a second rule. `canCreatePost` answers "may I create ONE
- * more?" and is enforced one row at a time; a BATCH has to be quoted against the
- * remaining allowance BEFORE the first row is minted, or a creator with three
- * left who submits ten succeeds three times and is refused seven, having already
- * committed three posts they cannot undo in one press. See
- * lib/planner/batch-handoff.ts.
+ * `canCreatePost` answers a yes/no, which is all a single-post create needs.
+ * A BATCH needs the number: `POST /api/posts/batch-plan` submits up to 50 rows
+ * at once and must plan the ones that fit rather than refusing all of them
+ * because the last one did not (lib/planner/batch-plan.ts `allocateDayCap`).
  *
- * ⚠️ IT COUNTS WHAT `canCreatePost` COUNTS, WHICH IS ROWS WITH A VIDEO.
- * `countPostsCreatedToday` filters `videoId: { not: null }`, so a clips-only
- * planner row (a draft, or a batch group headed for an editor) costs ZERO here.
- * That is the existing, documented rule — see `POST /api/posts/draft` — and this
- * function deliberately does not invent a different one.
+ * ⚠️ IT IS THE **SAME METER**, DELIBERATELY, AND NOT A SECOND ONE. Both the
+ * limit (`PLAN_LIMITS[plan].postsPerDay` on the EFFECTIVE plan) and the usage
+ * (`countPostsCreatedToday`, i.e. rows created today whose `videoId` is not
+ * null) are the identical reads `canCreatePost` performs. A parallel counter
+ * here — "batch rows used today" — would be a cap that disagrees with the one
+ * every other create path enforces, and the disagreement would surface as a
+ * creator being refused by one path and allowed by the other on the same day.
  *
- * An unknown user reads as 0 remaining, matching `canCreatePost`'s refusal.
+ * A missing user is `remaining: 0`, matching `canCreatePost`'s fail-CLOSED
+ * `{ allowed: false }` for the same input.
  */
 export async function remainingPostsToday(
   userId: string,
-): Promise<number | null> {
+): Promise<DailyPostAllowance> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: EFFECTIVE_PLAN_SELECT,
   });
-  if (!user) return 0;
+  if (!user) return { limit: 0, usedToday: 0, remaining: 0 };
 
-  // `?.` and the `Infinity` fallback are not paranoia about the Prisma enum;
-  // they are about WHAT THIS FUNCTION IS. It quotes a number, it does not
-  // enforce one: `canCreatePost` is still the gate every row passes through,
-  // and it is untouched. So an unreadable plan must read as "no quote to make"
-  // (null, i.e. uncapped) rather than throw inside a GET that is otherwise
-  // about an editor roster, or invent a refusal the real gate would not make.
-  const limit =
-    PLAN_LIMITS[effectivePlan(user as EffectivePlanUser)]?.postsPerDay ??
-    Infinity;
-  if (limit === Infinity) return null;
+  const plan = effectivePlan(user as EffectivePlanUser);
+  const limit = PLAN_LIMITS[plan].postsPerDay;
+  if (limit === Infinity) {
+    return { limit: Infinity, usedToday: 0, remaining: Infinity };
+  }
 
-  return Math.max(0, limit - (await countPostsCreatedToday(userId)));
+  const usedToday = await countPostsCreatedToday(userId);
+  return { limit, usedToday, remaining: Math.max(0, limit - usedToday) };
 }
+
 
 /**
  * The minimal Prisma surface `canCreateCampaign` reads. Defaults to the shared
