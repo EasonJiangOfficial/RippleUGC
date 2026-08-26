@@ -32,6 +32,8 @@ const EMPTY_STATE: ComposerState = {
   caption: "",
   accountIds: [],
   scheduledAt: "",
+  autoEdit: false,
+  assetCount: 0,
   settingsGaps: [],
 };
 

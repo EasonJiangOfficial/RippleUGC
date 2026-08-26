@@ -66,6 +66,8 @@ const mockPrisma = vi.hoisted(() => {
     scheduledPost: { updateMany: vi.fn() },
     vaWarmupTask: { updateMany: vi.fn(), deleteMany: vi.fn() },
     warmupTask: { deleteMany: vi.fn() },
+    // The SIBLING org-scoped teardown the warmup cases assert still runs.
+    editTask: { deleteMany: vi.fn() },
     // Present so a test can assert they are NEVER called (data preserved).
     user: { delete: vi.fn() },
     video: { deleteMany: vi.fn() },

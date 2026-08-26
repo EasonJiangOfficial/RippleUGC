@@ -111,7 +111,10 @@ export interface MigrationPrisma {
   user: {
     findMany(args: {
       where: { plan: { in: readonly string[] } };
-      select: Record<string, boolean>;
+      // `unknown`, not `boolean`: EFFECTIVE_PLAN_SELECT carries the trial-post
+      // budget as a NESTED relation select (`scheduledPosts: TRIAL_POSTS_SELECT`),
+      // so the flat boolean map no longer describes it.
+      select: Record<string, unknown>;
     }): Promise<MigrationCandidate[]>;
     /**
      * FOUR shapes. The union is the point: each write compare-and-sets on

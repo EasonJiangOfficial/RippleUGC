@@ -142,7 +142,9 @@ describe("assignEditorToStudent — platform auto-attach", () => {
 
   it("(18) NON-platform (brand-org) head-editor + student with no membership → invalid-student unchanged, NO writes", async () => {
     bmFindFirst.mockResolvedValue(null);
-    wire({ actingIsPlatform: false, student: { plan: "MAX", brandId: null } });
+    // The student shape the gate reads is roster membership + org, not plan —
+    // production narrowed the select. `managedByVa: null` is the same fixture.
+    wire({ actingIsPlatform: false, student: { managedByVa: null, brandId: null } });
 
     const result = await assignEditorToStudent("brand-x", "ed-1", "creator-1");
     expect(result).toEqual({ status: "invalid-student" });

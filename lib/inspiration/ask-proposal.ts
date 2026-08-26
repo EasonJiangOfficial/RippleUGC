@@ -249,6 +249,20 @@ export interface AskAddProposal extends AskProposalCommon {
    * which is the pre-change rendering.
    */
   widened?: boolean;
+  /**
+   * ALREADY NORMALISED — the output of {@link normalizeProposalSchedule}, never
+   * raw model arguments. Stored verbatim, so whatever survives that function is
+   * exactly what the card renders and the confirm door schedules. Null/absent
+   * means "the default cadence", which is what every blob written before the
+   * agent could set one carries.
+   */
+  schedule?: AskProposalSchedule | null;
+  /**
+   * ALREADY NORMALISED — the output of {@link normalizeProposalPhase}, never a
+   * raw model argument. Stored verbatim, so what the card renders and what the
+   * confirm door writes are the same value.
+   */
+  phase?: CreativePhase | null;
 }
 
 /**
@@ -354,6 +368,10 @@ export async function createAskProposal(input: {
   items: Array<Omit<AskProposalItem, "ref" | "scheduledAt">>;
   /** See {@link AskAddProposal.widened}. Defaults to false. */
   widened?: boolean;
+  /** See {@link AskAddProposal.schedule}. ALREADY NORMALISED. */
+  schedule?: AskProposalSchedule | null;
+  /** See {@link AskAddProposal.phase}. ALREADY NORMALISED. */
+  phase?: CreativePhase | null;
   /** Injected only by tests to pin the schedule. */
   now?: Date;
 }): Promise<AskProposalCreate> {
@@ -376,6 +394,10 @@ export async function createAskProposal(input: {
     campaignId: input.campaignId ?? null,
     batchRunId: newBatchRunId(),
     widened: input.widened === true,
+    // Stored verbatim — both are already normalised by the caller. See the
+    // fields' own docblocks on AskAddProposal.
+    schedule: input.schedule ?? null,
+    phase: input.phase ?? null,
     items: input.items.map((it, i) => ({
       ...it,
       ref: `${proposalId}:${i}`,
