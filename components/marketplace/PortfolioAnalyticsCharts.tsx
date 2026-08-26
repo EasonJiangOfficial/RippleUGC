@@ -127,7 +127,20 @@ export function PortfolioAnalyticsCharts({
   const histData = buckets.map((b, i) => ({ ...b, i }));
   const histEmpty = !viewDistributionHasData(buckets);
   const totalPlatformViews = computed.charts.platformViews.reduce((s, p) => s + p.value, 0);
-  const totalVideos = computed.charts.uniqueVideoCount;
+  // The centre must be the denominator its own slices' percentages were
+  // computed against. `buildPublicPlatformVideos` counts POSTS per platform —
+  // a video cross-posted to Instagram and TikTok is one slice unit on each —
+  // and takes its `pct` over that per-platform SUM. `uniqueVideoCount` dedupes
+  // cross-posts globally, so pairing the two put slices of 10 and 10, each
+  // labelled "50%", around a centre reading 10. Sum the slices instead, and
+  // say "posts" — matching this card's own subtitle, "Posts published per
+  // platform", and the views donut one card over, whose centre is likewise the
+  // sum of its slices. The deduped video count is unaffected and still shown
+  // on the KPI strip (`profile.videoCount`).
+  const totalPlatformVideos = computed.charts.platformVideos.reduce(
+    (s, p) => s + p.value,
+    0,
+  );
   const subtitle = rangeSubtitle(range, customStart, customEnd);
   const anyChart = Object.values(flags).some(Boolean);
   if (!anyChart) return null;
@@ -317,8 +330,8 @@ export function PortfolioAnalyticsCharts({
           ) : (
             <Donut
               slices={videoSlices}
-              centerValue={fmtCompact(totalVideos)}
-              centerLabel="total videos"
+              centerValue={fmtCompact(totalPlatformVideos)}
+              centerLabel="total posts"
               valueFormatter={(n) => String(Math.round(n))}
             />
           )}

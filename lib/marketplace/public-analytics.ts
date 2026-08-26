@@ -13,7 +13,7 @@ import { resolveDashboardWindow } from "@/lib/dashboard/range";
 import type { MarketplacePlatform } from "./types";
 import {
   buildPublicViewsSeries,
-  dayKeysEndingAt,
+  seriesGrid,
   toDateKey,
   type PublicViewsPoint,
 } from "./views-series";
@@ -224,18 +224,20 @@ export function buildPublicDealViews(
     .slice(0, 8);
   if (deals.length === 0) return { deals: [], series: [] };
 
-  const keys = dayKeysEndingAt(now, days);
-  const series = keys.map((date) => {
+  const grid = seriesGrid(now, days);
+  const series = grid.keys.map((date) => {
     const row: Record<string, number | string> = { date };
     for (const d of deals) row[d.id] = 0;
     return row;
   });
-  const index = new Map(keys.map((k, i) => [k, i]));
+  const index = new Map(grid.keys.map((k, i) => [k, i]));
   for (const p of posts) {
     if (!p.dealId || !dealsById.has(p.dealId)) continue;
     const at = postedDate(p.postedAt);
     if (!at) continue;
-    const i = index.get(toDateKey(at));
+    const key = grid.keyFor(at);
+    if (key === null) continue;
+    const i = index.get(key);
     if (i === undefined) continue;
     const viewsKnown = knownViewCount(p);
     if (viewsKnown == null) continue;
@@ -249,14 +251,16 @@ export function buildPublicEngagementSeries(
   now: Date = new Date(),
   days = 30,
 ): PublicEngagementPoint[] {
-  const keys = dayKeysEndingAt(now, days);
+  const grid = seriesGrid(now, days);
+  const keys = grid.keys;
   const byDay = new Map(
     keys.map((k) => [k, { views: 0, interactions: 0 }]),
   );
   for (const p of posts) {
     const at = postedDate(p.postedAt);
     if (!at) continue;
-    const key = toDateKey(at);
+    const key = grid.keyFor(at);
+    if (key === null) continue;
     const bucket = byDay.get(key);
     if (!bucket) continue;
     const viewsKnown = knownViewCount(p);
