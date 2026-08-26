@@ -69,7 +69,6 @@ import {
   handleEscrowDepositPaymentIntentSucceeded,
 } from "@/lib/escrow/deposits";
 import { handleEscrowConnectTransferReversed } from "@/lib/escrow/connect-webhook";
-import { isWarmupPriceId } from "@/lib/stripe";
 import { markPortfolioPaidFree } from "@/lib/portfolio/lifecycle";
 import { isPortfolioFreeForEmail } from "@/lib/portfolio/entitlement";
 
@@ -267,6 +266,12 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
     ? new Date(subscription.cancel_at * 1000)
     : null;
 
+  // The REAL billed amount, straight off the price already on this payload —
+  // no extra Stripe call. `stripePriceId` says WHICH price; this says HOW MUCH,
+  // which is the only thing that can price a grandfathered subscriber correctly
+  // (spec P4 leaves them on retired prices forever). See lib/pricing-revenue.ts.
+  const billed = subscriptionBilledAmount(subscription);
+
   await prisma.user.update({
     where: { id: user.id },
     data: {
@@ -436,55 +441,6 @@ async function deactivatePro(customerId: string, subscriptionId: string) {
  * inline — they never used these.
  */
 
-/**
- * ═══ THE VA-WARMUP ADD-ON BRANCH USED TO LIVE HERE — DELETED 2026-08-08 ══════
- *
- * `intent` selects activate (created/updated-active/invoice.paid) vs deactivate
- * (updated-canceled/unpaid, deleted).
- */
-async function handleWarmupSubscriptionEvent(
-  customerId: string,
-  subscription: Stripe.Subscription,
-  intent: "activate" | "deactivate",
-  opts?: { fromCheckout?: { paymentStatus: Stripe.Checkout.Session["payment_status"] } },
-): Promise<boolean> {
-  const priceId = subscriptionPriceId(subscription);
-  if (!isWarmupPriceId(priceId)) return false;
-
-  if (intent === "activate") {
-    // MONEY-SAFETY: only ACTIVATE the entitlement for a genuinely LIVE, settled
-    // subscription. The predicate (see shouldActivateWarmupEntitlement) rejects
-    // an incomplete/incomplete_expired/unpaid/past_due sub and an unsettled
-    // async checkout — flipping the entitlement ON for any of those would hand
-    // out unpaid warmup.
-    if (
-      shouldActivateWarmupEntitlement(
-        subscription.status,
-        opts?.fromCheckout?.paymentStatus,
-      )
-    ) {
-      await activateWarmupEntitlement(customerId, {
-        stripeSubscriptionId: subscription.id,
-        stripePriceId: priceId as string,
-        currentPeriodEnd: subscriptionPeriodEnd(subscription),
-        // FRESHNESS KEY for the out-of-order guard — the sub's `created` (Unix
-        // seconds, always present on Stripe.Subscription) is interval-safe where
-        // currentPeriodEnd is not (an older annual sub can outlast a newer monthly).
-        subscriptionCreatedAt: new Date(subscription.created * 1000),
-      });
-    } else {
-      console.warn(
-        `[stripe/webhook] warmup activate SKIPPED for customer ${customerId} sub ${subscription.id} — status=${subscription.status}, checkoutPaymentStatus=${opts?.fromCheckout?.paymentStatus ?? "n/a"} (not a live, settled subscription)`,
-      );
-    }
-  } else {
-    await deactivateWarmupEntitlement(customerId, subscription.id);
-  }
-  // ALWAYS true for a warmup price so the caller SKIPS the plan path — even when
-  // we intentionally did NOT activate. A warmup price must never fall through to
-  // activatePro (nor fire an "unmapped price id" alert).
-  return true;
-}
 
 
 /**
@@ -902,19 +858,6 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
       const subscription = await stripe.subscriptions.retrieve(
         session.subscription as string,
       );
-      // VA-warmup add-on checkout → entitlement, NOT a plan change. Pass the
-      // session payment_status so a not-yet-settled async checkout can't
-      // activate the entitlement before the money lands.
-      if (
-        await handleWarmupSubscriptionEvent(
-          session.customer as string,
-          subscription,
-          "activate",
-          { fromCheckout: { paymentStatus: session.payment_status } },
-        )
-      ) {
-        break;
-      }
       await activatePro(session.customer as string, subscription);
       break;
     }
@@ -949,16 +892,6 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
       const subscription = await stripe.subscriptions.retrieve(
         session.subscription as string,
       );
-      if (
-        await handleWarmupSubscriptionEvent(
-          session.customer as string,
-          subscription,
-          "activate",
-          { fromCheckout: { paymentStatus: session.payment_status } },
-        )
-      ) {
-        break;
-      }
       await activatePro(session.customer as string, subscription);
       break;
     }
@@ -981,15 +914,6 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
         subscription.status === "active" ||
         subscription.status === "trialing"
       ) {
-        if (
-          await handleWarmupSubscriptionEvent(
-            subscription.customer as string,
-            subscription,
-            "activate",
-          )
-        ) {
-          break;
-        }
         await activatePro(subscription.customer as string, subscription);
       }
       break;
@@ -1032,16 +956,6 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
         console.warn(
           `[stripe/webhook] invoice.paid for customer ${invoice.customer} on subscription ${subscription.id} status=${subscription.status} — not active/trialing, skipping re-activation`,
         );
-        break;
-      }
-      // Warmup add-on renewal → refresh the entitlement, not the plan.
-      if (
-        await handleWarmupSubscriptionEvent(
-          invoice.customer as string,
-          subscription,
-          "activate",
-        )
-      ) {
         break;
       }
       await activatePro(invoice.customer as string, subscription);
