@@ -112,7 +112,18 @@ interface RosterCreator {
   id: string;
   name: string | null;
   image: string | null;
-  accounts: { id: string; platform: string; username: string | null }[];
+  accounts: {
+    id: string;
+    platform: string;
+    username: string | null;
+    /**
+     * Every live ConnectedAccount row this chip stands for (the chip is a
+     * COLLAPSED group, `refreshIds[0] === id`). The Refresh views loop posts
+     * all of them — a hidden row still holds counted views. Optional so a
+     * legacy/cached response still refreshes the visible account.
+     */
+    refreshIds?: string[];
+  }[];
   videoCount: number;
   totalViews: number;
   basePay: number;
@@ -471,7 +482,14 @@ export function PaymentsCreatorRoster({
   // `catch {}` + unchecked res.ok hid a 100% failure rate for a year).
   const handleRefreshViews = useCallback(async () => {
     if (!roster) return;
-    const accountIds = roster.creators.flatMap((c) => c.accounts.map((a) => a.id));
+    // `refreshIds`, not `id`: one chip can stand for several live rows that
+    // were collapsed to a single handle, and every one of them still holds
+    // counted views. Refreshing only the survivor leaves the hidden rows
+    // permanently unrefreshable from this screen. Legacy responses without
+    // `refreshIds` fall back to the chip id.
+    const accountIds = roster.creators.flatMap((c) =>
+      c.accounts.flatMap((a) => a.refreshIds ?? [a.id]),
+    );
     if (accountIds.length === 0) return;
     const seq = ++refreshSeq.current;
     setRefreshOutcome(null);

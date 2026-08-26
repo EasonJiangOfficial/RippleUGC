@@ -49,7 +49,7 @@ import {
 } from "@/lib/payout/rail-resolution";
 import { parseWiseEmail } from "@/lib/payout/wise-eligibility";
 import { decrypt } from "@/lib/encrypt";
-import { collapseLiveAccountCards } from "@/lib/accounts/collapse-live-cards";
+import { groupLiveAccountCards } from "@/lib/accounts/collapse-live-cards";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -58,11 +58,20 @@ interface RosterCreator {
   name: string | null;
   image: string | null;
   /**
-   * Connected accounts on THIS brand's campaign — the handle chips. `id` drives
-   * the client-side per-account "Refresh views" loop (POST
-   * /api/brand/pay-cycles/[id]/refresh-views, one account at a time).
+   * Connected accounts on THIS brand's campaign — the handle chips, one per
+   * COLLAPSED group. `id` is the usable credential (what the chip links to);
+   * `refreshIds` is every live row the chip stands for and is what the
+   * client-side "Refresh views" loop must post (POST
+   * /api/brand/pay-cycles/[id]/refresh-views, one account at a time) — a
+   * collapsed-away row still holds counted views and must stay refreshable.
+   * Always non-empty, `refreshIds[0] === id`.
    */
-  accounts: { id: string; platform: string; username: string | null }[];
+  accounts: {
+    id: string;
+    platform: string;
+    username: string | null;
+    refreshIds: string[];
+  }[];
   videoCount: number;
   totalViews: number;
   basePay: number;
@@ -321,21 +330,40 @@ export async function GET(_req: NextRequest, { params }: Params) {
 
   // Collapse duplicate live rows (same platform + handle) to the usable
   // credential before painting chips. The surviving `id` is what the
-  // payments-page refresh loop posts.
-  const uniqueAccounts = collapseLiveAccountCards(accounts);
+  // payments-page refresh loop posts FIRST — but a collapsed group hides
+  // rows, it does not retire them, so the chip carries `refreshIds`: every
+  // live row behind it. Two things depend on that and BOTH broke when #1519
+  // collapsed the list before using it:
+  //   - the freshness roll-up below must see every account's watermark, or a
+  //     hidden stale row silently vanishes from a min() and the roster reads
+  //     FRESHER than its basis really is;
+  //   - the Refresh views loop must post every id, or the hidden account can
+  //     never be refreshed from this screen at all.
+  const accountGroups = groupLiveAccountCards(accounts);
 
   const accountsByCreator = new Map<
     string,
-    { id: string; platform: string; username: string | null }[]
+    {
+      id: string;
+      platform: string;
+      username: string | null;
+      refreshIds: string[];
+    }[]
   >();
-  // accountId → creatorId, for rolling the per-account freshness up to creators.
+  // accountId → creatorId, for rolling the per-account freshness up to
+  // creators. Keyed on EVERY member id, not just the surviving chip's.
   const creatorByAccountId = new Map<string, string>();
-  for (const acc of uniqueAccounts) {
-    creatorByAccountId.set(acc.id, acc.userId);
+  for (const { card: acc, memberIds } of accountGroups) {
+    for (const id of memberIds) creatorByAccountId.set(id, acc.userId);
     const list = accountsByCreator.get(acc.userId) ?? [];
     accountsByCreator.set(acc.userId, [
       ...list,
-      { id: acc.id, platform: acc.platform, username: acc.username },
+      {
+        id: acc.id,
+        platform: acc.platform,
+        username: acc.username,
+        refreshIds: memberIds,
+      },
     ]);
   }
 

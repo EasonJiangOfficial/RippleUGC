@@ -76,8 +76,10 @@ import {
   normalizeFacebookPlatformPostId,
 } from "./normalize-facebook-post-id";
 import {
+  PHANTOM_MERGE_WINDOW_MS,
   phantomMergeSkipReason,
   phantomPayoutDollars,
+  vettedPhantomMergeRefusal,
 } from "./phantom-duplicate";
 import {
   buildBatchPublishBody,
@@ -724,6 +726,11 @@ export const postForMeProvider: PostingProvider = {
           paymentPerVideoSnapshot: true,
           basePayMinViewsSnapshot: true,
           manualEarningsOverride: true,
+          // Read by the DELETING merge pass below (vettedPhantomMergeRefusal).
+          // Selected rather than assumed from the WHERE clause so the guard
+          // survives someone widening that clause.
+          viewCount: true,
+          viewsSyncedAt: true,
         },
       })
     ).filter((p) => !seenPostIds.has(p.platformPostId));
@@ -1105,10 +1112,17 @@ export const postForMeProvider: PostingProvider = {
     // duplicate exists, every later sync took the upsert branch and left
     // the phantom at 0 views forever. Remaining unconsumed phantoms are
     // those duplicates: the twin (real id) survives, scheduledPostTargetId
-    // moves onto it, the phantom is deleted. Same rule as
-    // scripts/reconcile-phantom-duplicate-posts.ts, including the money
-    // guard — a phantom with ungated base pay pays real money at 0 views
-    // and a background sync must never remove that silently.
+    // moves onto it, the phantom is deleted.
+    //
+    // ⚠️ THIS PATH DELETES A ROW, so it runs the NARROW rule — the same one
+    // scripts/reconcile-phantom-duplicate-posts.ts states in PAIR_SQL:
+    // `vettedPhantomMergeRefusal` (300s window, 7-day age, phantom at 0
+    // views and never read, FACEBOOK/TIKTOK only, twin actually read) plus
+    // `phantomMergeSkipReason` (money guard, twin not already linked) plus
+    // the twin-claimed-twice refusal below. It is deliberately NOT
+    // PROMOTE_WINDOW_MS: promotion corrects an id and is reversible, this
+    // is not. #1517 used the 24h promotion window here and nominated 572
+    // phantoms for deletion where the vetted rule nominates 270.
     const remainingPhantoms = ripplePhantoms.filter(
       (p) => !consumedPhantomIds.has(p.id),
     );
@@ -1132,18 +1146,20 @@ export const postForMeProvider: PostingProvider = {
           );
           if (!canonical) continue;
           if (normCaption(item.caption) !== phantomCap) continue;
-          const itemPostedAt = item.posted_at
-            ? new Date(item.posted_at)
-            : new Date();
+          // An item with NO posted_at has no time to compare. The old
+          // `?? new Date()` fallback made "unknown" read as "right now",
+          // which can only ever fabricate a match.
+          if (!item.posted_at) continue;
           const diff = Math.abs(
-            (phantom.postedAt?.getTime() ?? 0) - itemPostedAt.getTime(),
+            (phantom.postedAt?.getTime() ?? 0) -
+              new Date(item.posted_at).getTime(),
           );
           if (diff < bestDiff) {
             bestDiff = diff;
             bestId = canonical;
           }
         }
-        if (!bestId || bestDiff > PROMOTE_WINDOW_MS) continue;
+        if (!bestId || bestDiff > PHANTOM_MERGE_WINDOW_MS) continue;
         consumedPhantomIds.add(phantom.id);
         const twin = await prisma.platformPost.findUnique({
           where: {
@@ -1152,9 +1168,26 @@ export const postForMeProvider: PostingProvider = {
               platformPostId: bestId,
             },
           },
-          select: { id: true, scheduledPostTargetId: true },
+          select: {
+            id: true,
+            scheduledPostTargetId: true,
+            viewCount: true,
+            viewsSyncedAt: true,
+          },
         });
         if (!twin || twin.id === phantom.id) continue;
+        const refusal = vettedPhantomMergeRefusal({
+          timeDeltaMs: bestDiff,
+          phantomPostedAt: phantom.postedAt,
+          phantomViewCount: phantom.viewCount,
+          phantomViewsSyncedAt: phantom.viewsSyncedAt,
+          phantomScheduledPostTargetId: phantom.scheduledPostTargetId,
+          platform: account.platform,
+          twinViewCount: twin.viewCount,
+          twinViewsSyncedAt: twin.viewsSyncedAt,
+          now: new Date(),
+        });
+        if (refusal) continue;
         mergeCandidates.push({
           phantom,
           twinId: twin.id,

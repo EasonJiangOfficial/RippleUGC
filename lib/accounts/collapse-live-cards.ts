@@ -46,20 +46,49 @@ function preferUsableCredential<T extends LiveAccountCard>(a: T, b: T): T {
   return a;
 }
 
-export function collapseLiveAccountCards<T extends LiveAccountCard>(
+/**
+ * One collapsed card plus the ids of EVERY live row it stands for.
+ *
+ * ⚠️ A collapsed card hides rows, it does not retire them. The hidden rows
+ * still carry their own PlatformPosts, so anything that reads or refreshes
+ * per-account data must use `memberIds`, not `card.id` — a roll-up over the
+ * winner alone reports the survivor's freshness as if it were the group's,
+ * and a refresh loop over the winner alone can never reach the hidden rows.
+ * `memberIds[0]` is the winner.
+ */
+export interface LiveAccountGroup<T extends LiveAccountCard> {
+  card: T;
+  memberIds: string[];
+}
+
+export function groupLiveAccountCards<T extends LiveAccountCard>(
   rows: T[],
-): T[] {
+): LiveAccountGroup<T>[] {
   const winnerByKey = new Map<string, T>();
+  const idsByKey = new Map<string, string[]>();
   const order: string[] = [];
   for (const row of rows) {
     const key = groupKey(row);
     const existing = winnerByKey.get(key);
     if (!existing) {
       winnerByKey.set(key, row);
+      idsByKey.set(key, [row.id]);
       order.push(key);
       continue;
     }
+    idsByKey.get(key)!.push(row.id);
     winnerByKey.set(key, preferUsableCredential(existing, row));
   }
-  return order.map((k) => winnerByKey.get(k)!);
+  return order.map((k) => {
+    const card = winnerByKey.get(k)!;
+    const ids = idsByKey.get(k)!;
+    // Winner first, then the rows it hides.
+    return { card, memberIds: [card.id, ...ids.filter((i) => i !== card.id)] };
+  });
+}
+
+export function collapseLiveAccountCards<T extends LiveAccountCard>(
+  rows: T[],
+): T[] {
+  return groupLiveAccountCards(rows).map((g) => g.card);
 }

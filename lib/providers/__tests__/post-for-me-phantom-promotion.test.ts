@@ -82,6 +82,8 @@ interface PhantomRow {
   paymentPerVideoSnapshot?: number | null;
   basePayMinViewsSnapshot?: number;
   manualEarningsOverride?: number | null;
+  viewCount?: number;
+  viewsSyncedAt?: Date | null;
 }
 
 /**
@@ -99,6 +101,28 @@ const RECENT_MS = Date.now() - 2 * 24 * 60 * 60 * 1000;
 /** ISO timestamp `offsetSeconds` from the shared recent base. */
 function recentIso(offsetSeconds = 0): string {
   return new Date(RECENT_MS + offsetSeconds * 1000).toISOString();
+}
+
+/**
+ * Base for the DELETING merge pass, which additionally refuses a phantom
+ * younger than PHANTOM_MERGE_MIN_AGE_MS (7 days). 8 days is past that gate
+ * and still inside the 14-day view-counting window, so these fixtures keep
+ * exercising the live branch and not the frozen one.
+ */
+const AGED_MS = Date.now() - 8 * 24 * 60 * 60 * 1000;
+/** ISO timestamp `offsetSeconds` from the shared aged base. */
+function agedIso(offsetSeconds = 0): string {
+  return new Date(AGED_MS + offsetSeconds * 1000).toISOString();
+}
+/** A twin the feed has actually read — what the vetted rule requires. */
+function readTwin(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "twin-1",
+    scheduledPostTargetId: null,
+    viewCount: 1451,
+    viewsSyncedAt: new Date(),
+    ...overrides,
+  };
 }
 
 function makeAccount(
@@ -139,6 +163,9 @@ function servePhantoms(rows: PhantomRow[]) {
       // Gated by default — merge is allowed. Paying fixtures override this.
       basePayMinViewsSnapshot: 1000,
       manualEarningsOverride: null,
+      // A phantom is by definition never-read and at 0 views.
+      viewCount: 0,
+      viewsSyncedAt: null,
       ...r,
     }));
   });
@@ -333,7 +360,7 @@ describe("phantom merge retries when a native-id row already exists", () => {
       {
         id: "phantom-tt",
         caption: "gym day",
-        postedAt: new Date(RECENT_MS),
+        postedAt: new Date(AGED_MS),
         platformPostId: "v_pub_file~v2-1.7674891042742618120",
         scheduledPostTargetId: "target-stuck",
       },
@@ -343,16 +370,13 @@ describe("phantom merge retries when a native-id row already exists", () => {
         {
           platform: "tiktok",
           platform_post_id: "7677475666245340424",
-          posted_at: recentIso(30),
+          posted_at: agedIso(30),
           caption: "gym day",
           metrics: { view_count: 1451 },
         },
       ]),
     );
-    mockPlatformPostFindUnique.mockResolvedValue({
-      id: "twin-1",
-      scheduledPostTargetId: null,
-    });
+    mockPlatformPostFindUnique.mockResolvedValue(readTwin());
     const { postForMeProvider } = await import("../post-for-me");
 
     await postForMeProvider.syncPosts(makeAccount());
@@ -374,7 +398,7 @@ describe("phantom merge retries when a native-id row already exists", () => {
       {
         id: "phantom-pay",
         caption: "gym day",
-        postedAt: new Date(RECENT_MS),
+        postedAt: new Date(AGED_MS),
         platformPostId: "v_pub_file~v2-1.7674891042742618120",
         scheduledPostTargetId: "target-pay",
         basePayMinViewsSnapshot: 0,
@@ -386,16 +410,13 @@ describe("phantom merge retries when a native-id row already exists", () => {
         {
           platform: "tiktok",
           platform_post_id: "7677475666245340424",
-          posted_at: recentIso(30),
+          posted_at: agedIso(30),
           caption: "gym day",
           metrics: { view_count: 1451 },
         },
       ]),
     );
-    mockPlatformPostFindUnique.mockResolvedValue({
-      id: "twin-1",
-      scheduledPostTargetId: null,
-    });
+    mockPlatformPostFindUnique.mockResolvedValue(readTwin());
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { postForMeProvider } = await import("../post-for-me");
 
@@ -420,6 +441,107 @@ describe("phantom merge retries when a native-id row already exists", () => {
       {
         id: "phantom-tt",
         caption: "gym day",
+        postedAt: new Date(AGED_MS),
+        platformPostId: "v_pub_file~v2-1.7674891042742618120",
+        scheduledPostTargetId: "target-stuck",
+      },
+    ]);
+    mockAxiosGet.mockResolvedValueOnce(
+      feedResponse([
+        {
+          platform: "tiktok",
+          platform_post_id: "7677475666245340424",
+          posted_at: agedIso(30),
+          caption: "gym day",
+          metrics: { view_count: 1451 },
+        },
+      ]),
+    );
+    mockPlatformPostFindUnique.mockResolvedValue(
+      readTwin({ scheduledPostTargetId: "target-other" }),
+    );
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    expect(mockPlatformPostDelete).not.toHaveBeenCalled();
+    expect(mockTransaction).not.toHaveBeenCalled();
+    expect(mockPlatformPostUpsert).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * ⚠️ REGRESSION GUARD FOR THE ROW-DELETING RULE (#1517 → ticket 36a88bc1).
+ *
+ * #1517 ran the merge on the 24-HOUR promotion window and dropped four of
+ * the vetted script's five row constraints. Measured on production
+ * 2026-08-25: 572 phantoms were nominated for deletion by that rule against
+ * 270 under the vetted one — 302 rows, over half, that the vetted script
+ * would never touch. A creator posting the same caption twice in a day is
+ * ordinary UGC behaviour and had a REAL post eligible for deletion.
+ *
+ * Every case below drives the sync end to end and asserts that NO delete and
+ * NO transaction happened. Widening the rule turns them red.
+ */
+describe("the phantom merge deletes only on the NARROW vetted rule", () => {
+  /** Run one sync with a caption-identical feed item `gapSeconds` apart. */
+  async function syncWithGap(
+    gapSeconds: number,
+    phantom: Partial<PhantomRow> = {},
+    twin: Record<string, unknown> = {},
+    account: Partial<ConnectedAccount> = {},
+  ) {
+    servePhantoms([
+      {
+        id: "phantom-tt",
+        caption: "gym day",
+        postedAt: new Date(AGED_MS),
+        platformPostId: "v_pub_file~v2-1.7674891042742618120",
+        scheduledPostTargetId: "target-stuck",
+        ...phantom,
+      },
+    ]);
+    mockAxiosGet.mockResolvedValueOnce(
+      feedResponse([
+        {
+          platform: "tiktok",
+          platform_post_id: "7677475666245340424",
+          posted_at: agedIso(gapSeconds),
+          caption: "gym day",
+          metrics: { view_count: 1451 },
+        },
+      ]),
+    );
+    mockPlatformPostFindUnique.mockResolvedValue(readTwin(twin));
+    const { postForMeProvider } = await import("../post-for-me");
+    await postForMeProvider.syncPosts(makeAccount(account));
+  }
+
+  it("merges a pair 300s apart — the vetted boundary, inclusive", async () => {
+    await syncWithGap(300);
+    expect(mockPlatformPostDelete).toHaveBeenCalledWith({
+      where: { id: "phantom-tt" },
+    });
+  });
+
+  it("REFUSES a pair 301s apart — one second past the boundary", async () => {
+    await syncWithGap(301);
+    expect(mockPlatformPostDelete).not.toHaveBeenCalled();
+    expect(mockTransaction).not.toHaveBeenCalled();
+  });
+
+  it("REFUSES a same-caption repost hours later (the 24h-window bug)", async () => {
+    await syncWithGap(6 * 60 * 60);
+    expect(mockPlatformPostDelete).not.toHaveBeenCalled();
+    expect(mockTransaction).not.toHaveBeenCalled();
+  });
+
+  it("REFUSES a phantom younger than 7 days", async () => {
+    // Both sides move to the RECENT base so only the age gate differs.
+    servePhantoms([
+      {
+        id: "phantom-tt",
+        caption: "gym day",
         postedAt: new Date(RECENT_MS),
         platformPostId: "v_pub_file~v2-1.7674891042742618120",
         scheduledPostTargetId: "target-stuck",
@@ -436,16 +558,86 @@ describe("phantom merge retries when a native-id row already exists", () => {
         },
       ]),
     );
-    mockPlatformPostFindUnique.mockResolvedValue({
-      id: "twin-1",
-      scheduledPostTargetId: "target-other",
-    });
+    mockPlatformPostFindUnique.mockResolvedValue(readTwin());
     const { postForMeProvider } = await import("../post-for-me");
-
     await postForMeProvider.syncPosts(makeAccount());
 
     expect(mockPlatformPostDelete).not.toHaveBeenCalled();
     expect(mockTransaction).not.toHaveBeenCalled();
-    expect(mockPlatformPostUpsert).toHaveBeenCalledTimes(1);
+  });
+
+  it("REFUSES a phantom that already holds views", async () => {
+    await syncWithGap(30, { viewCount: 12 });
+    expect(mockPlatformPostDelete).not.toHaveBeenCalled();
+    expect(mockTransaction).not.toHaveBeenCalled();
+  });
+
+  it("REFUSES a twin nothing has ever read", async () => {
+    await syncWithGap(30, {}, { viewsSyncedAt: null, viewCount: 0 });
+    expect(mockPlatformPostDelete).not.toHaveBeenCalled();
+    expect(mockTransaction).not.toHaveBeenCalled();
+  });
+
+  it("REFUSES a twin read but still at 0 views", async () => {
+    await syncWithGap(30, {}, { viewCount: 0 });
+    expect(mockPlatformPostDelete).not.toHaveBeenCalled();
+    expect(mockTransaction).not.toHaveBeenCalled();
+  });
+
+  it("REFUSES a platform that never strands (Instagram)", async () => {
+    servePhantoms([
+      {
+        id: "phantom-ig",
+        caption: "gym day",
+        postedAt: new Date(AGED_MS),
+        platformPostId: "v_pub_file~v2-1.7674891042742618120",
+        scheduledPostTargetId: "target-stuck",
+      },
+    ]);
+    mockAxiosGet.mockResolvedValueOnce(
+      feedResponse([
+        {
+          platform: "instagram",
+          platform_post_id: "17900000000000000",
+          posted_at: agedIso(30),
+          caption: "gym day",
+          metrics: { view_count: 1451 },
+        },
+      ]),
+    );
+    mockPlatformPostFindUnique.mockResolvedValue(readTwin());
+    const { postForMeProvider } = await import("../post-for-me");
+    await postForMeProvider.syncPosts(makeAccount({ platform: "INSTAGRAM" }));
+
+    expect(mockPlatformPostDelete).not.toHaveBeenCalled();
+    expect(mockTransaction).not.toHaveBeenCalled();
+  });
+
+  it("REFUSES a feed item with NO posted_at instead of reading it as 'now'", async () => {
+    servePhantoms([
+      {
+        id: "phantom-tt",
+        caption: "gym day",
+        postedAt: new Date(AGED_MS),
+        platformPostId: "v_pub_file~v2-1.7674891042742618120",
+        scheduledPostTargetId: "target-stuck",
+      },
+    ]);
+    mockAxiosGet.mockResolvedValueOnce(
+      feedResponse([
+        {
+          platform: "tiktok",
+          platform_post_id: "7677475666245340424",
+          caption: "gym day",
+          metrics: { view_count: 1451 },
+        },
+      ]),
+    );
+    mockPlatformPostFindUnique.mockResolvedValue(readTwin());
+    const { postForMeProvider } = await import("../post-for-me");
+    await postForMeProvider.syncPosts(makeAccount());
+
+    expect(mockPlatformPostDelete).not.toHaveBeenCalled();
+    expect(mockTransaction).not.toHaveBeenCalled();
   });
 });
