@@ -39,7 +39,6 @@ export const ALERT_SOURCES = {
   EXAMPLE_VIDEO: "worker/example-video",
   EMAIL_OUTBOX: "worker/email-outbox",
   LESSON_TRANSCODE: "worker/lesson-transcode",
-  DISCORD_MEMBER_PROVISION: "worker/discord-member-provision",
   // Cron jobs (run inside the worker process)
   CRON_TOKEN_REFRESH: "cron/token-refresh",
   CRON_TOKEN_EXPIRY_ALERTS: "cron/token-expiry-alerts",
@@ -261,7 +260,6 @@ export const ALERT_CODES = {
   // never-configured production runtime all mean the same thing to an operator
   // ("nobody is getting channels or roles right now"), and `context` carries
   // which. Splitting it would only make the same outage dedupe into three rows.
-  DISCORD_MEMBER_PROVISION_SWEEP_FAILED: "DISCORD_MEMBER_PROVISION_SWEEP_FAILED",
   // Publish worker
   PUBLISH_FAILED: "PUBLISH_FAILED",
   PUBLISH_TOKEN_REFRESH_FAILED: "PUBLISH_TOKEN_REFRESH_FAILED",

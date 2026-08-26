@@ -906,11 +906,18 @@ function normaliseForNameMatch(s: string): string {
 function matchNamedRow<T extends { name: string }>(
   question: string,
   rows: readonly T[],
+  opts: { singularize?: boolean } = {},
 ): T | null {
-  const haystack = ` ${normaliseForNameMatch(question)} `;
+  const shape = (v: string) => {
+    const norm = normaliseForNameMatch(v);
+    return opts.singularize
+      ? norm.split(" ").map(singularizeNicheToken).join(" ")
+      : norm;
+  };
+  const haystack = ` ${shape(question)} `;
   const ranked = [...rows].sort((a, b) => b.name.length - a.name.length);
   for (const row of ranked) {
-    const needle = normaliseForNameMatch(row.name);
+    const needle = shape(row.name);
     if (needle.length < ASK_NAME_TOKEN_MIN_LENGTH) continue;
     if (haystack.includes(` ${needle} `)) return row;
   }
@@ -941,8 +948,13 @@ function matchNamedRow<T extends { name: string }>(
 export function matchAskNiche<T extends { id: string; name: string }>(
   question: string,
   niches: readonly T[],
-): { id: string; name: string; nameTokens: string[] } | null {
-  const found = matchNamedRow(question, niches);
+): AskNicheScope | null {
+  // `singularize: true` is the ONE way niche matching differs from campaign
+  // matching, and it is V2's behaviour kept on production's shared matcher
+  // rather than a second copy of the matcher: the owner's *"Find the top 10
+  // viral videos in Ai tool"* must also resolve for "AI Tools". Campaign names
+  // are user-authored free text, so they keep the exact-token rule.
+  const found = matchNamedRow(question, niches, { singularize: true });
   if (!found) return null;
   return {
     id: found.id,
@@ -990,47 +1002,6 @@ export interface AskNicheScope {
   readonly nameTokens: readonly string[];
 }
 
-/**
- * Resolve a NICHE named in the question to one of the real `Niche` rows.
- *
- * Owner report 2026-08-16: *"Find the top 10 viral videos in Ai tool from this
- * week"* returned a college video, a coding video, a gym video and a study
- * video — nothing about AI tools. `nicheId` arrived ONLY from the client's
- * dropdown, nothing parsed the niche out of the typed words, so "in Ai tool"
- * was silently dropped and the search ran across the whole corpus. This
- * recovers the structured filter from the prose, exactly as
- * {@link matchAskCampaign} already does for campaigns.
- *
- * Rules, in order:
- *  1. Longest name first, so "Social Media" wins over a hypothetical "Social".
- *  2. Whole-PHRASE match on singularized tokens, case-insensitive — so the
- *     row "Ai tool" matches "Ai tool", "ai tools" and "AI Tools" alike. This
- *     is the tolerance the owner's wording needed.
- *  3. Names shorter than {@link ASK_TOKEN_MIN_LENGTH} are skipped. The floor
- *     is looser than `matchAskCampaign`'s deliberately: campaign names are
- *     user-authored free text substring-matched against handles, while niches
- *     are a small curated global list matched WHOLE-TOKEN with boundaries, so
- *     "UGC" is safe where a 3-character campaign name would not be.
- *
- * @param niches the `Niche` table. Global and non-tenant — unlike campaigns
- *   there is nothing here that could leak another user's data.
- */
-export function matchAskNiche<T extends { id: string; name: string }>(
-  question: string,
-  niches: readonly T[],
-): AskNicheScope | null {
-  const phrase = (s: string) =>
-    ` ${campaignNameTokens(s).map(singularizeNicheToken).join(" ")} `;
-  const haystack = phrase(question);
-  const ranked = [...niches].sort((a, b) => b.name.length - a.name.length);
-  for (const n of ranked) {
-    const tokens = campaignNameTokens(n.name);
-    if (tokens.join("").length < ASK_TOKEN_MIN_LENGTH) continue;
-    if (!haystack.includes(phrase(n.name))) continue;
-    return { id: n.id, name: n.name, nameTokens: tokens };
-  }
-  return null;
-}
 
 /**
  * Fold a trailing plural "s" so "tools" and "tool" are the same word.
@@ -1256,48 +1227,3 @@ export function isCorpusAnswerableAsk(question: string): boolean {
 // PROPOSAL MARKER — how a stored proposal id reaches the browser
 // ═══════════════════════════════════════════════════════════════════════════
 
-/**
- * The agent's answer is a single `TrendAskQuery.answer` TEXT column, and that
- * column is the ONLY channel the worker has to the panel: the poll route
- * (`GET /api/inspiration/ask/[id]`) serves `{question, status, answer,
- * citations}` and there is no column, and no field on that response, for a
- * proposal id. So when the agent proposes planner rows, the worker appends
- * this marker to the answer text and the panel strips it back off.
- *
- * It lives in THIS module because this module is PURE — no Prisma, no network
- * — which is what lets a client component import it (the same reason
- * `classifyRippleAgentRoute` reuses `classifyAskEntityIntent` from here). The
- * store itself, `lib/inspiration/ask-proposal.ts`, imports Redis and can never
- * be reached from a browser bundle.
- *
- * ⚠️ THE MARKER IS AN ID, NEVER A LIST. Everything the card renders comes back
- * from `GET /api/inspiration/ask/proposal/[id]`, server-side. A client that
- * carried the list would be a client that could change the list.
- */
-const ASK_PROPOSAL_MARKER_RE = /\n*\[\[ripple-proposal:([0-9a-fA-F-]{36})\]\]\s*$/;
-
-/** Render the marker the worker appends to an answer that carries a proposal. */
-export function formatAskProposalMarker(proposalId: string): string {
-  return `\n\n[[ripple-proposal:${proposalId}]]`;
-}
-
-/**
- * Split an answer into its display text and the proposal id, if any.
- *
- * ALWAYS returns the text with the marker removed — a client that ignores
- * `proposalId` still renders clean prose, so an older panel against a newer
- * worker degrades to "no confirm card" rather than to a visible token on
- * screen.
- */
-export function extractAskProposalMarker(answer: string | null | undefined): {
-  text: string;
-  proposalId: string | null;
-} {
-  if (!answer) return { text: answer ?? "", proposalId: null };
-  const m = ASK_PROPOSAL_MARKER_RE.exec(answer);
-  if (!m) return { text: answer, proposalId: null };
-  return {
-    text: answer.slice(0, m.index).trimEnd(),
-    proposalId: m[1]!.toLowerCase(),
-  };
-}

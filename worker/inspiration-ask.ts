@@ -67,23 +67,17 @@ import {
 } from "@/lib/inspiration/ask";
 // TYPE ONLY — the runtime shape of a citation is never re-derived here, and a
 // value import would defeat the ask.ts stub the worker's suite installs.
-import type { AskCitation, AskCitationSource } from "@/lib/inspiration/ask";
+import type { AskCitationSource } from "@/lib/inspiration/ask";
+// The enum mirror, so the tool's `enum` list and the coercion cannot drift.
+import { CREATIVE_PHASES, type CreativePhase } from "@/lib/planner/creative-phase";
 import {
   createAskProposal,
+  createAskRemovalProposal,
   normalizeProposalSchedule,
   normalizeProposalPhase,
   MAX_ASK_PROPOSAL_ROWS,
   MAX_ASK_PROPOSAL_PER_DAY,
   type AskProposalSchedule,
-} from "@/lib/inspiration/ask-proposal";
-// The enum mirror, so the tool's `enum` list and the coercion cannot drift.
-import { CREATIVE_PHASES, type CreativePhase } from "@/lib/planner/creative-phase";
-import { formatAskProposalMarker } from "@/lib/inspiration/ask-intent";
-import {
-  createAskProposal,
-  createAskRemovalProposal,
-  MAX_ASK_PROPOSAL_ROWS,
-  MAX_ASK_PROPOSAL_PER_DAY,
   type AskProposalReferenceType,
   type AskRemovalItem,
 } from "@/lib/inspiration/ask-proposal";
