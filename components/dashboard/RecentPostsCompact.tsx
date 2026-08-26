@@ -27,6 +27,7 @@ import { VideoThumbnail } from "@/components/posts/VideoThumbnail";
 import { timeAgo } from "@/lib/relative-time";
 import type { PostCardProps, PostCardTarget } from "@/components/posts/PostCard";
 import { formatHandle } from "@/lib/platform-display";
+import { formatCompactCount } from "@/lib/format-views";
 
 /** Row visible-count before the module scrolls in place (plan §1). */
 const VISIBLE_ROWS = 4;
@@ -34,9 +35,10 @@ const VISIBLE_ROWS = 4;
 const ROW_HEIGHT_PX = 76;
 
 function fmtViews(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
+  if (n < 1_000) return n.toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 function primaryTarget(targets: PostCardTarget[]): PostCardTarget | null {

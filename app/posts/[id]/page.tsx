@@ -24,7 +24,7 @@ import { ViewsOverTimeChart, type ViewHistorySeriesInput } from "@/components/po
 import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
 import { getPlatformPostUrl, formatHandle } from "@/lib/platform-display";
-import { formatViewCount } from "@/lib/format-views";
+import { formatViewCount, formatCompactCount } from "@/lib/format-views";
 import {
   isTargetlessIncomplete,
   targetlessIncompleteReason,
@@ -289,9 +289,10 @@ const PUBLISH_POLL_INTERVAL_MS = 2_500;
 const WAITING_POLL_INTERVAL_MS = 15_000;
 
 function fmtNumber(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
+  if (n < 1_000) return n.toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 function fmtMoney(n: number): string {
@@ -376,9 +377,9 @@ function InstagramInsightsSection({ postId, hasReel }: InstagramInsightsSectionP
 
   const fmt = (n: number | null): string => {
     if (n === null) return "-";
-    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-    if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-    return n.toLocaleString();
+    if (n < 1_000) return n.toLocaleString();
+    // Carry rule + B tier: formatCompactCount (lib/format-views.ts).
+    return formatCompactCount(n);
   };
 
   return (

@@ -8,6 +8,7 @@ import {
   FacebookIcon,
 } from "@/components/ui/PlatformIcon";
 import { getPlatformVideoUrl } from "@/lib/platform-display";
+import { formatCompactCount } from "@/lib/format-views";
 
 /** Top-video row on brand/community creator-detail pages. */
 export interface CreatorDetailTopVideo {
@@ -22,9 +23,9 @@ export interface CreatorDetailTopVideo {
 }
 
 function formatNumber(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return String(n);
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 function platformLabel(platform: string): string {
