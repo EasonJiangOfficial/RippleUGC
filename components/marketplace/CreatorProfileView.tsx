@@ -21,6 +21,7 @@ import type {
 } from "@/lib/marketplace/types";
 import { formatHandle } from "@/lib/platform-display";
 import "./portfolio-motion.css";
+import { formatViewCount } from "@/lib/format-views";
 
 function initials(name: string): string {
   return name
@@ -83,7 +84,7 @@ function WorkTile({ video }: { video: MarketplaceVideo }) {
         <div className="flex items-center gap-1.5 text-white">
           <PlatformGlyph platform={video.platform} className="h-3.5 w-3.5" />
           <span className="text-sm font-semibold tabular-nums">
-            {fmtCompact(video.views)}
+            {formatViewCount(video.views)}
           </span>
         </div>
       </div>

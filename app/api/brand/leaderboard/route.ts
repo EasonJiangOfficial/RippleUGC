@@ -42,7 +42,14 @@ export async function GET(req: NextRequest) {
     select: {
       userId: true,
       user: { select: { name: true, image: true } },
-      targets: { select: { viewCount: true } },
+      // Views come from the linked PlatformPost, NEVER from
+      // `PostTarget.viewCount`: PR #1553 deleted that column's only writer, so
+      // it is write-dead — 8301 of 8303 rows hold 0 and the two that don't are
+      // QA fixtures. Reading it made this leaderboard render 0 views for every
+      // creator in every campaign (measured on production 2026-08-25: 0 across
+      // all 86 campaigns, against 29,635,603 real views on the PlatformPost
+      // side). `lib/brand-view-stats.ts` already carries the same rule.
+      targets: { select: { platformPost: { select: { viewCount: true } } } },
     },
   });
 
@@ -52,7 +59,10 @@ export async function GET(req: NextRequest) {
   >();
 
   for (const post of posts) {
-    const postViews = post.targets.reduce((sum, t) => sum + (t.viewCount ?? 0), 0);
+    const postViews = post.targets.reduce(
+      (sum, t) => sum + (t.platformPost?.viewCount ?? 0),
+      0,
+    );
     const existing = creatorMap.get(post.userId);
 
     if (existing) {

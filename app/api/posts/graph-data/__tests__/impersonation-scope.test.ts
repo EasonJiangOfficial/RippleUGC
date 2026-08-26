@@ -114,8 +114,12 @@ describe("GET /api/posts/graph-data — impersonation tenant scope", () => {
         status: "PUBLISHED",
         campaignId: "campA",
         targets: [
-          { viewCount: 100, platformPostId: "pA", connectedAccountId: "accA", connectedAccount: { platform: "TIKTOK" } },
-          { viewCount: 999, platformPostId: "pB", connectedAccountId: "accB", connectedAccount: { platform: "INSTAGRAM" } },
+          // FIXTURE SHAPE CHANGE, not a weakened assertion: a target's views now
+          // come from its linked PlatformPost (`PostTarget.viewCount` is
+          // write-dead since PR #1553). The asserted scope outcome below is
+          // unchanged — accA's 100 in, accB's 999 out.
+          { platformPost: { id: "pA", viewCount: 100 }, connectedAccountId: "accA", connectedAccount: { platform: "TIKTOK" } },
+          { platformPost: { id: "pB", viewCount: 999 }, connectedAccountId: "accB", connectedAccount: { platform: "INSTAGRAM" } },
         ],
       },
     ]);

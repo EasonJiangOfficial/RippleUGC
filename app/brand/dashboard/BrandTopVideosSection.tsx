@@ -63,6 +63,7 @@ import {
   fmtCompact,
   PLATFORM_LABELS,
 } from "@/app/community/dashboard/charts/chart-kit";
+import { formatViewCount } from "@/lib/format-views";
 
 /**
  * Fetch one page of top videos for the brand Top-Videos controls. The PARENT owns
@@ -749,7 +750,7 @@ function TopVideoRankedRow({
       {/* Metrics — views dominant, likes quiet beneath. */}
       <div className="shrink-0 text-right">
         <p className="text-sm font-bold leading-tight tabular-nums text-themed">
-          {fmtCompact(video.views)}
+          {formatViewCount(video.views)}
         </p>
         <p className="text-[10px] leading-tight text-themed-dim">views</p>
         <p className="mt-0.5 text-[11px] tabular-nums text-themed-muted">

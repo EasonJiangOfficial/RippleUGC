@@ -88,6 +88,7 @@ import { ANALYTICS_MASTER_BLOCK_KEYS } from "@/lib/org/member-blocks";
 import { MemberHeroKpiRow } from "./charts/MemberHeroKpiRow";
 import { StatTile, statTileGridClass } from "@/components/org/StatTile";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+import { formatViewCount } from "@/lib/format-views";
 
 /**
  * The recharts-heavy money-free chart bundle (Trends · Creators · Content) is
@@ -270,7 +271,7 @@ function VideoCard({ video }: { video: MemberVideo }) {
       <div className="p-2 flex items-center justify-between gap-2 text-xs">
         <span className="flex items-center gap-1 text-themed font-semibold tabular-nums">
           <Eye className="w-3 h-3 text-themed-dim" />
-          {fmtNum(video.views)}
+          {formatViewCount(video.views)}
         </span>
         <span className="flex items-center gap-1 text-themed-muted tabular-nums">
           <Heart className="w-3 h-3 text-themed-dim" />
