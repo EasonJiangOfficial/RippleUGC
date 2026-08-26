@@ -37,7 +37,11 @@
 import type { Plan, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { planTierFromDb, type PlanTier } from "@/lib/plan-tiers";
-import { needsTrialDecision } from "@/lib/trial-gate";
+import {
+  needsTrialDecision,
+  TRIAL_POSTS_SELECT,
+  type TrialCountedPost,
+} from "@/lib/trial-gate";
 import {
   isExternalHandoffPlan,
   resolvePublishRouting,
@@ -155,29 +159,35 @@ export const SHEET_HANDOFF_CLAIM_DATA = Object.freeze({
 }) satisfies Prisma.ScheduledPostUncheckedUpdateInput;
 
 /**
- * The four columns `effectivePlan` needs. Mirrors `EFFECTIVE_PLAN_SELECT`
- * (`lib/plan.ts:143`) exactly — the drift guard in the tests asserts that too,
- * so a column added there cannot be silently missed here.
+ * The columns `effectivePlan` needs. Mirrors `EFFECTIVE_PLAN_SELECT`
+ * (lib/plan-entitlement.ts) exactly — the drift guard in the tests asserts that
+ * too, so a column added there cannot be silently missed here.
+ *
+ * ⬅️ The last two arrived with production's post-budget trial: the trial ends
+ * on FIVE POSTED VIDEOS, not a date, so the budget has to ride inside the same
+ * select or this copy would answer a different question from the canonical one.
  */
 export const HANDOFF_PLAN_SELECT = {
   plan: true,
   trialEndsAt: true,
   stripeSubscriptionId: true,
   trialDecisionMade: true,
+  creatorTrialGrantedAt: true,
+  scheduledPosts: TRIAL_POSTS_SELECT,
 } as const;
 
 export interface HandoffPlanUser {
-  /**
-   * The RAW column, mirroring `EffectivePlanUser.plan` (lib/plan.ts). It may
-   * still hold the `ULTRA` tombstone spec Q17 left in the Postgres enum;
-   * `effectivePlanForHandoff` narrows it.
-   */
+  /** The RAW column, mirroring `EffectivePlanUser.plan` (lib/plan.ts). */
   plan: Plan;
   trialEndsAt: Date | null;
   stripeSubscriptionId: string | null;
   trialDecisionMade: boolean;
   /** Optional. Same contract as `EffectivePlanUser.trialPostsPublished`. */
   trialPostsPublished?: number | null;
+  /** Trial window start — see `countTrialPostsPublished` (lib/trial-gate.ts). */
+  creatorTrialGrantedAt?: Date | null;
+  /** The at-most-five settled posts from `TRIAL_POSTS_SELECT`. */
+  scheduledPosts?: readonly TrialCountedPost[] | null;
 }
 
 /**
@@ -189,11 +199,9 @@ export interface HandoffPlanUser {
  * STORES `MAX` while resolving to `FREE`. Keying the handoff off the raw column
  * would route a lapsed free-rider's posts into the paid staff queue.
  *
- * Mirrors `effectivePlan`'s spec-Q17 narrowing too: the ULTRA tombstone is
- * translated to MAX by `planTierFromDb`, and the ULTRA passthrough that used to
- * sit beside ADMIN is gone. Routing is unchanged for such a row either way —
- * ULTRA and MAX are both EXTERNAL_HANDOFF — but it now reaches that answer as a
- * MAX row, and is subject to the trial rules like any other MAX row.
+ * ⬅️ The ULTRA narrowing this docblock used to describe is GONE with the tier
+ * (owner, 2026-08-26). `planTierFromDb` is still the boundary, it just has no
+ * tombstone left to translate.
  */
 export function effectivePlanForHandoff(user: HandoffPlanUser): PlanTier {
   const plan = planTierFromDb(user.plan);

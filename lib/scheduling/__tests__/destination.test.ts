@@ -585,14 +585,19 @@ describe("⛳ the routing decision is resolved ONCE, not re-read per layer", () 
 
 describe("⛳ a THREADED plan and a RELOADED one resolve identically", () => {
   // Threading the decision is only safe if it is the same rule. The reload path
-  // runs the raw column through `effectivePlanForHandoff`, which narrows the
-  // `ULTRA` tombstone spec Q17 left in the Postgres enum down to MAX. A
-  // threaded plan is the PRISMA enum too, so it must get the same narrowing —
-  // otherwise an ULTRA row would land on a different rail depending only on
-  // whether its caller happened to supply a plan.
-  it("the ULTRA tombstone narrows to MAX on BOTH paths", async () => {
+  // runs the raw column through `effectivePlanForHandoff`; a threaded plan is
+  // the PRISMA enum too, so it must get the same narrowing — otherwise a row
+  // would land on a different rail depending only on whether its caller
+  // happened to supply a plan.
+  //
+  // ⬅️ REPOINTED 2026-08-26. This case fed the ULTRA tombstone through both
+  // paths. Owner ruling: "ultra tier shouldn't exist anywhere", and the value
+  // is gone from the Prisma enum (production held zero such rows), so the
+  // property is exercised on MAX — the tier those rows were migrated to, and
+  // the one that actually routes to EXTERNAL_SHEET.
+  it("a paid MAX row routes the same threaded or reloaded", async () => {
     const reloaded = clientReturning({
-      plan: "ULTRA",
+      plan: "MAX",
       trialEndsAt: null,
       stripeSubscriptionId: "sub_live",
       trialDecisionMade: true,
@@ -605,9 +610,7 @@ describe("⛳ a THREADED plan and a RELOADED one resolve identically", () => {
     const threaded = clientReturning(null);
     await expect(
       resolvePublishDestination(
-        // The Prisma enum is what `ScheduleIntent.plan` is typed as; `PlanTier`
-        // is the narrowed form. This cast is the tombstone, deliberately.
-        premiumIntent({ plan: "ULTRA" as never }),
+        premiumIntent({ plan: "MAX" }),
         threaded.client,
       ),
     ).resolves.toBe("EXTERNAL_SHEET");
