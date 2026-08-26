@@ -50,6 +50,7 @@ import {
 } from "@/lib/posts/ensure-daily-rows";
 import { TREND_ALERT_GROUP } from "@/lib/alerts/creator-trends/catalog";
 import { sendDigestMessage } from "@/lib/messaging/discord";
+import { formatCompact } from "@/lib/community/digest-compact";
 import type { DiscordEmbed, DiscordEmbedField } from "@/lib/messaging/discord";
 
 const DAY_MS = 86_400_000;
@@ -699,17 +700,6 @@ export async function sendCreatorDigestNow({
   }
 }
 
-/** Compact number for a chat message: 812 · 3.9K · 10.9M. Server-safe (no
- *  "use client" import — calling a client-module formatter from the worker/route
- *  would throw at runtime). */
-export function formatCompact(n: number): string {
-  const v = Math.max(0, Math.round(n));
-  if (v < 1000) return String(v);
-  // Guard at 999_500 (not 1_000_000) so a value that would round to "1000K"
-  // (e.g. 999_999) promotes into the M branch → "1M".
-  if (v < 999_500) return `${(v / 1000).toFixed(1)}K`.replace(".0K", "K");
-  return `${(v / 1_000_000).toFixed(1)}M`.replace(".0M", "M");
-}
 
 /** Discord embed-field values cap at 1024 chars. */
 function clampField(value: string): string {
@@ -824,3 +814,6 @@ export function formatDigestEmbed(
     footer: { text: `${orgName} · RippleUGC` },
   };
 }
+
+/** Re-exported for existing callers; the ladder lives in digest-compact.ts. */
+export { formatCompact };

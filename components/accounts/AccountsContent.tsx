@@ -130,16 +130,27 @@ function connectToastLabel(platform: string | null | undefined): string {
   return PLATFORM_LABELS[key as keyof typeof PLATFORM_LABELS] ?? "Account";
 }
 
-function formatCompactNumber(value: number): string {
+export function formatCompactNumber(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return "0";
+  // Conditional decimals: an exact multiple prints "1M", everything else
+  // "1.5M". `value % div === 0` alone cannot express that, because it cannot
+  // see a value that CARRIED into this unit: 999,999,950 clears the B
+  // threshold with a huge remainder, yet it displays as a whole "1B" — the
+  // `.99995` thresholds put it here precisely because it rounds to 1.0. So a
+  // value BELOW its own divisor is whole by construction. (Keeping the
+  // divisor literal in the division is also what keeps
+  // __tests__/no-private-compact-ladder.guard.test.ts able to see this ladder.)
   if (value >= 1_000_000_000 * 0.99995) {
-    return `${(value / 1_000_000_000).toFixed(value % 1_000_000_000 === 0 ? 0 : 1)}B`;
+    const whole = value % 1_000_000_000 === 0 || value < 1_000_000_000;
+    return `${(value / 1_000_000_000).toFixed(whole ? 0 : 1)}B`;
   }
   if (value >= 1_000_000 * 0.99995) {
-    return `${(value / 1_000_000).toFixed(value % 1_000_000 === 0 ? 0 : 1)}M`;
+    const whole = value % 1_000_000 === 0 || value < 1_000_000;
+    return `${(value / 1_000_000).toFixed(whole ? 0 : 1)}M`;
   }
   if (value >= 1_000 * 0.99995) {
-    return `${(value / 1_000).toFixed(value % 1_000 === 0 ? 0 : 1)}K`;
+    const whole = value % 1_000 === 0 || value < 1_000;
+    return `${(value / 1_000).toFixed(whole ? 0 : 1)}K`;
   }
   return String(value);
 }

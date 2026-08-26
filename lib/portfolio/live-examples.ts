@@ -80,9 +80,13 @@ export interface LiveExamplePick {
 export function formatViewsDisplay(views: number): string {
   const fmt = (value: number, suffix: string): string =>
     `${value.toFixed(1).replace(/\.0$/, "")}${suffix}`;
-  if (views >= 1_000_000_000) return fmt(views / 1_000_000_000, "B");
-  if (views >= 1_000_000) return fmt(views / 1_000_000, "M");
-  if (views >= 1_000) return fmt(views / 1_000, "K");
+  // Thresholds sit at the ROUNDING boundary, not the raw divisor: picking the
+  // unit off `views >= div` and rounding afterwards printed "1000K" for
+  // 999,950. Same rule as formatCompactCount (lib/format-views.ts); the ladder
+  // stays local because `fmt` strips a trailing ".0" ("1M", not "1.0M").
+  if (views >= 1_000_000_000 * 0.99995) return fmt(views / 1_000_000_000, "B");
+  if (views >= 1_000_000 * 0.99995) return fmt(views / 1_000_000, "M");
+  if (views >= 1_000 * 0.99995) return fmt(views / 1_000, "K");
   return `${views}`;
 }
 
