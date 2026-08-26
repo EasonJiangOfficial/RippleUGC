@@ -992,6 +992,8 @@ model User {
   creditAccounts CreditAccount[]
   warmupTasksAsVa      WarmupTask[] @relation("WarmupTaskVa")
   warmupTasksAsCreator WarmupTask[] @relation("WarmupTaskCreator")
+  editTasksAsCreator  EditTask[]         @relation("EditTaskCreator")
+  editTasksAsEditor   EditTask[]         @relation("EditTaskEditor")
 }
 
 /// Email-code 2FA trusted device.
@@ -1421,6 +1423,7 @@ model Campaign {
   // Group/replica lookups: "all replicas of this master".
   @@index([masterCampaignId])
   editRequests EditRequest[]
+  editTasks             EditTask[]
 }
 
 // ─── Connected Social Accounts ───────────────────────────────────────────────
@@ -2235,6 +2238,7 @@ model ScheduledPost {
   @@index([userId, batchGroupId])
   plannedEditRequests EditRequest[]      @relation("EditRequestPlannedPost")
   vaWarmupTasks VaWarmupTask[]
+  editTask           EditTask?
 }
 
 model PostTarget {
@@ -9959,6 +9963,10 @@ model BatchOperation {
   @@unique([userId, flow, batchRunId, ref])
   @@index([userId])
   @@index([postId])
+  /// Set when this batch row carries an EDIT debit. A retry replays the
+  /// same charge instead of taking a second one — see
+  /// lib/idempotency/batch-operation-record.ts.
+  editRequestId String?
 }
 
 // ─── CREDITS (restored from V2) ──────────────────────────────────────
@@ -10464,4 +10472,78 @@ enum WarmupTaskStatus {
   DONE
   QA_PASSED
   QA_FAILED
+}
+
+// ─── RESTORED 2026-08-26 ────────────────────────────────────────────────
+// EditTask was dropped earlier in this merge on the reading that it was
+// Ultra-only (lib/editor/pool.ts called it 'the ULTRA shared editor POOL').
+// That was wrong. The surviving lib/editor/** IS the marketplace editor
+// system the owner ruled must live — payouts, earnings, withdrawals, tax
+// forms — and EditTask is referenced across it (scope, assignments,
+// exclusivity, locked-post, email/editor-marketplace, remove-creator,
+// team/manage). The Ultra POOL VIEW is gone; the task row is not.
+
+/// ULTRA shared editor POOL task (Inc 6b, ultra-workflow-v2.md §1 / §5.x).
+///
+/// The ADDITIVE Ultra layer on top of the per-creator EditorAssignment flow
+/// (non-Ultra is untouched). When a raw clip lands for an Ultra creator, the
+/// RAW-arrival hook mints ONE AVAILABLE task per un-editted script row
+/// (`scheduledPostId` is 1:1 — the idempotency key; a re-poll is a P2002 no-op).
+/// ANY eligible pool editor Uber-ACCEPTs it via an atomic compare-and-set
+/// (status AVAILABLE + editorUserId null → CLAIMED); the loser gets 409. On
+/// submit the task flips SUBMITTED and the linked ScheduledPost transitions to
+/// FEEDBACK/DONE so it reaches the VA approval queue. A VA NEEDS_CHANGES re-opens
+/// the task (back to CLAIMED for the same editor) carrying `revisionNote` +
+/// bumped `editRevisionCount` so the editor sees WHY (closes the Inc-4 deferral).
+///
+/// Org-wide scope: the pool query filters `brandId` (denormalized from the
+/// campaign at mint time) so every editor of the Ultra org sees the whole pool.
+/// MONEY-FREE: only workflow state + accountability stamps — never any pay field.
+/// RLS-locked (deny-all to anon/authenticated; the service-role Prisma client
+/// bypasses RLS), matching the v4 RLS pattern.
+model EditTask {
+  id                String    @id @default(cuid())
+  /// The Ultra script ScheduledPost this task edits — the RAW→edit unit. Unique
+  /// so a re-poll of the same row can never mint a duplicate pool task.
+  scheduledPostId   String    @unique
+  creatorUserId     String
+  campaignId        String?
+  /// Denormalized org id (Campaign.brandId) captured at mint — powers the
+  /// org-wide pool read without a join. Null only if the campaign has no brand.
+  brandId           String?
+  /// AVAILABLE | CLAIMED | SUBMITTED | DONE — String (matches the codebase
+  /// convention for VaWarmupTask.status / ScheduledPost.editorState).
+  status            String    @default("AVAILABLE")
+  /// Null until an editor Uber-accepts; the atomic claim sets it with CLAIMED.
+  editorUserId      String?
+  claimedAt         DateTime?
+  submittedAt       DateTime?
+  /// First instant the creator's RAW footage was detected in Drive (metadata-only
+  /// RAW poll, worker drive-watch). Set ONCE (null→now) while the task is
+  /// AVAILABLE or CLAIMED; a re-poll never overwrites it, and DONE/SUBMITTED/VOID
+  /// tasks are never stamped. Powers the "footage ready" editor-queue badge +
+  /// footage-first sort. Null = footage not yet detected for this task's creator.
+  footageReadyAt    DateTime?
+  /// The VA's "Needs changes" note, persisted on re-open so the editor sees WHY.
+  revisionNote      String?   @db.Text
+  /// Mirrors ScheduledPost.editRevisionCount at re-open time.
+  editRevisionCount Int       @default(0)
+  /// Last stale-nudge instant — the sweep uses it as a cooldown so a claimed-
+  /// but-unfinished task isn't re-nudged every tick.
+  lastNudgedAt      DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  scheduledPost ScheduledPost @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
+  creator       User          @relation("EditTaskCreator", fields: [creatorUserId], references: [id], onDelete: Cascade)
+  editor        User?         @relation("EditTaskEditor", fields: [editorUserId], references: [id], onDelete: SetNull)
+  campaign      Campaign?     @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+
+  // Pool read (org-wide "available to claim"): brandId + status.
+  @@index([brandId, status])
+  // Editor queue ("my claimed"): editorUserId + status.
+  @@index([editorUserId, status])
+  // Bare status scan (system sweeps) + stale-claim sweep (CLAIMED + claimedAt).
+  @@index([status])
+  @@index([status, claimedAt])
 }
