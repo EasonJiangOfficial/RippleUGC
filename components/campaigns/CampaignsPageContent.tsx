@@ -48,6 +48,7 @@ import { formatHandle } from "@/lib/platform-display";
 import { readableForeground } from "@/lib/brand-theme";
 import { campaignEdgeColors } from "@/lib/campaign-edge-color";
 import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
+import { formatCompactCount } from "@/lib/format-views";
 
 type TimeRange = "7d" | "30d" | "90d";
 type ChartPlatform = "ALL" | "instagram" | "tiktok";
@@ -370,9 +371,9 @@ interface JoinableCampaign {
 
 /** Compact view count for join-card pay blocks (100000 → 100K). */
 function fmtJoinViews(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
-  return String(n);
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n).replace(/\.0(?=[KMB]$)/, "");
 }
 
 /** One-line payment summary for a joinable campaign's Payment block. */
