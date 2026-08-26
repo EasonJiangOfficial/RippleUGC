@@ -15,6 +15,7 @@
  * widened far enough to steal the identity of a row the feed DOES know.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { Prisma } from "@prisma/client";
 import type { ConnectedAccount } from "@prisma/client";
 
 const ORIGINAL_ENV = process.env;
@@ -102,6 +103,11 @@ interface PhantomRow {
   manualEarningsOverride?: number | null;
   viewCount?: number;
   viewsSyncedAt?: Date | null;
+  /** The causal id: PostTarget.providerPostId = PFM's social_post_id. */
+  scheduledPostTarget?: { providerPostId: string | null } | null;
+  cpmRateSnapshot?: number | null;
+  cpmTiersSnapshot?: unknown;
+  viewBonusesSnapshot?: unknown;
 }
 
 /**
@@ -200,6 +206,9 @@ function servePhantoms(rows: PhantomRow[]) {
       // A phantom is by definition never-read and at 0 views.
       viewCount: 0,
       viewsSyncedAt: null,
+      // No causal id by default — the caption + window heuristic is what
+      // every pre-existing case here exercises.
+      scheduledPostTarget: { providerPostId: null },
       ...r,
     }));
   });
@@ -327,6 +336,39 @@ describe("phantom promotion covers every publish-time id shape", () => {
     expect(claim!.data.platformPostId).toBe("122114550081321076");
     expect(claim!.data.viewCount).toBe(1451);
     expect(mockPlatformPostUpsert).not.toHaveBeenCalled();
+  });
+
+  it("never promotes a phantom whose CAUSAL id disagrees with the feed item", async () => {
+    // Promotion deletes nothing, but it still hands one video another's
+    // scheduledPostTargetId and publish-time pay snapshot.
+    servePhantoms([
+      {
+        id: "phantom-tt",
+        caption: "gym day",
+        postedAt: new Date(RECENT_MS),
+        platformPostId: "v_pub_file~v2-1.7674891042742618120",
+        scheduledPostTarget: { providerPostId: "sp_ours" },
+      },
+    ]);
+    mockAxiosGet.mockResolvedValueOnce(
+      feedResponse([
+        {
+          platform: "tiktok",
+          platform_post_id: "7677475666245340424",
+          social_post_id: "sp_someone_elses",
+          posted_at: recentIso(30),
+          caption: "gym day",
+          metrics: { view_count: 1451 },
+        },
+      ]),
+    );
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    expect(promotionClaim()).toBeNull();
+    // The feed row is created on its own instead of stealing the phantom's.
+    expect(mockPlatformPostUpsert).toHaveBeenCalledTimes(1);
   });
 
   it("never promotes a row whose id the feed DOES return, even on an identical caption", async () => {
@@ -782,7 +824,10 @@ describe("phantom promotion runs on the SHARED 300s window, not 24 hours", () =>
  */
 describe("the merge transaction survives a concurrent linker", () => {
   /** One aged, mergeable pair 30s apart — the shape the vetted rule admits. */
-  function aMergeablePair(phantom: Partial<PhantomRow> = {}) {
+  function aMergeablePair(
+    phantom: Partial<PhantomRow> = {},
+    item: Record<string, unknown> = {},
+  ) {
     servePhantoms([
       {
         id: "phantom-tt",
@@ -796,6 +841,7 @@ describe("the merge transaction survives a concurrent linker", () => {
     mockAxiosGet.mockResolvedValueOnce(
       feedResponse([
         {
+          ...item,
           platform: "tiktok",
           platform_post_id: "7677475666245340424",
           posted_at: agedIso(30),
@@ -1065,6 +1111,119 @@ describe("the merge transaction survives a concurrent linker", () => {
     expect(phantomDeleteWhere()?.id).toBe("phantom-tt");
   });
 
+  it("carries a NULL pay component across — CPM switched on AFTER publish does not reprice the video", async () => {
+    // The twin's snapshot was stamped at FEED-CREATE time. If CPM was OFF at
+    // publish and switched on before the twin was created, dropping the
+    // phantom's null left the twin's live CPM rate standing and paid the
+    // video under a rate that did not exist when it was published.
+    aMergeablePair({
+      paymentPerVideoSnapshot: 16.6,
+      cpmRateSnapshot: null,
+      cpmTiersSnapshot: null,
+      viewBonusesSnapshot: null,
+    } as Partial<PhantomRow>);
+    twinRow(null);
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    const { data } = mockTxUpdateMany.mock.calls[0][0] as {
+      data: Record<string, unknown>;
+    };
+    expect(data.cpmRateSnapshot).toBeNull();
+    expect(data.cpmTiersSnapshot).toBe(Prisma.JsonNull);
+    expect(data.viewBonusesSnapshot).toBe(Prisma.JsonNull);
+    expect(data.paymentPerVideoSnapshot).toBe(16.6);
+  });
+
+  /**
+   * ⚠️ THE CAUSAL ID. Caption equality + a 300-second window are BOTH
+   * creator-controllable: a creator can manually publish a different video
+   * with the same caption inside the window and, once the 7-day age gate
+   * expires, have the phantom deleted and its scheduled target plus
+   * publish-time pay snapshot handed to that manual post.
+   *
+   * `PostTarget.providerPostId` is the PFM `social_post_id` recorded when WE
+   * published; the feed item that publish produced carries the same id. All
+   * 295 merge-eligible phantoms on production carry one (measured
+   * 2026-08-26). Used strictly as a REFUSAL — a disagreement proves two
+   * different publishes; an absent id on either side changes nothing.
+   */
+  it("REFUSES a pair whose CAUSAL ids disagree, however well the caption and window match", async () => {
+    aMergeablePair(
+      { scheduledPostTarget: { providerPostId: "sp_ours" } },
+      { social_post_id: "sp_someone_elses" },
+    );
+    const twin = twinRow(null);
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    expectNoPhantomDelete();
+    expect(twin.link).toBeNull();
+  });
+
+  it("MERGES when the causal ids AGREE", async () => {
+    aMergeablePair(
+      { scheduledPostTarget: { providerPostId: "sp_ours" } },
+      { social_post_id: "sp_ours" },
+    );
+    const twin = twinRow(null);
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    expect(twin.link).toBe("target-stuck");
+  });
+
+  it("still merges on the heuristic when the feed omits social_post_id", async () => {
+    // The refusal must not become a de-facto requirement: PFM may not
+    // populate the field, and 295 stranded production pairs still need to
+    // heal.
+    aMergeablePair({ scheduledPostTarget: { providerPostId: "sp_ours" } });
+    const twin = twinRow(null);
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    expect(twin.link).toBe("target-stuck");
+  });
+
+  it("REFUSES a phantom carrying a ZERO manual earnings override", async () => {
+    // $0 is a human deciding this row pays NOTHING. It is worth $0 so the
+    // pays-money guard never fired; the phantom was deleted, the override
+    // went with it, and the twin fell back to CALCULATED earnings — paying
+    // money a human decided not to pay.
+    aMergeablePair({ manualEarningsOverride: 0 } as Partial<PhantomRow>);
+    const twin = twinRow(null);
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    expectNoPhantomDelete();
+    expect(twin.link).toBeNull();
+    expect(
+      warnSpy.mock.calls.some((args) =>
+        args.some(
+          (a) => typeof a === "string" && a.includes("reason=phantom-has-override"),
+        ),
+      ),
+    ).toBe(true);
+    warnSpy.mockRestore();
+  });
+
+  it("REFUSES a phantom carrying a NEGATIVE manual earnings override too", async () => {
+    aMergeablePair({ manualEarningsOverride: -5 } as Partial<PhantomRow>);
+    twinRow(null);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    expectNoPhantomDelete();
+  });
+
   it("carries the phantom's PUBLISH-TIME pay basis onto the twin", async () => {
     // The twin's own snapshot was stamped at feed-create time, at whatever
     // rate the campaign carried then. The phantom holds the rate the creator
@@ -1092,8 +1251,13 @@ describe("the merge transaction survives a concurrent linker", () => {
     expect(data.cpmRateSnapshot).toBe(4);
     expect(data.cpmModeSnapshot).toBe("REPLACE");
     expect(data.viewBonusesSnapshot).toEqual([{ views: 10_000, bonus: 5 }]);
-    // Absent on the phantom → omitted entirely, never nulled out.
-    expect("cpmTiersSnapshot" in data).toBe(false);
+    // NULL on a Ripple-minted phantom means "this pay component was OFF at
+    // publish time", not "no snapshot" — `loadCampaignPaySnapshot` writes all
+    // eleven columns on every campaign-linked mint, and the merge only runs on
+    // a phantom that IS campaign-minted. Omitting it left the twin's LATER
+    // value standing and repriced the video at a rate that did not exist when
+    // it was published. It is copied across, as the Json null token.
+    expect(data.cpmTiersSnapshot).toBe(Prisma.JsonNull);
     // A per-row human decision, not a rate snapshot — deliberately not moved.
     expect("manualEarningsOverride" in data).toBe(false);
   });

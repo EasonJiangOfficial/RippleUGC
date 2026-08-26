@@ -79,6 +79,7 @@ import {
 import {
   PHANTOM_MERGE_RACE_LOST,
   PHANTOM_MERGE_PHANTOM_CHANGED,
+  causalIdRefusesPair,
   PHANTOM_MERGE_WINDOW_MS,
   inheritedPaySnapshot,
   phantomMergeSkipReason,
@@ -767,6 +768,11 @@ export const postForMeProvider: PostingProvider = {
           // survives someone widening that clause.
           viewCount: true,
           viewsSyncedAt: true,
+          // The CAUSAL id. `PostTarget.providerPostId` is the PFM
+          // `social_post_id` recorded when WE published this video; a feed
+          // item produced by that publish carries the same id. Both matching
+          // passes below use it as a REFUSAL — see `causalIdRefusesPair`.
+          scheduledPostTarget: { select: { providerPostId: true } },
         },
       })
     ).filter((p) => !seenPostIds.has(p.platformPostId));
@@ -885,23 +891,50 @@ export const postForMeProvider: PostingProvider = {
             }
           }
         }
-        // `posted_at` is OPTIONAL on PFM's PlatformPostDto, and an item without
-        // one has no time to measure a window against. The old
+        // Does this account already hold a row for this native id? Read
+        // BEFORE the timestamp guard below, because its stored `postedAt` is
+        // the fallback that guard uses, and again below to decide whether a
+        // phantom can be promoted onto this id.
+        const existingNative = await prisma.platformPost.findUnique({
+          where: {
+            connectedAccountId_platformPostId: {
+              connectedAccountId: account.id,
+              platformPostId,
+            },
+          },
+          select: { id: true, postedAt: true },
+        });
+        // `posted_at` is OPTIONAL on PFM's PlatformPostDto, and an item
+        // without one has no time to measure a window against. The old
         // `: new Date()` fallback read "unknown" as "posted NOW", which places
         // the row back INSIDE the freeze window: `isFrozen` computes false and
         // the update below UN-FREEZES a post whose views were already final,
         // resuming both view rewrites and pay counting on it. It also stamps
-        // that fabricated timestamp onto `postedAt` itself.
+        // that fabricated timestamp onto `postedAt` itself. Measured on
+        // production 2026-08-25: 22 non-Ripple rows carry the fabricated
+        // timestamp (postedAt within 2s of createdAt) and all 22 read
+        // `viewsFrozen=false`.
         //
-        // Skipped instead — the same convention #1554 applied to the
-        // phantom-merge pass below ("an item with NO posted_at has no time to
-        // compare"). Counted as an error, like an item with no id, so a
-        // provider that starts omitting the field shows up in the sync result
-        // instead of silently corrupting freeze state. Measured on production
-        // 2026-08-25: 22 non-Ripple rows carry the fabricated timestamp
-        // (postedAt within 2s of createdAt) and all 22 read `viewsFrozen=false`.
-        const postedAt = item.posted_at ? new Date(item.posted_at) : null;
-        if (!postedAt || !Number.isFinite(postedAt.getTime())) {
+        // The fix for that skipped the WHOLE item — which threw away good view
+        // data on the UPDATE path. An existing row already holds a
+        // trustworthy `postedAt`; a later response carrying a fresh view count
+        // but omitting the optional timestamp then updated nothing at all, and
+        // pay kept running on a stale count. Creators are paid on views, so a
+        // discarded reading is a money defect of its own.
+        //
+        // So: fall back to the STORED timestamp, never to `new Date()`. The
+        // CREATE path still refuses — there is no stored value to fall back
+        // to, `existingNative` is null, and the item is counted as an error
+        // exactly as before, so a provider that starts omitting the field
+        // still shows up in the sync result. `postedAt` is only ever WRITTEN
+        // on create and on promotion, both of which require `!existingNative`,
+        // so the fallback value can never be stamped onto a row.
+        const feedPostedAt = item.posted_at ? new Date(item.posted_at) : null;
+        const postedAt =
+          feedPostedAt && Number.isFinite(feedPostedAt.getTime())
+            ? feedPostedAt
+            : (existingNative?.postedAt ?? null);
+        if (!postedAt) {
           errors++;
           continue;
         }
@@ -944,15 +977,6 @@ export const postForMeProvider: PostingProvider = {
         // unique key is taken). Remaining phantoms are merged onto their
         // twins AFTER the loop — see the post-loop pass below — so a split
         // pair heals on the next sync instead of staying stranded forever.
-        const existingNative = await prisma.platformPost.findUnique({
-          where: {
-            connectedAccountId_platformPostId: {
-              connectedAccountId: account.id,
-              platformPostId,
-            },
-          },
-          select: { id: true },
-        });
         if (!existingNative) {
           const itemCap = normCaption(item.caption);
           let bestPhantom: (typeof ripplePhantoms)[number] | null = null;
@@ -961,6 +985,16 @@ export const postForMeProvider: PostingProvider = {
             for (const p of ripplePhantoms) {
               if (consumedPhantomIds.has(p.id)) continue;
               if (normCaption(p.caption) !== itemCap) continue;
+              // Proven different publishes — caption equality is a
+              // coincidence, not evidence.
+              if (
+                causalIdRefusesPair(
+                  item.social_post_id,
+                  p.scheduledPostTarget?.providerPostId,
+                )
+              ) {
+                continue;
+              }
               const diff = Math.abs(
                 (p.postedAt?.getTime() ?? 0) - postedAt.getTime(),
               );
@@ -1201,6 +1235,17 @@ export const postForMeProvider: PostingProvider = {
           );
           if (!canonical) continue;
           if (normCaption(item.caption) !== phantomCap) continue;
+          // Proven different publishes — see `causalIdRefusesPair`. This
+          // path DELETES a row, so a provable non-match must never reach the
+          // caption + window heuristic.
+          if (
+            causalIdRefusesPair(
+              item.social_post_id,
+              phantom.scheduledPostTarget?.providerPostId,
+            )
+          ) {
+            continue;
+          }
           // An item with NO posted_at has no time to compare. The old
           // `?? new Date()` fallback made "unknown" read as "right now",
           // which can only ever fabricate a match.
@@ -1272,11 +1317,11 @@ export const postForMeProvider: PostingProvider = {
         };
         const skip = phantomMergeSkipReason(pay);
         if (skip) {
-          if (skip === "phantom-is-paying") {
+          if (skip === "phantom-is-paying" || skip === "phantom-has-override") {
             console.warn(
               `[POST_FOR_ME sync] account=${account.id} skip phantom merge ` +
                 `phantom=${c.phantom.id} twin=${c.twinId} ` +
-                `reason=phantom-is-paying pays=$${phantomPayoutDollars(pay)}`,
+                `reason=${skip} pays=$${phantomPayoutDollars(pay)}`,
             );
           }
           continue;

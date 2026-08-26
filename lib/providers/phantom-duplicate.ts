@@ -8,6 +8,7 @@
  * base pay (or a manual override) pays real money, so neither path may
  * remove it silently.
  */
+import { Prisma } from "@prisma/client";
 
 /** Pay fields the money guard reads. Names match the repair-script row. */
 export interface PhantomPayFields {
@@ -18,7 +19,10 @@ export interface PhantomPayFields {
   stuckManualOverride: number | null;
 }
 
-export type PhantomMergeSkipReason = "twin-already-linked" | "phantom-is-paying";
+export type PhantomMergeSkipReason =
+  | "twin-already-linked"
+  | "phantom-is-paying"
+  | "phantom-has-override";
 
 /**
  * ⚠️ THE NARROW RULE. Both halves of the merge state the SAME constraints:
@@ -201,6 +205,17 @@ export function phantomPayoutDollars(pair: PhantomPayFields): number {
  * ZERO merge-eligible phantoms with an override set (measured 2026-08-25 over
  * all 273 eligible pairs).
  */
+/**
+ * The two Json columns among the snapshot set. A nullable Json column needs
+ * an explicit Prisma null token rather than a bare `null`, and
+ * `loadCampaignPaySnapshot` writes `Prisma.JsonNull` for "no bonuses / no
+ * tiers", so that is the token the merge writes too.
+ */
+const JSON_SNAPSHOT_COLUMNS: ReadonlySet<string> = new Set([
+  "viewBonusesSnapshot",
+  "cpmTiersSnapshot",
+]);
+
 export function inheritedPaySnapshot(
   phantom: Record<string, unknown>,
 ): Record<string, unknown> {
@@ -220,7 +235,26 @@ export function inheritedPaySnapshot(
   const out: Record<string, unknown> = {};
   for (const column of COLUMNS) {
     const value = phantom[column];
-    if (value !== null && value !== undefined) out[column] = value;
+    // `undefined` = this row shape does not carry the column at all (a
+    // partially-selected object, or a fixture minted before the column
+    // existed). Nothing to copy, so leave the twin's value alone.
+    if (value === undefined) continue;
+    // `null` is a VALUE, not an absence. `loadCampaignPaySnapshot` writes all
+    // eleven columns on every campaign-linked mint, so a null on a
+    // Ripple-minted phantom means "this pay component was OFF at publish
+    // time" — and the merge only ever runs on a phantom that IS Ripple-minted
+    // (`vettedPhantomMergeRefusal` returns `phantom-not-ripple-minted`
+    // otherwise). Omitting it left the twin's LATER value standing: CPM
+    // switched on between publish and first sync repriced the video at a rate
+    // that did not exist when it was published, and the same for bonuses,
+    // caps, tiers and the fixed-pay modes. Nulls are copied.
+    //
+    // Latent, not live: 0 of 295 merge-eligible pairs diverge this way on
+    // production (measured 2026-08-26).
+    out[column] =
+      value === null && JSON_SNAPSHOT_COLUMNS.has(column)
+        ? Prisma.JsonNull
+        : value;
   }
   return out;
 }
@@ -245,8 +279,62 @@ export function phantomMergeSkipReason(
   if (pair.twinTargetId !== null && pair.twinTargetId !== pair.stuckTargetId) {
     return "twin-already-linked";
   }
+  // ANY manual override refuses the merge, whatever it is worth.
+  //
+  // `phantom-is-paying` below only catches an override that PAYS. An explicit
+  // `manualEarningsOverride = 0` is a human deciding this row pays NOTHING,
+  // and it is worth $0, so it sailed through — the phantom was deleted, the
+  // override went with it, and the twin fell back to CALCULATED earnings.
+  // That pays money a human decided not to pay. `inheritedPaySnapshot`
+  // deliberately does not carry the override across (it is a per-row human
+  // decision, not a rate snapshot), so refusing is the only other option.
+  //
+  // `includePaying` does NOT relax this: that flag exists to let the repair
+  // script remove DUPLICATE base pay, not to discard a human's decision.
+  // Latent, not live — 0 of 295 merge-eligible pairs carry an override
+  // (production, measured 2026-08-26), against 175 override rows overall.
+  if (pair.stuckManualOverride !== null) return "phantom-has-override";
   if (phantomPayoutDollars(pair) > 0 && !options.includePaying) {
     return "phantom-is-paying";
   }
   return null;
+}
+
+/**
+ * A PROVEN non-match between a feed item and a Ripple-published phantom.
+ *
+ * The merge and the promotion both decide "is this the same video?" from
+ * caption equality plus a 300-second window — both creator-controllable. A
+ * creator who manually publishes a second post with the same caption inside
+ * the window can, once the 7-day age gate expires, have the phantom deleted
+ * and its `scheduledPostTargetId` plus publish-time pay snapshot assigned to
+ * that manual post. Caption and timing then decide which views receive
+ * campaign pay.
+ *
+ * A causal identifier does exist on our side: `PostTarget.providerPostId` is
+ * the Post-for-Me `social_post_id` recorded when WE published, and PFM's
+ * PlatformPostDto carries `social_post_id` on the feed item the publish
+ * produced. All 295 merge-eligible phantoms on production carry a
+ * `providerPostId` (measured 2026-08-26).
+ *
+ * Used as a REFUSAL, never as a match: when both ids are present and they
+ * disagree, the two rows provably came from different publishes and the pair
+ * is rejected. When either side is absent (a post not published through
+ * Ripple, or a PFM response that omits the field) the existing caption +
+ * window heuristic is left exactly as it was, so this can only ever narrow
+ * the rule — it cannot admit a pair the vetted rule refuses.
+ *
+ * ⚠️ NOT yet a full close of the class: it only bites when PFM populates
+ * `social_post_id` on feed items. Whether it does could not be verified from
+ * here (no live PFM key in the local environment). See the PR body.
+ */
+export function causalIdRefusesPair(
+  feedSocialPostId: string | null | undefined,
+  phantomProviderPostId: string | null | undefined,
+): boolean {
+  return (
+    !!feedSocialPostId &&
+    !!phantomProviderPostId &&
+    feedSocialPostId !== phantomProviderPostId
+  );
 }
