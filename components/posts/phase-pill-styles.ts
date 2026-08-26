@@ -39,7 +39,9 @@
  * language's one accent, separated by tint strength rather than by hue. That
  * keeps the left-to-right read (neutral -> working -> working -> needs you ->
  * broken -> done) without smuggling two new brand colours in through a
- * bug-fix commit.
+ * bug-fix commit. Tint strength alone turned out not to be enough to tell
+ * them apart at 11px, so EDITING also wears a hairline outline — see the
+ * note on it below.
  *
  * ═══ WHY THE TINTS ARE 12% (AND EDITING 22%) ═══════════════════════════════
  * A Codex review flagged contrast here, and measuring it proved the claim —
@@ -110,8 +112,18 @@ export const PHASE_PILL_STYLES: Readonly<Record<CreativePhase, PhasePillStyle>> 
   },
   EDITING: {
     label: "Editing",
+    // The 8-point tint split below is the CONTRAST guard's idea of
+    // "distinguishable", and measured on screen at 11px it is not one: a
+    // 5% and a 13% wash of the same blue read as one colour, so two states
+    // wore one treatment. The hue stays exactly where it was — inventing a
+    // second brand blue is still not a thing a bug fix gets to do — and the
+    // separation is carried by SHAPE instead: Filming is a flat wash,
+    // Editing is a wash with a hairline outline. `outline` (not `border`,
+    // not `ring`) on purpose: it costs no layout box, so the two pills stay
+    // the same size, and it cannot collide with the `ring-transparent` the
+    // planner row already puts on this pill for its hover affordance.
     className:
-      "bg-[color-mix(in_srgb,var(--link)_18%,var(--surface))] text-[var(--link)]",
+      "bg-[color-mix(in_srgb,var(--link)_13%,var(--surface))] text-[var(--link)] outline outline-1 outline-[var(--link)]",
   },
   FEEDBACK: {
     label: "Feedback",

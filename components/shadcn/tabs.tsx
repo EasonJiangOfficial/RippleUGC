@@ -7,6 +7,15 @@ import { cn } from "@/lib/utils"
 
 const Tabs = TabsPrimitive.Root
 
+/**
+ * RIPPLE x LINEAR redesign. Underline tabs, not a pill inside a grey tray:
+ * the tray was a second surface competing with the page, and Linear's tab bar
+ * is a hairline with one accent indicator on it (spec §6 — blue does the
+ * active-nav job).
+ *
+ * The indicator is an `::after` rather than a real bottom border so switching
+ * tabs cannot shift the row by a pixel.
+ */
 const TabsList = React.forwardRef<
   React.ElementRef<typeof TabsPrimitive.List>,
   React.ComponentPropsWithoutRef<typeof TabsPrimitive.List>
@@ -14,7 +23,7 @@ const TabsList = React.forwardRef<
   <TabsPrimitive.List
     ref={ref}
     className={cn(
-      "inline-flex h-9 items-center justify-center rounded-lg bg-muted p-1 text-muted-foreground",
+      "inline-flex h-9 items-center gap-4 border-b border-[var(--glass-border)] text-[var(--text-muted)]",
       className
     )}
     {...props}
@@ -29,7 +38,14 @@ const TabsTrigger = React.forwardRef<
   <TabsPrimitive.Trigger
     ref={ref}
     className={cn(
-      "inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1 text-sm font-medium ring-offset-background transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow",
+      "relative inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-sm px-0.5",
+      "text-[13px] font-medium tracking-[-0.006em] text-[var(--text-muted)]",
+      "transition-colors duration-state ease-state hover:text-foreground",
+      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+      "disabled:pointer-events-none disabled:opacity-50",
+      "data-[state=active]:text-foreground",
+      "after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:rounded-full after:bg-transparent after:content-['']",
+      "data-[state=active]:after:bg-[var(--color-primary)]",
       className
     )}
     {...props}
@@ -44,7 +60,7 @@ const TabsContent = React.forwardRef<
   <TabsPrimitive.Content
     ref={ref}
     className={cn(
-      "mt-2 ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+      "mt-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
       className
     )}
     {...props}

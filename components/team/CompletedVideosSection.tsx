@@ -45,7 +45,7 @@ export interface CompletedVideosSectionProps {
 export function CompletedVideosSection({ posts, onSelect }: CompletedVideosSectionProps) {
   return (
     <div className="space-y-4">
-      <h2 className="text-heading-2 text-themed">Completed videos</h2>
+      <h2 className="text-body-sm text-themed">Completed videos</h2>
       {posts.length === 0 ? (
         <div className="surface-card py-10 text-center text-body-sm text-themed-muted">
           No completed videos in this period yet.
@@ -62,7 +62,7 @@ export function CompletedVideosSection({ posts, onSelect }: CompletedVideosSecti
             const rounds = cp.editRevisionCount ?? 0;
             const inner = (
               <div className="flex w-full items-start gap-3 text-left">
-                <div className="h-12 w-12 shrink-0 overflow-hidden border border-[var(--hairline)] bg-[var(--surface-secondary)]">
+                <div className="h-12 w-12 shrink-0 overflow-hidden rounded-md bg-[var(--surface-hover)]">
                   {cp.video?.id ? (
                     <VideoThumbnail
                       videoId={cp.video.id}
@@ -78,8 +78,8 @@ export function CompletedVideosSection({ posts, onSelect }: CompletedVideosSecti
                   <p className="truncate text-body-sm font-medium text-themed">
                     {firstLine(cp.description ?? "")}
                   </p>
-                  <p className="mt-1 truncate font-mono text-mono-data text-themed-muted">
-                    {cp.campaign?.name ?? "No campaign"}
+                  <p className="mt-0.5 truncate text-xs text-[var(--glass-text-muted)]">
+                    {cp.campaign?.name ?? "No UGC deal"}
                     {cp.studentName ? ` · ${cp.studentName}` : ""}
                     {cp.editDoneAt
                       ? ` · ${format(parseISO(cp.editDoneAt), "MMM d")}`
@@ -101,7 +101,7 @@ export function CompletedVideosSection({ posts, onSelect }: CompletedVideosSecti
                 type="button"
                 onClick={() => onSelect(clickablePost)}
                 data-testid="completed-post-row"
-                className="block w-full p-4 transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
+                className="block w-full rounded-lg border border-transparent bg-[var(--surface-secondary)] p-3 transition hover:border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] hover:bg-[var(--surface-hover)]"
               >
                 {inner}
               </button>

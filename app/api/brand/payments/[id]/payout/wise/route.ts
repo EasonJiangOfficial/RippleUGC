@@ -27,6 +27,7 @@ import {
   releaseReservation,
 } from "@/lib/payout/wise-spend-reservation";
 import { blockIfCommunityOrg } from "@/lib/community";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { isConnectManagedPayout } from "@/lib/stripe/connect-guard";
 import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
@@ -60,7 +61,7 @@ export async function POST(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ): Promise<NextResponse> {
-  const { brandId, teamRole, error } = await requireBrandSession();
+  const { brandId, teamRole, userId, error } = await requireBrandSession();
   if (error) return error;
 
   // Codex G13(b): a manual Pay-Now moves REAL money — gate it with the same
@@ -76,6 +77,9 @@ export async function POST(
   // An admin acting-AS a brand must never initiate that brand's real payout.
   const guarded = await guardAdminImpersonation();
   if (guarded) return guarded;
+
+  const disabled = await refuseHiddenNavFeature(brandId!, userId!, "payments");
+  if (disabled) return disabled;
 
   // COMMUNITY orgs are metrics-only — no payouts.
   const communityBlocked = await blockIfCommunityOrg(brandId!);

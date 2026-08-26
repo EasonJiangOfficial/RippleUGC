@@ -22,11 +22,7 @@ import { useSession, signIn } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
-import { AlertCircle, LogIn, UserPlus } from "lucide-react";
-import { EmptyState } from "@/components/ui/EmptyState";
-import { InviteLandingCard } from "@/components/invites/InviteLandingCard";
-import { InviteShell, InviteLoading } from "@/components/invites/InviteShell";
-import { orgSeatCostsOutsideWorkCopy } from "@/lib/editor/outside-work";
+import { AlertCircle, Sparkles, LogIn, UserPlus, Lock } from "lucide-react";
 
 interface InviteMeta {
   valid: boolean;
@@ -34,7 +30,12 @@ interface InviteMeta {
   role: string;
   orgName: string;
   orgKind: string;
-  editorsMayWorkOutside?: boolean;
+  /**
+   * Set only when this invite is for an editor seat AND the org has
+   * `editorsExclusive` on. Rendered BEFORE the Join button so the editor knows
+   * the restriction at join time, never after acceptance.
+   */
+  editorsExclusiveNotice?: string | null;
 }
 
 const ROLE_LABEL: Record<string, string> = {
@@ -252,19 +253,48 @@ export default function TeamInviteAcceptPage({
         description={
           <>
             You&apos;ve been invited to join {orgName} as a{" "}
-            <span className="font-medium text-themed">{roleLabel}</span>.
-          </>
-        }
-        authStatus={authStatus}
-        // This flow has never had a brand-account block — an org OWNER
-        // inviting staff may themselves hold a BRAND account. Keep it off.
-        isBrand={false}
-        primaryLabel={`Join ${orgName}`}
-        primaryLoading={submitting}
-        onPrimaryAction={handleJoin}
-        loginHref={loginHref}
-        unauthenticatedActions={
-          step === "verify" ? (
+            <span className="font-semibold text-themed">{roleLabel}</span>.
+          </p>
+
+          {meta?.editorsExclusiveNotice && (
+            <div
+              role="note"
+              data-testid="editors-exclusive-notice"
+              className="mb-6 rounded-xl border p-4 text-left"
+              style={{
+                borderColor:
+                  "color-mix(in srgb, var(--color-warning) 40%, transparent)",
+                background:
+                  "color-mix(in srgb, var(--color-warning) 10%, transparent)",
+              }}
+            >
+              <p className="flex items-start gap-2 text-sm text-themed">
+                <Lock
+                  aria-hidden="true"
+                  className="mt-0.5 h-4 w-4 shrink-0 text-themed-muted"
+                />
+                <span>{meta.editorsExclusiveNotice}</span>
+              </p>
+            </div>
+          )}
+
+          {authStatus === "authenticated" ? (
+            <div className="space-y-3">
+              <Button
+                onClick={handleJoin}
+                isLoading={submitting}
+                className="w-full"
+              >
+                Join {orgName}
+              </Button>
+              {sessionEmail && (
+                <p className="text-xs text-themed-dim">
+                  Signed in as{" "}
+                  <span className="text-themed-muted">{sessionEmail}</span>
+                </p>
+              )}
+            </div>
+          ) : step === "verify" ? (
             <form onSubmit={handleVerify} className="space-y-3 text-left">
               <div className="surface-card p-4">
                 <p className="text-body text-themed">

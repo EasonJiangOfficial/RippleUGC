@@ -1,108 +1,205 @@
 "use client";
 
 /**
- * BatchOrganiseScreen — SCREEN ②, AND THE ONE THE OWNER ASKED FOR BY NAME.
+ * BatchOrganiseScreen — the PLAN path's batch step body: one pile of material,
+ * sorted into the videos it will become.
  *
- * Owner, 2026-08-12, verbatim: *"theres a organzing tool that assigns clips to
- * certain videos so the editors know what clips to use for the video … I was on
- * the bulk plan vid option, thats where the organizer should be, the single plan
- * vid should obviouslly just get materials for that one video"*.
+ * Owner, 2026-08-20, with a screenshot of the two-card "What are you making?"
+ * screen: *"when I hit post or plan there should be a single video or batch
+ * video option just like v2"*. This is the screen behind "Many at once" on the
+ * Plan path.
  *
- * So: BULK ONLY. The single-post flow collects material for its one video and
- * has nothing to organise; putting this there would be a grouping UI with one
- * possible group.
+ * ── Provenance ──────────────────────────────────────────────────────────────
+ * Ported from V2's `components/posts/composer/BatchOrganiseScreen.tsx`, which
+ * the owner asked for by name on that branch: *"theres a organzing tool that
+ * assigns clips to certain videos so the editors know what clips to use for the
+ * video … I was on the bulk plan vid option, thats where the organizer should
+ * be, the single plan vid should obviouslly just get materials for that one
+ * video"*. So it is BULK ONLY: the single Plan flow collects material for its
+ * one video and has nothing to organise.
  *
- * ═══ THE THREE RULES THIS SCREEN RENDERS ══════════════════════════════════
- *   ① ONE MATERIAL, ONE VIDEO. Enforced in `lib/planner/material-groups.ts`,
- *      not here — {@link assignMaterial} removes before it adds, so no sequence
- *      of clicks or drags can file a clip under two videos. This component only
- *      calls it.
- *   ② BUILT AS YOU GO. No "how many videos?" question, no auto-grouping guess.
- *      Everything starts in the pile, "+ New video" makes an empty one, and the
- *      pile empties as material is sorted — which is what the owner described.
- *   ③ THE PILE IS DERIVED. There is no "unassigned" list in state; it is the
- *      tray minus the board, recomputed every render.
+ * What changed on the way across:
+ *   - V2 staged files by their SERVER storage path, because its bulk route
+ *     uploaded before it created anything. Main's uploader is
+ *     `POST /api/posts/[id]/edit-assets`, which needs a post to exist first, so
+ *     the tray here holds the browser's own `File` objects and a CLIENT key
+ *     stands in for `storagePath`. Nothing leaves the browser until the whole
+ *     batch has cleared its gate, which is the stronger order anyway: a refused
+ *     batch costs zero uploads.
+ *   - V2's `IngredientKind` → main's `EditAssetKind` (lib/editing/edit-assets).
+ *   - V2's Back / Continue footer is GONE. This is a step BODY inside
+ *     `NewVideoComposer`, so the composer's own dots, Back and Continue drive
+ *     it — one navigation control, not two.
+ *   - V2's design tokens (`text-control`, `text-mono-data`, `--hairline`) do
+ *     not exist on main and compile to nothing. Replaced with main's.
+ *   - Every credit concept. There are none in this loop; a batch hand-off
+ *     costs nothing, so there is no total to quote.
  *
- * ═══ TWO WAYS TO MOVE A FILE, AND THE SELECT IS THE PRIMARY ONE ═══════════
- * Drag-and-drop is what the owner pictured and it is wired (native HTML5, no
- * library). But `dragstart` does not exist on touch, so at 390px a
- * drag-only organiser is an organiser that cannot be used. Every row therefore
- * carries a `<select>` naming its video, which is also the keyboard and screen
- * reader path. Both call the same one function — a second assignment path with
- * its own logic is how the two rules above get broken on one of them.
+ * ── The rules are NOT here ──────────────────────────────────────────────────
+ * `lib/planner/material-groups.ts` owns "one clip belongs to exactly one
+ * video" ({@link assignMaterial} removes before it adds) and "the pile is
+ * derived, never stored" ({@link unassignedPaths}). This component calls them.
+ * The whole-batch refusal is `lib/planner/batch-handoff.ts`, evaluated by the
+ * composer and handed down as {@link BatchOrganiseScreenProps.blocked} so the
+ * batch is refused as ONE thing before anything is created.
+ *
+ * ── Two ways to move a file, and the select is the primary one ──────────────
+ * Drag and drop is what the owner pictured and it is wired (native HTML5, no
+ * library). But `dragstart` does not exist on touch, so at 390px a drag-only
+ * organiser is an organiser that cannot be used. Every row therefore carries a
+ * `<select>` naming its video, which is also the keyboard and screen reader
+ * path. Both call the same one function.
+ *
+ * ⚠️ Tailwind 3.4.19 compiles `bg-[var(--x)]/NN` to ZERO CSS, silently. Every
+ * translucent fill below is `color-mix(in srgb, …)`.
  */
-import { useState } from "react";
-import { Film, Image as ImageIcon, Music, Plus, Trash2 } from "lucide-react";
+import { useCallback, useRef, useState, type DragEvent } from "react";
+import { FileAudio, Film, Image as ImageIcon, Plus, Trash2, UploadCloud, X } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
-import type { IngredientKind } from "@/lib/editor/ingredients";
+import {
+  EDIT_ASSET_ACCEPT_ATTRIBUTE,
+  editAssetKindFromMime,
+  formatBytes,
+  type EditAssetKind,
+} from "@/lib/editing/edit-assets";
 import {
   MAX_MATERIAL_PER_VIDEO,
   MAX_MATERIAL_VIDEOS,
   materialVideoIsFull,
   unassignedPaths,
+  videoLabel,
   type MaterialVideo,
   type StagedMaterial,
 } from "@/lib/planner/material-groups";
 
-const KIND_ICON: Record<IngredientKind, typeof ImageIcon> = {
-  IMAGE: ImageIcon,
+/**
+ * One file waiting in the browser.
+ *
+ * `storagePath` is a CLIENT key here, minted by {@link stageBatchFiles} — see
+ * the provenance note above. It is still the identity, so two files the creator
+ * named the same stay separately assignable.
+ */
+export interface StagedBatchFile extends StagedMaterial {
+  readonly file: File;
+}
+
+const KIND_ICON: Record<EditAssetKind, typeof Film> = {
   VIDEO: Film,
-  AUDIO: Music,
+  IMAGE: ImageIcon,
+  AUDIO: FileAudio,
 };
 
 /** The pile's own drop target id. Not a video, and deliberately not `null` on
- *  the wire — `dataTransfer` only carries strings. */
+ *  the wire: `dataTransfer` only carries strings. */
 const PILE = "__unassigned__";
 
+/** A translucent fill that actually compiles on Tailwind 3.4.19. */
+function tint(token: string, percent: number): string {
+  return `color-mix(in srgb, var(${token}) ${percent}%, transparent)`;
+}
+
+/**
+ * Turn dropped files into tray rows, skipping the types the server would
+ * refuse anyway (`editAssetKindFromMime` is the SAME allowlist
+ * `POST /api/posts/[id]/edit-assets` enforces, so the tray can never hold a
+ * file the upload will reject).
+ *
+ * `nextKey` keeps client keys unique across several drops in one session — an
+ * index into `files` alone would re-mint `file-1` on the second drop and the
+ * board would silently re-point at the new file.
+ */
+export function stageBatchFiles(
+  files: readonly File[],
+  nextKey: number,
+): { readonly staged: readonly StagedBatchFile[]; readonly skipped: readonly string[] } {
+  const staged: StagedBatchFile[] = [];
+  const skipped: string[] = [];
+  let key = nextKey;
+  for (const file of files) {
+    const kind = editAssetKindFromMime(file.type);
+    if (!kind) {
+      skipped.push(file.name);
+      continue;
+    }
+    staged.push({
+      storagePath: `staged-${key}`,
+      filename: file.name,
+      kind,
+      sizeBytes: file.size,
+      file,
+    });
+    key += 1;
+  }
+  return { staged, skipped };
+}
+
 export interface BatchOrganiseScreenProps {
-  readonly material: readonly StagedMaterial[];
+  readonly material: readonly StagedBatchFile[];
   readonly videos: readonly MaterialVideo[];
+  /** Files the creator just dropped or picked. */
+  readonly onAdd: (files: readonly File[]) => void;
+  /** Take a file out of the tray entirely. */
+  readonly onRemove: (storagePath: string) => void;
   /** `null` sends it back to the pile. */
   readonly onAssign: (storagePath: string, videoId: string | null) => void;
   readonly onNewVideo: () => void;
   readonly onRemoveVideo: (videoId: string) => void;
-  readonly onBack: () => void;
-  readonly onNext: () => void;
+  /**
+   * The whole-batch refusal, already worded by
+   * `lib/planner/batch-handoff.ts`. Rendered as VISIBLE text, never a tooltip:
+   * a control that refuses with a blank space is the defect this area has
+   * already shipped twice (lib/editor/send-clips-copy.ts).
+   */
+  readonly blocked: string | null;
 }
 
 export function BatchOrganiseScreen({
   material,
   videos,
+  onAdd,
+  onRemove,
   onAssign,
   onNewVideo,
   onRemoveVideo,
-  onBack,
-  onNext,
+  blocked,
 }: BatchOrganiseScreenProps) {
   /** The card the pointer is currently over, so the drop target is visible. */
   const [dragOver, setDragOver] = useState<string | null>(null);
+  /** True while a file is being dragged from OUTSIDE the page. */
+  const [fileDrag, setFileDrag] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   const byPath = new Map(material.map((m) => [m.storagePath, m]));
   const unassigned = unassignedPaths(material, videos);
-  const emptyVideos = videos.filter((v) => v.materialPaths.length === 0);
-  /**
-   * WHY AN EMPTY VIDEO BLOCKS AND LEFTOVER MATERIAL ONLY WARNS.
-   *
-   * An empty video is a request the server refuses (`AUTO_EDIT_WITHOUT_MATERIAL`)
-   * — letting the creator press the button would spend their time and refuse
-   * the whole batch. Leftover material is a legitimate choice: they shot more
-   * than they are using today. It is stated, not blocked.
-   */
-  const blocked =
-    videos.length === 0 ? "Add at least one video." : emptyVideos.length > 0
-      ? `${emptyVideos.length} video${
-          emptyVideos.length === 1 ? " has" : "s have"
-        } no material yet. Every video needs at least one file.`
-      : null;
 
-  const drop = (videoId: string | null) => (e: React.DragEvent) => {
+  const addFiles = useCallback(
+    (list: FileList | null) => {
+      if (!list || list.length === 0) return;
+      onAdd(Array.from(list));
+    },
+    [onAdd],
+  );
+
+  /**
+   * ONE handler for both kinds of drop. A drag carrying files came from the
+   * desktop and means "add these"; a drag carrying our own `text/plain` key
+   * came from a tray row and means "move that one". Splitting them into two
+   * drop zones is how a creator ends up dropping footage onto a video card and
+   * watching nothing happen.
+   */
+  const drop = (videoId: string | null) => (e: DragEvent) => {
     e.preventDefault();
     setDragOver(null);
+    setFileDrag(false);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      addFiles(e.dataTransfer.files);
+      return;
+    }
     const path = e.dataTransfer.getData("text/plain");
     if (path) onAssign(path, videoId);
   };
-  const allowDrop = (key: string) => (e: React.DragEvent) => {
+  const allowDrop = (key: string) => (e: DragEvent) => {
     e.preventDefault();
     setDragOver(key);
   };
@@ -116,7 +213,7 @@ export function BatchOrganiseScreen({
         key={path}
         draggable
         onDragStart={(e) => e.dataTransfer.setData("text/plain", path)}
-        className="flex items-center gap-2 px-3 py-2"
+        className="flex items-center gap-2 border-b border-themed px-3 py-2 last:border-b-0"
       >
         <Icon
           className="h-3.5 w-3.5 shrink-0 text-[var(--color-primary)]"
@@ -124,15 +221,18 @@ export function BatchOrganiseScreen({
         />
         {/* `min-w-0` + `truncate` is what keeps a 90-character filename from
             pushing the select off the card at 390px. */}
-        <span className="min-w-0 flex-1 truncate text-control text-themed">
+        <span className="min-w-0 flex-1 truncate text-xs text-themed">
           {m.filename}
+        </span>
+        <span className="hidden shrink-0 text-xs tabular-nums text-themed-dim sm:inline">
+          {formatBytes(m.sizeBytes)}
         </span>
         <select
           value={inVideo ?? ""}
           onChange={(e) => onAssign(path, e.target.value || null)}
           aria-label={`Which video ${m.filename} belongs to`}
           data-testid={`batch-assign-${path}`}
-          className="max-w-[9rem] shrink-0 rounded-lg border border-themed bg-transparent px-2 py-1 text-control text-themed"
+          className="max-w-[9rem] shrink-0 rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed"
         >
           <option value="">Unassigned</option>
           {videos.map((v, i) => (
@@ -143,66 +243,116 @@ export function BatchOrganiseScreen({
               // mid-task, but it cannot be chosen.
               disabled={v.id !== inVideo && materialVideoIsFull(v)}
             >
-              Video {i + 1}
+              {videoLabel(v, i)}
             </option>
           ))}
         </select>
+        <button
+          type="button"
+          onClick={() => onRemove(path)}
+          aria-label={`Remove ${m.filename}`}
+          className="shrink-0 rounded-md p-1 text-themed-dim transition-colors hover:bg-[var(--surface-hover)] hover:text-themed"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
       </li>
     );
   };
 
   return (
-    <div className="space-y-5" data-testid="batch-organise">
-      <div>
-        <h2 className="text-base font-semibold text-themed">
-          Sort your material into videos
-        </h2>
-        <p className="mt-1 text-sm text-themed-muted">
-          Make a video, then put the clips, photos and sound that belong in it.
-          The editors cut each video from exactly what you assign to it.
+    <div className="space-y-4" data-testid="batch-organise">
+      {/* ── THE DROP ZONE ─────────────────────────────────────────────────
+          Many files, mixed types. Nothing uploads here: the files wait in the
+          browser until the whole batch has cleared its gate. */}
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setFileDrag(true);
+        }}
+        onDragLeave={() => setFileDrag(false)}
+        onDrop={drop(null)}
+        style={
+          fileDrag ? { backgroundColor: tint("--color-primary", 6) } : undefined
+        }
+        className={`rounded-2xl border border-dashed px-4 py-6 text-center transition-colors ${
+          fileDrag ? "border-[var(--color-primary)]" : "border-themed"
+        }`}
+      >
+        <UploadCloud className="mx-auto h-6 w-6 text-themed-dim" aria-hidden />
+        <p className="mt-2 text-sm font-medium text-themed">
+          Drop all of your material here
         </p>
+        <p className="mt-0.5 text-xs text-themed-dim">
+          Clips, photos and sound. Sort them into videos below.
+        </p>
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          className="mt-3"
+          onClick={() => inputRef.current?.click()}
+        >
+          Choose files
+        </Button>
+        <input
+          ref={inputRef}
+          type="file"
+          multiple
+          accept={EDIT_ASSET_ACCEPT_ATTRIBUTE}
+          className="hidden"
+          data-testid="batch-organise-input"
+          onChange={(e) => {
+            addFiles(e.target.files);
+            e.target.value = "";
+          }}
+        />
       </div>
 
       {/* ── THE PILE ─────────────────────────────────────────────────────
-          First, and it is the thing that empties. A creator who has sorted
-          everything sees it collapse to its done state, which is the whole
-          progress indicator this screen needs. */}
-      <div
-        data-testid="batch-unassigned"
-        onDragOver={allowDrop(PILE)}
-        onDragLeave={() => setDragOver(null)}
-        onDrop={drop(null)}
-        className={`rounded-xl border p-3 transition-colors ${
-          dragOver === PILE
-            ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_6%,transparent)]"
-            : "border-themed"
-        }`}
-      >
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="text-sm font-medium text-themed">Unassigned</span>
-          <span className="text-mono-data text-themed-dim">
-            {unassigned.length} of {material.length}
-          </span>
+          It is the thing that empties. A creator who has sorted everything
+          sees it collapse to its done state, which is the whole progress
+          indicator this screen needs. */}
+      {material.length > 0 && (
+        <div
+          data-testid="batch-unassigned"
+          onDragOver={allowDrop(PILE)}
+          onDragLeave={() => setDragOver(null)}
+          onDrop={drop(null)}
+          style={
+            dragOver === PILE
+              ? { backgroundColor: tint("--color-primary", 6) }
+              : undefined
+          }
+          className={`rounded-xl border p-3 transition-colors ${
+            dragOver === PILE ? "border-[var(--color-primary)]" : "border-themed"
+          }`}
+        >
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-sm font-medium text-themed">Unassigned</span>
+            <span className="text-xs tabular-nums text-themed-dim">
+              {unassigned.length} of {material.length}
+            </span>
+          </div>
+          {unassigned.length === 0 ? (
+            <p className="mt-2 text-xs text-themed-muted">
+              Everything is sorted.
+            </p>
+          ) : (
+            <ul className="mt-2 rounded-lg border border-themed">
+              {unassigned.map((p) => row(p, null))}
+            </ul>
+          )}
         </div>
-        {unassigned.length === 0 ? (
-          <p className="mt-2 text-control text-themed-muted">
-            Everything is sorted.
-          </p>
-        ) : (
-          <ul className="mt-2 divide-y divide-[var(--hairline)] rounded-lg border border-themed">
-            {unassigned.map((p) => row(p, null))}
-          </ul>
-        )}
-      </div>
+      )}
 
       {/* ── THE VIDEOS ─────────────────────────────────────────────────── */}
       {videos.length === 0 ? (
         <p
           data-testid="batch-organise-empty"
-          className="rounded-xl border border-dashed border-themed px-4 py-8 text-center text-control text-themed-muted"
+          className="rounded-xl border border-dashed border-themed px-4 py-8 text-center text-xs text-themed-muted"
         >
-          No videos yet. Add one, then drag material into it (or pick it from
-          the menu on each file).
+          No videos yet. Add one, then drag material into it, or pick it from
+          the menu on each file.
         </p>
       ) : (
         <ul className="space-y-3">
@@ -213,24 +363,34 @@ export function BatchOrganiseScreen({
               onDragOver={allowDrop(video.id)}
               onDragLeave={() => setDragOver(null)}
               onDrop={drop(video.id)}
+              style={
+                dragOver === video.id
+                  ? { backgroundColor: tint("--color-primary", 6) }
+                  : undefined
+              }
               className={`rounded-xl border p-3 transition-colors ${
                 dragOver === video.id
-                  ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_6%,transparent)]"
+                  ? "border-[var(--color-primary)]"
                   : "border-themed"
               }`}
             >
               <div className="flex items-baseline justify-between gap-2">
-                <span className="text-sm font-medium text-themed">
-                  Video {i + 1}
+                {/* ⛳ THE NAME THE CREATOR TYPED ON THE LIST STEP. Owner:
+                    *"when I renamed them why doesnt it reflect the names on the
+                    next page"* — this screen built its own "Video N" and was
+                    the one in their screenshot. `videoLabel` is now the only
+                    thing that answers "what is this video called". */}
+                <span className="min-w-0 flex-1 truncate text-sm font-medium text-themed">
+                  {videoLabel(video, i)}
                 </span>
                 <span className="flex items-center gap-2">
-                  <span className="text-mono-data text-themed-dim">
+                  <span className="text-xs tabular-nums text-themed-dim">
                     {video.materialPaths.length}/{MAX_MATERIAL_PER_VIDEO}
                   </span>
                   <button
                     type="button"
                     onClick={() => onRemoveVideo(video.id)}
-                    aria-label={`Delete video ${i + 1}`}
+                    aria-label={`Delete ${videoLabel(video, i)}`}
                     className="rounded-md p-1 text-themed-dim transition-colors hover:text-[var(--color-danger)]"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -238,11 +398,11 @@ export function BatchOrganiseScreen({
                 </span>
               </div>
               {video.materialPaths.length === 0 ? (
-                <p className="mt-2 text-control text-themed-muted">
+                <p className="mt-2 text-xs text-themed-muted">
                   Nothing in this one yet.
                 </p>
               ) : (
-                <ul className="mt-2 divide-y divide-[var(--hairline)] rounded-lg border border-themed">
+                <ul className="mt-2 rounded-lg border border-themed">
                   {video.materialPaths.map((p) => row(p, video.id))}
                 </ul>
               )}
@@ -252,47 +412,48 @@ export function BatchOrganiseScreen({
       )}
 
       {/* ⛳ BUILT AS YOU GO — no count is ever asked for up front. */}
-      <Button
-        variant="secondary"
-        onClick={onNewVideo}
-        disabled={videos.length >= MAX_MATERIAL_VIDEOS}
-        data-testid="batch-organise-new-video"
-      >
-        <Plus className="mr-1.5 h-4 w-4" aria-hidden />
-        New video
-      </Button>
-      {videos.length >= MAX_MATERIAL_VIDEOS && (
-        <p className="text-control text-themed-dim">
-          One batch sends at most {MAX_MATERIAL_VIDEOS} videos to the editors.
-        </p>
-      )}
+      <div className="space-y-2">
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={onNewVideo}
+          disabled={videos.length >= MAX_MATERIAL_VIDEOS}
+          data-testid="batch-organise-new-video"
+        >
+          <Plus className="mr-1.5 h-4 w-4" aria-hidden />
+          New video
+        </Button>
+        {videos.length >= MAX_MATERIAL_VIDEOS && (
+          <p className="text-xs text-themed-dim">
+            One batch carries at most {MAX_MATERIAL_VIDEOS} videos.
+          </p>
+        )}
+      </div>
 
       {unassigned.length > 0 && videos.length > 0 && (
         <p
           data-testid="batch-organise-leftover"
-          className="text-control text-themed-muted"
+          className="text-xs text-themed-muted"
         >
           {unassigned.length} file{unassigned.length === 1 ? "" : "s"} still
-          unassigned. Anything left here is not sent to the editors.
+          unassigned. Anything left here does not go with these videos.
         </p>
       )}
+
+      {/* ⛳ ONE SENTENCE FOR THE WHOLE BATCH. Worded by
+          lib/planner/batch-handoff.ts, so the refusal shown here and the one
+          the send loop would hit are the same rule fed the same shape. */}
       {blocked && (
         <p
+          role="status"
           data-testid="batch-organise-blocked"
-          className="text-control text-themed-muted"
+          className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] px-3 py-2 text-xs text-themed"
+          style={{ backgroundColor: "color-mix(in srgb, var(--color-warning) 10%, transparent)" }}
         >
           {blocked}
         </p>
       )}
-
-      <div className="flex items-center justify-between gap-3">
-        <Button variant="secondary" onClick={onBack}>
-          Back
-        </Button>
-        <Button onClick={onNext} disabled={blocked !== null} data-batch-organised="">
-          Continue with {videos.length} video{videos.length === 1 ? "" : "s"}
-        </Button>
-      </div>
     </div>
   );
 }

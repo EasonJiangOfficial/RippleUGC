@@ -29,6 +29,7 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { resolveEffectiveSession } from "@/lib/admin/effective-user";
 import { VA_MAX_CREATORS, resolveVaMaxCreators } from "@/lib/va/session";
+import { resolveLivePreviewRole } from "@/lib/org/preview-role-session";
 
 export { VA_MAX_CREATORS, resolveVaMaxCreators };
 
@@ -138,6 +139,38 @@ export async function requireVa(): Promise<VaSessionResult> {
 
   if (!sessionUser?.id) {
     return vaError(401, "Unauthorized");
+  }
+
+  // ── "Preview as a team-member role": the owner sees THIS VA's workspace ────
+  // An org owner previewing a VA seat acts as that seat here, read-only (the
+  // middleware non-GET wall blocks every write while the cookie is present).
+  // Resolved BEFORE the caller's own VA membership so an owner who also holds a
+  // VA seat sees the PREVIEWED VA, not themselves.
+  //
+  // ⚠️ The org is pinned to `preview.orgId`, NOT re-derived by
+  // `resolveVaCreatorIds` (which picks the target's OLDEST VA membership and
+  // could therefore resolve a DIFFERENT org this owner has no authority over).
+  // The DOUBLE scope is preserved verbatim against that one org: assigned to
+  // this VA AND still a member of THIS org.
+  const preview = await resolveLivePreviewRole(sessionUser.id, [VA_ROLE]);
+  if (preview) {
+    const previewAssignments = await prisma.vaAssignment
+      .findMany({
+        where: {
+          vaUserId: preview.targetUserId,
+          creator: { creatorMemberships: { some: { brandId: preview.orgId } } },
+        },
+        select: { creatorUserId: true },
+        orderBy: { createdAt: "asc" },
+      })
+      .catch(() => [] as { creatorUserId: string }[]);
+
+    return {
+      vaUserId: preview.targetUserId,
+      brandId: preview.orgId,
+      creatorIds: previewAssignments.map((a) => a.creatorUserId),
+      error: null,
+    };
   }
 
   const scope = await resolveVaCreatorIds(sessionUser.id);

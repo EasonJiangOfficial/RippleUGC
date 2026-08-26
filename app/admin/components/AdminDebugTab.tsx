@@ -63,8 +63,8 @@ export default function AdminDebugTab({
             onClick={() => { setDebugFilter(f); setDebugPage(1); onLoadDebugRequests(f, 1); }}
             className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
               debugFilter === f
-                ? "bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--color-primary)]"
-                : "text-themed-muted hover:text-themed hover:bg-white/5"
+                ? "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]"
+                : "text-themed-muted hover:text-themed hover:bg-[var(--surface-hover)]"
             }`}
           >
             {f === "" ? "All" : f === "IN_PROGRESS" ? "In Progress" : f.charAt(0) + f.slice(1).toLowerCase()}
@@ -72,7 +72,7 @@ export default function AdminDebugTab({
         ))}
         <button
           onClick={() => onLoadDebugRequests()}
-          className="ml-auto flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--color-primary)] text-xs font-medium transition-colors"
+          className="ml-auto flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] text-[var(--color-primary)] text-xs font-medium transition-colors"
         >
           <RefreshCw className="w-3 h-3" />
           Refresh
@@ -93,10 +93,10 @@ export default function AdminDebugTab({
             const isExpanded = expandedDebugId === dr.id;
             const isUpdating = updatingDebugId === dr.id;
             const statusColors: Record<string, string> = {
-              OPEN: "bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)] border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)]",
-              IN_PROGRESS: "bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] text-[var(--color-warning)] border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)]",
-              RESOLVED: "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)] border-[color-mix(in_srgb,var(--color-success)_30%,transparent)]",
-              DISMISSED: "bg-[var(--surface-secondary)] text-themed-muted border-themed",
+              OPEN: "bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)] border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)]",
+              IN_PROGRESS: "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)]",
+              RESOLVED: "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)] border-[color-mix(in_srgb,var(--color-success)_30%,transparent)]",
+              DISMISSED: "bg-[var(--surface-hover)] text-themed-muted border-themed",
             };
 
             return (
@@ -104,7 +104,7 @@ export default function AdminDebugTab({
                 {/* Header row */}
                 <button
                   onClick={() => setExpandedDebugId(isExpanded ? null : dr.id)}
-                  className="w-full text-left px-4 py-3 flex items-center gap-3 hover:bg-black/[0.03] dark:hover:bg-white/[0.03] transition-colors"
+                  className="w-full text-left px-4 py-3 flex items-center gap-3 hover:bg-[var(--surface-hover)] transition-colors"
                 >
                   <ChevronDown className={`w-4 h-4 text-themed-dim shrink-0 transition-transform ${isExpanded ? "rotate-180" : ""}`} />
                   <div className="flex-1 min-w-0">
@@ -112,7 +112,7 @@ export default function AdminDebugTab({
                     <div className="flex items-center gap-3 mt-1 text-xs text-themed-dim">
                       <span>{dr.userEmail}</span>
                       <span>{new Date(dr.occurredAt).toLocaleString()}</span>
-                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${dr.userPlan === "PRO" ? "bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] text-[var(--color-warning)]" : "bg-[var(--surface-secondary)] text-themed-muted"}`}>
+                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${dr.userPlan === "PRO" ? "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]" : "bg-[var(--surface-hover)] text-themed-muted"}`}>
                         {dr.userPlan}
                       </span>
                     </div>
@@ -125,13 +125,13 @@ export default function AdminDebugTab({
                 {/* Expanded details */}
                 {isExpanded && (
                   <div className="border-t border-themed px-4 py-4 space-y-4">
-                    <div className="rounded-lg bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] p-3">
+                    <div className="rounded-lg bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] p-3">
                       <span className="block text-[10px] font-medium text-[var(--color-danger)] uppercase mb-1">Error Message</span>
                       <p className="text-sm text-themed break-all">{dr.errorMessage}</p>
                     </div>
 
                     {dr.userNote && (
-                      <div className="rounded-lg bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] p-3">
+                      <div className="rounded-lg bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] p-3">
                         <span className="block text-[10px] font-medium text-[var(--color-primary)] uppercase mb-1">User Description</span>
                         <p className="text-sm text-themed">{dr.userNote}</p>
                       </div>
@@ -146,7 +146,7 @@ export default function AdminDebugTab({
                         <DebugContextPill label="Posts" value={String(dr.totalPosts)} />
                         <DebugContextPill label="Videos" value={String(dr.totalVideos)} />
                         <DebugContextPill label="Accounts" value={String(dr.connectedAccounts)} />
-                        <DebugContextPill label="Campaigns" value={String(dr.totalCampaigns)} />
+                        <DebugContextPill label="UGC Deals" value={String(dr.totalCampaigns)} />
                         <DebugContextPill label="Occurred" value={new Date(dr.occurredAt).toLocaleString()} />
                       </div>
                     </div>
@@ -169,15 +169,15 @@ export default function AdminDebugTab({
                         <div className="rounded-lg bg-[var(--surface-secondary)] border border-themed overflow-hidden max-h-64 overflow-y-auto">
                           {(dr.errorLogs as { timestamp: string; type: string; message: string; stack?: string; url?: string; status?: number }[]).map((log, i) => {
                             const typeColors: Record<string, string> = {
-                              fetch: "text-[var(--color-warning)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)]",
-                              console: "text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)]",
-                              error: "text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)]",
-                              rejection: "text-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]",
+                              fetch: "text-[var(--color-warning)] bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)]",
+                              console: "text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)]",
+                              error: "text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)]",
+                              rejection: "text-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)]",
                             };
                             return (
                               <div key={i} className="px-3 py-2 border-b border-themed last:border-0 text-xs">
                                 <div className="flex items-center gap-2 mb-1">
-                                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${typeColors[log.type] ?? "text-themed-muted bg-white/5"}`}>
+                                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${typeColors[log.type] ?? "text-themed-muted bg-[var(--surface-hover)]"}`}>
                                     {log.type}
                                   </span>
                                   {log.status && <span className="text-[var(--color-warning)] font-mono">{log.status}</span>}
@@ -223,7 +223,7 @@ export default function AdminDebugTab({
                           className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all disabled:opacity-30 ${
                             dr.status === s
                               ? statusColors[s]
-                              : "text-themed-muted hover:bg-white/5 border border-themed"
+                              : "text-themed-muted hover:bg-[var(--surface-hover)] border border-themed"
                           }`}
                         >
                           {isUpdating ? "..." : s === "IN_PROGRESS" ? "In Progress" : s.charAt(0) + s.slice(1).toLowerCase()}
@@ -242,7 +242,7 @@ export default function AdminDebugTab({
               <button
                 disabled={debugData.page <= 1}
                 onClick={() => { const p = debugData.page - 1; setDebugPage(p); onLoadDebugRequests(undefined, p); }}
-                className="px-3 py-1.5 rounded-lg text-sm text-themed-muted hover:text-themed hover:bg-white/5 disabled:opacity-30"
+                className="px-3 py-1.5 rounded-lg text-sm text-themed-muted hover:text-themed hover:bg-[var(--surface-hover)] disabled:opacity-30"
               >
                 Previous
               </button>
@@ -252,7 +252,7 @@ export default function AdminDebugTab({
               <button
                 disabled={debugData.page >= Math.ceil(debugData.total / debugData.limit)}
                 onClick={() => { const p = debugData.page + 1; setDebugPage(p); onLoadDebugRequests(undefined, p); }}
-                className="px-3 py-1.5 rounded-lg text-sm text-themed-muted hover:text-themed hover:bg-white/5 disabled:opacity-30"
+                className="px-3 py-1.5 rounded-lg text-sm text-themed-muted hover:text-themed hover:bg-[var(--surface-hover)] disabled:opacity-30"
               >
                 Next
               </button>

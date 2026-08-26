@@ -9,17 +9,11 @@ import { PlanStatusProvider, usePlanStatus } from "@/lib/plan/use-plan-status";
 /**
  * Trial-end pricing-decision gate.
  *
- * When a user has spent the trial's 5 free posted videos (`TRIAL_FREE_POSTS`,
- * lib/trial-gate.ts) and has not yet chosen a plan (`trialDecisionMade` is
- * false), they must resolve it on /pricing/decide before using anything else.
- * This client guard checks /api/user/plan and force-redirects to the decision
- * page; it renders a blocking RippleLoader while the check is in flight so
- * gated content never flashes.
- *
- * ⚠️ THERE IS NO CLOCK (owner ruling, 2026-08-15). This docblock used to say
- * "when a user's 7-day trial has expired". `needsTrialDecision` no longer fires
- * on a date at all — only the post count ends the trial — so a creator who
- * signed up months ago and never posted is NOT gated here.
+ * When a user has posted all their free trial videos and not yet chosen a plan
+ * (`trialDecisionMade` is false), they must resolve it on /pricing/decide
+ * before using anything else. This client guard checks /api/user/plan and
+ * force-redirects to the decision page; it renders a blocking RippleLoader
+ * while the check is in flight so gated content never flashes.
  *
  * Brand accounts have no trial/plan and are never gated. The gate also skips
  * onboarding (a brand-new user has not spent their videos) and never runs on

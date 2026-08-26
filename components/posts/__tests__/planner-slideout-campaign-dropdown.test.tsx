@@ -112,10 +112,6 @@ describe("PlannerSlideout — campaign picker is a dropdown", () => {
   it("renders a single combobox, not one row per campaign", async () => {
     render(<PlannerSlideout {...slideoutProps()} />);
 
-    // "UGC Deal" on this branch, "Campaign" on production. The picker was
-    // renamed here; the test came across in the forward-merge still asserting
-    // production's copy. Retargeted rather than relaxed — it still pins that
-    // exactly one labelled combobox renders, which is the whole point.
     expect(await screen.findByText("UGC Deal")).toBeInTheDocument();
     // Exactly one combobox control on mount.
     expect(screen.getAllByRole("combobox")).toHaveLength(1);
@@ -126,13 +122,12 @@ describe("PlannerSlideout — campaign picker is a dropdown", () => {
     expect(screen.queryByRole("button", { name: "Fall Launch" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Holiday Push" })).not.toBeInTheDocument();
     // Unselected validation message still renders in its warning color.
-    const warning = screen.getByText("Select a campaign to continue");
-    // Production paints this with raw Tailwind (`text-amber-600` plus a
-    // `dark:` twin); V2 uses the semantic token, which answers both themes
-    // from one class and is what this branch's palette guard requires. Assert
-    // the WARNING ROLE, not a hex-bearing utility — that is the property worth
-    // pinning, and it survives a palette retune.
-    expect(warning.className).toContain("var(--color-warning)");
+    // Ripple x Linear redesign (docs/design/RIPPLE-LINEAR-SPEC.md): this used
+    // to pin `text-amber-600 dark:text-amber-400`, a raw Tailwind pair that
+    // cannot follow a theme. The assertion is the same one, said in the way
+    // the design language says it: ONE warning token, both themes.
+    const warning = screen.getByText("Select a UGC deal to continue");
+    expect(warning).toHaveClass("text-[var(--color-warning)]");
   });
 
   it("selecting an option fires the same handler, shows the selected value, and re-seeds accounts from the campaign (filtering expired tokens)", async () => {
@@ -151,7 +146,7 @@ describe("PlannerSlideout — campaign picker is a dropdown", () => {
     // <select> with every option's text for form semantics, so an
     // unscoped `findByText` matches twice once a value is selected.
     expect(within(screen.getByRole("combobox")).getByText("Fall Launch")).toBeInTheDocument();
-    expect(screen.queryByText("Select a campaign to continue")).not.toBeInTheDocument();
+    expect(screen.queryByText("Select a UGC deal to continue")).not.toBeInTheDocument();
 
     // Account re-seeding side effect: the picker's onValueChange must do
     // what the old button's onClick did — call setSelectedAccounts from the
@@ -254,7 +249,7 @@ describe("PlannerSlideout — an already-assigned campaign is still changeable",
     expect(await screen.findByText("Summer Drop")).toBeInTheDocument();
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     expect(
-      screen.getByText("No other campaigns available to switch to"),
+      screen.getByText("No other UGC deals available to switch to"),
     ).toBeInTheDocument();
   });
 });

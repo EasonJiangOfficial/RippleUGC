@@ -74,6 +74,7 @@ export type AskTimeWindowKind =
   | "this-year"
   | "last-year"
   | "last-n-days"
+  | "since"
   | "vague";
 
 /** A resolved, bounded time window: the half-open UTC interval `[start, end)`. */
@@ -130,6 +131,71 @@ export const VAGUE_RECENCY_DAYS = 30;
 
 /** Cap on `last N days/weeks/months` so a joke number can't produce Infinity. */
 const MAX_RELATIVE_UNITS = 3650;
+
+/**
+ * Spelled-out counts, because creators type them.
+ *
+ * "over the last two weeks" was a MEASURED miss (2026-08-23): the relative
+ * rule below only ever accepted `\d{1,4}`, so a worded count matched no rule
+ * at all and the question widened to the entire corpus — silently, which is
+ * the whole failure mode this module exists to remove.
+ *
+ * `couple` and `few` are JUDGEMENTS, stated here rather than hidden: 2 and 3.
+ * They are approximations, but the alternative for "over the last few weeks"
+ * is not a better window — it is NO window, i.e. all of history presented as
+ * the last few weeks. An approximate bound beats an unbounded one.
+ */
+const NUMBER_WORDS: Readonly<Record<string, number>> = {
+  a: 1, an: 1, one: 1, couple: 2, two: 2, few: 3, three: 3, four: 4,
+  five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11,
+  twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16,
+  seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20,
+};
+
+/**
+ * The alternation matching a count, LONGEST-FIRST so `twelve` is never
+ * consumed as `two`. Exported because ./ask-intent.ts parses a different kind
+ * of count ("find me twelve videos") off the same vocabulary — one word list,
+ * two parsers. It lives here rather than there because ask-intent imports
+ * ask-time and not the other way round.
+ */
+export const COUNT_WORD_PATTERN =
+  "\\d{1,4}|seventeen|thirteen|fourteen|eighteen|nineteen|fifteen|sixteen|twelve|eleven|twenty|three|seven|eight|couple|four|five|nine|two|six|ten|few|one|an|a";
+
+/**
+ * Resolve a matched count — digits or a word — to a positive integer, or null
+ * when it is neither. Callers apply their own ceiling.
+ */
+export function parseCountToken(raw: string): number | null {
+  const word = NUMBER_WORDS[raw.toLowerCase()];
+  const n = word ?? Number(raw);
+  return Number.isFinite(n) && n >= 1 ? Math.trunc(n) : null;
+}
+
+/** ask-time's own clamp: a joke number must not produce an Infinity window. */
+function countFromMatch(raw: string): number {
+  return Math.min(parseCountToken(raw) ?? 1, MAX_RELATIVE_UNITS);
+}
+
+/** Month names, index-aligned to `Date.UTC`'s 0-11 month argument. */
+const MONTH_NAMES: readonly string[] = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+
+/** Lower-cased month name (full or 3-letter) -> 0-11. */
+const MONTH_INDEX: ReadonlyMap<string, number> = new Map(
+  MONTH_NAMES.flatMap((name, i) => [
+    [name.toLowerCase(), i] as const,
+    [name.slice(0, 3).toLowerCase(), i] as const,
+  ]),
+);
+
+/** The month alternation, full names first so `june` never matches as `jun`. */
+const MONTH_PATTERN = [
+  ...MONTH_NAMES.map((m) => m.toLowerCase()),
+  ...MONTH_NAMES.map((m) => m.slice(0, 3).toLowerCase()),
+].join("|");
 
 /**
  * Local wall-clock calendar parts of a UTC instant, under a browser-style
@@ -288,6 +354,36 @@ function trailingDays(
   );
 }
 
+/**
+ * A trailing N-whole-day window ending with today, built WITHOUT a question to
+ * parse it out of.
+ *
+ * Exists for ./ask-fallback.ts's time ladder, which needs windows nobody
+ * typed: when "this week" holds nothing, the next rung is the last 14 days,
+ * and that window is our decision rather than the creator's. It reuses
+ * `trailingDays` — the same "today is included" convention every parsed
+ * relative span uses — so a laddered window and a typed one can never disagree
+ * about whether today counts.
+ *
+ * `vague` is FALSE: the boundary is exact and stated, even though the choice of
+ * boundary was ours. The honesty channel for "the creator did not ask for
+ * this" is the fallback report, not this flag.
+ */
+export function trailingAskTimeWindow(
+  days: number,
+  options: { now?: Date; tzOffsetMinutes?: number } = {},
+): AskTimeWindow {
+  const now = options.now ?? new Date();
+  const tzOffsetMinutes = normalizeTzOffset(options.tzOffsetMinutes);
+  const ctx = { today: localParts(now, tzOffsetMinutes), tzOffsetMinutes };
+  const n = Math.max(1, Math.min(Math.trunc(days), MAX_RELATIVE_UNITS));
+  return trailingDays(
+    `the last ${n} day${n === 1 ? "" : "s"}`,
+    ctx,
+    n,
+  );
+}
+
 const WINDOW_RULES: readonly WindowRule[] = [
   // ─── Explicit calendar spans ────────────────────────────────────────────
   {
@@ -330,9 +426,14 @@ const WINDOW_RULES: readonly WindowRule[] = [
   },
   // ─── Explicit relative spans — "last 3 days" / "past 2 weeks" ───────────
   {
-    re: /\b(?:in\s+the\s+|over\s+the\s+|the\s+)?(?:last|past|previous)\s+(\d{1,4})\s*(day|days|week|weeks|month|months)\b/i,
+    // ⚠️ THE COUNT MAY BE A WORD. `(?:of\s+)?` is what lets "a couple OF days"
+    // through without loosening the rule to skip arbitrary filler.
+    re: new RegExp(
+      `\\b(?:in\\s+the\\s+|over\\s+the\\s+|the\\s+)?(?:last|past|previous)\\s+(${COUNT_WORD_PATTERN})\\s*(?:of\\s+)?\\s*(day|days|week|weeks|month|months)\\b`,
+      "i",
+    ),
     build: (ctx, match) => {
-      const n = Math.min(Math.max(Number(match[1]), 1), MAX_RELATIVE_UNITS);
+      const n = countFromMatch(match[1]!);
       const unit = match[2]!.toLowerCase();
       const days = unit.startsWith("week")
         ? n * 7
@@ -345,6 +446,40 @@ const WINDOW_RULES: readonly WindowRule[] = [
           ? `${n} month${n === 1 ? "" : "s"}`
           : `${n} day${n === 1 ? "" : "s"}`;
       return trailingDays(`the last ${noun}`, ctx, days);
+    },
+  },
+  // ─── OPEN-ENDED spans anchored on a month — "since july" / "from august" ─
+  // Measured misses (2026-08-23). These name a real START and an implicit end
+  // of "now", which is a bounded window like any other; before this rule they
+  // matched nothing and the question searched all of history.
+  //
+  // ⚠️ AFTER the calendar spans above, so "since last month" is still last
+  // month, and BEFORE the vague cues, so "the latest since july" is July.
+  {
+    re: new RegExp(`\\b(?:since|from)\\s+(${MONTH_PATTERN})\\b`, "i"),
+    build: (ctx, match) => {
+      const month = MONTH_INDEX.get(match[1]!.toLowerCase())!;
+      // The most recent occurrence of that month, never a future one: asking
+      // in August about "since december" means LAST December. Comparing month
+      // indices is enough — a month equal to the current one is this year's,
+      // which is what "from august" asked in August means.
+      const year =
+        month <= ctx.today.month ? ctx.today.year : ctx.today.year - 1;
+      const { tzOffsetMinutes } = ctx;
+      return {
+        kind: "since" as const,
+        label: `since ${MONTH_NAMES[month]}`,
+        start: localMidnightUtc({ year, month, day: 1 }, tzOffsetMinutes),
+        // Through the END of today — the same "today is included" convention
+        // `trailingDays` uses, so "since july" and "the last 50 days" cannot
+        // disagree about whether today counts.
+        end: localMidnightUtc(
+          { year: ctx.today.year, month: ctx.today.month, day: ctx.today.day + 1 },
+          tzOffsetMinutes,
+        ),
+        vague: false,
+        tzOffsetMinutes,
+      };
     },
   },
   // ─── VAGUE cues — no boundary named, so this module picks one ───────────

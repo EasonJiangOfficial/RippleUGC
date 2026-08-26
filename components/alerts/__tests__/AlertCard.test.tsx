@@ -217,7 +217,7 @@ describe("AlertCard · campaign subjectKind", () => {
         onDismiss={noop}
       />,
     );
-    expect(screen.getByText("Unknown campaign")).toBeTruthy();
+    expect(screen.getByText("Unknown UGC deal")).toBeTruthy();
   });
 
   it("never shows the Discord ping button for a campaign alert", () => {

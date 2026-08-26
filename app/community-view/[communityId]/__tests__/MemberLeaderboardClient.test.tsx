@@ -543,9 +543,10 @@ describe("MemberLeaderboardClient", () => {
     expect(style).toBeTruthy();
     expect(style!.textContent).toContain("--color-primary: #ff0066");
     expect(style!.textContent).toContain("--background: #101820");
-    // …with dark/light parity (same selectors as the brand-side login theming).
-    expect(style!.textContent).toContain(".dark");
-    expect(style!.textContent).toContain(".light");
+    // …and with a dark block distinct from the light one, so the theme
+    // toggle actually changes something on a branded page.
+    expect(style!.textContent).toContain(":root.dark");
+    expect(style!.textContent).not.toContain(":root, .light, .dark");
 
     // NO brand-logo SWAP: the member view renders no brand logo element of its
     // own (the swap lives in Sidebar.tsx and is brand-session-gated).

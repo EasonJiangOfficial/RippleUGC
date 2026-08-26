@@ -195,7 +195,7 @@ const fetchMock = vi.fn((url: RequestInfo | URL) => {
   if (u.includes("/api/user/plan")) {
     return Promise.resolve({
       ok: true,
-      json: () => Promise.resolve({ uploads: null, isPro: true, isUltra: false }),
+      json: () => Promise.resolve({ uploads: null, isPro: true }),
     });
   }
   if (u.includes("/api/campaigns")) {
@@ -634,7 +634,7 @@ describe("Auto Poster · situational empty states", () => {
     // read. Instead: an honest error with a way out.
     expect(screen.queryByTestId("first-run-checklist")).toBeNull();
     expect(screen.getByRole("alert").textContent).toContain(
-      "couldn't load your campaigns and accounts",
+      "couldn't load your UGC deals and accounts",
     );
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   });

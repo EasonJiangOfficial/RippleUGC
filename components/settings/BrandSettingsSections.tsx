@@ -22,6 +22,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { fullLogout } from "@/lib/auth/logout";
 import { Card } from "@/components/shadcn/card";
+import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -51,6 +52,11 @@ import {
   User,
   Hash,
 } from "lucide-react";
+import {
+  SettingsColumns,
+  SettingsStack,
+} from "@/components/settings/SettingsLayout";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -126,7 +132,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
     name: "",
     brandWebsite: "",
     brandLogo: "",
-    brandColors: { primary: "#3B82F6", secondary: "#06B6D4" },
+    brandColors: { primary: "#0a66ed", secondary: "#06B6D4" },
     programDescription: "",
     programHashtags: "",
     programDailyVideos: 1,
@@ -137,7 +143,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
     primary: string;
     secondary: string;
     background: string | null;
-  }>({ primary: "#3B82F6", secondary: "#06B6D4", background: null });
+  }>({ primary: "#0a66ed", secondary: "#06B6D4", background: null });
 
   // Brand logo upload
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
@@ -165,7 +171,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
         name: raw.name ?? "",
         brandWebsite: raw.brandWebsite ?? "",
         brandLogo: raw.brandLogo ?? "",
-        brandColors: raw.brandColors ?? { primary: "#3B82F6", secondary: "#06B6D4" },
+        brandColors: raw.brandColors ?? { primary: "#0a66ed", secondary: "#06B6D4" },
         programDescription: campaign.description ?? "",
         programHashtags: campaign.defaultHashtags ?? "",
         programDailyVideos:
@@ -413,15 +419,22 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
   // ── Render ────────────────────────────────────────────────────────────
 
   return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+    <SettingsStack>
+      {/* Rule 2 — ONE packing group: the two org forms AND the three short
+          preference cards. Split into a pair row plus a share row they were
+          two separate level starts, so each left its own ragged bottom.
+          Packed together the browser balances all five into two columns.
+          Payout cycle can grow a day picker and Post approval a radio group;
+          that just makes their own column taller, it cannot leave a hole. */}
+      <SettingsColumns>
       {/* ── Program Details ────────────────────────────────────────── */}
       <Card className="p-4">
-        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Building2 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-          <h2 className="text-base font-semibold text-themed">Program Details</h2>
-          {disabled && <OwnerOnlyBadge className="ml-auto" />}
-        </div>
+        <SettingsCardHeader
+          icon={Building2}
+          meaning="brand"
+          title="Program Details"
+          action={disabled ? <OwnerOnlyBadge /> : undefined}
+        />
 
         <div className={cn("space-y-4", disabled && "opacity-60")}>
           {/* Brand Name */}
@@ -488,16 +501,16 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                   className="hidden"
                 />
                 <div className="h-20 w-20 rounded-xl overflow-hidden surface-card border border-themed flex items-center justify-center">
-                  {logoPreview ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={logoPreview}
-                      alt="Brand logo"
-                      className="h-full w-full object-contain"
-                    />
-                  ) : (
-                    <ImageIcon className="h-8 w-8 text-themed-dim" />
-                  )}
+                  {/* /api/brand/logo 404s once a logo is removed, and a
+                      broken img paints its alt text — which ignores the
+                      frame's radius and clip. Fall back to the same glyph the
+                      no-logo branch renders. */}
+                  <ImageWithFallback
+                    src={logoPreview}
+                    alt="Brand logo"
+                    className="h-full w-full object-contain"
+                    fallback={<ImageIcon className="h-8 w-8 text-themed-dim" />}
+                  />
                 </div>
                 <div className="absolute inset-0 rounded-xl bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                   <Upload className="h-5 w-5 text-white" />
@@ -520,7 +533,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                     type="button"
                     onClick={handleLogoDelete}
                     disabled={disabled}
-                    className="mt-2 text-xs text-red-500 hover:text-red-400 disabled:opacity-50 disabled:hover:text-red-500 disabled:cursor-not-allowed"
+                    className="mt-2 text-xs text-[var(--color-danger)] hover:text-[color-mix(in_srgb,var(--color-danger)_80%,var(--foreground))] disabled:opacity-50 disabled:hover:text-[var(--color-danger)] disabled:cursor-not-allowed"
                   >
                     Remove logo
                   </button>
@@ -569,7 +582,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
               return (
                 <p
                   className={`mt-1 text-xs ${
-                    overLimit ? "text-red-500" : "text-themed-dim"
+                    overLimit ? "text-[var(--color-danger)]" : "text-themed-dim"
                   }`}
                 >
                   {tagCount}/5 hashtags · used on every creator post in this program
@@ -614,13 +627,32 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
         </div>
       </Card>
 
+      {/* ── Payout Cycle ───────────────────────────────────────────── */}
+      {/* Manager-OK: PATCH /api/brand/campaign uses requireBrandSession (owner
+          OR manager) — no owner-only field gate. */}
+      <PayoutCycleCard />
+
+      {/* ── Post Approval (Auto Feedback) ──────────────────────────── */}
+      {/* Manager-OK: same /api/brand/campaign route as PayoutCycleCard. */}
+      <ApprovalModeCard />
+
+      {/* ── Required platforms ────────────────────────────────────── */}
+      <RequiredPlatformsCard />
+
       {/* ── Brand Colors ───────────────────────────────────────────── */}
+      {/* LAST in the group, and that is measured, not aesthetic. Program
+          Details is 867px — far the tallest card here — so with Brand Colors
+          next to it the browser filled column 1 to 1350 and column 2 to 925,
+          a 425px void that was the worst dead space on any facet. Splitting
+          the two tall cards across the columns gives 1124 and 1151, a 26px
+          one. Config first, branding last. */}
       <Card className="p-4">
-        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Palette className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-          <h2 className="text-base font-semibold text-themed">Brand Colors</h2>
-          {disabled && <OwnerOnlyBadge className="ml-auto" />}
-        </div>
+        <SettingsCardHeader
+          icon={Palette}
+          meaning="brand"
+          title="Brand Colors"
+          action={disabled ? <OwnerOnlyBadge /> : undefined}
+        />
 
         <div className={cn("space-y-5", disabled && "opacity-60")}>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -646,7 +678,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                   onChange={(e) =>
                     setColors({ ...colors, primary: e.target.value })
                   }
-                  placeholder="#3B82F6"
+                  placeholder="#0a66ed"
                   className="font-mono text-sm"
                   disabled={disabled}
                 />
@@ -723,7 +755,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                 type="button"
                 onClick={() => setColors({ ...colors, background: "#0B1020" })}
                 disabled={disabled}
-                className="w-full rounded-xl border border-dashed border-themed px-4 py-3 text-sm text-themed-muted hover:text-themed hover:border-blue-500/50 transition-colors disabled:cursor-not-allowed disabled:hover:text-themed-muted disabled:hover:border-themed"
+                className="w-full rounded-xl border border-dashed border-themed px-4 py-3 text-sm text-themed-muted hover:text-themed hover:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] transition-colors disabled:cursor-not-allowed disabled:hover:text-themed-muted disabled:hover:border-themed"
               >
                 + Use a custom background
               </button>
@@ -751,15 +783,15 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                 className={`flex items-center gap-4 ${colors.background ? "" : "p-0"}`}
               >
                 <div
-                  className="h-10 w-10 rounded-lg shadow-md border border-white/20"
+                  className="h-10 w-10 rounded-lg shadow-md border border-themed-strong"
                   style={{ backgroundColor: colors.primary }}
                 />
                 <div
-                  className="h-10 w-10 rounded-lg shadow-md border border-white/20"
+                  className="h-10 w-10 rounded-lg shadow-md border border-themed-strong"
                   style={{ backgroundColor: colors.secondary }}
                 />
                 <div
-                  className="h-10 flex-1 rounded-lg shadow-md border border-white/20"
+                  className="h-10 flex-1 rounded-lg shadow-md border border-themed-strong"
                   style={{
                     background: `linear-gradient(135deg, ${colors.primary}, ${colors.secondary})`,
                   }}
@@ -791,26 +823,9 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
           </div>
         </div>
       </Card>
-      </div>
+      </SettingsColumns>
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-      {/* ── Payout Cycle ───────────────────────────────────────────── */}
-      {/* Manager-OK: PATCH /api/brand/campaign uses requireBrandSession (owner
-          OR manager) — no owner-only field gate. */}
-      <PayoutCycleCard />
-
-      {/* ── Post Approval (Auto Feedback) ──────────────────────────── */}
-      {/* Manager-OK: same /api/brand/campaign route as PayoutCycleCard. */}
-      <ApprovalModeCard />
-
-      {/* ── Required platforms ────────────────────────────────────── */}
-      <RequiredPlatformsCard />
-      </div>
-
-      <div
-        data-testid="settings-copy-card-stack"
-        className="grid grid-cols-1 gap-4"
-      >
+      <SettingsStack data-testid="settings-copy-card-stack">
       {/* Messaging Integrations (Discord / Slack) moved to the Alerts page,
           where alert routing now lives. */}
 
@@ -825,7 +840,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
       {/* Owner-only on the BRAND surface: the whole PATCH /api/brand/settings
           route is requireBrandOwner. */}
       <VisibilitySettingsCard endpoint="/api/brand/settings" disabled={disabled} />
-      </div>
+      </SettingsStack>
 
       {/* ── What people see (Creators | Members) ─────────────────────── */}
       {/* Member blocks stay `inert` on brand: no /brand-view member surface. */}
@@ -836,29 +851,27 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
         memberBlocksInert
       />
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      {/* ── Creator status (custom card statuses) ─────────────────── */}
-      {/* Manager-OK: /api/org/member-statuses uses requireOrgSession (owner OR
-          manager) with no owner-only field gate. */}
+      {/* Rule 1 — BOTH FULL WIDTH, and they must never be paired again.
+          They look like peers (two list editors of the same structural class)
+          and are not: their heights come from ROW COUNT, which is the org's
+          data. The Community facet shipped this exact pairing and left a
+          363.7px dead column at 1440 on an org with 8 statuses and 0 phases.
+          The empty variant is the one that decides, and it is unbounded. */}
       <MemberStatusSettings orgKind="brand" />
-
-      {/* ── Tracker phases (creator progress-tracker phases) ───────── */}
       <TrackerPhaseSettings orgKind="brand" />
-      </div>
 
       {/* ── Danger Zone ────────────────────────────────────────────── */}
-      <Card className="p-4 border-red-500/20">
-        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-          <Shield className="h-5 w-5 text-red-500 dark:text-red-400" />
-          <h2 className="text-base font-semibold text-red-500 dark:text-red-300/90">
-            Danger Zone
-          </h2>
-          {disabled && <OwnerOnlyBadge className="ml-auto" />}
-        </div>
+      <Card className="p-4 border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)]">
+        <SettingsCardHeader
+          icon={Shield}
+          tone="danger"
+          title="Danger Zone"
+          action={disabled ? <OwnerOnlyBadge /> : undefined}
+        />
 
         <p className="text-sm text-themed-muted mb-4">
           Permanently delete your brand account and all associated data including
-          campaigns, payment history, and creator relationships. This action cannot
+          UGC deals, payment history, and creator relationships. This action cannot
           be undone.
         </p>
 
@@ -883,6 +896,6 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
           </Button>
         </div>
       </Card>
-    </div>
+    </SettingsStack>
   );
 }

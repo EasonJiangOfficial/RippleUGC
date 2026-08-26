@@ -47,6 +47,7 @@ import {
   staffNavbarItemsFor,
   type StaffVisibilityRole,
 } from "@/lib/org/staff-role-visibility";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
 interface MemberDashboardVisibilityShape {
   showMemberDashboardRoadmap?: boolean;
@@ -62,7 +63,11 @@ function normalizeHiddenNav(raw: unknown): string[] {
 }
 
 const ROLE_TABS: ReadonlyArray<{ id: StaffVisibilityRole; label: string }> = [
-  { id: "manager", label: "Managers" },
+  // OWNERS ARE IN THIS GROUP. `staffRoleFromSeat` maps OWNER / role=BRAND /
+  // MANAGER all to "manager", so these toggles change the owner's own nav. The
+  // label has to say so — "Managers" is what made an owner think the VAs switch
+  // could not possibly be the one affecting them.
+  { id: "manager", label: "Owners & Managers" },
   { id: "editor", label: "Editors" },
   { id: "va", label: "VAs" },
 ];
@@ -131,13 +136,15 @@ export function MemberDashboardVisibilityCard({
       // audience choice to managers, editors and VAs — and the next Save then
       // froze that wrong audience into real staff keys.
       nextNav[role] = hiddenNavForRole(hidden, role);
+      // Per-role CARDS come ONLY from the staff keys this tab writes, for the
+      // same cross-audience reason the ROADMAP seed above was removed. Seeding
+      // `analytics` from `showMemberCommunityAnalytics` (a MEMBER-facing
+      // column, per resolveHiddenDashboardCards) meant an owner who pressed
+      // Save on this tab without touching the Analytics toggle persisted
+      // `staff:manager:card:analytics` — and since owners and managers are now
+      // one group, applyStaffDashboardCardHides then stripped the OWNER's own
+      // totals, trends, own-stats and leaderboard off their leader dashboard.
       nextCards[role] = hiddenCardsForRole(hidden, role);
-      if (
-        raw.showMemberCommunityAnalytics === false &&
-        nextCards[role].size === 0
-      ) {
-        nextCards[role].add("analytics");
-      }
     }
     setNavByRole(nextNav);
     setCardsByRole(nextCards);
@@ -244,7 +251,7 @@ export function MemberDashboardVisibilityCard({
     <p
       data-testid="settings-load-error"
       role="alert"
-      className="rounded-lg border border-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_8%,transparent)] px-3 py-2 text-xs text-[var(--color-danger)]"
+      className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-danger)]"
     >
       We could not load these settings, so saving is off: a save now would
       overwrite what is stored. Reload the page to try again.
@@ -258,16 +265,18 @@ export function MemberDashboardVisibilityCard({
           data-testid="staff-owner-ungated-note"
           className="text-xs text-themed-dim"
         >
-          Owner always sees every item. These toggles do not hide the
-          owner&apos;s nav. Pick a role, then set what that role sees.
+          Owners and managers are one group — switching an item off there
+          hides it from your own sidebar too, and its pages stop opening.
+          Editors and VAs are separate. Settings can never be hidden from
+          owners and managers.
         </p>
         {inert && (
           <p
             data-testid="member-blocks-inert-note"
             className="rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-xs text-themed-muted"
           >
-            Your creators reach you through a campaign, which has its own
-            leaderboard. There is no member view into a brand yet. These
+            Your creators reach you through a UGC deal, which has its own
+            leaderboard — there is no member view into a brand yet. These
             settings save, but they take effect only on a community.
           </p>
         )}
@@ -303,8 +312,8 @@ export function MemberDashboardVisibilityCard({
           <div>
             <h3 className="text-sm font-semibold text-themed">Navbar</h3>
             <p className="mt-0.5 text-xs text-themed-dim">
-              Org sidebar for this role. A VA can have Roadmap off while a
-              manager still has it on. Alerts is leader-only: one switch
+              Org sidebar for this role. A VA can have Roadmap off while an
+              editor still has it on. Alerts is leader-only — one switch
               hides it and stops alert jobs.
             </p>
           </div>
@@ -323,7 +332,7 @@ export function MemberDashboardVisibilityCard({
               label="Alerts"
               description="Off hides Alerts for the org and stops alert emails and jobs."
             />
-            {staffNavbarItemsFor(orgKind).map((item) => (
+            {staffNavbarItemsFor(orgKind, pickedRole).map((item) => (
               <Toggle
                 key={item.key}
                 checked={!roleNav.has(item.key)}
@@ -423,11 +432,11 @@ export function MemberDashboardVisibilityCard({
 
   return (
     <Card className="p-4">
-      <div className="mb-3 flex items-center gap-2.5 border-b border-themed pb-3">
-        <LayoutDashboard className="h-5 w-5 text-[var(--color-primary)]" />
-        <h2 className="text-base font-semibold text-themed">Member dashboard</h2>
-        {disabled && <OwnerOnlyBadge className="ml-auto" />}
-      </div>
+      <SettingsCardHeader
+        icon={LayoutDashboard}
+        title="Member dashboard"
+        action={disabled ? <OwnerOnlyBadge /> : undefined}
+      />
       <div className="space-y-3">
         {loadErrorNote}
         <div

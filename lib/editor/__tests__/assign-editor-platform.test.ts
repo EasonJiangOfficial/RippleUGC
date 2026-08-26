@@ -29,13 +29,24 @@ const txMembershipUpsert = vi.hoisted(() => vi.fn());
 const txUserUpdate = vi.hoisted(() => vi.fn());
 const txEditorUpsert = vi.hoisted(() => vi.fn());
 const transactionMock = vi.hoisted(() => vi.fn());
+// Multi-seat exclusivity (lib/editor/exclusivity.ts) reads the editor's seats at
+// the ASSIGN door; `editorAssignmentFindUnique` is the "does this link already
+// exist?" probe that keeps in-flight assignments re-assertable after a flip.
+const editorAssignmentFindUnique = vi.hoisted(() => vi.fn());
+const btmFindMany = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    brandTeamMember: { findFirst: (...a: unknown[]) => btmFindFirst(...a) },
+    brandTeamMember: {
+      findFirst: (...a: unknown[]) => btmFindFirst(...a),
+      findMany: (...a: unknown[]) => btmFindMany(...a),
+    },
     brandMembership: { findFirst: (...a: unknown[]) => bmFindFirst(...a) },
     user: { findUnique: (...a: unknown[]) => userFindUnique(...a) },
-    editorAssignment: { upsert: (...a: unknown[]) => editorAssignmentUpsert(...a) },
+    editorAssignment: {
+      findUnique: (...a: unknown[]) => editorAssignmentFindUnique(...a),
+      upsert: (...a: unknown[]) => editorAssignmentUpsert(...a),
+    },
     $transaction: (...a: unknown[]) => transactionMock(...a),
   },
 }));
@@ -75,6 +86,10 @@ beforeEach(() => {
   editorAssignmentUpsert.mockResolvedValue({ id: "assign-normal" });
   // Default: the editor IS a staff seat.
   btmFindFirst.mockResolvedValue({ id: "editor-seat" });
+  // Default: no exclusive org seat -> the open behaviour every org has today.
+  // Exclusivity itself is covered by lib/editor/__tests__/exclusivity.test.ts.
+  btmFindMany.mockResolvedValue([]);
+  editorAssignmentFindUnique.mockResolvedValue(null);
 });
 
 describe("assignEditorToStudent — platform auto-attach", () => {
@@ -104,38 +119,7 @@ describe("assignEditorToStudent — platform auto-attach", () => {
     expect(userFindUnique).not.toHaveBeenCalled();
   });
 
-  it("(16) platform + ROSTERED student with NO membership → AUTO-ATTACH (membership + brandId) and link, in ONE tx", async () => {
-    bmFindFirst.mockResolvedValue(null);
-    wire({ actingIsPlatform: true, student: { managedByVa: { id: "va-1" }, brandId: null } });
-
-    const result = await assignEditorToStudent("platform-1", "ed-1", "creator-1");
-    expect(result).toEqual({ status: "ok", id: "assign-1" });
-    expect(txMembershipUpsert).toHaveBeenCalledWith({
-      where: { brandId_creatorId: { brandId: "platform-1", creatorId: "creator-1" } },
-      create: { brandId: "platform-1", creatorId: "creator-1" },
-      update: {},
-    });
-    expect(txUserUpdate).toHaveBeenCalledWith({
-      where: { id: "creator-1" },
-      data: { brandId: "platform-1" },
-    });
-    expect(txEditorUpsert).toHaveBeenCalledTimes(1);
-    // The normal (non-tx) path was NOT used.
-    expect(editorAssignmentUpsert).not.toHaveBeenCalled();
-  });
-
-  it("(16b) platform + ROSTERED student already on platform but NO membership (drift) → membership HEALED, brandId UNTOUCHED", async () => {
-    bmFindFirst.mockResolvedValue(null);
-    wire({ actingIsPlatform: true, student: { managedByVa: { id: "va-1" }, brandId: "platform-1" } });
-
-    const result = await assignEditorToStudent("platform-1", "ed-1", "creator-1");
-    expect(result).toEqual({ status: "ok", id: "assign-1" });
-    expect(txMembershipUpsert).toHaveBeenCalledTimes(1);
-    expect(txUserUpdate).not.toHaveBeenCalled(); // already platform → never overwrite
-    expect(txEditorUpsert).toHaveBeenCalledTimes(1);
-  });
-
-  it("(17) platform + UNROSTERED (paying MAX) student with no membership → invalid-student, NO writes", async () => {
+  it("(17) platform + student with no membership → invalid-student, NO writes", async () => {
     bmFindFirst.mockResolvedValue(null);
     wire({ actingIsPlatform: true, student: { managedByVa: null, brandId: null } });
 
@@ -145,16 +129,6 @@ describe("assignEditorToStudent — platform auto-attach", () => {
     expect(txMembershipUpsert).not.toHaveBeenCalled();
     expect(txUserUpdate).not.toHaveBeenCalled();
     expect(editorAssignmentUpsert).not.toHaveBeenCalled();
-  });
-
-  it("(17b) platform + ROSTERED student committed to a DIFFERENT org → invalid-student (never steal), NO writes", async () => {
-    bmFindFirst.mockResolvedValue(null);
-    wire({ actingIsPlatform: true, student: { managedByVa: { id: "va-1" }, brandId: "other-org" } });
-
-    const result = await assignEditorToStudent("platform-1", "ed-1", "creator-1");
-    expect(result).toEqual({ status: "invalid-student" });
-    expect(transactionMock).not.toHaveBeenCalled();
-    expect(txMembershipUpsert).not.toHaveBeenCalled();
   });
 
   it("(17c) platform + student row MISSING entirely → invalid-student, NO writes", async () => {
@@ -168,7 +142,7 @@ describe("assignEditorToStudent — platform auto-attach", () => {
 
   it("(18) NON-platform (brand-org) head-editor + student with no membership → invalid-student unchanged, NO writes", async () => {
     bmFindFirst.mockResolvedValue(null);
-    wire({ actingIsPlatform: false, student: { managedByVa: { id: "va-1" }, brandId: null } });
+    wire({ actingIsPlatform: false, student: { plan: "MAX", brandId: null } });
 
     const result = await assignEditorToStudent("brand-x", "ed-1", "creator-1");
     expect(result).toEqual({ status: "invalid-student" });

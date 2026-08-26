@@ -1,10 +1,11 @@
 /**
- * Resolve public marketplace profile URLs for a set of creators (server-only).
+ * Resolve public marketplace portfolio URLs for a set of creators (server-only).
  *
- * Used by the brand + community dashboards to add a "View profile" link per
- * creator. ONE batch query (no N+1): a creator gets a URL only when they have a
- * LISTED, non-deleted portfolio. Returns a Map<userId, "/creators/[slug]">;
- * absent userIds simply have no public profile.
+ * Used by the brand + community dashboards to add a "View portfolio" link per
+ * creator. ONE batch query (no N+1): a creator gets a URL when they are a
+ * non-hidden CREATOR with a marketplaceSlug. A listed Portfolio row is NOT
+ * required. Hidden creators (and missing/blank slugs) are omitted.
+ * Returns a Map<userId, "/portfolio/[slug]">.
  */
 import { prisma } from "@/lib/prisma";
 
@@ -13,16 +14,18 @@ export async function getPublicProfileUrls(
 ): Promise<Map<string, string>> {
   const map = new Map<string, string>();
   if (userIds.length === 0) return map;
-  const rows = await prisma.portfolio.findMany({
+  const rows = await prisma.user.findMany({
     where: {
-      userId: { in: [...userIds] },
-      marketplaceListed: true,
-      status: { not: "DELETED" },
+      id: { in: [...userIds] },
+      role: "CREATOR",
+      marketplaceHidden: false,
+      marketplaceSlug: { not: null },
     },
-    select: { userId: true, slug: true },
+    select: { id: true, marketplaceSlug: true },
   });
   for (const r of rows) {
-    if (r.userId) map.set(r.userId, `/creators/${r.slug}`);
+    const slug = r.marketplaceSlug?.trim();
+    if (slug) map.set(r.id, `/portfolio/${slug}`);
   }
   return map;
 }

@@ -73,9 +73,11 @@ vi.mock("@/lib/portfolio/entitlement", () => ({
 vi.mock("@/lib/portfolio/queue", () => ({ enqueuePortfolioJob: vi.fn() }));
 
 const mockRecordAlert = vi.fn();
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
+  }),
+);
 
 const mockSendPaymentFailedEmail = vi.fn();
 vi.mock("@/lib/notifications", () => ({

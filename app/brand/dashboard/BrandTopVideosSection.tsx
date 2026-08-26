@@ -39,6 +39,7 @@ import { CardError, CardPager, PagerError } from "./card-chrome";
 import {
   getPlatformProfileUrl,
   getPlatformVideoUrl,
+  formatHandle,
 } from "@/lib/platform-display";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import type {
@@ -62,6 +63,7 @@ import {
   fmtCompact,
   PLATFORM_LABELS,
 } from "@/app/community/dashboard/charts/chart-kit";
+import { formatViewCount } from "@/lib/format-views";
 
 /**
  * Fetch one page of top videos for the brand Top-Videos controls. The PARENT owns
@@ -221,7 +223,7 @@ export function BrandTopVideos({
   initialVideos,
   fetchTopVideos,
   controlledRange,
-  scopeLabel = "on your campaign",
+  scopeLabel = "on your UGC deal",
   thumbnailHealUrl,
   campaignOptions = [],
 }: BrandTopVideosProps) {
@@ -434,7 +436,7 @@ export function BrandTopVideos({
             value={campaignId}
             onChange={setCampaignId}
             disabled={isLoading || (range === "custom" && !customReady)}
-            ariaLabel="Top videos campaign filter"
+            ariaLabel="Top videos UGC deal filter"
           />
         </div>
       }
@@ -651,8 +653,22 @@ function TopVideoRankedRow({
           profile); the thumbnail/chip promise the VIDEO and never substitute
           the profile. */}
       <div className="min-w-0 flex-1">
-        <p className="truncate text-body-sm font-medium text-themed">
-          {video.caption?.trim() || "No caption"}
+        <p className="truncate text-sm font-semibold text-themed">
+          {video.username && profileUrl ? (
+            <a
+              href={profileUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`Open ${formatHandle(video.username)}'s ${PLATFORM_LABELS[video.platform]} profile`}
+              className="rounded transition-colors hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+            >
+              {formatHandle(video.username)}
+            </a>
+          ) : video.username ? (
+            `${formatHandle(video.username)}`
+          ) : (
+            video.creatorName ?? "Unknown creator"
+          )}
         </p>
         {/* Who / where / when — one quiet line. `flex-wrap` because at the
             half-width card's 390px form factor this cannot fit on one. */}
@@ -713,8 +729,8 @@ function TopVideoRankedRow({
       {/* Metrics — views dominant, likes quiet beneath. Figures are mono +
           tabular so the column aligns down the page. */}
       <div className="shrink-0 text-right">
-        <p className="nums font-mono text-mono-data font-semibold leading-tight text-themed">
-          {fmtCompact(video.views)}
+        <p className="text-sm font-bold leading-tight tabular-nums text-themed">
+          {formatViewCount(video.views)}
         </p>
         <p className="font-mono text-micro leading-tight text-themed-muted">
           views

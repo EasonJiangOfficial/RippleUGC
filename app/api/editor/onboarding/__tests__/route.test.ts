@@ -1,70 +1,90 @@
 /**
- * app/api/editor/onboarding/__tests__/route.test.ts
- *
- * GET /api/editor/onboarding — thin: `requireEditor()` then
- * `getEditorOnboardingRoadmap(userId)`, verbatim as JSON. Pins the auth guard
- * (401/403 pass the error straight through) and that the userId reaching the
- * loader is the SESSION's, never anything the client could supply (there is
- * no body/query to supply from — GET, no params — but the wiring is asserted
- * anyway, matching the discipline of every other /api/editor/* route test).
+ * The one /api/editor route that is EXEMPT from the onboarding gate. If the
+ * exemption is ever dropped, an approved editor is 403'd out of the only screen
+ * that can clear the 403 — a deadlock with no way out but a DB edit.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { NextResponse } from "next/server";
 
-const authMock = vi.hoisted(() => ({ requireEditor: vi.fn() }));
-vi.mock("@/lib/editor/auth", () => authMock);
+const h = vi.hoisted(() => ({
+  requireEditor: vi.fn(),
+  profileFindUnique: vi.fn(),
+  completeEditorOnboarding: vi.fn(),
+}));
 
-const onboardingMock = vi.hoisted(() => ({ getEditorOnboardingRoadmap: vi.fn() }));
-vi.mock("@/lib/editor/onboarding", () => onboardingMock);
-
-import { GET } from "@/app/api/editor/onboarding/route";
-
-const ROADMAP = {
-  steps: [],
-  trail: [],
-  done: 2,
-  total: 3,
-  pct: 67,
-  nextStep: { id: "tax", title: "Sign and upload your tax form" },
-  complete: false,
-  discord: {
-    allowed: true,
-    reason: "member",
-    message: "You're in.",
-    joinUrl: "https://discord.gg/test",
-    actionLabel: "Open Discord",
-    userActionable: false,
-  },
-  hasDestination: true,
-  paypalEmailMasked: "ed****@example.com",
-  usPerson: null,
-  hasTaxForm: false,
-};
-
-beforeEach(() => {
-  authMock.requireEditor.mockReset();
-  onboardingMock.getEditorOnboardingRoadmap.mockReset();
+vi.mock("@/lib/editor/auth", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/editor/auth")>();
+  return { ...actual, requireEditor: h.requireEditor };
+});
+vi.mock("@/lib/prisma", () => ({
+  prisma: { editorProfile: { findUnique: h.profileFindUnique } },
+}));
+vi.mock("@/lib/editor/provisioning", async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import("@/lib/editor/provisioning")
+  >();
+  return { ...actual, completeEditorOnboarding: h.completeEditorOnboarding };
 });
 
-describe("GET /api/editor/onboarding", () => {
-  it("401/403 from requireEditor passes straight through, and the loader is never called", async () => {
-    const denied = NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    authMock.requireEditor.mockResolvedValue({ userId: null, error: denied });
+import { GET, POST } from "@/app/api/editor/onboarding/route";
 
-    const res = await GET();
+beforeEach(() => {
+  vi.clearAllMocks();
+  h.requireEditor.mockResolvedValue({ userId: "editor-1", error: null });
+  h.profileFindUnique.mockResolvedValue(null);
+  h.completeEditorOnboarding.mockResolvedValue(null);
+});
 
-    expect(res.status).toBe(401);
-    expect(onboardingMock.getEditorOnboardingRoadmap).not.toHaveBeenCalled();
+describe("the gate exemption", () => {
+  it("BOTH verbs ask requireEditor to skip the onboarding gate", async () => {
+    await GET();
+    await POST();
+    for (const call of h.requireEditor.mock.calls) {
+      expect(call[0]).toMatchObject({ allowIncompleteOnboarding: true });
+    }
   });
 
-  it("an authenticated editor gets their roadmap, keyed on the SESSION userId", async () => {
-    authMock.requireEditor.mockResolvedValue({ userId: "ed_1", error: null });
-    onboardingMock.getEditorOnboardingRoadmap.mockResolvedValue(ROADMAP);
+  it("still refuses a non-editor", async () => {
+    const { NextResponse } = await import("next/server");
+    h.requireEditor.mockResolvedValue({
+      userId: null,
+      error: NextResponse.json({ error: "Editor access required" }, { status: 403 }),
+    });
 
-    const res = await GET();
-    const body = await res.json();
+    expect((await GET()).status).toBe(403);
+    expect((await POST()).status).toBe(403);
+    expect(h.completeEditorOnboarding).not.toHaveBeenCalled();
+  });
+});
 
-    expect(onboardingMock.getEditorOnboardingRoadmap).toHaveBeenCalledWith("ed_1");
-    expect(body).toEqual(ROADMAP);
+describe("GET", () => {
+  it("reports COMPLETE for an editor with no profile (seated the old way)", async () => {
+    const body = await (await GET()).json();
+    expect(body.complete).toBe(true);
+    expect(body.status).toBeNull();
+    expect(body.steps.length).toBeGreaterThan(0);
+  });
+
+  it("reports INCOMPLETE for an approved applicant who has not finished", async () => {
+    h.profileFindUnique.mockResolvedValue({
+      status: "APPROVED",
+      onboardingCompletedAt: null,
+    });
+
+    expect((await (await GET()).json()).complete).toBe(false);
+  });
+});
+
+describe("POST", () => {
+  it("stamps and answers complete", async () => {
+    const stamped = new Date("2026-08-20T10:00:00Z");
+    h.completeEditorOnboarding.mockResolvedValue(stamped);
+
+    const body = await (await POST()).json();
+    expect(h.completeEditorOnboarding).toHaveBeenCalledWith("editor-1");
+    expect(body).toMatchObject({ ok: true, complete: true });
+  });
+
+  it("answers complete for an editor who had nothing to stamp", async () => {
+    expect((await (await POST()).json()).complete).toBe(true);
   });
 });

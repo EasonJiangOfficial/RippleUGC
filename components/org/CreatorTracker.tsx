@@ -42,6 +42,8 @@ import {
   MemberStatusPicker,
   type MemberStatusOption,
 } from "@/components/org/MemberStatusPicker";
+import { DateField } from "@/components/ui/DateField";
+import { toDateInputValue } from "@/lib/date-only";
 import { ProgressLogFreshnessChip } from "@/components/org/ProgressLogFreshnessChip";
 import type { LatestProgressLogEntryPayload } from "@/lib/org/progress-log";
 import type {
@@ -49,6 +51,7 @@ import type {
   TrackerLight,
   TrackerPhasePayload,
 } from "@/lib/org/tracker";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 type TrackerOrgKind = "brand" | "community";
 
@@ -88,11 +91,6 @@ const LIGHT_META: Record<TrackerLight, { label: string; color: string }> = {
 };
 
 const LIGHT_ORDER: TrackerLight[] = ["GREEN", "YELLOW", "RED"];
-
-/** ISO datetime → the "YYYY-MM-DD" a native date input expects (or ""). */
-function toDateInputValue(iso: string | null): string {
-  return iso ? iso.slice(0, 10) : "";
-}
 
 /**
  * Whole days between the membership join date and now — DERIVED on every
@@ -319,18 +317,12 @@ function TrackerRow({
       {/* Creator identity */}
       <td className="px-4 py-3 text-sm">
         <div className="flex items-center gap-3">
-          {c.image ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={c.image}
-              alt={displayName}
-              className="h-8 w-8 rounded-full object-cover"
-            />
-          ) : (
-            <div className="flex h-8 w-8 items-center justify-center rounded-full surface-secondary text-xs font-bold text-themed-muted">
-              {displayName[0]?.toUpperCase()}
-            </div>
-          )}
+          <UserAvatar
+            image={c.image}
+            name={displayName}
+            alt={displayName}
+            className="h-8 w-8 shrink-0 rounded-full"
+          />
           <span className="min-w-0 truncate font-medium text-themed">
             {c.name ?? "Unknown Creator"}
           </span>
@@ -435,14 +427,14 @@ function TrackerRow({
             {toDateInputValue(t.startDate) || "—"}
           </span>
         ) : (
-          <input
-            type="date"
-            aria-label={`Start date for ${displayName}`}
+          <DateField
+            ariaLabel={`Start date for ${displayName}`}
             value={toDateInputValue(t.startDate)}
-            onChange={(e) =>
-              onCommit(c.id, { startDate: e.target.value || null })
+            size="sm"
+            placeholder="Pick a date"
+            onChange={(startDate) =>
+              onCommit(c.id, { startDate: startDate || null })
             }
-            className="glass-input rounded-lg px-2 py-1 text-xs text-themed tabular-nums"
           />
         )}
       </td>

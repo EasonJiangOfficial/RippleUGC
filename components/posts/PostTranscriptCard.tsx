@@ -103,12 +103,12 @@ export function PostTranscriptCard({
   };
 
   return (
-    <section className="surface-card p-5">
-      <div className="mb-1 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="flex items-center gap-2 text-heading-3 text-themed">
-          <Captions className="h-4 w-4 shrink-0 text-themed-dim" />
-          Transcript
-        </h2>
+    <Card className="p-5">
+      <div className="flex items-center justify-between gap-3 mb-1">
+        <div className="flex items-center gap-2">
+          <Captions className="w-4 h-4 text-[var(--link)]" />
+          <h3 className="text-sm font-semibold text-themed">Transcript</h3>
+        </div>
         {transcript ? (
           <div className="flex items-center gap-2">
             <Button size="sm" variant="secondary" onClick={handleCopy}>
@@ -121,6 +121,7 @@ export function PostTranscriptCard({
                 variant="secondary"
                 onClick={() => handleTranscribe(true)}
                 disabled={isTranscribing}
+                className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[var(--link)] hover:underline bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] rounded-lg transition-colors disabled:opacity-50"
               >
                 {isTranscribing ? (
                   <RippleLoader
@@ -152,9 +153,9 @@ export function PostTranscriptCard({
       </div>
 
       {errorMessage && (
-        <div className="mt-3 flex items-start gap-2 border border-[var(--color-warning)] p-2.5">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-warning)]" />
-          <p className="text-body-sm text-[var(--color-warning)]">{errorMessage}</p>
+        <div className="flex items-start gap-2 mt-3 p-2.5 rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-warning)_20%,transparent)]">
+          <AlertTriangle className="w-4 h-4 text-[var(--color-warning)] shrink-0 mt-0.5" />
+          <p className="text-xs text-[var(--color-warning)] leading-relaxed">{errorMessage}</p>
         </div>
       )}
 

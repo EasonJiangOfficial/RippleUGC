@@ -1,6 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import {
+  TRIAL_FREE_POSTS,
+  TRIAL_LIMIT_SENTENCE,
+  TRIAL_SHORT_LABEL,
+} from "@/app/trial-copy";
 import dynamic from "next/dynamic";
 
 // Draggable 3D brain (react-three-fiber) — client-only, no SSR. Powers the
@@ -1945,8 +1950,8 @@ export default function LandingPage() {
             <h2 className="text-fluid-heading font-bold tracking-[-0.03em] text-themed mb-6">
               Track <span className="font-display italic text-shimmer text-[1.12em]">every</span> dollar you earn
             </h2>
-            <p className="text-themed-muted text-sm md:text-base leading-relaxed max-w-2xl mx-auto">
-              See exactly how much you&apos;ve made: per video, per campaign, per month. RippleUGC
+            <p className="text-gray-500 text-sm md:text-base leading-relaxed max-w-2xl mx-auto">
+              See exactly how much you&apos;ve made: per video, per UGC deal, per month. RippleUGC
               automatically calculates base pay plus view-based bonuses, so you always know what
               you&apos;re owed.
             </p>
@@ -1956,8 +1961,8 @@ export default function LandingPage() {
               {/* Header */}
               <div className="flex items-center justify-between mb-5">
                 <div>
-                  <h3 className="text-lg font-bold text-themed">Finances</h3>
-                  <p className="text-xs text-themed-dim mt-0.5">Track your earnings across all campaigns and videos.</p>
+                  <h3 className="text-lg font-bold text-gray-900">Finances</h3>
+                  <p className="text-xs text-gray-400 mt-0.5">Track your earnings across all UGC deals and videos.</p>
                 </div>
                 <div className="flex items-center gap-1.5 px-3 py-1.5 border border-[var(--hairline)] text-xs text-themed-muted">
                   <CloudUpload className="w-3 h-3" /> Export CSV
@@ -2034,7 +2039,7 @@ export default function LandingPage() {
           <motion.div variants={fadeUp} className="flex flex-wrap justify-center gap-x-8 gap-y-3 mt-10">
             {[
               "Base pay + view bonus tracking per video",
-              "Filter by campaign, time period, or platform",
+              "Filter by UGC deal, time period, or platform",
               "Export your earnings to CSV anytime",
             ].map((b) => (
               <div key={b} className="flex items-center gap-2 text-themed-muted">
@@ -2155,8 +2160,8 @@ export default function LandingPage() {
               <span className="block whitespace-nowrap">Drop videos in Drive,</span>
               <span className="block whitespace-nowrap">we handle <span className="font-display italic text-shimmer text-[1.12em]">the&nbsp;rest</span></span>
             </h2>
-            <p className="text-themed-muted text-sm md:text-base leading-relaxed mb-8">
-              Connect a Google Drive folder to any campaign. Every time you add a new video,
+            <p className="text-gray-500 text-sm md:text-base leading-relaxed mb-8">
+              Connect a Google Drive folder to any UGC deal. Every time you add a new video,
               RippleUGC automatically detects it, uploads it, and schedules it across your accounts,
               with smart time spacing based on your daily posting target.
             </p>
@@ -2164,7 +2169,7 @@ export default function LandingPage() {
               {[
                 "Auto-detects new videos every 2 minutes",
                 "Smart scheduling based on your daily post target",
-                "Uses filename as caption + campaign default hashtags",
+                "Uses filename as caption + UGC deal default hashtags",
                 "Supports personal and shared Google Drive folders",
               ].map((b) => (
                 <li key={b} className="flex items-start gap-3 text-themed-muted">
@@ -2502,7 +2507,7 @@ export default function LandingPage() {
           <motion.div variants={fadeUp} className="flex flex-wrap items-center justify-center gap-2 mb-4">
             <span className="inline-flex items-center gap-2 px-3 py-1.5 border border-[var(--hairline)] bg-[var(--surface-secondary)] font-mono text-micro uppercase text-[var(--color-success)]">
               <Sparkles className="w-3 h-3" />
-              Five videos posted for you, free
+              {TRIAL_SHORT_LABEL} included
             </span>
           </motion.div>
           {/* ⚠️ THE FLOW COMES FIRST AND THE PRICE COMES AFTER IT — owner,
@@ -2524,8 +2529,8 @@ export default function LandingPage() {
           <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-themed tracking-tight mb-4">
             What are you actually <span className="font-display italic font-normal text-shimmer">making</span>?
           </motion.h2>
-          <motion.p variants={fadeUp} className="text-base md:text-lg text-themed-muted mb-8">
-            Four questions about your videos, your pay and your hours. No sign-up, nothing to read first.
+          <motion.p variants={fadeUp} className="text-base md:text-lg text-gray-500 mb-6">
+            {TRIAL_LIMIT_SENTENCE} Cancel anytime.
           </motion.p>
         </motion.div>
 
@@ -2566,14 +2571,21 @@ export default function LandingPage() {
           </span>
         </div>
 
-        {/* ══ THE FREE TRIAL IS ITS OWN CARD ═══════════════════════════════
-            Owner, 2026-08-10: *"at the end of the flow, free trial should be
-            its own card"*, and — a factual correction, not a rewording —
-            *"it's not a seven-day free trial. It's a five-posting auto-posting
-            trial with auto warm-up. Basically when they sign up for the free
-            trial, they book a call with my partner Benson and then Benson
-            connects all their accounts and then posts five videos and warms
-            them up automatically across the platforms for them."*
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 max-w-6xl mx-auto items-stretch">
+          {/* Free Plan card (left) */}
+          <motion.div
+            initial={mounted && !isMobile ? "hidden" : false}
+            whileInView="visible"
+            viewport={{ once: true, amount: 0.2 }}
+            variants={fadeUp}
+            className="relative rounded-3xl border border-gray-200 bg-white p-8 flex flex-col shadow-sm md:mt-6"
+          >
+            <h3 className="text-3xl font-bold text-gray-900 leading-none">Free</h3>
+            <p className="text-sm text-gray-400 mt-2 mb-6">After your {TRIAL_FREE_POSTS} free posts</p>
+            <div className="flex items-baseline">
+              <span className="text-6xl font-extrabold text-gray-900 leading-none tracking-tight">$0</span>
+              <span className="text-gray-400 text-sm ml-2">/forever</span>
+            </div>
 
             The offer is concierge onboarding toward FIVE VIDEOS, and as of the
             owner's 2026-08-15 ruling (*"for trial contradctions fix them it
@@ -2758,8 +2770,166 @@ export default function LandingPage() {
                   Choose {card.name}
                 </Link>
               </div>
-            </motion.div>
-          ))}
+            </div>
+          </motion.div>
+
+          {/* Creator Pro plan (center — hero) */}
+          <motion.div
+            initial={mounted && !isMobile ? "hidden" : false}
+            whileInView="visible"
+            viewport={{ once: true, amount: 0.2 }}
+            variants={fadeUp}
+            className="relative z-10 rounded-3xl border-2 border-blue-300 p-8 flex flex-col shadow-2xl shadow-blue-500/10 ring-1 ring-blue-100"
+            style={{ background: "linear-gradient(to bottom, #eff6ff, #ffffff)" }}
+          >
+            <div
+              className="absolute -top-3.5 left-1/2 -translate-x-1/2 text-white text-[11px] font-bold tracking-wide px-4 py-1.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 shadow-lg shadow-blue-500/30"
+              style={{ backgroundColor: "#2563eb" }}
+            >
+              <Sparkles className="w-3 h-3" />
+              MOST POPULAR
+            </div>
+            <h3 className="text-3xl font-bold text-blue-700 leading-none">Pro</h3>
+            <p className="text-sm text-gray-400 mt-2 mb-6">{PLAN_CARD_TAGLINES.pro}</p>
+            <div className="flex items-baseline">
+              <span className="text-5xl xl:text-6xl font-extrabold text-gray-900 leading-none tracking-tight">
+                {vidsForPrice(yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly)}
+              </span>
+              <span className="ml-2 text-xl font-bold text-gray-700">
+                UGC videos<span className="text-sm font-medium text-gray-400"> /mo</span>
+              </span>
+            </div>
+            <p className="text-sm text-gray-500 mt-2">
+              ${yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly}/mo — the price of{" "}
+              {vidsForPrice(yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly)} UGC videos at ${UGC_VIDEO_RATE} each
+            </p>
+            {yearly ? (
+              <p className="text-sm text-emerald-600 mt-1">${PRICING.pro.yearlyTotal}/year billed annually</p>
+            ) : (
+              <p className="text-sm text-gray-400 mt-1">Billed monthly</p>
+            )}
+            <PlanEarningsBadge plan="pro" className="mt-3" />
+
+            <ul className="flex flex-col gap-3 text-sm text-gray-700 mt-8">
+              {PLAN_LANDING_INCLUDED.pro.map((item) => (
+                <li key={item} className="flex items-center gap-2.5">
+                  <Check className="w-4 h-4 text-blue-500 shrink-0" />
+                  {item}
+                </li>
+              ))}
+            </ul>
+
+            <div className="mt-auto pt-6 flex items-center gap-2 text-xs font-medium text-blue-600">
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              Everything here is included in your free trial
+            </div>
+          </motion.div>
+
+          {/* Ripple Max plan (right) */}
+          <motion.div
+            initial={mounted && !isMobile ? "hidden" : false}
+            whileInView="visible"
+            viewport={{ once: true, amount: 0.2 }}
+            variants={fadeUp}
+            className="relative rounded-3xl border border-blue-200 p-8 flex flex-col shadow-sm md:mt-6"
+            style={{ background: "linear-gradient(to bottom, #eff6ff, #ffffff)" }}
+          >
+            <div
+              className="absolute -top-3.5 left-1/2 -translate-x-1/2 text-white text-[11px] font-bold tracking-wide px-4 py-1.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 shadow-lg shadow-blue-500/30"
+              style={{ backgroundColor: "#2563eb" }}
+            >
+              <Rocket className="w-3 h-3" />
+              POWER CREATOR
+            </div>
+            <h3 className="text-3xl font-bold text-blue-700 leading-none">Max</h3>
+            <p className="text-sm text-gray-400 mt-2 mb-6">{PLAN_CARD_TAGLINES.max}</p>
+            <div className="flex items-baseline">
+              <span className="text-5xl xl:text-6xl font-extrabold text-gray-900 leading-none tracking-tight">
+                {vidsForPrice(yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly)}
+              </span>
+              <span className="ml-2 text-xl font-bold text-gray-700">
+                UGC videos<span className="text-sm font-medium text-gray-400"> /mo</span>
+              </span>
+            </div>
+            <p className="text-sm text-gray-500 mt-2">
+              ${yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly}/mo — the price of{" "}
+              {vidsForPrice(yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly)} UGC videos at ${UGC_VIDEO_RATE} each
+            </p>
+            {yearly ? (
+              <p className="text-sm text-emerald-600 mt-1">${PRICING.max.yearlyTotal}/year billed annually</p>
+            ) : (
+              <p className="text-sm text-gray-400 mt-1">Billed monthly</p>
+            )}
+            <PlanEarningsBadge plan="max" className="mt-3" />
+
+            <ul className="flex flex-col gap-3 text-sm text-gray-700 mt-8">
+              {[
+                "40 posts per day",
+                "10 UGC deals",
+                "5 view refreshes per day",
+                // "25 auto-warmups per day", // (hidden: auto-warmup feature disabled in UI)
+                // "AI Video Feedback — brain-response scoring", // (hidden: AI Video Feedback disabled in UI, pending re-enable)
+                "Video inspiration scraper",
+                "AI research agent",
+                // "Free creator portfolio website ($50 value)", // (hidden: portfolio generation disabled in UI, pending re-enable)
+                "Priority support",
+              ].map((item) => (
+                <li key={item} className="flex items-center gap-2.5">
+                  <Check className="w-4 h-4 text-blue-500 shrink-0" />
+                  {item}
+                </li>
+              ))}
+            </ul>
+
+            <div className="mt-auto pt-6">
+              <Link
+                href="/register"
+                className="block text-center py-3.5 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity shadow-lg shadow-blue-500/30"
+                style={{ backgroundColor: "#2563eb" }}
+              >
+                Start free trial
+              </Link>
+              <p className="text-center text-xs text-gray-400 mt-3">Your {TRIAL_SHORT_LABEL} start on Max. Cancel anytime.</p>
+            </div>
+          </motion.div>
+
+        </div>
+
+        {/* Brand / enterprise band */}
+        <div className="max-w-5xl mx-auto mt-6">
+          <motion.div
+            initial={mounted && !isMobile ? "hidden" : false}
+            whileInView="visible"
+            viewport={{ once: true, amount: 0.2 }}
+            variants={fadeUp}
+            className="relative border border-blue-200 rounded-2xl p-6 md:p-8 flex flex-col md:flex-row md:items-center gap-5 md:gap-8"
+            style={{ background: "linear-gradient(to right, #eff6ff, #ffffff)" }}
+          >
+            <div className="flex-1">
+              <div
+                className="inline-flex items-center gap-1.5 text-white text-xs font-bold px-3 py-1 rounded-full mb-3"
+                style={{ backgroundColor: "#2563eb" }}
+              >
+                <Building2 className="w-3 h-3" />
+                FOR BRANDS
+              </div>
+              <h3 className="text-3xl font-bold text-gray-900">Brand: Custom Pricing</h3>
+              <p className="text-sm text-gray-500 mt-1 max-w-2xl">
+                Per-seat pricing for your team: UGC deal management, creator payments, content
+                approval, analytics dashboard, pay cycles, team management, leaderboards &amp;
+                content briefs.
+              </p>
+            </div>
+            <a
+              href={process.env.NEXT_PUBLIC_CALENDLY_URL ?? "#pricing"}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="shrink-0 text-center py-3 px-6 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity"
+              style={{ backgroundColor: "#2563eb" }}
+            >
+              Contact Sales
+            </a>
+          </motion.div>
         </div>
       </section>
 
@@ -2791,8 +2961,9 @@ export default function LandingPage() {
               Get started free
             </MagneticButton>
           </motion.div>
-          <motion.p variants={fadeIn} className="mt-4 text-sm text-themed-muted">
-            {TRIAL_FREE_POSTS} videos posted &amp; warmed up free &middot; No credit card required &middot; Cancel anytime
+          <motion.p variants={fadeIn} className="mt-4 text-sm text-gray-500">
+            {TRIAL_SHORT_LABEL}{" "}
+            &middot; No credit card required &middot; Cancel anytime
           </motion.p>
         </motion.div>
       </section>

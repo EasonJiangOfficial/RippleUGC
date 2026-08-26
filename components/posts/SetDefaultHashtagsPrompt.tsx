@@ -120,11 +120,11 @@ export function SetDefaultHashtagsPrompt({
           setValue(suggestedValue?.trim() ?? "");
           setOpen(true);
         }}
-        className="inline-flex items-center gap-1.5 text-xs text-[var(--color-primary)] hover:text-[var(--color-primary-hover)] transition-colors"
+        className="inline-flex items-center gap-1.5 text-xs text-[var(--link)] hover:underline transition-colors"
         data-testid="set-default-hashtags-prompt"
       >
         <Hash className="w-3 h-3" />
-        Set default hashtags for this campaign
+        Set default hashtags for this UGC deal
       </button>
     );
   }
@@ -149,7 +149,7 @@ export function SetDefaultHashtagsPrompt({
         }}
         maxLength={2200}
         placeholder="#brand #marketing #ugc"
-        aria-label="Default hashtags for this campaign"
+        aria-label="Default hashtags for this UGC deal"
         className="w-full glass-input p-2.5 text-sm"
         data-testid="set-default-hashtags-input"
       />
@@ -177,8 +177,8 @@ export function SetDefaultHashtagsPrompt({
           <button
             type="button"
             onClick={save}
-            disabled={saving || nothingToSave}
-            className="px-3 py-1.5 rounded-lg text-xs font-medium bg-blue-600 text-white hover:bg-blue-500 transition-colors disabled:opacity-50"
+            disabled={saving || !value.trim()}
+            className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--color-primary)] text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)] transition-colors disabled:opacity-50"
             data-testid="set-default-hashtags-save"
           >
             {saving ? "Saving…" : "Save default"}

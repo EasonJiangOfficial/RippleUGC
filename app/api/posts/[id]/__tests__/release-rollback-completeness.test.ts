@@ -89,7 +89,6 @@ vi.mock("@/lib/queue", () => ({
   enqueuePostReminder: enqueuePostReminderMock,
 }));
 vi.mock("@/lib/va/warmup-reminder", () => ({
-  cancelVaWarmupReminderJobs: vi.fn(),
   scheduleVaWarmupRemindersForUltraPost: vi.fn(),
 }));
 vi.mock("@/lib/redis-pubsub", () => ({ publishPostEvent: publishPostEventMock }));
@@ -126,7 +125,11 @@ vi.mock("@/lib/notification-service", () => ({
   notifyEditorsVideoHandedOff: vi.fn(),
   notifyVaVideoScheduled: vi.fn(),
 }));
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn() }));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: vi.fn(),
+  }),
+);
 // `@/lib/approval/gate` is deliberately NOT mocked — the hold/release decision
 // is the wiring under test.
 

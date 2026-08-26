@@ -3,8 +3,9 @@
 /**
  * Leader-facing VA management: invite VA staff and assign org creators to them.
  *
- * Shared by the brand (/brand/team/va) and community (/community/team/va)
- * leader pages — only the invite endpoint differs (VA invites route through the
+ * Rendered on the VAs tab of the unified Team page for both org kinds
+ * (/brand/team and /community/team) — only the invite endpoint differs (VA
+ * invites route through the
  * org's own team-invite API, which auto-provisions the coaching account). The
  * VA↔creator assignment API (/api/brand/team/va-assignments) is org-scoped
  * server-side via requireBrandOwner and serves BOTH org kinds.
@@ -47,9 +48,15 @@ export function VaManager({
   // the VA roster + creator assignment UI stays intact. Defaults to false so
   // standalone callers are unchanged.
   hideInvite = false,
+  // True on the unified Team page's VAs tab, whose tab label and the
+  // overview above it already name the subject — this component's own <h1>
+  // would be the second one on the page. Drops the heading + blurb only; the
+  // roster and assignment UI are untouched. Defaults false for standalone use.
+  hideHeader = false,
 }: {
   inviteEndpoint: string;
   hideInvite?: boolean;
+  hideHeader?: boolean;
 }) {
   const [data, setData] = useState<VaData | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -160,25 +167,32 @@ export function VaManager({
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        icon={Users}
-        title="Virtual assistants"
-        description="Invite a VA and assign the creators whose posting & warmup schedules they manage. A VA only ever sees their assigned creators, never money."
-      />
+      {!hideHeader && (
+        <div>
+          <h1 className="text-heading-3 text-themed">Virtual assistants</h1>
+          <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
+            Invite a VA and assign the creators whose posting &amp; warmup
+            schedules they manage. A VA only ever sees their assigned creators,
+            never money.
+          </p>
+        </div>
+      )}
+      {hideHeader && (
+        <h2 className="text-caption text-themed">
+          Creator assignments
+        </h2>
+      )}
 
       {error && (
-        <div
-          role="alert"
-          className="border border-[var(--color-danger)] px-4 py-2 text-body-sm text-[var(--color-danger)]"
-        >
+        <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-4 py-2 text-sm text-[var(--color-danger)]">
           {error}
         </div>
       )}
 
       {/* Invite — hidden when folded onto the unified team page. */}
       {!hideInvite && (
-        <div className="surface-card space-y-3 p-5">
-          <h2 className="flex items-center gap-1.5 text-heading-3 text-themed">
+        <GlassCard className="space-y-3">
+          <h2 className="flex items-center gap-1.5 text-caption text-themed">
             <UserPlus className="h-4 w-4" /> Invite a VA
           </h2>
           <form onSubmit={inviteVa} className="flex flex-col gap-2 sm:flex-row">
@@ -188,19 +202,19 @@ export function VaManager({
               placeholder="va@email.com"
               value={inviteEmail}
               onChange={(e) => setInviteEmail(e.target.value)}
-              className="glass-input h-9 flex-1 px-3 text-body-sm"
+              className="flex-1 rounded-md border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed outline-none focus:border-[var(--color-primary)]"
             />
             <input
               type="text"
               placeholder="Name (optional)"
               value={inviteName}
               onChange={(e) => setInviteName(e.target.value)}
-              className="glass-input h-9 px-3 text-body-sm sm:w-48"
+              className="rounded-md border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed outline-none focus:border-[var(--color-primary)] sm:w-48"
             />
             <button
               type="submit"
               disabled={busy}
-              className="glass-button-primary inline-flex h-9 items-center justify-center px-4 text-body-sm font-medium"
+              className="rounded-md bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition-opacity hover:bg-[var(--color-primary-hover)] disabled:opacity-50"
             >
               Invite
             </button>
@@ -210,11 +224,13 @@ export function VaManager({
 
       {/* VA roster + assignments */}
       {(data?.vas ?? []).length === 0 ? (
-        <EmptyState
-          icon={Users}
-          title="No VAs yet"
-          description="Invite one above to get started."
-        />
+        <GlassCard className="py-8 text-center">
+          <p className="text-sm text-[var(--glass-text-muted)]">
+            {hideInvite
+              ? "No VAs yet. Invite one on the Roster tab to get started."
+              : "No VAs yet. Invite one above to get started."}
+          </p>
+        </GlassCard>
       ) : (
         <div className="space-y-4">
           {data!.vas.map((va) => {

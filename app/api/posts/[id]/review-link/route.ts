@@ -87,7 +87,7 @@ type Params = { params: Promise<{ id: string }> };
 const REFUSALS: Record<string, { status: number; error: string }> = {
   SKIPPED_NO_VIDEO: {
     status: 409,
-    error: "Attach a video to this row before sharing a review link.",
+    error: "Attach a video before sharing a review link.",
   },
   SKIPPED_SWITCHED_OFF: {
     status: 409,
@@ -103,14 +103,14 @@ const REFUSALS: Record<string, { status: number; error: string }> = {
   SKIPPED_REVOKED: {
     status: 409,
     error:
-      "This review link was switched off and can't be reused. On a brand campaign the brand can generate a new one.",
+      "This review link was switched off and can't be reused. On a brand UGC deal the brand can generate a new one.",
   },
   // Another attach hook wrote the row between our read and our write. Nothing
   // is broken and nothing was lost — the next click reads the winner's token
   // and KEEPs it, so "try again" is the honest instruction, not a placeholder.
   SKIPPED_RACE: {
     status: 409,
-    error: "Something else updated this row just now. Try again.",
+    error: "Something else updated this video just now — try again.",
   },
 };
 
@@ -158,7 +158,7 @@ async function postHandler(_req: NextRequest, { params }: Params) {
 
   const refusal = REFUSALS[result.outcome] ?? {
     status: 409,
-    error: "Couldn't generate a review link for this row.",
+    error: "Couldn't generate a review link for this video.",
   };
   return NextResponse.json(
     { error: refusal.error, outcome: result.outcome },

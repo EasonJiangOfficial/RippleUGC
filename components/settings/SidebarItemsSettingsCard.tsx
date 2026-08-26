@@ -36,6 +36,7 @@ import {
   type MemberBlockKey,
   type MemberBlockParent,
 } from "@/lib/org/member-blocks";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
 interface SidebarItemsShape {
   hiddenNavItems?: unknown;
@@ -216,7 +217,7 @@ export function SidebarItemsSettingsCard({
           <p
             data-testid="settings-load-error"
             role="alert"
-            className="rounded-lg border border-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_8%,transparent)] px-3 py-2 text-xs text-[var(--color-danger)]"
+            className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-danger)]"
           >
             We could not load these settings, so saving is off: a save now
             would overwrite what is stored. Reload the page to try again.
@@ -260,6 +261,21 @@ export function SidebarItemsSettingsCard({
               testId="creator-sidebar-course-toggle"
               label="Course"
               description="The Course tab on each creator's community sidebar."
+            />
+            {/* Ordered right after Course on purpose — Recorded calls is the
+                Course twin (#1341) and the two read as a pair in the nav, so
+                they read as a pair here. Backed by the SAME member-block
+                mechanism as Course (`recorded-calls`), not by a kill key. */}
+            <Toggle
+              checked={!hiddenBlocks.has("recorded-calls")}
+              onChange={(next) => setBlockVisible("recorded-calls", next)}
+              disabled={disabled}
+              tone="blue"
+              size="sm"
+              className={toggleCell}
+              testId="creator-sidebar-recorded-calls-toggle"
+              label="Group calls"
+              description="The Group calls tab on each creator's community sidebar."
             />
             <Toggle
               checked={roadmapEnabled}
@@ -430,11 +446,11 @@ export function SidebarItemsSettingsCard({
 
   return (
     <Card className="p-4">
-      <div className="mb-3 flex items-center gap-2.5 border-b border-themed pb-3">
-        <PanelLeft className="h-5 w-5 text-[var(--color-primary)]" />
-        <h2 className="text-base font-semibold text-themed">Sidebar Items</h2>
-        {disabled && <OwnerOnlyBadge className="ml-auto" />}
-      </div>
+      <SettingsCardHeader
+        icon={PanelLeft}
+        title="Sidebar Items"
+        action={disabled ? <OwnerOnlyBadge /> : undefined}
+      />
       {body}
     </Card>
   );

@@ -3,9 +3,11 @@ import { getToken } from "next-auth/jwt";
 import { assertNotImpersonatingMutation } from "@/lib/community/mutation-guard";
 import { sessionIsEditor } from "@/lib/editor/session";
 import { sessionIsVa } from "@/lib/va/session";
+import { isStaffOrgContentApi } from "@/lib/org/staff-content-access";
 import {
   isCreatorApiPath,
   isCreatorBootstrapApiPath,
+  isPortfolioMakerGatedPath,
 } from "@/lib/creator/api-prefixes";
 import { IMPERSONATION_COOKIE } from "@/lib/community/cookie";
 import {
@@ -17,6 +19,10 @@ import {
   type AccountHomeUser,
 } from "@/lib/account-home";
 import { relativizeInternalCallback } from "@/lib/safe-redirect";
+import {
+  PREVIEW_ROLE_COOKIE,
+  verifyPreviewRoleToken,
+} from "@/lib/org/preview-role-cookie";
 
 /**
  * In-memory sliding window rate limiter for Edge runtime.
@@ -129,23 +135,28 @@ export async function middleware(req: NextRequest) {
   // at all — which is strictly the safer state. Do NOT re-add a public bypass
   // here without the same exact-path + method scoping.
 
-  // VA-invite accept surface (Inc 9): an EXISTING staffer (VA — or EDITOR /
-  // HEAD_EDITOR invited as a VA) accepting a creator's invite hits paths
-  // OUTSIDE their confinement surface — the landing page at /va-invite/[token]
-  // and the /api/ultra/va-invites/[token](/accept) routes — and would
-  // otherwise be bounced/403'd by the role-confinement gates below. Exempt
-  // exactly those three shapes (method + single-token-segment), mirroring the
-  // (now deleted) isPublicCalendarFeed tight-scoping: the creator-facing collection root
-  // (POST/GET-list/DELETE-revoke on /api/ultra/va-invites) stays confined.
-  // The routes enforce their own auth/validity; tokens are hashed at rest.
-  // Defined here — ABOVE the editor gate — so BOTH the editor and VA blocks
-  // can exempt it (an editor invited as a VA must reach the accept flow too).
-  const isVaInviteAcceptSurface =
-    (req.method === "GET" && /^\/va-invite\/[^/]+$/.test(pathname)) ||
-    (req.method === "GET" &&
-      /^\/api\/ultra\/va-invites\/[^/]+$/.test(pathname)) ||
+  // TEAM-INVITE accept surface (multi-seat, 2026-08-18). Owner: "Editors should
+  // be able to have a platform pool seat and a brand seat and Community seat.
+  // It's not that any seat loses. They can co-exist."
+  //
+  // Without this, they cannot. An account that already holds an editor seat is
+  // confined to /editor by the gate below, and /team-invite/[token] is outside
+  // that surface — so an existing editor clicking a SECOND org's invite link was
+  // silently redirected to /editor and could never accept it. Multi-seat is
+  // unreachable in practice while that stands, and so is the join-time
+  // disclosure of an org's editorsExclusive setting, which lives on exactly this
+  // screen and must be read BEFORE acceptance.
+  //
+  // Scoped to method + single token segment:
+  // the landing page, its metadata GET, and the accept POST. The invite-
+  // MANAGEMENT collection (/api/brand/team/invite-link etc) stays confined, and
+  // each route still enforces its own auth and token validity — tokens are
+  // hashed at rest and the granted role comes from the token, never the client.
+  const isTeamInviteAcceptSurface =
+    (req.method === "GET" && /^\/team-invite\/[^/]+$/.test(pathname)) ||
+    (req.method === "GET" && /^\/api\/team-invite\/[^/]+$/.test(pathname)) ||
     (req.method === "POST" &&
-      /^\/api\/ultra\/va-invites\/[^/]+\/accept$/.test(pathname));
+      /^\/api\/team-invite\/[^/]+\/accept$/.test(pathname));
 
   // ── The per-user Discord IDENTITY LINK (2026-08-14) ─────────────────────────
   //
@@ -241,8 +252,7 @@ export async function middleware(req: NextRequest) {
   // (Railway worker, Vercel token, Claude credential, wildcard DNS, Stripe
   // price). Set PORTFOLIO_MAKER_ENABLED=true to expose the public tool.
   if (
-    (pathname.startsWith("/portfolio-maker") ||
-      pathname.startsWith("/api/portfolio")) &&
+    isPortfolioMakerGatedPath(pathname) &&
     process.env.PORTFOLIO_MAKER_ENABLED !== "true"
   ) {
     return new NextResponse("Not Found", { status: 404 });
@@ -431,6 +441,41 @@ export async function middleware(req: NextRequest) {
       req.cookies.get(ADMIN_IMPERSONATION_COOKIE)?.value,
     )) !== null;
 
+  // ── "Preview as a team-member role": the previewed SEAT'S SURFACE ──────────
+  // An org owner previewing an EDITOR/HEAD_EDITOR/VA seat has to be able to
+  // OPEN that seat's workspace — a VA works at /va, an editor at /editor, and
+  // neither is reachable from the leader dashboard. Without this exemption the
+  // "Non-<role> reaching the <role> surface" branches below bounce the owner
+  // straight back to /dashboard, which is exactly why "view as" read as broken:
+  // the preview started, the banner appeared, and the page never loaded.
+  //
+  // VERIFIED, NOT MERELY PRESENT — same rule as `adminActingAs` above and for
+  // the same reason: this is an AUTHORIZATION input, so a cookie a logged-in
+  // staff seat could mint with `document.cookie = "rc_preview_role=x"` must
+  // exempt NOTHING. `verifyPreviewRoleToken` checks the HS256 signature AND the
+  // `rippleugc:preview-role` audience (so a View-as / admin / student-view
+  // token replayed under this name fails), returns null on an absent value, and
+  // never throws. Edge-safe: lib/org/preview-role-cookie.ts imports jose only.
+  //
+  // This is the COARSE gate only. It proves the cookie is ours and names the
+  // seat role; it proves nothing about WHO holds it. The rest of the trust chain
+  // — the viewer still owns that org, the audit row is still live, the target
+  // still holds that exact non-owner seat, and the scope is pinned to that ONE
+  // org — runs server-side on every request in lib/org/preview-role-session.ts
+  // (`resolveLivePreviewRole`), which requireEditor()/requireVa() call. Edge has
+  // no Prisma, so it cannot run here.
+  //
+  // Writes stay blocked throughout: the non-GET wall
+  // (lib/community/mutation-guard.ts) already refuses every mutating /api
+  // request while this cookie is present.
+  const previewRoleClaim = await verifyPreviewRoleToken(
+    req.cookies.get(PREVIEW_ROLE_COOKIE)?.value,
+  );
+  const previewingEditorSeat =
+    previewRoleClaim?.role === "EDITOR" ||
+    previewRoleClaim?.role === "HEAD_EDITOR";
+  const previewingVaSeat = previewRoleClaim?.role === "VA";
+
   // ── Editor route protection ─────────────────────────────────────────────────
   // Video-EDITOR staff accounts (a BrandTeamMember with role="EDITOR") see ONLY
   // the editor dashboard. Identity is derived from the JWT's `teamMemberships`
@@ -471,26 +516,26 @@ export async function middleware(req: NextRequest) {
       // longer a dead shell. The flag ADDS creator surfaces; it never removes
       // editor access. Undefined/false ⇒ still fully confined (regression
       // default). Everything OUTSIDE the page set + API allowlist (e.g.
-      // /api/brand, /api/admin, /api/ultra/va-invites) stays 403'd.
+      // /api/brand, /api/admin) stays 403'd.
       // isCreatorBootstrapApi (enable-creator) is exempt UNCONDITIONALLY —
       // BEFORE the flag check — so an UNFLAGGED editor can make the opt-in call.
       const editorCreatorExempt =
         isCreatorBootstrapApi ||
         ((isCreatorPage || isCreatorApi) && token?.isCreatorEnabled === true);
-      // isVaInviteAcceptSurface: an EDITOR/HEAD_EDITOR invited as a VA must
-      // reach the invite landing page + accept POST (same exemption as the VA
-      // block below) instead of being bounced to /editor / 403'd.
-      // isDiscordLinkSurface: an editor MUST reach the identity-link routes or
-      // they can never be paid and (once Discord is configured) can never claim
-      // a job. See the definition above for why it is exactly two GET routes
-      // and what stays closed.
+      // Org-CONTENT APIs (Resources + Courses/Recorded calls). The editor's own
+      // /editor/resources + /editor/recorded-calls pages call these; the pages
+      // themselves are inside /editor so they need no exemption. Scoping to the
+      // editor's own org is done server-side by requireOrgLeader — this only
+      // opens the edge. See lib/org/staff-content-access.ts.
+      // isTeamInviteAcceptSurface: an existing editor accepting a SECOND org's
+      // team invite (multi-seat) must reach the landing page + accept POST.
       if (
         !isEditorSurface &&
         !isAuthApi &&
         !adminActingAs &&
-        !isVaInviteAcceptSurface &&
-        !isDiscordLinkSurface &&
-        !editorCreatorExempt
+        !isTeamInviteAcceptSurface &&
+        !editorCreatorExempt &&
+        !isStaffOrgContentApi(pathname)
       ) {
         if (pathname.startsWith("/api/")) {
           return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -498,8 +543,21 @@ export async function middleware(req: NextRequest) {
         return NextResponse.redirect(new URL("/editor", req.url));
       }
     } else if (isEditorPage || isEditorApi) {
-      // Non-editor reaching the editor surface.
-      if (!adminActingAs) {
+      // Non-editor reaching the editor surface. An owner previewing an editor
+      // seat (verified above) is admitted here — that IS the feature.
+      //
+      // So is a live read-only "View as" (rc_impersonate): a leader viewing one
+      // of their own members must see that member's editing workspace (owner,
+      // 2026-08-23). Cookie PRESENCE is all Edge can check (no Prisma here) and
+      // is all that is needed — it only declines to redirect. The real decision
+      // is `requireEditor()` server-side, which resolves the member's seats
+      // FENCED to the one bound org and 403s a member with no seat there. The
+      // non-GET wall above already keeps every such request read-only.
+      if (
+        !adminActingAs &&
+        !previewingEditorSeat &&
+        !req.cookies.has(IMPERSONATION_COOKIE)
+      ) {
         if (!token) {
           if (isEditorPage) {
             const loginUrl = new URL("/login", req.url);
@@ -530,10 +588,8 @@ export async function middleware(req: NextRequest) {
   //    403'd (API); anonymous page hits go to /login.
   const isVaPage = pathname === "/va" || pathname.startsWith("/va/");
   const isVaApi = pathname.startsWith("/api/va");
-  // The VA-invite accept surface (isVaInviteAcceptSurface, defined above the
-  // editor gate so both blocks share it) is exempted below: an EXISTING VA
-  // accepting a SECOND creator's invite hits paths OUTSIDE /va|/api/va and
-  // would otherwise be bounced/403'd by the VA confinement.
+  // The public ICS feed (isPublicCalendarFeed, defined above) bypasses the VA
+  // blanket for its EXACT GET path only — token-authed in the route.
   {
     const token = await getToken({
       req,
@@ -557,33 +613,31 @@ export async function middleware(req: NextRequest) {
       // creator account (`isCreatorEnabled`) keeps /va AND gains the creator
       // surfaces — the creator PAGES (isCreatorPage) AND the allowlisted creator
       // DATA APIs (isCreatorApi). Undefined/false ⇒ still fully confined.
-      // Everything outside the page set + API allowlist (incl. /api/ultra/
-      // va-invites — VA management — /api/brand, /api/admin) stays 403'd.
+      // Everything outside the page set + API allowlist (incl. /api/brand,
+      // /api/admin) stays 403'd.
       // isCreatorBootstrapApi (enable-creator) is exempt UNCONDITIONALLY — BEFORE
       // the flag check — so an UNFLAGGED VA can make the opt-in call.
       const vaCreatorExempt =
         isCreatorBootstrapApi ||
         ((isCreatorPage || isCreatorApi) && token?.isCreatorEnabled === true);
-      // isDiscordLinkSurface: mirrors the editor block. A VA who has opted into
-      // a creator account meets the same OPTIONAL "Join the Ripple Discord"
-      // step every creator sees, and it would 403 on day one otherwise. Same
-      // two GET routes, same self-row-only argument.
+      // Org-CONTENT APIs — same exemption as the editor block above; the VA's
+      // /va/resources + /va/recorded-calls pages live inside /va and call these.
       if (
         !isVaSurface &&
         !isAuthApi &&
         !adminActingAs &&
-        !isVaInviteAcceptSurface &&
-        !isDiscordLinkSurface &&
-        !vaCreatorExempt
+        !vaCreatorExempt &&
+        !isStaffOrgContentApi(pathname)
       ) {
         if (pathname.startsWith("/api/")) {
           return NextResponse.json({ error: "Forbidden" }, { status: 403 });
         }
         return NextResponse.redirect(new URL("/va", req.url));
       }
-    } else if (isVaPage || isVaApi) {
-      // Non-VA reaching the VA surface.
-      if (!adminActingAs) {
+    } else if (!isPublicCalendarFeed && (isVaPage || isVaApi)) {
+      // Non-VA reaching the VA surface. An owner previewing a VA seat (verified
+      // above) is admitted here — that IS the feature.
+      if (!adminActingAs && !previewingVaSeat) {
         if (!token) {
           if (isVaPage) {
             const loginUrl = new URL("/login", req.url);

@@ -482,14 +482,14 @@ export async function sendFeedbackMessage(
     color: 0xf59e0b, // amber: a learning resource, not an alert
     fields: [
       { name: "Creator", value: clamp(info.creatorName, 1024), inline: true },
-      { name: "Campaign", value: clamp(info.campaignName, 1024), inline: true },
+      { name: "UGC Deal", value: clamp(info.campaignName, 1024), inline: true },
       ...(info.caption
         ? [{ name: "Caption", value: clamp(info.caption, 1024), inline: false }]
         : []),
     ],
     ...(info.thumbnailUrl ? { thumbnail: { url: info.thumbnailUrl } } : {}),
     footer: {
-      text: "Shared with everyone on this campaign so the whole team can learn from it",
+      text: "Shared with everyone on this UGC deal so the whole team can learn from it",
     },
   };
   const res = await httpRequest<{ id: string }>(

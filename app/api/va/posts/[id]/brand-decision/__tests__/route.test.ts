@@ -60,10 +60,6 @@ const mockNotifyEditors = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/notification-service", () => ({
   notifyEditorsRevisionRequested: (...a: unknown[]) => mockNotifyEditors(...a),
 }));
-// TOMBSTONE (2026-08-08): `vi.mock("@/lib/va/warmup-reminder", …)` lived here —
-// the module went with the in-app warmup product. `mockCancelWarmup` survives as
-// the tripwire for the inverted assertion below.
-const mockCancelWarmup = vi.hoisted(() => vi.fn());
 const mockCancelReminder = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/queue", () => ({
   cancelPostReminderJob: (...a: unknown[]) => mockCancelReminder(...a),
@@ -103,6 +99,10 @@ function heldPost(overrides: Record<string, unknown> = {}) {
     description: "Nike spring cut",
     script: "hook / body / cta",
     scheduledAt: new Date("2026-07-10T15:00:00.000Z"),
+    // The editor's delivered cut. Stamped onto the ledger row as
+    // `supersededVideoId` so this round's cut survives the next delivery
+    // overwriting `editedVideoId`.
+    editedVideoId: "edited-cut-1",
     // Non-Ultra by default (manually-created / non-script). Ultra tests override
     // with a Date to exercise the scoped revision video-clear (Fix #2).
     ultraScriptDroppedAt: null,
@@ -132,7 +132,6 @@ beforeEach(() => {
   mockPrisma.user.findUnique.mockResolvedValue({ name: "Val the VA", email: "val@org.com" });
   mockHandleApprovalDecision.mockResolvedValue({ success: true });
   mockNotifyEditors.mockResolvedValue(undefined);
-  mockCancelWarmup.mockResolvedValue(undefined);
   mockCancelReminder.mockResolvedValue(undefined);
   // Default: the held post is non-Ultra → no pool task → re-open is a no-op that
   // commits with the revision. The tx runs its callback against the same client.
@@ -427,10 +426,6 @@ describe("brand-decision — NEEDS_CHANGES routes to the editor, never schedules
     expect(mockNotifyEditors).toHaveBeenCalledWith(
       expect.objectContaining({ creatorUserId: "cA", postId: POST_ID }),
     );
-    // TOMBSTONE + INVERSION (2026-08-08): a revision used to cancel the VA
-    // warmup reminders as well (`cancelVaWarmupReminderJobs(postId)`). Gone with
-    // the in-app warmup product; only the creator pre-publish reminder is left.
-    expect(mockCancelWarmup).not.toHaveBeenCalled();
     expect(mockCancelReminder).toHaveBeenCalledWith(POST_ID);
   });
 
@@ -521,29 +516,6 @@ describe("brand-decision — NEEDS_CHANGES routes to the editor, never schedules
     );
   });
 
-  // ── Inc 8 fix #2: the revision video-clear is SCOPED to Ultra script rows ──
-  // The clear lets the editor's re-exported READY file re-fill the row. A
-  // non-Ultra / non-script post has NO READY re-import path, so clearing its
-  // videoId on a revision would strand the video forever — it must stay attached.
-  it("INC8 FIX 2: an ULTRA script row (ultraScriptDroppedAt set) CLEARS videoId + filledFromDriveAt", async () => {
-    mockPrisma.scheduledPost.findFirst.mockResolvedValue(
-      heldPost({ ultraScriptDroppedAt: new Date("2026-07-07T09:00:00.000Z") }),
-    );
-
-    const res = await call(POST_ID, { action: "NEEDS_CHANGES", note: "re-cut the intro" });
-    expect(res.status).toBe(200);
-
-    const patch = updateManyCallWith("creativePhase");
-    expect(patch).toBeTruthy();
-    // Both the video FK and its provenance stamp are dropped so the RUGC-code
-    // re-import doesn't fail closed on the "already-filled" hold.
-    expect(patch.data).toMatchObject({ videoId: null, filledFromDriveAt: null });
-    expect(Object.prototype.hasOwnProperty.call(patch.data, "videoId")).toBe(true);
-    expect(Object.prototype.hasOwnProperty.call(patch.data, "filledFromDriveAt")).toBe(true);
-    // The footage reset still applies alongside the clear.
-    expect(patch.data).toMatchObject({ creativePhase: "EDITING", editorState: "NOT_STARTED" });
-  });
-
   it("INC8 FIX 2: a NON-Ultra post (ultraScriptDroppedAt null) KEEPS its video through the revision", async () => {
     // Default heldPost() is non-Ultra (ultraScriptDroppedAt null).
     const res = await call(POST_ID, { action: "NEEDS_CHANGES", note: "re-cut the intro" });
@@ -574,8 +546,55 @@ describe("brand-decision — durable PostRevisionEvent ledger", () => {
         note: "tighten the hook",
         requestedByUserId: "va1",
         brandId: "brand-1",
+        // THE ROUND: editRevisionCount was 1, so this row opens round 2 — the
+        // same 2 the guarded write above bumped the column to.
+        revisionNumber: 2,
+        // THE CUT IT REJECTS: without this the next delivery overwrites
+        // `editedVideoId` and round 2's predecessor becomes unidentifiable.
+        supersededVideoId: "edited-cut-1",
       },
     });
+  });
+
+  it("the round number is the post's editRevisionCount AFTER the bump, not a running row count", async () => {
+    // A post that has already been round-tripped four times by the OLD
+    // (pre-numbering) flow: `editRevisionCount` says 4 even though the ledger
+    // may hold no rows at all. The next round is 5 — never "row 1".
+    mockPrisma.scheduledPost.findFirst.mockResolvedValue(
+      heldPost({ editRevisionCount: 4 }),
+    );
+
+    await call(POST_ID, { action: "NEEDS_CHANGES", note: "again" });
+
+    expect(mockPrisma.postRevisionEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ revisionNumber: 5 }),
+    });
+  });
+
+  it("no delivered cut → supersededVideoId is null, never a placeholder", async () => {
+    mockPrisma.scheduledPost.findFirst.mockResolvedValue(
+      heldPost({ editedVideoId: null }),
+    );
+
+    await call(POST_ID, { action: "NEEDS_CHANGES", note: "redo" });
+
+    expect(mockPrisma.postRevisionEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ supersededVideoId: null }),
+    });
+  });
+
+  it("DOUBLE SUBMIT: the unique index rejects the second round → 409, never a 500", async () => {
+    mockPrisma.postRevisionEvent.create.mockRejectedValue(
+      Object.assign(new Error("Unique constraint failed"), {
+        code: "P2002",
+        meta: { target: ["scheduledPostId", "revisionNumber"] },
+      }),
+    );
+
+    const res = await call(POST_ID, { action: "NEEDS_CHANGES", note: "twice" });
+
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe("This revision was already sent.");
   });
 
   it("NEEDS_CHANGES with no note → event note is null (never undefined/empty string)", async () => {

@@ -18,83 +18,104 @@ test.describe('Dashboard', () => {
     ).toBeVisible({ timeout: 10_000 });
 
     await expect(
-      page.getByText("Here's your content performance at a glance."),
+      page.getByText("Here's your content performance overview."),
     ).toBeVisible();
   });
 
   test('dashboard shows metric stat cards', async ({ page }) => {
     await page.waitForLoadState('networkidle');
 
-    await expect(page.getByText('Total Posted')).toBeVisible({ timeout: 10_000 });
+    // Labels come from the stat-card array at app/dashboard/page.tsx:861.
+    // "Total Posted" / "Total Views" / "This Week" are gone — the first two
+    // dropped the "Total" prefix, and "This Week" was replaced by
+    // "Via Ripple (7d)", which counts only posts Ripple published.
+    await expect(page.getByText('Posted', { exact: true })).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText('Scheduled', { exact: true })).toBeVisible();
-    await expect(page.getByText('Total Views').first()).toBeVisible();
-    await expect(page.getByText('Earnings', { exact: true })).toBeVisible();
-    await expect(page.getByText('This Week')).toBeVisible();
-    await expect(page.getByText('Failed')).toBeVisible();
+    await expect(page.getByText('Via Ripple (7d)')).toBeVisible();
+    await expect(page.getByText('Videos', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Earnings', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Failed', { exact: true })).toBeVisible();
   });
 
   test('Views by Campaign section renders with range toggle buttons', async ({ page }) => {
     await page.waitForLoadState('networkidle');
 
     // Section heading is visible
-    await expect(page.getByText('Views by Campaign')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('Views by UGC Deal')).toBeVisible({ timeout: 10_000 });
 
-    // The three range toggle buttons are present
-    const btn7d = page.getByRole('button', { name: '7d' });
-    const btn30d = page.getByRole('button', { name: '30d' });
-    const btn90d = page.getByRole('button', { name: '90d' });
-
-    await expect(btn7d).toBeVisible();
-    await expect(btn30d).toBeVisible();
-    await expect(btn90d).toBeVisible();
+    // The per-card 7d/30d/90d toggle is GONE (owner 2026-07-21, see
+    // app/dashboard/page.tsx:612). ONE page-level range row now drives every
+    // windowed card: 1d · 1w · 2w · 1m · All time · Custom.
+    await expect(page.getByRole('button', { name: '1d', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '1w', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'All time' })).toBeVisible();
   });
 
   test('Views by Campaign range toggle changes active button', async ({ page }) => {
     await page.waitForLoadState('networkidle');
 
-    await expect(page.getByText('Views by Campaign')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('Views by UGC Deal')).toBeVisible({ timeout: 10_000 });
 
-    // Default active range is 30d — click 7d and check it becomes active (blue bg)
-    const btn7d = page.getByRole('button', { name: '7d' });
-    await btn7d.click();
+    // Selection is announced with `aria-pressed`, not a Tailwind colour class.
+    // The old assertion keyed on `bg-blue-600`, which is a design token the v2
+    // palette no longer uses — and a class name is presentation, exactly the
+    // kind of thing that rots. `aria-pressed` is the state itself.
+    const btn1w = page.getByRole('button', { name: '1w', exact: true });
+    await btn1w.click();
+    await expect(btn1w).toHaveAttribute('aria-pressed', 'true', { timeout: 5_000 });
 
-    // After click, the button should have blue styling (bg-blue-600 class)
-    await expect(btn7d).toHaveClass(/bg-blue-600/, { timeout: 5_000 });
-
-    // Click 90d
-    const btn90d = page.getByRole('button', { name: '90d' });
-    await btn90d.click();
-    await expect(btn90d).toHaveClass(/bg-blue-600/, { timeout: 5_000 });
+    const btnAll = page.getByRole('button', { name: 'All time' });
+    await btnAll.click();
+    await expect(btnAll).toHaveAttribute('aria-pressed', 'true', { timeout: 5_000 });
   });
 
   test('Recent Activity section is visible', async ({ page }) => {
     await page.waitForLoadState('networkidle');
 
-    await expect(page.getByText('Recent Activity')).toBeVisible({ timeout: 10_000 });
+    // The "Recent Activity" HEADING is gone; the section it named is now
+    // "Top videos" + "Latest Posts" (owner correction 2026-07-20,
+    // app/dashboard/page.tsx:1087). The container keeps its
+    // data-tutorial="recent-activity" hook, which the driver.js tour targets —
+    // that is app-owned wiring, not copy, so it is the stable thing to assert.
+    await expect(page.locator('[data-tutorial="recent-activity"]')).toBeVisible({
+      timeout: 10_000,
+    });
   });
 
   test('Recent Activity section shows PostCards or empty state', async ({ page }) => {
     await page.waitForLoadState('networkidle');
 
-    await expect(page.getByText('Recent Activity')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('[data-tutorial="recent-activity"]')).toBeVisible({
+      timeout: 10_000,
+    });
 
-    // Either the empty state message or at least one post card is rendered.
-    // The empty state text appears when recentPosts.length === 0.
-    const emptyState = page.getByText('No recent posts found. Schedule your first post!');
-    const hasEmpty = await emptyState.isVisible();
+    // Latest Posts is the card that used to be the Recent Activity PostCards.
+    // PR #1501 replaced the centred poster (and the old "your creators'
+    // content syncs" sentence) with ChartEmpty. Pin the locator on the
+    // attribute, not the sentence: copy has already moved once, and
+    // ChartEmpty also appears on Top Videos / analytics bands, so this
+    // MUST stay scoped to the Latest Posts card.
+    const latestPosts = page.locator(
+      '[data-tutorial="recent-activity"] [data-dashboard-card="latestPosts"]',
+    );
+    await expect(latestPosts).toBeVisible();
 
-    if (!hasEmpty) {
-      // If there are posts, at least one PostCard container should exist.
-      // PostCards render inside the "space-y-3" container under Recent Activity.
-      const activitySection = page
-        .locator('[data-tutorial="recent-activity"]');
-      await expect(activitySection).toBeVisible();
+    const emptyState = latestPosts.locator('[data-chart-empty="true"]');
+    // Filled body is a <ul> of LatestPostRow <li>s. The old PostCard
+    // stack (space-y-3 children) is gone, so a class-name locator here
+    // would be as dead as the sentence above.
+    const postItems = latestPosts.locator('ul > li');
 
-      // At least one child element exists in the posts list
-      const postItems = activitySection.locator('.space-y-3 > *');
-      await expect(postItems.first()).toBeVisible();
-    } else {
+    // Self-fetch: loading shows a spinner, not either of these. Wait until
+    // the card settles before branching, or `hasEmpty` is always false.
+    await expect(emptyState.or(postItems.first())).toBeVisible({
+      timeout: 10_000,
+    });
+
+    if (await emptyState.isVisible()) {
       await expect(emptyState).toBeVisible();
+    } else {
+      await expect(postItems.first()).toBeVisible();
     }
   });
 
@@ -122,11 +143,19 @@ test.describe('Dashboard', () => {
     await expect(driverPopover).not.toBeVisible({ timeout: 3_000 });
   });
 
-  test('quick action links are visible', async ({ page }) => {
+  test('the creator nav offers the dashboard\'s onward links', async ({ page }) => {
     await page.waitForLoadState('networkidle');
 
-    await expect(page.getByText('Create Post').first()).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText('Campaigns').first()).toBeVisible();
-    await expect(page.getByText('Accounts').first()).toBeVisible();
+    // The dashboard's own "quick action" tiles (Create Post / Campaigns /
+    // Accounts) were removed — no source file renders them any more. The
+    // navigation they provided lives in the sidebar, so that is what this
+    // guards now. Note the labels: "Campaigns" is "UGC Deals" throughout, and
+    // the /dashboard item itself reads "Analytics" (PR #1460).
+    const nav = page.getByRole('navigation').first();
+    await expect(nav.getByRole('link', { name: 'Auto Poster' })).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(nav.getByRole('link', { name: 'Analytics' })).toBeVisible();
+    await expect(nav.getByRole('link', { name: 'Finances' })).toBeVisible();
   });
 });

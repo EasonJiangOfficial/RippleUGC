@@ -195,7 +195,7 @@ export function PostingCadenceCalendar({
                     return (
                       <div
                         key={ri}
-                        className="h-[13px] w-[13px] rounded-[3px]"
+                        className="h-[13px] w-[13px] rounded-sm"
                         aria-hidden
                       />
                     );
@@ -213,7 +213,7 @@ export function PostingCadenceCalendar({
                       data-count={cell.count}
                       data-date={cell.date}
                       title={label}
-                      className="h-[13px] w-[13px] rounded-[3px] outline-none ring-offset-1 transition-transform hover:scale-110 focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+                      className="h-[13px] w-[13px] rounded-sm outline-none ring-offset-1 transition-transform hover:scale-110 focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
                       style={{
                         background: bucketColor(bucket),
                         border: "1px solid var(--glass-border)",
@@ -252,7 +252,7 @@ export function PostingCadenceCalendar({
             {[0, 1, 2, 3, 4].map((b) => (
               <span
                 key={b}
-                className="h-[11px] w-[11px] rounded-[3px]"
+                className="h-[11px] w-[11px] rounded-sm"
                 style={{
                   background: bucketColor(b),
                   border: "1px solid var(--glass-border)",

@@ -58,7 +58,7 @@ interface ReviewRowProps {
 function ReviewRow({ icon, label, children }: ReviewRowProps) {
   return (
     <div className="flex items-start gap-3 py-3">
-      <div className="mt-0.5 text-[var(--color-primary)] shrink-0">{icon}</div>
+      <div className="mt-0.5 text-[var(--link)] shrink-0">{icon}</div>
       <div className="min-w-0 flex-1">
         <p className="text-xs uppercase tracking-wide text-themed-dim">{label}</p>
         <div className="mt-0.5 text-sm text-themed">{children}</div>
@@ -84,7 +84,7 @@ export function StepReview({
         icon={CheckCircle2}
         kicker="Step 7"
         title="Review &amp; finish"
-        sub="Here's your new campaign. Everything below is editable later from the campaign page. Finish now to start scheduling posts."
+        sub="Here's your new UGC deal. Everything below is editable later from the UGC deal page. Finish now to start scheduling posts."
       />
 
       <motion.div variants={stepItemVariants}>
@@ -97,7 +97,7 @@ export function StepReview({
                 aria-hidden
               />
             }
-            label="Campaign"
+            label="UGC Deal"
           >
             <span className="font-medium">{campaign.name}</span>
           </ReviewRow>
@@ -108,7 +108,7 @@ export function StepReview({
                 {hashtags.map((t, i) => (
                   <span
                     key={`${t}-${i}`}
-                    className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] text-[var(--color-primary)]"
+                    className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] text-[var(--link)]"
                   >
                     {t}
                   </span>
@@ -132,9 +132,8 @@ export function StepReview({
 
           <ReviewRow icon={<Share2 className="h-4 w-4" />} label="Accounts">
             <span className="text-themed-muted">
-              {fulfilment === "BOOSTED"
-                ? BOOSTED_EMPTY_ACCOUNTS_COPY
-                : "Accounts you connected are linked to this campaign. Add more anytime from the campaign page."}
+              Accounts you connected are linked to this UGC deal. Add more anytime
+              from the UGC deal page.
             </span>
           </ReviewRow>
         </Card>
@@ -143,7 +142,7 @@ export function StepReview({
       <StepError message={boostError ?? null} />
 
       <StepActions
-        primaryLabel="Go to campaign"
+        primaryLabel="Go to UGC deal"
         onPrimary={onFinish}
         primaryDisabled={fulfilment === null}
         loading={finishing}

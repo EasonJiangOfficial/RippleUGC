@@ -104,7 +104,7 @@ export function JoinStepBasics({
         icon={Folders}
         kicker="Step 2"
         title="Name & color"
-        sub="This campaign was seeded from the group you're joining. Rename it or pick a different color if you'd like. It's yours to edit."
+        sub="This UGC deal was seeded from the group you're joining. Rename it or pick a different color if you'd like. It's yours to edit."
       />
 
       <motion.div variants={stepItemVariants}>
@@ -114,7 +114,7 @@ export function JoinStepBasics({
               htmlFor="join-campaign-name"
               className="block text-sm font-medium text-themed-muted mb-2"
             >
-              Campaign name
+              UGC Deal name
             </label>
             <input
               id="join-campaign-name"
@@ -126,7 +126,7 @@ export function JoinStepBasics({
                 if (e.key === "Enter") void handleContinue();
               }}
               placeholder="e.g. Study Content, Fitness Clips…"
-              className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all"
+              className="w-full bg-[var(--surface-hover)] border border-themed focus:border-[var(--color-primary)] rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all"
               autoFocus
             />
           </div>
@@ -145,7 +145,7 @@ export function JoinStepBasics({
                   className={cn(
                     "h-9 w-9 rounded-full flex items-center justify-center transition-transform",
                     color === c
-                      ? "ring-2 ring-offset-2 ring-[var(--color-primary)] ring-offset-white dark:ring-offset-black scale-110"
+                      ? "ring-2 ring-offset-2 ring-[var(--color-primary)] ring-offset-[var(--background)] scale-110"
                       : "hover:scale-105",
                   )}
                   style={{ backgroundColor: c }}

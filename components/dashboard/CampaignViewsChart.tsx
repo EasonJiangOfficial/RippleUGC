@@ -35,18 +35,27 @@ export function CampaignViewsChart({ campaigns, data }: CampaignViewsChartProps)
       <ResponsiveContainer width="100%" height={220}>
         <LineChart
           data={data}
-          margin={{ top: 4, right: 4, left: -20, bottom: 0 }}
+          margin={{ top: 4, right: 4, left: 0, bottom: 0 }}
         >
-          {/* The graticule, not a dashed decoration: solid hairlines in the
-              chart-grid token, the same texture the display surfaces use. */}
-          <CartesianGrid stroke="var(--chart-grid)" />
+          <CartesianGrid
+            strokeDasharray="3 3"
+            stroke="var(--chart-grid)"
+          />
           <XAxis
             dataKey="date"
             tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
             axisLine={false}
             tickLine={false}
           />
+          {/* The gutter is sized from the tick labels, not guessed. The old
+              `margin.left: -20` reclaimed dead space by shrinking recharts'
+              fixed 60px default, which is right for short ticks and wrong for
+              long ones: a 7-digit view count ("1400000") overflowed the plot
+              edge and lost its leading digits at EVERY width, not only 390.
+              `width="auto"` gives back the space when ticks are short and
+              takes only what it needs when they are long. */}
           <YAxis
+            width="auto"
             tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
             axisLine={false}
             tickLine={false}
@@ -55,11 +64,11 @@ export function CampaignViewsChart({ campaigns, data }: CampaignViewsChartProps)
             cursor={{ stroke: "var(--color-primary)", strokeWidth: 1 }}
             contentStyle={{
               background: "var(--surface)",
-              border: "1px solid var(--border-strong)",
-              borderRadius: 0,
+              border: "1px solid var(--glass-border)",
+              borderRadius: "var(--radius-control)",
               color: "var(--glass-text)",
-              fontSize: 12.5,
-              fontVariantNumeric: "tabular-nums",
+              fontSize: 12,
+              boxShadow: "var(--shadow-overlay)",
             }}
             formatter={(value, name) => {
               const campaign = campaigns.find((c) => c.id === name);

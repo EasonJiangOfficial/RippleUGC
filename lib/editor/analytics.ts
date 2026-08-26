@@ -13,6 +13,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { EDITOR_STAFF_ROLES } from "@/lib/editor/session";
+import { resolveDisplayImage } from "@/lib/resolve-image";
 
 /** One editor's identity for the productivity table. */
 export interface EditorMeta {
@@ -166,12 +167,19 @@ export async function getEditorProductivity(
 
   if (editorMemberships.length === 0) return [];
 
-  const editors: EditorMeta[] = editorMemberships.map((m) => ({
-    userId: m.userId,
-    name: m.user.name,
-    email: m.user.email,
-    image: m.user.image,
-  }));
+  // Resolved HERE, at the one place the editor list is built, so the
+  // `image: editor.image` further down carries the resolved value for free.
+  // A bare `avatars/<id>/profile.jpg` key in an <img src> resolves against the
+  // current route and 404s to a broken-image glyph; these rows render as
+  // avatars in LeaderEditorOverviewView -> AssignedPersonCard.
+  const editors: EditorMeta[] = await Promise.all(
+    editorMemberships.map(async (m) => ({
+      userId: m.userId,
+      name: m.user.name,
+      email: m.user.email,
+      image: await resolveDisplayImage(m.user.image),
+    })),
+  );
   const editorIds = editors.map((e) => e.userId);
 
   const rows = await prisma.scheduledPost.findMany({

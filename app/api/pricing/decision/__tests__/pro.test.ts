@@ -198,28 +198,4 @@ describe("POST /api/pricing/decision/pro", () => {
     expect(res.status).toBe(404);
   });
 
-  it("Q17 — a managed creator with a NULL subscription reaches checkout (the B1 block is gone)", async () => {
-    // ⚠️ REVERSED BY spec Q17. This asserted a 400 for an ULTRA user, because
-    // approval NULLed `stripeSubscriptionId` and the `sub_`-prefix "already
-    // subscribed" check therefore could not see a comped managed creator — so
-    // without a block they could double-bill on top of a free tier.
-    //
-    // With ULTRA deleted there is nothing to double-bill on top of; PRO/MAX IS
-    // the managed service now, and this checkout is how a managed creator pays
-    // for it. `lib/stripe/checkout-guard.ts` is deleted along with the tier.
-    mockUserFindUnique.mockResolvedValue({
-      id: "u1",
-      email: "managed@test.com",
-      name: "Managed Creator",
-      plan: "FREE",
-      stripeCustomerId: "cus_managed",
-      stripeSubscriptionId: null,
-      trialDecisionMade: true,
-    });
-
-    const res = await POST(makeReq({ interval: "yearly" }));
-
-    expect(res.status).toBe(200);
-    expect(mockCheckoutCreate).toHaveBeenCalledTimes(1);
-  });
 });

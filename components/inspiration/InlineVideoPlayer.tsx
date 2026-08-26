@@ -221,7 +221,7 @@ function isPermanentlyUnsupported(state: ProbeState | null, reason: string | und
  *  flatly wrong for the most common real failure and is never repeated. */
 function unavailableMessage(platform: string, reason: string | undefined): string {
   if (reason === "tiktok-mirror-failed") {
-    return "This TikTok couldn't be downloaded right now. It may be temporary. Try again in a bit.";
+    return "This TikTok couldn't be downloaded right now. It may be temporary, so try again in a bit.";
   }
   if (reason === "preparing-timeout") {
     // NEVER "check back in a minute" again. That copy PROMISED the mirror was

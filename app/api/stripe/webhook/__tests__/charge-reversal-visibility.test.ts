@@ -126,9 +126,11 @@ vi.mock("@/lib/portfolio/lifecycle", () => ({
 }));
 vi.mock("@/lib/portfolio/queue", () => ({ enqueuePortfolioJob: vi.fn() }));
 const mockRecordAlert = vi.fn();
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+  }),
+);
 
 import { POST } from "../route";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";

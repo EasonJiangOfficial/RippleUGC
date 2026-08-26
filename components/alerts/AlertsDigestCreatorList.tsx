@@ -59,6 +59,7 @@ import {
   type DigestMutationGuard,
 } from "./useDigestMutationGuard";
 import type { AlertsVariant } from "./useUnreadAlerts";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 interface DiscordStatus {
   connected: boolean;
@@ -581,13 +582,12 @@ export function AlertsDigestCreatorList({
                   className="flex items-center justify-between gap-3 px-2 py-2 transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
                 >
                   <div className="flex min-w-0 items-center gap-2">
-                    {/* ui/Avatar — this row hand-rolled the img/initials pair
-                        that the Wave 0 primitive exists to replace. */}
-                    <Avatar
-                      name={c.name}
-                      fallback={c.email}
-                      src={c.image}
-                      size={24}
+                    <UserAvatar
+                      image={c.image}
+                      name={displayName}
+                      alt={displayName}
+                      className="h-6 w-6 shrink-0 rounded-full"
+                      fallbackClassName="text-[10px]"
                     />
                     <div className="min-w-0">
                       <p className="truncate text-body-sm text-themed">

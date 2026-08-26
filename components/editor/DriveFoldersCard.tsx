@@ -211,8 +211,8 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
   return (
     <section className="surface-card space-y-5 p-6">
       <div className="flex items-center gap-2">
-        <HardDrive size={18} className="text-themed-muted" aria-hidden="true" />
-        <h2 className="text-heading-3 text-themed">Drive folders</h2>
+        <HardDrive size={18} className="text-themed-muted" />
+        <h2 className="text-body-sm text-themed">Drive folders</h2>
       </div>
       <p className="max-w-2xl text-body-sm text-themed-muted">
         Change which Google Drive folders the auto-poster watches for this
@@ -221,8 +221,8 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
       </p>
 
       {configs.length === 0 ? (
-        <p className="text-body-sm text-themed-muted">
-          This creator has no Drive-watched campaigns yet.
+        <p className="text-sm text-themed-muted">
+          This creator has no Drive-watched UGC deals yet.
         </p>
       ) : (
         <div className="space-y-6">

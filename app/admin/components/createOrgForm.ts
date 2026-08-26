@@ -47,7 +47,7 @@ export function accountNoun(orgType: OrgTypeOption): "Community" | "Brand" {
 export function accountDescription(orgType: OrgTypeOption): string {
   return isCommunityOrgType(orgType)
     ? "Metrics-only leader org (no posting, payouts, or pay-cycles)."
-    : "Full brand suite: campaigns, posting, and creator payouts.";
+    : "Full brand suite: UGC deals, posting, and creator payouts.";
 }
 
 /**

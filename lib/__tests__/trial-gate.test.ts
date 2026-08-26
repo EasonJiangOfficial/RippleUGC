@@ -1,18 +1,16 @@
 /**
  * Tests for the trial-end forced pricing decision gate (lib/trial-gate.ts).
  *
- * The rule: a user who has spent the trial's 5 free videos and who has not yet
+ * The rule: a user who has POSTED ALL FIVE of their free videos and has not yet
  * made a pricing decision must be gated to /pricing/decide. The trial is never
  * auto-downgraded — gating keys off the post budget + decision flag, not the
  * `plan` value (a spent trial keeps plan: "MAX").
  *
- * ═══ THE 7-DAY BOUND IS GONE (owner ruling, 2026-08-15) ════════════════════
- * Verbatim: *"for trial contradctions fix them it should be 5 free psots"*.
- * The assertions in this file that used to pin the DATE trigger as correct are
- * INVERTED, not deleted — each now proves the clock does NOT fire, so a
- * reintroduced `trialEndsAt <= now` fails here rather than silently passing a
- * guard that can no longer fail. See also the "THE CLOCK MUST NOT COME BACK"
- * block at the foot of this file.
+ * ⚠️ UPDATED FOR THE OWNER RULING (2026-08-15): *"for trial contradctions fix
+ * them it should be 5 free psots"*. These cases used to fire on
+ * `trialEndsAt <= now`. There is no clock; `trialEndsAt` is only the MARKER
+ * that an account HAS a trial, so the fixtures that mean "the trial is over"
+ * now carry a spent budget rather than only a past date.
  */
 import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
@@ -26,11 +24,20 @@ import {
 } from "@/lib/trial-gate";
 
 const NOW = new Date("2026-05-21T12:00:00Z");
-// ⚠️ PAST/FUTURE no longer mean "expired"/"active" — a date ends nothing. They
-// are kept ONLY so the inverted cases can prove the answer is the same on both
-// sides of `trialEndsAt`.
-const PAST = new Date("2026-05-14T12:00:00Z"); // before `now`
-const FUTURE = new Date("2026-05-28T12:00:00Z"); // after `now`
+const PAST = new Date("2026-05-14T12:00:00Z"); // a past MARKER, not an expiry
+const FUTURE = new Date("2026-05-28T12:00:00Z"); // a future MARKER
+
+/**
+ * A spent trial budget: five settled posts, the shape EFFECTIVE_PLAN_SELECT
+ * produces. ⚠️ SINCE THE OWNER RULING (2026-08-15) A PAST `trialEndsAt` NO
+ * LONGER ENDS A TRIAL — the trial is five posted videos and `trialEndsAt` is
+ * only the marker that one exists. Every fixture below that means "this trial
+ * is over" therefore carries this, not just a past date.
+ */
+const SPENT = Array.from({ length: 5 }, (_, i) => ({
+  createdAt: new Date(2026, 0, i + 1),
+}));
+
 
 function user(overrides: Partial<TrialGateUser> = {}): TrialGateUser {
   return {
@@ -43,35 +50,23 @@ function user(overrides: Partial<TrialGateUser> = {}): TrialGateUser {
   };
 }
 
-/** A trial whose `trialEndsAt` is in the future. Only the COUNT ever gates. */
-function trialing(overrides: Partial<TrialGateUser> = {}): TrialGateUser {
-  return user({ trialEndsAt: FUTURE, ...overrides });
-}
-
-// ⚠️ INVERTED, NOT DELETED (2026-08-15). Every case below used to assert that a
-// PAST `trialEndsAt` GATES. It no longer does, and these are the assertions that
-// go red if anyone puts the clock back.
-describe("needsTrialDecision — a PAST trialEndsAt does NOT gate", () => {
-  it("does not gate a past-trialEndsAt user who has posted nothing", () => {
-    expect(needsTrialDecision(user(), NOW)).toBe(false);
+describe("needsTrialDecision — gate fires", () => {
+  it("gates a user who has posted all five free videos and has not decided (plan still MAX)", () => {
+    expect(needsTrialDecision(user({ scheduledPosts: SPENT }), NOW)).toBe(true);
   });
 
-  it("does not gate one whose plan reads FREE either", () => {
-    // A FREE stored plan is walled off by `needsFreePlanUpgrade`, which is a
-    // separate predicate — not by a trial clock that no longer exists.
-    expect(needsTrialDecision(user({ plan: "FREE" }), NOW)).toBe(false);
-  });
-
-  it("does not gate at the exact instant trialEndsAt equals now", () => {
-    expect(needsTrialDecision(user({ trialEndsAt: NOW }), NOW)).toBe(false);
-  });
-
-  it("STILL gates a past-trialEndsAt user once the 5 videos are spent", () => {
-    // The date is irrelevant in BOTH directions: it neither fires the gate nor
-    // suppresses it. Only the count decides.
+  it("gates a spent-budget user even if their plan reads FREE", () => {
+    // Defensive: keying off plan would miss this; the rule keys off the budget.
     expect(
-      needsTrialDecision(user({ trialPostsPublished: TRIAL_FREE_POSTS }), NOW),
+      needsTrialDecision(user({ plan: "FREE", scheduledPosts: SPENT }), NOW),
     ).toBe(true);
+  });
+
+  it("gates on the FIFTH video, not the sixth", () => {
+    expect(
+      needsTrialDecision(user({ scheduledPosts: SPENT.slice(0, 4) }), NOW),
+    ).toBe(false);
+    expect(needsTrialDecision(user({ scheduledPosts: SPENT }), NOW)).toBe(true);
   });
 });
 
@@ -224,14 +219,14 @@ describe("needsTrialDecision — the COUNT is the only trigger", () => {
 });
 
 describe("needsTrialDecision — decision precedence", () => {
-  it("a made decision overrides an expired trial", () => {
-    const decided = user({ trialEndsAt: PAST, trialDecisionMade: true });
+  it("a made decision overrides a spent trial", () => {
+    const decided = user({ scheduledPosts: SPENT, trialDecisionMade: true });
     expect(needsTrialDecision(decided, NOW)).toBe(false);
   });
 
   it("a subscription overrides a not-yet-made decision", () => {
     const subbed = user({
-      trialEndsAt: PAST,
+      scheduledPosts: SPENT,
       trialDecisionMade: false,
       stripeSubscriptionId: "sub_paid",
     });

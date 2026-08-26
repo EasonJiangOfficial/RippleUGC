@@ -15,16 +15,16 @@ export default function BrandApprovalsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-themed flex items-center gap-2">
-          <ClipboardCheck className="h-6 w-6 text-[var(--color-primary)]" />
+        <h1 className="text-heading-3 text-themed flex items-center gap-2">
+          <ClipboardCheck className="h-6 w-6 text-themed-dim" />
           Post{" "}
-          <span className="font-display italic text-[var(--color-primary)]">
+          <span className="text-themed-muted">
             approvals
           </span>
         </h1>
         <p className="mt-1 text-sm text-themed-muted">
           Review and approve creator posts before they publish. Held posts come
-          from campaigns where you&apos;ve enabled approval.
+          from UGC deals where you&apos;ve enabled approval.
         </p>
       </div>
 

@@ -261,6 +261,44 @@ describe("AppLayout — onboarding-completion bounce", () => {
     expect(push).not.toHaveBeenCalledWith("/onboarding");
   });
 
+  it("does NOT redirect a BRAND-role seat on /editor when onboardingCompleted=false", async () => {
+    // /onboarding/brand is the org owner's tour. A staff seat cannot finish
+    // it, so the org-onboarding gate must leave /editor alone.
+    currentPathname.value = "/editor";
+    useSession.mockReturnValue({
+      data: { user: { id: "seat-1", role: "BRAND" } },
+      status: "authenticated",
+    });
+    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
+      jsonRes({ onboardingCompleted: false, role: "BRAND" }),
+    );
+
+    render(<AppLayout>content</AppLayout>);
+
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(global.fetch).not.toHaveBeenCalledWith("/api/user/profile");
+    expect(push).not.toHaveBeenCalledWith("/onboarding/brand");
+  });
+
+  it("does NOT redirect a BRAND-role seat on /va when onboardingCompleted=false", async () => {
+    currentPathname.value = "/va";
+    useSession.mockReturnValue({
+      data: { user: { id: "seat-1", role: "BRAND" } },
+      status: "authenticated",
+    });
+    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
+      jsonRes({ onboardingCompleted: false, role: "BRAND" }),
+    );
+
+    render(<AppLayout>content</AppLayout>);
+
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(global.fetch).not.toHaveBeenCalledWith("/api/user/profile");
+    expect(push).not.toHaveBeenCalledWith("/onboarding/brand");
+  });
+
   it("still redirects brands to /onboarding/brand when onboardingCompleted=false", async () => {
     currentPathname.value = "/brand/dashboard";
     useSession.mockReturnValue({

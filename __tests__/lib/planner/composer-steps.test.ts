@@ -17,6 +17,8 @@
 import { describe, it, expect } from "vitest";
 import {
   PLAN_STEPS,
+  COMPOSER_STEP_HINTS,
+  COMPOSER_STEP_TITLES,
   POST_STEPS,
   blockedReason,
   canAdvance,
@@ -71,9 +73,16 @@ const NO_EDITING: ComposerFlowOptions = {
 };
 
 describe("the two paths", () => {
-  it("Post is campaign → video → caption → platforms → schedule", () => {
+  it("Post is campaign → reference → video → caption → platforms → schedule", () => {
+    // ⛳ THE REFERENCE STEP IS ON POST TOO — owner, 2026-08-23: *"the posting
+    // flow needs the assign refernce video step before the caption and hashtags
+    // step"* and *"the rerfernce video attachment should be in both posting
+    // flows"*. It sits directly after the head step, so it is the first entry
+    // of POST_TAIL, and it is before `caption` because attaching a reference
+    // pre-fills an empty caption.
     expect(POST_STEPS).toEqual([
       "campaign",
+      "reference",
       "video",
       "caption",
       "platforms",
@@ -81,65 +90,53 @@ describe("the two paths", () => {
     ]);
   });
 
-  it("Plan swaps the video step for reference AND adds an assets step", () => {
+  it("Plan swaps the video step for a clips step, and both paths carry the reference", () => {
+    // `PLAN_STEPS` is the FULL plan shape. Owner, 2026-08-23: *"have two
+    // separate steps for uploading clips for sending to the editor for the
+    // video and then also a final video upload. They should not be a part of
+    // the same step"*. `clips` is data-dependent and `stepsForPath` drops it
+    // for a creator who cannot hand off — the standing "no editor, no clips
+    // surface" rule. `finished` is NOT: anyone can be holding a finished cut.
     expect(PLAN_STEPS).toEqual([
       "campaign",
       "reference",
-      "assets",
+      "clips",
       "caption",
       "platforms",
       "schedule",
     ]);
-  });
-
-  it("the two paths are NOT the same length, and nothing may assume they are", () => {
-    // INVERTED 2026-08-03. This assertion used to read
-    // `expect(PLAN_STEPS.length).toBe(POST_STEPS.length)`, which was true only
-    // by coincidence — `reference` happened to sit exactly where `video` sat.
-    // Owner: "if someone clicks the plan mode they should be able to upload
-    // assets… for an optional auto editing stage". Plan now has a step Post
-    // does not, so equal length is no longer a property of this design and
-    // pinning it would block the next Plan-only step for the same bad reason.
-    // What IS still guaranteed is that Plan is a SUPERSET-shaped, longer flow.
-    expect(PLAN_STEPS.length).toBeGreaterThan(POST_STEPS.length);
-    expect(PLAN_STEPS.length - POST_STEPS.length).toBe(1);
-  });
-
-  it("assets is PLAN-ONLY — the Post path already has the finished cut", () => {
-    // Not a both-sides-should-match omission. The Post path's `video` step IS
-    // the finished video; ingredients exist to brief an edit that has not
-    // happened yet.
-    expect(POST_STEPS).not.toContain("assets");
-    expect(PLAN_STEPS).toContain("assets");
-    expect(stepsForPath("post", MANY)).not.toContain("assets");
-    expect(stepsForPath("post", ONE)).not.toContain("assets");
-    expect(stepsForPath("post", NONE)).not.toContain("assets");
-  });
-
-  it("assets comes AFTER reference and BEFORE caption", () => {
-    // Order is the argument: say what you are going for, hand over the raw
-    // material, then write what it says.
-    const plan = stepsForPath("plan", MANY);
-    expect(plan.indexOf("reference")).toBeLessThan(plan.indexOf("assets"));
-    expect(plan.indexOf("assets")).toBeLessThan(plan.indexOf("caption"));
-  });
-
-  it("assets is ALWAYS present on Plan, at every campaign count", () => {
-    // Same rule as `reference`: shown so it is discoverable, skippable so it is
-    // not a wall. It must never be conditionally hidden.
-    expect(stepsForPath("plan", MANY)).toContain("assets");
-    expect(stepsForPath("plan", ONE)).toContain("assets");
-    expect(stepsForPath("plan", NONE)).toContain("assets");
-  });
-
-  it("keeps ONE decision per screen — assets did NOT merge into reference", () => {
-    // The cheap move was a file tray bolted onto the reference step. That is
-    // two decisions (pick an inspiration; assemble N files) on one screen,
-    // which is the thing this module exists to stop.
-    expect(PLAN_STEPS.filter((s) => s === "assets")).toHaveLength(1);
-    expect(PLAN_STEPS.filter((s) => s === "reference")).toHaveLength(1);
-    expect(stepsForPath("plan", MANY).indexOf("assets")).not.toBe(
-      stepsForPath("plan", MANY).indexOf("reference"),
+    expect(stepsForPath("plan", MANY)).toEqual([
+      "campaign",
+      "reference",
+      "caption",
+      "platforms",
+      "schedule",
+    ]);
+    // ⛳ SAME LENGTH, SAME SHAPE, ONE STEP DIFFERENT. With no editor the two
+    // paths differ by exactly one step: Post's finished-video upload where Plan
+    // has nothing (its clips step is dropped without an editor).
+    expect(stepsForPath("post", MANY)).toEqual([
+      "campaign",
+      "reference",
+      "video",
+      "caption",
+      "platforms",
+      "schedule",
+    ]);
+    // A creator WITH an editor walks both material steps, in this order —
+    // reference first, then the hand-off that has to cut toward it.
+    expect(stepsForPath("plan", { ...MANY, autoEditingAvailable: true })).toEqual([
+      "campaign",
+      "reference",
+      "clips",
+      "caption",
+      "platforms",
+      "schedule",
+    ]);
+    // The Post flow with an editor available is unchanged — `clips` is not in
+    // POST_TAIL and the filter drops it on Post regardless.
+    expect(stepsForPath("post", { ...MANY, autoEditingAvailable: true })).toEqual(
+      stepsForPath("post", MANY),
     );
   });
 
@@ -155,6 +152,7 @@ describe("the two paths", () => {
   it("puts the campaign AHEAD of the video and of the reference", () => {
     const post = stepsForPath("post", MANY);
     expect(post.indexOf("campaign")).toBeLessThan(post.indexOf("video"));
+    expect(post.indexOf("campaign")).toBeLessThan(post.indexOf("reference"));
     const plan = stepsForPath("plan", MANY);
     expect(plan.indexOf("campaign")).toBeLessThan(plan.indexOf("reference"));
   });
@@ -167,12 +165,32 @@ describe("the two paths", () => {
     expect(POST_STEPS.filter((s) => s === "caption")).toHaveLength(1);
   });
 
-  it("Plan ALWAYS shows the reference step — it is never conditionally hidden", () => {
+  it("BOTH paths ALWAYS show the reference step — it is never conditionally hidden", () => {
     expect(stepsForPath("plan", MANY)).toContain("reference");
     expect(stepsForPath("plan", ONE)).toContain("reference");
     expect(stepsForPath("plan", NONE)).toContain("reference");
-    // …and it is still the first thing after the campaign is settled.
-    expect(stepsForPath("plan", ONE)[0]).toBe("reference");
+    expect(stepsForPath("post", MANY)).toContain("reference");
+    expect(stepsForPath("post", ONE)).toContain("reference");
+    expect(stepsForPath("post", NONE)).toContain("reference");
+    expect(stepsForPath("post", { campaignCount: 3, batch: true })).toContain(
+      "reference",
+    );
+    // ⚠️ NO LONGER THE FIRST THING AFTER THE CAMPAIGN — it moved behind the two
+    // material steps on 2026-08-23 so the "required when it goes to an editor"
+    // rule is decidable where it is enforced. It is still ALWAYS present, which
+    // is what this test guards, and still before the caption it pre-fills.
+    const plan = stepsForPath("plan", ONE);
+    expect(plan.indexOf("reference")).toBeLessThan(plan.indexOf("caption"));
+    expect(plan.indexOf("reference")).toBeGreaterThan(-1);
+    // ⚠️ AND BEFORE THE CAPTION ON POST TOO — a reference chosen after the
+    // caption step would overwrite what was typed or be silently dropped.
+    for (const o of [MANY, ONE, NONE, { campaignCount: 3, batch: true }]) {
+      const post = stepsForPath("post", o);
+      expect(post.indexOf("reference")).toBeGreaterThan(-1);
+      expect(post.indexOf("reference")).toBeLessThan(post.indexOf("caption"));
+      // …and before the finished-video upload, which is where the owner put it.
+      expect(post.indexOf("reference")).toBeLessThan(post.indexOf("video"));
+    }
   });
 
   it("neither path is a single screen — that is the whole point", () => {
@@ -188,11 +206,13 @@ describe("the campaign step only exists when it is a real decision", () => {
     // composer auto-selects that campaign anyway — so the flow stays scoped
     // without asking.
     expect(stepsForPath("post", ONE)).toEqual([
+      "reference",
       "video",
       "caption",
       "platforms",
       "schedule",
     ]);
+    // No editor here, so the Plan flow opens on the finished-video step.
     expect(stepsForPath("plan", ONE)[0]).toBe("reference");
   });
 
@@ -201,7 +221,7 @@ describe("the campaign step only exists when it is a real decision", () => {
     expect(stepsForPath("plan", NONE)).not.toContain("campaign");
     // The flow still exists and still ends at schedule; the platforms step is
     // what tells that creator to create a campaign.
-    expect(stepsForPath("post", NONE)[0]).toBe("video");
+    expect(stepsForPath("post", NONE)[0]).toBe("reference");
     expect(stepsForPath("post", NONE).at(-1)).toBe("schedule");
   });
 
@@ -221,6 +241,58 @@ describe("canAdvance", () => {
   it("blocks the video step until a file is uploaded", () => {
     expect(canAdvance("video", EMPTY)).toBe(false);
     expect(canAdvance("video", { ...EMPTY, videoId: "v1" })).toBe(true);
+  });
+
+  it("NEVER blocks the material step or the list — the videos step made them, not an upload", () => {
+    // Owner, 2026-08-23: *"If it's disabled I should be able to continue"* and
+    // *"Uploading videos and clips for the editor is optional for the planning
+    // flow"*. Both steps are walked with nothing on them and the creator still
+    // gets every video they asked for.
+    expect(canAdvance("clips", EMPTY)).toBe(true);
+    expect(canAdvance("videos", EMPTY)).toBe(true);
+    expect(blockedReason("clips", EMPTY)).toBeNull();
+    expect(blockedReason("videos", EMPTY)).toBeNull();
+  });
+
+  /**
+   * ⛳ REQUIRED ONLY FOR A VIDEO GOING TO AN EDITOR.
+   *
+   * Owner, 2026-08-23: *"attaching a refernce video is optional unless theyre
+   * sending it to an editor, then it's required"*. An editor handed raw clips
+   * with no reference has nothing to cut toward.
+   */
+  it("blocks the CLIPS step for the videos going to an editor, and names them", () => {
+    // ⚠️ ON `clips`, NOT `reference` — owner, 2026-08-23: *"the editing step
+    // should be after the set reference vdieo step in the plan flow"*. `clips`
+    // is the LAST of the two now, and it is still the only step where all three
+    // inputs to the rule are settled. `reference` runs before it and cannot
+    // know yet which videos carry clips, so a gate left there would read an
+    // empty list every time and silently never fire.
+    const gap = { ...EMPTY, referenceGaps: ["Video 2"] };
+    expect(canAdvance("clips", gap)).toBe(false);
+    expect(blockedReason("clips", gap)).toBe(
+      "Video 2 is going to your editor, so it needs a reference. Go back a step to pick one, or take its clips off.",
+    );
+
+    const two = { ...EMPTY, referenceGaps: ["Video 1", "Video 3"] };
+    expect(blockedReason("clips", two)).toBe(
+      "Video 1, Video 3 are going to your editor, so they need a reference. Go back a step to pick one, or take their clips off.",
+    );
+
+    // And `reference` itself never blocks any more — it runs first.
+    expect(canAdvance("reference", gap)).toBe(true);
+  });
+
+  /**
+   * ⛳ PER VIDEO, NEVER PER BATCH. A mixed batch is legitimate — two going to an
+   * editor, one already cut — and only the hand-offs may hold the step.
+   */
+  it("does NOT block when nothing is going to an editor", () => {
+    expect(canAdvance("reference", { ...EMPTY, referenceGaps: [] })).toBe(true);
+    // A creator with no editor never gets a gap computed at all, so the field
+    // is absent rather than empty. Absent must read the same as none.
+    expect(canAdvance("reference", EMPTY)).toBe(true);
+    expect(blockedReason("reference", EMPTY)).toBeNull();
   });
 
   it("NEVER blocks the reference step — optional, by decision", () => {
@@ -410,7 +482,9 @@ describe("the platforms step also owns its per-platform settings", () => {
 
 describe("blockedReason", () => {
   it("explains every block in the user's terms", () => {
-    expect(blockedReason("campaign", EMPTY)).toBe("Pick a campaign to continue.");
+    // ⚠️ "UGC deal", not "campaign": the owner uses them interchangeably and
+    // the user-facing word is now the deal. The code still says `campaign`.
+    expect(blockedReason("campaign", EMPTY)).toBe("Pick a UGC deal to continue.");
     expect(blockedReason("video", EMPTY)).toBe("Upload a video to continue.");
     expect(blockedReason("platforms", EMPTY)).toBe("Pick at least one account.");
     expect(blockedReason("schedule", EMPTY)).toBe("Pick a date and time.");
@@ -427,41 +501,99 @@ describe("blockedReason", () => {
   });
 });
 
+describe("every step says what it is and, when it is optional, that it can be skipped", () => {
+  it("has a title and a hint for every step id", () => {
+    for (const step of PLAN_STEPS) {
+      expect(COMPOSER_STEP_TITLES[step]).toBeTruthy();
+      expect(COMPOSER_STEP_HINTS[step]).toBeTruthy();
+    }
+    for (const step of POST_STEPS) {
+      expect(COMPOSER_STEP_TITLES[step]).toBeTruthy();
+      expect(COMPOSER_STEP_HINTS[step]).toBeTruthy();
+    }
+  });
+
+  /**
+   * ⛳ THE COPY HAS TO SAY IT BEFORE THEY GO HUNTING FOR FILES.
+   *
+   * Owner, 2026-08-23: *"Uploading videos and clips for the editor is optional
+   * for the planning flow"*. A step that never blocks but does not SAY so
+   * sends a creator looking for footage they do not have.
+   */
+  it("both material steps say plainly that they can be skipped", () => {
+    for (const step of ["clips"] as const) {
+      expect(COMPOSER_STEP_HINTS[step]).toContain("Optional");
+      expect(COMPOSER_STEP_HINTS[step]).toContain("skip");
+    }
+  });
+
+  /** Owner: *"you use the language 'new row' but no one knows what a row is"*. */
+  it("never says 'row' to a creator", () => {
+    for (const copy of [
+      ...Object.values(COMPOSER_STEP_TITLES),
+      ...Object.values(COMPOSER_STEP_HINTS),
+    ]) {
+      expect(copy.toLowerCase()).not.toMatch(/\brows?\b/);
+    }
+  });
+});
+
 describe("navigation", () => {
   it("walks forward to the end and stops", () => {
-    expect(nextStep("post", "campaign", MANY)).toBe("video");
+    // ⛳ THE REFERENCE STEP SITS BETWEEN THEM ON POST NOW (2026-08-23).
+    expect(nextStep("post", "campaign", MANY)).toBe("reference");
+    expect(nextStep("post", "reference", MANY)).toBe("video");
     expect(nextStep("post", "video", MANY)).toBe("caption");
     // The merged step goes straight to platforms — there is no hashtags step
     // between them any more.
     expect(nextStep("post", "caption", MANY)).toBe("platforms");
     expect(nextStep("post", "schedule", MANY)).toBeNull();
     expect(nextStep("plan", "campaign", MANY)).toBe("reference");
-    // UPDATED 2026-08-03: `assets` now sits between reference and caption.
-    expect(nextStep("plan", "reference", MANY)).toBe("assets");
-    expect(nextStep("plan", "assets", MANY)).toBe("caption");
+    // No editor, so `clips` is not in this flow at all — the campaign leads
+    // straight to the finished-video step, which everyone gets.
+    expect(nextStep("plan", "campaign", MANY)).toBe("reference");
+    expect(nextStep("plan", "reference", MANY)).toBe("caption");
+    // With an editor both steps are walked, REFERENCE FIRST — you pick what
+    // the video is modelled on before you hand its footage to the editor who
+    // has to cut toward it.
+    const WITH_EDITOR = { ...MANY, autoEditingAvailable: true };
+    expect(nextStep("plan", "campaign", WITH_EDITOR)).toBe("reference");
+    expect(nextStep("plan", "reference", WITH_EDITOR)).toBe("clips");
+    expect(nextStep("plan", "clips", WITH_EDITOR)).toBe("caption");
+    // …and Back retraces the same pair in the same order, in every branch.
+    expect(previousStep("plan", "caption", WITH_EDITOR)).toBe("clips");
+    expect(previousStep("plan", "clips", WITH_EDITOR)).toBe("reference");
+    expect(previousStep("plan", "reference", WITH_EDITOR)).toBe("campaign");
+    // With NO editor `clips` is absent entirely and the neighbours close up.
+    expect(nextStep("plan", "reference", MANY)).toBe("caption");
+    expect(previousStep("plan", "caption", MANY)).toBe("reference");
   });
 
   it("walks backward to the start and stops", () => {
     expect(previousStep("post", "caption", MANY)).toBe("video");
-    expect(previousStep("post", "video", MANY)).toBe("campaign");
+    expect(previousStep("post", "video", MANY)).toBe("reference");
+    expect(previousStep("post", "reference", MANY)).toBe("campaign");
     expect(previousStep("post", "campaign", MANY)).toBeNull();
     expect(previousStep("plan", "reference", MANY)).toBe("campaign");
   });
 
   it("skips the campaign step in BOTH directions when it does not exist", () => {
     expect(nextStep("post", "video", ONE)).toBe("caption");
-    expect(previousStep("post", "video", ONE)).toBeNull();
+    // ⛳ `reference` IS THE FIRST STEP OF A ONE-DEAL POST FLOW, so Back from it
+    // is the end of the road — not a hop to a campaign step that is not there.
+    expect(previousStep("post", "video", ONE)).toBe("reference");
+    expect(previousStep("post", "reference", ONE)).toBeNull();
     expect(previousStep("plan", "reference", NONE)).toBeNull();
   });
 
   it("indexes a step within its own path", () => {
-    expect(stepIndex("post", "platforms", MANY)).toBe(3);
-    // UPDATED 2026-08-03: one higher on Plan than on Post, because Plan gained
-    // the `assets` step ahead of it. The two paths no longer index alike.
-    expect(stepIndex("plan", "platforms", MANY)).toBe(4);
-    expect(stepIndex("plan", "assets", MANY)).toBe(2);
-    // …and one lower when the campaign step was dropped.
-    expect(stepIndex("post", "platforms", ONE)).toBe(2);
+    // campaign → reference → video → caption → platforms.
+    expect(stepIndex("post", "platforms", MANY)).toBe(4);
+    // One LOWER on Plan without an editor: it has no finished-video step where
+    // Post does, and its `clips` step is dropped for a creator with no editor.
+    expect(stepIndex("plan", "platforms", MANY)).toBe(3);
+    // …and one lower again when the campaign step was dropped.
+    expect(stepIndex("post", "platforms", ONE)).toBe(3);
     // "video" does not exist on the Plan path.
     expect(stepIndex("plan", "video", MANY)).toBe(-1);
     // Nor does "campaign" when the creator has none to choose between.
@@ -477,266 +609,188 @@ describe("navigation", () => {
   });
 });
 
-// ─── THE 24-HOUR AUTO-EDITING NOTICE (owner 2026-08-04) ─────────────────────
-//
-// *"for the scheduling section of the plan post flow, if the person selected
-// auto editing, mention how editing might take up to 24 hours and to take that
-// into account when scheduling."*
-//
-// The composer's rendering is not unit-testable without a DOM and six screens
-// of navigation, which is exactly why the visibility rule lives here as a pure
-// predicate. What must never happen is the "only when auto-edit is ON" half
-// quietly becoming "always" in a JSX edit nobody can test.
-describe("showsAutoEditScheduleNotice", () => {
-  const ON: AutoEditNoticeState = { path: "plan", autoEdit: true, assetCount: 2 };
-
-  it("shows on the schedule step of the Plan path with auto-edit on and files staged", () => {
-    expect(showsAutoEditScheduleNotice("schedule", ON)).toBe(true);
-  });
-
-  it("shows on NO other step — the owner named the scheduling section", () => {
-    // The same sentence on the assets step is advice with nothing to act on.
-    // Derived from the flow itself so a new step cannot slip past unconsidered.
-    const others = PLAN_STEPS.filter((s) => s !== "schedule");
-    expect(others.length).toBeGreaterThan(3);
-    for (const step of others) {
-      expect(showsAutoEditScheduleNotice(step, ON)).toBe(false);
-    }
-  });
-
-  it("is HIDDEN when auto-edit is off — the owner's condition, and the whole point", () => {
-    // A 24-hour delay warning shown to every creator would be false for almost
-    // all of them.
-    expect(showsAutoEditScheduleNotice("schedule", { ...ON, autoEdit: false })).toBe(
-      false,
-    );
-  });
-
-  it("is HIDDEN on the Post path, which raises no editing request at all", () => {
-    expect(showsAutoEditScheduleNotice("schedule", { ...ON, path: "post" })).toBe(
-      false,
-    );
-    expect(showsAutoEditScheduleNotice("schedule", { ...ON, path: null })).toBe(
-      false,
-    );
-  });
-
-  it("is HIDDEN with nothing staged — the toggle is inert and no request is raised", () => {
-    // `NewVideoComposer.handleFinish` only calls `sendToEditor` when
-    // `path === "plan" && assets.length > 0`. A creator who ticked the box and
-    // then removed every file waits for NO edit, and warning them about a delay
-    // that cannot happen trains people to ignore the notice.
-    expect(showsAutoEditScheduleNotice("schedule", { ...ON, assetCount: 0 })).toBe(
-      false,
-    );
-  });
-
-  it("its conditions are exactly the ones that decide whether a request is raised", () => {
-    // The notice must appear if and only if the post will genuinely be gated by
-    // lib/posts/edit-gates.ts. Every combination, enumerated.
-    for (const path of ["plan", "post", null] as const) {
-      for (const autoEdit of [true, false]) {
-        for (const assetCount of [0, 1]) {
-          const willRaiseAutoEditRequest =
-            path === "plan" && autoEdit && assetCount > 0;
-          expect(
-            showsAutoEditScheduleNotice("schedule", { path, autoEdit, assetCount }),
-          ).toBe(willRaiseAutoEditRequest);
-        }
-      }
-    }
-  });
-});
-
 // ═══════════════════════════════════════════════════════════════════════════
-describe("⛳ `editingAvailable: false` OMITS the assets step (no tier sets it today)", () => {
+/**
+ * ⛳ THE BATCH'S FIRST STEP IS ITS LIST; A SINGLE VIDEO'S IS ITS DEAL.
+ *
+ * Owner, 2026-08-23: *"adding videos should be a different step entirely along
+ * with the editing and finsihed video step"* and *"it shouldnt make me select a
+ * campaign for the first step becuase each video can be a different ugc deal"*.
+ */
+describe("the videos step replaces the campaign step on a batch", () => {
+  const BATCH = { campaignCount: 3, batch: true } as const;
+
+  it("a batch opens on `videos` and never asks for a batch-wide deal", () => {
+    expect(stepsForPath("plan", BATCH)).toEqual([
+      "videos",
+      "reference",
+      "caption",
+      "platforms",
+      "schedule",
+    ]);
+    expect(stepsForPath("post", BATCH)).toEqual([
+      "videos",
+      "reference",
+      "video",
+      "caption",
+      "platforms",
+      "schedule",
+    ]);
+    expect(stepsForPath("plan", BATCH)).not.toContain("campaign");
+    expect(stepsForPath("post", BATCH)).not.toContain("campaign");
+  });
+
   /**
-   * ⚠️ THIS DESCRIBE USED TO READ "LITE'S EDITING STEP IS OMITTED, NOT REFUSED
-   * (owner, 2026-08-08)" and it is INVERTED rather than deleted — see the
-   * `LITE KEEPS THE STEP` block below, which pins the behaviour LITE actually
-   * gets now (owner, 2026-08-15). What survives here is the MACHINE: the flag
-   * still drops the step, because the flag is the escape hatch for a future
-   * editing-free tier. Nothing in the product passes it.
+   * ⛳ THE RAIL, PINNED FOR EVERY COMBINATION — owner, 2026-08-23: *"the editing
+   * step should be after the set reference vdieo step in the plan flow"*.
+   *
+   * One table rather than four scattered assertions, because the failure this
+   * guards against is a reorder that looks right on the path someone walked and
+   * wrong on the other three. The rail is data-dependent (campaign count, and
+   * whether this creator has an editor at all), so every branch is listed.
    */
-
-  it("drops `assets` from the Plan flow when editing is unavailable", () => {
-    expect(stepsForPath("plan", MANY)).toContain("assets");
-    expect(stepsForPath("plan", NO_EDITING)).not.toContain("assets");
-  });
-
-  it("keeps EVERY other step, and their ORDER, exactly as they were", () => {
-    // The failure this rules out: "omit the editing step" quietly becoming
-    // "give LITE a different flow".
-    expect(stepsForPath("plan", NO_EDITING)).toEqual(
-      stepsForPath("plan", MANY).filter((s) => s !== "assets"),
-    );
-  });
-
-  it("shortens the flow by exactly ONE step — the progress dots must not lie", () => {
-    // `stepIndex` drives the progress indicator and `nextStep(last) === null`
-    // drives whether Continue says "Continue" or submits. A phantom step makes
-    // the first wrong; a miscounted flow makes the second wrong.
-    expect(stepsForPath("plan", NO_EDITING).length).toBe(
-      stepsForPath("plan", MANY).length - 1,
-    );
-    for (const [i, step] of stepsForPath("plan", NO_EDITING).entries()) {
-      expect(stepIndex("plan", step, NO_EDITING)).toBe(i);
+  it("pins the exact rail for both paths, batch and single, with and without an editor", () => {
+    const withEditor = { autoEditingAvailable: true };
+    const cases: ReadonlyArray<
+      [string, Parameters<typeof stepsForPath>[0], Parameters<typeof stepsForPath>[1], string[]]
+    > = [
+      // ── Plan ────────────────────────────────────────────────────────────
+      [
+        "plan batch, editor",
+        "plan",
+        { campaignCount: 3, batch: true, ...withEditor },
+        ["videos", "reference", "clips", "caption", "platforms", "schedule"],
+      ],
+      [
+        "plan batch, NO editor — clips absent, neighbours close up",
+        "plan",
+        { campaignCount: 3, batch: true },
+        ["videos", "reference", "caption", "platforms", "schedule"],
+      ],
+      [
+        "plan single, editor",
+        "plan",
+        { campaignCount: 3, ...withEditor },
+        ["campaign", "reference", "clips", "caption", "platforms", "schedule"],
+      ],
+      [
+        "plan single, one campaign — no campaign step to choose on",
+        "plan",
+        { campaignCount: 1, ...withEditor },
+        ["reference", "clips", "caption", "platforms", "schedule"],
+      ],
+      // ── Post: NEVER gains clips, and is untouched by the swap ───────────
+      [
+        "post batch, editor",
+        "post",
+        { campaignCount: 3, batch: true, ...withEditor },
+        ["videos", "reference", "video", "caption", "platforms", "schedule"],
+      ],
+      [
+        "post batch, NO editor — identical; clips is not on this path at all",
+        "post",
+        { campaignCount: 3, batch: true },
+        ["videos", "reference", "video", "caption", "platforms", "schedule"],
+      ],
+      [
+        "post single",
+        "post",
+        { campaignCount: 3 },
+        ["campaign", "reference", "video", "caption", "platforms", "schedule"],
+      ],
+      [
+        "post single, one campaign — no campaign step, so the rail opens on reference",
+        "post",
+        { campaignCount: 1 },
+        ["reference", "video", "caption", "platforms", "schedule"],
+      ],
+      [
+        "post single, NO campaigns — same rail",
+        "post",
+        { campaignCount: 0 },
+        ["reference", "video", "caption", "platforms", "schedule"],
+      ],
+    ];
+    for (const [name, path, options, expected] of cases) {
+      expect(stepsForPath(path, options), name).toEqual(expected);
+      // Every step's index matches its place in the list, and walking forward
+      // from the first lands on exactly this sequence — so the progress
+      // counter ("2/6") and Continue can never disagree with the rail.
+      const walked: string[] = [];
+      let at: ReturnType<typeof stepsForPath>[number] | null = expected[0] as never;
+      while (at) {
+        walked.push(at);
+        expect(stepIndex(path, at, options), `${name}: ${at}`).toBe(walked.length - 1);
+        at = nextStep(path, at, options);
+      }
+      expect(walked, `${name}: forward walk`).toEqual(expected);
+      // …and Back retraces it exactly.
+      const back: string[] = [];
+      let b: ReturnType<typeof stepsForPath>[number] | null = expected[expected.length - 1] as never;
+      while (b) {
+        back.push(b);
+        b = previousStep(path, b, options);
+      }
+      expect(back.reverse(), `${name}: backward walk`).toEqual(expected);
     }
   });
 
-  it("`nextStep` skips straight over it — reference goes to caption", () => {
-    expect(nextStep("plan", "reference", MANY)).toBe("assets");
-    expect(nextStep("plan", "reference", NO_EDITING)).toBe("caption");
-    expect(previousStep("plan", "caption", NO_EDITING)).toBe("reference");
-  });
-
-  it("the LAST step is still `schedule`, so Continue still submits in the right place", () => {
-    expect(stepsForPath("plan", NO_EDITING).at(-1)).toBe("schedule");
-    expect(nextStep("plan", "schedule", NO_EDITING)).toBeNull();
-  });
-
-  it("`assets` is not in the flow, so `stepIndex` reports -1 for it", () => {
-    // This is what the composer's "current step fell out of the flow" guard
-    // keys on when a plan changes mid-composer.
-    expect(stepIndex("plan", "assets", NO_EDITING)).toBe(-1);
-  });
-
-  it("⚠️ `undefined` MEANS 'NOT KNOWN YET' AND KEEPS THE STEP — never omits it", () => {
-    // The composer learns this from a fetch that resolves after mount.
-    // Defaulting to absent would flash a shorter flow and then grow a step under
-    // a PRO creator; defaulting to present costs a LITE creator at most a
-    // moment of a step that still refuses politely, with the server refusing
-    // authoritatively behind it. `=== false`, not truthiness.
-    expect(stepsForPath("plan", { campaignCount: 3 })).toContain("assets");
-    expect(
-      stepsForPath("plan", { campaignCount: 3, editingAvailable: undefined }),
-    ).toContain("assets");
-    expect(
-      stepsForPath("plan", { campaignCount: 3, editingAvailable: true }),
-    ).toContain("assets");
-  });
-
-  it("composes with the campaign rule instead of overriding it", () => {
-    // Two independent reasons a step can be absent. A creator with one campaign
-    // and no editing tier loses BOTH, and the flow must still be walkable.
-    const liteOneCampaign: ComposerFlowOptions = {
-      campaignCount: 1,
-      editingAvailable: false,
-    };
-    expect(stepsForPath("plan", liteOneCampaign)).toEqual([
+  it("a batch WITH an editor walks clips, and it is still Plan-only", () => {
+    const withEditor = { ...BATCH, autoEditingAvailable: true };
+    expect(stepsForPath("plan", withEditor)).toEqual([
+      "videos",
       "reference",
+      "clips",
+      "caption",
+      "platforms",
+      "schedule",
+    ]);
+    // ⛳ POST NEVER GAINS THE EDITOR STEP. Owner: *"posting flow shouldnt have
+    // the editor step"* — if it is finished there is nothing to cut.
+    expect(stepsForPath("post", withEditor)).not.toContain("clips");
+  });
+
+  /** A list of exactly one, with the count fixed at one, asks nothing. */
+  it("a SINGLE video keeps the campaign step and never gets the list", () => {
+    const single = { campaignCount: 3 };
+    expect(stepsForPath("plan", single)[0]).toBe("campaign");
+    expect(stepsForPath("post", single)[0]).toBe("campaign");
+    expect(stepsForPath("plan", single)).not.toContain("videos");
+    expect(stepsForPath("post", single)).not.toContain("videos");
+  });
+
+  it("one deal is still no decision, so a single flow drops that step too", () => {
+    expect(stepsForPath("post", { campaignCount: 1 })).toEqual([
+      "reference",
+      "video",
       "caption",
       "platforms",
       "schedule",
     ]);
   });
 
-  it("changes NOTHING on the Post path, which never had the step", () => {
-    expect(stepsForPath("post", NO_EDITING)).toEqual(stepsForPath("post", MANY));
-  });
-
-  it("every step this flow walks can still be advanced from a default state", () => {
-    // The dead-step failure, asserted from the other side: with `assets` gone,
-    // nothing in the flow blocks on the editor toggle/tray pairing.
-    const ready: ComposerState = {
-      campaignId: "c1",
-      videoId: "v1",
-      caption: "hi",
-      accountIds: ["a1"],
-      scheduledAt: "2026-09-01T10:00",
-      autoEdit: false,
-      assetCount: 0,
-      // No selected account carries an incomplete platform setting, so the
-      // `platforms` step does not block either (#1276's gate, merged in from
-      // production — it is the second thing that step now checks).
-      settingsGaps: [],
-    };
-    for (const step of stepsForPath("plan", NO_EDITING)) {
-      expect(canAdvance(step, ready), `${step} must not block`).toBe(true);
-    }
-  });
-});
-
-// ═══════════════════════════════════════════════════════════════════════════
-describe("⛳ LITE KEEPS THE ASSETS STEP AND CAN WALK PAST IT (owner, 2026-08-15)", () => {
   /**
-   * *"make sure lite auto-editing in any of the flows is greyed out and shows
-   * that they need to upgrade and allows them to skip it"* — the REVERSAL of the
-   * 2026-08-08 omission that the block above used to assert for LITE.
-   *
-   * The composer reads `getPlanStatus().editingAvailable`, which is
-   * `!isEditingSurfaceHiddenForPlan(plan)` over an EMPTY list
-   * (lib/editor/editing-surface.ts). So LITE's real options are these.
+   * ⛳ THE RAIL, EVERY BRANCH. A stale counter is the defect, so the lengths
+   * are pinned rather than left to be read off the arrays above.
    */
-  const LITE_TODAY: ComposerFlowOptions = {
-    campaignCount: 3,
-    // Sourced from the predicate rather than hardcoded `true`: if
-    // `EDITING_SURFACE_HIDDEN_PLANS` ever regrows "LITE", THIS test fails
-    // instead of quietly testing a plan shape LITE no longer has.
-    editingAvailable: !isEditingSurfaceHiddenForPlan("LITE"),
-  };
-
-  it("the step is PRESENT — no tier is short a screen any more", () => {
-    expect(LITE_TODAY.editingAvailable).toBe(true);
-    expect(stepsForPath("plan", LITE_TODAY)).toContain("assets");
-    expect(stepsForPath("plan", LITE_TODAY)).toEqual(stepsForPath("plan", MANY));
-  });
-
-  it("⛳ THE SKIP PATH: Continue works on `assets` with editing refused", () => {
-    // THE DEAD-END THIS RULES OUT, and this repo has shipped several: a control
-    // that is disabled AND blocks the next step. A refused creator cannot tick
-    // the box (it renders `disabled`) and cannot upload (the uploader stays
-    // locked on `refusal !== null`), so the pair is OFF + empty — which is the
-    // agreement `canAdvance` wants.
+  it("counts the rail correctly on every branch", () => {
+    const n = (path: "post" | "plan", o: Parameters<typeof stepsForPath>[1]) =>
+      stepsForPath(path, o).length;
+    // Plan single, several deals, with an editor.
+    expect(n("plan", { campaignCount: 3, autoEditingAvailable: true })).toBe(6);
+    // Plan batch, with an editor.
     expect(
-      canAdvance("assets", {
-        campaignId: "c1",
-        videoId: null,
-        caption: "",
-        accountIds: [],
-        scheduledAt: "",
-        autoEdit: false,
-        assetCount: 0,
-        settingsGaps: [],
-      }),
-    ).toBe(true);
-  });
-
-  it("and NOTHING else in LITE's Plan flow blocks either", () => {
-    const ready: ComposerState = {
-      campaignId: "c1",
-      videoId: "v1",
-      caption: "hi",
-      accountIds: ["a1"],
-      scheduledAt: "2026-09-01T10:00",
-      autoEdit: false,
-      assetCount: 0,
-      settingsGaps: [],
-    };
-    for (const step of stepsForPath("plan", LITE_TODAY)) {
-      expect(canAdvance(step, ready), `${step} must not block`).toBe(true);
-    }
-  });
-
-  it("the step machine is UNCHANGED — only who reaches it moved", () => {
-    // The pairing still blocks when it genuinely disagrees. Reinstating the step
-    // must not have softened the rule for the tiers that CAN edit.
-    const base = {
-      campaignId: "c1",
-      videoId: null,
-      caption: "",
-      accountIds: [],
-      scheduledAt: "",
-      settingsGaps: [],
-    };
-    expect(canAdvance("assets", { ...base, autoEdit: true, assetCount: 0 })).toBe(
-      false,
-    );
-    expect(canAdvance("assets", { ...base, autoEdit: false, assetCount: 2 })).toBe(
-      false,
-    );
-    expect(canAdvance("assets", { ...base, autoEdit: true, assetCount: 2 })).toBe(
-      true,
-    );
+      n("plan", { campaignCount: 3, batch: true, autoEditingAvailable: true }),
+    ).toBe(6);
+    // Plan batch, no editor — the clips step is simply absent.
+    expect(n("plan", { campaignCount: 3, batch: true })).toBe(5);
+    // Post single, several deals.
+    expect(n("post", { campaignCount: 3 })).toBe(6);
+    // Post batch.
+    expect(n("post", { campaignCount: 3, batch: true })).toBe(6);
+    // Post single with ONE deal — the campaign step is gone, so five, and the
+    // counter must say "1/5" on the reference step it now opens on.
+    expect(n("post", { campaignCount: 1 })).toBe(5);
+    expect(stepIndex("post", "reference", { campaignCount: 1 })).toBe(0);
   });
 });

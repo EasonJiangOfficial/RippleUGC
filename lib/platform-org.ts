@@ -1,10 +1,9 @@
 /**
  * lib/platform-org.ts — the single "Ripple" platform org.
  *
- * ULTRA is a done-for-you tier Ripple operates directly (high-ticket managed
- * clients). Its in-house staff (editors + VAs) and the creators they manage all
+ * Ripple's own in-house staff (editors + VAs) and the creators they manage
  * belong to Ripple itself, NOT to some external brand org — so admin flows that
- * used to require picking a brand instead resolve THIS org.
+ * would otherwise require picking a brand instead resolve THIS org.
  *
  * The org rows live in the "User" table (role=BRAND, orgType=BRAND). Exactly
  * ONE row may carry `isPlatformOrg = true` — enforced by a partial unique index
@@ -50,7 +49,7 @@ function isUniqueViolation(err: unknown): boolean {
     return err.code === "P2002";
   }
   // Duck-typed fallback (test mocks / raw index violations that surface a
-  // `code`), matching the repo convention (app/api/admin/ultra/staff/route.ts).
+  // `code`), matching the repo convention for staff-provisioning routes.
   if (typeof err === "object" && err !== null && "code" in err) {
     return (err as { code?: unknown }).code === "P2002";
   }

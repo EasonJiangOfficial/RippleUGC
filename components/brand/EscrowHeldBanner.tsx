@@ -34,7 +34,7 @@ export function EscrowHeldBanner({
   return (
     <div
       role="alert"
-      className="rounded-2xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-4 py-4 space-y-3"
+      className="rounded-2xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] px-4 py-4 space-y-3"
     >
       <div className="flex items-start gap-3">
         <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-warning)]" />
@@ -60,7 +60,7 @@ export function EscrowHeldBanner({
         {heldCycles.map((cycle) => (
           <div
             key={cycle.payCycleId}
-            className="flex items-center justify-between gap-3 rounded-xl bg-black/5 dark:bg-white/5 px-3 py-2 text-sm"
+            className="flex items-center justify-between gap-3 rounded-xl bg-[var(--surface-hover)] px-3 py-2 text-sm"
           >
             <div className="min-w-0">
               <p className="font-medium text-themed truncate">

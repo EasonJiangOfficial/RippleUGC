@@ -19,7 +19,10 @@
  *     plan we already correctly downgraded).
  *
  *  5. [MEDIUM] checkout.session.async_payment_succeeded had no case — an async
- *     portfolio payment now flips the portfolio to PAID.
+ *     portfolio payment now reaches the portfolio handler. Since the $50 charge
+ *     was removed (2026-08-20) that handler refunds the payment and grants the
+ *     portfolio free; the point of the guard is that the event is HANDLED at
+ *     all, not silently dropped leaving the creator charged.
  *
  * All side-effect modules are mocked — no real DB / Stripe / queue.
  */
@@ -40,14 +43,19 @@ vi.mock("@/lib/stripe", () => ({
     subscriptions: {
       retrieve: (...args: unknown[]) => mockSubRetrieve(...args),
     },
+    refunds: {
+      create: (...args: unknown[]) => mockRefundCreate(...args),
+    },
   },
 }));
+const mockRefundCreate = vi.fn();
 
 // ── Mock prisma ────────────────────────────────────────────────────────────
 const mockUserFindMany = vi.fn();
 const mockUserUpdate = vi.fn();
 const mockUserUpdateMany = vi.fn();
 const mockPortfolioFindUnique = vi.fn();
+const mockPortfolioUpdate = vi.fn();
 const mockStripeEventUpsert = vi.fn();
 const mockStripeEventUpdate = vi.fn();
 vi.mock("@/lib/prisma", () => ({
@@ -57,7 +65,10 @@ vi.mock("@/lib/prisma", () => ({
       update: (...args: unknown[]) => mockUserUpdate(...args),
       updateMany: (...args: unknown[]) => mockUserUpdateMany(...args),
     },
-    portfolio: { findUnique: (...args: unknown[]) => mockPortfolioFindUnique(...args) },
+    portfolio: {
+      findUnique: (...args: unknown[]) => mockPortfolioFindUnique(...args),
+      update: (...args: unknown[]) => mockPortfolioUpdate(...args),
+    },
     portfolioJob: { create: vi.fn(), update: vi.fn() },
     stripeEvent: {
       upsert: (...args: unknown[]) => mockStripeEventUpsert(...args),
@@ -68,11 +79,17 @@ vi.mock("@/lib/prisma", () => ({
 
 // ── Mock downstream side-effects ───────────────────────────────────────────
 const mockMarkPaid = vi.fn();
+const mockMarkPortfolioPaidFree = vi.fn();
 vi.mock("@/lib/portfolio/lifecycle", () => ({
   markPaid: (...args: unknown[]) => mockMarkPaid(...args),
+  markPortfolioPaidFree: (...args: unknown[]) => mockMarkPortfolioPaidFree(...args),
 }));
 vi.mock("@/lib/portfolio/queue", () => ({ enqueuePortfolioJob: vi.fn() }));
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn() }));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: vi.fn(),
+  }),
+);
 
 import { POST } from "../route";
 
@@ -94,6 +111,9 @@ describe("POST /api/stripe/webhook — hardening", () => {
     mockStripeEventUpdate.mockResolvedValue({});
     mockPlanForPriceId.mockReturnValue("PRO");
     mockUserFindMany.mockResolvedValue([{ id: "user_1" }]);
+    mockRefundCreate.mockResolvedValue({ id: "re_1" });
+    mockPortfolioUpdate.mockResolvedValue({});
+    mockMarkPortfolioPaidFree.mockResolvedValue(undefined);
   });
 
   // ── Bug 1: downgrade by the SPECIFIC subscription, not the customer ────────
@@ -325,7 +345,7 @@ describe("POST /api/stripe/webhook — hardening", () => {
 
   // ── Bug 5: async portfolio payment flips to PAID ──────────────────────────
 
-  it("flips a portfolio to PAID on checkout.session.async_payment_succeeded", async () => {
+  it("handles a portfolio on checkout.session.async_payment_succeeded", async () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_async_pf",
       type: "checkout.session.async_payment_succeeded",
@@ -342,16 +362,16 @@ describe("POST /api/stripe/webhook — hardening", () => {
     mockPortfolioFindUnique.mockResolvedValue({
       id: "pf_1",
       stripeCheckoutSessionId: "cs_pf_1",
+      email: "ava@example.com",
     });
-    mockMarkPaid.mockResolvedValue({ updated: true, wasTakenDown: false });
 
     const res = await POST(makeReq());
     expect(res.status).toBe(200);
-    expect(mockMarkPaid).toHaveBeenCalledWith({
-      portfolioId: "pf_1",
-      stripeCheckoutSessionId: "cs_pf_1",
-      stripePaymentIntentId: "pi_1",
-    });
+    // The event reaches the portfolio handler rather than being dropped. The
+    // charge is gone, so that handler refunds and grants free — never markPaid.
+    expect(mockRefundCreate).toHaveBeenCalledWith({ payment_intent: "pi_1" });
+    expect(mockMarkPortfolioPaidFree).toHaveBeenCalledWith("pf_1");
+    expect(mockMarkPaid).not.toHaveBeenCalled();
   });
 
   // ── Task: subscription.deleted is a no-op for an already-FREE user ────────

@@ -319,7 +319,7 @@ function StepDragPreview({ step }: { step: Step }) {
   return (
     <div
       data-dnd-id={step.id}
-      className="flex items-center gap-3 border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-3 shadow-[inset_0_2px_0_var(--color-primary)]"
+      className="flex items-center gap-3 rounded-lg surface-card px-4 py-2.5 shadow-2xl ring-1 ring-[var(--color-primary)]"
     >
       <GripVertical className="h-4 w-4 shrink-0 text-themed-muted" />
       <div className="min-w-0 flex-1">
@@ -476,13 +476,22 @@ export default function RoadmapBuilderPage() {
 
   if (disabled) {
     return (
-      <div className="mx-auto max-w-4xl px-6 py-16">
-        <EmptyState
-          icon={MapIcon}
-          title="Roadmap is turned off"
-          description="Roadmap is disabled in your settings: it's hidden from the nav and your members can't see it. Turn it back on to keep building."
-          action={{ label: "Go to Settings", href: "/settings" }}
-        />
+      <div className="mx-auto max-w-4xl px-5 py-16 text-center">
+        <MapIcon className="mx-auto mb-3 h-8 w-8 text-themed-dim" />
+        <h1 className="text-body-sm text-themed">
+          Roadmap is turned off
+        </h1>
+        <p className="mx-auto mt-1 max-w-md text-sm text-themed-muted">
+          Roadmap is disabled in your settings — it&apos;s hidden from the
+          nav and your members can&apos;t see it. Turn it back on to keep
+          building.
+        </p>
+        <Link
+          href="/settings"
+          className="mt-5 inline-flex items-center gap-1.5 text-sm font-medium text-[var(--color-primary)] transition-colors hover:text-[color-mix(in_srgb,var(--color-primary)_78%,var(--foreground))]"
+        >
+          Go to Settings
+        </Link>
       </div>
     );
   }
@@ -543,31 +552,25 @@ export default function RoadmapBuilderPage() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl px-6 py-8">
-      <PageHeader
-        className="mb-8"
-        icon={MapIcon}
-        title="Roadmap"
-        description="Build the week-by-week plan your members follow. Due dates derive from each member's own join date."
-        actions={
-          <button
-            onClick={async () => {
-              await api("/api/community/roadmap", "PUT", { published: !roadmap?.published });
-              void reload();
-            }}
-            // Status is typographic in V2.1: an outlined control carrying a
-            // mono micro-caps label in the status colour, never a filled pill.
-            className={`inline-flex h-9 items-center gap-2 border px-3 text-control transition-colors duration-state ease-state ${
-              roadmap?.published
-                ? "border-[var(--color-success)] text-[var(--color-success)]"
-                : "border-[var(--border-strong)] text-themed-muted hover:text-themed"
-            }`}
-          >
-            {roadmap?.published ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-            {roadmap?.published ? "Published" : "Draft"}
-          </button>
-        }
-      />
+    <div className="mx-auto max-w-4xl px-5 py-8">
+      <header className="mb-6 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <MapIcon className="h-6 w-6 text-themed-dim" />
+          <h1 className="text-heading-3 text-themed">Roadmap</h1>
+        </div>
+        <button
+          onClick={async () => {
+            await api("/api/community/roadmap", "PUT", { published: !roadmap?.published });
+            void reload();
+          }}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
+            roadmap?.published ? "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]" : "surface-secondary text-themed-muted"
+          }`}
+        >
+          {roadmap?.published ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+          {roadmap?.published ? "Published" : "Draft"}
+        </button>
+      </header>
 
       {/* Add step */}
       <div className={`mb-8 space-y-4 ${CARD} p-5`}>
@@ -673,16 +676,16 @@ export default function RoadmapBuilderPage() {
           />
           Email the whole team when a member completes this step
         </label>
-        <button onClick={() => void addStep()} className={BTN_PRIMARY}>
+        <button
+          onClick={() => void addStep()}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)]"
+        >
           <Plus className="h-4 w-4" /> Add step
         </button>
       </div>
 
       {reorderError && (
-        <div
-          role="alert"
-          className="mb-4 flex items-center justify-between gap-3 border border-[var(--color-danger)] bg-[var(--surface)] px-3 py-2 text-body-sm text-[var(--color-danger)]"
-        >
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-xs text-[var(--color-danger)]">
           <span>{reorderError}</span>
           <button
             onClick={() => setReorderError(null)}
@@ -742,11 +745,9 @@ export default function RoadmapBuilderPage() {
 
       {/* Member progress */}
       {progress.length > 0 && (
-        <section className="mt-12">
-          <h2 className="mb-3 text-heading-3 text-themed">Member progress</h2>
-          {/* One framed list with hairline rules, not a stack of cards — the
-              spec's table treatment: no zebra, figures right-aligned in mono. */}
-          <ul className={`${CARD} divide-y divide-[var(--hairline)]`}>
+        <section className="mt-10">
+          <h2 className="mb-3 text-caption text-themed">Member progress</h2>
+          <ul className="space-y-2">
             {progress.map((m) => (
               <li key={m.memberId} className="flex items-center gap-3 px-4 py-3">
                 <span className="w-40 truncate text-body-sm text-themed">{m.name ?? "Member"}</span>
@@ -757,10 +758,7 @@ export default function RoadmapBuilderPage() {
                   {m.pct}%
                 </span>
                 {m.counts.overdue > 0 && (
-                  <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-micro uppercase text-[var(--color-danger)]">
-                    <span aria-hidden="true" className="h-[7px] w-[7px] bg-[var(--color-danger)]" />
-                    {m.counts.overdue} overdue
-                  </span>
+                  <span className="text-xs font-medium text-[var(--color-danger)]">{m.counts.overdue} overdue</span>
                 )}
               </li>
             ))}
@@ -806,7 +804,7 @@ function LessonPicker({
                 type="button"
                 onClick={() => onChange(selectedIds.filter((id) => id !== l.id))}
                 aria-label={`Remove "${l.title}"`}
-                className="shrink-0 p-1 text-themed-muted transition-colors duration-state ease-state hover:text-[var(--color-danger)]"
+                className="shrink-0 rounded p-1 text-[var(--color-danger)] hover:text-[color-mix(in_srgb,var(--color-danger)_78%,var(--foreground))]"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -867,8 +865,10 @@ function WeekSection({
 
   return (
     <section>
-      <div className="mb-3 flex items-center gap-2">
-        <h2 className={MICRO}>Week {weekNumber}</h2>
+      <div className="mb-2 flex items-center gap-2">
+        <h2 className="text-xs uppercase tracking-wider text-themed-dim">
+          Week {weekNumber}
+        </h2>
         {editing ? (
           <input
             autoFocus
@@ -1223,7 +1223,7 @@ function StepRow({
                 <button
                   onClick={() => removeField(i)}
                   aria-label="Remove field"
-                  className="p-1 text-themed-muted transition-colors duration-state ease-state hover:text-[var(--color-danger)]"
+                  className="rounded p-1 text-[var(--color-danger)] hover:text-[color-mix(in_srgb,var(--color-danger)_78%,var(--foreground))]"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -1240,7 +1240,7 @@ function StepRow({
           </div>
         )}
         <div className="flex gap-2">
-          <button onClick={() => void save()} className={BTN_PRIMARY}>
+          <button onClick={() => void save()} className="rounded-md bg-[var(--color-primary)] px-3 py-1 text-xs font-medium text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)]">
             Save
           </button>
           <button
@@ -1316,7 +1316,7 @@ function StepRow({
             await api(`/api/community/roadmap/steps/${step.id}`, "DELETE");
             onChange();
           }}
-          className={ICON_BTN_DANGER}
+          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded text-[var(--color-danger)] hover:text-[color-mix(in_srgb,var(--color-danger)_78%,var(--foreground))]"
           aria-label="Delete step"
         >
           <Trash2 className="h-3.5 w-3.5" />

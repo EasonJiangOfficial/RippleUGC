@@ -28,10 +28,12 @@ vi.mock("@/lib/site-settings", () => ({
 
 const mockRecordAlert = vi.hoisted(() => vi.fn());
 const mockResolveAlert = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
-  resolveAlert: (...a: unknown[]) => mockResolveAlert(...a),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
+    resolveAlert: (...a: unknown[]) => mockResolveAlert(...a),
+  }),
+);
 vi.mock("../record", () => ({
   recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
   resolveAlert: (...a: unknown[]) => mockResolveAlert(...a),

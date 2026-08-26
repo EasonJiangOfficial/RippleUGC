@@ -188,7 +188,7 @@ export default function AdminCostsTab() {
       >
         <AlertCircle className="w-8 h-8 text-[var(--color-danger)] mx-auto mb-3" />
         <p className="text-sm text-[var(--color-danger)]">{error}</p>
-        <button onClick={fetchCosts} className="mt-3 text-xs text-[var(--color-primary)] hover:text-[var(--color-primary)]">Retry</button>
+        <button onClick={fetchCosts} className="mt-3 text-xs text-[var(--color-primary)] hover:text-[color-mix(in_srgb,var(--color-primary)_78%,var(--foreground))]">Retry</button>
       </motion.div>
     );
   }
@@ -266,7 +266,7 @@ export default function AdminCostsTab() {
           <button
             type="button"
             onClick={() => setAdding((v) => !v)}
-            className="flex items-center gap-1.5 text-xs font-medium text-[var(--color-primary)] hover:text-[var(--color-primary)] transition-colors"
+            className="flex items-center gap-1.5 text-xs font-medium text-[var(--color-primary)] hover:text-[color-mix(in_srgb,var(--color-primary)_78%,var(--foreground))] transition-colors"
           >
             <Plus className="w-3.5 h-3.5" /> Add line (expense or revenue)
           </button>
@@ -292,7 +292,7 @@ export default function AdminCostsTab() {
                 value={addForm.name}
                 onChange={(e) => setAddForm({ ...addForm, name: e.target.value })}
                 placeholder="Name (e.g. Domain, Contractor, Sponsor deal)"
-                className="sm:col-span-2 w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed/30"
+                className="sm:col-span-2 w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed/30 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
               />
               <input
                 type="number"
@@ -301,12 +301,12 @@ export default function AdminCostsTab() {
                 value={addForm.monthlyCost}
                 onChange={(e) => setAddForm({ ...addForm, monthlyCost: e.target.value })}
                 placeholder="$/mo"
-                className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed/30"
+                className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed/30 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
               />
               <select
                 value={addForm.category}
                 onChange={(e) => setAddForm({ ...addForm, category: e.target.value })}
-                className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed"
+                className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
               >
                 <option value="api">Expense · API</option>
                 <option value="hosting">Expense · Hosting</option>
@@ -317,7 +317,7 @@ export default function AdminCostsTab() {
               <select
                 value={addForm.frequency}
                 onChange={(e) => setAddForm({ ...addForm, frequency: e.target.value })}
-                className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed"
+                className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
               >
                 <option value="monthly">Monthly</option>
                 <option value="oneTime">One-time</option>
@@ -328,7 +328,7 @@ export default function AdminCostsTab() {
                 type="button"
                 onClick={addExpense}
                 disabled={saving || !addForm.name.trim() || !addForm.monthlyCost}
-                className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium glass-button-primary disabled:opacity-50"
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-[var(--color-primary-foreground)] disabled:opacity-50 transition-colors"
               >
                 {saving ? (
                   <RippleLoader variant="inline" hideLabel color="current" label="Saving" size={12} />
@@ -362,7 +362,7 @@ export default function AdminCostsTab() {
           <div key={cat} className="rounded-xl border border-themed bg-[var(--surface)] p-5">
             <div className="flex items-center gap-2 mb-4">
               <Icon className="w-4 h-4 text-themed-muted" />
-              <h3 className="font-mono text-micro uppercase text-themed">
+              <h3 className="text-caption text-themed uppercase tracking-wider">
                 {categoryLabels[cat] ?? cat}
               </h3>
             </div>
@@ -375,7 +375,7 @@ export default function AdminCostsTab() {
                   <div key={service.name} className="py-2 border-b border-themed last:border-0 space-y-2">
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-medium text-themed">{service.name}</span>
-                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-[var(--color-warning)] font-medium">
+                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] font-medium">
                         Editing
                       </span>
                     </div>
@@ -388,7 +388,7 @@ export default function AdminCostsTab() {
                           min="0"
                           value={editForm.monthlyCost}
                           onChange={(e) => setEditForm({ ...editForm, monthlyCost: e.target.value })}
-                          className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed"
+                          className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
                         />
                       </div>
                       <div>
@@ -398,7 +398,7 @@ export default function AdminCostsTab() {
                           value={editForm.plan}
                           onChange={(e) => setEditForm({ ...editForm, plan: e.target.value })}
                           placeholder="e.g. Pro"
-                          className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed/30"
+                          className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed/30 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
                         />
                       </div>
                       <div>
@@ -408,7 +408,7 @@ export default function AdminCostsTab() {
                           value={editForm.usage}
                           onChange={(e) => setEditForm({ ...editForm, usage: e.target.value })}
                           placeholder="e.g. Free tier"
-                          className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed/30"
+                          className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed/30 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
                         />
                       </div>
                     </div>
@@ -417,7 +417,7 @@ export default function AdminCostsTab() {
                         type="button"
                         onClick={saveEdit}
                         disabled={saving}
-                        className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium glass-button-primary disabled:opacity-50"
+                        className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-[var(--color-primary-foreground)] disabled:opacity-50 transition-colors"
                       >
                         {saving ? (
                   <RippleLoader variant="inline" hideLabel color="current" label="Saving" size={12} />
@@ -446,18 +446,18 @@ export default function AdminCostsTab() {
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-medium text-themed">{service.name}</span>
                         {service.plan && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)] font-medium">
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)] font-medium">
                             {service.plan}
                           </span>
                         )}
                         {service.error && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] text-[var(--color-danger)] font-medium flex items-center gap-0.5">
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)] font-medium flex items-center gap-0.5">
                             <AlertCircle className="w-2.5 h-2.5" />
                             Error
                           </span>
                         )}
                         {!service.error && !service.isManual && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] text-[var(--color-success)] font-medium flex items-center gap-0.5">
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)] font-medium flex items-center gap-0.5">
                             <CheckCircle2 className="w-2.5 h-2.5" />
                             Live
                           </span>

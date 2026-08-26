@@ -1,0 +1,10 @@
+import { chromium } from "playwright";
+const b = await chromium.launch({ executablePath: "/Applications/Chromium.app/Contents/MacOS/Chromium" });
+const c = await b.newContext({ storageState: "/tmp/shot-state/e2e_test_example_com.json", viewport:{width:1440,height:900} });
+const p = await c.newPage();
+await p.goto("http://localhost:3477/campaigns", { waitUntil: "domcontentloaded" });
+await p.waitForTimeout(3000);
+await p.getByText("E2E Test Campaign").first().click();
+await p.waitForTimeout(3000);
+console.log("URL:", p.url());
+await b.close();

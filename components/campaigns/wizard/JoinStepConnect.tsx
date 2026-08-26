@@ -73,6 +73,7 @@ import {
   StepHeading,
   StepActions,
 } from "@/components/onboarding/WizardChrome";
+import { formatHandle } from "@/lib/platform-display";
 
 type WizardPlatform = "instagram" | "tiktok" | "youtube" | "facebook";
 
@@ -231,7 +232,7 @@ function connectErrorMessage(
  */
 const CONNECT_NOTICE_MESSAGES: Readonly<Record<string, string>> = {
   trial_recycled:
-    "This account was used on a previous RippleUGC account, so your free trial doesn't carry over. You're on the Free plan. Upgrade anytime to unlock Pro/Max.",
+    "This account was used on a previous RippleUGC account, so your free trial doesn't carry over, so you're on the Free plan. Upgrade anytime to unlock Pro/Max.",
 };
 
 function connectNoticeMessage(code: string | null | undefined): string | null {
@@ -869,19 +870,19 @@ export function JoinStepConnect({
       title: "TikTok",
       icon: <TikTokIcon className="h-4 w-4" />,
       buttonClass:
-        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-tiktok text-white dark:text-black opacity-95 hover:opacity-100 shadow-md shadow-black/25 transition-all duration-200 disabled:opacity-60",
+        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-tiktok text-white dark:text-black opacity-95 hover:opacity-100 shadow-black/25 transition-all duration-200 disabled:opacity-60",
     },
     youtube: {
       title: "YouTube",
       icon: <YouTubeIcon className="h-4 w-4" />,
       buttonClass:
-        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-[var(--chart-youtube)] text-white opacity-95 hover:opacity-100 shadow-md shadow-black/15 transition-all duration-200 disabled:opacity-60",
+        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-[var(--chart-youtube)] text-white opacity-95 hover:opacity-100 shadow-black/15 transition-all duration-200 disabled:opacity-60",
     },
     facebook: {
       title: "Facebook",
       icon: <FacebookIcon className="h-4 w-4" />,
       buttonClass:
-        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-[var(--chart-facebook)] text-white opacity-95 hover:opacity-100 shadow-md shadow-black/15 transition-all duration-200 disabled:opacity-60",
+        "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-[var(--chart-facebook)] text-white opacity-95 hover:opacity-100 shadow-black/15 transition-all duration-200 disabled:opacity-60",
     },
   };
 
@@ -908,78 +909,25 @@ export function JoinStepConnect({
               </div>
               <h3 className="font-semibold text-themed">{title}</h3>
             </div>
-            {/* Only ever claims what the commit will actually do. The old chip
-                said "Connected" whenever the creator owned ANY account on this
-                platform — including ones posting for other campaigns — which
-                read as "attached to this campaign" and was never true. */}
-            {picked.length > 0 && (
+            {linked.length > 0 && (
               <span className="flex items-center gap-1 text-xs text-[var(--color-success)] font-medium">
-                <CheckCircle2 className="h-3.5 w-3.5" /> Attaches on finish
+                <CheckCircle2 className="h-3.5 w-3.5" /> Connected
               </span>
             )}
           </div>
           <div className="flex-1 space-y-2">
-            {linked.map((a) => {
-              const boundElsewhere = a.campaignId !== null;
-              const isPicked = selectedIds.has(a.id);
-              if (boundElsewhere) {
-                return (
-                  <div
-                    key={a.id}
-                    data-testid={`account-in-use-${a.id}`}
-                    className="p-3 rounded-xl surface-secondary border border-themed flex flex-wrap items-center gap-x-2 gap-y-1 opacity-70"
-                  >
-                    <div className="w-1.5 h-1.5 rounded-full bg-[var(--glass-text-dim)]" />
-                    <span className="text-sm text-themed-muted">
-                      @{a.username}
-                    </span>
-                    <span className="ml-auto text-xs text-themed-dim">
-                      On {a.campaignName ?? "another deal"}
-                    </span>
-                  </div>
-                );
-              }
-              return (
-                <button
-                  key={a.id}
-                  type="button"
-                  role="checkbox"
-                  aria-checked={isPicked}
-                  onClick={() => toggleAccount(a)}
-                  className={`w-full p-3 rounded-xl surface-secondary border text-left flex flex-wrap items-center gap-x-2 gap-y-1 transition-colors ${
-                    isPicked
-                      ? "border-[var(--color-success)]"
-                      : "border-themed hover:border-[var(--border-strong)]"
-                  }`}
-                >
-                  <div
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      isPicked
-                        ? "bg-[var(--color-success)]"
-                        : "bg-[var(--glass-text-dim)]"
-                    }`}
-                  />
-                  <span className="text-sm text-themed-muted">@{a.username}</span>
-                  {/* Deliberately NOT the same string as the card chip above:
-                      the chip is the platform's verdict, this is one row's
-                      state, and two identical labels made "which of these four
-                      is actually going to attach?" unanswerable at a glance —
-                      the original complaint. */}
-                  <span className="ml-auto text-xs text-themed-dim">
-                    {isPicked ? "Will attach" : "Use here"}
-                  </span>
-                </button>
-              );
-            })}
+            {linked.map((a) => (
+              <div
+                key={a.id}
+                className="p-3 rounded-xl surface-secondary border border-themed flex items-center gap-2"
+              >
+                <div className="w-1.5 h-1.5 rounded-full bg-[var(--color-success)]" />
+                <span className="text-sm text-themed-muted">{formatHandle(a.username)}</span>
+              </div>
+            ))}
             {linked.length === 0 && !busy && (
               <p className="text-sm text-themed-dim">
-                Connect the {title} account this deal posts from.
-              </p>
-            )}
-            {linked.length > 0 && inUse.length === linked.length && !busy && (
-              <p className="text-sm text-themed-dim">
-                Every {title} account you have is already posting for another
-                deal. Connect another one to use it here.
+                Connect the {title} account this UGC deal posts from.
               </p>
             )}
             {busy && (
@@ -1012,13 +960,13 @@ export function JoinStepConnect({
         icon={Share2}
         kicker="Step 6"
         title="Connect accounts"
-        sub="Pick which of your accounts this deal posts from, or connect a new one. Only the accounts you pick here attach when you finish. Anything already posting for another deal stays where it is."
+        sub="Link the accounts this UGC deal posts from. Connect now and they attach to your UGC deal the moment you finish, or skip and connect later."
       />
 
       {errorMsg && (
         <div
           role="alert"
-          className="mt-4 flex items-start gap-3 rounded-xl border border-[var(--color-danger)] bg-red-50 px-4 py-3 text-sm text-[var(--color-danger)] dark:border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] dark:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)]"
+          className="mt-4 flex items-start gap-3 rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-4 py-3 text-sm text-[var(--color-danger)]"
         >
           <span className="flex-1">{errorMsg}</span>
           <button
@@ -1038,7 +986,7 @@ export function JoinStepConnect({
       {noticeMsg && (
         <div
           role="status"
-          className="mt-4 flex items-start gap-3 rounded-xl border border-[var(--color-warning)] bg-amber-50 px-4 py-3 text-sm text-[var(--color-warning)] dark:border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] dark:bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)]"
+          className="mt-4 flex items-start gap-3 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-4 py-3 text-sm text-[var(--color-warning)]"
           data-testid="connect-notice"
         >
           <span className="flex-1">{noticeMsg}</span>
@@ -1057,9 +1005,8 @@ export function JoinStepConnect({
       </div>
 
       <p className="mt-4 text-xs text-themed-dim">
-        Picking is optional: you can add or remove accounts anytime later from
-        the deal page. Nothing here is attached until you finish, and an
-        account posting for another deal is never moved.
+        Connecting is optional. You can add or remove accounts anytime later
+        from the UGC deal page.
       </p>
 
       {/* While a desktop-popup connect is in flight the opener stays

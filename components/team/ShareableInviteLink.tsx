@@ -16,6 +16,7 @@ import { useCallback, useEffect, useState } from "react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Link2, Copy, Check, Trash2 } from "lucide-react";
+import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 
 interface InviteLink {
   id: string;
@@ -41,6 +42,7 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const armTimeout = useUnmountSafeTimeout();
 
   const load = useCallback(async () => {
     try {
@@ -106,7 +108,7 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
     try {
       await navigator.clipboard.writeText(link.url);
       setCopiedId(link.id);
-      setTimeout(() => setCopiedId((c) => (c === link.id ? null : c)), 2000);
+      armTimeout(() => setCopiedId((c) => (c === link.id ? null : c)), 2000);
     } catch {
       setError("Could not copy. Select and copy the link manually.");
     }
@@ -114,14 +116,13 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
 
   return (
     <GlassCard>
-      <div className="mb-4 flex items-start gap-3 border-b border-[var(--hairline)] pb-4">
-        <Link2
-          className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-primary)]"
-          aria-hidden="true"
-        />
-        <div className="min-w-0">
-          <h2 className="text-heading-3 text-themed">Shareable invite link</h2>
-          <p className="mt-1 text-body-sm text-themed-muted">
+      <div className="mb-4 flex items-start gap-2.5 border-b border-themed pb-4">
+        <Link2 className="mt-0.5 shrink-0 h-4 w-4 text-themed-dim" />
+        <div>
+          <h2 className="text-body-sm text-themed">
+            Shareable invite link
+          </h2>
+          <p className="text-xs text-themed-muted">
             Generate a link for a role and share it. Anyone who opens it can
             register and join as that role. Regenerating replaces the old link.
           </p>
@@ -146,7 +147,7 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
       </div>
 
       {error && (
-        <p className="mb-3 text-body-sm text-[var(--color-danger)]">{error}</p>
+        <p className="mb-3 text-sm text-[var(--color-danger)]">{error}</p>
       )}
 
       {links.length === 0 ? (
@@ -160,7 +161,7 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
               key={link.id}
               className="flex flex-col gap-2 px-2 py-3 transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] sm:flex-row sm:items-center"
             >
-              <span className="inline-flex w-fit shrink-0 items-center rounded-sm border border-current px-2 py-0.5 font-mono text-micro uppercase text-[var(--color-primary)]">
+              <span className="rounded-full bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] px-2.5 py-1 text-xs font-semibold text-[var(--color-primary)]">
                 {ROLE_LABEL[link.role] ?? link.role}
               </span>
               <input
@@ -177,7 +178,7 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
                 <button
                   type="button"
                   onClick={() => copy(link)}
-                  className="p-1.5 text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-[var(--color-primary)]"
+                  className="rounded-lg p-1.5 text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed-muted hover:text-themed"
                   title="Copy link"
                   aria-label="Copy link"
                 >
@@ -191,7 +192,7 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
                   type="button"
                   onClick={() => revoke(link.id)}
                   disabled={busy}
-                  className="p-1.5 text-[var(--color-danger)] transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] disabled:opacity-50"
+                  className="rounded-lg p-1.5 text-[var(--color-danger)] transition-colors hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] disabled:opacity-50"
                   title="Revoke link"
                   aria-label="Revoke link"
                 >

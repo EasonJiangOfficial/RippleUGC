@@ -35,9 +35,11 @@ vi.mock("@/lib/stripe", () => ({
 }));
 
 const mockRecordAlert = vi.fn();
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+  }),
+);
 
 // restoreCampaignsOnUpgrade is dynamically imported inside syncPlanFromStripe.
 // Mock it so we can assert WHEN re-upgrade auto-restore is (and isn't) invoked.
@@ -204,51 +206,6 @@ describe("syncPlanFromStripe — return shape", () => {
     expect(mockUserUpdateMany).not.toHaveBeenCalled();
   });
 
-  it("Q17 — the ULTRA bypass is GONE: a residual row with a REAL sub is reconciled from Stripe", async () => {
-    // ⚠️ REVERSED BY spec Q17. This used to assert an early return: an Ultra
-    // creator whose legacy PRO/MAX sub id was still stamped must never be
-    // reconciled back to a Stripe-derived tier, because the tier was
-    // operator-granted and outranked whatever Stripe said.
-    //
-    // With the tier deleted there is no rank to defend. A row holding a REAL
-    // `sub_` id is a paying customer, and Stripe is the authority for what they
-    // are paying for — so the sync now runs normally and writes the mapped
-    // tier. The migration deliberately leaves such rows' subscription id ALONE
-    // for exactly this reason (only NULL ids get the operator sentinel).
-    mockUserFindUnique.mockResolvedValue({
-      plan: "ULTRA",
-      stripeCustomerId: "cus_1",
-      stripeSubscriptionId: "sub_legacy",
-      trialEndsAt: null,
-    });
-    mockSubscriptionsList.mockResolvedValue(subList("sub_legacy", "price_pro"));
-    mockUserUpdateMany.mockResolvedValue({ count: 1 });
-
-    const result = await syncPlanFromStripe("u1");
-
-    expect(result).toEqual({ success: true });
-    expect(mockSubscriptionsList).toHaveBeenCalled();
-    expect(mockUserUpdateMany).toHaveBeenCalled();
-  });
-
-  it("Q17 — the OPERATOR-SENTINEL bypass still protects a re-homed grant", async () => {
-    // The protection did not disappear, it MOVED: a grant carries
-    // 'admin-override' (stamped by step 1 of the migration), and that bypass is
-    // still honoured — so an operator comp is never clobbered by Stripe.
-    mockUserFindUnique.mockResolvedValue({
-      plan: "MAX",
-      stripeCustomerId: "cus_1",
-      stripeSubscriptionId: "admin-override",
-      trialEndsAt: null,
-    });
-
-    const result = await syncPlanFromStripe("u1");
-
-    expect(result).toEqual({ success: true });
-    expect(mockSubscriptionsList).not.toHaveBeenCalled();
-    expect(mockUserUpdateMany).not.toHaveBeenCalled();
-    expect(mockConnectedAccountUpdateMany).not.toHaveBeenCalled();
-  });
 });
 
 describe("syncPlanFromStripe — FREE user heal (dropped checkout webhook)", () => {

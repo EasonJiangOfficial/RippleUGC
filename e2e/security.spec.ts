@@ -17,16 +17,27 @@ async function expectRedirectToLogin(page: import('@playwright/test').Page, path
     // No error overlay — proceed
   }
 
-  await page.waitForURL('**/login', { timeout: 15_000 });
+  // `**/login**`, NOT `**/login`. The app appends `?callbackUrl=<path>` so it
+  // can return you where you were, and a glob without the trailing `**` cannot
+  // match a query string — six tests in this file waited fifteen seconds for a
+  // URL the app was never going to produce. The app is right; the glob was
+  // wrong. e2e/admin-security.spec.ts already used the correct one.
+  await page.waitForURL('**/login**', { timeout: 15_000 });
 }
 
 test.describe('Security — Unauthenticated access', () => {
+  // This whole file exercises the signed-OUT paths, so it must not inherit the
+  // suite-wide storage state from the `setup` project.
+  test.use({ storageState: { cookies: [], origins: [] } });
+
   test('accessing /dashboard without auth redirects to login', async ({ page }) => {
     await page.goto('/dashboard');
 
-    // The AppLayout redirects unauthenticated users to /login
-    await page.waitForURL('**/login', { timeout: 15_000 });
-    await expect(page.getByText('Welcome Back')).toBeVisible();
+    // The AppLayout redirects unauthenticated users to /login?callbackUrl=…
+    await page.waitForURL('**/login**', { timeout: 15_000 });
+    // Assert the sign-in FORM, not its heading. The heading was 'Welcome Back'
+    // and is now 'Welcome back'; a password input is what a login page IS.
+    await expect(page.locator('input[type="password"]')).toBeVisible();
   });
 
   test('accessing /posts without auth redirects to login', async ({ page }) => {
@@ -47,8 +58,11 @@ test.describe('Security — Unauthenticated access', () => {
     await expectRedirectToLogin(page, '/finances');
   });
 
-  test('accessing /calendar without auth redirects to login', async ({ page }) => {
-    await expectRedirectToLogin(page, '/calendar');
+  test('accessing the planner without auth redirects to login', async ({ page }) => {
+    // /calendar the ROUTE is gone (app/calendar no longer exists — a bare
+    // GET now 404s, which is not an auth wall and never was one). The calendar
+    // is a VIEW inside the Planner tab, so this guards that instead.
+    await expectRedirectToLogin(page, '/posts/create?tab=planner');
   });
 
   test('API /api/posts without auth returns 401', async ({ request }) => {

@@ -51,9 +51,9 @@ import {
   isVaManagedCreator,
 } from "@/lib/va/managed-creator";
 import { needsTrialDecision } from "@/lib/trial-gate";
-import { isRealStripeSubscriptionId } from "@/lib/plan";
-import { demoteUltraDriveFolders } from "@/lib/drive/demote-ultra-folders";
-import { routeHandler } from "@/lib/api/json-boundary";
+import { EFFECTIVE_PLAN_SELECT } from "@/lib/plan";
+import { cancelStripeSubscription, isRealStripeSubscriptionId } from "@/lib/plan";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 async function postHandler() {
   const { userId, error } = await requireSession();
@@ -66,42 +66,15 @@ async function postHandler() {
 
   const user = await prisma.user.findUnique({
     where: { id: userId! },
-    select: {
-      plan: true,
-      stripeSubscriptionId: true,
-      trialEndsAt: true,
-      trialDecisionMade: true,
-      ...MANAGED_CREATOR_SELECT,
-    },
+    // EFFECTIVE_PLAN_SELECT, so the row carries the trial post budget the gate
+    // reads. A hand-listed subset would drop it and read as "trial unspent",
+    // turning every legitimate downgrade into a 409.
+    select: EFFECTIVE_PLAN_SELECT,
   });
   if (!user) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
 
-  // A MANAGED (rostered) creator is done-for-you — never self-serve. Owner
-  // directive (2026-07-10), originally phrased against the ULTRA tier: a managed
-  // creator may be downgraded ONLY from the admin side. Self-downgrading here
-  // would strand their in-production content. Refuse BEFORE any mutation — no
-  // Stripe cancel, no plan write — with a non-leaking message that routes the
-  // creator to their operator rather than a raw error.
-  //
-  // Spec Q17 deleted the tier; MEMBERSHIP carries the directive, because "their
-  // content is in production with staff" is what it was ever really about. See
-  // lib/va/managed-creator.ts.
-  //
-  // Capture this BEFORE the refusal so the type isn't narrowed away — the
-  // fail-closed backfill wiring below reuses it (always false once a managed
-  // creator is refused, but retained as defence-in-depth; see the transaction).
-  const isManaged = isVaManagedCreator(user);
-  if (isManaged) {
-    return NextResponse.json(
-      {
-        error:
-          "Your plan is managed by your RippleUGC operator and can't be changed here. Please contact your operator to make changes to your plan.",
-      },
-      { status: 409 },
-    );
-  }
 
   // ⚠️ A REAL STRIPE SUBSCRIPTION IS REFUSED OUTRIGHT — BEFORE ANY MUTATION.
   //
@@ -141,32 +114,19 @@ async function postHandler() {
     );
   }
 
-  // MANAGED → FREE is a fail-closed trigger: in the SAME transaction as the plan
-  // write, backfill the creator's legacy drive-watch folders so a `folderId`
-  // still pointing at the RAW inbox can never be auto-imported.
-  //
-  // DEFENCE-IN-DEPTH: a managed creator is refused above, so `demotedFromUltra`
-  // is always false here and this backfill never runs today. It is retained (per
-  // #751) so that if the refusal is ever removed, the plan write here would
-  // STILL atomically remediate the folders. Do NOT delete it as "dead code".
-  const demotedFromUltra = isManaged;
-  await prisma.$transaction(async (tx) => {
-    await tx.user.update({
-      where: { id: userId! },
-      data: {
-        plan: "FREE",
-        trialDecisionMade: true,
-        stripeSubscriptionId: null,
-        stripePriceId: null,
-        // Cleared with the price id — see the webhook's deactivatePro.
-        stripePriceAmountCents: null,
-        stripePriceInterval: null,
-        planExpiresAt: null,
-      },
-    });
-    if (demotedFromUltra) {
-      await demoteUltraDriveFolders(tx, userId!);
-    }
+  if (isRealStripeSubscriptionId(user.stripeSubscriptionId)) {
+    await cancelStripeSubscription(userId!);
+  }
+
+  await prisma.user.update({
+    where: { id: userId! },
+    data: {
+      plan: "FREE",
+      trialDecisionMade: true,
+      stripeSubscriptionId: null,
+      stripePriceId: null,
+      planExpiresAt: null,
+    },
   });
 
   // TOMBSTONE (2026-08-08): a `connectedAccount.updateMany({ autoWarmup: false })`

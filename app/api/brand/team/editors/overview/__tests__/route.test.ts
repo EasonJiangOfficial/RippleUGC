@@ -4,6 +4,7 @@ import { NextRequest } from "next/server";
 const mockRequireOrgManager = vi.hoisted(() => vi.fn());
 const mockGetOrgEditorsOverview = vi.hoisted(() => vi.fn());
 const mockRefuseHiddenStaffNav = vi.hoisted(() => vi.fn());
+const mockRefuseHiddenNavFeature = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/community/auth", () => ({
   requireOrgManager: () => mockRequireOrgManager(),
@@ -17,6 +18,10 @@ vi.mock("@/lib/org/staff-nav-access", () => ({
   refuseHiddenStaffNav: (...args: unknown[]) => mockRefuseHiddenStaffNav(...args),
 }));
 
+vi.mock("@/lib/org/nav-feature-guard", () => ({
+  refuseHiddenNavFeature: (...args: unknown[]) => mockRefuseHiddenNavFeature(...args),
+}));
+
 import { GET } from "../route";
 import { NextResponse } from "next/server";
 
@@ -28,6 +33,7 @@ beforeEach(() => {
     error: null,
   });
   mockRefuseHiddenStaffNav.mockResolvedValue(null);
+  mockRefuseHiddenNavFeature.mockResolvedValue(null);
   mockGetOrgEditorsOverview.mockResolvedValue([]);
 });
 

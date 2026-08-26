@@ -13,7 +13,7 @@ import { InspirationThumb } from "./InspirationThumb";
 import { formatCompact } from "./format";
 import { canPlayInline } from "./InlineVideoPlayer";
 import type { VideoPreviewItem } from "./VideoPreviewSlideout";
-import { getPlatformProfileUrl } from "@/lib/platform-display";
+import { getPlatformProfileUrl, formatHandle } from "@/lib/platform-display";
 import { isPlaceholderHandle } from "@/lib/inspiration/placeholder-handle";
 
 export interface PopularCreatorCardData {
@@ -64,7 +64,7 @@ export function PopularCreatorCard({
   const isPlaceholder = isPlaceholderHandle(creator.username);
   const profileHref = getPlatformProfileUrl(creator.platform, creator.username);
   const nameLabel =
-    creator.displayName || (isPlaceholder ? "Unknown creator" : `@${creator.username}`);
+    creator.displayName || (isPlaceholder ? "Unknown creator" : `${formatHandle(creator.username)}`);
   return (
     <GlassCard className="flex flex-col gap-3.5 !p-4 transition-colors hover:bg-themed-hover">
       {/* Header */}
@@ -96,7 +96,7 @@ export function PopularCreatorCard({
               href={profileHref}
               target="_blank"
               rel="noopener noreferrer"
-              className="group inline-flex max-w-full items-center gap-1 truncate rounded text-sm font-semibold text-themed transition-colors hover:text-[var(--color-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+              className="group inline-flex max-w-full items-center gap-1 truncate rounded text-sm font-semibold text-themed transition-colors hover:text-[var(--color-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
             >
               <span className="truncate">{nameLabel}</span>
               <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-themed-dim opacity-0 transition-opacity group-hover:opacity-100" />
@@ -108,7 +108,7 @@ export function PopularCreatorCard({
           )}
           {!isPlaceholder && (
             <p className="truncate text-xs text-themed-dim">
-              @{creator.username}
+              {formatHandle(creator.username)}
             </p>
           )}
         </div>
@@ -235,7 +235,7 @@ function VideoThumb({
         <CopyLinkButton
           postUrl={video.postUrl}
           platform={creator.platform}
-          className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white opacity-0 pointer-events-none backdrop-blur-sm transition-opacity hover:bg-black/80 focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] group-hover:opacity-100 group-hover:pointer-events-auto"
+          className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white opacity-0 pointer-events-none backdrop-blur-sm transition-opacity hover:bg-black/80 focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] group-hover:opacity-100 group-hover:pointer-events-auto"
         />
       </div>
       {playsInline ? (
@@ -253,11 +253,11 @@ function VideoThumb({
               // rather than surfacing the raw placeholder key.
               subtitle: isPlaceholderHandle(creator.username)
                 ? null
-                : `@${creator.username}`,
+                : `${formatHandle(creator.username)}`,
               postUrl: video.postUrl,
             })
           }
-          className="block h-full w-full overflow-hidden rounded-lg surface-secondary text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+          className="block h-full w-full overflow-hidden rounded-lg surface-secondary text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
           aria-label={`Play video with ${formatCompact(video.viewCount)} views`}
         >
           {thumbBody}
@@ -267,7 +267,7 @@ function VideoThumb({
           href={video.postUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="block h-full w-full overflow-hidden rounded-lg surface-secondary text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+          className="block h-full w-full overflow-hidden rounded-lg surface-secondary text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
           aria-label={`Open video with ${formatCompact(video.viewCount)} views`}
         >
           {thumbBody}

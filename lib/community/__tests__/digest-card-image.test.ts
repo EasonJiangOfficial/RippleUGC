@@ -10,6 +10,10 @@ import {
 } from "@/lib/community/digest-card-fonts";
 import type { CreatorDigestData } from "@/lib/community/discord-digest";
 
+// NOTE: the daily rundown no longer attaches this card (owner, 2026-08-18) —
+// deliverCreatorDigest sends text only. The renderer is kept and still tested,
+// but nothing in production calls it today.
+
 const sampleData: CreatorDigestData = {
   creatorId: "c1",
   brandId: "b1",
@@ -35,6 +39,7 @@ const sampleData: CreatorDigestData = {
       campaigns: [{ name: "Main", color: "#6366f1", dueToday: 3, dailyTarget: 6 }],
     },
   ],
+  income: { monthly: 1200, daily: 40 },
   roadmap: {
     itemsLeft: 4,
     overdue: 0,

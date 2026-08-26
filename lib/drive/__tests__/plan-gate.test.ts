@@ -22,6 +22,18 @@ const HOUR = 60 * 60 * 1000;
 const future = () => new Date(Date.now() + 48 * HOUR);
 const past = () => new Date(Date.now() - 48 * HOUR);
 
+/**
+ * A spent trial budget: five settled posts, the shape EFFECTIVE_PLAN_SELECT
+ * produces. ⚠️ SINCE THE OWNER RULING (2026-08-15) A PAST `trialEndsAt` NO
+ * LONGER ENDS A TRIAL — the trial is five posted videos and `trialEndsAt` is
+ * only the marker that one exists. Every fixture below that means "this trial
+ * is over" therefore carries this, not just a past date.
+ */
+const SPENT = Array.from({ length: 5 }, (_, i) => ({
+  createdAt: new Date(2026, 0, i + 1),
+}));
+
+
 /** A fully-subscribed (paid) user on the given plan — never trial-gated. */
 function paid(plan: Plan): EffectivePlanUser {
   return {
@@ -59,31 +71,6 @@ describe("evaluateDriveWatchPlan — allowed tiers (every SOLD tier)", () => {
       allowed: true,
       plan: "MAX",
     });
-  });
-
-  it("a residual ULTRA row is admitted AS MAX when it carries the operator sentinel", () => {
-    // Spec Q17 deleted the tier. The column value narrows to MAX, and MAX *is*
-    // subject to the trial rule — so an expired trial with NO subscription now
-    // resolves to FREE and is REFUSED. The migration stamps the operator-grant
-    // sentinel precisely so a re-homed grant keeps Drive access.
-    const tombstonedWithGrant: EffectivePlanUser = {
-      plan: "ULTRA",
-      trialEndsAt: past(),
-      stripeSubscriptionId: "admin-override",
-      trialDecisionMade: false,
-    };
-    expect(evaluateDriveWatchPlan(tombstonedWithGrant)).toEqual({
-      allowed: true,
-      plan: "MAX",
-    });
-
-    // Without the sentinel the SAME row falls to FREE — the hole step 1 of the
-    // migration exists to close.
-    const tombstonedNoGrant: EffectivePlanUser = {
-      ...tombstonedWithGrant,
-      stripeSubscriptionId: null,
-    };
-    expect(evaluateDriveWatchPlan(tombstonedNoGrant).allowed).toBe(false);
   });
 
   it("allows an ADMIN owner (operator-granted)", () => {
@@ -150,6 +137,7 @@ describe("evaluateDriveWatchPlan — fail-closed (plan lapsed)", () => {
     const lapsed: EffectivePlanUser = {
       plan: "MAX",
       trialEndsAt: past(),
+      scheduledPosts: SPENT,
       stripeSubscriptionId: null,
       trialDecisionMade: false,
     };
@@ -184,6 +172,7 @@ describe("evaluateDriveWatchPlan — fail-closed (plan lapsed)", () => {
     const proLapsed: EffectivePlanUser = {
       plan: "PRO",
       trialEndsAt: past(),
+      scheduledPosts: SPENT,
       stripeSubscriptionId: null,
       trialDecisionMade: false,
     };

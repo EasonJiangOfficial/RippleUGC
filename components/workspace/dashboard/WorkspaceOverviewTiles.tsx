@@ -75,36 +75,36 @@ export function WorkspaceOverviewTiles({
   const skeletonCount = Math.max(tiles.length, columns);
 
   return (
-    <div className={cn("surface-card overflow-hidden", className)}>
-      {/* Hairline-filled container + opaque cells (not `divide-x/y`, which
-          only draws a line BETWEEN existing children — a ragged last row
-          then trails into blank space with no divider closing it, reading as
-          a missing border). The container's own background shows through
-          any unfilled trailing grid cell as a hairline-toned block instead,
-          so the band is enclosed on every edge regardless of tile count. */}
-      <div className={cn("grid gap-px bg-[var(--hairline)]", COL_CLASS[columns])}>
-        {loading
-          ? Array.from({ length: skeletonCount }).map((_, i) => (
-              <StatCard
-                key={i}
-                bare
-                loading
-                layout="row"
-                label={tiles[i]?.label ?? "Loading"}
-                value=""
+    <GlassCard className={`p-0 overflow-hidden ${className ?? ""}`}>
+      <div
+        className={`grid ${COL_CLASS[columns]} divide-x divide-y divide-[var(--glass-border)]`}
+      >
+        {tiles.map((tile) => {
+          const Icon = tile.icon;
+          return (
+            /* A status tint on a ZERO is a false signal: "Completed this
+               week 0" rendered a green glyph on a week with nothing done.
+               Colour is earned by a non-zero value (RIPPLE x LINEAR §6). */
+            <div key={tile.label} className="flex items-center gap-3 p-3.5 2xl:p-4">
+              <Icon
+                className={`h-3.5 w-3.5 shrink-0 ${
+                  tile.colorClass && Number(tile.value) > 0
+                    ? tile.colorClass
+                    : "text-themed-dim"
+                }`}
+                aria-hidden
               />
-            ))
-          : tiles.map((tile) => (
-              <StatCard
-                key={tile.label}
-                bare
-                layout="row"
-                label={tile.label}
-                value={tile.value}
-                icon={tile.icon}
-                tone={toneOf(tile)}
-              />
-            ))}
+              <div className="min-w-0">
+                {/* Wrap (never truncate) so a long label like "Completed this
+                    week" stays fully legible at every width. */}
+                <p className="text-label leading-tight text-themed-dim">
+                  {tile.label}
+                </p>
+                <p className="nums text-body-sm text-themed">{tile.value}</p>
+              </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

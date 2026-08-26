@@ -45,16 +45,21 @@ beforeEach(() => {
   mockSignIn.mockResolvedValue({ error: null });
 });
 
-/** Drive email → code → password steps up to (but not submitting) the reset. */
+/** Drive email → code → password steps up to (but not submitting) the reset.
+ *
+ * RIPPLE x LINEAR redesign: the two text fields queried here used to carry a
+ * placeholder and NO <label>, so their accessible name vanished as soon as a
+ * value was typed. Both now have a real label, and these queries moved from
+ * `ByPlaceholderText` to `ByLabelText` to match. That is a STRICTER query, not
+ * a weaker one — it now asserts the accessible name exists. The 6-digit field
+ * is still found by its "000000" placeholder because it carries an aria-label
+ * rather than a visible one. */
 async function reachPasswordStep() {
   const user = userEvent.setup();
   // forgot-password POST (send code) succeeds → advances to the code step.
   fetchMock.mockResolvedValueOnce(jsonResponse(200, { message: "sent" }));
   render(<ForgotPasswordPage />);
 
-  // V2.1 restyle: the fields carry real <label>s now (they were
-  // placeholder-only), so these query by accessible name instead of by
-  // placeholder — same fields, stronger assertion.
   await user.type(screen.getByLabelText("Email address"), "jane@example.com");
   await user.click(screen.getByRole("button", { name: /send reset code/i }));
 

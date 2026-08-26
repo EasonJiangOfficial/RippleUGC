@@ -279,7 +279,7 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
               onChange={(e) => setQ(e.target.value)}
               placeholder="Search creators, niches…"
               aria-label="Search creators"
-              className="w-full rounded-full border border-themed surface-card px-5 py-2.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] sm:max-w-xs"
+              className="w-full rounded-full border border-themed surface-card px-5 py-2.5 text-sm text-themed placeholder:text-themed-dim focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] sm:max-w-xs"
             />
             <div className="flex items-center gap-2">
               <label htmlFor="mp-sort" className="sr-only">
@@ -289,7 +289,7 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
                 id="mp-sort"
                 value={sort}
                 onChange={(e) => setSort(e.target.value as MarketplaceSort)}
-                className="rounded-full border border-themed surface-card px-4 py-2.5 text-sm text-themed-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
+                className="rounded-full border border-themed surface-card px-4 py-2.5 text-sm text-themed-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
               >
                 {SORTS.map((s) => (
                   <option key={s.value} value={s.value}>

@@ -141,9 +141,6 @@ vi.mock("framer-motion", async () => {
   };
 });
 
-vi.mock("@/components/engagement/BatchLinkCookiesModal", () => ({
-  BatchLinkCookiesModal: () => null,
-}));
 
 // Shrink the poll cadence + spinner cap to milliseconds so the full
 // connect lifecycle runs fast under real timers. The actual loop-decision

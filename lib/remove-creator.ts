@@ -65,7 +65,7 @@ import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
 import { acquireCreatorLifecycleLock } from "@/lib/creator-lifecycle-lock";
 import { RemoveCreatorConflictError } from "@/lib/remove-creator-errors";
-import { cleanupCreatorPoolTasks } from "@/lib/editor/pool-org-cleanup";
+import { transferOrCancelVaWarmup } from "@/lib/va/warmup-transfer";
 import { notifyApplicationDecision } from "@/lib/community/opportunities/notifications";
 import {
   lockCommunityRow,
@@ -211,26 +211,41 @@ export async function removeCreatorFromOrg(
     //     Without this a full removal leaves the creator's AVAILABLE/CLAIMED
     //     EditTasks claimable by this org's editors.
     //
-    //     ORG-SCOPED: the pool cleanup keys on `brandId: orgId` (NOT `{ not: … }`).
-    //     Side-effect teardown — not part of the reported counts.
-    //
-    //     TOMBSTONE (2026-08-08): a second, ORG-SCOPED teardown used to run here —
-    //     `transferOrCancelVaWarmup`, which cancelled the creator's per-post
-    //     `VaWarmupTask` and daily `WarmupTask` rows for this org. The in-app
-    //     warmup product was deleted (see lib/posts/warmup-gate.ts), so there is
-    //     no warmup work left to strand.
-    await cleanupCreatorPoolTasks(tx, { creatorUserId: creatorId, brandId: orgId });
-
-    // 4c. (U09) Drop this org's per-creator EditorAssignment rows. The creator's
-    //     User survives a removal, so the schema's onDelete cascade never fires
-    //     and the assignment outlives the membership. The leader reads now
-    //     intersect with BrandMembership so a leftover row cannot leak, but the
-    //     row itself is meaningless once the creator is off the roster — and it
-    //     re-arms the moment a future read forgets the intersection.
-    //     ORG-SCOPED: an assignment the creator holds with another org is
-    //     untouched. Side-effect teardown — not part of the reported counts.
+    //     The warmup teardown MUST be ORG-SCOPED: a creator's
+    //     VA link is 1:1, but that does NOT make their warmup single-brand — a
+    //     creator who belongs to brands A and B has pending warmup for posts in
+    //     BOTH, and removing them from A must not delete B's (they remain a B
+    //     member, VaAssignment is untouched here, and dispatch does not re-mint
+    //     already-scheduled posts). So scope the warmup to THIS org's campaigns
+    //     (per-post) and accounts (daily). Side-effect teardown — not part of the
+    //     reported counts.
+    // 4c. Drop THIS org's editor<->creator links. Without this the removal
+    //     leaves stale EditorAssignment rows, and the consumers split in two.
+    //     The ones that RE-SCOPE by org membership survive it: `requireEditor`
+    //     (lib/editor/auth.ts) double-scopes on brandId AND
+    //     `creator.creatorMemberships.some({ brandId })`, so the /editor
+    //     workspace itself never leaks. The ones that query by `creatorUserId`
+    //     ALONE do not: `resolveSendClipsAccess`
+    //     (lib/editor/editing-access.ts) would hold a FREE ex-member's paid
+    //     send-clips gate open forever; `notifyEditorsVideoHandedOff` /
+    //     `notifyEditorsRevisionRequested` (lib/notification-service.ts) would
+    //     keep mailing the departed org's editor the creator's name, video
+    //     label and revision notes; and `resolveFootageNotifyTargets`
+    //     (lib/editor/raw-footage-signal.ts) would both ping the wrong editor
+    //     AND short-circuit its platform-pool fallback, so nobody entitled gets
+    //     told. Deleting the row fixes all of them at the source.
+    //     SCOPED to `brandId: orgId` — a creator who is also a member of
+    //     another org keeps that org's editor link (contrast the admin Ultra
+    //     brand-MOVE, which is a full re-staffing and clears every org's rows).
     await tx.editorAssignment.deleteMany({
       where: { brandId: orgId, creatorUserId: creatorId },
+    });
+    await transferOrCancelVaWarmup(tx, {
+      creatorUserId: creatorId,
+      scope: {
+        campaignIds: creatorCampaignIds,
+        connectedAccountIds: orgConnectedAccountIds,
+      },
     });
 
     // 5. Bidirectional inspiration cleanup, scoped to this org.

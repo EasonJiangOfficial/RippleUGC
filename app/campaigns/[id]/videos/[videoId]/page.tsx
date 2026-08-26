@@ -9,7 +9,8 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { format } from "date-fns";
 import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
 import { ViewsOverTimeChart, type ViewHistorySeriesInput } from "@/components/posts/ViewsOverTimeChart";
-import { getPlatformPostUrl } from "@/lib/platform-display";
+import { getPlatformPostUrl, platformStyles, formatHandle } from "@/lib/platform-display";
+import { formatViewCount, formatCompactCount } from "@/lib/format-views";
 import {
   selfHealingThumbUrl,
   loadedTerminalThumbPixel,
@@ -98,9 +99,10 @@ const CARD = "surface-card";
 const SUBPANEL = "surface-secondary border border-[var(--hairline)]";
 
 function fmtNumber(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
+  if (n < 1_000) return n.toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 // ─── Main Component ─────────────────────────────────────────────────────────
@@ -199,8 +201,8 @@ export default function PostedVideoDetailPage() {
       {/* ─── Top section: Thumbnail + Info ──────────────────────────────────── */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Video thumbnail */}
-        <div className={`overflow-hidden md:col-span-1 ${CARD}`}>
-          <div className="relative aspect-[9/16] bg-[var(--surface-secondary)]">
+        <Card className="p-0 overflow-hidden md:col-span-1">
+          <div className="aspect-[9/16] bg-[var(--surface-hover)] relative">
             {healedThumbUrl && !thumbBroken ? (
               <img
                 src={healedThumbUrl}
@@ -225,16 +227,16 @@ export default function PostedVideoDetailPage() {
           {/* Caption */}
           <div className={`p-5 ${CARD}`}>
             <div className="space-y-3">
-              <p className="text-body leading-relaxed text-themed">
-                {video.caption || <span className="italic text-themed-muted">No caption</span>}
+              <p className="text-themed leading-relaxed">
+                {video.caption || <span className="text-themed-dim">No caption</span>}
               </p>
 
               {/* Time + Campaign info */}
               <div className="flex flex-wrap items-center gap-4 border-t border-[var(--hairline)] pt-3">
                 {video.postedAt && (
-                  <div className="flex items-center gap-2 text-body-sm text-themed-muted">
-                    <CalendarDays className="h-4 w-4 shrink-0" />
-                    <span className="font-mono tabular-nums">Posted: {format(new Date(video.postedAt), "MMM d, yyyy · h:mm a")}</span>
+                  <div className="flex items-center gap-2 text-sm text-themed-muted">
+                    <CalendarDays className="w-4 h-4 text-[var(--link)]" />
+                    <span>Posted: {format(new Date(video.postedAt), "MMM d, yyyy · h:mm a")}</span>
                   </div>
                 )}
               </div>
@@ -260,9 +262,21 @@ export default function PostedVideoDetailPage() {
           {/* ui/StatCard — the one metric tile, replacing three hand-rolled
               centred plates that set the figure in the UI face. */}
           <div className="grid grid-cols-3 gap-3">
-            <StatCard label="Views" value={fmtNumber(video.totalViews)} icon={Eye} />
-            <StatCard label="Likes" value={fmtNumber(video.totalLikes)} icon={Heart} />
-            <StatCard label="Comments" value={fmtNumber(video.totalComments)} icon={MessageCircle} />
+            <Card className="p-4 text-center">
+              <Eye className="w-5 h-5 mx-auto mb-1.5 text-[var(--link)]" />
+              <p className="text-2xl font-bold text-themed">{formatViewCount(video.totalViews)}</p>
+              <p className="text-xs text-themed-dim mt-0.5">Views</p>
+            </Card>
+            <Card className="p-4 text-center">
+              <Heart className="w-5 h-5 mx-auto mb-1.5 text-[var(--link)]" />
+              <p className="text-2xl font-bold text-themed">{fmtNumber(video.totalLikes)}</p>
+              <p className="text-xs text-themed-dim mt-0.5">Likes</p>
+            </Card>
+            <Card className="p-4 text-center">
+              <MessageCircle className="w-5 h-5 mx-auto mb-1.5 text-[var(--link)]" />
+              <p className="text-2xl font-bold text-themed">{fmtNumber(video.totalComments)}</p>
+              <p className="text-xs text-themed-dim mt-0.5">Comments</p>
+            </Card>
           </div>
         </div>
       </div>
@@ -296,8 +310,8 @@ export default function PostedVideoDetailPage() {
                       className="h-4 w-4 shrink-0 text-themed-muted"
                     />
                     <div>
-                      <p className="font-mono text-body-sm text-themed">
-                        @{post.username}
+                      <p className="text-sm font-medium text-themed">
+                        {formatHandle(post.username)}
                       </p>
                       <p className="font-mono text-micro uppercase text-themed-muted">
                         {post.platform.toLowerCase()}
@@ -309,18 +323,18 @@ export default function PostedVideoDetailPage() {
                   <Badge variant="success">PUBLISHED</Badge>
 
                   {/* Metrics */}
-                  <div className="ml-auto flex items-center gap-5">
-                    <div className="flex items-center gap-1 text-themed-muted">
-                      <Eye className="h-3.5 w-3.5" />
-                      <span className="font-mono text-mono-data tabular-nums">{fmtNumber(post.viewCount)}</span>
+                  <div className="flex items-center gap-5 ml-auto">
+                    <div className="flex items-center gap-1 text-sm text-themed-muted">
+                      <Eye className="w-3.5 h-3.5 text-[var(--link)]" />
+                      <span>{formatViewCount(post.viewCount)}</span>
                     </div>
-                    <div className="flex items-center gap-1 text-themed-muted">
-                      <Heart className="h-3.5 w-3.5" />
-                      <span className="font-mono text-mono-data tabular-nums">{fmtNumber(post.likeCount)}</span>
+                    <div className="flex items-center gap-1 text-sm text-themed-muted">
+                      <Heart className="w-3.5 h-3.5 text-[var(--link)]" />
+                      <span>{fmtNumber(post.likeCount)}</span>
                     </div>
-                    <div className="flex items-center gap-1 text-themed-muted">
-                      <MessageCircle className="h-3.5 w-3.5" />
-                      <span className="font-mono text-mono-data tabular-nums">{fmtNumber(post.commentCount)}</span>
+                    <div className="flex items-center gap-1 text-sm text-themed-muted">
+                      <MessageCircle className="w-3.5 h-3.5 text-[var(--link)]" />
+                      <span>{fmtNumber(post.commentCount)}</span>
                     </div>
                   </div>
 
@@ -330,7 +344,7 @@ export default function PostedVideoDetailPage() {
                       href={externalUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="shrink-0 text-themed-muted transition-colors duration-state ease-state hover:text-[var(--link)]"
+                      className="text-themed-dim hover:text-[var(--color-primary)] transition-colors shrink-0"
                       title="View on platform"
                     >
                       <ExternalLink className="h-4 w-4" />
@@ -371,10 +385,10 @@ export default function PostedVideoDetailPage() {
                     platform={post.platform}
                     className="h-3.5 w-3.5 shrink-0 text-themed-muted"
                   />
-                  <span className="font-mono text-mono-data text-themed-muted">@{post.username}</span>
+                  <span className="text-xs font-medium text-themed-muted">{formatHandle(post.username)}</span>
                 </div>
-                <p className="text-body-sm leading-relaxed text-themed-muted">
-                  {post.caption || <span className="italic text-themed-muted">No caption</span>}
+                <p className="text-sm text-themed-muted leading-relaxed">
+                  {post.caption || <span className="text-themed-dim">No caption</span>}
                 </p>
               </div>
             ))}

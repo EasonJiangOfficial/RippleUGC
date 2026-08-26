@@ -1,12 +1,9 @@
 /**
- * SELF-SERVE EDITOR SIGNUP — owner, 2026-08-11: *"they should be able to just
- * sign up to Ripple and then start editing… Right now just make them the editor
- * accounts so they can sign up and then I manually approve them."*
+ * SELF-SERVE EDITOR APPLICATION.
  *
  *   GET  /api/become-editor — the session user's own application state, the
- *        answers they already gave (so a re-apply is an EDIT, not a retype), and
- *        the two facts the form has to state honestly: the account email it will
- *        reply to, and the concurrency cap.
+ *        answers they already gave (so a re-apply is an EDIT, not a retype) and
+ *        the account email the reply will go to.
  *   POST /api/become-editor — apply, WITH ANSWERS. Idempotent.
  *
  * ⚠️ THE PATH DELIBERATELY AVOIDS THE `/api/editor` PREFIX. middleware.ts gates
@@ -17,43 +14,27 @@
  * unreachable by the exact population it exists for.
  *
  * ═══ THIS ROUTE GRANTS NOTHING ═════════════════════════════════════════════
- * It records an application. `lib/editor/provisioning.ts` — still the only
- * writer of `EditorProfile` — creates it with `approvedAt: null`, which
- * `editRequestScopeWhere` and `editorsInScopeForRequest` both refuse. The admin
- * gate did not disappear; it moved from creation to approval. Collecting
- * ANSWERS changes nothing about that: a complete, impressive application is
- * still worth exactly zero access until an admin clicks Approve.
+ * It records an application. `lib/editor/provisioning.ts` — the only writer of
+ * `EditorProfile` — creates it `PENDING` and mints no seat, so `requireEditor`
+ * still refuses the applicant. A complete, impressive application is worth
+ * exactly zero access until an admin approves it.
  *
- * ✅ THE DEFERRAL IS REVERSED (owner, 2026-08-15): *"for the application there
- * should be questions right now I just click the button and it just sends it, it
- * also doesnt collect my email or anything"*. The example-video submission the
- * 08-11 ruling put off ("I'll build that out later") is now the REQUIRED
- * `portfolioUrls` field.
- *
- * ⚠️ AND NO, IT STILL DOES NOT COLLECT AN EMAIL — ON PURPOSE. Posting here
- * requires a session, so `User.email` is already on file and is already the
- * address every Ripple mail (including the approval one, in
- * `app/api/admin/editors/route.ts`) goes to. A second contact field could
- * DISAGREE with it, and the day it did, the approval mail would land somewhere
- * nobody reads. GET returns the account address so the FORM can show it and say
- * so out loud, which answers the owner's complaint without creating a second
- * source of truth.
+ * ⚠️ IT DOES NOT COLLECT AN EMAIL, ON PURPOSE. Posting here requires a session,
+ * so `User.email` is already on file and is already where every Ripple mail
+ * goes. A second contact field could DISAGREE with it. GET returns the account
+ * address so the FORM can show it and say so out loud, which answers the
+ * complaint without creating a second source of truth.
  */
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
-import { registerSelfServeEditor } from "@/lib/editor/provisioning";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 import { editorApplicationSchema } from "@/lib/editor/application";
 import type { EditorApplicationAnswers } from "@/lib/editor/application";
-// The ONE definition of the concurrency cap. It is imported HERE, on the
-// server, and handed to the form over the wire — `lib/editor/capacity.ts` pulls
-// in Prisma, so a client component may not import it, and copying the literal
-// into the form is exactly what that module's docblock forbids.
-import { EDITOR_MAX_ACTIVE_CLAIMS } from "@/lib/editor/capacity";
-import { routeHandler } from "@/lib/api/json-boundary";
-
-/** What the page renders. `none` = has not applied. */
-export type EditorApplicationState = "none" | "pending" | "approved" | "revoked";
+import {
+  applyToBecomeEditor,
+  applicationStateFor,
+} from "@/lib/editor/provisioning";
 
 async function getHandler() {
   const { userId, error } = await requireSession();
@@ -63,10 +44,11 @@ async function getHandler() {
     prisma.editorProfile.findUnique({
       where: { userId: userId! },
       select: {
-        approvedAt: true,
-        active: true,
-        createdAt: true,
-        applicationAnswers: true,
+        status: true,
+        appliedAt: true,
+        reviewNote: true,
+        answers: true,
+        onboardingCompletedAt: true,
       },
     }),
     prisma.user.findUnique({
@@ -75,30 +57,23 @@ async function getHandler() {
     }),
   ]);
 
-  const state: EditorApplicationState = !profile
-    ? "none"
-    : !profile.active
-      ? "revoked"
-      : profile.approvedAt
-        ? "approved"
-        : "pending";
-
   return NextResponse.json({
-    state,
-    appliedAt: profile?.createdAt ?? null,
+    state: applicationStateFor(profile),
+    appliedAt: profile?.appliedAt ?? null,
+    /**
+     * The reviewer's note, shown to a DECLINED applicant so a decline is a
+     * sentence they can act on instead of a closed door with no reason.
+     */
+    reviewNote: profile?.reviewNote ?? null,
+    onboardingCompletedAt: profile?.onboardingCompletedAt ?? null,
     /** Shown on the form as "we reply here". NOT an input. */
     accountEmail: user?.email ?? null,
     /**
-     * So the capacity question can state the concurrency rule with the real
-     * number instead of implying a throughput Ripple cannot honour.
-     */
-    maxActiveClaims: EDITOR_MAX_ACTIVE_CLAIMS,
-    /**
-     * The answers already on file, so a pending applicant editing a broken
+     * The answers already on file, so a pending applicant fixing a broken
      * portfolio link starts from what they wrote rather than from an empty
-     * form. Null for an editor an admin added directly.
+     * form.
      */
-    answers: (profile?.applicationAnswers ?? null) as EditorApplicationAnswers | null,
+    answers: (profile?.answers ?? null) as EditorApplicationAnswers | null,
   });
 }
 
@@ -124,7 +99,7 @@ async function postHandler(req: Request) {
     );
   }
 
-  const result = await registerSelfServeEditor({
+  const result = await applyToBecomeEditor({
     userId: userId!,
     answers: parsed.data,
   });
@@ -141,7 +116,7 @@ async function postHandler(req: Request) {
         error:
           result.state === "approved"
             ? "You are already an approved Ripple editor, so this application cannot be changed."
-            : "Editor access on this account is switched off, so this application cannot be changed. Reply to any Ripple email and we will take a look.",
+            : "This application has already been reviewed, so it cannot be changed. Reply to any Ripple email and we will take a look.",
         state: result.state,
       },
       { status: 409 },
@@ -155,5 +130,5 @@ async function postHandler(req: Request) {
   });
 }
 
-export const GET = routeHandler("become-editor GET", getHandler);
-export const POST = routeHandler("become-editor POST", postHandler);
+export const GET = withJsonErrorBoundary("become-editor GET", getHandler);
+export const POST = withJsonErrorBoundary("become-editor POST", postHandler);

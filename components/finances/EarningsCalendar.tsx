@@ -1,0 +1,468 @@
+"use client";
+
+/**
+ * Finances money calendar: month grid of paid / unpaid / unknown days plus
+ * sidebar stats, By UGC Deal bars, and highlight blocks.
+ *
+ * Fetches GET /api/finances?start=&end= for the displayed LOCAL month (no
+ * projection params). Day $ is row.totalEarned + bonusDelta on the deal's
+ * latest contributing day (lib/finances/earnings-calendar.ts). Unknown
+ * readings render the no-reading glyph, never a fake $0.
+ */
+import { useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
+import {
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  DollarSign,
+  Eye,
+  TrendingUp,
+  Video,
+} from "lucide-react";
+import { Card } from "@/components/shadcn/card";
+import {
+  ChartCard,
+  ChartEmpty,
+} from "@/app/community/dashboard/charts/chart-kit";
+import { ChartCardTabs } from "@/components/dashboard/ChartCardTabs";
+import { MeaningIcon } from "@/components/ui/MeaningIcon";
+import { iconMeaningColor, iconMeaningTint } from "@/lib/design/icon-meaning";
+import { formatViewCount } from "@/lib/format-views";
+import {
+  buildEarningsCalendar,
+  formatDayMoney,
+  formatHighlightDate,
+  formatLocalMonthHeading,
+  localMonthKey,
+  localMonthRange,
+  nextLocalMonthKey,
+  prevLocalMonthKey,
+  type CalendarCampaignLine,
+  type CalendarContentRow,
+  type CalendarEarningRow,
+  type EarningsCalendarModel,
+} from "@/lib/finances/earnings-calendar";
+
+const WEEKDAY_HEADERS = ["S", "M", "T", "W", "T", "F", "S"] as const;
+
+type EarningsTab = "calendar" | "trend";
+
+const EARNINGS_TABS = [
+  { value: "calendar" as const, label: "Calendar" },
+  { value: "trend" as const, label: "Over time" },
+];
+
+function fmtMoney(n: number): string {
+  return n.toLocaleString("en-US", { style: "currency", currency: "USD" });
+}
+
+export function EarningsCalendarView({
+  model,
+  month,
+  canPrev,
+  canNext,
+  onPrev,
+  onNext,
+  overTime,
+}: {
+  model: EarningsCalendarModel;
+  month: string;
+  canPrev: boolean;
+  canNext: boolean;
+  onPrev: () => void;
+  onNext: () => void;
+  overTime?: ReactNode;
+}) {
+  const maxDeal = model.byDeal[0]?.earnings ?? 0;
+  const { highlights: h, sidebar } = model;
+  const [tab, setTab] = useState<EarningsTab>("calendar");
+  const isCalendar = tab === "calendar";
+
+  const pager = (
+    <div className="flex items-center gap-1" role="group" aria-label="Month">
+      <button
+        type="button"
+        aria-label="Previous month"
+        disabled={!canPrev}
+        onClick={onPrev}
+        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-30"
+      >
+        <ChevronLeft className="h-3.5 w-3.5" />
+      </button>
+      <span className="min-w-[4.75rem] text-center text-label tabular-nums text-themed">
+        {formatLocalMonthHeading(month)}
+      </span>
+      <button
+        type="button"
+        aria-label="Next month"
+        disabled={!canNext}
+        onClick={onNext}
+        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-30"
+      >
+        <ChevronRight className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  );
+
+  return (
+    <ChartCard
+      title={isCalendar ? "Earnings calendar" : "Earnings over time"}
+      subtitle={
+        isCalendar
+          ? `Accrued per day · ${formatLocalMonthHeading(month)}`
+          : "Weekly earnings"
+      }
+      icon={isCalendar ? Calendar : TrendingUp}
+      accent="var(--chart-earnings)"
+      height={isCalendar ? "auto" : 280}
+      action={
+        <ChartCardTabs
+          options={EARNINGS_TABS}
+          value={tab}
+          onChange={setTab}
+          ariaLabel="Earnings view"
+          extra={isCalendar ? pager : undefined}
+        />
+      }
+    >
+      {isCalendar ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_16rem]">
+          <div>
+            <div className="mb-1.5 grid grid-cols-7 gap-1.5">
+              {WEEKDAY_HEADERS.map((d, i) => (
+                <div
+                  key={`${d}-${i}`}
+                  className="text-center text-[10px] font-medium uppercase tracking-wide text-themed-dim"
+                >
+                  {d}
+                </div>
+              ))}
+            </div>
+            <div role="grid" className="grid grid-cols-7 gap-1.5">
+              {model.days.map((day, i) => {
+                if (day.isPad) {
+                  return <div key={`pad-${i}`} role="presentation" />;
+                }
+                const paid = day.isPaid;
+                const unknown = day.earnings == null;
+                return (
+                  <div
+                    key={day.date}
+                    role="gridcell"
+                    aria-label={`${day.date}, ${formatDayMoney(day.earnings)}`}
+                    className="flex min-h-[72px] flex-col rounded-lg border p-1.5"
+                    style={{
+                      background: paid
+                        ? iconMeaningTint("money", 16)
+                        : "var(--surface-secondary)",
+                      borderColor: day.isToday
+                        ? "var(--color-primary)"
+                        : "var(--glass-border)",
+                      boxShadow: day.isToday
+                        ? "0 0 0 1px var(--color-primary)"
+                        : undefined,
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[11px] font-semibold tabular-nums text-themed">
+                        {day.dayOfMonth}
+                      </span>
+                      {day.videoCount > 0 && (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] text-themed-dim">
+                          <Video className="h-2.5 w-2.5" />
+                          {day.videoCount}
+                        </span>
+                      )}
+                    </div>
+                    <span
+                      className={`mt-auto text-[11px] font-semibold tabular-nums leading-tight ${
+                        paid ? "" : "text-themed-muted"
+                      }`}
+                      style={
+                        paid ? { color: iconMeaningColor("money") } : undefined
+                      }
+                    >
+                      {unknown || paid || day.videoCount > 0
+                        ? formatDayMoney(day.earnings)
+                        : ""}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+            <p className="mt-3 text-label text-themed-dim">
+              Paid days use the money tint. Today has the primary ring. A missing
+              reading shows as a dash, not $0.
+            </p>
+          </div>
+
+          <div className="space-y-3">
+            <SidebarStat
+              meaning="performance"
+              icon={Eye}
+              label="Views today"
+              value={
+                sidebar.viewsToday == null
+                  ? "—"
+                  : formatViewCount(sidebar.viewsToday)
+              }
+            />
+            <SidebarStat
+              meaning="content"
+              icon={Video}
+              label="Posts today"
+              value={
+                sidebar.postsToday == null
+                  ? "—"
+                  : String(sidebar.postsToday)
+              }
+            />
+            <SidebarStat
+              meaning="performance"
+              icon={TrendingUp}
+              label="Avg / video"
+              value={
+                sidebar.avgPerVideo == null
+                  ? "—"
+                  : fmtMoney(sidebar.avgPerVideo)
+              }
+            />
+            <SidebarStat
+              meaning="money"
+              icon={DollarSign}
+              label="This month"
+              value={
+                sidebar.thisMonth == null ? "—" : fmtMoney(sidebar.thisMonth)
+              }
+            />
+
+            <div>
+              <p className="mb-2 text-label text-themed-dim">By UGC Deal</p>
+              {model.byDeal.length === 0 ? (
+                <p className="text-caption text-themed-muted">
+                  No deal earnings in this month.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {model.byDeal.map((deal) => (
+                    <li key={deal.id}>
+                      <div className="mb-0.5 flex items-center justify-between gap-2 text-caption">
+                        <span className="truncate text-themed">{deal.name}</span>
+                        <span className="shrink-0 tabular-nums text-themed">
+                          {fmtMoney(deal.earnings)}
+                        </span>
+                      </div>
+                      <div className="h-1.5 overflow-hidden rounded-full bg-[var(--surface-secondary)]">
+                        <div
+                          className="h-full rounded-full"
+                          style={{
+                            width: `${maxDeal > 0 ? (deal.earnings / maxDeal) * 100 : 0}%`,
+                            background: iconMeaningColor("money"),
+                          }}
+                        />
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <HighlightBlock
+          label="Best day"
+          value={
+            h.bestDay
+              ? fmtMoney(h.bestDay.earnings)
+              : "No paid day yet"
+          }
+          hint={h.bestDay ? formatHighlightDate(h.bestDay.date) : undefined}
+        />
+        <HighlightBlock
+          label="Best week"
+          value={
+            h.bestWeek
+              ? fmtMoney(h.bestWeek.earnings)
+              : "No 7-day stretch yet"
+          }
+          hint={
+            h.bestWeek
+              ? `${formatHighlightDate(h.bestWeek.start)} to ${formatHighlightDate(h.bestWeek.end)}`
+              : "Best 7 days in a row"
+          }
+        />
+        <HighlightBlock
+          label="Paid days"
+          value={`${h.paidDays.paid} / ${h.paidDays.elapsed}`}
+          hint="Paid days so far this month"
+        />
+        <HighlightBlock
+          label="Top video"
+          value={
+            h.topVideo
+              ? h.topVideo.views == null
+                ? "—"
+                : formatViewCount(h.topVideo.views)
+              : "No videos this month"
+          }
+          hint={h.topVideo ? h.topVideo.dealName : undefined}
+        />
+      </div>
+        </div>
+      ) : (
+        overTime ?? (
+          <ChartEmpty
+            message="No earnings in this window"
+            hint="Widen the range to reach older posts."
+          />
+        )
+      )}
+    </ChartCard>
+  );
+}
+
+function SidebarStat({
+  meaning,
+  icon,
+  label,
+  value,
+}: {
+  meaning: "money" | "performance" | "content";
+  icon: typeof Eye;
+  label: string;
+  value: string;
+}) {
+  return (
+    <div className="flex items-center gap-3">
+      <MeaningIcon
+        meaning={meaning}
+        icon={icon}
+        tile
+        tileSize={28}
+        className="h-3.5 w-3.5"
+        tileClassName="rounded-lg"
+      />
+      <div className="min-w-0">
+        <p className="text-label text-themed-dim">{label}</p>
+        <p className="text-body-sm font-semibold tabular-nums text-themed">
+          {value}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function HighlightBlock({
+  label,
+  value,
+  hint,
+}: {
+  label: string;
+  value: string;
+  hint?: string;
+}) {
+  return (
+    <Card className="p-5 min-w-0">
+      <p className="text-xs text-themed-dim">{label}</p>
+      <p className="mt-2 truncate text-xl font-bold tabular-nums text-themed">
+        {value}
+      </p>
+      {hint && (
+        <p className="mt-1 truncate text-caption text-themed-muted">{hint}</p>
+      )}
+    </Card>
+  );
+}
+
+export function EarningsCalendar({
+  campaignId,
+  overTime,
+}: {
+  campaignId?: string | null;
+  overTime?: ReactNode;
+}) {
+  const [month, setMonth] = useState(() => localMonthKey());
+  const [model, setModel] = useState<EarningsCalendarModel | null>(null);
+  const [error, setError] = useState("");
+  const requestKey = `${month}::${campaignId ?? ""}`;
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const current = useMemo(() => localMonthKey(), []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const { start, end } = localMonthRange(month);
+    const params = new URLSearchParams();
+    params.set("start", start.toISOString());
+    params.set("end", end.toISOString());
+    if (campaignId) params.set("campaignId", campaignId);
+
+    fetch(`/api/finances?${params}`)
+      .then((res) => {
+        if (!res.ok) throw new Error("Failed to load calendar");
+        return res.json();
+      })
+      .then((data: {
+        earnings?: CalendarEarningRow[];
+        contentRows?: CalendarContentRow[];
+        campaignEarnings?: CalendarCampaignLine[];
+        summary?: { totalEarned?: number; avgPerVideo?: number };
+      }) => {
+        if (cancelled) return;
+        setError("");
+        setModel(
+          buildEarningsCalendar({
+            rows: data.earnings ?? [],
+            contentRows: Array.isArray(data.contentRows)
+              ? data.contentRows
+              : (data.earnings ?? []),
+            lines: data.campaignEarnings ?? [],
+            month,
+            thisMonth: data.summary?.totalEarned,
+            avgPerVideo: data.summary?.avgPerVideo,
+          }),
+        );
+        setLoadedKey(requestKey);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : "Failed to load calendar");
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [month, campaignId, requestKey]);
+
+  if (error) {
+    return (
+      <Card className="p-5">
+        <p className="text-body-sm text-themed-muted">{error}</p>
+      </Card>
+    );
+  }
+
+  if (!model || loadedKey !== requestKey) {
+    return (
+      <Card
+        className="skeleton-shimmer h-[28rem]"
+        aria-busy="true"
+        aria-label="Loading earnings calendar"
+      />
+    );
+  }
+
+  return (
+    <EarningsCalendarView
+      model={model}
+      month={model.month}
+      canPrev
+      canNext={model.month < current}
+      onPrev={() => setMonth(prevLocalMonthKey(model.month))}
+      onNext={() => setMonth(nextLocalMonthKey(model.month))}
+      overTime={overTime}
+    />
+  );
+}

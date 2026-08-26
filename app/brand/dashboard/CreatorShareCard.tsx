@@ -42,6 +42,12 @@ interface CreatorShareCardProps {
   centerLabel: string;
   /** Empty-state message when no creator has a positive value. */
   emptyMessage: string;
+  /**
+   * The second line of the empty state: WHY this split has nothing to show.
+   * Required, not optional — a bare "No views to split yet" is exactly the
+   * unexplained blank that sent the owner hunting for a bug.
+   */
+  emptyHint: string;
   /** Legend + center formatter. Defaults to compact ("12.3K"). */
   valueFormatter?: (n: number) => string;
   /** Mount-animation stagger, forwarded to ChartCard. */
@@ -57,6 +63,7 @@ export function CreatorShareCard({
   colorById,
   centerLabel,
   emptyMessage,
+  emptyHint,
   valueFormatter = fmtCompact,
   delay = 0,
   cardKey,
@@ -84,7 +91,7 @@ export function CreatorShareCard({
       className="h-full"
     >
       {donutSlices.length === 0 ? (
-        <ChartEmpty icon={icon} message={emptyMessage} />
+        <ChartEmpty icon={icon} message={emptyMessage} hint={emptyHint} />
       ) : (
         <div className="space-y-4">
           <div className="h-[190px]">

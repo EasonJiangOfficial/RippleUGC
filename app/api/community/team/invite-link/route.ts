@@ -22,11 +22,14 @@ import {
   handleRevokeInviteLink,
   requireTeamInviteManager,
 } from "@/lib/team/invite-link-http";
-import { routeHandler } from "@/lib/api/json-boundary";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 export async function GET() {
   const { userId, communityId, error } = await requireCommunityLeader();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(communityId!, userId!, "team");
+  if (disabled) return disabled;
   const denied = await requireTeamInviteManager(communityId!, userId!);
   if (denied) return denied;
   return handleListInviteLinks(communityId!);
@@ -35,6 +38,8 @@ export async function GET() {
 async function postHandler(req: NextRequest) {
   const { userId, communityId, error } = await requireCommunityLeader();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(communityId!, userId!, "team");
+  if (disabled) return disabled;
   const denied = await requireTeamInviteManager(communityId!, userId!);
   if (denied) return denied;
   return handleCreateInviteLink(req, communityId!, userId!);
@@ -45,6 +50,8 @@ export const POST = routeHandler("community/team/invite-link POST", postHandler)
 async function deleteHandler(req: NextRequest) {
   const { userId, communityId, error } = await requireCommunityLeader();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(communityId!, userId!, "team");
+  if (disabled) return disabled;
   const denied = await requireTeamInviteManager(communityId!, userId!);
   if (denied) return denied;
   return handleRevokeInviteLink(req, communityId!);

@@ -75,7 +75,7 @@ export async function GET(req: NextRequest, { params }: Params) {
     select: { id: true, brandId: true, userId: true, masterCampaignId: true },
   });
   if (!campaign) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   // Impersonation scope (TENANT-BOUND) — identical rule to the sibling
@@ -83,7 +83,7 @@ export async function GET(req: NextRequest, { params }: Params) {
   // campaign owned by ANOTHER brand M belongs to. 404 (no enumeration oracle).
   // No-op off-impersonation.
   if (impersonating && !(await sessionControlsCampaign(scopeOrgId!, campaign))) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   try {

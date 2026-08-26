@@ -846,7 +846,7 @@ export function BrandsStep({ draft, update }: StepProps) {
                     type="button"
                     onClick={() => addLibraryBrand(brand)}
                     disabled={atCap}
-                    className="surface-card group flex items-center gap-2 p-2 text-left transition-[border-color,background-color,box-shadow] duration-state ease-state hover:border-[var(--border-strong)] hover:bg-[var(--sel)] hover:shadow-[inset_0_2px_0_0_var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-40"
+                    className="group flex items-center gap-2 rounded-lg border border-[var(--input-border)] bg-[var(--surface)] p-2 text-left transition hover:border-[var(--color-primary)] hover:bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] disabled:cursor-not-allowed disabled:opacity-40"
                     title={brand.name}
                   >
                     <BrandLogo
@@ -1151,8 +1151,8 @@ export function AestheticStep({ draft, update }: StepProps) {
               onClick={() => update({ aesthetic: { ...aesthetic, vibe: v } })}
               className={`border px-3 py-2.5 text-body-sm transition-[border-color,background-color,box-shadow] duration-state ease-state ${
                 aesthetic.vibe === v
-                  ? "border-[var(--border-strong)] bg-[var(--sel)] font-medium text-[var(--link)] shadow-[inset_2px_0_0_0_var(--color-primary)]"
-                  : "border-[var(--hairline)] bg-[var(--surface)] text-themed hover:border-[var(--border-strong)]"
+                  ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] font-medium text-[var(--color-primary)]"
+                  : "border-[var(--input-border)] bg-[var(--surface)]"
               }`}
             >
               {v.replace(/_/g, " ").toLowerCase()}

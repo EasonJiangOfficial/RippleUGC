@@ -69,7 +69,9 @@ const { cronLockMock, heartbeatMock, prismaMock, queueMock, alertMock, siteSetti
         }) => Promise<void>
       >(async () => undefined),
     },
-    siteSettingsMock: { getSiteSettings: vi.fn<() => Promise<SiteSettings>>() },
+    siteSettingsMock: {
+      getSiteSettings: vi.fn<(opts?: unknown) => Promise<SiteSettings>>(),
+    },
   }));
 
 vi.mock("@/lib/cron-lock", () => ({
@@ -88,11 +90,16 @@ vi.mock("@/lib/worker-heartbeat", async (importOriginal) => {
 });
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/queue", () => queueMock);
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...a: Parameters<typeof alertMock.recordAlert>) => alertMock.recordAlert(...a),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...a: Parameters<typeof alertMock.recordAlert>) => alertMock.recordAlert(...a),
+    resolveAlert: vi.fn().mockResolvedValue(0),
+  }),
+);
 vi.mock("@/lib/site-settings", () => ({
-  getSiteSettings: () => siteSettingsMock.getSiteSettings(),
+  getSiteSettings: (opts?: unknown) => siteSettingsMock.getSiteSettings(opts),
+  SITE_SETTINGS_JOB_RETRIES: 3,
+  SITE_SETTINGS_JOB_RETRY_DELAY_MS: 0,
 }));
 
 import { runRefreshOrchestratorTick } from "../refresh-orchestrator-tick";

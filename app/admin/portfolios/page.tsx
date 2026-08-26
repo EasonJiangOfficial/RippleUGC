@@ -85,7 +85,7 @@ export default function AdminPortfoliosPage() {
   return (
     <main className="mx-auto max-w-5xl px-6 py-10">
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Portfolios</h1>
+        <h1 className="text-heading-3">Portfolios</h1>
         <button
           type="button"
           onClick={load}
@@ -152,7 +152,7 @@ export default function AdminPortfoliosPage() {
                 </div>
 
                 {p.jobs[0]?.errorMessage && (
-                  <p className="mt-2 rounded bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-2 py-1 text-xs text-[var(--color-danger)]">
+                  <p className="mt-2 rounded bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-2 py-1 text-xs text-[var(--color-danger)]">
                     {p.jobs[0].errorMessage.slice(0, 200)}
                   </p>
                 )}

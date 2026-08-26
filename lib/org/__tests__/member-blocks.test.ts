@@ -319,6 +319,7 @@ describe("member-blocks — every offered key is ACTED ON by a server filter", (
       "app/api/community/courses/lessons/[id]/play/route.ts",
       "app/api/community/courses/lessons/[id]/progress/route.ts",
       "app/api/community/courses/lessons/[id]/finish/route.ts",
+      "app/api/community/member/recorded-calls/route.ts",
       "app/api/community/member/resources/route.ts",
       "app/api/community/[communityId]/members-view/route.ts",
     ]
@@ -379,6 +380,7 @@ describe("member-blocks — dashboard card inventory", () => {
   it("Course is navbar, not a dashboard card", () => {
     expect(NAVBAR_MEMBER_BLOCKS.map((b) => b.key)).toEqual([
       "course",
+      "recorded-calls",
       "dashboard",
       "resources",
     ]);

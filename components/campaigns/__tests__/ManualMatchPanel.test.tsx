@@ -80,6 +80,7 @@ import {
   ManualMatchPanel,
   creatorMatchPanelEndpoints,
 } from "@/components/campaigns/ManualMatchPanel";
+import { NO_VIEW_READING } from "@/lib/format-views";
 
 const CAMPAIGN_ID = "camp-1";
 
@@ -418,7 +419,7 @@ describe("ManualMatchPanel — member visibility (onCampaign: false posts)", () 
     });
     expect(screen.getByText("@tt_user")).toBeInTheDocument();
     expect(
-      screen.getAllByText("Not on your campaign, not counted for pay").length,
+      screen.getAllByText("Not on your UGC deal, not counted for pay").length,
     ).toBeGreaterThan(0);
   });
 
@@ -471,7 +472,7 @@ describe("ManualMatchPanel — member visibility (onCampaign: false posts)", () 
       .closest("button") as HTMLButtonElement;
     expect(personalCard.disabled).toBe(true);
     expect(
-      screen.getByText("Not on your campaign, not counted for pay"),
+      screen.getByText("Not on your UGC deal, not counted for pay"),
     ).toBeInTheDocument();
     // The on-campaign post stays selectable.
     const brandCard = screen
@@ -488,10 +489,10 @@ describe("ManualMatchPanel — member visibility (onCampaign: false posts)", () 
       .getByText("@tt_solo")
       .closest("button") as HTMLButtonElement;
     expect(
-      within(personalCardBtn).getByText("Not on your campaign, not counted for pay"),
+      within(personalCardBtn).getByText("Not on your UGC deal, not counted for pay"),
     ).toBeInTheDocument();
     expect(
-      within(brandCard).queryByText("Not on your campaign, not counted for pay"),
+      within(brandCard).queryByText("Not on your UGC deal, not counted for pay"),
     ).toBeNull();
   });
 });
@@ -1247,5 +1248,88 @@ describe("ManualMatchPanel — matched-videos pagination (5 per page)", () => {
       // first, so page 1 shows groups 11 down to 7.
       expect(screen.getByText("@ig_user_11")).toBeInTheDocument();
     });
+  });
+});
+
+/**
+ * WIRING GUARD for lib/format-views.ts on a LIVE per-post surface.
+ *
+ * lib/__tests__/format-views.test.ts proves the FUNCTION returns a dash for a
+ * missing reading. It cannot prove any screen calls it. The only test that did
+ * was colocated with components/campaigns/UnifiedVideoCard.tsx and died with it
+ * (PR #1516), so this replaces it on a surface that is still mounted.
+ *
+ * WHY IT MATTERS: 269 live campaigns price on views. A Facebook post that never
+ * received a provider reading stores viewCount 0 (Int @default(0), no null
+ * state). Rendered as a literal "0 views" it tells a brand the creator earned
+ * nothing on a video nobody ever measured. That defect shipped once already and
+ * was fixed in PR #1483.
+ */
+describe("ManualMatchPanel — missing view reading renders a dash, never a 0", () => {
+  it("shows '— views' on a Facebook post with no reading", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        const ok = (payload: unknown) =>
+          new Response(JSON.stringify(payload), { status: 200 });
+        if (url.startsWith("/api/unified-videos/unmatched")) {
+          return ok({ items: [], total: 0, page: 1, limit: 100 });
+        }
+        if (url.startsWith("/api/unified-videos?")) {
+          return ok({
+            items: [
+              {
+                id: "uv-fb",
+                label: null,
+                videoId: null,
+                createdAt: "2026-01-02T00:00:00.000Z",
+                platformPosts: [
+                  {
+                    linkId: "lk-fb",
+                    platformPostId: "pp-fb",
+                    platform: "FACEBOOK",
+                    username: "fb_user",
+                    caption: null,
+                    mediaUrl: null,
+                    // Never measured: the write guard left the default in place.
+                    viewCount: 0,
+                    likeCount: 3,
+                    commentCount: 1,
+                    postedAt: "2026-01-01T00:00:00.000Z",
+                    manualOverride: false,
+                  },
+                ],
+                aggregated: {
+                  totalViews: 0,
+                  totalLikes: 3,
+                  totalComments: 1,
+                  platformCount: 1,
+                  postCount: 1,
+                },
+              },
+            ],
+            total: 1,
+            page: 1,
+            limit: 50,
+          });
+        }
+        return ok({ error: "unexpected" });
+      }),
+    );
+
+    render(
+      <ManualMatchPanel
+        open
+        endpoints={creatorMatchPanelEndpoints(CAMPAIGN_ID)}
+        onClose={noop}
+        onMatched={noop}
+      />,
+    );
+
+    const card = await screen.findByText("@fb_user");
+    const readout = card.closest("div")!.parentElement!;
+    expect(readout).toHaveTextContent(`${NO_VIEW_READING} views`);
+    expect(readout).not.toHaveTextContent("0 views");
   });
 });

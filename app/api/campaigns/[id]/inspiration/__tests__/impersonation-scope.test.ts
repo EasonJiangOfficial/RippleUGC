@@ -84,7 +84,7 @@ describe("GET /api/campaigns/[id]/inspiration — impersonation tenant scope", (
 
     const res = await GET(reqGet(), params());
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: "Campaign not found" });
+    expect(await res.json()).toEqual({ error: "UGC Deal not found" });
     expect(mocks.listCampaignInspirationSources).not.toHaveBeenCalled();
   });
 

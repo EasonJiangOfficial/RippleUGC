@@ -101,7 +101,7 @@ function extractWorkerSites(): WorkerSite[] {
 describe("worker/index.ts — new Worker( sites are gated per ROLE_QUEUES", () => {
   const sites = extractWorkerSites();
 
-  it("finds exactly 7 new Worker( construction sites — pinned; update ONLY when a queue is added to/removed from ROLE_QUEUES (and update ROLE_QUEUES + this count together)", () => {
+  it("finds exactly 6 new Worker( construction sites — pinned; update ONLY when a queue is added to/removed from ROLE_QUEUES (and update ROLE_QUEUES + this count together)", () => {
     // Cross-check: every non-comment line mentioning `new Worker` must have
     // been parsed as a site above. If this ever diverges from sites.length,
     // the regex failed to parse a real construction site — that is a defect
@@ -110,12 +110,7 @@ describe("worker/index.ts — new Worker( sites are gated per ROLE_QUEUES", () =
       (l) => /new Worker\b/.test(l) && !l.trim().startsWith("//"),
     );
     expect(rawLines.length).toBe(sites.length);
-    // 7 -> 6 (2026-08-08): the `va-warmup-reminder` Worker was deleted with the
-    // in-app warmup product, along with its queue in lib/queue.ts and its entry
-    // in ROLE_QUEUES.publish.
-    // 6 -> 7 (U7, tmp/PLAN-discord-trending-drops.md): added the
-    // "discord-trend-drop" Worker (housekeeping), ROLE_QUEUES.housekeeping.
-    expect(sites.length).toBe(7);
+    expect(sites.length).toBe(6);
   });
 
   it("every site resolved a queue name (parse sanity)", () => {
@@ -170,7 +165,7 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     if (/cron\.schedule\(/.test(l)) cronLineIdxs.push(idx);
   });
 
-  it("registers exactly 46 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
+  it("registers exactly 44 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
     // 41 -> 42: escrow epic U7 added the "escrow-reconcile" daily cron
     // (worker/index.ts, "0 3 * * *", gated on roles.has("housekeeping")).
     // 42 -> 43: U7 round 2 scope addition added the "escrow-deposit-release"
@@ -195,87 +190,58 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // wrappers) with TWO independent lane crons — one for the stray
     // inspiration rotation, one for the all-user view sync. Net -1. See
     // worker/refresh-orchestrator-tick.ts.
-    // 46 -> 47: the V2 editing marketplace added the "edit-request-timeout-sweep"
-    // cron ("*/5 * * * *", gated on roles.has("housekeeping")) to run
-    // sweepEditRequestTimeouts() — owner spec Q14's two timers (24h to claim,
-    // 72h to deliver). It is REGISTERED here rather than left as a callable core
-    // precisely because of the 46->47 lesson above: a sweep nothing triggers is
-    // dead code, and this one is what CANCELS AND REFUNDS a creator's 4 credits
-    // when no editor picks the job up, so leaving it unwired would silently keep
-    // creators charged for work that never happens.
-    //
-    // 47 -> 48 (Ripple V2, Hyper Credits): "credit-cycle-rollover", 03:00 UTC
-    // daily. THE SAME LESSON AGAIN, and the most expensive instance of it yet:
-    // `lib/credits/cycle.ts` shipped as a complete, fully tested grant/expire
-    // engine with ZERO call sites while the CHARGE path was already live — so
-    // every credit-metered creator would have sat at a 0 balance and been
-    // refused INSUFFICIENT_CREDITS on their first schedule. `runCreditCycle`
-    // (lib/credits/cycle-driver.ts) is the caller, and this count is what stops
-    // it from being silently unregistered again.
-    //
-    // 48 -> 49 (Ripple V2, Discord): "discord-member-provision", */10 * * * *,
-    // gated on roles.has("housekeeping"). Owner ask: when someone joins the
-    // Ripple Discord the bot should auto-create their private support +
-    // editing channels. Discord has NO outbound webhook for a member join, and
-    // the only push path (the GUILD_MEMBER_ADD gateway event) needs a
-    // persistent WebSocket — which cannot live on Vercel, would need a new
-    // dependency here, would be duplicated across worker replicas, and loses
-    // events across a deploy. So the delivery mechanism IS this cron: a REST
-    // reconciliation sweep that is idempotent by construction and self-heals.
-    // That makes the registration load-bearing in the 46->47 sense — the whole
-    // feature is the tick. See worker/discord-member-provision.ts.
-    //
-    // 49 -> 50 (Ripple V2, editor marketplace): "editor-job-digest",
-    // "0 */4 * * *", gated on roles.has("housekeeping"). Owner ask: "also make
-    // sure editors get email notifications too." The per-request in-app fan-out
-    // deliberately sends NO email (one message per editor per request is how an
-    // editor gets forty a day and the sending domain gets a spam complaint), so
-    // the email half only exists as this batched window — which makes the
-    // registration the whole feature in the 46->47 sense again. See
-    // worker/editor-job-digest.ts.
-    //
-    // (2026-08-14, same site REPURPOSED, count unchanged): the owner's later,
-    // more specific ask — "an email for every job", "make it opt out" —
-    // overrides the batching decision above. The SAME cron.schedule site now
-    // registers "editor-job-notify" ("*/5 * * * *") instead of the 4-hourly
-    // digest: one cron.schedule removed, one added, net 50. See
-    // worker/editor-job-notify.ts.
-    //
-    // 50 -> 47 (2026-08-08, in-app warmup DELETED): THREE crons removed in one
-    // change — "va-warmup-missed-sweep" ("* * * * *", role `warmup`),
-    // "va-warmup-queue" ("15 8 * * *", role `warmup`) and "va-trend-alerts"
-    // ("0 6 * * *", role `housekeeping`). The first two were the ONLY crons the
-    // `warmup` role gated; the third evaluated four `WarmupTask`-derived
-    // VaTrendAlert types. This is the 46->47 lesson RUNNING IN REVERSE and it is
-    // deliberate: the features are gone, so the ticks must go with them. See the
-    // tombstones at those three sites in worker/index.ts and in
-    // lib/posts/warmup-gate.ts.
-    //
-    // 47 -> 48 (2026-08-09, boosted-campaign billing): ONE cron added —
-    // "boosted-campaign-charges" ("20 3 * * *", role `housekeeping`), the
-    // repo's first RECURRING per-resource charge. A boosted campaign costs the
-    // owner $25/month at the partner for as long as it exists; before this tick
-    // `Campaign.fulfilment` had a price, an entitlement table and an admin cost
-    // roll-up and NOTHING that charged it. This is the 46->47 lesson again in
-    // its original direction: the registration is the whole feature, because
-    // without it every boosted campaign renews free forever. See
-    // lib/plan/boosted-campaign-billing.ts and its GRANT-FIRST invariant for
-    // why the 03:20 slot (after the 03:00 grant) is belt rather than braces.
-    //
-    // 48 -> 50 (U7, tmp/PLAN-discord-trending-drops.md §8): TWO crons added —
-    // "discord-trending-drops" ("0 15 * * *", the scheduled sweep) and
-    // "discord-trend-drop-resume" ("*/5 * * * *", the self-healing resume
-    // sweep), both role `housekeeping`.
-    //
-    // 50 -> 47 (2026-08-14): the Ripple-operated managed-creator program was
-    // deleted, taking THREE `housekeeping` crons with it — "ultra-script-drop",
-    // "ultra-late-backlog-sweep" and "editor-pool-mint". See the same note in
-    // worker/__tests__/cron-nesting.test.ts.
-    //
-    // 47 -> 49 (2026-08-15): TWO crons added —
-    // "partner-analytics-refresh" ("0 */6 * * *", role `enrich`) and
-    // "discord-health" ("15 */6 * * *", role `housekeeping`).
-    expect(cronLineIdxs.length).toBe(49);
+    // +1 for the Outstand reconciliation cron (the safety net for a dropped
+    // post.published webhook), registered with the other publish crons.
+    // 45 -> 44: that Outstand cron was REMOVED with the provider. The owner
+    // cancelled the Outstand subscription on 2026-08-24, the API answers HTTP
+    // 402 on every route, and the whole implementation is deleted — so the
+    // safety net had nothing left to reconcile.
+    // 47 -> 48: the provider-independent view-metrics path added the
+    // "social-metrics-refresh" cron ("30 */6 * * *", gated on
+    // roles.has("enrich")) for the Instagram + TikTok Apify jobs. Double-gated
+    // at runtime and OFF by default (APIFY_SOCIAL_METRICS_ENABLED).
+    // 48 -> 44: the ULTRA plan and the Ultra editor POOL were deleted, taking
+    // four crons with them — "editor-pool-mint", "editor-pool-stale-sweep",
+    // "ultra-late-backlog-sweep" and "ultra-script-drop". The same deletion
+    // removed the "va-warmup-reminder" BullMQ Worker (7 -> 6 above), which was
+    // hard-gated on plan ULTRA at both enqueue and fire time.
+    // 44 -> 42: the entire Apify integration was removed, taking its two
+    // scraper crons with it — "facebook-metrics-refresh" ("0 */6 * * *") and
+    // "social-metrics-refresh" ("30 */6 * * *"), both gated on
+    // roles.has("enrich"). Apify only ever existed as a provider-independent
+    // way to read a creator's back catalogue, on the belief that Outstand
+    // could not; Outstand's historical import API works, so the reason to
+    // exist was gone. The IG/TikTok cron had never run in production (OFF by
+    // default behind APIFY_SOCIAL_METRICS_ENABLED); the Facebook one had, so
+    // Facebook view metrics now come from the Post for Me feed sync alone.
+    // 42 -> 43: the editor deadline sweep added the "edit-deadline-sweep" cron
+    // ("*/10 * * * *", gated on roles.has("housekeeping")) to run
+    // runEditDeadlineSweep() — the tick that bounds the previously unbounded
+    // editor hold by raising an EditorEscalation. It changes no phase, status
+    // or video pointer, so it is not a publish gate.
+    // 43 -> 44: the Groq model-availability check added the "groq-model-check"
+    // cron ("20 7 * * *", gated on roles.has("housekeeping")). Groq retired
+    // llama-3.3-70b-versatile under us and help chat was hard-down in
+    // production with no alert; this asks Groq once a day which models the
+    // account is actually served and files a CRITICAL PROVIDER_MODEL_UNAVAILABLE
+    // alert for any model string the code pins that has gone missing. Read-only
+    // and fail-open — an indeterminate answer does nothing.
+    // 44 -> 45: Discord member provisioning added the
+    // "discord-member-provision" cron ("*/10 * * * *", gated on
+    // roles.has("housekeeping")). It creates the private support + editing
+    // channel pair for new guild members, reconciles the creator/editor role
+    // (grants AND revokes), and stamps departures. Fail-closed on unset env.
+    // 45 -> 44: the Outstand reconciliation cron was REMOVED with the
+    // provider. The owner cancelled the Outstand subscription on 2026-08-24,
+    // the API answers HTTP 402 on every route, and the whole implementation
+    // is deleted — so the safety net had nothing left to reconcile.
+    expect(cronLineIdxs.length).toBe(44);
+  });
+
+  it("does not register the retired Outstand reconcile cron", () => {
+    expect(src).not.toMatch(/reconcileOutstandPosts/);
+    expect(src).not.toMatch(/outstand-reconcile/);
+    expect(src).not.toMatch(/providers\/outstand/);
   });
 
   it("every cron.schedule( site is role-gated — either inline on the same line (`if (roles.has(\"role\")) cron.schedule(`) or wrapped by an `if (publishActive) {` / `if (roles.has(\"role\")) {` block opener within the preceding 15 lines", () => {

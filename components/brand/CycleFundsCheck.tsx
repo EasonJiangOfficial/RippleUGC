@@ -128,13 +128,15 @@ export function CycleFundsCheck({ cycleTotalDollars }: CycleFundsCheckProps) {
   // not a coloured wash — depth is structural here as everywhere.
   const accent = covers
     ? {
-        ring: "border-[var(--color-success)]",
+        ring: "border-[color-mix(in_srgb,var(--color-success)_30%,transparent)]",
+        wash: "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)]",
         text: "text-[var(--color-success)]",
         bar: "bg-[var(--color-success)]",
         Icon: CheckCircle2,
       }
     : {
-        ring: "border-[var(--color-warning)]",
+        ring: "border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)]",
+        wash: "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)]",
         text: "text-[var(--color-warning)]",
         bar: "bg-[var(--color-warning)]",
         Icon: AlertTriangle,

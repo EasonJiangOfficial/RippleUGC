@@ -15,8 +15,9 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Confetti } from "@/components/ui/Confetti";
 import { ConsistencyHeatmap } from "@/components/dashboard/ConsistencyHeatmap";
-import { ExpiredTokenBanner } from "@/components/dashboard/ExpiredTokenBanner";
-import { AnimatedNumber } from "@/app/dashboard/animated-number";
+import { HiddenCampaignDisclosure } from "@/components/dashboard/HiddenCampaignDisclosure";
+import { AnimatedNumber, formatCompactNumber } from "@/app/dashboard/animated-number";
+import { fmtCompact } from "@/app/dashboard/format";
 import { EngagementCard } from "@/app/dashboard/EngagementCard";
 import { SectionHeading } from "@/app/community/dashboard/charts/TrendsSection";
 import { useToast } from "@/lib/toast-context";
@@ -87,7 +88,6 @@ import {
   TrendingUp,
   RefreshCw,
   Folders,
-  Instagram,
   Video,
   Users,
   MousePointerClick,
@@ -120,6 +120,7 @@ import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnbo
 // Page-level analytics range (owner: "add a selector for time frame … then
 // when you switch it toggles all the analytics"): pure range/window/URL
 // helpers + the shared pill/picker UI extracted from the Top-videos card.
+import { formatHandle } from "@/lib/platform-display";
 import {
   DASHBOARD_RANGE_TABS,
   type DashboardRangeKey,
@@ -127,6 +128,7 @@ import {
   earningsSpanLabel,
   encodeDashboardRangeParams,
   parseDashboardRangeParams,
+  rangeIsAllTime,
   resolveDashboardWindow,
   viaRippleLabel,
 } from "@/lib/dashboard/range";
@@ -150,6 +152,21 @@ interface DashboardData {
    *  totalEarnings (which is video pay only). Optional so a cached/older
    *  payload degrades to "no retainer line" rather than NaN. */
   retainerPerCycle?: number;
+  /**
+   * Campaigns withheld from every figure on this page because ANOTHER
+   * organisation owns them — only ever non-zero in a read-only "View as"
+   * session. Disclosed to the viewer rather than silently subtracted: a tile
+   * reading "$850" that really means "$850 of $7,805, the rest is a campaign
+   * you may not see" is the number a human reads before approving a payout.
+   * Optional so an older/cached payload degrades to "no disclosure".
+   */
+  hiddenCampaignCount?: number;
+  /**
+   * Whether the bound org's scope admits the creator's campaignless / personal
+   * rows: true under a COMMUNITY "View as", false under a BRAND one, absent for
+   * a normal self-session. Decides WHICH shortfall the disclosure states.
+   */
+  scopeAdmitsPersonalRows?: boolean;
   instagramViews: number;
   tiktokViews: number;
   youtubeViews: number;
@@ -205,10 +222,28 @@ function sumSeries(series: readonly DashboardAccountInsightDataPoint[]): number 
   return series.reduce((sum, p) => sum + p.value, 0);
 }
 
-function fmtCompact(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
+/**
+ * One card heading, one type role, for every state of this widget.
+ *
+ * RIPPLE x LINEAR redesign: the Instagram glyph that used to sit beside the
+ * word "Instagram" is gone. Spec §8 rules out an icon that only repeats the
+ * label next to it, and its glyph carried the one stray Tailwind blue left on
+ * the page besides the real action. (The class name is not spelled out: the
+ * scanner globs this file and does not parse comments.)
+ */
+function InsightsHeading({ handle }: { handle?: string }) {
+  return (
+    <div className="mb-3 flex items-baseline justify-between gap-3">
+      <h2 className="text-body-sm font-medium text-themed">
+        Instagram (last 30 days)
+      </h2>
+      {handle ? (
+        <span className="text-mono-data shrink-0 text-themed-dim">
+          {formatHandle(handle)}
+        </span>
+      ) : null}
+    </div>
+  );
 }
 
 function InstagramInsightsWidget() {
@@ -263,8 +298,8 @@ function InstagramInsightsWidget() {
 
   if (isLoading) {
     return (
-      <div className="surface-card p-5">
-        {header()}
+      <Card className="p-5">
+        <InsightsHeading />
         <div className="flex items-center justify-center py-8">
           <RippleLoader variant="inline" />
         </div>
@@ -283,14 +318,16 @@ function InstagramInsightsWidget() {
   // No IG account connected → connect prompt
   if (!data || data.account === null) {
     return (
-      <div className="surface-card p-5">
-        {header()}
-        <div className="flex flex-col items-center justify-center gap-3 py-4">
-          <p className="text-center text-body-sm text-themed-muted">
+      <Card className="p-5">
+        <InsightsHeading />
+        <div className="flex flex-col items-center justify-center gap-3 py-6 text-center">
+          <p className="max-w-xs text-caption leading-relaxed text-themed-muted">
             Connect an Instagram Business account to see reach, engagement, and follower stats here.
           </p>
           <Link href={ACCOUNTS_SURFACE_PATH}>
-            <Button variant="primary" size="sm">
+            {/* Secondary, not filled: the one blue on this page is Refresh
+                Views in the header (spec §6). */}
+            <Button variant="secondary" size="sm">
               Connect Instagram
             </Button>
           </Link>
@@ -301,11 +338,14 @@ function InstagramInsightsWidget() {
 
   if (errorMessage || data.accountInsights === null) {
     return (
-      <div className="surface-card p-5">
-        {header(data.account.username)}
+      <Card className="p-5">
+        <InsightsHeading handle={data.account.username} />
         <div className="py-4 text-center">
-          <AlertOctagon className="mx-auto mb-2 h-5 w-5 text-[var(--color-warning)]" />
-          <p className="text-body-sm text-themed-muted">
+          <AlertOctagon
+            className="mx-auto mb-2 h-5 w-5"
+            style={{ color: "var(--color-warning)" }}
+          />
+          <p className="text-caption leading-relaxed text-themed-muted">
             {errorMessage ?? "Insights are temporarily unavailable. Try again in a few minutes."}
           </p>
         </div>
@@ -334,43 +374,50 @@ function InstagramInsightsWidget() {
         : "text-themed";
 
   return (
-    <div className="surface-card p-5">
-      {header(data.account.username)}
+    <Card className="p-5">
+      <InsightsHeading handle={data.account.username} />
 
-      {/* One framed, hairline-divided strip of shared StatCards — the same
-          construction the main stat strip below uses, instead of four
-          bordered sub-cards floating inside an already-bordered card. */}
-      <div className="grid grid-cols-2 divide-x divide-y divide-[var(--hairline)] border border-[var(--hairline)] sm:grid-cols-4">
-        <StatCard bare layout="row" icon={Eye} label="Reach" value={fmtCompact(reachTotal)} />
-        <StatCard
-          bare
-          layout="row"
-          icon={Heart}
-          label="Engagement"
-          value={fmtCompact(interactionsTotal)}
-        />
-        <StatCard
-          bare
-          layout="row"
-          icon={MousePointerClick}
-          label="Profile Taps"
-          value={fmtCompact(profileTaps)}
-        />
-        <StatCard
-          bare
-          layout="row"
-          icon={Users}
-          label="Net Followers"
-          tone={followerTone}
-          value={
-            <span className={followerColor}>
-              {netFollowers > 0 ? "+" : ""}
-              {fmtCompact(netFollowers)}
-            </span>
-          }
-        />
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {[
+          { icon: Eye, label: "Reach", value: fmtCompact(reachTotal) },
+          { icon: Heart, label: "Engagement", value: fmtCompact(interactionsTotal) },
+          { icon: MousePointerClick, label: "Profile Taps", value: fmtCompact(profileTaps) },
+          {
+            icon: Users,
+            label: "Net Followers",
+            value: `${netFollowers > 0 ? "+" : ""}${fmtCompact(netFollowers)}`,
+            // Trend direction is SEMANTIC, so it keeps the success/danger
+            // tokens (the same carve-out --chart-positive/--chart-negative
+            // has in globals.css). Zero stays neutral.
+            tone:
+              netFollowers > 0
+                ? "var(--chart-positive)"
+                : netFollowers < 0
+                  ? "var(--chart-negative)"
+                  : undefined,
+          },
+        ].map((tile) => {
+          const TileIcon = tile.icon;
+          return (
+            <div
+              key={tile.label}
+              className="rounded-md border border-themed bg-[var(--surface-secondary)] p-3"
+            >
+              <div className="mb-1 flex items-center gap-1.5 text-themed-muted">
+                <TileIcon className="h-3.5 w-3.5 shrink-0" />
+                <span className="text-label truncate">{tile.label}</span>
+              </div>
+              <p
+                className="nums text-[18px] font-medium leading-none text-themed"
+                style={tile.tone ? { color: tile.tone } : undefined}
+              >
+                {tile.value}
+              </p>
+            </div>
+          );
+        })}
       </div>
-    </div>
+    </Card>
   );
 }
 
@@ -669,13 +716,20 @@ export default function DashboardPage() {
 
   if (error) {
     return (
-      <div className="flex h-[50vh] items-center justify-center">
-        <div className="surface-card max-w-md p-6 text-center">
-          <AlertOctagon className="mx-auto mb-3 h-10 w-10 text-[var(--color-danger)]" />
-          <h2 className="mb-1 text-heading-3 text-themed">
-            Could not load dashboard
+      <div className="flex h-[50vh] items-center justify-center px-4">
+        <Card className="w-full max-w-sm p-6 text-center">
+          <AlertOctagon
+            className="mx-auto mb-3 h-6 w-6"
+            style={{ color: "var(--color-danger)" }}
+            aria-hidden="true"
+          />
+          <h2 className="text-body-sm font-medium text-themed">
+            Could not load analytics
           </h2>
-          <p className="text-body-sm text-themed-muted">{error}</p>
+          <p className="mt-1.5 text-caption leading-relaxed text-themed-muted">
+            {error}
+          </p>
+          {/* The only action on this view, so it is the one filled accent. */}
           <Button
             variant="primary"
             size="sm"
@@ -699,132 +753,124 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-5">
-      {/* Expired-token warning — persistent until dismissed */}
-      <ExpiredTokenBanner />
-
-      {/* Greeting + Actions — now the shared `ui/PageHeader` (heading-1 title,
-          muted body description, right-aligned action slot). ONE control row
-          is preserved (owner: "This is too cramped. Move the time selector to
-          the same row as the button"): the page-level analytics range selector
-          and the Refresh Views button share PageHeader's `actions` row —
-          selector first, action button on the trailing edge, wrapping (never
-          stacking) on narrow widths. The range selector drives every windowed
-          card on the page; All time is the default. Hidden in focus mode (the
-          analytics are too) — but NOT while impersonating (the leader sees the
-          creator's full dashboard). */}
-      <PageHeader
-        title={`${getGreeting()}, ${resolveGreetingName(impersonating, impersonatedName, session?.user?.name)}`}
-        description={
-          <>
+      {/* Greeting + Actions */}
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+        <div className="min-w-0">
+          {/* The greeting recedes, the name carries. Inter throughout: the
+              serif display italic this used to set the name in was the only
+              non-UI face on a product screen (spec §3). */}
+          <h1 className="text-heading-3 text-themed-muted">
+            {getGreeting()},{" "}
+            <span className="text-themed">
+              {resolveGreetingName(impersonating, impersonatedName, session?.user?.name)}
+            </span>
+          </h1>
+          <p className="mt-1 text-caption text-themed-muted">
             {gated
               ? "Complete your roadmap on Auto Poster to unlock your full dashboard."
               : "Here's your content performance overview."}
-            {onboardingIncomplete && (
-              <span className="mt-1 block text-body-sm text-themed-muted">
-                Onboarding incomplete ({creatorRoadmap!.pct}%)
-              </span>
-            )}
-          </>
-        }
-        actions={
-          showRefreshControls || !gated ? (
-            <>
-              {!gated && (
-                <SegmentedTabs
-                  options={DASHBOARD_RANGE_TABS}
-                  value={rangeKey}
-                  onChange={handleRangeChange}
-                  ariaLabel="Analytics range"
-                  disabled={isRangeLoading}
-                />
-              )}
-              {showRefreshControls && (
-                // `flex-wrap`: the button and the remaining-refreshes counter
-                // are both `whitespace-nowrap`, so without it this cluster's
-                // min-content width is button + gap + counter and it is the
-                // last thing that can still push the header past the viewport
-                // once PageHeader stopped being `shrink-0`. Wrapping (never
-                // stacking) is the header's stated intent.
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                  {/* Bell moved to the global AppLayout header (owner 2026-07-02). */}
-                  <div className="relative">
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      onClick={handleRefresh}
-                      isLoading={isRefreshing}
-                      // Gray out + block when the plan can't refresh (Free = 0/day) or a
-                      // refresh is in flight. Previously the button had no disabled prop,
-                      // so a Free user could click it and consume a refresh.
-                      disabled={isRefreshing || !data?.canRefresh}
-                      title={!data?.canRefresh ? "Upgrade to Pro to refresh metrics" : undefined}
-                      data-tutorial="refresh-views"
-                    >
-                      {/* isLoading already renders the ripple spinner (Button.tsx) — a
-                          second rotating RefreshCw here was a double-spinner bug. */}
-                      {!isRefreshing && (
-                        <span className="mr-2 inline-flex">
-                          <RefreshCw className="h-4 w-4" />
-                        </span>
-                      )}
-                      {/* Sentence case: a CONTROL is not a heading (V2 § Type
-                          — "Refresh Views" read as Title Case chrome). */}
-                      Refresh views
-                    </Button>
-                    {/* THE ECHO (spec § Motif): a one-shot expanding SQUARE
-                        outline in Klein, 600ms on the echo curve. Was a
-                        rounded emerald ring — a colour that means nothing here
-                        and an edge the language doesn't have. */}
-                    {showRefreshPulse && (
-                      <motion.span
-                        className="absolute inset-0 border border-[var(--color-primary)]"
-                        initial={{ opacity: 0.8, scale: 1 }}
-                        animate={{ opacity: 0, scale: 1.5 }}
-                        transition={{ duration: 0.6, ease: [0, 0, 0.2, 1] }}
-                        onAnimationComplete={() => setShowRefreshPulse(false)}
-                      />
-                    )}
-                  </div>
-                  <span className="font-mono text-micro uppercase tabular-nums text-themed-muted">
-                    {data.plan === "ADMIN" ? "unlimited" : `${data.maxRefreshes - data.refreshCount}/${data.maxRefreshes} left`}
-                  </span>
-                </div>
-              )}
-            </>
-          ) : undefined
-        }
-      />
-
-      {/* Custom range picker — its own line under the header, only while the
-          Custom preset is active. */}
-      {!gated && rangeKey === "custom" && (
-        <div className="flex flex-col items-start gap-1.5 sm:items-end">
-          <CustomRangePicker
-            start={customStart}
-            end={customEnd}
-            onStart={(v) =>
-              applyRangeParams({
-                range: "custom",
-                customStart: v,
-                customEnd,
-              })
-            }
-            onEnd={(v) =>
-              applyRangeParams({
-                range: "custom",
-                customStart,
-                customEnd: v,
-              })
-            }
-            disabled={isRangeLoading}
-          />
-          {customPending && (
-            <p className="text-body-sm text-themed-muted">
-              Pick a start and end date to filter your analytics.
+          </p>
+          {onboardingIncomplete && (
+            <p className="mt-1 text-label text-themed-dim">
+              Onboarding incomplete ({creatorRoadmap!.pct}%)
             </p>
           )}
         </div>
-      )}
+        <div className="flex flex-col items-start gap-2 sm:items-end">
+        {/* ONE control row (owner: "This is too cramped. Move the time
+            selector to the same row as the button"): the page-level analytics
+            range selector and the Refresh Views button SHARE the row —
+            selector first, action button on the trailing edge. `flex-wrap`
+            collapses the cluster gracefully on narrow widths. The range
+            selector drives every windowed card on the page; All time is the
+            default. Hidden in focus mode (the analytics are too) — but NOT
+            while impersonating (the leader sees the creator's full
+            dashboard). */}
+        {(showRefreshControls || !gated) && (
+          <div className="flex flex-wrap items-center justify-start gap-3 sm:justify-end">
+            {!gated && (
+              <SegmentedTabs
+                options={DASHBOARD_RANGE_TABS}
+                value={rangeKey}
+                onChange={handleRangeChange}
+                ariaLabel="Analytics range"
+                disabled={isRangeLoading}
+              />
+            )}
+            {showRefreshControls && (
+              <div className="flex items-center gap-3">
+                {/* Bell moved to the global AppLayout header (owner 2026-07-02). */}
+                <div className="relative">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={handleRefresh}
+                    isLoading={isRefreshing}
+                    // Gray out + block when the plan can't refresh (Free = 0/day) or a
+                    // refresh is in flight. Previously the button had no disabled prop,
+                    // so a Free user could click it and consume a refresh.
+                    disabled={isRefreshing || !data?.canRefresh}
+                    title={!data?.canRefresh ? "Upgrade to Pro to refresh metrics" : undefined}
+                    data-tutorial="refresh-views"
+                  >
+                    {/* isLoading already renders the ripple spinner (Button.tsx) — a
+                        second rotating RefreshCw here was a double-spinner bug. */}
+                    {!isRefreshing && (
+                      <span className="mr-2 inline-flex">
+                        <RefreshCw className="h-4 w-4" />
+                      </span>
+                    )}
+                    Refresh Views
+                  </Button>
+                  {showRefreshPulse && (
+                    <motion.span
+                      className="absolute inset-0 rounded-md border-2 border-[var(--color-success)]"
+                      initial={{ opacity: 0.8, scale: 1 }}
+                      animate={{ opacity: 0, scale: 1.5 }}
+                      transition={{ duration: 0.6 }}
+                      onAnimationComplete={() => setShowRefreshPulse(false)}
+                    />
+                  )}
+                </div>
+                <span className="text-mono-data text-themed-dim">
+                  {data.plan === "ADMIN" ? "unlimited" : `${data.maxRefreshes - data.refreshCount}/${data.maxRefreshes} left`}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+        {/* Custom range picker — drops to its own line under the control row
+            only while the Custom preset is active. */}
+        {!gated && rangeKey === "custom" && (
+          <div className="flex flex-col items-start gap-1.5 sm:items-end">
+            <CustomRangePicker
+              start={customStart}
+              end={customEnd}
+              onStart={(v) =>
+                applyRangeParams({
+                  range: "custom",
+                  customStart: v,
+                  customEnd,
+                })
+              }
+              onEnd={(v) =>
+                applyRangeParams({
+                  range: "custom",
+                  customStart,
+                  customEnd: v,
+                })
+              }
+              disabled={isRangeLoading}
+            />
+            {customPending && (
+              <p className="text-label text-themed-dim">
+                Pick a start and end date to filter your analytics.
+              </p>
+            )}
+          </div>
+        )}
+        </div>
+      </div>
 
       <Confetti active={showConfetti} onComplete={() => setShowConfetti(false)} />
 
@@ -834,22 +880,20 @@ export default function DashboardPage() {
       {!gated && (
         <>
 
-      {/* ── Stat Strip ──
-          THE unit-3.1 consolidation: six hand-rolled tiles (each its own
-          icon/label/figure markup, each on its own hardcoded shade of blue)
-          are now six shared `ui/StatCard`s inside one hairline-divided frame
-          — the same construction the specimen sheet and every other dashboard
-          use. The figures pick up the mono data voice and tabular numerals
-          from the primitive.
+      {/* ── Compact Stat Strip ──
+          RIPPLE x LINEAR redesign. The blue-hue pass had already retired the
+          amber Earnings cell and the green Posted cell, but it landed on SIX
+          DIFFERENT BLUES in one row (blue-800/500/400/700/600 plus a violet
+          retainer note) — which is the same defect wearing one hue. Under
+          spec §6 blue is a flashlight, not a label colour: a plain count is
+          not an action and not a state, so every icon here is now neutral.
+          The one exception is Failed, which IS a state, and it only takes the
+          danger token when the count is above zero.
 
-          Colour: the blue-hue pass (owner: "too many colors going on...
-          different shades of blue") is honoured by finishing the job. V2.1
-          spends Klein on action, selection, focus and links — NOTHING else —
-          so five decorative blues become one neutral ink and status stays
-          typographic. `Failed` is the only semantic tile and is the only one
-          that tints, on danger, and only when it is non-zero. (The amber/
-          yellow Earnings kill of plan §5.2 stands: nothing here is amber.) */}
-      <div
+          Hairlines run in BOTH axes via `gap-px` over a border-coloured
+          grid: `divide-x` alone drew nothing between the stacked rows at
+          390px, so six tiles ran together into one block on mobile. */}
+      <Card
         data-tutorial="stat-cards"
         // Subtle range-refetch loading state (aria-busy + dimmed, the same
         // opacity treatment the section controls use while loading).
@@ -858,60 +902,87 @@ export default function DashboardPage() {
           isRangeLoading ? "opacity-60" : ""
         }`}
       >
-        {[
-          { label: "Posted", value: data.totalPosted, icon: CheckCircle2 },
-          { label: "Scheduled", value: data.scheduledCount, icon: CalendarClock },
-          // publishedThisWeek counts posts published THROUGH Ripple (a
-          // scheduling stat), while "Posted" covers the full account
-          // history of every connected platform. The label makes that
-          // scope explicit — and LABEL HONESTY: it reflects the active
-          // page-level range (all-time keeps the historical trailing-7d
-          // semantic, hence "(7d)").
-          { label: viaRippleLabel(rangeKey), value: data.publishedThisWeek, icon: TrendingUp },
-          { label: "Videos", value: data.platformPostCount, icon: Video },
-          {
-            label: "Earnings",
-            value: data.totalEarnings,
-            icon: DollarSign,
-            prefix: "$",
-            // A retainer accrues per PAY CYCLE, not per video, so it can't
-            // be added into this lifetime/windowed video-pay figure without
-            // making the headline systematically wrong. It rides alongside
-            // as its own labelled line instead.
-            note:
-              (data.retainerPerCycle ?? 0) > 0
-                ? `+$${(data.retainerPerCycle ?? 0).toLocaleString("en-US", {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })} / cycle retainer`
-                : null,
-          },
-          {
-            label: "Failed",
-            value: data.failedTotal,
-            icon: AlertOctagon,
-            // Undefined (not "neutral") when zero: StatCard's own fallback is
-            // neutral ink, so this is the same pixel with one less branch.
-            tone: data.failedTotal > 0 ? ("danger" as const) : undefined,
-          },
-        ].map((stat) => (
-          <StatCard
-            key={stat.label}
-            bare
-            layout="row"
-            icon={stat.icon}
-            label={stat.label}
-            tone={stat.tone}
-            sub={stat.note ?? undefined}
-            value={
-              <>
-                {stat.prefix ?? ""}
-                <AnimatedNumber value={stat.value} />
-              </>
-            }
-          />
-        ))}
-      </div>
+        {/* CROSS-ORG DISCLOSURE. Every tile below is narrowed to the campaigns
+            this session controls; say so instead of quietly reporting a
+            smaller number as if it were the whole truth (owner, 2026-08-24).
+            Self-hides when nothing is hidden. */}
+        <HiddenCampaignDisclosure
+          count={data.hiddenCampaignCount ?? 0}
+          admitsPersonal={data.scopeAdmitsPersonalRows}
+        />
+        <div className="grid grid-cols-2 gap-px bg-[var(--glass-border)] sm:grid-cols-3 lg:grid-cols-6">
+          {[
+            { label: "Posted", value: data.totalPosted, icon: CheckCircle2 },
+            { label: "Scheduled", value: data.scheduledCount, icon: CalendarClock },
+            // publishedThisWeek counts posts published THROUGH Ripple (a
+            // scheduling stat), while "Posted" covers the full account
+            // history of every connected platform. The label makes that
+            // scope explicit — and LABEL HONESTY: it reflects the active
+            // page-level range (all-time keeps the historical trailing-7d
+            // semantic, hence "(7d)").
+            { label: viaRippleLabel(rangeKey), value: data.publishedThisWeek, icon: TrendingUp },
+            { label: "Videos", value: data.platformPostCount, icon: Video },
+            {
+              label: "Earnings",
+              value: data.totalEarnings,
+              icon: DollarSign,
+              prefix: "$",
+              // A retainer accrues per PAY CYCLE, not per video, so it can't
+              // be added into this lifetime/windowed video-pay figure without
+              // making the headline systematically wrong. It rides alongside
+              // as its own labelled line instead.
+              note:
+                (data.retainerPerCycle ?? 0) > 0
+                  ? `+$${(data.retainerPerCycle ?? 0).toLocaleString("en-US", {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })} / cycle retainer`
+                  : null,
+            },
+            {
+              label: "Failed",
+              value: data.failedTotal,
+              icon: AlertOctagon,
+              // The one semantic cell: danger only when there is a failure.
+              tone: data.failedTotal > 0 ? "var(--color-danger)" : undefined,
+            },
+          ].map((stat, i) => {
+            const Icon = stat.icon;
+            return (
+              <motion.div
+                key={stat.label}
+                className="flex items-center gap-2.5 bg-[var(--surface)] p-3"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ delay: i * 0.04 }}
+              >
+                <Icon
+                  className="h-4 w-4 shrink-0 text-themed-dim"
+                  style={stat.tone ? { color: stat.tone } : undefined}
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <p className="text-label truncate text-themed-muted">
+                    {stat.label}
+                  </p>
+                  <p
+                    className="nums truncate text-[18px] font-medium leading-tight text-themed 2xl:text-[20px]"
+                    style={stat.tone ? { color: stat.tone } : undefined}
+                  >
+                    {stat.prefix ?? ""}
+                    <AnimatedNumber value={stat.value} />
+                  </p>
+                  {stat.note && (
+                    <p className="text-label truncate text-themed-dim">
+                      {stat.note}
+                    </p>
+                  )}
+                </div>
+              </motion.div>
+            );
+          })}
+        </div>
+      </Card>
 
       {/* ── Instagram (last 30 days) widget ── */}
       <InstagramInsightsWidget />
@@ -928,33 +999,59 @@ export default function DashboardPage() {
       {/* Views by Campaign — full-width row. Was squeezed into a 3-of-5
           column sharing a row with a short right-hand stack; a line chart
           reads better with the whole content width anyway. */}
-      <div data-tutorial="views-by-campaign" className="surface-card p-5">
-        {/* The card's own 7d/30d/90d selector is GONE (owner 2026-07-21):
-            the chart follows the page-level analytics range. All time
-            renders the endpoint's widest 90d grid (see the route doc). */}
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-heading-3 text-themed">Views by Campaign</h2>
-        </div>
-        {campaignViewData &&
-        campaignViewData.campaigns.length > 0 &&
-        campaignViewData.data.length > 0 ? (
-          <CampaignViewsChart
-            campaigns={campaignViewData.campaigns}
-            data={campaignViewData.data}
-          />
-        ) : (
-          // The empty state is the ONE poster moment the spec allows in the
-          // workspace, so it is the shared display surface — graticule,
-          // shielded copy, signal readout band, one Klein primary — instead
-          // of a grey icon and a link.
-          <EmptyState
-            icon={Folders}
-            title="No campaign data yet"
-            description="Views appear here once a campaign has posts publishing through Ripple."
-            action={{ label: "Create a campaign", href: "/campaigns" }}
-          />
-        )}
-      </div>
+      <motion.div
+        data-tutorial="views-by-campaign"
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.15 }}
+      >
+        <Card className="p-5">
+          {/* The card's own 7d/30d/90d selector is GONE (owner 2026-07-21):
+              the chart follows the page-level analytics range. All time
+              renders the endpoint's widest 90d grid (see the route doc). */}
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="text-body-sm font-medium text-themed">
+              Views by UGC Deal
+            </h2>
+          </div>
+          {campaignViewData &&
+          campaignViewData.campaigns.length > 0 &&
+          campaignViewData.data.length > 0 ? (
+            <CampaignViewsChart
+              campaigns={campaignViewData.campaigns}
+              data={campaignViewData.data}
+            />
+          ) : (
+            /* A creator with nothing posted yet lands here first, so the
+               empty state says what will fill it rather than just naming the
+               absence. THIS is the dashboard's one filled accent (spec §6):
+               a creator with no campaign data has exactly one thing to do
+               here, and it was rendering as a grey plate while blue sat on a
+               section eyebrow and the heatmap legend. Refresh Views is a
+               maintenance control and steps down to the ghost variant.
+
+               It does NOT reserve the chart's 220px. Screenshot-checked at
+               1440 and 390: keeping the full chart height turned the biggest
+               card on a new creator's dashboard into 300px of void, which is
+               the opposite of "one focal point per screen" — the focal point
+               was the hole. An empty card should be short. */
+            <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
+              <Folders className="h-6 w-6 text-themed-dim" aria-hidden="true" />
+              <p className="text-body-sm font-medium text-themed">
+                No UGC deal data yet
+              </p>
+              <p className="max-w-xs text-caption leading-relaxed text-themed-muted">
+                Views land here once a UGC deal of yours has published posts.
+              </p>
+              <Link href="/campaigns" className="mt-1">
+                <Button variant="primary" size="sm">
+                  Create a UGC deal
+                </Button>
+              </Link>
+            </div>
+          )}
+        </Card>
+      </motion.div>
 
       {/* Posting consistency (GitHub-style heatmap) — also full-width, own
           row. The 52-week grid now gets the whole content width instead of
@@ -981,13 +1078,18 @@ export default function DashboardPage() {
               Views/Earnings; Likes/Comments degrade to value-only, no
               per-day series exists for either — see EngagementCard.tsx's
               header). Self-contained (owns its own motion.div/Card/delay),
-              matching EarningsOverTimeCard's pattern below. */}
+              matching EarningsOverTimeCard's pattern below. `range`/
+              `rangePending` are the SAME `win`/`customPending` the tile
+              VALUES already follow — the sparklines used to hardcode 30 days
+              underneath an all-time number. */}
           <EngagementCard
             totalViews={data.totalViews}
             totalLikes={data.totalLikes}
             totalComments={data.totalComments}
             totalEarnings={data.totalEarnings}
             delay={0.05}
+            range={win}
+            rangePending={customPending}
           />
 
           {/* Earnings over time — self-fetching, lazy-loaded; keyed by
@@ -1005,6 +1107,7 @@ export default function DashboardPage() {
             range={win}
             rangePending={customPending}
             earningsSpan={earningsSpanLabel(rangeKey)}
+            allTime={rangeIsAllTime(rangeKey)}
           />
         </div>
       </div>
@@ -1027,6 +1130,8 @@ export default function DashboardPage() {
         key={`bands-${refreshNonce}`}
         range={win}
         rangePending={customPending}
+        span={earningsSpanLabel(rangeKey)}
+        allTime={rangeIsAllTime(rangeKey)}
       />
 
       {/* ── Top Videos + Latest Posts (owner correction 2026-07-20) ──

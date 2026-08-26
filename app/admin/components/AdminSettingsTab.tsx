@@ -76,7 +76,7 @@ function SettingsGroup({
           <Icon className={`h-4 w-4 ${iconColor}`} />
         </span>
         <div>
-          <h3 className="text-base font-semibold text-themed">{title}</h3>
+          <h3 className="text-body-sm text-themed">{title}</h3>
           {hint && <p className="text-xs text-themed-muted">{hint}</p>}
         </div>
       </div>
@@ -259,7 +259,7 @@ function BrandBillingSettingsGroup({
   return (
     <SettingsGroup
       icon={DollarSign}
-      iconBg="bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)]"
+      iconBg="bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)]"
       iconColor="text-[var(--color-success)]"
       title="Brand billing defaults"
       hint="Per-seat price and Calendly link used by brand invoicing"
@@ -289,14 +289,14 @@ function BrandBillingSettingsGroup({
               onClick={handleSaveSeatPrice}
               disabled={savingSeatPrice}
               aria-label="Save seat price"
-              className="p-1.5 rounded-lg hover:bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)] transition-colors disabled:opacity-50"
+              className="p-1.5 rounded-lg hover:bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] text-[var(--color-success)] transition-colors disabled:opacity-50"
             >
               <Check className="w-4 h-4" />
             </button>
             <button
               onClick={() => setEditingPrice(false)}
               aria-label="Cancel seat price edit"
-              className="p-1.5 rounded-lg hover:bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)] transition-colors"
+              className="p-1.5 rounded-lg hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] text-[var(--color-danger)] transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
@@ -312,7 +312,7 @@ function BrandBillingSettingsGroup({
                 setEditingPrice(true);
               }}
               aria-label="Edit seat price"
-              className="p-1.5 rounded-lg hover:bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--color-primary)] transition-colors"
+              className="p-1.5 rounded-lg hover:bg-[var(--surface-hover)] text-themed-muted hover:text-themed transition-colors"
             >
               <Pencil className="w-3.5 h-3.5" />
             </button>
@@ -342,14 +342,14 @@ function BrandBillingSettingsGroup({
               onClick={handleSaveCalendly}
               disabled={savingCalendly}
               aria-label="Save Calendly URL"
-              className="p-1.5 rounded-lg hover:bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)] transition-colors disabled:opacity-50"
+              className="p-1.5 rounded-lg hover:bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] text-[var(--color-success)] transition-colors disabled:opacity-50"
             >
               <Check className="w-4 h-4" />
             </button>
             <button
               onClick={() => setEditingCalendly(false)}
               aria-label="Cancel Calendly URL edit"
-              className="p-1.5 rounded-lg hover:bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)] transition-colors"
+              className="p-1.5 rounded-lg hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] text-[var(--color-danger)] transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
@@ -365,7 +365,7 @@ function BrandBillingSettingsGroup({
                 setEditingCalendly(true);
               }}
               aria-label="Edit Calendly URL"
-              className="p-1.5 rounded-lg hover:bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--color-primary)] transition-colors"
+              className="p-1.5 rounded-lg hover:bg-[var(--surface-hover)] text-themed-muted hover:text-themed transition-colors"
             >
               <Pencil className="w-3.5 h-3.5" />
             </button>
@@ -404,14 +404,14 @@ function BrandBillingSettingsGroup({
             type="button"
             onClick={handleSendInvoice}
             disabled={!selectedBrandId || sendingInvoice}
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg glass-button-primary px-3 py-1.5 text-xs font-medium disabled:opacity-50"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition-colors hover:bg-[var(--color-primary-hover)] disabled:opacity-50"
           >
             <Send className="h-3.5 w-3.5" />
             {sendingInvoice ? "Sending…" : "Send invoice"}
           </button>
         </div>
         {loadBrandsError && (
-          <div className="rounded-lg px-3 py-2 text-sm font-medium bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)]">
+          <div className="rounded-lg px-3 py-2 text-sm font-medium bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)]">
             {loadBrandsError}
           </div>
         )}
@@ -419,8 +419,8 @@ function BrandBillingSettingsGroup({
           <div
             className={`rounded-lg px-3 py-2 text-sm font-medium ${
               invoiceResult.startsWith("Error")
-                ? "bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)]"
-                : "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]"
+                ? "bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)]"
+                : "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]"
             }`}
           >
             {invoiceResult}
@@ -849,7 +849,7 @@ export default function AdminSettingsTab({
 
             <SettingsGroup
               icon={Power}
-              iconBg="bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)]"
+              iconBg="bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)]"
               iconColor="text-[var(--color-danger)]"
               title="System mode"
               hint="Disable bot sessions site-wide when on"
@@ -875,7 +875,7 @@ export default function AdminSettingsTab({
 
             <SettingsGroup
               icon={Banknote}
-              iconBg="bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)]"
+              iconBg="bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)]"
               iconColor="text-[var(--color-success)]"
               title="Stripe Connect automatic payouts"
               hint="Master switch for the automatic ACH-debit + Connect transfer payout pipeline"
@@ -908,7 +908,7 @@ export default function AdminSettingsTab({
 
             <SettingsGroup
               icon={Banknote}
-              iconBg="bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]"
+              iconBg="bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)]"
               iconColor="text-[var(--color-primary)]"
               title="Wise payouts (launch gate)"
               hint="Automatic-batch switch, global emergency stop, and the per-brand launch allowlist"
@@ -986,7 +986,7 @@ export default function AdminSettingsTab({
 
             <SettingsGroup
               icon={Banknote}
-              iconBg="bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]"
+              iconBg="bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)]"
               iconColor="text-[var(--color-primary)]"
               title="PayPal payouts (emergency stop)"
               hint="Global kill switch for every brand-credentialed PayPal send"

@@ -34,7 +34,7 @@ Sides covered: **Creator, Brand, Editor, VA, Community, Admin, Auth/Onboarding, 
 
 | Route (file) | Renders (path — classification) |
 |---|---|
-| `/dashboard` (`app/dashboard/page.tsx`) | GlassCard/Button/Spinner/Confetti/PlatformIcon `components/ui/*` `[shared]`; ConsistencyHeatmap, ExpiredTokenBanner, CampaignViewsChart (dynamic ssr:false) `components/dashboard/*` `[creator-only]`; PostCard `components/posts/PostCard.tsx` `[shared]` (also campaigns/[id], ManualMatchPanel); CreatorWorkspaceHub `components/creator/CreatorWorkspaceHub.tsx` `[creator-only]`; hook `useCreatorOnboardingRoadmap` → CreatorOnboardingRoadmapCard |
+| `/dashboard` (`app/dashboard/page.tsx`) | GlassCard/Button/Spinner/Confetti/PlatformIcon `components/ui/*` `[shared]`; ConsistencyHeatmap, CampaignViewsChart (dynamic ssr:false) `components/dashboard/*` `[creator-only]`; PostCard `components/posts/PostCard.tsx` `[shared]` (also campaigns/[id], ManualMatchPanel); CreatorWorkspaceHub `components/creator/CreatorWorkspaceHub.tsx` `[creator-only]`; hook `useCreatorOnboardingRoadmap` → CreatorOnboardingRoadmapCard |
 | `/dashboard/inbox` | InboxClient `components/marketplace/InboxClient.tsx` `[creator-only]` |
 | `/dashboard/portfolio` | **NO design-system components** — raw lucide + hand-rolled markup. See §3E. |
 | `/dashboard/profile` | ProfileEditor `components/marketplace/ProfileEditor.tsx` `[creator-only]` |
@@ -87,7 +87,7 @@ Sides covered: **Creator, Brand, Editor, VA, Community, Admin, Auth/Onboarding, 
 | `/brand/team/editors/[editorId]` | LeaderEditorDetailView `[shared:brand,community]` → VideoThumbnail `[shared]`, WorkspacePeriodTabs/WorkspaceOverviewTiles `[shared]`, ReadOnlyPostDetail `components/posts/ReadOnlyPostDetail.tsx` `[shared:brand,editor]` (good reuse), CompletedVideosSection `[brand-only]` |
 | `/brand/team/va` | LeaderVaOverviewView `[shared:brand,community]` → AssignedPersonGrid/WorkspacePeriodTabs/WorkspaceOverviewTiles `[shared]` |
 | `/brand/team/va/[vaId]` | LeaderVaDetailView `[shared:brand,community]` → WorkspacePeriodTabs/WorkspaceOverviewTiles `[shared]` (no video-detail section — legitimately leaner) |
-| `/onboarding/brand` (**2615L driver.js product tour**) | TikTokIcon/Spinner/GlassCard/Button `[shared]` **only** (charts/UI mocked inline). WiseOnboardingWizard `[DEAD]`. **Side classification was contested — snapshot confirms brand. See §5.** |
+| `/onboarding/brand` (**2615L driver.js product tour**) | TikTokIcon/Spinner/GlassCard/Button `[shared]` **only** (charts/UI mocked inline). WiseOnboardingWizard was `[DEAD]` and is deleted. **Side classification was contested — snapshot confirms brand. See §5.** |
 | `/login/brand` (+layout) | AuthShell/AuthCard/AuthDivider/GoogleAuthButton `components/auth/AuthShell.tsx` `[shared]`; ui/Button/Input `[shared]`. 2FA state machine inline — §3A #4. |
 | `/register/brand` (+layout) | AuthShell/AuthCard `[shared]`; ui/Button/Input `[shared]` |
 
@@ -135,7 +135,7 @@ Sides covered: **Creator, Brand, Editor, VA, Community, Admin, Auth/Onboarding, 
 | `/community/login` (public) | AuthShell/AuthCard `[shared]` (all 5 auth entries); Button/Input `[shared]`. **2FA logic inline — §3A #4.** |
 | `/community/view/[creatorId]` | GlassCard/Spinner `[shared]`; ViewAsCreatorClient (route-local) |
 | `/community-view/[communityId]` (creator-facing, LIVE — linked from `app/campaigns/page.tsx:178`) | CommunityMemberTabs `components/community/CommunityMemberTabs.tsx` (→ MemberCourseView/MemberRoadmapView/MemberTodoView/MemberWeeklyGoalsView); BrandThemeStyle `[shared]`; MemberLeaderboardClient + charts reuse `@/app/community/dashboard/charts/*` `[shared]`. MemberWeeklyGoalsView → MyWeeklyGoalsCard (also CreatorWorkspaceHub — see §3C) |
-| `/communities/[id]` (387L) | GlassCard/Spinner `[shared]` only; everything else page-local. **[DEAD] — superseded by `/community-view/[communityId]`; no live link found. See §3B.** |
+| `/communities/[id]` | **PAGE DELETED** (PHASE 1). Superseded by `/community-view/[communityId]`. **The API `app/api/communities/[id]/route.ts` is LIVE** — `CommunityLeaderboard` passes it as `apiPath`. |
 
 ### 2.6 Admin
 
@@ -200,9 +200,9 @@ Admin has **no shared layout/nav** and no cross-feature dup with brand/community
 - `components/alerts/*` — AlertsPageClient `[shared:brand,community]`; AlertNotificationStrip `[shared]`; AlertCard (hand-rolls card chrome — §3A #13); AlertRoutingMatrix (hand-rolls toggle — §3A #13).
 - `components/settings/*` — CreatorAccountCard `[shared]` (brand only today), CreatorAlertEmailCard `[shared:brand,community]`, PasswordSection `[creator-only]`.
 - `components/charts/*` — CreatorCadenceSection `[brand-only]`, MonthPostingCalendar `[brand-only]`, PostingCadenceCalendar (documented-reusable but only self-consumed so far).
-- `components/sapient/*` — Brain3D `[shared]` (landing + VideoFeedback), ScanResults, VideoFeedback; BrainViz `[DEAD]`, TimelineChart `[DEAD]`.
+- `components/sapient/*` — Brain3D `[shared]` (landing + VideoFeedback), ScanResults, VideoFeedback. (BrainViz and TimelineChart were dead and are deleted.)
 - `components/landing/InteractiveDemo.tsx` (1097L) — app/page.tsx only, single-use.
-- `components/workspace/*` — AssignedPersonCard (→ Grid only), AssignedPersonGrid `[shared:brand,editor,va]`, WorkspaceAssigneeNav `[shared:editor,va]`, PerformanceStrip `[DEAD]`; `components/workspace/dashboard/*` (12 files) — editor/va dashboard views; **WorkspaceOverviewTiles is the de facto canonical stat tile but is scoped to workspace/ (not promoted to ui/) — §3D.**
+- `components/workspace/*` — AssignedPersonCard (→ Grid only), AssignedPersonGrid `[shared:brand,editor,va]`, WorkspaceAssigneeNav `[shared:editor,va]`; PerformanceStrip was `[DEAD]` and is deleted. `components/workspace/dashboard/*` (12 files) — editor/va dashboard views; **WorkspaceOverviewTiles is the de facto canonical stat tile but is scoped to workspace/ (not promoted to ui/) — §3D.**
 - `components/leaderboard/*` (5 files) — CreatorLeaderboard/RankedCreatorRows/WindowedCreatorLeaderboard/shared.tsx/format.ts — **well-factored shared layer, zero dup. The model (§3F).**
 
 ### 2.10 Nav / Layout (`components/layout/*`)
@@ -216,7 +216,7 @@ Admin has **no shared layout/nav** and no cross-feature dup with brand/community
 | WorkspaceAssigneeNav | editor + va nested-assignee nav | **LIVE** |
 | TrialGate / ReconcileGate | plan gates inside AppLayout (Trial skips brand) | **LIVE** (1 importer each) |
 | GlobalNotificationBell | creator/brand/community bell (twin of NotificationInbox — §3A #12) | **LIVE** |
-| BrandSidebar (256) | nominally brand — 0 real importers (`brandNavigation` superseded by Sidebar's `isBrand` branch) | **[DEAD]** |
+| BrandSidebar (256) | nominally brand — 0 real importers (`brandNavigation` superseded by Sidebar's `isBrand` branch) | **DELETED** (PHASE 1, #818) |
 
 ---
 
@@ -235,7 +235,7 @@ Effort **S/M/L**, Impact **High/Med/Low**.
 | 5 | `components/community/CommunityLeadersCard.tsx` ⇄ `app/brand/team/page.tsx` (434L inline) — identical state shape, icons, fetch pattern; brand/team even had a code comment referencing CommunityLeadersCard's `viewerRole` | **DONE** — both sides now render `components/org/OrgTeamCard.tsx` (`orgKind: "brand" \| "community"`, the components/org/CreatorTracker precedent); CommunityLeadersCard is deleted. NOTE the map's original advice to "preserve brand's `currentUserRole==="BRAND"` owner-acceptance" was WRONG and was deliberately NOT followed: `requireOrgSession` caps an org account's effective `teamRole` OWNER→MANAGER while a preview-role cookie is live, and every mutation route gates on that capped role, so the `role === "BRAND"` shortcut showed owner-only controls the API would 403. The card trusts the server-resolved `viewerRole` ONLY. | M | High |
 | 6 | `components/community/CommunityInviteCard.tsx` (353L) ⇄ `components/brand/InviteCreatorsCard.tsx` (177L) — same invite-via-code/link/email feature, never cross-imported, 2× size | **DONE** — one component, `components/org/OrgInviteCreatorsCard.tsx` (`orgKind` branches on the API path + the org noun only); both forks and `InviteCreatorModal` are deleted. The structural divergence the map flagged resolved in the community card's favour: the brand side GAINED the always-open layout, the inline email form and the sent-invites list (a brand owner previously could not see a pending invite). The one real difference kept is where the shareable code comes from — the brand's lives on its campaign row, so that side takes a second parallel GET. | M | Med |
 | 7 | Community `/community/creators` card grid (was an inline `<table>`) ⇄ `components/brand/BrandCreatorsLeaderboard.tsx` — same sortable-roster-with-actions UI built twice | **DONE — one component, `components/org/OrgCreatorsRoster.tsx`; BrandCreatorsLeaderboard deleted.** The blocker was real and was removed FIRST: the two roster PAYLOADS were mirror images (brand had email/username/joinedAt/money/publicProfileUrl and no about/handles/portfolio/deals; community the inverse), so neither container could render the other's data. Both routes now build every row through the shared `lib/org/roster-row.ts` builder, so the key sets match by construction. The card grid won the container because it can host BOTH sides' content (About, @handle chips, portfolio, deal chips) while a 1080px metrics table cannot; every brand-table affordance came with it (rank badge, real name link + identity subline, avg/video, Total Paid + CPM, View profile, modifier-click/drag exclusions, the money sort dimensions). The ONLY sanctioned divergence is money (Total Paid / CPM, CR-8), named once in `BRAND_ONLY_MONEY_COLUMNS` / `BRAND_ONLY_MONEY_SORT_KEYS` / `BRAND_ONLY_MONEY_FIELDS`. The retired `it.todo` is REPLACED by a behavioural guard that renders BOTH real pages over the same rows and compares their affordance sets (`__tests__/components/CreatorsRosterParity.component.test.tsx`), plus a payload guard that runs BOTH real handlers (`app/api/__tests__/roster-payload-parity.test.ts`). | M | Med |
-| 8 | **4× platform icon**: `components/ui/PlatformIcon.tsx` (canonical, 37 users — actually a SET of named glyph components, not a dispatcher) + `components/marketplace/PlatformGlyph.tsx` (34L, VA/brand/community) + hand-rolled `PlatformIcon` in `app/campaigns/[id]/videos/[videoId]/page.tsx:81` + `app/finances/video/[campaignId]/[videoId]/page.tsx:34` (both also inline-duplicate the TikTok SVG path verbatim, L71-75 / L27-32) | **CORRECTED (map-verify):** `marketplace/PlatformGlyph` is NOT a dup and has no label (returns bare `<Icon className/>`) — it is the clean dispatcher to GENERALIZE FROM, not to kill. Build a single `<PlatformIcon platform=…>` dispatcher in `components/ui/` from it; replace both inline dispatchers; delete the 2 verbatim inline TikTok SVG copies. Bonus correction: the 2 video pages use lucide outline `Youtube` where ui/PlatformIcon.YouTubeIcon is the branded glyph — a real visual inconsistency, not just a dup. **`components/campaigns/UnifiedVideoCard.tsx` is itself DEAD (0 importers) and unified-case-only — do NOT wire it in as the fix here; moved to §3B.** | S–M | Med |
+| 8 | **4× platform icon**: `components/ui/PlatformIcon.tsx` (canonical, 37 users — actually a SET of named glyph components, not a dispatcher) + `components/marketplace/PlatformGlyph.tsx` (34L, VA/brand/community) + hand-rolled `PlatformIcon` in `app/campaigns/[id]/videos/[videoId]/page.tsx:81` + `app/finances/video/[campaignId]/[videoId]/page.tsx:34` (both also inline-duplicate the TikTok SVG path verbatim, L71-75 / L27-32) | **CORRECTED (map-verify):** `marketplace/PlatformGlyph` is NOT a dup and has no label (returns bare `<Icon className/>`) — it is the clean dispatcher to GENERALIZE FROM, not to kill. Build a single `<PlatformIcon platform=…>` dispatcher in `components/ui/` from it; replace both inline dispatchers; delete the 2 verbatim inline TikTok SVG copies. Bonus correction: the 2 video pages use lucide outline `Youtube` where ui/PlatformIcon.YouTubeIcon is the branded glyph — a real visual inconsistency, not just a dup. **`components/campaigns/UnifiedVideoCard.tsx` was itself DEAD (0 importers) and unified-case-only — it was not a drop-in for this fix and is now deleted (PHASE 1).** | S–M | Med |
 | 9 | `app/brand/dashboard/BrandOverviewSection.tsx` ⇄ `components/workspace/dashboard/WorkspaceOverviewTiles.tsx` — brand reimplements the tile band editor/va/community share (BrandOverviewSection was already generalized once to `variant="community"`) | Add `variant="brand"` the same way, retire the bespoke brand tile/section family. **Highest-leverage single change** ("pull brand onto Workspace* primitives"). | L | High |
 | 10 | **3× invite-acceptance**: `app/invites/[token]/page.tsx` (uses InviteLandingCard) ⇄ `app/team-invite/[token]/page.tsx` (398L inline) ⇄ `app/va-invite/[token]/page.tsx` (171L inline) | Generalize InviteLandingCard/PendingInviteResolver to cover the staff register+2FA-code flow; converge all three. | M | Med |
 | 11 | `components/layout/WorkspaceShell.tsx` ⇄ `components/layout/AppLayout.tsx` — ~80L of mobile-topbar/backdrop/collapse/localStorage logic copied (AppLayout L54-83/254-320 vs WorkspaceShell L55-84/88-163) | Extract a shared `AppShellChrome`; both shells wrap it with their own sidebar. | M | Med |
@@ -246,23 +246,23 @@ Effort **S/M/L**, Impact **High/Med/Low**.
 
 ### B. DEAD code to delete
 
-Each: **verify no feature-flag / dynamic-string (`import()`, string-built path) import first** — importer counts here are grep heuristics.
+**DONE (PHASE 1).** Confirmed-dead files, all gone. Re-checked: zero real importers, no `import()` / lazy load, no `middleware.ts` / `next.config.*` basename hit. Stay-gone guard: `__tests__/components/component-map-phase-1-dead.test.ts`.
 
-| Path | LoC | Note |
-|---|---|---|
-| `components/layout/BrandSidebar.tsx` | 256 | superseded by Sidebar's `isBrand` branch; owner-suspected, confirmed |
-| `components/brand/Leaderboard.tsx` | — | predecessor of the retired BrandCreatorsLeaderboard ("merged two cards"); superseded by the shared `components/org/OrgCreatorsRoster.tsx` |
-| `components/brand/WiseOnboardingWizard.tsx` | — | 0 importers repo-wide |
-| `components/sapient/BrainViz.tsx` | — | superseded by Brain3D |
-| `components/sapient/TimelineChart.tsx` | — | ScanResults reimplemented its own timeline |
-| `components/workspace/PerformanceStrip.tsx` | — | 0 importers |
-| `components/posts/PostPlanner.tsx` | 1306 | superseded by PostPlannerTable. **CORRECTED (map-verify):** the map's stated reason ("only an old test references it") is WRONG — word-boundary grep found only the definition + a doc comment; NO test references it. Fully orphaned, still safe to delete. |
-| `components/posts/VideoUploadSection.tsx` | — | **CORRECTED (map-verify):** map said "only a logic-extracted test file" — no file, test or otherwise, references it. Fully orphaned. |
-| `components/posts/BatchDriveModal.tsx` | 464 | **CORRECTED (map-verify):** map said "only a pure-logic test file references it" — no such reference exists. Fully orphaned. |
-| `components/campaigns/UnifiedVideoCard.tsx` | — | **ADDED (map-verify):** ZERO importers repo-wide — unwired/dead. Load-bearing for §3A #8: the original map proposed "wire it in" as the platform-icon fix, but it's dead AND handles only the unified case (not standalone) — not a drop-in. |
-| `app/communities/[id]/page.tsx` | 387 | superseded by `/community-view/[communityId]`; no live link (campaigns/page.tsx:178 links only `/community-view/`). **CARVE-OUT (map-verify): the PAGE is dead, but the sibling API route `app/api/communities/[id]/route.ts` is LIVE** — fetched by the page itself (page.tsx:269) AND referenced as `apiPath` by `app/community/CommunityLeaderboard.tsx:15` + member-view types, with its own passing test suite (`app/api/communities/[id]/__tests__/money-privacy.test.ts`). **Delete the PAGE only — do not touch the API route** without separately confirming no live caller feeds that `apiPath`. |
+| Path | Note |
+|---|---|
+| `components/layout/BrandSidebar.tsx` | **DELETED** (#818). Superseded by Sidebar's `isBrand` branch. |
+| `components/brand/Leaderboard.tsx` | **DELETED**. Predecessor of the retired BrandCreatorsLeaderboard; superseded by `components/org/OrgCreatorsRoster.tsx`. |
+| `components/brand/WiseOnboardingWizard.tsx` | **DELETED** (#933). |
+| `components/sapient/BrainViz.tsx` | **DELETED** (#1497). Superseded by Brain3D. |
+| `components/sapient/TimelineChart.tsx` | **DELETED** (#1497). |
+| `components/workspace/PerformanceStrip.tsx` | **DELETED**. |
+| `components/posts/PostPlanner.tsx` | **DELETED**. Superseded by PostPlannerTable. |
+| `components/posts/VideoUploadSection.tsx` | **DELETED**. |
+| `components/posts/BatchDriveModal.tsx` | **DELETED** (#1319). Stay-gone also in `__tests__/api/from-drive-batch-gone.test.ts`. |
+| `components/campaigns/UnifiedVideoCard.tsx` | **DELETED**. Unwired; not a drop-in for §3A #8. |
+| `app/communities/[id]/page.tsx` | **DELETED**. Superseded by `/community-view/[communityId]`. |
 
-> **PRE-CHECK before deleting any §3B item:** grep `middleware.ts` and `next.config.*` for each basename first — string-built/dynamic-import paths would not show up in the ordinary import grep this table is based on. No dynamic/lazy/string-path importer was found for any candidate in the map-verify pass (the only `dynamic(import())` hit near this area targets `./charts/MemberDashboardCharts`, unrelated), but middleware/next.config specifically were not checked — do not skip this step.
+**CARVE-OUT kept:** `app/api/communities/[id]/route.ts` is LIVE — `CommunityLeaderboard` passes it as `apiPath`; suite at `app/api/communities/[id]/__tests__/money-privacy.test.ts`.
 
 ### C. MISFILED to relocate (move, don't rewrite)
 
@@ -309,7 +309,7 @@ Each: **verify no feature-flag / dynamic-string (`import()`, string-built path) 
 
 1. **`/brand/course` & `/brand/roadmap`** — one pass flagged them as possible empty 11-line stubs; the community + fork passes confirmed they are 11-line **re-exports** of the community pages (working shared content). Reconciled in favor of re-export (matches the community-owned 556L roadmap page). **Confirm** neither is meant to be brand-specific.
 2. **Large brand page files were import-grepped, not fully read** — `app/brand/payments/page.tsx` (2203L) and `app/brand/settings/page.tsx` (~984L per orchestrator) may contain deeply-nested conditional sub-views not captured above. Read fully before a redesign of either.
-3. **Importer counts are grep heuristics.** Every `[DEAD]` in §3B must be re-verified for feature-flag / dynamic-`import()` / string-built-path usage before deletion.
+3. **Importer counts are grep heuristics.** §3B PHASE 1 is DONE (re-verified: no dynamic/`import()`, no middleware.ts / next.config hit). Apply the same check to any later `[DEAD]` call.
 4. **The "review/approve a post" trio may be a duo.** `/editor/queue` (EditorQueueView) is a task-**claim** queue (accept/submit an edit job) — no video preview, no Approve/Reject/Needs-changes actions, no ApprovalCard-shaped component. Either a different editor route was intended, or editor legitimately has no third approval leg. **Confirm which.**
 5. **`/onboarding/brand` classification.** Snapshot ground truth: 2615L brand-side driver.js product tour importing only TikTokIcon/Spinner/GlassCard/Button. The creator pass mis-labeled it creator-facing and listed a CampaignLeaderboard render (not imported); the brand pass listed ConnectBankCard/PaymentIntegrationsCard/CampaignLeaderboard as "tour illustrations" — also not imported (mocked inline). Filed under **Brand** here. **Confirm** the mocked-inline reading.
 6. **`/community/settings` logo endpoint** PATCHes `/api/brand/logo` even from the community page — odd cross-org API coupling (acknowledged in source). Intentional?
@@ -376,7 +376,7 @@ inline `WorkTile` grid at `CreatorTopVideosGrid` too.
 | consistency/streak heatmap | `ConsistencyHeatmap` (creator-only) | – (brand-detail has `CreatorCadenceSection`) | – | – | – | **reverse gap** (creator-only) |
 | Instagram per-account insights | `InstagramInsightsWidget` (creator-only) | – | – | – | – | **reverse gap** (creator-only) |
 | views-by-platform split | inline IG/TikTok/YT bars (page.tsx:757) | inside DashboardCharts | inside DashboardCharts | – | – | creator has it |
-| alerts / notification strip | `ExpiredTokenBanner` (token only) | `AlertNotificationStrip` (trend alerts) | `AlertNotificationStrip` (shared) | – | – | N/A (trend alerts are an org product) |
+| alerts / notification strip | `ReconnectAccountsBanner` (shell-wide, dead connections) | `AlertNotificationStrip` (trend alerts) | `AlertNotificationStrip` (shared) | – | – | N/A (trend alerts are an org product) |
 | roadmap / course progress | `CreatorWorkspaceHub` + `CreatorOnboardingRoadmapCard` | – | `CommunityRoadmapOverview` (leader aggregate) | – | – | creator well-covered (self-view); community view is aggregate |
 | goals / todos | `CreatorWorkspaceHub` (uses shared community/* cards) | – | (on /community/creators/[id]) | – | – | creator well-covered |
 | profile completeness / onboarding | `useCreatorOnboardingRoadmap` focus-mode | – | – | – | – | creator-only |
@@ -435,12 +435,15 @@ per creator" is one instance.
 
 ### PHASE 1 — Delete dead code (safe, shrinks surface)
 
-Confirmed zero real importers, no dynamic/lazy: `layout/BrandSidebar`, `brand/Leaderboard`,
-`brand/WiseOnboardingWizard`, `sapient/BrainViz`, `sapient/TimelineChart`, `workspace/PerformanceStrip`,
-`posts/PostPlanner` (1306L), `posts/VideoUploadSection`, `posts/BatchDriveModal`,
-`components/campaigns/UnifiedVideoCard`, and `app/communities/[id]/page.tsx` (the PAGE). **S / Med.**
-- **CARVE-OUT:** keep `app/api/communities/[id]/route.ts` — LIVE (`CommunityLeaderboard` passes it as `apiPath`, has its own passing test suite).
-- **PRE-CHECK:** grep `middleware.ts` + `next.config.*` for these basenames first (the underlying dead-code proof is grep-only and did not specifically check middleware/next.config — closes the last gap).
+**DONE.** Confirmed-dead files, all gone (zero real importers, no dynamic/lazy, no `middleware.ts` / `next.config.*` hit). Stay-gone guard: `__tests__/components/component-map-phase-1-dead.test.ts`.
+
+- `layout/BrandSidebar` — deleted #818
+- `brand/WiseOnboardingWizard` — deleted #933
+- `posts/BatchDriveModal` — deleted #1319
+- `sapient/BrainViz`, `sapient/TimelineChart` — deleted #1497
+- `brand/Leaderboard`, `workspace/PerformanceStrip`, `posts/PostPlanner`, `posts/VideoUploadSection`, `campaigns/UnifiedVideoCard`, `app/communities/[id]/page.tsx` (PAGE only)
+
+**CARVE-OUT kept:** `app/api/communities/[id]/route.ts` — LIVE (`CommunityLeaderboard` passes it as `apiPath`, has its own passing test suite).
 
 ### PHASE 2 — Collapse confirmed duplicates (reuse wins)
 
@@ -463,7 +466,7 @@ Confirmed zero real importers, no dynamic/lazy: `layout/BrandSidebar`, `brand/Le
 
 ### Sequencing / risk
 
-0 → 1 → 2 → 3. Phase 0 primitives must exist before 2/3 target them; Phase 1 early shrinks surface;
+0 → 1 → 2 → 3. Phase 0 primitives must exist before 2/3 target them; Phase 1 is DONE (surface shrunk);
 the login collapse (Phase 2) is the only auth-seam item → 3-lens verifier panel required. Parity ports
 (Phase 3) mostly depend on Phase 0's StatTile + DataTable + charts. Each phase = its own PR train,
 gated as usual.
@@ -472,7 +475,7 @@ gated as usual.
 
 - Big post-files (PlannerSlideout 3669L, PostPlannerTable 2604L, app/posts/[id] 1417L) were read at header/props depth only — the narrow-shared-block scope in Phase 2 is an estimate, confirm on execution.
 - Effort grades for the charts/tiles extraction are estimates (component-internal coupling not fully read).
-- Dead-code proof is grep-based; the Phase 1 pre-check (middleware/next.config) closes the last gap.
+- Dead-code proof was grep-based; PHASE 1 re-checked middleware.ts + next.config and deleted the files. Stay-gone guard: `__tests__/components/component-map-phase-1-dead.test.ts`.
 
 ---
 

@@ -38,7 +38,8 @@ import {
   type PreviewOrgKind,
   type PreviewRole,
 } from "@/lib/org/preview-role-cookie";
-import { routeHandler } from "@/lib/api/json-boundary";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { previewHomeForRole } from "@/lib/org/preview-role-home";
 
 async function postHandler(req: NextRequest) {
   // NO NESTING (admin act-as wins): runs the FULL admin claim validation.
@@ -120,8 +121,13 @@ async function postHandler(req: NextRequest) {
     targetUserId,
   });
 
-  const redirect =
-    orgKind === "community" ? "/community/dashboard" : "/brand/dashboard";
+  // Land the owner on the seat's REAL home, not the leader dashboard. A VA
+  // works at /va and an editor at /editor; sending a "preview as your editor"
+  // to /brand/dashboard showed a capped MANAGER view of a surface that editor
+  // never opens — the "view-as is inaccurate" report. MANAGER has no separate
+  // workspace, so it keeps the leader dashboard (where the teamRole cap is
+  // exactly the thing being previewed).
+  const redirect = previewHomeForRole(role, orgKind);
   const res = NextResponse.json({ ok: true, redirect });
   res.cookies.set({
     name: PREVIEW_ROLE_COOKIE,

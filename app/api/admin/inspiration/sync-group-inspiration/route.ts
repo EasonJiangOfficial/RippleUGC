@@ -43,7 +43,7 @@ async function postHandler(req: NextRequest) {
     });
     if (!master || master.masterCampaignId) {
       return NextResponse.json(
-        { error: "Master campaign not found" },
+        { error: "Master UGC deal not found" },
         { status: 404 },
       );
     }

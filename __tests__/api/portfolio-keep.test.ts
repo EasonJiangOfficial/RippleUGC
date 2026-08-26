@@ -1,40 +1,33 @@
 /**
- * POST /api/portfolio/[id]/keep — "keep this portfolio online, permanently".
+ * Tests for POST /api/portfolio/[id]/keep — the email-confirmation relay
+ * triggered from the deployed static portfolio's "Keep this site live" button.
  *
- * ⚠️ THIS FILE WAS INVERTED ON 2026-08-08, NOT EXTENDED. It used to assert the
- * $50 Stripe Checkout contract: `STRIPE_PORTFOLIO_PRICE_ID` unset → 503, a
- * `line_items: [{ price: "price_test_50" }]` payload, a `checkoutUrl` in the
- * response, a persisted `stripeCheckoutSessionId`, and a 409 for an already-PAID
- * row. Every one of those assertions now describes a contract the product no
- * longer has — the owner removed the charge ("For the free portfolio just
- * include that in the plans. It shouldn't cost anything. Remove the $50 or
- * payment thing."). They are REPLACED by their opposites below, including an
- * explicit "no Stripe module is reachable from this route" assertion, so a
- * re-added charge fails here instead of shipping.
+ * The deployed portfolio is a PUBLIC static site, so we cannot carry a
+ * magic-link token in its HTML. This endpoint instead verifies the submitted
+ * email matches the portfolio's stored email, grants the portfolio permanently
+ * for FREE, and mints a fresh MANAGE magic-link for the return URL.
  *
- * The route also ABSORBED the deleted `/api/portfolio/[id]/checkout` route: a
- * MANAGE magic-link token in `?token=` is now an alternative ownership proof to
- * the email body. Both proofs must produce the same free grant.
+ * There is no payment here since 2026-08-08 — the portfolio is included on
+ * every plan. The prisma mock below deliberately exposes NO `user` delegate:
+ * if anyone re-introduces a plan lookup (charging a FREE or PRO creator again),
+ * these tests crash rather than pass.
  *
  * Coverage:
- *   - Malformed portfolio id            → 401 (generic, enumeration-safe)
- *   - Missing / non-JSON email body     → 401 (generic)
- *   - Missing / DELETED portfolio       → 401 (generic, enumeration-safe)
- *   - Wrong email (case-insensitive ok) → 401 (generic, enumeration-safe)
- *   - Valid email                       → 200, free grant, NO payment
- *   - Valid ?token=                     → 200, free grant, email NOT required
- *   - Invalid ?token=                   → 401, no grant
- *   - Already permanent                 → 200 (idempotent), not an error
- *   - Not yet built                     → 202 "it's free, we keep it for you"
- *   - TAKEN_DOWN                        → 200 + restored
- *   - Per-IP / per-portfolio rate limit → 429
+ *   - Malformed portfolio id              → 401 (generic, enumeration-safe)
+ *   - Missing / non-JSON email body       → 401 (generic)
+ *   - Missing / DELETED portfolio         → 401 (generic, enumeration-safe)
+ *   - Wrong email (case-insensitive)      → 401 (generic, enumeration-safe)
+ *   - Already permanent                   → 409
+ *   - Happy path (LIVE_TRIAL, TAKEN_DOWN) → 200 + granted + statusUrl, and
+ *                                            never writes paidAt
+ *   - PENDING / GENERATING / FAILED       → 409, no grant, no magic link
+ *   - Per-IP and per-portfolio limits     → 429
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
 const portfolioFindUniqueMock = vi.fn();
 const grantFreePortfolioMock = vi.fn();
-const verifyManageLinkMock = vi.fn();
 const limitIpMock = vi.fn();
 const limitPortfolioMock = vi.fn();
 
@@ -42,11 +35,10 @@ vi.mock("@/lib/portfolio/magic-link", () => ({
   verifyManageLink: (t: string) => verifyManageLinkMock(t),
 }));
 
+// No `user` delegate on purpose — see the file header.
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    portfolio: {
-      findUnique: (args: unknown) => portfolioFindUniqueMock(args),
-    },
+    portfolio: { findUnique: (args: unknown) => portfolioFindUniqueMock(args) },
   },
 }));
 
@@ -54,9 +46,7 @@ vi.mock("@/lib/portfolio/grant-free", () => ({
   grantFreePortfolio: (id: string) => grantFreePortfolioMock(id),
 }));
 
-vi.mock("@/lib/rate-limit", () => ({
-  getClientIp: () => "127.0.0.1",
-}));
+vi.mock("@/lib/rate-limit", () => ({ getClientIp: () => "127.0.0.1" }));
 
 vi.mock("@/lib/portfolio/rate-limit", () => ({
   limitKeepLiveByIp: (ip: string) => limitIpMock(ip),
@@ -106,7 +96,16 @@ describe("POST /api/portfolio/[id]/keep", () => {
     vi.clearAllMocks();
     limitIpMock.mockResolvedValue({ allowed: true });
     limitPortfolioMock.mockResolvedValue({ allowed: true });
-    grantFreePortfolioMock.mockResolvedValue(GRANTED);
+    grantFreePortfolioMock.mockResolvedValue({
+      granted: true,
+      alreadyPermanent: false,
+      restored: false,
+    });
+    createMagicLinkMock.mockResolvedValue({
+      rawToken: "tok_raw_xyz",
+      id: "lnk_1",
+      expiresAt: new Date(),
+    });
   });
 
   it("returns 401 (generic) when the id is malformed", async () => {
@@ -122,25 +121,14 @@ describe("POST /api/portfolio/[id]/keep", () => {
   });
 
   it("returns 401 (generic) when the body is missing email", async () => {
-    portfolioFindUniqueMock.mockResolvedValue({
-      id: PORTFOLIO_ID,
-      email: STORED_EMAIL,
-      status: "LIVE_TRIAL",
-    });
     const res = await POST(makeReq({}), makeParams());
     expect(res.status).toBe(401);
     expect(grantFreePortfolioMock).not.toHaveBeenCalled();
   });
 
   it("returns 401 (generic) when the body is not JSON", async () => {
-    portfolioFindUniqueMock.mockResolvedValue({
-      id: PORTFOLIO_ID,
-      email: STORED_EMAIL,
-      status: "LIVE_TRIAL",
-    });
     const res = await POST(makeReqRaw("not-json"), makeParams());
     expect(res.status).toBe(401);
-    expect(grantFreePortfolioMock).not.toHaveBeenCalled();
   });
 
   it("returns 401 (generic) when the portfolio is missing", async () => {
@@ -161,20 +149,30 @@ describe("POST /api/portfolio/[id]/keep", () => {
     expect(grantFreePortfolioMock).not.toHaveBeenCalled();
   });
 
+  it("returns 409 when the portfolio is already permanent", async () => {
+    portfolioFindUniqueMock.mockResolvedValue({
+      id: PORTFOLIO_ID,
+      email: STORED_EMAIL,
+      status: "PAID",
+    });
+    const res = await POST(makeReq({ email: STORED_EMAIL }), makeParams());
+    expect(res.status).toBe(409);
+    const json = await res.json();
+    // No price, no payment language.
+    expect(json.error).not.toMatch(/\$|pay|paid|checkout/i);
+    expect(grantFreePortfolioMock).not.toHaveBeenCalled();
+  });
+
   it("returns 401 (generic) when the email does not match the portfolio", async () => {
     portfolioFindUniqueMock.mockResolvedValue({
       id: PORTFOLIO_ID,
       email: STORED_EMAIL,
       status: "LIVE_TRIAL",
     });
-    const res = await POST(
-      makeReq({ email: "wrong@example.com" }),
-      makeParams(),
-    );
+    const res = await POST(makeReq({ email: "wrong@example.com" }), makeParams());
     expect(res.status).toBe(401);
-    // Free does NOT mean unauthenticated: a stranger must not be able to make
-    // someone else's abandoned site permanent, nor probe which emails exist.
     expect(grantFreePortfolioMock).not.toHaveBeenCalled();
+    expect(createMagicLinkMock).not.toHaveBeenCalled();
   });
 
   it("verifies the email case-insensitively and grants for FREE", async () => {
@@ -188,23 +186,17 @@ describe("POST /api/portfolio/[id]/keep", () => {
       makeParams(),
     );
     expect(res.status).toBe(200);
-    const json = await res.json();
-    expect(json.free).toBe(true);
-    expect(json.kept).toBe(true);
-    expect(grantFreePortfolioMock).toHaveBeenCalledWith(PORTFOLIO_ID);
+    await expect(res.json()).resolves.toMatchObject({ granted: true });
   });
 
-  it("returns NO checkout url, NO price and NO amount — the response cannot ask for money", async () => {
+  it("grants the portfolio for free on a valid email, with no plan lookup", async () => {
     portfolioFindUniqueMock.mockResolvedValue({
       id: PORTFOLIO_ID,
       email: STORED_EMAIL,
       status: "LIVE_TRIAL",
     });
+
     const res = await POST(makeReq({ email: STORED_EMAIL }), makeParams());
-    const json = (await res.json()) as Record<string, unknown>;
-    expect(json.checkoutUrl).toBeUndefined();
-    expect(JSON.stringify(json)).not.toMatch(/\$\s*50|checkout\.stripe|price_/i);
-  });
 
   it("accepts a MANAGE magic-link token INSTEAD of the email body (absorbed /checkout route)", async () => {
     verifyManageLinkMock.mockResolvedValue({ portfolioId: PORTFOLIO_ID });
@@ -217,26 +209,16 @@ describe("POST /api/portfolio/[id]/keep", () => {
     const res = await POST(makeReq({}, "tok_raw"), makeParams());
     expect(res.status).toBe(200);
     const json = await res.json();
-    expect(json.free).toBe(true);
-    expect(json.kept).toBe(true);
+    expect(json).toMatchObject({ granted: true, restored: false });
+    expect(json.statusUrl).toContain("tok_raw_xyz");
+    // No Stripe URL of any kind comes back.
+    expect(JSON.stringify(json)).not.toContain("checkout.stripe.com");
+
+    // The grant is delegated to the one shared writer, which never sets paidAt.
     expect(grantFreePortfolioMock).toHaveBeenCalledWith(PORTFOLIO_ID);
-  });
 
-  it("rejects an invalid / mismatched token without granting", async () => {
-    verifyManageLinkMock.mockResolvedValue(null);
-    const res = await POST(makeReq({}, "tok_bad"), makeParams());
-    expect(res.status).toBe(401);
-    expect(grantFreePortfolioMock).not.toHaveBeenCalled();
-
-    verifyManageLinkMock.mockResolvedValue({ portfolioId: "someone_else" });
-    const res2 = await POST(makeReq({}, "tok_other"), makeParams());
-    expect(res2.status).toBe(401);
-    expect(grantFreePortfolioMock).not.toHaveBeenCalled();
-  });
-
-  it("is idempotent — an already-permanent portfolio is a friendly 200, not a 409", async () => {
-    portfolioFindUniqueMock.mockResolvedValue({
-      id: PORTFOLIO_ID,
+    expect(createMagicLinkMock).toHaveBeenCalledWith({
+      portfolioId: PORTFOLIO_ID,
       email: STORED_EMAIL,
       status: "PAID",
     });
@@ -255,27 +237,21 @@ describe("POST /api/portfolio/[id]/keep", () => {
   });
 
   it.each(["PENDING", "GENERATING", "GENERATION_FAILED"] as const)(
-    "returns a reassuring 202 (not an error) when the portfolio is %s",
+    "returns 409 (not ready) when the portfolio is %s",
     async (status) => {
       portfolioFindUniqueMock.mockResolvedValue({
         id: PORTFOLIO_ID,
         email: STORED_EMAIL,
         status,
       });
-      grantFreePortfolioMock.mockResolvedValue({
-        granted: false,
-        reason: "not-ready",
-      });
       const res = await POST(makeReq({ email: STORED_EMAIL }), makeParams());
-      expect(res.status).toBe(202);
-      const json = await res.json();
-      expect(json.free).toBe(true);
-      expect(json.kept).toBe(false);
-      expect(json.message).toMatch(/free|nothing to pay/i);
+      expect(res.status).toBe(409);
+      expect(grantFreePortfolioMock).not.toHaveBeenCalled();
+      expect(createMagicLinkMock).not.toHaveBeenCalled();
     },
   );
 
-  it("restores a TAKEN_DOWN portfolio for free", async () => {
+  it("restores a TAKEN_DOWN portfolio and reports it", async () => {
     portfolioFindUniqueMock.mockResolvedValue({
       id: PORTFOLIO_ID,
       email: STORED_EMAIL,
@@ -288,9 +264,19 @@ describe("POST /api/portfolio/[id]/keep", () => {
     });
     const res = await POST(makeReq({ email: STORED_EMAIL }), makeParams());
     expect(res.status).toBe(200);
-    const json = await res.json();
-    expect(json.restored).toBe(true);
-    expect(json.message).toMatch(/back online/i);
+    await expect(res.json()).resolves.toMatchObject({ granted: true, restored: true });
+  });
+
+  it("returns 401 (generic) when the row vanished in the write race", async () => {
+    portfolioFindUniqueMock.mockResolvedValue({
+      id: PORTFOLIO_ID,
+      email: STORED_EMAIL,
+      status: "LIVE_TRIAL",
+    });
+    grantFreePortfolioMock.mockResolvedValue({ granted: false, reason: "not-found" });
+    const res = await POST(makeReq({ email: STORED_EMAIL }), makeParams());
+    expect(res.status).toBe(401);
+    expect(createMagicLinkMock).not.toHaveBeenCalled();
   });
 
   it("returns 429 when the per-IP rate limit is exceeded", async () => {

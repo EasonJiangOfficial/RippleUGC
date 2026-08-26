@@ -30,7 +30,10 @@ describe("classifyRoute — public + shell-less rules", () => {
       ["/register", "register page"],
       ["/register/brand", "nested register route"],
       ["/forgot-password", "forgot password"],
-      ["/verify-email", "standalone email-verify recovery (must stay public)"],
+      [
+        "/verify-email",
+        "standalone email verification recovery (reached while signed OUT)",
+      ],
       ["/preview/abc123", "preview campaign"],
       ["/privacy", "privacy policy"],
       ["/terms", "terms of service"],
@@ -49,7 +52,7 @@ describe("classifyRoute — public + shell-less rules", () => {
       ["/fable", "Fable design showcase landing"],
       ["/fable/guide", "Fable showcase making-of page"],
       ["/enable-creator", "dual-account signup bridge enable step (#60)"],
-      ["/editors", "public editor pitch page (recruiting front door)"],
+      ["/become-editor", "self-serve editor application step"],
     ];
     for (const [pathname, label] of cases) {
       it(`treats ${label} (${pathname}) as public`, () => {

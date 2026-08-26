@@ -77,6 +77,7 @@ import type {
   VideoInsightsSource,
   VideoInsights,
 } from "@/lib/inspiration/video-insights";
+import { formatHandle } from "@/lib/platform-display";
 
 /**
  * Minimal shape this panel needs from its caller. Deliberately NOT
@@ -392,7 +393,7 @@ export function VideoInsightsPanel({
             {data.creatorHandle && (
               <div className="flex items-center gap-2">
                 <Users className="h-3.5 w-3.5 shrink-0 text-themed-dim" />
-                <span>@{data.creatorHandle}</span>
+                <span>{formatHandle(data.creatorHandle)}</span>
                 {data.followerCount !== null && (
                   <span className="text-themed-dim">
                     · {formatCompact(data.followerCount)} followers
@@ -415,7 +416,7 @@ export function VideoInsightsPanel({
               <div className="flex flex-wrap items-center gap-1.5">
                 <Hash className="h-3.5 w-3.5 shrink-0 text-themed-dim" />
                 {data.hashtags.map((tag) => (
-                  <span key={tag} className="text-[var(--color-primary)]">
+                  <span key={tag} className="text-[var(--link)]">
                     {tag}
                   </span>
                 ))}

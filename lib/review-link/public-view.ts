@@ -26,8 +26,10 @@
  * ────────────────────────────────────────────────────────────────────────────
  */
 import { getPublicUrl } from "@/lib/storage";
+import { resolvePublishHashtags } from "@/lib/posts/final-caption";
 import { REVIEW_DECIDED_VIA_PUBLIC_LINK } from "./constants";
 import type {
+  PublicReviewReference,
   PublicReviewStatus,
   PublicReviewView,
   ReviewAction,
@@ -45,13 +47,28 @@ import type {
  *   - `sortOrder` (brand-internal operations)
  *   - sibling posts on the same campaign
  *
- * `scheduledAt` and `publishJobId` ARE selected as of 2026-07-30 but are NEVER
- * serialized — they are read only by `publishIsInFlight` to decide whether the
- * page may claim the video is "on its way as scheduled". Same pattern, and same
- * obligation, as `campaign.requireApproval` and `user.reviewLinksDisabled`
- * below: a column that gates a decision server-side, kept out of
- * `PublicReviewView` by the object literal in `toPublicReviewView` and pinned
- * there by the exact-equality test.
+ * `publishJobId` is selected but NEVER serialized — it is read only by
+ * `publishIsInFlight` to decide whether the page may claim the video is "on its
+ * way as scheduled". It is a BullMQ job id: brand-internal queue detail an
+ * anonymous holder has no business reading. Same pattern, and same obligation,
+ * as `campaign.requireApproval` and `user.reviewLinksDisabled` below: a column
+ * that gates a decision server-side, kept out of `PublicReviewView` by the
+ * object literal in `toPublicReviewView` and pinned there by the
+ * exact-equality test.
+ *
+ * `scheduledAt` IS serialized as of 2026-08-23, and that is a deliberate
+ * widening, not drift. Approve on this page enqueues an irreversible publish;
+ * a reviewer cannot consent to a date nobody showed them. The timestamp is the
+ * post's own publish moment and nothing else — no job id, no queue state.
+ *
+ * It is serialized CONDITIONALLY, and the condition is the same honesty rule
+ * that split `SCHEDULED_NO_APPROVAL_NEEDED` from `NO_APPROVAL_NEEDED`: a date
+ * is only shown for a decision still open (where it is the consequence of
+ * pressing Approve) or a dispatch genuinely in flight. A past-due row with no
+ * job enqueued — measured at 4 of 64 live links, one of them 14 hours overdue —
+ * gets `null`, so the page says "Not scheduled" rather than printing a publish
+ * time that already came and went. Showing that date would be the same lie the
+ * status split exists to prevent, just told with a number.
  */
 export const PUBLIC_REVIEW_SELECT = {
   id: true,
@@ -62,7 +79,22 @@ export const PUBLIC_REVIEW_SELECT = {
   scheduledAt: true,
   publishJobId: true,
   description: true,
+  // Publishing appends these UNDER the caption (lib/posts/final-caption.ts).
+  // A reviewer who never saw them was approving disclosure tags blind.
+  hashtags: true,
+  // The loose pointer to the inspiration video. No FK by design (the source
+  // row can be deleted by ingestion churn), so the SNAPSHOT is what renders
+  // and the live row is a best-effort overlay — see ./reference.ts.
+  referenceVideoType: true,
+  referenceVideoId: true,
+  referenceVideoSnapshot: true,
   videoId: true,
+  // DECISION-ONLY (never serialized). These two answer "is `videoId` a finished
+  // cut or the creator's raw clips?" — see `rawFootageOnly` in ./gate.ts. They
+  // are read by `resolveReviewLink` to refuse the request outright, so they can
+  // never reach `toPublicReviewView` at all.
+  creativePhase: true,
+  editedVideoId: true,
   rejectionReason: true,
   // The reviewer's OWN note, whichever way they decided. Echoed back (gated on
   // PUBLIC_LINK provenance, exactly as `rejectionReason` already is) so a
@@ -96,10 +128,19 @@ export const PUBLIC_REVIEW_SELECT = {
       brandId: true,
       approvalMode: true,
       requireApproval: true,
+      // The campaign-level hashtag safety net. Same precedence the publisher
+      // applies, so the page shows what will actually post rather than what
+      // happens to be typed on the row.
+      defaultHashtags: true,
     },
   },
   // Storage paths only — turned into public CDN URLs below.
   video: { select: { storagePath: true, thumbnailPath: true } },
+  // PLATFORM ENUM ONLY. `connectedAccount` is otherwise the single most
+  // dangerous join on this row (usernames + encrypted OAuth material), so this
+  // select names exactly one scalar and must never grow: a reviewer needs to
+  // know the video goes to YouTube, and has no business knowing WHICH account.
+  targets: { select: { connectedAccount: { select: { platform: true } } } },
 } as const;
 
 /** The row shape `toPublicReviewView` consumes (mirrors PUBLIC_REVIEW_SELECT). */
@@ -114,7 +155,13 @@ export interface PublicReviewRow {
   scheduledAt: Date | null;
   publishJobId: string | null;
   description: string;
+  hashtags: string | null;
+  referenceVideoType: string | null;
+  referenceVideoId: string | null;
+  referenceVideoSnapshot: unknown;
   videoId: string | null;
+  creativePhase: string | null;
+  editedVideoId: string | null;
   rejectionReason: string | null;
   reviewFeedback: string | null;
   reviewDecidedVia: string | null;
@@ -132,8 +179,10 @@ export interface PublicReviewRow {
     brandId: string | null;
     approvalMode: string;
     requireApproval: boolean;
+    defaultHashtags?: string | null;
   } | null;
   video: { storagePath: string; thumbnailPath: string | null } | null;
+  targets?: readonly { connectedAccount: { platform: string } | null }[];
 }
 
 /**
@@ -390,10 +439,95 @@ export function availableActionsFor(
  *                      `availableActions`), never an amount, plan, or balance.
  *                      Derived from `premiumRail`, which is never serialized.
  */
+/**
+ * The live overlay for the reference video, loaded separately because the
+ * pointer has no FK — see ./reference.ts. Null whenever the source row is
+ * gone, which is the case for roughly a quarter of referenced posts.
+ */
+export interface ReferenceLiveStats {
+  readonly creatorHandle: string | null;
+  readonly hook: string | null;
+  readonly postedAt: Date | null;
+  readonly viewCount: number | null;
+  readonly likeCount: number | null;
+  readonly commentCount: number | null;
+}
+
+/**
+ * The hashtags that will actually publish. Resolved through the SAME
+ * post-then-campaign-default precedence the publisher uses, so the page cannot
+ * show one set and post another. Split on whitespace; a token that lost its
+ * `#` somewhere upstream gets it back, because the reviewer is being asked to
+ * read them as hashtags.
+ */
+function publicHashtags(row: PublicReviewRow): readonly string[] {
+  const raw = resolvePublishHashtags(row.hashtags, row.campaign?.defaultHashtags);
+  if (!raw) return [];
+  return raw
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length > 0 && t !== "#")
+    .map((t) => (t.startsWith("#") ? t : `#${t}`));
+}
+
+/** Platform ENUMS, deduped, order preserved. Never the accounts behind them. */
+function publicPlatforms(row: PublicReviewRow): readonly string[] {
+  const seen = new Set<string>();
+  for (const t of row.targets ?? []) {
+    const p = t.connectedAccount?.platform;
+    if (p) seen.add(p);
+  }
+  return [...seen];
+}
+
+/**
+ * The reference video, or null.
+ *
+ * The SNAPSHOT is the source of truth for the display fields (it was captured
+ * at link time and survives the source row being deleted); `stats` is a
+ * best-effort live overlay. `videoUrl` and `createdAt` are read off the
+ * snapshot and deliberately dropped: the first is a signed third-party CDN URL
+ * carrying an access token, the second is our bookkeeping.
+ *
+ * Returns null rather than an empty husk when nothing survived, so the page can
+ * say "none on file" instead of rendering a blank card.
+ */
+function publicReference(
+  row: PublicReviewRow,
+  stats: ReferenceLiveStats | null,
+): PublicReviewReference | null {
+  if (!row.referenceVideoId) return null;
+  const snap =
+    row.referenceVideoSnapshot &&
+    typeof row.referenceVideoSnapshot === "object"
+      ? (row.referenceVideoSnapshot as Record<string, unknown>)
+      : {};
+  const str = (v: unknown): string | null =>
+    typeof v === "string" && v.trim().length > 0 ? v : null;
+  const num = (v: number | null | undefined): number | null =>
+    typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
+
+  const ref: PublicReviewReference = {
+    title: str(snap.title),
+    thumbnailUrl: str(snap.thumbnailUrl),
+    postUrl: str(snap.postUrl),
+    platform: str(snap.platform),
+    creatorHandle: stats?.creatorHandle ?? null,
+    hook: stats?.hook ?? null,
+    postedAt: stats?.postedAt?.toISOString() ?? null,
+    viewCount: num(stats?.viewCount),
+    likeCount: num(stats?.likeCount),
+    commentCount: num(stats?.commentCount),
+  };
+  return Object.values(ref).some((v) => v != null) ? ref : null;
+}
+
 export function toPublicReviewView(
   row: PublicReviewRow,
   /** Injectable clock — `publishIsInFlight` compares against it. */
   now: Date = new Date(),
+  /** Best-effort live metrics for the reference video; see ./reference.ts. */
+  referenceStats: ReferenceLiveStats | null = null,
 ): PublicReviewView {
   const status = toPublicStatus(
     row.status,
@@ -452,6 +586,13 @@ export function toPublicReviewView(
     // A row that reached the OK path always has an expiry (the resolver treats
     // a null expiry as unusable), so this coalesce is defensive only.
     expiresAt: row.reviewLinkExpiresAt?.toISOString() ?? new Date(0).toISOString(),
-    approveSpendsCredits: row.premiumRail === true,
+    hashtags: publicHashtags(row),
+    platforms: publicPlatforms(row),
+    // Conditional, and the condition is honesty — see the header note.
+    scheduledAt:
+      status === "PENDING" || publishIsInFlight(row, now)
+        ? (row.scheduledAt?.toISOString() ?? null)
+        : null,
+    reference: publicReference(row, referenceStats),
   };
 }

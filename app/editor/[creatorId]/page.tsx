@@ -104,22 +104,18 @@ export default function EditorStudentPlannerPage() {
   const label = student.name ?? student.email;
 
   return (
-    <div className="space-y-8">
-      {/* The identity plate rides INSIDE PageHeader's title node — the primitive
-          takes an icon component, not an element, so an <Avatar> cannot go in
-          its `icon` slot (noted as a gap in the unit report). The email is an
-          identifier, so it is set in the mono data voice. */}
-      <PageHeader
-        title={
-          <span className="flex min-w-0 items-center gap-3">
-            <Avatar name={student.name} fallback={student.email} size={40} />
-            <span className="truncate">{label}</span>
-          </span>
-        }
-        description={
-          <span className="font-mono text-body-sm">{student.email}</span>
-        }
-      />
+    <div className="space-y-6">
+      <div className="flex items-center gap-3">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--surface-secondary)] text-sm font-semibold text-themed">
+          {initials(student.name, student.email)}
+        </div>
+        <div className="min-w-0">
+          <h1 className="truncate text-heading-3 text-themed">{label}</h1>
+          <p className="truncate text-xs text-[var(--glass-text-muted)]">
+            {student.email}
+          </p>
+        </div>
+      </div>
 
       {creatorId ? (
         <WorkspacePersonStatsBand

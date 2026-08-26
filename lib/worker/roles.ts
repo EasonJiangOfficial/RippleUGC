@@ -118,24 +118,15 @@ export function parseWorkerRoles(env: string | undefined): Set<WorkerRole> {
  */
 export const ROLE_QUEUES: Record<WorkerRole, readonly string[]> = {
   // Direct workers in index.ts: publish-post, match-videos, post-reminder.
-  // TOMBSTONE (2026-08-08): "va-warmup-reminder" was the fourth entry here.
   publish: ["publish-post", "match-videos", "post-reminder"],
-  // ⚠️ THE `warmup` ROLE IS RETIRED BUT MUST STAY A VALID TOKEN.
-  //
-  // It owns zero queues (the engagement-session worker went in the 2026-07-12
-  // Tier B strip) and, since 2026-08-08, gates ZERO crons: the two it did gate
-  // — the VA warmup MISSED sweep and the daily warmup-queue generation — were
-  // deleted with the in-app warmup product (see lib/posts/warmup-gate.ts).
-  //
-  // It is deliberately NOT removed from WorkerRole/VALID_ROLES. The deployed
-  // Railway Scheduler-Poster service sets
-  // `WORKER_ROLES=publish,housekeeping,warmup`, and `parseWorkerRoles` THROWS
-  // on an unknown token — deleting the role would crash-loop that service at
-  // boot until someone edits the env. Retire the token only together with the
-  // Railway env change.
-  //
-  // It still owns the "engagement-bot" heartbeat in HEARTBEAT_OWNER below;
-  // heartbeat-staleness.ts now suppresses that heartbeat unconditionally.
+  // The engagement-session worker was removed in the Tier B warmup-strip
+  // cleanup (owner decision 2026-07-12: VAs do warmups, not a bot) — its only
+  // producer route was already dead. The `warmup` role now owns zero queues;
+  // it still gates the VA warmup crons (missed-sweep, daily-queue generation)
+  // and the "engagement-bot" heartbeat entry in HEARTBEAT_OWNER below (kept
+  // for the same reason: heartbeat-staleness.ts already suppresses that
+  // heartbeat while WARMUP_FEATURE_ENABLED is off, so this was already
+  // effectively unwritten before this cleanup).
   warmup: [],
   // drive-watch worker (index.ts :3411) + scrape.ts (scrape-creator,
   // transcribe-video) loaded via the role-gated `require("./scrape")`, plus

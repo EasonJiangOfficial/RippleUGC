@@ -16,6 +16,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Clock, Film, Scissors } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
 import { formatDurationMs } from "@/components/workspace/dashboard/format";
+import { Button } from "@/components/ui/Button";
+import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
 
 interface EditorRow {
   userId: string;
@@ -33,7 +35,19 @@ interface OrgRoster {
   editors: EditorRow[];
 }
 
-export function CreatorEditorRoster() {
+function initials(name: string | null, email: string): string {
+  const base = (name ?? email).trim();
+  const parts = base.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return base.slice(0, 2).toUpperCase();
+}
+
+export function CreatorEditorRoster({
+  onStartUpload,
+}: {
+  readonly onStartUpload?: () => void;
+}) {
+  const sendClips = useSendClipsAccess();
   const [orgs, setOrgs] = useState<OrgRoster[] | null>(null);
   const [loaded, setLoaded] = useState(false);
 
@@ -66,9 +80,11 @@ export function CreatorEditorRoster() {
         <section key={org.orgId} className="surface-card p-6">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--hairline)] pb-4">
             <div className="flex items-center gap-2.5">
-              <Scissors className="h-5 w-5 text-[var(--color-primary)]" aria-hidden="true" />
+              <Scissors className="mt-0.5 shrink-0 h-4 w-4 text-themed-dim" />
               <div>
-                <h2 className="text-heading-3 text-themed">Your editors</h2>
+                <h2 className="text-body-sm text-themed">
+                  Your editors
+                </h2>
                 {org.orgName ? (
                   <p className="text-body-sm text-themed-muted">{org.orgName}</p>
                 ) : null}
@@ -78,6 +94,31 @@ export function CreatorEditorRoster() {
               Queue + avg edit time (30d)
             </p>
           </div>
+
+          {/* HIDDEN, never disabled, when the creator has no assigned editor
+              (owner 2026-08-21). `sendClips.allowed` is `canUseEditing`, which
+              since that date is exactly "an EditorAssignment row exists", so
+              this one condition covers it. The old greyed-out button carried
+              `SEND_CLIPS_UPGRADE_TOOLTIP`, which was also the WRONG advice:
+              buying Pro no longer opens this.
+
+              ⚠️ This component is not mounted anywhere today — the guard test
+              __tests__/components/editor-controls-placement.guard.test.ts pins
+              it off /posts/create. The fix lands anyway so remounting it
+              cannot re-introduce the defect. */}
+          {onStartUpload && sendClips.status === "ready" && sendClips.allowed ? (
+            <div className="mb-4">
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={onStartUpload}
+                data-testid="planner-send-clips-cta"
+              >
+                {sendClips.label}
+              </Button>
+            </div>
+          ) : null}
 
           <ul className="space-y-2">
             {org.editors.map((editor) => {
@@ -95,9 +136,7 @@ export function CreatorEditorRoster() {
                         {label}
                       </span>
                       {editor.assignedToYou ? (
-                        // Tag, not a filled pill. Day ok #077453 5.54:1 /
-                        // Night #3FCFA4 10.12:1 — both above 4.5:1.
-                        <span className="inline-flex items-center rounded-sm border border-current px-2 py-0.5 font-mono text-micro uppercase text-[var(--color-success)]">
+                        <span className="rounded-full bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-success)]">
                           Assigned to you
                         </span>
                       ) : null}
@@ -108,8 +147,7 @@ export function CreatorEditorRoster() {
                         {editor.pendingEdits} in queue
                       </span>
                       {editor.yourPendingEdits > 0 ? (
-                        // Day warn #8A5A00 5.68:1 / Night #E2C14B 11.34:1.
-                        <span className="inline-flex items-center gap-1.5 tabular-nums text-[var(--color-warning)]">
+                        <span className="inline-flex items-center gap-1 tabular-nums text-[var(--color-warning)]">
                           {editor.yourPendingEdits} yours
                         </span>
                       ) : null}

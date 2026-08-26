@@ -29,6 +29,7 @@ import { useToast } from "@/lib/toast-context";
 import { Clapperboard, ArrowRight } from "lucide-react";
 import { CREATOR_WORKSPACE_HOME } from "@/lib/team/workspace";
 import { toggleCreatorAccount } from "@/lib/creator/toggle-account";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
 export function CreatorAccountCard() {
   const { data: session, update } = useSession();
@@ -84,23 +85,17 @@ export function CreatorAccountCard() {
   };
 
   return (
-    // `shadow-none`: shadcn's Card hardcodes a drop shadow, and V2.1 depth is
-    // structural — a hairline, never a blur. Everything else the primitive
-    // renders already resolves to tokens (radius 0, --glass-border, --surface).
-    <Card className="p-5 shadow-none">
-      <div className="mb-6 flex items-center gap-3 border-b border-themed pb-4">
-        <Clapperboard className="h-5 w-5 text-[var(--color-primary)]" />
-        <h2 className="text-heading-3 text-themed">Creator account</h2>
-      </div>
+    <Card className="p-4">
+      <SettingsCardHeader icon={Clapperboard} title="Creator account" />
 
       <div className="flex items-center justify-between gap-4">
         <div>
           <p className="text-body-sm font-medium text-themed">
             Also use this login as a creator
           </p>
-          <p className="mt-0.5 text-body-sm text-themed-muted">
-            Film, post, and join campaigns under this same account. You keep full
-            brand access. This only adds the creator dashboard. Turning it off
+          <p className="text-xs text-themed-muted mt-0.5">
+            Film, post, and join UGC deals under this same account. You keep full
+            brand access — this only adds the creator dashboard. Turning it off
             re-locks the creator pages and never deletes anything.
           </p>
         </div>
@@ -109,14 +104,16 @@ export function CreatorAccountCard() {
           checked={enabled}
           onChange={handleToggle}
           disabled={saving}
-          ariaLabel="Enable creator account"
+          onChange={(e) => handleToggle(e.target.checked)}
+          aria-label="Enable creator account"
+          className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--color-primary)] disabled:opacity-50"
         />
       </div>
 
       {enabled && (
         <Link
           href={CREATOR_WORKSPACE_HOME}
-          className="mt-4 inline-flex items-center gap-1.5 text-body-sm font-medium text-[var(--link)] hover:underline"
+          className="mt-4 inline-flex min-h-11 items-center gap-1.5 text-control font-medium text-[var(--link)] hover:underline sm:min-h-0"
         >
           Go to creator dashboard
           <ArrowRight className="h-4 w-4" />

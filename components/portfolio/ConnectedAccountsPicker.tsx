@@ -7,6 +7,7 @@ import {
   PORTFOLIO_VIDEO_CATEGORIES,
   type PortfolioVideoCategory,
 } from "@/lib/portfolio/schema";
+import { formatHandle } from "@/lib/platform-display";
 
 /**
  * "Use my connected accounts" — the live Example-UGC affordance.
@@ -215,8 +216,8 @@ export function ConnectedAccountsPicker({
               aria-pressed={selected}
               className={`flex items-center gap-2.5 border p-2.5 text-left transition-[border-color,background-color,box-shadow] duration-state ease-state ${
                 selected
-                  ? "border-[var(--border-strong)] bg-[var(--sel)] shadow-[inset_2px_0_0_0_var(--color-primary)]"
-                  : "border-[var(--hairline)] bg-[var(--surface)] hover:border-[var(--border-strong)]"
+                  ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]"
+                  : "border-[var(--input-border)] bg-[var(--surface)] hover:border-[var(--color-primary)]"
               }`}
             >
               {account.platform === "INSTAGRAM" ? (
@@ -225,8 +226,8 @@ export function ConnectedAccountsPicker({
                 <Music2 className="h-4 w-4 shrink-0 text-themed-muted" />
               )}
               <span className="min-w-0 flex-1">
-                <span className="block truncate font-mono text-body-sm font-medium text-themed">
-                  @{account.username}
+                <span className="block truncate text-sm font-medium">
+                  {formatHandle(account.username)}
                 </span>
                 <span className="block truncate text-body-sm text-themed-muted">
                   <span className="font-mono tabular-nums">

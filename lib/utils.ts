@@ -2,38 +2,46 @@ import { type ClassValue, clsx } from 'clsx';
 import { extendTailwindMerge } from 'tailwind-merge';
 
 /**
- * The project's custom font-size scale (tailwind.config.ts § fontSize).
+ * tailwind-merge, taught about this repo's NAMED TYPE SCALE.
  *
- * tailwind-merge only knows Tailwind's DEFAULT scale. Every name below is a
- * bespoke `text-*` utility, and an unconfigured `twMerge` cannot tell
- * `text-micro` (a SIZE) from `text-themed-muted` (a COLOUR) — it assumes any
- * unknown `text-*` is a colour and drops the earlier one as a conflict. That
- * silently deleted the size from every `cn("… text-micro …", "text-…colour…")`
- * call in the app, so those elements rendered at the INHERITED size instead.
+ * RIPPLE x LINEAR redesign (docs/design/RIPPLE-LINEAR-SPEC.md §3). The scale
+ * ships as eleven named utilities in app/globals.css — `.text-caption`,
+ * `.text-control`, `.text-label` and friends — each of which sets size, weight,
+ * line-height and tracking together.
  *
- * That is what produced the oversized all-caps filter row on the alerts page:
- * `tabClass("segmented", …)` asked for 11px micro and shipped `uppercase` at
- * root size. Registering the scale here is the fix; `text-size-drift` in
- * `__tests__/design/typography-hierarchy.test.ts` keeps this list identical to
- * the config so the two can never diverge again.
+ * tailwind-merge classifies `text-*` by shape: a t-shirt size or an arbitrary
+ * length (`text-sm`, `text-[13px]`) is a FONT SIZE, and anything else is a TEXT
+ * COLOUR. Every one of our names falls in the "anything else" bucket, so
+ * `cn("text-control", "text-themed-muted")` read them as two colours, kept the
+ * last one, and SILENTLY DROPPED THE SIZE — the element fell back to the
+ * inherited 16px. Measured on the sidebar nav: 13px specified, 16px painted,
+ * with `text-control` absent from the rendered class attribute entirely.
+ *
+ * Nothing warns about this, it only bites inside `cn()` (a plain className
+ * string is never merged), and it silently mis-sizes any component that mixes a
+ * scale class with a colour class. Naming the scale as font sizes here fixes it
+ * once for all ~650 components instead of at each call site.
  */
-export const FONT_SIZE_UTILITIES = [
-  'display-1',
-  'display-2',
+const TYPE_SCALE = [
+  'display',
+  'hero',
   'heading-1',
   'heading-2',
   'heading-3',
+  'body-lg',
   'body',
   'body-sm',
-  'mono-data',
+  'caption',
   'control',
+  'label',
   'micro',
-] as const;
+  'mono-data',
+];
 
 const twMerge = extendTailwindMerge({
   extend: {
     classGroups: {
-      'font-size': [{ text: [...FONT_SIZE_UTILITIES] }],
+      'font-size': [{ text: TYPE_SCALE }],
     },
   },
 });

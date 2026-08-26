@@ -20,6 +20,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+vi.mock("@/lib/org/nav-feature-guard", () => ({
+  refuseHiddenNavFeature: vi.fn().mockResolvedValue(null),
+}));
 vi.mock("next-auth", () => ({ getServerSession: mocks.getServerSession }));
 vi.mock("@/lib/auth", () => ({ authOptions: { providers: [] } }));
 
@@ -57,7 +60,12 @@ describe("GET /api/brand/leaderboard", () => {
       {
         userId: "creator-A",
         user: { name: "Alice", image: null },
-        targets: [{ viewCount: 100 }],
+        // FIXTURE SHAPE CHANGE, not a weakened assertion: views now come from
+        // the linked PlatformPost (`PostTarget.viewCount` is write-dead since
+        // PR #1553). The asserted total is still 100 — only the column the
+        // route reads it from moved. See
+        // __tests__/dead-post-target-viewcount.test.ts.
+        targets: [{ platformPost: { viewCount: 100 } }],
       },
     ]);
 

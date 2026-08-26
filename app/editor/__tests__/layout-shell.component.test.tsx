@@ -9,6 +9,23 @@ vi.mock("next-auth/react", () => ({
   }),
 }));
 
+// No seat preview in these cases. Stubbed rather than left to a real fetch:
+// the hook resolves asynchronously, and the guard deliberately WAITS on an
+// unresolved answer (bouncing on "we don't know yet" is the blank/bounce bug),
+// so an unstubbed hook would hold every one of these at the wait screen.
+vi.mock("@/lib/org/use-preview-role", async (orig) => {
+  const actual = (await orig()) as Record<string, unknown>;
+  return {
+    ...actual,
+    usePreviewRoleStatus: () => ({
+      previewing: false,
+      role: null,
+      status: "not-previewing" as const,
+      retry: vi.fn(),
+    }),
+  };
+});
+
 vi.mock("@/lib/admin/use-admin-impersonation", () => ({
   useAdminImpersonationStatus: () => ({
     impersonating: false,
@@ -21,15 +38,17 @@ vi.mock("@/lib/admin/use-admin-impersonation", () => ({
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn() }),
-  // Any non-exempt path — this suite is about nav rendering, not the
-  // onboarding lock, so the onboarding hook below is mocked to a CONFIRMED
-  // complete roadmap and the lock effect never fires either way.
+  // The layout reads the pathname so its onboarding nudge never redirects an
+  // editor who is ALREADY on /editor/onboarding.
   usePathname: () => "/editor/dashboard",
 }));
 
 vi.mock("@/lib/editor/session", () => ({
   sessionIsEditor: () => true,
   sessionIsHeadEditor: () => false,
+  // The layout gates the seat-preview admission on the canonical staff-role
+  // list; a mock that omits it makes the guard crash rather than fail a check.
+  EDITOR_STAFF_ROLES: ["EDITOR", "HEAD_EDITOR"],
 }));
 
 // This suite renders a session-carried editor and asserts on the shell/nav —
@@ -75,7 +94,7 @@ vi.mock("@/components/layout/WorkspaceShell", () => ({
 import EditorLayout from "../layout";
 
 describe("EditorLayout", () => {
-  it("renders WorkspaceShell with the assigned-clients section and Dashboard, and no Overall link", () => {
+  it("renders WorkspaceShell with clients section and Dashboard, no Queue", () => {
     render(
       <EditorLayout>
         <div>child</div>
@@ -86,16 +105,13 @@ describe("EditorLayout", () => {
       "data-role",
       "Editor",
     );
-    // Renamed from "Your students" — owner, verbatim: "it should be your
-    // clients not students" (the NAV section label specifically; the
-    // dashboard card uses the separate "Assigned clients" string).
     expect(screen.getByText("Your clients")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Dashboard" })).toHaveAttribute(
       "href",
       "/editor/dashboard",
     );
-    // "Overall" was merged into Dashboard (2026-08-14) — the nav no longer
-    // offers it. /editor/overall still resolves, as a redirect.
+    // The pool Queue nav row was removed with the Ultra editor pool.
+    expect(screen.queryByRole("link", { name: "Queue" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Overall" })).toBeNull();
     expect(screen.getByText("child")).toBeInTheDocument();
   });

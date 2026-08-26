@@ -45,7 +45,8 @@ function subjectDisplayName(a: OrgTrendAlertDTO): string {
   // The VaTrendAlert family was WarmupTask-derived and went with the in-app
   // warmup product.
   if (a.subjectKind === "editor") return a.editorName ?? "Unknown editor";
-  if (a.subjectKind === "campaign") return a.campaignName ?? "Unknown campaign";
+  if (a.subjectKind === "va") return a.vaName ?? "Unknown VA";
+  if (a.subjectKind === "campaign") return a.campaignName ?? "Unknown UGC deal";
   return a.creatorName ?? "Unknown creator";
 }
 

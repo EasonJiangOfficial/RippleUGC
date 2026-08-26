@@ -30,7 +30,6 @@ export const ALERT_SOURCES = {
   ENGAGEMENT: "worker/engagement",
   WARMUP: "worker/warmup",
   POST_REMINDER: "worker/post-reminder",
-  VA_WARMUP_REMINDER: "worker/va-warmup-reminder",
   DRIVE_WATCH: "worker/drive-watch",
   STRIPE_CONNECT_PAYOUTS: "worker/stripe-connect-payouts",
   WISE_BATCH_PAYOUTS: "worker/wise-batch-payouts",
@@ -40,6 +39,7 @@ export const ALERT_SOURCES = {
   EXAMPLE_VIDEO: "worker/example-video",
   EMAIL_OUTBOX: "worker/email-outbox",
   LESSON_TRANSCODE: "worker/lesson-transcode",
+  DISCORD_MEMBER_PROVISION: "worker/discord-member-provision",
   // Cron jobs (run inside the worker process)
   CRON_TOKEN_REFRESH: "cron/token-refresh",
   CRON_TOKEN_EXPIRY_ALERTS: "cron/token-expiry-alerts",
@@ -96,17 +96,7 @@ export const ALERT_SOURCES = {
   CRON_SAPIENT_POLL_SWEEP: "cron/sapient-poll-sweep",
   CRON_STRIPE_CONNECT_PAYOUTS: "cron/stripe-connect-payouts",
   CRON_WISE_BATCH_PAYOUTS: "cron/wise-batch-payouts",
-  // ULTRA editor pool stale sweep (Inc 6b) — unclaimed >2h admin alerts.
-  CRON_EDITOR_POOL_STALE_SWEEP: "cron/editor-pool-stale-sweep",
-  // ULTRA late-rollover sweep (Inc 5b) — marks unfilmed script rows LATE past
   // their VA-tz day end and alerts admin per creator when the backlog builds.
-  CRON_ULTRA_LATE_BACKLOG: "cron/ultra-late-backlog",
-  // Editing-marketplace release reconciler (lib/alerts/editor-releases.ts),
-  // folded into the existing 5-minute edit-request timeout sweep. Owner,
-  // 2026-08-15: "if theres an editor thats cancelling a lot of jobs I should get
-  // notified". Emits AND resolves per editor from the SAME rolling-window query,
-  // never from "did anything happen this tick".
-  CRON_EDITOR_RELEASE_ALERTS: "cron/editor-release-alerts",
   // Overdue-SCHEDULED recovery sweep (worker/index.ts, every 60s;
   // lib/posts/recover-scheduled.ts) — surfaces posts stranded past the
   // auto-publish window + genuinely-abandoned videoless shells.
@@ -193,9 +183,7 @@ export const ALERT_SOURCES = {
   API_TRANSCRIBE: "api/transcribe",
   API_ADMIN_INSPIRATION_DISCOVER_FORMATS: "api/admin/inspiration/discover-formats",
   API_ADMIN_INSPIRATION_SYNC_POPULAR_CREATORS: "api/admin/inspiration/sync-popular-creators",
-  // ULTRA admin ops (Inc 9) — the Ultra-approve route cancels the creator's
   // legacy PRO/MAX Stripe subscription; cancel failures are alerted here.
-  API_ADMIN_ULTRA_APPROVE: "api/admin/ultra/applications/[id] (PATCH)",
   API_RESEND_WEBHOOK: "api/resend/webhook",
   // Escrow epic (U6) — the admin break-glass manual ledger adjustment tool
   // (POST /api/admin/escrow/[brandId]/adjust). Every successful adjustment
@@ -268,9 +256,18 @@ export type AlertSource = (typeof ALERT_SOURCES)[keyof typeof ALERT_SOURCES];
  * difference.
  */
 export const ALERT_CODES = {
+  // Discord member provisioning sweep (worker/discord-member-provision.ts).
+  // ONE code for the whole sweep: a stopped tick, a thrown tick and a
+  // never-configured production runtime all mean the same thing to an operator
+  // ("nobody is getting channels or roles right now"), and `context` carries
+  // which. Splitting it would only make the same outage dedupe into three rows.
+  DISCORD_MEMBER_PROVISION_SWEEP_FAILED: "DISCORD_MEMBER_PROVISION_SWEEP_FAILED",
   // Publish worker
   PUBLISH_FAILED: "PUBLISH_FAILED",
   PUBLISH_TOKEN_REFRESH_FAILED: "PUBLISH_TOKEN_REFRESH_FAILED",
+  // RESERVED — no call site (verified 2026-08-22). The publish worker files
+  // PUBLISH_FAILED for both of these today. Kept so a future split of that
+  // catch-all does not have to re-mint the names.
   PUBLISH_VIDEO_MISSING: "PUBLISH_VIDEO_MISSING",
   PUBLISH_PROVIDER_INELIGIBLE: "PUBLISH_PROVIDER_INELIGIBLE",
   // The post went live and providerPostId was stored, but minting its
@@ -297,6 +294,8 @@ export const ALERT_CODES = {
   // { spentMinutes, limitMinutes, retryAt }.
   ASR_BUDGET_EXHAUSTED: "ASR_BUDGET_EXHAUSTED",
   OPENAI_FAILED: "OPENAI_FAILED",
+  // RESERVED — no call site (verified 2026-08-22). Embedding failures ride
+  // OPENAI_FAILED / ENRICHMENT_BATCH_FAILED.
   EMBEDDING_FAILED: "EMBEDDING_FAILED",
   ENRICHMENT_BATCH_FAILED: "ENRICHMENT_BATCH_FAILED",
   // A SINGLE video was classified TERMINAL by lib/inspiration/enrich-error-
@@ -406,6 +405,8 @@ export const ALERT_CODES = {
   TREND_INGEST_PLATFORM_STALLED: "TREND_INGEST_PLATFORM_STALLED",
   // OAuth
   OAUTH_TOKEN_EXCHANGE_FAILED: "OAUTH_TOKEN_EXCHANGE_FAILED",
+  // RESERVED — no production call site (verified 2026-08-22), but referenced by
+  // lib/alerts/__tests__/wrappers.test.ts, so deleting it breaks the suite.
   OAUTH_CALLBACK_INVALID: "OAUTH_CALLBACK_INVALID",
   // Stripe webhook
   STRIPE_WEBHOOK_INVALID_SIGNATURE: "STRIPE_WEBHOOK_INVALID_SIGNATURE",
@@ -493,8 +494,12 @@ export const ALERT_CODES = {
   // cover (or the account is FROZEN / has never received a deposit). The cycle
   // is set to PayCycleStatus.HELD instead of CLOSED — no Payment rows minted,
   // no money moves. `context` carries { payCycleId, brandId, owedCents,
-  // availableCents, shortfallCents, accountStatus }. Brand-facing WARN (not an
-  // operator failure — the fix is the brand funding their balance); entity-
+  // availableCents, shortfallCents, accountStatus }. ERROR, raised from WARN
+  // (#1416 follow-up): the fix is the brand funding their balance, but until
+  // someone does that the creators' money is stuck, and nothing re-closes a
+  // HELD cycle automatically — so it must reach the health digest rather than
+  // sit unemailed. Not CRITICAL (which emails per occurrence); see the call
+  // site in lib/pay-cycle-service.ts. Entity-
   // scoped per cycle so a repeated still-short retry dedupes to one row that
   // just bumps occurrenceCount, and a later sufficient retry lets the NEXT
   // distinct incident (a different cycle) file its own row.
@@ -505,9 +510,9 @@ export const ALERT_CODES = {
   // The settlement stays in its pre-settle status (no PayCycleMaturityPayment
   // rows minted, no money moves) so the brand can retry after funding.
   // `context` carries { payCycleId, settlementId, brandId, owedCents,
-  // availableCents, shortfallCents, accountStatus }. Brand-facing WARN, same
-  // dedupe/occurrenceCount shape as ESCROW_CYCLE_HELD, entity-scoped per
-  // settlement.
+  // availableCents, shortfallCents, accountStatus }. ERROR for the same reason
+  // as ESCROW_CYCLE_HELD (held money, no self-healing path), same
+  // dedupe/occurrenceCount shape, entity-scoped per settlement.
   MATURITY_SETTLEMENT_HELD: "MATURITY_SETTLEMENT_HELD",
   // Codex G3(b) — a Wise transfer's FUNDING was DEFINITIVELY rejected: the fund
   // endpoint returned an explicit non-COMPLETED business status (e.g. REJECTED with
@@ -638,13 +643,39 @@ export const ALERT_CODES = {
   // ADJUSTMENT can close the gap.
   SCHEDULING_REFUND_FAILED: "SCHEDULING_REFUND_FAILED",
   // PFM / external providers
+  // RESERVED — no call site (verified 2026-08-22). Named in the
+  // PROVIDER_MODEL_UNAVAILABLE doc comment below as the contrasting
+  // "clears on its own" class, so the names stay part of the taxonomy.
   PROVIDER_HTTP_ERROR: "PROVIDER_HTTP_ERROR",
   PROVIDER_AUTH_ERROR: "PROVIDER_AUTH_ERROR",
   PROVIDER_RATE_LIMITED: "PROVIDER_RATE_LIMITED",
+  // A model string the code depends on is no longer served by the provider
+  // account (retired / decommissioned / never had access). CRITICAL, not
+  // ERROR and certainly not WARN, for one reason: it is PERMANENT. Unlike
+  // PROVIDER_RATE_LIMITED or PROVIDER_HTTP_ERROR it cannot clear on its own
+  // and no retry, backoff or waiting helps - the feature stays 100% dead
+  // until somebody edits a constant and deploys. Same class as
+  // STRIPE_CHECKOUT_PRICE_NOT_CONFIGURED: a config fact went stale and took
+  // a whole feature down with it.
+  //
+  // The incident that created it: Groq retired `llama-3.3-70b-versatile`,
+  // every POST /api/help/chat 502'd with "temporarily unavailable", and
+  // nothing alerted at all. Filed from BOTH directions - reactively by the
+  // help-chat route on a permanent provider rejection, and proactively by the
+  // daily groq-model-check cron (see lib/groq-models.ts) so the next
+  // retirement surfaces before a user hits it. Entity-scoped per model
+  // (entityType "groq-model") so a dead chat model and a dead Whisper model
+  // are two rows, not one hiding the other.
+  PROVIDER_MODEL_UNAVAILABLE: "PROVIDER_MODEL_UNAVAILABLE",
   // Format discovery
   FORMAT_DISCOVERY_FAILED: "FORMAT_DISCOVERY_FAILED",
+  // RESERVED — no call site (verified 2026-08-22); format discovery files
+  // FORMAT_DISCOVERY_FAILED for the whole run.
   FORMAT_LLM_NAMING_FAILED: "FORMAT_LLM_NAMING_FAILED",
   // Internal
+  // RESERVED — no call site (verified 2026-08-22). The alert-webhook dispatch
+  // worker has no failure alert yet (alerting on the alert pipe needs care to
+  // avoid a loop); this is the name it will use.
   ALERT_WEBHOOK_DELIVERY_FAILED: "ALERT_WEBHOOK_DELIVERY_FAILED",
   ALERT_RECORD_DROPPED: "ALERT_RECORD_DROPPED",
   EMAIL_DELIVERY_FAILED: "EMAIL_DELIVERY_FAILED",
@@ -666,28 +697,7 @@ export const ALERT_CODES = {
   EMAIL_PRIMARY_PROVIDER_DEGRADED: "EMAIL_PRIMARY_PROVIDER_DEGRADED",
   // Capacity early-warning (system-health/capacity feature)
   CAPACITY_NEAR_LIMIT: "CAPACITY_NEAR_LIMIT",
-  // ULTRA editor pool (Inc 6b): a task sat AVAILABLE past the unclaimed SLA
-  // (~2h) — admin visibility that the pool is not being drained.
-  EDITOR_POOL_TASK_UNCLAIMED: "EDITOR_POOL_TASK_UNCLAIMED",
-  // ULTRA late-rollover backlog (Inc 5b): a creator has ≥3 unfilmed Ultra script
-  // rows whose VA-tz film day has ended (isLate=true, videoId=null). Entity-scoped
-  // per creator so it dedupes across 5-min sweep ticks; `context` carries count +
-  // oldest age. WARN (backlog, not an outage).
-  ULTRA_LATE_BACKLOG: "ULTRA_LATE_BACKLOG",
-  // ⚠️ RETIRED EMITTER, KEPT CODE (spec Q17). Managed-tier approve (Inc 9) used
-  // to cancel the creator's legacy PRO/MAX Stripe subscription and raised this
-  // when the cancel failed. Q17 deleted the tier AND the approve-time cancel, so
-  // nothing emits this any more. The CODE stays: historical Alert rows in
-  // production carry it, and dropping a registry key would orphan them in the
-  // admin alert views. Do not re-point it at a new emitter — mint a new code.
-  ULTRA_LEGACY_SUB_CANCEL_FAILED: "ULTRA_LEGACY_SUB_CANCEL_FAILED",
-  // ULTRA Drive READY import (Inc 8): a READY file was imported as a Video but
-  // could NOT be code-matched to a script row (no/ambiguous RUGC code, wrong
-  // campaign, row already filled, attach race, no publishable targets) — held
-  // unattached, needs manual resolution. Entity-scoped per video; `context`
-  // carries the specific reason.
-  DRIVE_READY_UNMATCHED_IMPORT: "DRIVE_READY_UNMATCHED_IMPORT",
-  // ULTRA Drive watch (Inc 8, fail-closed): an ULTRA folder has NO READY
+  // Drive watch (fail-closed): a folder with a RAW inbox has NO READY
   // folder configured — the poll SKIPS it entirely (never falls back to the
   // legacy single folder, which may be RAW) until admin sets readyFolderId.
   DRIVE_READY_FOLDER_MISSING: "DRIVE_READY_FOLDER_MISSING",
@@ -709,7 +719,7 @@ export const ALERT_CODES = {
   // removed — so the sweep leaves it untouched rather than guessing. WARN.
   DRIVE_TARGETLESS_IDENTITY_UNKNOWN: "DRIVE_TARGETLESS_IDENTITY_UNKNOWN",
   // The row carries an ACTIVE_PRODUCTION_MARKERS signal (campaign, script,
-  // reference video, Ultra provenance, or a creativePhase past NOT_STARTED)
+  // reference video, or a creativePhase past NOT_STARTED)
   // and therefore must NOT be deleted, but it also isn't a rebuildable
   // crash-orphan — surfaced for manual triage instead of being silently
   // destroyed (the original codex-711 F2 finding: this branch had ZERO
@@ -776,26 +786,6 @@ export const ALERT_CODES = {
   // occurrenceCount across nightly runs rather than opening a new incident
   // every 24 h.
   TOKEN_REFRESH_CONFIG_FAILED: "TOKEN_REFRESH_CONFIG_FAILED",
-  // ULTRA RAW-arrival footage signal: the metadata-only RAW poll saw NEW footage
-  // for an Ultra creator who has ZERO open script rows AND zero live pool tasks
-  // (nothing to attach the footage to). Non-ERROR (WARN) — footage arrived early
-  // / a script row was cancelled, not a runtime failure. Entity-scoped per creator
-  // so it dedupes across poll ticks; `context` carries the new-file count.
-  ULTRA_RAW_WITHOUT_OPEN_ROW: "ULTRA_RAW_WITHOUT_OPEN_ROW",
-  // ULTRA slot serialization (Inc 9): a managed row hit the partial slot-unique
-  // index — two occupying rows on the same (campaignId, scheduledAt) instant that
-  // the per-VA advisory lock missed. BENIGN by design (the create/dispatch paths
-  // re-snap; script-drop skips the slot and moves on), so this is a WARN, NEVER a
-  // WORKER_UNHANDLED_ERROR — it must stay visible for triage without paging.
-  ULTRA_SLOT_CONFLICT: "ULTRA_SLOT_CONFLICT",
-  // ULTRA anti-recycle exemption (owner directive 2026-07-10): a comped ULTRA
-  // creator connected a social account previously fingerprinted to a non-paying
-  // user. The automatic trial-recycle guard would have dropped them to FREE, but
-  // ULTRA may be downgraded ONLY from the admin side — so the drop is SUPPRESSED
-  // and their trial is left intact. Alert-first (no auto-action) so an operator
-  // can review whether the comp is being abused. Entity-scoped per user so it
-  // dedupes across repeated reconnect attempts.
-  ULTRA_TRIAL_RECYCLE_BLOCKED: "ULTRA_TRIAL_RECYCLE_BLOCKED",
   // Overdue-SCHEDULED recovery sweep (lib/posts/recover-scheduled.ts). Both are
   // aggregate-per-sweep backlogs, deduped on the (source, code) fingerprint so a
   // persistent backlog collapses into occurrenceCount across the 60s ticks
@@ -815,7 +805,7 @@ export const ALERT_CODES = {
   // decision (publish late or cancel).
   SCHEDULED_POSTS_STRANDED: "SCHEDULED_POSTS_STRANDED",
   // ABANDONED: videoless/targetless SCHEDULED shells with NO campaign, script,
-  // reference video, or Ultra provenance — genuine partial-create/abandoned
+  // or reference video — genuine partial-create/abandoned
   // rows. (Rows that DO carry those signals are awaiting footage, not junk, and
   // are INFO-logged, not alerted.)
   SCHEDULED_SHELLS_ABANDONED: "SCHEDULED_SHELLS_ABANDONED",
@@ -896,6 +886,8 @@ export const ALERT_CODES = {
   SHEET_HANDOFF_RETRACTION_FAILED: "SHEET_HANDOFF_RETRACTION_FAILED",
   // API routes
   ROUTE_UNHANDLED_ERROR: "ROUTE_UNHANDLED_ERROR",
+  // RESERVED — no call site (verified 2026-08-22). withRouteAlerts files
+  // ROUTE_UNHANDLED_ERROR; validation rejections are 4xx and not alerted.
   ROUTE_VALIDATION_FAILED: "ROUTE_VALIDATION_FAILED",
   // PATCH /api/posts/[id] retarget (accounts edit) collided with a concurrent
   // publish: under the parent row lock the post had left the editable set, its
@@ -985,14 +977,19 @@ export const ALERT_CODES = {
   // { rail, reason }. Entity-scoped per (payCycleId, rail).
   ESCROW_PAYOUT_HELD: "ESCROW_PAYOUT_HELD",
   // Escrow payout EMERGENCY STOP (lib/escrow/kill-switch.ts) is ENGAGED and
-  // has REFUSED a dispatch, or an operator has just engaged/disengaged it.
-  // ALWAYS CRITICAL, in BOTH directions — a kill switch nobody can see in the
-  // feed is its own outage, and "who restarted payouts" matters as much as
-  // "who stopped them". `context` carries { engaged, actor/engagedBy,
-  // engagedAt, killSwitchReason, rail }. Refusal alerts are entity-scoped per
+  // has REFUSED a dispatch, or an operator has just engaged it. ALWAYS
+  // CRITICAL — a kill switch nobody can see in the feed is its own outage.
+  // `context` carries { engaged, actor/engagedBy, engagedAt,
+  // killSwitchReason, rail }. Refusal alerts are entity-scoped per
   // (payCycleId, rail) so repeated 5-minute ticks dedupe through the
-  // fingerprint throttle rather than flooding; engage/disengage alerts are
-  // scoped to the singleton switch row.
+  // fingerprint throttle rather than flooding; the operator engage alert is
+  // scoped to the singleton switch row (escrowKillSwitch:default).
+  //
+  // DISENGAGE does NOT record under this code — it RESOLVES the singleton
+  // row, stamping "disengaged by <actor>" into resolvedBy. "Who restarted
+  // payouts" still matters, but the fingerprint carries no direction, so
+  // recording it here re-opened the very CRITICAL it meant to close and a
+  // resumed platform showed a stuck CRITICAL forever.
   ESCROW_KILL_SWITCH_ENGAGED: "ESCROW_KILL_SWITCH_ENGAGED",
   // The kill-switch STORE could not be read at dispatch time. CRITICAL
   // regardless of which way it failed safe: an unreadable emergency brake is

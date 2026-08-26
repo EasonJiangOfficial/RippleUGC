@@ -104,8 +104,8 @@ export function StepDailyLimit({
         title="Daily video limit"
         sub={
           readOnly
-            ? "This campaign's daily video limit is set by the brand. The Auto Poster builds this many slots per day. It isn't editable from your side."
-            : "How many videos you plan to post per day in this campaign. The Auto Poster builds a slot for each one, so your schedule fills itself."
+            ? "This UGC deal's daily video limit is set by the brand. The Auto Poster builds this many slots per day — it isn't editable from your side."
+            : "How many videos you plan to post per day in this UGC deal. The Auto Poster builds a slot for each one, so your schedule fills itself."
         }
       />
 

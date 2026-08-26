@@ -119,9 +119,9 @@ function installFetch() {
 
 async function openNewCampaignModal(user: ReturnType<typeof userEvent.setup>) {
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: /new campaign/i })).toBeEnabled(),
+    expect(screen.getByRole("button", { name: /new UGC deal/i })).toBeEnabled(),
   );
-  await user.click(screen.getByRole("button", { name: /new campaign/i }));
+  await user.click(screen.getByRole("button", { name: /new UGC deal/i }));
 }
 
 describe("Campaigns page · create-your-own routes into the wizard", () => {

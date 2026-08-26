@@ -1,30 +1,44 @@
 "use client";
 
 /**
- * MONEY-FREE hero KPI row for the CREATOR-FACING member view. Three large cards
- * — Members · Videos · Views — each with a 30d-vs-prior-30d ▲/▼ delta pill. This
- * is the money-stripped twin of the leader dashboard's `HeroKpiRow`: the leader's
- * fourth "Earnings" card is INTENTIONALLY ABSENT, and the `MemberHeroKpis` type
- * it consumes carries no earnings field — so there is nothing to render even by
- * accident.
+ * MONEY-FREE hero KPI row for the CREATOR-FACING member view. Three cards —
+ * Members · Videos · Views. This is the money-stripped twin of the LEADER
+ * dashboard's Overview band: the leader's fourth "Earnings" card is
+ * INTENTIONALLY ABSENT, and the `MemberHeroKpis` type it consumes carries no
+ * earnings field — so there is nothing to render even by accident.
  *
- * Reuses the SHARED chart-kit primitives (`DeltaPill`, `fmtCompact`, `ACCENT`)
- * and the EXACT card design (accent hairline, corner glow, big tabular number,
- * delta line) so the member view matches the dashboard.
+ * Renders the SHARED `StatTile` (components/org/StatTile.tsx), which is the
+ * same component `BrandOverviewSection` renders. It used to hand-roll its own
+ * card — a 3px accent bar, a blurred corner glow, a tinted icon plate, a 40px
+ * value and a bespoke eyebrow label — and its docstring claimed that was "the
+ * EXACT card design ... so the member view matches the dashboard". It was not
+ * and it did not: the redesign that removed those three devices from the leader
+ * band never reached this file, so the same "MEMBERS / 14" rendered as two
+ * different cards depending on who was looking. The words were wrong AND the
+ * code was wrong; the code is what got fixed.
+ *
+ * ── THE CAPTIONS SAY WHAT ACTUALLY MOVED ────────────────────────────────────
+ * The values here are ALL-TIME totals; the deltas are trailing-30d vs prior-30d
+ * FLOW (see `aggregateMemberHeroKpis`). Pairing a stock number with a flow
+ * delta under the old caption "vs. prior 30 days" read as the total having
+ * moved 75%, which was never true — a roster of 14 whose joins-per-month rose
+ * from 4 to 7 is not a roster that grew 75%. The captions now name the flow.
+ * The leader band shows the roster with NO delta and the caption "current
+ * roster", which is also correct, because the value IT shows is a
+ * point-in-time snapshot and membership history is not retained (see
+ * lib/brand/overview-types.ts). Same component, different data — which is the
+ * rule, not a leftover inconsistency.
  *
  * Client-safe: types from `@/lib/community/member-view/dashboard-types` only —
  * NEVER the `@/lib/community` server barrel.
  */
-import { motion } from "framer-motion";
 import { Users, Video, Eye } from "lucide-react";
 import type { ComponentType } from "react";
 import type { MemberHeroKpis } from "@/lib/community/member-view/dashboard-types";
 import type { KpiDelta } from "@/lib/community/dashboard-types";
-import {
-  ACCENT,
-  DeltaPill,
-  fmtCompact,
-} from "@/app/community/dashboard/charts/chart-kit";
+import { fmtCompact } from "@/components/leaderboard/format";
+import { StatTile, statTileGridClass } from "@/components/org/StatTile";
+import type { IconMeaning } from "@/lib/design/icon-meaning";
 
 interface MemberHeroKpiRowProps {
   hero: MemberHeroKpis;
@@ -37,10 +51,13 @@ const HERO_CARD_KEYS = {
   Views: "heroViews",
 } as const;
 
+/**
+ * Kept as a named export because the per-card-hide reflow tests import it.
+ * Delegates to the shared grid so the member view and the leader band reflow
+ * identically.
+ */
 export function heroRowClass(visibleCount: number): string {
-  if (visibleCount <= 1) return "grid grid-cols-1 gap-4";
-  if (visibleCount === 2) return "grid grid-cols-1 gap-4 sm:grid-cols-2";
-  return "grid grid-cols-1 gap-4 sm:grid-cols-3";
+  return statTileGridClass(visibleCount);
 }
 
 interface KpiSpec {
@@ -48,8 +65,9 @@ interface KpiSpec {
   value: string;
   delta: KpiDelta;
   icon: ComponentType<{ className?: string }>;
-  /** Accent hue (a `--chart-*` var) for the icon chip + top hairline. */
-  accent: string;
+  meaning: IconMeaning;
+  /** What the DELTA measures — never what the value measures. */
+  caption: string;
 }
 
 export function MemberHeroKpiRow({ hero, hiddenCards }: MemberHeroKpiRowProps) {
@@ -62,21 +80,24 @@ export function MemberHeroKpiRow({ hero, hiddenCards }: MemberHeroKpiRowProps) {
       value: fmtCompact(hero.totalMembers),
       delta: hero.deltas.members,
       icon: Users,
-      accent: ACCENT.members,
+      meaning: "people",
+      caption: "new members vs. prior 30 days",
     },
     {
       label: "Videos",
       value: fmtCompact(hero.totalVideos),
       delta: hero.deltas.videos,
       icon: Video,
-      accent: ACCENT.videos,
+      meaning: "content",
+      caption: "new videos vs. prior 30 days",
     },
     {
       label: "Views",
       value: fmtCompact(hero.totalViews),
       delta: hero.deltas.views,
       icon: Eye,
-      accent: ACCENT.views,
+      meaning: "performance",
+      caption: "views in 30d vs. prior 30 days",
     },
   ];
   const cards = allCards.filter(
@@ -85,77 +106,20 @@ export function MemberHeroKpiRow({ hero, hiddenCards }: MemberHeroKpiRowProps) {
   if (cards.length === 0) return null;
 
   return (
-    <div className={heroRowClass(cards.length)}>
-      {cards.map((card, i) => {
-        const Icon = card.icon;
-        const isUp = card.delta.direction === "up";
-        const isDown = card.delta.direction === "down";
-        const deltaTone =
-          card.delta.deltaPct === null
-            ? "text-themed-dim"
-            : isUp
-              ? "text-[var(--chart-positive)]"
-              : isDown
-                ? "text-[var(--chart-negative)]"
-                : "text-themed-dim";
-
-        return (
-          <motion.div
-            key={card.label}
-            data-dashboard-card={HERO_CARD_KEYS[card.label]}
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{
-              duration: 0.45,
-              ease: [0.16, 1, 0.3, 1],
-              delay: i * 0.07,
-            }}
-            className="chart-card relative flex flex-col overflow-hidden p-5 sm:p-6"
-          >
-            {/* Depth is STRUCTURAL in V2.1: a 3px inset accent rule, and
-                nothing else. The blurred corner glow this used to carry was an
-                atmospheric drop-shadow by another name — killed by the spec
-                ("no blurs, no offset plates"). */}
-            <span
-              aria-hidden
-              className="absolute inset-x-0 top-0 h-[3px]"
-              style={{ background: card.accent }}
-            />
-
-            <div className="flex items-start justify-between">
-              {/* Eyebrow label — micro mono caps, the system's label voice. */}
-              <p className="font-mono text-micro uppercase text-themed-muted">
-                {card.label}
-              </p>
-              <span
-                aria-hidden
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center"
-                style={{ color: card.accent }}
-              >
-                <Icon className="h-[18px] w-[18px]" />
-              </span>
-            </div>
-
-            {/* The focal number — large, tabular, in the mono data voice. */}
-            <p className="nums mt-3 font-mono text-[40px] font-semibold leading-none tracking-tight text-themed">
-              {card.value}
-            </p>
-
-            {/* Delta + comparison period on one quiet line. */}
-            <div className="mt-3 flex items-center gap-2">
-              <DeltaPill
-                direction={card.delta.direction}
-                deltaPct={card.delta.deltaPct}
-              />
-              <span className={`font-mono text-micro uppercase ${deltaTone}`}>
-                {card.delta.deltaPct === null
-                  ? "new this period"
-                  : "vs. prior 30 days"}
-              </span>
-            </div>
-          </motion.div>
-        );
-      })}
+    <div className={statTileGridClass(cards.length)}>
+      {cards.map((card, i) => (
+        <StatTile
+          key={card.label}
+          cardKey={HERO_CARD_KEYS[card.label]}
+          index={i}
+          label={card.label}
+          value={card.value}
+          icon={card.icon}
+          meaning={card.meaning}
+          delta={card.delta}
+          caption={card.caption}
+        />
+      ))}
     </div>
   );
 }

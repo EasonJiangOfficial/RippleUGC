@@ -59,6 +59,7 @@ function makeOpp(overrides: Partial<LeaderOpp> = {}): LeaderOpp {
     deadline: "2099-07-20T00:00:00.000Z",
     slots: 3,
     externalLink: "https://example.com/brief",
+    imageUrl: null,
     kind: "OPPORTUNITY",
     status: "OPEN",
     closeReason: null,
@@ -139,6 +140,7 @@ describe("LeaderOpportunitySummary — collapsed by default", () => {
           deadline: null,
           slots: null,
           externalLink: null,
+          imageUrl: null,
         })}
       />,
     );

@@ -54,11 +54,59 @@
 
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
+/** The minimal account shape the warmup-eligibility predicate needs. */
+export interface WarmupEligibleAccountInput {
+  readonly autoWarmup: boolean;
+  /** Encrypted browser cookies — null/empty means no bot session is possible. */
+  readonly browserCookies: string | null;
+  readonly platform: string;
+}
+
+/** Platforms that run through the browser-bot warmup flow. YouTube is API-only. */
+const WARMUP_PLATFORMS = ["INSTAGRAM", "TIKTOK"] as const;
+
 /**
- * Brand-sponsored campaign predicate — a GENERAL helper, NOT warmup-specific.
- * Used by the campaign leaderboard, the brand dashboard, and the Auto Feedback
- * gate to decide whether a campaign is a real brand-sponsored one. It kept this
- * (now historical) home so its importers stay stable.
+ * Is this single account eligible for a warmup session?
+ * Used identically by the creation route (to set warmupScheduled) and the
+ * publish worker (to pick which accounts to enqueue).
+ */
+export function isWarmupEligibleAccount(
+  account: WarmupEligibleAccountInput,
+): boolean {
+  // Feature shelved: no account is eligible while warmup is disabled. This is
+  // the single backend kill-switch — it cascades into
+  // shouldScheduleWarmupAtCreation, so the creation route never marks a post
+  // warmup-scheduled, regardless of the account's stored autoWarmup flag.
+  // NOTE (2026-07-12): the automated warmup bot that consumed these decisions
+  // at publish time was removed (owner decision: VAs do warmups). This helper
+  // and shouldScheduleWarmupAtCreation are retained but no longer drive any
+  // bot; warmupScheduled is now inert data pending a schema follow-up.
+  if (!WARMUP_FEATURE_ENABLED) return false;
+  return (
+    account.autoWarmup &&
+    !!account.browserCookies &&
+    (WARMUP_PLATFORMS as readonly string[]).includes(account.platform)
+  );
+}
+
+/**
+ * Creation-route gate: should this post be MARKED as warmup-scheduled?
+ * True iff the per-post runWarmup override is on AND at least one selected
+ * account is eligible. This is the value written to
+ * `ScheduledPost.warmupScheduled`.
+ */
+export function shouldScheduleWarmupAtCreation(
+  runWarmup: boolean,
+  accounts: readonly WarmupEligibleAccountInput[],
+): boolean {
+  return runWarmup && accounts.some(isWarmupEligibleAccount);
+}
+
+/**
+ * Brand-sponsored campaign predicate — a GENERAL helper (NOT warmup-specific;
+ * the warmup feature above is shelved). Used by the campaign leaderboard, the
+ * brand dashboard, and the Auto Feedback gate to decide whether a campaign is a
+ * real brand-sponsored one. Kept in this module so those importers stay stable.
  *
  * Brand-sponsored ⇔ `brandId != null` AND the brand's `orgType !== "COMMUNITY"`.
  * FAIL-CLOSED: if the brand relation/orgType isn't loaded we can't prove it's a

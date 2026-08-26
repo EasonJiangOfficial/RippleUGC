@@ -110,7 +110,14 @@ describe("GET — the public payload", () => {
         thumbnailUrl: null,
         submittedFeedback: null,
         expiresAt: "2026-08-01T00:00:00.000Z",
-        approveSpendsCredits: false,
+        // Added 2026-08-23. `okRow()` carries none of the source columns, so
+        // these are the honest EMPTY shapes — which is the case that matters:
+        // the page must render a post with no tags, no targets and no
+        // reference without inventing any of them.
+        hashtags: [],
+        platforms: [],
+        scheduledAt: null,
+        reference: null,
       },
     });
   });

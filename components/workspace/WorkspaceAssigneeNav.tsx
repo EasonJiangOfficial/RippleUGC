@@ -18,15 +18,6 @@ export interface WorkspaceAssigneeNavConfig {
   responseKey: string;
   hrefFor: (id: string) => string;
   onNavigate?: () => void;
-  /**
-   * Optional visibility gate evaluated against the SAME `listEndpoint`
-   * response the row list itself comes from — no second fetch. Omitted
-   * (every non-editor caller today) means always visible, unchanged from
-   * before this prop existed. When provided, the block renders NOTHING
-   * (not an empty list) until the fetch resolves and the predicate is true —
-   * fail-closed, so a slow/errored fetch never flashes content that should
-   * have stayed hidden.
-   */
   shouldShow?: (json: Record<string, unknown>) => boolean;
 }
 
@@ -44,8 +35,6 @@ export function WorkspaceAssigneeNav({
 }: WorkspaceAssigneeNavConfig) {
   const pathname = usePathname();
   const [assignees, setAssignees] = useState<WorkspaceAssigneeRow[] | null>(null);
-  // No gate ⇒ visible immediately (byte-identical to every pre-existing
-  // caller). A gate ⇒ hidden until the fetch proves it should show.
   const [visible, setVisible] = useState(!shouldShow);
 
   useEffect(() => {
@@ -69,8 +58,6 @@ export function WorkspaceAssigneeNav({
       })
       .catch(() => {
         if (!active) return;
-        // Fail-closed: an errored fetch never confirmed the gate, so a
-        // gated block stays hidden rather than risk showing on bad data.
         if (shouldShow) setVisible(false);
         setAssignees([]);
       });
@@ -79,13 +66,13 @@ export function WorkspaceAssigneeNav({
     };
   }, [listEndpoint, responseKey, shouldShow]);
 
-  if (!visible) return null;
-
   const sectionActive =
     assignees?.some((a) => {
       const href = hrefFor(a.id);
       return pathname === href || pathname.startsWith(`${href}/`);
     }) ?? false;
+
+  if (!visible) return null;
 
   return (
     <div className="space-y-1">
@@ -133,7 +120,7 @@ export function WorkspaceAssigneeNav({
                 className={cn(
                   "block truncate px-2 py-1 transition-colors duration-state ease-state",
                   isActive
-                    ? "bg-[var(--sel)] font-medium text-[var(--link)] shadow-[inset_2px_0_0_var(--color-primary)]"
+                    ? "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]"
                     : "text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed",
                 )}
                 title={labelFor(row)}

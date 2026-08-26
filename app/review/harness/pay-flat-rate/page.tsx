@@ -62,7 +62,7 @@ export default function PayFlatRateHarness() {
       <section className="space-y-2" data-testid="harness-flat-rate-locked">
         <h2 className="text-xs uppercase tracking-wider text-themed/50">
           Flat rate ON, LOCKED (join-wizard replica — &quot;Set by the
-          campaign&quot;)
+          UGC deal&quot;)
         </h2>
         <div className="surface-card rounded-xl p-4">
           <PayStructureForm

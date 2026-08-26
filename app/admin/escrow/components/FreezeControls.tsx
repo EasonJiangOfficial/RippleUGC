@@ -70,8 +70,8 @@ export function FreezeControls({ brandId, status, outstandingDebtCents, onChange
           }}
           className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium ${
             isFrozen
-              ? "border-[color-mix(in_srgb,var(--color-success)_40%,transparent)] text-[var(--color-success)]"
-              : "border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] text-[var(--color-danger)]"
+              ? "border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] text-[var(--color-success)]"
+              : "border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] text-[var(--color-danger)]"
           }`}
         >
           {isFrozen ? <PlayCircle className="h-4 w-4" /> : <Snowflake className="h-4 w-4" />}
@@ -92,9 +92,9 @@ export function FreezeControls({ brandId, status, outstandingDebtCents, onChange
         {isFrozen ? "Unfreeze this account?" : "Freeze this account?"}
       </p>
       {isFrozen && outstandingDebtCents > 0 && (
-        <p className="mb-2 rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] p-2 text-xs text-[var(--color-warning)]">
-          This account has {formatUsd(outstandingDebtCents)} of outstanding brand debt.
-          Unfreezing will be routed to a second admin for approval instead of applied
+        <p className="mb-2 rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] p-2 text-xs text-[var(--color-warning)]">
+          This account has {formatUsd(outstandingDebtCents)} of outstanding brand debt —
+          unfreezing will be routed to a second admin for approval instead of applied
           immediately.
         </p>
       )}

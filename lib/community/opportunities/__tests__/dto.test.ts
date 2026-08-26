@@ -35,6 +35,7 @@ function memberRow(over: Partial<MemberOpportunityRow> = {}): MemberOpportunityR
     deadline: FUTURE,
     slots: 3,
     externalLink: "https://brand.example/brief",
+    imageUrl: null,
     kind: "REFERRAL",
     status: "OPEN",
     createdAt: NOW,
@@ -57,6 +58,7 @@ function leaderRow(over: Partial<LeaderOpportunityRow> = {}): LeaderOpportunityR
     deadline: FUTURE,
     slots: 3,
     externalLink: "https://brand.example/brief",
+    imageUrl: null,
     kind: "REFERRAL",
     status: "PENDING",
     closeReason: null,
@@ -84,6 +86,9 @@ describe("MEMBER_OPPORTUNITY_SELECT + mapMemberOpportunity — privacy", () => {
         "effectiveStatus",
         "externalLink",
         "id",
+        // Additive, and public-safe: the value is OUR route URL derived from
+        // the row id, never a poster identity and never a signed bucket link.
+        "imageUrl",
         "isMine",
         "kind",
         "niches",

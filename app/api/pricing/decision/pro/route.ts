@@ -56,14 +56,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
 
-  // (Q17) The ULTRA self-serve-checkout block used to run here
-  // (`assertSelfServePlanCheckoutAllowed`). It existed because approval NULLed
-  // `stripeSubscriptionId`, so the `sub_`-prefix "already subscribed" check
-  // below could not see a managed creator and would have let them open a second
-  // checkout on top of a tier they were already comped. With ULTRA deleted, a
-  // managed creator PAYS through exactly this flow — PRO/MAX is what entitles
-  // them now — so blocking them here would stop them subscribing at all.
-
   // Already a paying subscriber — nothing to check out. Clear any lingering
   // gate flag so the client can route them back into the app.
   // ONE authority for "already holds a real Stripe subscription" —

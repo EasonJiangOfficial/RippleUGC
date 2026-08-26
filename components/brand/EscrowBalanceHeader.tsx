@@ -73,7 +73,7 @@ export function EscrowBalanceHeader({
       {status === "FROZEN" && (
         <div
           role="alert"
-          className="flex items-start gap-3 rounded-2xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-4 py-3 text-sm"
+          className="flex items-start gap-3 rounded-2xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-4 py-3 text-sm"
         >
           <Snowflake className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-danger)]" />
           <div className="flex-1">

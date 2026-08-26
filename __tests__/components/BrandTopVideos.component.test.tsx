@@ -97,6 +97,38 @@ import type {
   TopVideosPage,
 } from "@/lib/community/dashboard-types";
 
+/**
+ * The custom range's From/To fields are this repo's own calendar popover
+ * (DateField → DateTimePicker) since owner 2026-08-24: *"for custom time on
+ * dashboard use calendar component"*. Stubbed to a plain labelled input — the
+ * same discipline CreatorRemindersCard's and MyTodosCard's suites use — so
+ * these tests keep targeting the RANGE WIRING (which fetch fires, with what
+ * bounds) rather than the picker's portal/animation internals. That the real
+ * control is no longer a native `<input type="date">` is pinned separately, by
+ * __tests__/components/RangeControls.custom-picker.component.test.tsx.
+ */
+vi.mock("@/components/ui/DateField", () => ({
+  DateField: ({
+    value,
+    onChange,
+    ariaLabel,
+    disabled,
+  }: {
+    value: string;
+    onChange: (v: string) => void;
+    ariaLabel?: string;
+    disabled?: boolean;
+  }) => (
+    <input
+      aria-label={ariaLabel}
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  ),
+}));
+
+
 function video(id: string, views = 1000): TopVideo {
   return {
     postId: `row-${id}`,
@@ -1018,7 +1050,8 @@ describe("ContentSection · community + un-wired brand UNCHANGED", () => {
     render(<ContentSection content={content([video("a")])} variant="brand" />);
     expect(queryCaption("a")).toBeNull();
     expect(screen.queryByText("Top videos")).toBeNull();
-    // The brand videos-by-platform tile still renders (existing brand behavior).
+    // Two platform donuts sit in this band (not a combined Views | Videos card).
+    expect(screen.getByText("Views by platform")).toBeInTheDocument();
     expect(screen.getByText("Videos by platform")).toBeInTheDocument();
   });
 });

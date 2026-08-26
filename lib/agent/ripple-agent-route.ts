@@ -1,12 +1,28 @@
 /**
  * lib/agent/ripple-agent-route.ts — WHICH BRAIN ANSWERS THIS QUESTION.
  *
+ * ═══ THIS IS NOW THE FALLBACK, NOT THE DECISION-MAKER ══════════════════════
+ * `classifyRippleAgentRoute` below is a hand-maintained keyword allowlist, and
+ * the owner ruled that shape out on 2026-08-20: *"there shoudlnt be a specific
+ * wording, it should just understand what I want in any wording"*. The live
+ * decision is made by a model — POST /api/agent/route-intent, prompt and
+ * parser in ./ripple-agent-llm-route.ts — and this function runs only when
+ * that call is unavailable, too slow, or unsure.
+ *
+ * It is kept, rather than deleted, precisely BECAUSE of the cost asymmetry
+ * spelled out below: something must decide when the classifier cannot, and
+ * that something has to be deterministic, synchronous, and biased to the cheap
+ * path. Every rule here still earns its place on those terms. What must NOT
+ * happen is new patterns being bolted on to cover phrasings the model already
+ * reads — that is the design the owner rejected, re-entering through the
+ * fallback.
+ *
  * ═══ ONE BOT TO THE USER, TWO PATHS UNDERNEATH ══════════════════════════════
  * The help bot and the inspiration research bot are now a single "Ripple
  * agent" in the UI. They are NOT a single engine, and merging them into one
  * would be a regression, not a simplification:
  *
- *   HELP path      POST /api/help/chat. A static ~94-line product description
+ *   HELP path      POST /api/help/chat. A static product description
  *                  (lib/help/system-prompt.ts) through Groq, streamed. No
  *                  retrieval, no database, no queue. Answers in about a
  *                  second and costs almost nothing.
@@ -14,11 +30,11 @@
  *   RESEARCH path  POST /api/inspiration/ask. Real pgvector retrieval over the
  *                  trend corpus, citations, and a QUEUED job on the Railway
  *                  worker with a budget of up to 18 minutes
- *                  (lib/inspiration/ask-budgets.ts), rate limited to 10/hour.
+ *                  (lib/inspiration/ask-budgets.ts), rate limited per hour.
  *
  * Routing "how do I connect TikTok?" to the research path would turn a
- * one-second answer into a multi-minute metered background job and burn one of
- * ten hourly slots. That is the whole reason this module exists.
+ * one-second answer into a multi-minute background job and burn one of the
+ * hourly slots. That is the whole reason this module exists.
  *
  * ═══ THE RULE: RESEARCH NEEDS A POSITIVE SIGNAL, EVERYTHING ELSE IS HELP ════
  * The default is the FAST path, deliberately. A wrong fast answer costs the
@@ -37,11 +53,6 @@
  * posts anything, and so every rule below is unit-testable directly.
  */
 import { classifyAskEntityIntent } from "@/lib/inspiration/ask-intent";
-// TYPE ONLY, and that matters: lib/inspiration/ask.ts imports @/lib/prisma, so
-// a value import would drag Prisma into the browser bundle (this module is
-// imported by the agent panel, a client component). `import type` is fully
-// erased.
-import type { AskRetrievalContext } from "@/lib/inspiration/ask";
 
 /**
  * A pasted video link, detected by HOST only.
@@ -52,7 +63,8 @@ import type { AskRetrievalContext } from "@/lib/inspiration/ask";
  * is imported by the agent panel, a client component. The route decision only
  * needs "did they paste a link to a platform we can transcribe", which is a
  * host test; the authoritative parse still happens server-side in the ask
- * route, which is the only place that decides what actually gets fetched.
+ * route, and the fetch plus transcription still happens on the Railway worker,
+ * which is the only place that owns yt-dlp.
  *
  * Hosts match the platforms `parseVideoUrl` supports. A link to anything else
  * is not a research signal on its own.
@@ -68,7 +80,7 @@ export type RippleAgentRoute = "help" | "research";
  * research signal below except a pasted link, because the corpus-entity nouns
  * collide badly with ordinary product questions: "how do I schedule a post?"
  * contains "post", which `classifyAskEntityIntent` reads as a VIDEO entity and
- * would otherwise route to an 18-minute research job.
+ * would otherwise route to a multi-minute research job.
  *
  * Frames only — verbs and question shapes, not product nouns. Enumerating the
  * product's nouns is the blocklist this module refuses to maintain.
@@ -81,11 +93,26 @@ const HELP_FRAME_PATTERNS: readonly RegExp[] = [
   // post publishing?" was routed to RESEARCH before this: `\bwhy (is)\b` does
   // not match "isn't" (the `t` is a word character, so the boundary after "is"
   // fails), the frame check missed, and "post" then read as a VIDEO entity. A
-  // creator reporting a broken post would have waited eighteen minutes for a
-  // trend essay. `ask-intent.ts#isAskStopWord` solves the same problem the same
-  // way, for the same reason.
+  // creator reporting a broken post would have waited minutes for a trend
+  // essay. `ask-intent.ts#isAskStopWord` solves the same problem the same way,
+  // for the same reason.
   /\bwhy (is|isn'?t|are|aren'?t|do|don'?t|does|doesn'?t|did|didn'?t|can|can'?t|cant|won'?t|wont)\b/i,
-  /\b(can|could|should) (i|we|you)\b/i,
+  // ⚠️ `i|we` ONLY — "can YOU" is deliberately absent, and that asymmetry is
+  // the whole point. "Can I schedule a post?" is a capability question about
+  // the product: genuine help. "Can you find 7 viral videos and add them to my
+  // planner?" is addressed to the AGENT — it is an imperative wearing a
+  // question mark, the politest possible way to give an instruction. Reading
+  // the second as a how-to is how the owner's request for seven videos came
+  // back as an essay telling them to go and click through the Inspiration page
+  // themselves (2026-08-20), while the tool that does exactly that
+  // (`propose_planner_rows`) sat one routing step away, unreached.
+  //
+  // Genuine support phrased at the agent ("can you tell me why my post
+  // failed?", "can you help me reset my password?") is still caught — by the
+  // troubleshooting and account-admin frames below, which match on `failed`
+  // and `password`/`reset my` rather than on the polite opener. Those frames,
+  // not this one, are what keeps a broken-post report on the fast path.
+  /\b(can|could|should) (i|we)\b/i,
   /\bdo i (need|have to)\b/i,
   /\bis there a way\b/i,
   /\b(best|easiest|fastest|right) way\b/i,
@@ -138,97 +165,95 @@ const RESEARCH_VOCAB_PATTERNS: readonly RegExp[] = [
 export function classifyRippleAgentRoute(question: string): RippleAgentRoute {
   if (PASTED_VIDEO_LINK.test(question)) return "research";
   if (HELP_FRAME_PATTERNS.some((re) => re.test(question))) return "help";
-  if (RESEARCH_VOCAB_PATTERNS.some((re) => re.test(question))) return "research";
+  if (RESEARCH_VOCAB_PATTERNS.some((re) => re.test(question)))
+    return "research";
   if (!classifyAskEntityIntent(question).ambiguous) return "research";
   return "help";
 }
 
 /**
- * The three access levels the one agent renders, resolved from
- * GET /api/user/plan. Never re-derived on the client — the two booleans it
- * reads are `isProTierFeatureEligible` and `isSoftwareFeatureEligible`
- * computed server-side (lib/plan-entitlement.ts).
+ * The two access levels the one agent renders, resolved from
+ * GET /api/user/plan.
  *
- *   "full"     PRO / MAX / ADMIN. Help + full research + the propose-and-
- *              confirm actions.
- *   "limited"  A PAYING LITE subscriber. Help + research that can LOOK but not
- *              ACT: a lower citation cap, no script/transcript retrieval, no
- *              planner writes.
- *   "help"     FREE, and any trial-funded account. The help agent only, which
- *              every signed-in user has always had.
+ *   "full"   The creator may use BOTH paths: help plus corpus research with
+ *            citations and pasted-link transcripts.
+ *   "help"   The help agent only, which every signed-in user has always had.
+ *
+ * ═══ WHY TWO LEVELS AND NOT V2'S THREE ═════════════════════════════════════
+ * V2 had a third "limited" tier for a paying LITE subscriber, gated through
+ * `lib/plan-entitlement.ts`. Neither the LITE plan nor that module exists here:
+ * this codebase's plan enum is exactly FREE / PRO / MAX / ADMIN
+ * (lib/plan.ts#Plan). There is nothing for a middle tier to mean, so there
+ * isn't one, and no credit or per-message cost concept came across either —
+ * the research path is metered by an hourly rate limit, not by a balance.
  */
-export type RippleAgentAccess = "full" | "limited" | "help";
+export type RippleAgentAccess = "full" | "help";
 
 /**
- * ⚠️ THE TRIAL GETS "help", AND THAT IS DELIBERATE.
+ * ⚠️ THE PREDICATE IS `isMax`, AND THAT IS NOT A TYPO FOR `isPro`.
  *
- * `effectivePlan` resolves an active trial to "MAX", so a plan-name check
- * would hand a free trial the full research agent. Both predicates fed in here
- * already exclude a trial-funded account (`isTrialFunded`), because the
- * trial's entitlement is three capabilities — auto-posting, auto-warmup,
- * auto-editing over five videos (owner, 2026-08-14) — and the research agent
- * is not among them. This function does not re-decide that; it just names the
- * result. A trial user still gets the help agent, exactly like every other
- * signed-in account.
+ * `app/api/inspiration/ask/route.ts` guards BOTH its GET and its POST with
+ * `requireMaxUser()`. So MAX and ADMIN are the only plans whose research
+ * request the server will actually serve; a PRO account posting a research
+ * question gets a 403. Resolving access from anything wider than the server's
+ * own gate would put a live composer in front of a creator whose every
+ * research question is refused — the dead end this whole merge exists to
+ * avoid. The client mirrors the server here; it never re-decides.
+ *
+ * `plan.isMax` comes straight from `getPlanStatus` (lib/plan.ts), which
+ * derives it from `effectivePlan` — so an ACTIVE TRIAL, which `effectivePlan`
+ * collapses to MAX, gets the full agent exactly as it gets every other
+ * MAX-tier feature today. That is the existing behaviour of the inspiration
+ * page's own gate (`InspirationCreatorsPage`), not a new grant.
+ *
+ * Fails to "help" on a missing or unreadable field: a working help agent beats
+ * a wrongly-unlocked research composer.
  */
 export function rippleAgentAccess(plan: {
-  proFeaturesAvailable?: boolean | null;
-  softwareFeaturesAvailable?: boolean | null;
+  isMax?: boolean | null;
 }): RippleAgentAccess {
-  if (plan.proFeaturesAvailable) return "full";
-  if (plan.softwareFeaturesAvailable) return "limited";
-  return "help";
+  return plan.isMax ? "full" : "help";
 }
 
 /**
- * How many citations a LIMITED (paying LITE) research answer may retrieve.
+ * ═══ A REFERENCED VIDEO IS THE SCOPE: ANSWER FROM IT, SKIP THE CORPUS ══════
  *
- * "LITE can look, PRO/MAX can act" is the line, and the depth of the look is
- * the second half of it. Applied by slicing the retrieval context AFTER
- * retrieval (see `capAskContext` in lib/inspiration/ask.ts) rather than by
- * narrowing the queries, so the citation numbering stays 1..N and the LITE
- * answer is a genuine prefix of the PRO answer instead of a differently-ranked
- * one.
+ * Owner report (2026-08-20): pasting one Instagram link and asking *"can you
+ * give me the transcript of this video"* returned SOURCES 8 — eight unrelated
+ * creator videos (three from one account, a couch, a smoothie). Nothing was
+ * wrong with retrieval; the question text was embedded and pgvector-searched
+ * exactly as designed, and a transcript request carries no topical signal, so
+ * it matched generic talking-head videos on nothing at all.
+ *
+ * The first fix (2026-08-20) scoped retrieval only when an ALLOWLIST of
+ * read-the-clip verbs matched AND no comparative/freshness word vetoed it,
+ * reasoning that a silently corpus-blind answer was the worse bug.
+ *
+ * Owner report (2026-08-23), on the same behaviour, after that shipped:
+ * *"i dont think the issue of referncing a specific video in the ripple agent
+ * and the corpus still sourcing from other videos is fixed — if I refernce one
+ * or a few videos only those videos should load, it shouldnt use and show
+ * other videos as sources"*.
+ *
+ * ═══ THE RULE, AS RULED ════════════════════════════════════════════════════
+ * A reference IS the scope. If the question references specific videos, those
+ * videos are the only sources — whatever else the prose says, comparative
+ * words included. The allowlist and the veto list are both gone: every
+ * phrasing the allowlist failed to anticipate ("make me a script based on
+ * this", "thoughts on this?", a bare link) came back with eight strangers in
+ * the citation strip, which is exactly what was reported twice.
+ *
+ * ⚠️ Do not reintroduce a phrasing heuristic here. If a scoped answer needs
+ * corpus context to be useful, the honest move is to SAY the answer is scoped
+ * to the referenced videos (worker/inspiration-ask.ts threads
+ * `ASK_LINK_ONLY_NOTE` for exactly that) — never to quietly widen the sources.
+ *
+ * This host test is the CLIENT-side approximation, used by the agent panel to
+ * pick its wait copy. The server decides for real off `extractVideoUrls`
+ * (lib/inspiration/ask-links.ts), which is the same parser that produces the
+ * videos being scoped to — see `POST /api/inspiration/ask` step 1b. Pure — no
+ * I/O, no Prisma — so a client component can call it.
  */
-export const LIMITED_ASK_CITATION_CAP = 3;
-
-/**
- * Trim a retrieval context to its first `max` citations — the LOOK-BUT-DO-NOT-
- * ACT half of the LIMITED tier.
- *
- * ═══ WHY A SLICE, AND NOT NARROWER QUERIES ═════════════════════════════════
- * `retrieveAskContext` stitches `citations` and `videoBlocks`/`contextBlocks`
- * together in ONE pass with a single 1-based numbering (the loop at the end of
- * that function), so index `i` of one array is always index `i` of the other.
- * Slicing both to the same length therefore leaves the numbering a contiguous
- * 1..max and the `[n]` markers in the answer still resolve. Passing a per-tier
- * K down into the three retrieval paths instead would have changed which rows
- * RANK, so a LIMITED answer would be a differently-ordered answer rather than
- * a shorter one, and every widen/floor/weak-match flag in the scope note would
- * have to be re-derived for the smaller set.
- *
- * `scopeNote`, `widened`, `timeWindow` and `intent` are carried through
- * untouched on purpose: they describe how the retrieval was PERFORMED, and it
- * was performed identically. A LIMITED answer must still say "nothing matched
- * those words" when nothing did.
- *
- * A context already at or under the cap is returned as-is, so the full-agent
- * path costs nothing.
- *
- * It lives HERE rather than beside `retrieveAskContext` because it is pure and
- * that module is not: keeping it out of `lib/inspiration/ask.ts` is what lets
- * the route's own tests exercise the real cap while still stubbing retrieval.
- */
-export function capAskContext(
-  context: AskRetrievalContext,
-  max: number,
-): AskRetrievalContext {
-  if (max < 0 || context.citations.length <= max) return context;
-  const blocks = context.videoBlocks.slice(0, max);
-  return {
-    ...context,
-    citations: context.citations.slice(0, max),
-    videoBlocks: blocks,
-    contextBlocks: blocks,
-  };
+export function referencesSpecificVideos(question: string): boolean {
+  return PASTED_VIDEO_LINK.test(question);
 }

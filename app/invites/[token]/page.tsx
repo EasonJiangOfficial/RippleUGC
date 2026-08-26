@@ -130,27 +130,38 @@ export default function InviteLandingPage({
 
   if (invite.expired || invite.status === "EXPIRED") {
     return (
-      <InviteShell>
-        <EmptyState
-          icon={Clock}
-          title="Invite expired"
-          description={`This invite has expired. Ask ${invite.brand.brandName} to send a new one, or paste their invite code on the Campaigns page.`}
-          action={{ label: "Go to Campaigns", href: "/campaigns" }}
-        />
-      </InviteShell>
+      <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
+        <GlassCard variant="glass" className="max-w-md w-full text-center">
+          <Clock className="w-12 h-12 text-yellow-500 mx-auto mb-4" />
+          <h1 className="text-2xl font-bold text-themed mb-2">Invite expired</h1>
+          <p className="text-themed-muted mb-6">
+            This invite has expired. Ask {invite.brand.brandName} to send a new
+            one, or paste their invite code on the UGC Deals page.
+          </p>
+          <Button onClick={() => router.push("/campaigns")} variant="secondary">
+            Go to UGC Deals
+          </Button>
+        </GlassCard>
+      </div>
     );
   }
 
   if (invite.status === "ACCEPTED") {
     return (
-      <InviteShell>
-        <EmptyState
-          icon={CheckCircle2}
-          title="Already accepted"
-          description="This invite has already been used."
-          action={{ label: "Go to Campaigns", href: "/campaigns" }}
-        />
-      </InviteShell>
+      <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
+        <GlassCard variant="glass" className="max-w-md w-full text-center">
+          <CheckCircle2 className="w-12 h-12 text-green-500 mx-auto mb-4" />
+          <h1 className="text-2xl font-bold text-themed mb-2">
+            Already accepted
+          </h1>
+          <p className="text-themed-muted mb-6">
+            This invite has already been used.
+          </p>
+          <Button onClick={() => router.push("/campaigns")}>
+            Go to UGC Deals
+          </Button>
+        </GlassCard>
+      </div>
     );
   }
 

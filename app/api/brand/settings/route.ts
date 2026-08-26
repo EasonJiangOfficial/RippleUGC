@@ -35,6 +35,18 @@ const brandFields = {
   // no member-analytics surface today, so it is inert here — mirrored for parity
   // with the sibling toggles. See prisma/schema.prisma User.showMemberCommunityAnalytics.
   showMemberCommunityAnalytics: true,
+  // Org-level editor exclusivity (Settings → Team). When on, this org's editors
+  // may not take on NEW work outside it; work already in flight still finishes
+  // and is paid. See prisma/schema.prisma User.editorsExclusive and
+  // lib/editor/exclusivity.ts (the claim/assign doors are the only readers).
+  editorsExclusive: true,
+  // Whether editors may ASK to join this org (Settings → Team), the pull twin of
+  // the push-only shareable invite link. `false` for every org on deploy day and
+  // that is today's behaviour exactly: nothing is listed to an editor and no
+  // application can be created until an org opts in. See
+  // prisma/schema.prisma User.openToEditorApplications and
+  // lib/editor/org-applications.ts.
+  openToEditorApplications: true,
   // Per-block member visibility (Settings → Member blocks, owner 2026-08-08).
   // Mirrored on the brand route so the ONE settings card works on both sides;
   // see the card's docblock for what a BRAND manager is actually controlling.
@@ -85,6 +97,13 @@ const patchSchema = z.object({
   // Community-wide analytics visibility for members (owner-only via the route's
   // requireBrandOwner gate). See prisma/schema.prisma User.showMemberCommunityAnalytics.
   showMemberCommunityAnalytics: z.boolean().optional(),
+  // Org-level editor exclusivity — owner/manager settable, read only at the
+  // editor CLAIM/ASSIGN doors. See prisma/schema.prisma User.editorsExclusive.
+  editorsExclusive: z.boolean().optional(),
+  // Whether editors may ASK to join this org. Opt-in only; accepting one is what
+  // mints the seat, and that is gated separately on a true owner/manager
+  // (/api/org/editor-applications). See lib/editor/org-applications.ts.
+  openToEditorApplications: z.boolean().optional(),
   // Per-block member visibility (Settings → Member blocks). The whole route is
   // already OWNER-only (requireBrandOwner below). Normalized through the shared
   // allowlist before persisting — this is a privacy setting, so only known keys

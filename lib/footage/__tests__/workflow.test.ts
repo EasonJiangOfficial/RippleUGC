@@ -7,12 +7,24 @@ describe("planFootageTransition", () => {
       { creativePhase: "FILMING", editorState: "NOT_STARTED", hasVideo: true },
       "HAND_OFF",
     );
-    expect(plan).toEqual({
+    // toMatchObject, not toEqual: HAND_OFF also stamps the editor CLAIM clock
+    // (lib/editor/deadlines.ts) into this same patch. The clock values get
+    // their own assertions in "the editor deadline clocks" below; this test is
+    // about the phase transition.
+    expect(plan).toMatchObject({
       ok: true,
       patch: { creativePhase: "EDITING", editorState: "NOT_STARTED", editRevisionCount: 0 },
       notifyEditors: true,
       clearFootageApproved: true,
     });
+  });
+
+  it("HAND_OFF moves NOT_STARTED + video to EDITING", () => {
+    const plan = planFootageTransition(
+      { creativePhase: "NOT_STARTED", editorState: "NOT_STARTED", hasVideo: true },
+      "HAND_OFF",
+    );
+    expect(plan.ok).toBe(true);
   });
 
   it("HAND_OFF rejects without video", () => {
@@ -67,5 +79,66 @@ describe("planFootageTransition", () => {
         editRevisionCount: 1,
       },
     });
+  });
+});
+
+/**
+ * The editor clocks ride along in the patch, so every caller that already
+ * spreads `plan.patch` into its Prisma write stamps them with no diff of its
+ * own (app/api/posts/[id]/route.ts, lib/va/brand-decision.ts).
+ */
+describe("planFootageTransition — the editor deadline clocks", () => {
+  const NOW = new Date("2026-08-21T12:00:00.000Z");
+  const DAY = 24 * 60 * 60 * 1000;
+
+  it("HAND_OFF starts the 24h CLAIM clock", () => {
+    const plan = planFootageTransition(
+      { creativePhase: "FILMING", editorState: "NOT_STARTED", hasVideo: true },
+      "HAND_OFF",
+      NOW,
+    );
+    expect(plan.ok && plan.patch.editClaimDueAt).toEqual(
+      new Date(NOW.getTime() + DAY),
+    );
+    expect(plan.ok && plan.patch.editDeliveryDueAt).toBeNull();
+    expect(plan.ok && plan.patch.editDeadlineMissedAt).toBeNull();
+  });
+
+  it("REQUEST_REVISION gives the new round a FRESH 24h delivery clock and clears the missed marker", () => {
+    const plan = planFootageTransition(
+      { creativePhase: "FEEDBACK", editorState: "DONE", hasVideo: true },
+      "REQUEST_REVISION",
+      NOW,
+    );
+    expect(plan.ok && plan.patch.editDeliveryDueAt).toEqual(
+      new Date(NOW.getTime() + DAY),
+    );
+    // Without this the previous round's escalation would suppress the new
+    // round's, and the revision would be born overdue.
+    expect(plan.ok && plan.patch.editDeadlineMissedAt).toBeNull();
+    expect(plan.ok && plan.patch.editClaimDueAt).toBeNull();
+  });
+
+  it("APPROVE touches no clock — the creator accepting a cut owes nobody anything", () => {
+    const plan = planFootageTransition(
+      { creativePhase: "FEEDBACK", editorState: "DONE", hasVideo: true },
+      "APPROVE",
+      NOW,
+    );
+    expect(plan.ok && Object.keys(plan.patch)).toEqual([]);
+  });
+
+  it("no transition writes a status or a video pointer", () => {
+    for (const [state, action] of [
+      [{ creativePhase: "FILMING", editorState: "NOT_STARTED", hasVideo: true }, "HAND_OFF"],
+      [{ creativePhase: "FEEDBACK", editorState: "DONE", hasVideo: true }, "REQUEST_REVISION"],
+    ] as const) {
+      const plan = planFootageTransition(state, action, NOW);
+      expect(plan.ok).toBe(true);
+      if (!plan.ok) continue;
+      for (const key of ["status", "videoId", "editedVideoId"]) {
+        expect(Object.keys(plan.patch)).not.toContain(key);
+      }
+    }
   });
 });

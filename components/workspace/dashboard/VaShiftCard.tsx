@@ -101,13 +101,13 @@ export function VaShiftCard() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-center gap-2">
           <CalendarClock className="h-4 w-4 shrink-0 text-themed-dim" aria-hidden />
-          <h2 className="text-heading-3 text-themed">Your shift</h2>
+          <h2 className="text-base font-semibold text-themed">Your shift</h2>
         </div>
         <span className="font-mono text-micro uppercase text-themed-muted">{shift.timezone}</span>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-baseline gap-2">
-        <span className="font-mono text-[20px] font-semibold leading-none tabular-nums text-themed">
+      <div className="mt-3 flex items-baseline gap-2">
+        <span className="nums text-heading-3 text-themed">
           {shift.start} – {shift.end}
         </span>
         {shift.isDefault && (
@@ -141,7 +141,7 @@ export function VaShiftCard() {
       </p>
 
       {sent ? (
-        <p className="mt-4 text-body-sm text-[var(--color-success)]">
+        <p className="text-caption mt-4 text-[var(--color-success)]">
           Change request sent to your admin.
         </p>
       ) : open ? (
@@ -152,14 +152,14 @@ export function VaShiftCard() {
             rows={2}
             maxLength={1000}
             placeholder="What would you like changed? (optional)"
-            className="glass-input w-full px-3 py-2 text-body-sm focus:outline-none"
+            className="w-full rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed placeholder:text-[var(--glass-text-dim)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
           />
           <div className="flex gap-2">
             <button
               type="button"
               disabled={requesting}
               onClick={() => void submitRequest()}
-              className="glass-button-primary inline-flex h-9 items-center gap-1.5 px-4 text-body-sm font-medium disabled:opacity-50"
+              className="glass-button-primary text-control inline-flex min-h-[32px] items-center gap-1.5 px-3 disabled:opacity-50"
             >
               {requesting ? (
                 <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
@@ -183,7 +183,7 @@ export function VaShiftCard() {
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="mt-4 text-body-sm font-medium text-[var(--link)] hover:underline"
+          className="text-caption mt-4 text-[var(--link)] hover:underline"
         >
           Request a change
         </button>

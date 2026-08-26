@@ -8,6 +8,12 @@
  *     so a CRITICAL never waits out the 10-minute window. CRITICALs are fetched
  *     WITHOUT a tight cap (a generous CRITICAL_HARD_CAP only) — a large incident
  *     must NEVER silently drop a CRITICAL beyond a 50-row slice.
+ *   - WARN alerts do NOT notify on their own. Only a WARN that
+ *     `lib/alerts/persistent-warn.ts` judges NON-TRANSIENT (open >= 72 h, or
+ *     >= 50 occurrences, and still firing) is batched into a separate, quieter
+ *     email that re-notifies WEEKLY. Before this existed a WARN reached nobody
+ *     at all, which is how YT_DLP_PIN_STALE fired correctly for 18 days and
+ *     SCRAPE_PROVIDER_PAYMENT_REQUIRED was ignored for 422 occurrences.
  *   - ERROR alerts are batched into ONE digest, deduped on
  *     `health-digest:<windowKey>:<recipient>`. A burst of new ERROR codes (e.g.
  *     a bad deploy throwing 8 codes) becomes a single email, not 8.
@@ -44,8 +50,13 @@ import { prisma } from "@/lib/prisma";
 import {
   sendHealthAlertDigest,
   sendCriticalAlert,
+  sendPersistentWarnDigest,
   type HealthAlertRow,
 } from "@/lib/email/admin-alerts";
+import {
+  persistentWarnWhere,
+  PERSISTENT_WARN_DISPLAY_CAP,
+} from "@/lib/alerts/persistent-warn";
 
 /** Lookback window — slightly wider than the 10-min cadence to avoid gaps. */
 export const DIGEST_LOOKBACK_MS = 11 * 60 * 1000;
@@ -113,6 +124,9 @@ export interface DigestRunResult {
   criticalAlerts: number;
   digestSent: boolean;
   criticalSent: number;
+  /** TRUE count of escalated (non-transient) open WARN alerts eligible to notify. */
+  persistentWarnAlerts: number;
+  warnDigestSent: boolean;
 }
 
 /**
@@ -139,6 +153,7 @@ export async function runHealthAlertDigest(
     code: true,
     message: true,
     occurrenceCount: true,
+    firstSeenAt: true,
     lastSeenAt: true,
     reopenCount: true,
   } as const;
@@ -233,11 +248,57 @@ export async function runHealthAlertDigest(
     }
   }
 
+  // ── Persistent WARNs: the quiet-failure path. A WARN reached NOBODY before
+  // this block existed — not this digest (ERROR+CRITICAL only) and not the admin
+  // badge (red for critical/error only). We do NOT surface every WARN: only the
+  // ones `lib/alerts/persistent-warn.ts` judges non-transient (open >= 72 h, or
+  // >= 50 occurrences, and still firing). Re-notify is WEEKLY, not 6-hourly —
+  // this channel is only useful while it stays readable.
+  //
+  // Deliberately independent of the ERROR path's `lastSeenAt > since` window: a
+  // daily-cadence check like the yt-dlp pin only touches its row once a day, so
+  // gating escalation on an 11-minute lookback would mean the escalation itself
+  // depends on tick alignment. The row being OPEN is the condition; the
+  // `lastDigestedAt` gate inside `persistentWarnWhere` is what stops repeats.
+  const warnWhere = persistentWarnWhere(now);
+  const [warnTotal, warnRows] = await Promise.all([
+    prisma.systemAlert.count({ where: warnWhere }),
+    prisma.systemAlert.findMany({
+      where: warnWhere,
+      // Longest-running first — the oldest silent failure is the one that has
+      // been costing us the longest.
+      orderBy: [{ firstSeenAt: "asc" }],
+      take: PERSISTENT_WARN_DISPLAY_CAP,
+      select: selectFields,
+    }),
+  ]);
+
+  let warnDigestSent = false;
+  if (warnRows.length > 0) {
+    // UTC-day window key: a WARN's `lastSeenAt` keeps advancing, so the ERROR
+    // path's event-bucket key would not be stable across ticks. One email per
+    // UTC day is the belt to `lastDigestedAt`'s braces.
+    const warnWindowKey = now.toISOString().slice(0, 10);
+    const sent = await sendPersistentWarnDigest(
+      warnRows.map(toRow),
+      warnWindowKey,
+      warnTotal,
+      now,
+    );
+    warnDigestSent = sent.some((s) => !s.deduped);
+    await prisma.systemAlert.updateMany({
+      where: { id: { in: warnRows.map((w) => w.id) } },
+      data: { lastDigestedAt: now },
+    });
+  }
+
   return {
     errorAlerts: errorTotal,
     criticalAlerts: criticals.length,
     digestSent,
     criticalSent,
+    persistentWarnAlerts: warnTotal,
+    warnDigestSent,
   };
 }
 
@@ -249,6 +310,7 @@ function toRow(a: {
   code: string;
   message: string;
   occurrenceCount: number;
+  firstSeenAt: Date;
   lastSeenAt: Date;
   reopenCount: number;
 }): HealthAlertRow {
@@ -259,6 +321,7 @@ function toRow(a: {
     code: a.code,
     message: a.message,
     occurrenceCount: a.occurrenceCount,
+    firstSeenAt: a.firstSeenAt,
     lastSeenAt: a.lastSeenAt,
     reopenCount: a.reopenCount,
   };

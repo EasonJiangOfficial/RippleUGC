@@ -4,14 +4,15 @@
  * The creator portfolio has been included free on every plan since 2026-08-08
  * (owner: "For the free portfolio just include that in the plans. It shouldn't
  * cost anything. Remove the $50 or payment thing."). This module is the single
- * write that makes a portfolio permanent; there is no paid variant of it and it
- * never touches Stripe.
+ * write that makes a portfolio permanent on request; there is no paid variant
+ * of it and it never touches Stripe.
  *
- * It exists as a shared helper rather than being inlined because BOTH ownership
- * proofs — a MANAGE magic-link token and an email confirmation from the public
- * relay — must produce EXACTLY the same outcome, including the taken-down
- * restore. Two copies of "flip to PAID and maybe redeploy" is how one of them
- * quietly stops restoring sites.
+ * It is a shared helper rather than being inlined because BOTH ownership proofs
+ * — a MANAGE magic-link token (`/api/portfolio/[id]/keep-forever`) and the
+ * email confirmation from the public relay (`/api/portfolio/[id]/keep`) — must
+ * produce EXACTLY the same outcome, including the taken-down restore. Two
+ * copies of "flip to PAID and maybe redeploy" is how one of them quietly stops
+ * restoring sites.
  *
  * `paidAt` is deliberately LEFT NULL. It means "money changed hands", and none
  * did. Rows that really were charged before this change keep their `paidAt` and
@@ -65,9 +66,8 @@ export async function grantFreePortfolio(
   }
 
   // Atomic compare-and-set on the SAME allowlist: the read above is outside any
-  // lock, so a concurrent lifecycle sweep / webhook could have moved the row.
-  // `count === 0` means someone else won and this call must not enqueue a
-  // second redeploy.
+  // lock, so a concurrent lifecycle sweep could have moved the row. `count === 0`
+  // means someone else won and this call must not enqueue a second redeploy.
   const { count } = await prisma.portfolio.updateMany({
     where: { id: portfolioId, status: { in: [...KEEPABLE] } },
     data: { status: "PAID", takenDownAt: null, purgeAfter: null },

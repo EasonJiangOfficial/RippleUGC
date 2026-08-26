@@ -42,3 +42,23 @@ describe("shouldShowReconnectButton", () => {
     ).toBe(false);
   });
 });
+
+/**
+ * PROVIDER MISMATCH IS NOT BREAKAGE.
+ *
+ * `shouldShowReconnectButton` used to carry a second clause,
+ * `needsProviderReconnect`, which was true for any account stored against an
+ * aggregator other than the one NON_ADMIN_PROVIDER named. On production that
+ * was ten healthy OUTSTAND accounts, all of which publish fine — publishing
+ * routes per-row on ConnectedAccount.provider, never on the env var. The
+ * clause is gone and the predicate takes `tokenExpired` alone.
+ */
+describe("shouldShowReconnectButton — provider is irrelevant", () => {
+  it("hides for a healthy account whatever provider it is stored against", () => {
+    expect(shouldShowReconnectButton({ tokenExpired: false })).toBe(false);
+  });
+
+  it("shows only once the credential has actually failed", () => {
+    expect(shouldShowReconnectButton({ tokenExpired: true })).toBe(true);
+  });
+});

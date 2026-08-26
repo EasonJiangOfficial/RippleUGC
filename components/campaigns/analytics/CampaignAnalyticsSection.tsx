@@ -45,11 +45,11 @@ import type {
   KpiDelta,
 } from "@/lib/community/dashboard-types";
 import {
-  ACCENT,
-  DeltaPill,
   fmtCompact,
   fmtCurrency,
 } from "@/app/community/dashboard/charts/chart-kit";
+import { StatTile } from "@/components/org/StatTile";
+import type { IconMeaning } from "@/lib/design/icon-meaning";
 
 /**
  * The recharts-heavy chart bundle (Trends · Creators · Content) is lazy-loaded
@@ -79,62 +79,12 @@ interface HeroCardSpec {
   label: string;
   value: string;
   icon: ComponentType<{ className?: string }>;
-  /** Accent hue (a `--chart-*` var) for the icon chip + top hairline. */
-  accent: string;
+  /** What the tile is ABOUT — decides the glyph colour. */
+  meaning: IconMeaning;
   /** 30d-vs-prior-30d delta pill; omitted on headcount/earnings cards. */
   delta?: KpiDelta;
-  /** Quiet footnote (e.g. the earnings card's privacy note). */
+  /** The line under the number (e.g. the earnings card's privacy note). */
   note?: string;
-}
-
-/**
- * One hero KPI card. V2.1: depth is structural — a 2px accent edge along the
- * top and a hairline frame. The old blurred corner glow is gone (the spec
- * kills blurs and ambient gradients outright), and so is the tinted icon
- * chip; the accent already reads on the edge, so repeating it behind the glyph
- * was the same signal twice.
- */
-function HeroCard({ card }: { card: HeroCardSpec }) {
-  const Icon = card.icon;
-  return (
-    <div className="chart-card relative flex flex-col overflow-hidden p-5">
-      <span
-        aria-hidden
-        className="absolute inset-x-0 top-0 h-[2px]"
-        style={{ background: card.accent }}
-      />
-
-      <div className="flex items-start justify-between gap-3">
-        <p className="font-mono text-micro uppercase text-themed-muted">
-          {card.label}
-        </p>
-        <Icon className="h-4 w-4 shrink-0 text-themed-muted" />
-      </div>
-
-      <p className="nums mt-3 font-mono text-[28px] font-semibold leading-none tracking-tight text-themed">
-        {card.value}
-      </p>
-
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        {card.delta && (
-          <>
-            <DeltaPill
-              direction={card.delta.direction}
-              deltaPct={card.delta.deltaPct}
-            />
-            <span className="text-body-sm text-themed-muted">
-              {card.delta.deltaPct === null
-                ? "new this period"
-                : "vs. prior 30 days"}
-            </span>
-          </>
-        )}
-        {card.note && (
-          <span className="text-body-sm text-themed-muted">{card.note}</span>
-        )}
-      </div>
-    </div>
-  );
 }
 
 /**
@@ -232,28 +182,30 @@ export function CampaignAnalyticsSection({
       label: "Creators",
       value: fmtCompact(hero.totalCreators),
       icon: Users,
-      accent: ACCENT.members,
-      note: "on this campaign",
+      meaning: "people",
+      note: "on this UGC deal",
     },
     {
       label: "Videos",
       value: fmtCompact(hero.totalVideos),
       icon: Video,
-      accent: ACCENT.videos,
+      meaning: "content",
       delta: hero.deltas.videos,
+      note: "new videos vs. prior 30 days",
     },
     {
       label: "Views",
       value: fmtCompact(hero.totalViews),
       icon: Eye,
-      accent: ACCENT.views,
+      meaning: "performance",
       delta: hero.deltas.views,
+      note: "views in 30d vs. prior 30 days",
     },
     {
       label: "Your earnings",
       value: fmtCurrency(hero.viewerEarnings),
       icon: Wallet,
-      accent: ACCENT.earnings,
+      meaning: "money",
       note: "only visible to you",
     },
   ];
@@ -266,11 +218,18 @@ export function CampaignAnalyticsSection({
         className="flex w-full items-center gap-3 border-b border-[var(--hairline)] px-5 py-4"
         aria-expanded={!collapsed}
       >
-        <BarChart3 aria-hidden className="h-5 w-5 shrink-0 text-themed-muted" />
-        <div className="min-w-0 flex-1 text-left">
-          <h3 className="text-heading-3 text-themed">Campaign analytics</h3>
-          <p className="mt-0.5 text-body-sm text-themed-muted">
-            How this campaign is performing across its{" "}
+        <span
+          aria-hidden
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] text-[var(--link)]"
+        >
+          <BarChart3 className="w-[18px] h-[18px]" />
+        </span>
+        <div className="flex-1 text-left min-w-0">
+          <h3 className="text-[15px] font-semibold tracking-tight text-themed">
+            UGC Deal analytics
+          </h3>
+          <p className="text-xs text-themed-dim mt-0.5">
+            How this UGC deal is performing across its{" "}
             {data.totalCreators === 1
               ? "creator"
               : `${data.totalCreators} creators`}
@@ -287,15 +246,24 @@ export function CampaignAnalyticsSection({
         <div className="p-5 space-y-8">
           {/* Hero KPIs — the viewer's own earnings is the ONLY money here. */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {heroCards.map((card) => (
-              <HeroCard key={card.label} card={card} />
+            {heroCards.map((card, i) => (
+              <StatTile
+                key={card.label}
+                index={i}
+                label={card.label}
+                value={card.value}
+                icon={card.icon}
+                meaning={card.meaning}
+                delta={card.delta}
+                caption={card.note}
+              />
             ))}
           </div>
 
           {/* Solo cohort: analytics still render — flag that peers are absent. */}
           {data.totalCreators <= 1 && (
-            <p className="text-body-sm italic text-themed-muted">
-              It&rsquo;s just you on this campaign so far. Peer comparisons
+            <p className="text-xs text-themed-dim">
+              It&rsquo;s just you on this UGC deal so far. Peer comparisons
               appear as more creators join.
             </p>
           )}
@@ -305,7 +273,7 @@ export function CampaignAnalyticsSection({
           {refetchError && (
             <div
               role="alert"
-              className="flex items-center gap-2 border border-[var(--hairline)] border-l-2 border-l-[var(--color-danger)] px-4 py-2.5 text-body-sm text-[var(--color-danger)]"
+              className="flex items-center gap-2 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_14%,transparent)] px-4 py-2.5 text-sm text-[var(--color-danger)]"
             >
               <AlertCircle className="h-4 w-4 shrink-0" />
               <span>

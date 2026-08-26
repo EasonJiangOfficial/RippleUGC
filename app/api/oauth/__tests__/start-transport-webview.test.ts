@@ -36,6 +36,10 @@ const mockGetProvider = vi.fn();
 vi.mock("@/lib/providers/registry", () => ({
   resolveProviderForNewConnection: (...a: unknown[]) => mockResolveProvider(...a),
   getProvider: (...a: unknown[]) => mockGetProvider(...a),
+  // The Facebook route reads this directly (it hardcodes POST_FOR_ME and so
+  // never calls resolveProviderForNewConnection). PFM here keeps every
+  // assertion in this file about the PFM path meaning exactly what it did.
+  resolveNonAdminProvider: () => "POST_FOR_ME",
 }));
 
 const mockSetPendingAttach = vi.fn();

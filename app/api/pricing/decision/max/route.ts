@@ -49,29 +49,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
 
-  // (Q17) The ULTRA self-serve-checkout block used to run here
-  // (`assertSelfServePlanCheckoutAllowed`). It existed because approval NULLed
-  // `stripeSubscriptionId`, so the `sub_`-prefix "already subscribed" check
-  // below could not see a managed creator and would have let them open a second
-  // checkout on top of a tier they were already comped. With ULTRA deleted, a
-  // managed creator PAYS through exactly this flow — PRO/MAX is what entitles
-  // them now — so blocking them here would stop them subscribing at all.
-
-  // ⚠️ THE PLAN NAME IS NOT PART OF THIS QUESTION. This read
-  // `user.plan === "MAX" && …startsWith("sub_")`, so a user already paying for
-  // PRO failed the first conjunct, passed the guard, and got a SECOND Stripe
-  // subscription — $149 + $349 a month, billed at the same time. Nothing could
-  // clean it up either: `deactivatePro` keys off the single
-  // `stripeSubscriptionId` on the row, so the orphan is invisible to every
-  // automated path and only a human digging through Stripe would find it.
-  //
-  // The only question a checkout route may ask is "does this user ALREADY hold
-  // a real Stripe subscription", and `isRealStripeSubscriptionId` (lib/plan.ts)
-  // is the one authority for it — the same helper /decision/free uses, and now
-  // the same call in all three checkout routes. Its `sub_` prefix is what keeps
-  // the `admin-override` / `dual-account-max` sentinels out of the way, so a
-  // comped account can still buy a plan.
-  if (isRealStripeSubscriptionId(user.stripeSubscriptionId)) {
+  if (user.plan === "MAX" && user.stripeSubscriptionId?.startsWith("sub_")) {
     if (!user.trialDecisionMade) {
       await prisma.user.update({
         where: { id: userId! },

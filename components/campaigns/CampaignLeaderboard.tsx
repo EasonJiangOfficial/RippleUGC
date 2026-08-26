@@ -27,6 +27,9 @@ import {
   DollarSign,
 } from "lucide-react";
 import { TikTokIcon, InstagramIcon } from "@/components/ui/PlatformIcon";
+import { formatHandle } from "@/lib/platform-display";
+import { UserAvatar } from "@/components/ui/UserAvatar";
+import { formatViewCount, formatCompactCount } from "@/lib/format-views";
 
 type View = "creators" | "videos";
 
@@ -72,9 +75,10 @@ const PAGE_SIZE = 5;
 const PAGE_WINDOW = 10; // show at most 10 page buttons at a time
 
 function fmtViews(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
+  if (n < 1_000) return n.toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 function fmtMoney(n: number): string {
@@ -250,7 +254,7 @@ export function CampaignLeaderboard({
       >
         <span
           aria-hidden
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_14%,transparent)] text-[var(--color-warning)]"
         >
           <Trophy className="w-[18px] h-[18px]" />
         </span>
@@ -303,7 +307,7 @@ export function CampaignLeaderboard({
               {Array.from({ length: 5 }).map((_, i) => (
                 <div
                   key={i}
-                  className="flex items-center gap-3 px-5 py-3 animate-pulse"
+                  className="flex items-center gap-3 px-4 py-2.5 animate-pulse"
                 >
                   <div className="w-7 h-7 rounded-full bg-themed-hover" />
                   <div className="w-8 h-8 rounded-full bg-themed-hover" />
@@ -330,7 +334,7 @@ export function CampaignLeaderboard({
               <ul className="divide-y divide-themed">
                 {creatorRowDetail === "detailed" && (
                   <li
-                    className={`min-w-[680px] grid ${detailedGridCols(showMoney)} items-center gap-3 px-5 py-2.5 text-[11px] font-medium uppercase tracking-wide text-themed-dim`}
+                    className={`min-w-[680px] grid ${detailedGridCols(showMoney)} items-center gap-3 px-4 py-2 text-[11px] font-medium uppercase tracking-wide text-themed-dim`}
                   >
                     <span />
                     <span />
@@ -472,26 +476,19 @@ export function CampaignLeaderboard({
 // ─── Row renderers ───────────────────────────────────────────────────────
 
 function CreatorAvatar({ entry }: { entry: CreatorEntry }) {
-  if (entry.image) {
-    return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
-        src={entry.image}
-        alt={entry.name ?? "Creator"}
-        className="w-9 h-9 rounded-full object-cover"
-      />
-    );
-  }
   return (
-    <div className="w-9 h-9 rounded-full surface-secondary flex items-center justify-center text-xs font-bold text-themed-muted">
-      {(entry.name ?? "?")[0]?.toUpperCase()}
-    </div>
+    <UserAvatar
+      image={entry.image}
+      name={entry.name}
+      alt={entry.name ?? "Creator"}
+      className="h-9 w-9 shrink-0 rounded-full"
+    />
   );
 }
 
 function CreatorRowCompact({ entry }: { entry: CreatorEntry }) {
   return (
-    <div className="w-full flex items-center gap-3 px-5 py-3 hover:bg-themed-hover transition-colors text-left">
+    <div className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-themed-hover transition-colors text-left">
       <RankBadge rank={entry.rank} />
       <CreatorAvatar entry={entry} />
       <div className="flex-1 min-w-0">
@@ -513,11 +510,11 @@ function CreatorRowCompact({ entry }: { entry: CreatorEntry }) {
         )}
       </div>
       <div className="flex flex-col items-end">
-        <div className="flex items-center gap-1 text-sm font-semibold text-themed">
+        <div className="flex items-center gap-1 text-sm font-semibold text-themed tabular-nums">
           <Eye className="w-3.5 h-3.5 text-themed-dim" />
           {fmtViews(entry.totalViews)}
         </div>
-        <span className="text-[11px] text-themed-dim">
+        <span className="text-[11px] text-themed-dim tabular-nums">
           {entry.videoCount} {entry.videoCount === 1 ? "video" : "videos"}
         </span>
       </div>
@@ -536,7 +533,7 @@ function VideoRow({ entry }: { entry: VideoEntry }) {
       })
     : "";
   return (
-    <div className="flex items-center gap-3 px-5 py-3 hover:bg-themed-hover transition-colors">
+    <div className="flex items-center gap-3 px-4 py-2.5 hover:bg-themed-hover transition-colors">
       <RankBadge rank={entry.rank} />
       {/* Thumbnail card (or gradient fallback) with platform badge */}
       <div className="relative h-14 w-20 shrink-0 overflow-hidden rounded-lg border border-themed surface-secondary">
@@ -561,13 +558,13 @@ function VideoRow({ entry }: { entry: VideoEntry }) {
           {caption}
         </p>
         <p className="mt-0.5 text-[11px] text-themed-dim truncate">
-          {entry.creatorName ?? "Unknown Creator"} · @{entry.username}
+          {entry.creatorName ?? "Unknown Creator"} · {formatHandle(entry.username)}
           {relTime ? ` · ${relTime}` : ""}
         </p>
       </div>
-      <div className="flex items-center gap-1 text-sm font-semibold text-themed shrink-0">
+      <div className="flex items-center gap-1 text-sm font-semibold text-themed shrink-0 tabular-nums">
         <Eye className="w-3.5 h-3.5 text-themed-dim" />
-        {fmtViews(entry.views)}
+        {formatViewCount(entry.views)}
       </div>
       {entry.postUrl && (
         <ExternalLink className="w-3.5 h-3.5 text-themed-dim shrink-0" />
@@ -585,7 +582,7 @@ function CreatorRowDetailed({
 }) {
   return (
     <div
-      className={`w-full min-w-[680px] grid ${detailedGridCols(showMoney)} items-center gap-3 px-5 py-3 hover:bg-themed-hover transition-colors text-left`}
+      className={`w-full min-w-[680px] grid ${detailedGridCols(showMoney)} items-center gap-3 px-4 py-2.5 hover:bg-themed-hover transition-colors text-left`}
     >
       <RankBadge rank={entry.rank} />
       <CreatorAvatar entry={entry} />

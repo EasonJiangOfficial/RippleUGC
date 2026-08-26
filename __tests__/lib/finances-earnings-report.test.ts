@@ -205,7 +205,7 @@ describe("buildEarningsCsv", () => {
   it("keeps the header row intact", () => {
     const csv = buildEarningsCsv([makeRow()], []);
     expect(csv.split("\n")[0]).toBe(
-      "Date,Campaign,Description,Views,Base Pay,Bonus,Total Earned,Tier",
+      "Date,UGC Deal,Description,Views,Base Pay,Bonus,Total Earned,Tier",
     );
   });
 

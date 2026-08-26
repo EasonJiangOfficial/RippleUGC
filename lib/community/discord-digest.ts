@@ -1,6 +1,15 @@
 /**
  * Daily per-creator Discord digest — composition core (pure-ish; server-only).
  *
+ * ── WHAT THE RUNDOWN SHOWS (owner, 2026-08-18) ──────────────────────────────
+ * Five sections, in this order, and nothing else: roadmap items (only when the
+ * creator has some), projected income this month, projected income today, the
+ * videos to film today per deal, and weekly goals. Views, "posted yesterday",
+ * the Wins / breakout-post section, the to-do list and the attached summary
+ * card were all cut deliberately — do not re-add one because it "looks empty".
+ * `totalViews` is still GATHERED (the worker snapshots it for continuity) but
+ * is never rendered.
+ *
  * `buildCreatorDigest` gathers ONE creator's day-over-day numbers by reusing the
  * exact helpers the dashboards use (so the digest reconciles with what the
  * leader sees):
@@ -32,12 +41,16 @@ import { getSelfTodosForCreator } from "@/lib/community/self-todos";
 import { getWeeklyGoalsForCreator } from "@/lib/community/weekly-goals";
 import { getMemberRoadmapProgressForLeader } from "@/lib/community/roadmap";
 import {
+  projectCreatorIncome,
+  type CreatorIncomeProjection,
+} from "@/lib/finances/creator-projection";
+import {
   ensureDailyRows,
   localDayWindowUtc,
 } from "@/lib/posts/ensure-daily-rows";
 import { TREND_ALERT_GROUP } from "@/lib/alerts/creator-trends/catalog";
 import { sendDigestMessage } from "@/lib/messaging/discord";
-import { renderDigestCardImage } from "@/lib/community/digest-card-image";
+import { formatCompact } from "@/lib/community/digest-compact";
 import type { DiscordEmbed, DiscordEmbedField } from "@/lib/messaging/discord";
 
 const DAY_MS = 86_400_000;
@@ -162,6 +175,14 @@ export interface CreatorDigestData {
   readonly roadmapOverdue: readonly string[];
   readonly wins: readonly DigestWin[];
   readonly videosTodayByBrand: readonly DigestBrandVideoGroup[];
+  /**
+   * Projected income (month + today) from `projectCreatorIncome` — the SAME
+   * `buildProjection` the creator's finances page runs, so the two numbers
+   * cannot disagree. null when it is UNDERIVABLE (no creator campaigns, or no
+   * base pay rate on any of them); the embed then omits both lines rather than
+   * printing $0, which would read as "you will earn nothing".
+   */
+  readonly income: CreatorIncomeProjection | null;
   /** Roadmap rollup, or null when the org has no published roadmap. */
   readonly roadmap: {
     readonly itemsLeft: number;
@@ -323,7 +344,7 @@ export async function buildCreatorDigest({
   const todosAndWeeklyGoalsEnabled =
     await isTodosAndWeeklyGoalsEnabledForOrg(brandId);
 
-  const [allTime, yesterdayWindow, snapshots, leaderTodos, selfTodos, weeklyGoals, roadmap, wins, videosTodayByBrand] =
+  const [allTime, yesterdayWindow, snapshots, leaderTodos, selfTodos, weeklyGoals, roadmap, wins, videosTodayByBrand, income] =
     await Promise.all([
       aggregateMemberViewStats([creatorId], undefined, scopeBrandId),
       aggregateMemberViewStats(
@@ -352,6 +373,7 @@ export async function buildCreatorDigest({
       getMemberRoadmapProgressForLeader(brandId, creatorId, now),
       getCreatorWins(brandId, creatorId),
       getVideosDueTodayByBrand(creatorId, now, scopeBrandId),
+      projectCreatorIncome(creatorId, now, scopeBrandId),
     ]);
 
   const totalViews = allTime.byCreator.get(creatorId)?.totalViews ?? 0;
@@ -411,12 +433,14 @@ export async function buildCreatorDigest({
       }
     : null;
 
+  // Only the five sections the rundown actually RENDERS may justify a send.
+  // Views, videos posted, wins and to-dos no longer appear in the message, so
+  // they must not trigger one either — that would deliver an income-only embed
+  // repeating the same two numbers every day. Projected income alone is
+  // likewise not news: it is the same ceiling daily. Nothing to show → the
+  // worker skips the send entirely (no empty message ever goes out).
   const hasContent =
-    videosYesterday > 0 ||
-    (viewsDelta !== null && viewsDelta > 0) ||
-    openTodos.length > 0 ||
     openWeeklyGoals.length > 0 ||
-    wins.length > 0 ||
     videosTodayByBrand.some((g) => g.totalDue > 0) ||
     roadmapDueToday.length > 0 ||
     roadmapOverdue.length > 0 ||
@@ -440,6 +464,7 @@ export async function buildCreatorDigest({
     roadmapOverdue,
     wins,
     videosTodayByBrand,
+    income,
     roadmap: roadmapRollup,
   };
 }
@@ -641,28 +666,12 @@ export async function deliverCreatorDigest(
   data: CreatorDigestData,
   now: Date = new Date(),
 ): Promise<void> {
-  const embed = formatDigestEmbed(data, conn.orgName, now);
-  const transport = { botAccessToken: conn.botToken, channelId };
-  // A card render failure (fonts missing/unparseable, resvg crash) must NEVER
-  // ship a blank image (glyphless PNGs went out silently before) and must not
-  // block the digest either — degrade to the text-only embed and log loudly.
-  let card: Uint8Array | null = null;
-  try {
-    card = await renderDigestCardImage(data, conn.orgName);
-  } catch (err) {
-    console.error(
-      `[discord-digest] summary-card render failed for creator ${data.creatorId} — sending text-only digest:`,
-      err instanceof Error ? err.message : err,
-    );
-  }
-  if (!card) {
-    await sendDigestMessage(transport, embed);
-    return;
-  }
+  // TEXT ONLY. The summary-card attachment was removed on the owner's
+  // instruction ("remove the graphic thing attached"), so no file and no
+  // embed.image ever ride along.
   await sendDigestMessage(
-    transport,
-    { ...embed, image: { url: "attachment://digest-card.png" } },
-    { filename: "digest-card.png", bytes: card, contentType: "image/png" },
+    { botAccessToken: conn.botToken, channelId },
+    formatDigestEmbed(data, conn.orgName, now),
   );
 }
 
@@ -699,45 +708,36 @@ export async function sendCreatorDigestNow({
   }
 }
 
-/** Compact number for a chat message: 812 · 3.9K · 10.9M. Server-safe (no
- *  "use client" import — calling a client-module formatter from the worker/route
- *  would throw at runtime). */
-export function formatCompact(n: number): string {
-  const v = Math.max(0, Math.round(n));
-  if (v < 1000) return String(v);
-  // Guard at 999_500 (not 1_000_000) so a value that would round to "1000K"
-  // (e.g. 999_999) promotes into the M branch → "1M".
-  if (v < 999_500) return `${(v / 1000).toFixed(1)}K`.replace(".0K", "K");
-  return `${(v / 1_000_000).toFixed(1)}M`.replace(".0M", "M");
-}
 
 /** Discord embed-field values cap at 1024 chars. */
 function clampField(value: string): string {
   return value.length > 1024 ? `${value.slice(0, 1023)}…` : value;
 }
 
-/** One-line qualitative read on the view delta vs the creator's recent baseline,
- *  or null when there wasn't enough history to make an honest call (→ no line). */
-function performanceLine(p: ViewPerformance | null): string | null {
-  switch (p) {
-    case "up":
-      return "📈 Doing well, up on your recent average";
-    case "flat":
-      return "➡️ About the same as your recent average";
-    case "down":
-      return "📉 Down on your recent average";
-    default:
-      return null;
-  }
-}
-
 /** Discord blurple — matches the approval embeds. */
 const DIGEST_COLOR = 0x5865f2;
 
+/** Whole dollars when the amount is whole, cents otherwise. */
+function money(n: number): string {
+  return n.toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: Number.isInteger(n) ? 0 : 2,
+    maximumFractionDigits: 2,
+  });
+}
+
 /**
- * Turn digest data into a Discord embed. Pure. Sections with no data are
- * omitted (no empty "0 to-dos" clutter); views + posted always render since
- * buildCreatorDigest only returns non-null when there's something to show.
+ * Turn digest data into a Discord embed. Pure.
+ *
+ * FIVE sections, in this fixed order (owner, 2026-08-18), each omitted when it
+ * has no data: roadmap, projected income this month, projected income today,
+ * videos to film today per deal, weekly goals. Nothing else belongs here — see
+ * the module docstring for what was cut and why.
+ *
+ * Every section can be absent at once (the worker will not send in that case;
+ * only the leader's manual "send test digest" reaches here empty), so a single
+ * neutral line stands in rather than an embed with no fields.
  */
 export function formatDigestEmbed(
   d: CreatorDigestData,
@@ -751,44 +751,8 @@ export function formatDigestEmbed(
   });
   const fields: DiscordEmbedField[] = [];
 
-  const viewLine =
-    d.viewsDelta === null
-      ? `${formatCompact(d.totalViews)} total`
-      : `+${formatCompact(d.viewsDelta)} since yesterday · ${formatCompact(d.totalViews)} total`;
-  const perfLine = performanceLine(d.viewPerformance);
-  fields.push({
-    name: "👀 Views",
-    value: perfLine ? `${viewLine}\n${perfLine}` : viewLine,
-  });
-
-  if (d.videosYesterday > 0) {
-    fields.push({
-      name: "🎬 Posted yesterday",
-      value: d.videosYesterday === 1 ? "1 video" : `${d.videosYesterday} videos`,
-    });
-  }
-
-  if (d.videosTodayByBrand.length > 0) {
-    const lines: string[] = [];
-    for (const g of d.videosTodayByBrand) {
-      const campLines = g.campaigns.map(
-        (c) => `  • ${c.name}: ${c.dueToday} of ${c.dailyTarget} left today`,
-      );
-      lines.push(`**${g.brandLabel}** (${g.totalDue} total)`, ...campLines);
-    }
-    fields.push({
-      name: "📹 Videos to film today",
-      value: clampField(lines.join("\n")),
-    });
-  }
-
-  if (d.wins.length > 0) {
-    const lines = d.wins
-      .slice(0, 4)
-      .map((w) => `🏆 **${w.title}**\n${w.message}`);
-    fields.push({ name: "Wins", value: clampField(lines.join("\n\n")) });
-  }
-
+  // 1. Roadmap — ONLY when the creator actually has items. No roadmap, or a
+  //    finished one, renders NO section at all (not an empty heading).
   if (d.roadmapDueToday.length > 0 || d.roadmapOverdue.length > 0) {
     const lines: string[] = [];
     if (d.roadmapDueToday.length > 0) {
@@ -804,14 +768,37 @@ export function formatDigestEmbed(
     const parts: string[] = [];
     if (d.roadmap.totalSteps > 0) {
       const position = `Step ${d.roadmap.currentStep} of ${d.roadmap.totalSteps}`;
-      parts.push(
-        d.roadmap.nextTitle ? `${position}: ${d.roadmap.nextTitle}` : position,
-      );
+      parts.push(d.roadmap.nextTitle ? `${position}: ${d.roadmap.nextTitle}` : position);
     }
     parts.push(`${d.roadmap.itemsLeft} step${d.roadmap.itemsLeft === 1 ? "" : "s"} left`);
     fields.push({ name: "🗺️ Roadmap", value: clampField(parts.join("\n")) });
   }
 
+  // 2 + 3. Projected income. Both lines appear together or not at all: a null
+  //    income means the number is UNDERIVABLE (no deals, or no rate set), and a
+  //    made-up or $0 figure here is worse than no figure. The copy states what
+  //    the number is — a ceiling from the rate on the deal, not a forecast.
+  if (d.income) {
+    fields.push({
+      name: "💰 Projected income this month",
+      value: `${money(d.income.monthly)}\nIf you post every video on every deal. Base pay only, so bonuses and CPM are not counted.`,
+    });
+    fields.push({ name: "💵 Projected income today", value: money(d.income.daily) });
+  }
+
+  // 4. Videos to film today, per deal.
+  if (d.videosTodayByBrand.length > 0) {
+    const lines: string[] = [];
+    for (const g of d.videosTodayByBrand) {
+      const campLines = g.campaigns.map(
+        (c) => `  • ${c.name}: ${c.dueToday} of ${c.dailyTarget} left today`,
+      );
+      lines.push(`**${g.brandLabel}** (${g.totalDue} total)`, ...campLines);
+    }
+    fields.push({ name: "📹 Videos to film today", value: clampField(lines.join("\n")) });
+  }
+
+  // 5. Weekly goals.
   if (d.openWeeklyGoals > 0) {
     const wgLines: string[] = [];
     if (d.weeklyGoalsDueToday.length > 0) {
@@ -823,31 +810,18 @@ export function formatDigestEmbed(
     fields.push({ name: "🎯 Weekly goals", value: clampField(wgLines.join("\n")) });
   }
 
-  if (d.openTodos > 0) {
-    const lines: string[] = [];
-    if (d.dueToday.length > 0) {
-      lines.push(...d.dueToday.slice(0, 5).map((t) => `• ${t}`));
-      if (d.dueToday.length > 5) {
-        lines.push(`…and ${d.dueToday.length - 5} more due today`);
-      }
-    }
-    if (d.overdueTodos > 0) lines.push(`⚠️ ${d.overdueTodos} to-do overdue`);
-    fields.push({ name: "✅ To-dos", value: clampField(lines.join("\n")) });
-  }
-
-  if (fields.length === 1) {
-    fields.push({
-      name: "📋 Today",
-      value: "You're caught up. See the summary card above for your plan.",
-    });
+  if (fields.length === 0) {
+    fields.push({ name: "📋 Today", value: "Nothing due today. Enjoy it." });
   }
 
   return {
-    title: `Your daily rundown, ${dateLabel}`,
-    description:
-      "Here's your plan for today across every brand you're working with.",
+    title: `Your daily rundown · ${dateLabel}`,
+    description: "Here's your plan for today across every brand you're working with.",
     color: DIGEST_COLOR,
     fields,
     footer: { text: `${orgName} · RippleUGC` },
   };
 }
+
+/** Re-exported for existing callers; the ladder lives in digest-compact.ts. */
+export { formatCompact };

@@ -23,6 +23,7 @@ import {
   hasCpmValues,
   type PayStructureValues,
 } from "@/components/campaigns/PayStructureForm";
+import { formatCompactCount } from "@/lib/format-views";
 
 export interface CampaignPayInfo extends PayStructureValues {
   id: string;
@@ -34,9 +35,10 @@ function fmtMoney(n: number): string {
   return n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 }
 function fmtViews(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
-  return n.toLocaleString();
+  if (n < 1_000) return n.toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n).replace(/\.0(?=[KMB]$)/, "");
 }
 
 function paySummary(info: CampaignPayInfo): string {
@@ -111,7 +113,7 @@ export function CampaignPayEditor({
         <button
           type="button"
           onClick={() => setEditing(true)}
-          title="Edit this campaign's pay structure"
+          title="Edit this UGC deal's pay structure"
           aria-label="Edit pay structure"
           className="inline-flex shrink-0 items-center gap-1 border border-[var(--border-strong)] px-2 py-1 text-themed-muted transition-colors duration-state ease-state hover:text-themed"
         >

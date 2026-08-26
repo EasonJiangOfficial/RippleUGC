@@ -51,33 +51,7 @@ import { recordAlert, resolveAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { shouldSuppressUnchangedSetAlert } from "@/lib/alerts/unchanged-set-suppression";
 import { hasActiveProductionMarker } from "@/lib/posts/active-production-marker";
-// ⛔ Ripple V2 (spec Q4). PRO/MAX posts are handed to a staff-operated Google
-// Sheet and a HUMAN publishes them; Ripple's own pipeline must never pick them
-// up. This sweep is the single most dangerous place for that to go wrong: it
-// finds any SCHEDULED row with a video and targets and re-enqueues a publish
-// job WITHOUT consulting `resolvePublishDestination`, so without this filter a
-// handed-off post is dragged back onto the publish queue within ~2 minutes and
-// auto-publishes to the platforms. `NOT_HANDED_OFF_WHERE` is `publishHandoff:
-// null` — the state of every row that exists today and of every LITE/FREE/ADMIN
-// row forever — so adding it changes nothing for anyone but PRO/MAX.
-import {
-  NOT_HANDED_OFF_WHERE,
-  resolvePublishDestination,
-} from "@/lib/scheduling/destination";
-// ⛔ Ripple V2 (owner 2026-08-04). A post whose creator asked for AUTO EDITING
-// must not publish until the edit is delivered, attached, and approved — and,
-// once those clear, must not publish at a time that has already gone by. This
-// sweep is the single most dangerous place for that to go wrong, and unlike the
-// handoff case it is not a theoretical risk: the composer's Plan path commits a
-// videoless row that NEVER gets a publish job (`canEnqueue` requires a video),
-// and `addDeliveredEditToPlanner` attaches the delivered cut without enqueuing
-// anything. So THIS SWEEP IS THE ONLY THING THAT EVER PUSHES SUCH A ROW TOWARD
-// PUBLISHING — it sees (SCHEDULED, past due, has video, has targets) and
-// re-enqueues within ~2 minutes, which is exactly how an unapproved machine cut
-// would reach the platforms. `NOT_EDIT_GATED_WHERE` is a `NOT EXISTS` over
-// EditRequest.scheduledPostId (already indexed), and it is a no-op for every row
-// with no auto-edit request — which is every row in production today.
-import { NOT_EDIT_GATED_WHERE } from "@/lib/posts/edit-gates";
+import { isPostingPaused } from "@/lib/posting/maintenance";
 
 // Re-exported for existing importers (lib/drive/recover-targetless-shells.ts,
 // scripts/cleanup-abandoned-shells.ts) — the implementation itself now lives
@@ -262,6 +236,15 @@ export async function reEnqueueScheduledPublish(opts: {
   reason: string;
 }): Promise<boolean> {
   const { postId, expectedPublishJobId, scheduledAt, now, reason } = opts;
+
+  // POSTING MAINTENANCE MODE: while publishing is paused the worker skips
+  // every job anyway, so re-enqueuing would only churn `publishJobId` and
+  // write a WARN PostLog per row per tick (hundreds of rows x a tick every
+  // few minutes). Returning false leaves the row exactly as it is — still
+  // SCHEDULED, still overdue — so the very next sweep after the switch flips
+  // off recovers it normally. Nothing is lost; recovery is deferred.
+  if (isPostingPaused()) return false;
+
   const newJobId = `post-${postId}-recover-${now}`;
 
   // CAS: only claim a row still SCHEDULED with the publishJobId we saw. This is

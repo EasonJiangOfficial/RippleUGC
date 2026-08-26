@@ -84,12 +84,12 @@ export interface WizardShellProps {
 export function WizardShell({ step, children, onSkip, skipping }: WizardShellProps) {
   const label = WIZARD_STEPS[step - 1]?.label ?? "";
   return (
-    <div className="min-h-screen bg-[var(--background)] flex flex-col">
-      {/* Top bar — solid, hairline-ruled. V2.1 retires the blurred bar. */}
-      <div className="sticky top-0 z-40 border-b border-[var(--hairline)] bg-[var(--background)]">
+    <div className="min-h-screen bg-gray-50 dark:bg-[var(--background)] flex flex-col">
+      {/* Top bar */}
+      <div className="sticky top-0 z-40 border-b border-themed bg-[var(--surface)]">
         <div className="mx-auto max-w-3xl px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
-          <span className="text-body-sm font-medium text-themed hidden sm:inline">
-            Set up your first campaign
+          <span className="text-sm font-semibold text-themed hidden sm:inline">
+            Set up your first UGC deal
           </span>
           <ProgressRail current={step} />
           {/* The step label is micro CAPS with +8% tracking, which is wider than

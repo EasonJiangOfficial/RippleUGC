@@ -117,7 +117,7 @@ export async function POST(
       return NextResponse.json(
         {
           error:
-            "Posts without a campaign can't be linked into a group. Assign the account to a campaign first.",
+            "Posts without a UGC deal can't be linked into a group. Assign the account to a UGC deal first.",
         },
         { status: 409 },
       );
@@ -126,7 +126,7 @@ export async function POST(
       return NextResponse.json(
         {
           error:
-            "This post belongs to a different campaign than the group: a unified video can only hold posts from one campaign.",
+            "This post belongs to a different UGC deal than the group: a unified video can only hold posts from one UGC deal.",
         },
         { status: 409 },
       );

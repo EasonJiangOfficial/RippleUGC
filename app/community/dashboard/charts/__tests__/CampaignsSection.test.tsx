@@ -5,7 +5,7 @@
  * Owner: "on the community page this doesn't make sense — get rid of this" →
  * the Brand-breakdown card ("Brand breakdown / Views by brand members work
  * with") is REMOVED from the community variant, and the two remaining small
- * cards (Creators per campaign · Campaign leaderboard) reflow to a 2-up row
+ * cards (Creators per UGC deal · UGC Deal leaderboard) reflow to a 2-up row
  * so NO empty grid cell is left behind.
  *
  * recharts + framer-motion are stubbed; the real gating/render logic runs.
@@ -108,10 +108,10 @@ describe("CampaignsSection — community variant after the Brand-breakdown remov
 
   it("keeps the remaining cards and reflows them to a 2-up row (no empty cell)", () => {
     render(<CampaignsSection campaigns={campaigns()} />);
-    expect(screen.getByText("Campaign performance")).toBeTruthy();
-    const creatorsCard = screen.getByText("Creators per campaign");
+    expect(screen.getByText("UGC Deal performance")).toBeTruthy();
+    const creatorsCard = screen.getByText("Creators per UGC deal");
     expect(creatorsCard).toBeTruthy();
-    expect(screen.getByText("Campaign leaderboard")).toBeTruthy();
+    expect(screen.getByText("UGC Deal leaderboard")).toBeTruthy();
 
     // The small-cards grid is a deliberate 2-up — a 3-up with two cards would
     // leave the removed card's cell as an empty gap (owner report).
@@ -132,9 +132,9 @@ describe("CampaignsSection — community variant after the Brand-breakdown remov
         }}
       />,
     );
-    expect(screen.getByText("No campaign activity yet")).toBeTruthy();
-    expect(screen.getByText("No campaigns yet")).toBeTruthy();
-    expect(screen.getByText("No ranked campaigns yet")).toBeTruthy();
+    expect(screen.getByText("No UGC deal activity yet")).toBeTruthy();
+    expect(screen.getByText("No UGC deals yet")).toBeTruthy();
+    expect(screen.getByText("No ranked UGC deals yet")).toBeTruthy();
     expect(screen.queryByText("Brand breakdown")).toBeNull();
   });
 });

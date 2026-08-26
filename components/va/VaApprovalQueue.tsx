@@ -102,17 +102,19 @@ export function VaApprovalQueue() {
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6">
-      <PageHeader
-        className="mb-5"
-        icon={ClipboardCheck}
-        title="Approvals"
-        description="Review each day's cut from your creators. Approving schedules the post; needs-changes sends it back to the editor. For brand-sponsored posts you can also share the cut to the brand first."
-      />
+      <header className="mb-5">
+        <h1 className="text-body-sm text-themed">Approvals</h1>
+        <p className="mt-1 text-sm text-themed-muted">
+          Review each day&apos;s cut from your creators. Approving schedules the
+          post; needs-changes sends it back to the editor. For brand-sponsored
+          posts you can also share the cut to the brand first.
+        </p>
+      </header>
 
       {actionError && (
         <div
           role="alert"
-          className="mb-4 flex items-start gap-2 border border-[var(--color-danger)] px-3 py-2 text-body-sm text-[var(--color-danger)]"
+          className="mb-4 flex items-start gap-2 rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-sm text-[var(--color-danger)]"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{actionError}</span>
@@ -132,7 +134,7 @@ export function VaApprovalQueue() {
           <button
             type="button"
             onClick={() => void load()}
-            className="text-body-sm font-medium text-[var(--link)] hover:underline"
+            className="text-sm font-medium text-[var(--color-primary)] hover:underline"
           >
             Try again
           </button>

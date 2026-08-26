@@ -59,6 +59,8 @@ export interface HealthAlertRow {
   occurrenceCount: number;
   lastSeenAt: Date;
   reopenCount?: number;
+  /** Only needed by the persistent-WARN email (drives "open for N days"). */
+  firstSeenAt?: Date;
 }
 
 const SEVERITY_RANK: Record<string, number> = {
@@ -81,6 +83,7 @@ function worstSeverity(alerts: ReadonlyArray<HealthAlertRow>): string {
 function severityColor(sev: string): string {
   if (sev === "CRITICAL") return CRIT_COLOR;
   if (sev === "ERROR") return WARN_COLOR;
+  if (sev === "WARN") return WARN_COLOR;
   return UNKNOWN_COLOR;
 }
 
@@ -531,6 +534,105 @@ export async function sendAnomalyAlert(
   for (const to of recipients) {
     const res = await enqueueEmail({
       messageKey: `anomaly:${input.code}:${entityId}:${windowKey}:${to}`,
+      to,
+      subject,
+      html,
+    });
+    out.push({ to, deduped: res.deduped });
+  }
+  return out;
+}
+
+// ─── Persistent-WARN digest (the quiet-failure path) ────────────────────────
+//
+// A WARN never used to reach anybody: the health digest selects ERROR+CRITICAL
+// only. That is how YT_DLP_PIN_STALE fired correctly for 18 days and how
+// SCRAPE_PROVIDER_PAYMENT_REQUIRED was ignored for 422 occurrences. This email
+// carries ONLY the WARNs that `lib/alerts/persistent-warn.ts` judges to be no
+// longer transient, and it re-notifies weekly, not every tick — the whole point
+// is that it stays readable.
+
+/**
+ * Build the persistent-WARN email HTML + subject. Pure — exported for tests.
+ * `now` is injectable so the "open for N days" copy is deterministic.
+ */
+export function buildPersistentWarnEmail(
+  alerts: ReadonlyArray<HealthAlertRow>,
+  totalCount: number = alerts.length,
+  now: Date = new Date(),
+): { subject: string; html: string } {
+  const total = Math.max(totalCount, alerts.length);
+  const overflow = total - alerts.length;
+  const subject = `[RippleUGC] ${total} warning(s) still open and not clearing`;
+
+  const rows = alerts
+    .map((a) => {
+      const days = a.firstSeenAt ? openDaysForEmail(a.firstSeenAt, now) : null;
+      const openLabel =
+        days === null
+          ? ""
+          : `open ${days} day${days === 1 ? "" : "s"}`;
+      const seen = a.lastSeenAt.toISOString().replace("T", " ").slice(0, 19);
+      return `
+    <tr style="border-top:1px solid #f4f4f5;">
+      <td style="padding:8px 8px;vertical-align:top;"><span style="display:inline-block;padding:2px 8px;border-radius:6px;background:${WARN_COLOR};color:#fff;font-size:11px;font-weight:600;">WARN</span></td>
+      <td style="padding:8px 8px;vertical-align:top;font-size:13px;color:#3f3f46;">
+        <strong>${escapeHtml(a.source)}</strong> · ${escapeHtml(a.code)}<br/>
+        <span style="color:#71717a;">${escapeHtml(a.message.slice(0, 240))}</span>
+      </td>
+      <td style="padding:8px 8px;vertical-align:top;font-size:12px;color:#71717a;white-space:nowrap;">${openLabel ? `${escapeHtml(openLabel)}<br/>` : ""}×${a.occurrenceCount}<br/>${escapeHtml(seen)} UTC</td>
+    </tr>`;
+    })
+    .join("");
+
+  const moreLine =
+    overflow > 0
+      ? `<p style="color:#71717a;font-size:12px;margin:10px 0 0;text-align:center;">…and ${overflow} more, showing the ${alerts.length} longest-running. <a href="${escapeHtml(APP_URL)}/admin?tab=system-health&amp;severity=WARN" style="color:${ACCENT};">Open System Health</a> for the full list.</p>`
+      : "";
+
+  const html = shell(`
+    <div style="display:inline-block;padding:4px 12px;border-radius:8px;background:${WARN_COLOR};color:#fff;font-size:12px;font-weight:700;letter-spacing:0.05em;">WARN · NOT CLEARING</div>
+    <h1 style="font-size:20px;margin:12px 0 8px;">Warnings that are not going away</h1>
+    <p style="color:#52525b;margin:0 0 16px;line-height:1.6;font-size:14px;">
+      ${total} warning(s) have stayed open long enough, or repeated often enough, that they are no longer routine. Nothing here pages you. Each one needs a person to look once, then either fix it or resolve the row.
+    </p>
+    <table style="width:100%;border-collapse:collapse;">
+      <thead><tr><th style="text-align:left;padding:6px 8px;font-size:11px;color:#a1a1aa;text-transform:uppercase;">Sev</th><th style="text-align:left;padding:6px 8px;font-size:11px;color:#a1a1aa;text-transform:uppercase;">Source · Code · Message</th><th style="text-align:left;padding:6px 8px;font-size:11px;color:#a1a1aa;text-transform:uppercase;">Age · Count · Last seen</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    ${moreLine}
+    <p style="color:#a1a1aa;font-size:12px;margin-top:18px;line-height:1.6;">You get this at most once a week per warning. Resolving the row in System Health stops it until the condition comes back.</p>
+    <div style="text-align:center;margin:24px 0 4px;">
+      <a href="${escapeHtml(APP_URL)}/admin?tab=system-health&amp;severity=WARN" style="display:inline-block;background:${WARN_COLOR};color:#fff;padding:12px 24px;border-radius:10px;text-decoration:none;font-weight:600;font-size:14px;">Open System Health</a>
+    </div>
+  `);
+  return { subject, html };
+}
+
+/** Local copy of the open-days helper so this module stays Prisma-free. */
+function openDaysForEmail(firstSeenAt: Date, now: Date): number {
+  const ms = now.getTime() - firstSeenAt.getTime();
+  if (!Number.isFinite(ms) || ms < 0) return 0;
+  return Math.floor(ms / (24 * 60 * 60 * 1000));
+}
+
+/**
+ * Enqueue ONE persistent-WARN email per admin recipient, deduped on
+ * `health-warn:<windowKey>:<recipient>`. No-op when there is nothing escalated.
+ */
+export async function sendPersistentWarnDigest(
+  alerts: ReadonlyArray<HealthAlertRow>,
+  windowKey: string,
+  totalCount: number = alerts.length,
+  now: Date = new Date(),
+): Promise<Array<{ to: string; deduped: boolean }>> {
+  if (alerts.length === 0) return [];
+  const { subject, html } = buildPersistentWarnEmail(alerts, totalCount, now);
+  const recipients = await adminRecipients();
+  const out: Array<{ to: string; deduped: boolean }> = [];
+  for (const to of recipients) {
+    const res = await enqueueEmail({
+      messageKey: `health-warn:${windowKey}:${to}`,
       to,
       subject,
       html,

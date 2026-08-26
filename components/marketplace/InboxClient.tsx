@@ -104,7 +104,7 @@ export function InboxClient() {
         <GlassCard className="p-8 text-center">
           <p className="text-themed/70">
             {tab === "active"
-              ? "No inquiries yet. When a brand reaches out through your profile, it'll show up here."
+              ? "No inquiries yet. When a brand reaches out through your portfolio, it'll show up here."
               : `No ${tab.toLowerCase()} inquiries.`}
           </p>
         </GlassCard>

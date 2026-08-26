@@ -433,14 +433,63 @@ export default function ReferralsPage() {
               Track sign-ups and conversions from your link.
             </p>
           </div>
-          <Table
-            columns={columns}
-            rows={data.attributions}
-            rowKey={(row) => row.id}
-            className="min-w-[720px]"
-          />
-        </section>
-      )}
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full text-sm">
+              <thead>
+                <tr className="border-b border-themed text-left text-xs uppercase tracking-wide text-themed-dim">
+                  <th className="px-6 py-3 font-medium">Referred</th>
+                  <th className="px-6 py-3 font-medium">Status</th>
+                  <th className="px-6 py-3 font-medium">Clicked</th>
+                  <th className="px-6 py-3 font-medium">Signed up</th>
+                  <th className="px-6 py-3 font-medium">Converted</th>
+                  <th className="px-6 py-3 font-medium text-right">Earned</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.attributions.map((row) => (
+                  <tr
+                    key={row.id}
+                    className="border-b border-themed/60 last:border-0 hover:bg-[color-mix(in_srgb,var(--surface-hover)_50%,transparent)]"
+                  >
+                    <td className="px-6 py-4">
+                      <p className="font-medium text-themed">{displayName(row)}</p>
+                      {row.referredEmailMasked ? (
+                        <p className="text-xs text-themed-dim">
+                          {row.referredEmailMasked}
+                        </p>
+                      ) : null}
+                    </td>
+                    <td className="px-6 py-4">
+                      <Badge variant={statusVariant(row.status)}>
+                        {row.statusLabel}
+                      </Badge>
+                    </td>
+                    <td className="px-6 py-4 text-themed-muted whitespace-nowrap">
+                      {format(new Date(row.clickedAt), "MMM d, yyyy")}
+                    </td>
+                    <td className="px-6 py-4 text-themed-muted whitespace-nowrap">
+                      {row.signedUpAt
+                        ? format(new Date(row.signedUpAt), "MMM d, yyyy")
+                        : "—"}
+                    </td>
+                    <td className="px-6 py-4 text-themed-muted whitespace-nowrap">
+                      {row.convertedAt
+                        ? format(new Date(row.convertedAt), "MMM d, yyyy")
+                        : "—"}
+                    </td>
+                    <td className="px-6 py-4 text-right font-medium tabular-nums text-themed">
+                      {row.commissionCents > 0
+                        ? formatUsd(row.commissionCents)
+                        : "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </GlassCard>
     </div>
   );
 }

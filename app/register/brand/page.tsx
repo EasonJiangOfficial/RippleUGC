@@ -3,21 +3,23 @@
 import { useState } from "react";
 import Link from "next/link";
 import {
-  AuthShell,
+  AUTH_LINK,
+  AUTH_LINK_MUTED,
   AuthCard,
-  AuthError,
   AuthHeading,
-  AUTH_ALT_LINK_CLASS,
-  AUTH_LINK_CLASS,
+  AuthNotice,
+  AuthShell,
 } from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { Building2, CheckCircle2 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
 /**
- * Talk to Sales (brand account request) — same V2.1 auth chrome as the
- * login/register forms. Submission behavior (POST /api/contact, sent/error
- * states) is unchanged.
+ * Talk to Sales (brand account request) — same AuthCard aesthetic as the
+ * login/register forms: heading + icon above the card, labeled fields, footer
+ * strip. Submission behavior (POST /api/contact, sent/error states) is
+ * unchanged; the RIPPLE x LINEAR pass moved every colour onto a token.
  */
 export default function BrandRegisterPage() {
   const [name, setName] = useState("");
@@ -63,17 +65,16 @@ export default function BrandRegisterPage() {
             exit={{ opacity: 0, scale: 0.95 }}
             transition={{ duration: 0.2 }}
           >
-            <AuthHeading
-              eyebrow="Request received"
-              title="Message sent"
-              description="Thanks for reaching out! We'll get back to you shortly to set up your brand account."
-            />
+            <AuthHeading icon={CheckCircle2} tone="success" title="Message sent">
+              Thanks for reaching out. We&apos;ll get back to you shortly to set
+              up your brand account.
+            </AuthHeading>
 
             <AuthCard
               footer={
                 <>
                   Already have an account?{" "}
-                  <Link href="/login/brand" className={AUTH_LINK_CLASS}>
+                  <Link href="/login/brand" className={AUTH_LINK}>
                     Sign in
                   </Link>
                 </>
@@ -94,24 +95,23 @@ export default function BrandRegisterPage() {
             exit={{ opacity: 0, x: -20 }}
             transition={{ duration: 0.2 }}
           >
-            <AuthHeading
-              eyebrow="Managed brand account"
-              title="Talk to Sales"
-              description="Brand accounts are set up by our team. Tell us about your needs and we'll get you started."
-            />
+            <AuthHeading icon={Building2} title="Talk to Sales">
+              Brand accounts are set up by our team. Tell us about your needs
+              and we&apos;ll get you started.
+            </AuthHeading>
 
             <AuthCard
               footer={
                 <>
                   Already have an account?{" "}
-                  <Link href="/login/brand" className={AUTH_LINK_CLASS}>
+                  <Link href="/login/brand" className={AUTH_LINK}>
                     Sign in
                   </Link>
                 </>
               }
             >
               <form onSubmit={handleSubmit} className="space-y-4">
-                {error && <AuthError>{error}</AuthError>}
+                {error && <AuthNotice>{error}</AuthNotice>}
 
                 <Input
                   label="Your name"
@@ -146,7 +146,7 @@ export default function BrandRegisterPage() {
                 <div className="w-full">
                   <label
                     htmlFor="brand-message"
-                    className="mb-1.5 block text-left text-sm font-medium text-themed"
+                    className="mb-1.5 block text-left text-sm font-medium text-[var(--text-primary)]"
                   >
                     Message
                   </label>
@@ -172,8 +172,8 @@ export default function BrandRegisterPage() {
               </form>
             </AuthCard>
 
-            <div className="mt-6 text-center">
-              <Link href="/register" className={AUTH_ALT_LINK_CLASS}>
+            <div className="mt-4 text-[13px]">
+              <Link href="/register" className={AUTH_LINK_MUTED}>
                 Looking to sign up as a Creator?
               </Link>
             </div>

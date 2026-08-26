@@ -16,14 +16,10 @@ import {
   listGuildMembers,
   createGuildChannel,
   postChannelMessage,
-  postChannelEmbed,
   addGuildMemberRole,
-  createMessageThread,
-  postThreadMessage,
-  fetchChannelMessage,
-  VALID_THREAD_AUTO_ARCHIVE_DURATIONS,
+  removeGuildMemberRole,
   MAX_RETRY_AFTER_MS,
-  DISCORD_API,
+  DISCORD_REST_API,
 } from "../rest";
 import { MessagingApiError } from "@/lib/messaging/http";
 
@@ -106,6 +102,33 @@ describe("classifyDiscordError", () => {
     expect(classifyDiscordError(new MessagingApiError("x", 500)).kind).toBe("unavailable");
     expect(classifyDiscordError(new TypeError("fetch failed")).kind).toBe("unavailable");
   });
+  /**
+   * THE 400 THAT COULD NOT BE READ. Two production rows parked on
+   * `unavailable: [HTTP 400] Discord is unreachable right now.` on 2026-08-24
+   * and nobody could tell which 400 it was, because Discord's own sentence sat
+   * in the error body and was thrown away. "Unreachable" is also simply false
+   * for anything that reaches this branch: Discord answered.
+   */
+  it("quotes Discord's own explanation for a definite non-2xx", () => {
+    const f = classifyDiscordError(
+      new MessagingApiError("x", 400, {
+        message: "Maximum number of channels in category reached",
+        code: 30013,
+      }),
+    );
+    expect(f).toMatchObject({ kind: "unavailable", status: 400 });
+    expect(f.message).toBe("Maximum number of channels in category reached (code 30013)");
+    expect(f.message).not.toContain("unreachable");
+  });
+
+  it("falls back rather than echoing a body that carries no message", () => {
+    const html = classifyDiscordError(new MessagingApiError("x", 502, "<html>bad gateway</html>"));
+    expect(html.message).toBe("Discord returned an error with no explanation.");
+    // A network THROW is the one case that really is unreachable, and it keeps
+    // saying so — the outcome there is genuinely unknown.
+    expect(classifyDiscordError(new TypeError("fetch failed")).message).toContain("unreachable");
+  });
+
   it("never leaks a credential into the failure message", () => {
     const f = classifyDiscordError(
       new MessagingApiError("https://discord.com/api/v10/x responded 403: {}", 403),
@@ -122,7 +145,7 @@ describe("fetchGuildMember", () => {
     expect(out.ok).toBe(true);
 
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe(`${DISCORD_API}/guilds/111111111111111111/members/222222222222222222`);
+    expect(url).toBe(`${DISCORD_REST_API}/guilds/111111111111111111/members/222222222222222222`);
     expect(init.method).toBe("GET");
     expect((init.headers as Record<string, string>).Authorization).toBe("Bot bot-tok");
   });
@@ -184,7 +207,7 @@ describe("createGuildChannel", () => {
     });
     expect(out.ok).toBe(true);
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe(`${DISCORD_API}/guilds/111111111111111111/channels`);
+    expect(url).toBe(`${DISCORD_REST_API}/guilds/111111111111111111/channels`);
     expect(init.method).toBe("POST");
     expect(JSON.parse(init.body as string).name).toBe("support-x-2222");
   });
@@ -235,133 +258,6 @@ describe("postChannelMessage", () => {
   });
 });
 
-describe("postChannelEmbed — U3 (nonce + enforce_nonce + allowed_mentions)", () => {
-  it("sends nonce, enforce_nonce:true, and allowed_mentions:{parse:[]} on every send", async () => {
-    fetchMock.mockResolvedValueOnce(res({ id: "msg1" }));
-    const out = await postChannelEmbed("t", "999", { title: "A trending video" }, "abc123");
-    expect(out.ok).toBe(true);
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe(`${DISCORD_API}/channels/999/messages`);
-    expect(init.method).toBe("POST");
-    const body = JSON.parse(init.body as string);
-    expect(body.nonce).toBe("abc123");
-    expect(body.enforce_nonce).toBe(true);
-    expect(body.allowed_mentions).toEqual({ parse: [] });
-    expect(body.embeds).toEqual([{ title: "A trending video" }]);
-  });
-
-  it("treats a 200 with no message id as a failure, not a success", async () => {
-    fetchMock.mockResolvedValueOnce(res({}));
-    const out = await postChannelEmbed("t", "999", { title: "x" }, "n1");
-    expect(out.ok).toBe(false);
-  });
-
-  it("returns (not throws) a rate_limited failure with the retry-after on 429", async () => {
-    fetchMock.mockResolvedValueOnce(res({ retry_after: 1.2, global: false }, 429));
-    const out = await postChannelEmbed("t", "999", { title: "x" }, "n1");
-    if (out.ok) throw new Error("unreachable");
-    expect(out.failure.kind).toBe("rate_limited");
-    if (out.failure.kind !== "rate_limited") throw new Error("unreachable");
-    expect(out.failure.retryAfterMs).toBe(1200);
-  });
-
-  it("classifies 401/403/404 without throwing", async () => {
-    for (const status of [401, 403, 404] as const) {
-      fetchMock.mockResolvedValueOnce(res({ message: "x" }, status));
-      const out = await postChannelEmbed("t", "999", { title: "x" }, "n1");
-      if (out.ok) throw new Error("unreachable");
-      expect(out.failure.kind).toBe(
-        status === 401 ? "unauthorized" : status === 403 ? "forbidden" : "not_found",
-      );
-    }
-  });
-});
-
-describe("createMessageThread — U3 (auto_archive_duration validity)", () => {
-  it("accepts every documented auto_archive_duration value", () => {
-    expect(VALID_THREAD_AUTO_ARCHIVE_DURATIONS).toEqual([60, 1440, 4320, 10080]);
-  });
-
-  it("POSTs the thread name (clamped to 100 chars) and a valid auto_archive_duration", async () => {
-    fetchMock.mockResolvedValueOnce(res({ id: "thread1" }));
-    const out = await createMessageThread("t", "999", "msg1", "a".repeat(150), 1440);
-    expect(out.ok).toBe(true);
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe(`${DISCORD_API}/channels/999/messages/msg1/threads`);
-    const body = JSON.parse(init.body as string);
-    expect(body.name.length).toBe(100);
-    expect(body.auto_archive_duration).toBe(1440);
-  });
-
-  it("throws (a programmer error, not a Discord failure) on an invalid auto_archive_duration", async () => {
-    // @ts-expect-error — deliberately passing an invalid value to prove the guard fires.
-    await expect(createMessageThread("t", "999", "msg1", "n", 90)).rejects.toThrow(
-      /invalid auto_archive_duration/,
-    );
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("treats a 200 with no thread id as a failure", async () => {
-    fetchMock.mockResolvedValueOnce(res({}));
-    const out = await createMessageThread("t", "999", "msg1", "n", 60);
-    expect(out.ok).toBe(false);
-  });
-
-  it("classifies a 403 (guild-wide active-thread cap / missing perms) without throwing", async () => {
-    fetchMock.mockResolvedValueOnce(res({ message: "Missing Permissions" }, 403));
-    const out = await createMessageThread("t", "999", "msg1", "n", 60);
-    if (out.ok) throw new Error("unreachable");
-    expect(out.failure.kind).toBe("forbidden");
-  });
-});
-
-describe("postThreadMessage — U3", () => {
-  it("sends nonce, enforce_nonce, and allowed_mentions:{parse:[]}", async () => {
-    fetchMock.mockResolvedValueOnce(res({ id: "chunk1" }));
-    await postThreadMessage("t", "thread1", "chunk text", "abc1230");
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe(`${DISCORD_API}/channels/thread1/messages`);
-    const body = JSON.parse(init.body as string);
-    expect(body.content).toBe("chunk text");
-    expect(body.nonce).toBe("abc1230");
-    expect(body.enforce_nonce).toBe(true);
-    expect(body.allowed_mentions).toEqual({ parse: [] });
-  });
-
-  it("classifies a 429 without throwing", async () => {
-    fetchMock.mockResolvedValueOnce(res({ retry_after: 3 }, 429));
-    const out = await postThreadMessage("t", "thread1", "x", "n");
-    if (out.ok) throw new Error("unreachable");
-    expect(out.failure.kind).toBe("rate_limited");
-  });
-});
-
-describe("fetchChannelMessage — U3 (reconciliation read for an ambiguous send)", () => {
-  it("GETs the message and returns its thread info if present", async () => {
-    fetchMock.mockResolvedValueOnce(res({ id: "msg1", thread: { id: "thread1" } }));
-    const out = await fetchChannelMessage("t", "999", "msg1");
-    expect(out.ok).toBe(true);
-    if (!out.ok) throw new Error("unreachable");
-    expect(out.value.id).toBe("msg1");
-    expect(out.value.thread?.id).toBe("thread1");
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe(`${DISCORD_API}/channels/999/messages/msg1`);
-    expect(init.method).toBe("GET");
-  });
-
-  it("reports a 404 (message never landed) as not_found, not a thrown error", async () => {
-    fetchMock.mockResolvedValueOnce(res({ message: "Unknown Message" }, 404));
-    const out = await fetchChannelMessage("t", "999", "msg1");
-    if (out.ok) throw new Error("unreachable");
-    expect(out.failure.kind).toBe("not_found");
-  });
-});
-
-// ═══════════════════════════════════════════════════════════════════════════
-/**
- * `addGuildMemberRole` — owner 2026-08-14, *"an automation that assigns them an
- * editor role"*.
- */
 describe("addGuildMemberRole", () => {
   it("PUTs to the member's role path with the bot token", async () => {
     fetchMock.mockResolvedValue(res(null, 204));
@@ -369,7 +265,7 @@ describe("addGuildMemberRole", () => {
 
     expect(out.ok).toBe(true);
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe(`${DISCORD_API}/guilds/g1/members/u1/roles/r1`);
+    expect(url).toBe(`${DISCORD_REST_API}/guilds/g1/members/u1/roles/r1`);
     expect(init.method).toBe("PUT");
     expect(init.headers.Authorization).toBe("Bot bot-token");
   });
@@ -394,24 +290,71 @@ describe("addGuildMemberRole", () => {
   });
 });
 
-describe("postChannelMessage — the optional nonce", () => {
-  it("sends NO nonce by default, so every existing call site is byte-identical", async () => {
-    fetchMock.mockResolvedValue(res({ id: "m1" }));
-    await postChannelMessage("bot-token", "c1", "hi");
-    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
-    expect(body).not.toHaveProperty("nonce");
-    expect(body).not.toHaveProperty("enforce_nonce");
-    // The mention allowlist is unconditional and unchanged.
-    expect(body.allowed_mentions).toEqual({ parse: [], users: [] });
+describe("removeGuildMemberRole — the revoke half", () => {
+  it("DELETEs the member's role path with the bot token", async () => {
+    fetchMock.mockResolvedValue(res(null, 204));
+    const out = await removeGuildMemberRole("bot-token", "g1", "u1", "r1");
+
+    expect(out.ok).toBe(true);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`${DISCORD_REST_API}/guilds/g1/members/u1/roles/r1`);
+    expect(init.method).toBe("DELETE");
+    expect(init.headers.Authorization).toBe("Bot bot-token");
   });
 
-  it("sends `enforce_nonce` WITH the nonce, so Discord itself rejects a repeat", async () => {
-    fetchMock.mockResolvedValue(res({ id: "m1" }));
-    await postChannelMessage("bot-token", "c1", "hi", ["u1"], "wr_1");
-    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
-    expect(body.nonce).toBe("wr_1");
-    expect(body.enforce_nonce).toBe(true);
-    // A nonce must not quietly disable the mention allowlist.
-    expect(body.allowed_mentions).toEqual({ parse: [], users: ["u1"] });
+  it("reports a 403 as `forbidden`, never as a success", async () => {
+    // The bot's own role sitting BELOW the role it is removing. Reporting this
+    // as ok would let the reconciler believe a revoke landed when the person
+    // still holds the role.
+    fetchMock.mockResolvedValue(res({ message: "Missing Permissions" }, 403));
+    const out = await removeGuildMemberRole("bot-token", "g1", "u1", "r1");
+    expect(out.ok).toBe(false);
+    if (out.ok) throw new Error("unreachable");
+    expect(out.failure.kind).toBe("forbidden");
+  });
+
+  it("never throws — a network failure comes back as `unavailable`", async () => {
+    fetchMock.mockRejectedValue(new Error("socket hang up"));
+    const out = await removeGuildMemberRole("bot-token", "g1", "u1", "r1");
+    expect(out.ok).toBe(false);
+    if (out.ok) throw new Error("unreachable");
+    expect(out.failure.kind).toBe("unavailable");
+  });
+});
+
+describe("⛔ THIS MODULE NEVER RETRIES AND NEVER SLEEPS", () => {
+  it("makes exactly ONE request on a 429 and reports the wait instead of taking it", async () => {
+    // The property the whole rate-limit design rests on. A retry loop in here
+    // would be invisible to both callers (the membership cache TTL and the
+    // sweep's persisted deadline) and would multiply the very requests the 429
+    // is asking us to stop making.
+    fetchMock.mockResolvedValue(res({ message: "You are being rate limited.", retry_after: 2.5 }, 429));
+
+    const started = Date.now();
+    const out = await addGuildMemberRole("bot-token", "g1", "u1", "r1");
+    const elapsed = Date.now() - started;
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(out.ok).toBe(false);
+    if (out.ok) throw new Error("unreachable");
+    expect(out.failure.kind).toBe("rate_limited");
+    // 2.5 SECONDS from Discord -> 2500 ms. Reading it as ms is the classic bug.
+    if (out.failure.kind !== "rate_limited") throw new Error("unreachable");
+    expect(out.failure.retryAfterMs).toBe(2500);
+    // It reported the wait; it did not serve it.
+    expect(elapsed).toBeLessThan(2500);
+  });
+
+  it("does not retry a 500 either — one request, one classified failure", async () => {
+    fetchMock.mockResolvedValue(res({ message: "boom" }, 500));
+    const out = await createGuildChannel("bot-token", "g1", {
+      name: "x",
+      type: 0,
+      permission_overwrites: [],
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(out.ok).toBe(false);
+    if (out.ok) throw new Error("unreachable");
+    expect(out.failure.kind).toBe("unavailable");
   });
 });

@@ -14,7 +14,8 @@
  *    lands them on the org workspace), and keeps the default FREE plan with
  *    NO trial — a coach is an org-side role, not a creator subscription, so
  *    it must never consume or require a plan tier (`needsTrialDecision` is
- *    false when `trialEndsAt` is null, so the trial gate never fires).
+ *    false when `trialEndsAt` is null, so the trial gate never fires however
+ *    many posts the seat makes).
  *
  *  - Invited email HAS an account (creator or otherwise) → their password,
  *    plan, role, and flags are NEVER touched. We only add the BrandTeamMember
@@ -221,17 +222,18 @@ export async function inviteTeamMember(
       return { status: "already-member", memberId: existingMember.id };
     }
 
-    // Cross-org confined-workspace guard: VA/EDITOR/HEAD_EDITOR each resolve the
-    // acting org from the OLDEST such seat and confine the account to one
-    // workspace, so granting a SECOND such seat in another org silently buries
-    // this org's work (see lib/team/seat-conflict.ts). Refuse it. Checked AFTER
-    // the same-org already-member short-circuit and scoped `brandId != orgId`,
-    // so an idempotent same-org re-invite is unaffected; MANAGER is not confined
-    // and is never blocked here.
+    // Cross-org confined-workspace guard (see lib/team/seat-conflict.ts). It is
+    // ROLE-AWARE since multi-seat: a second EDITOR/HEAD_EDITOR seat is now fully
+    // supported and is NOT blocked (owner: platform-pool, brand and community
+    // editor seats co-exist), while a VA seat still confines to one org and is.
+    // Checked AFTER the same-org already-member short-circuit and scoped
+    // `brandId != orgId`, so an idempotent same-org re-invite is unaffected;
+    // MANAGER is not confined and is never blocked here.
     if (isConfinedStaffRole(role)) {
       const conflictingRole = await findCrossOrgConfinedSeat(
         orgId,
         existingUser.id,
+        role,
       );
       if (conflictingRole) {
         return { status: "cross-org-staff" };

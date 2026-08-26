@@ -33,7 +33,42 @@ import {
   type OrgRosterCreator,
   type OrgRosterDeal,
 } from "@/lib/org/roster-row";
-import { BRAND_ROSTER_MEMBERSHIP_INCLUDE } from "@/lib/org/roster-query";
+import { collapseLiveAccountCards } from "@/lib/accounts/collapse-live-cards";
+
+/**
+ * The membership `include` for the roster read: the creator basics + the
+ * marketplace About/canonical-slug inputs, the org-assigned status relation,
+ * and the org progress-tracker phase relation — all riding ONE query (no N+1).
+ * `BrandMembership.portfolioUrl` comes back free: `include` returns every
+ * scalar column of the model. Exported so a query-shape test can validate it
+ * against the REAL generated Prisma client (an `include` accepts relations
+ * only; a scalar key here throws PrismaClientValidationError at runtime, which
+ * tsc + fully-mocked route tests both miss). The tracker uses the RELATION-only
+ * include fragment — the tracker* scalar columns come back automatically with
+ * `include`, so trackerFieldsFromRow still receives them.
+ */
+export const BRAND_ROSTER_MEMBERSHIP_INCLUDE = {
+  creator: {
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      image: true,
+      // About + canonical marketplace link inputs — the SAME fields the
+      // community roster reads, on the SAME membership read (no extra query).
+      creatorHeadline: true,
+      creatorBio: true,
+      marketplaceSlug: true,
+      role: true,
+      marketplaceHidden: true,
+    },
+  },
+  // Org-assigned member status — same membership read (no N+1).
+  status: { select: { id: true, label: true, color: true } },
+  // Org progress-tracker phase relation — same membership read (no N+1);
+  // the tracker* scalar columns come free with `include`.
+  ...TRACKER_PHASE_INCLUDE,
+} as const;
 
 /** The brand roster row — the shared shape, plus MONEY (brand-only, CR-8). */
 export type CreatorSummary = OrgRosterCreator;
@@ -86,6 +121,11 @@ export async function GET(_req: NextRequest) {
           platform: true,
           username: true,
           platformUserId: true,
+          // Credential fields so collapseLiveAccountCards can keep the
+          // usable row when Outstand + Post for Me share a handle.
+          provider: true,
+          tokenExpiresAt: true,
+          needsReauthAt: true,
         },
       }),
       // Per-creator views/videos from PlatformPost (the real metrics store),
@@ -125,14 +165,18 @@ export async function GET(_req: NextRequest) {
       getPublicProfileUrls(creatorIds),
     ]);
 
+  // Collapse duplicate live rows (same platform + handle) to the usable
+  // credential before resolving profile URLs or painting chips.
+  const uniqueAccounts = collapseLiveAccountCards(connectedAccounts);
+
   // Phase 2: resolve working profile URLs from the accounts fetched above
   // (consumes the accounts query's result — a SECOND phase, not the same
   // Promise.all). One batched permalink read, never per-account.
-  const profileUrlByAccount = await buildProfileUrlMap(connectedAccounts);
+  const profileUrlByAccount = await buildProfileUrlMap(uniqueAccounts);
 
   // Connected accounts → per-member handle chips.
   const accountsByCreator = new Map<string, OrgRosterAccount[]>();
-  for (const acc of connectedAccounts) {
+  for (const acc of uniqueAccounts) {
     const list = accountsByCreator.get(acc.userId) ?? [];
     list.push({
       platform: acc.platform,
@@ -207,14 +251,14 @@ export async function GET(_req: NextRequest) {
         bio: creator.creatorBio ?? market?.bio ?? null,
       },
       // Leader-typed membership URL first, then the creator's own canonical
-      // marketplace profile when they are a non-hidden CREATOR. Every
+      // marketplace portfolio when they are a non-hidden CREATOR. Every
       // candidate is re-validated inside the shared builder.
       portfolioUrlCandidates: [
         m.portfolioUrl,
         creator.role === "CREATOR" &&
         !creator.marketplaceHidden &&
         creator.marketplaceSlug
-          ? `/creators/${creator.marketplaceSlug}`
+          ? `/portfolio/${creator.marketplaceSlug}`
           : null,
       ],
       publicProfileUrl: profileUrls.get(m.creatorId) ?? null,

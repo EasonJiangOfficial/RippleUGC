@@ -313,19 +313,12 @@ describe("AskPanel — full-page chat mode", () => {
       /Ask about hooks, formats, creators/,
     ) as HTMLTextAreaElement;
 
-    // "trending" is load-bearing, not decoration: every submission now goes
-    // through `classifyRippleAgentRoute`, and a sentence naming no corpus
-    // entity routes to the FAST help path by design. This test's subject is
-    // composer wiring (Shift+Enter composes, Enter submits), so the text has
-    // to be a RESEARCH question for the POST it asserts to be the one that
-    // fires. See lib/agent/__tests__/ripple-agent-route.test.ts for the
-    // routing rules themselves.
-    await user.type(overlayComposer, "trending line one");
+    await user.type(overlayComposer, "trending hooks");
     await user.keyboard("{Shift>}{enter}{/Shift}");
-    await user.type(overlayComposer, "line two");
+    await user.type(overlayComposer, "this week");
 
     // Shift+Enter inserted a newline — no submit fired yet.
-    expect(overlayComposer.value).toBe("trending line one\nline two");
+    expect(overlayComposer.value).toBe("trending hooks\nthis week");
     expect(fetchMock).not.toHaveBeenCalledWith(
       "/api/inspiration/ask",
       expect.objectContaining({ method: "POST" }),
@@ -346,7 +339,10 @@ describe("AskPanel — full-page chat mode", () => {
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/inspiration/ask",
-        expect.objectContaining({ method: "POST" }),
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({ question: "trending hooks\nthis week" }),
+        }),
       ),
     );
     const askPost = fetchMock.mock.calls.find(

@@ -101,13 +101,32 @@ export async function POST(req: NextRequest) {
   }
   if (!user) return NextResponse.json({ error: "User not found" }, { status: 404 });
 
-  // (Q17) The ULTRA self-serve-checkout block used to run here
-  // (`assertSelfServePlanCheckoutAllowed`). It existed because approval NULLed
-  // `stripeSubscriptionId`, so the `sub_`-prefix "already subscribed" check
-  // below could not see a managed creator and would have let them open a second
-  // checkout on top of a tier they were already comped. With ULTRA deleted, a
-  // managed creator PAYS through exactly this flow — PRO/MAX is what entitles
-  // them now — so blocking them here would stop them subscribing at all.
+  // Already at or above the requested paid tier. PRO can still upgrade to MAX.
+  if (
+    user.plan === "ADMIN" ||
+    user.plan === parsed.data.tier
+  ) {
+    return NextResponse.json({ error: "Already subscribed" }, { status: 409 });
+  }
+
+  // MAX → PRO is a downgrade. Checkout only handles new subs / upgrades; a
+  // downgrade via checkout would re-bill the wrong price. Block it ONLY for a
+  // real paying MAX subscriber (route them to billing). A trial or admin user
+  // who is effectively-MAX but has NO real Stripe subscription must still be
+  // able to buy PRO — keying off `user.plan` alone would wrongly block them.
+  if (
+    user.plan === "MAX" &&
+    parsed.data.tier === "PRO" &&
+    isRealStripeSubscriptionId(user.stripeSubscriptionId)
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          "Downgrades aren't available via checkout. Manage your plan in billing.",
+      },
+      { status: 409 },
+    );
+  }
 
   // Price first — same-tier monthly↔yearly used to 409 as "Already subscribed"
   // because the old guard keyed only on `user.plan === tier`.

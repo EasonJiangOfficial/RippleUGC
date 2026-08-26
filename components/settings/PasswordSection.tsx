@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { useToast } from "@/lib/toast-context";
 import { KeyRound, Lock, AlertCircle } from "lucide-react";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
 /** Pull a human-readable message out of either error shape the API returns:
  *  a plain string, or zod's flattened `{ field: ["msg"] }` map. */
@@ -80,16 +81,11 @@ export function PasswordSection() {
 
   return (
     <Card className="p-4" data-tutorial="settings-password">
-      <div className="flex items-center gap-3 mb-6">
-        <div className="rounded-xl border border-themed bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] p-2.5 text-[var(--color-primary)]">
-          <KeyRound className="h-5 w-5" />
-        </div>
-        <h2 className="text-lg font-semibold text-themed">Password</h2>
-      </div>
+      <SettingsCardHeader icon={KeyRound} title="Password" />
 
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && (
-          <div className="flex items-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] p-3 text-sm text-[var(--color-danger)]">
+          <div className="flex items-center gap-2 rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,var(--surface))] p-3 text-caption leading-relaxed text-[var(--color-danger)]">
             <AlertCircle size={16} className="shrink-0" />
             <p>{error}</p>
           </div>
@@ -140,7 +136,7 @@ export function PasswordSection() {
 
         <Button
           type="submit"
-          variant="secondary"
+          variant="primary"
           size="sm"
           isLoading={isSaving}
           disabled={!currentPassword || !newPassword || !confirmPassword}

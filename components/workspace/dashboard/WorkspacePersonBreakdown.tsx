@@ -10,10 +10,10 @@
  */
 
 import Link from "next/link";
-import { Avatar } from "@/components/ui/Avatar";
 import { Donut, type DonutSlice } from "@/app/community/dashboard/charts/chart-kit";
 import type { WorkspacePersonRow } from "./types";
 import { formatDurationMs } from "./format";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 export interface WorkspacePersonBreakdownProps {
   title: string;
@@ -57,7 +57,7 @@ export function WorkspacePersonBreakdown({
 
   return (
     <section className="surface-card p-5">
-      <h2 className="text-heading-3 text-themed">{title}</h2>
+      <h2 className="text-body-sm text-themed">{title}</h2>
       {loading ? (
         // Static, never pulsing: motion is an event, and an infinite loop
         // outside RippleLoader fails the design-language audit.
@@ -100,7 +100,12 @@ export function WorkspacePersonBreakdown({
                     style={{ background: swatch ?? "transparent" }}
                   />
                 )}
-                <Avatar name={row.name} fallback={row.email} src={row.image} size={32} />
+                <UserAvatar
+                  image={row.image}
+                  fallback={initials(row.name, row.email)}
+                  className="h-8 w-8 shrink-0 rounded-full ring-1 ring-black/5 dark:ring-white/10"
+                  fallbackClassName="bg-[var(--surface-secondary)] font-semibold text-themed"
+                />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-body-sm font-medium text-themed">
                     {row.name ?? row.email}

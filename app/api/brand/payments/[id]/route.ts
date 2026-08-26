@@ -8,6 +8,7 @@ import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { toNum } from "@/lib/money";
 import { blockIfCommunityOrg } from "@/lib/community";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 import { isConnectManagedPayout } from "@/lib/stripe/connect-guard";
 import { CONNECT_PAYMENT_PROVIDER } from "@/lib/stripe/connect-constants";
 import { createNotification } from "@/lib/notification-service";
@@ -29,7 +30,7 @@ export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { brandId, teamRole, error } = await requireBrandSession();
+  const { brandId, teamRole, userId, error } = await requireBrandSession();
   if (error) return error;
 
   // F10: a paid-state PATCH advances a MONEY state, and a provider-null CONFIRMED
@@ -47,6 +48,9 @@ export async function PATCH(
 
   const guarded = await guardAdminImpersonation();
   if (guarded) return guarded;
+
+  const disabled = await refuseHiddenNavFeature(brandId!, userId!, "payments");
+  if (disabled) return disabled;
 
   // COMMUNITY orgs are metrics-only — no payment status mutations.
   const communityBlocked = await blockIfCommunityOrg(brandId!);

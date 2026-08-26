@@ -29,7 +29,7 @@ import { prisma } from "@/lib/prisma";
 import { encrypt, decrypt } from "@/lib/encrypt";
 import type { ConnectedAccount } from "@prisma/client";
 import { sendTokenExpiryEmail } from "@/lib/notifications";
-import { recordAlert } from "@/lib/alerts/record";
+import { recordAlert, resolveAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import {
   missingOAuthEnvVars,
@@ -39,6 +39,7 @@ import {
   OAUTH_CONFIG_FAULT_ERRORS,
   OAUTH_GRANT_FAULT_ERROR,
 } from "@/lib/oauth/credential-guard";
+import { holdsPlaceholderToken } from "@/lib/providers/placeholder-token";
 
 // ─── Credential preflight + auth-class classification ────────────────────────
 
@@ -366,8 +367,10 @@ export async function refreshAccountToken(
  * sync, refreshing and re-reading the row when needed. Returns a fresh copy
  * of the account row — never mutates the input.
  *
- * POST_FOR_ME rows pass through untouched: PFM refreshes the underlying
- * platform token itself and our tokenExpiresAt is always null for them.
+ * Aggregator rows (POST_FOR_ME, OUTSTAND — lib/providers/placeholder-token.ts)
+ * pass through untouched: they refresh the underlying platform token
+ * themselves and our tokenExpiresAt is always null for them, so there is
+ * nothing here to refresh and their accessToken is a placeholder anyway.
  *
  * Direct YouTube tokens expire after ONE HOUR, so without this every manual
  * refresh outside that window would 401 against the YouTube Data API.
@@ -377,7 +380,7 @@ export async function refreshAccountToken(
 export async function ensureFreshAccountToken(
   account: ConnectedAccount
 ): Promise<ConnectedAccount> {
-  if (account.provider === "POST_FOR_ME") return account;
+  if (holdsPlaceholderToken(account.provider)) return account;
   if (!account.tokenExpiresAt || account.tokenExpiresAt > new Date()) {
     return account;
   }
@@ -480,6 +483,34 @@ export async function refreshExpiringTokens(): Promise<void> {
         // alerting failure abort the rest of the sweep.
       });
     }
+  }
+
+  // ── ...and clearing them again ────────────────────────────────────────────
+  // The CONFIG alert above says "our OAuth client is misconfigured on this
+  // service". The moment a platform gets through a sweep with an account
+  // attempted and no CONFIG fault, that statement is false: the env vars were
+  // fixed. Nothing else ever closed the row, so a corrected secret left a
+  // CRITICAL re-notifying every digest until a human cleared it by hand.
+  //
+  // The evidence is per PLATFORM, and so is the fingerprint: the raise scopes
+  // to entityType "platform" / entityId platform, and this uses the identical
+  // tuple. TikTok recovering therefore cannot clear a still-broken Instagram
+  // row. `attempted` comes from THIS run's account list, so a platform with no
+  // accounts to refresh is silence, not proof, and is skipped.
+  const configFailedPlatforms = new Set(configFailures.map((f) => f.account.platform));
+  const attemptedPlatforms = new Set(accounts.map((a) => a.platform));
+  for (const platform of attemptedPlatforms) {
+    if (configFailedPlatforms.has(platform)) continue;
+    await resolveAlert({
+      source: ALERT_SOURCES.CRON_TOKEN_REFRESH,
+      code: ALERT_CODES.TOKEN_REFRESH_CONFIG_FAILED,
+      entityType: "platform",
+      entityId: platform,
+    }).catch(() => {
+      // Belt-and-braces. resolveAlert is contractually non-throwing and
+      // self-bounded, but alert hygiene must NEVER be able to fail a path
+      // that already moved money or already imported a file.
+    });
   }
 
   // Send alert emails for accounts whose refresh failed for a reason the USER

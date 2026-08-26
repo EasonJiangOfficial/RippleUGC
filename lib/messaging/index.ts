@@ -28,23 +28,11 @@
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
 import { postQueue, type PublishJobData } from "@/lib/queue";
+import {
+  isPostingPaused,
+  POSTING_PAUSED_MESSAGE,
+} from "@/lib/posting/maintenance";
 import { publishPostEvent } from "@/lib/redis-pubsub";
-import {
-  MANAGED_FULFILMENT_SELECT,
-  isVaManagedFulfilmentActive,
-  type ManagedFulfilmentUser,
-} from "@/lib/va/managed-creator";
-import { dispatchUltraPost } from "@/lib/ultra/dispatch";
-import {
-  resolvePublishDestination,
-  SHEET_HANDOFF_CLAIM_DATA,
-} from "@/lib/scheduling/destination";
-import {
-  isScheduleCreditsRefusedError,
-  recordScheduledPostPublishable,
-} from "@/lib/scheduling/hooks";
-import { loadEffectivePlan } from "@/lib/credits/effective-plan";
-import { writeScheduledPostToHandoffSheet } from "@/lib/sheets/handoff-writer";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { sendApprovalDecisionEmail } from "@/lib/email/approval-decision";
 import * as discord from "./discord";
@@ -496,21 +484,9 @@ export async function handleApprovalDecision(
       id: true,
       status: true,
       scheduledAt: true,
-      // Ultra-managed dispatch detection (see the APPROVED branch): the creator's
-      // ROSTER MEMBERSHIP alone decides whether the approval routes through the
-      // dispatch choke point — see lib/va/managed-creator.ts for why this is a
-      // membership question and NOT the plan question spec Q17 might suggest.
-      // TRAP C1: userId must be selected so dispatch can resolve the
-      // VA/campaign roster.
       userId: true,
       campaignId: true,
       videoId: true,
-      // The creator's per-post fulfilment rail (2026-08-08). Read here because
-      // the approval re-resolves the publish destination from this row and has
-      // no `ScheduleIntent` to carry the choice — see the
-      // `resolvePublishDestination` call in the APPROVED branch.
-      premiumRail: true,
-      user: { select: MANAGED_FULFILMENT_SELECT },
     },
   });
 
@@ -541,81 +517,7 @@ export async function handleApprovalDecision(
     }
   }
 
-  // An ULTRA creator's approvals route through the single dispatch choke point
-  // (lib/ultra/dispatch): it owns the atomic PENDING_APPROVAL → SCHEDULED claim,
-  // assigns the grid posting time, enqueues the publish job, and fires the
-  // creator reminder. (TOMBSTONE 2026-08-08: it also minted the PRE/POST VA
-  // warmup tasks and fired the VA reminder.) On success we SKIP
-  // the legacy claim/enqueue block and fall through to the shared winner-only
-  // tail below (ApprovalRecord stamp + decision email + platform message edits).
-  //
-  // PRODUCT MODEL (owner): staff fulfilment is not a brand concept — so the
-  // route keys off ROSTER MEMBERSHIP, not the campaign's brand shape. A managed
-  // creator's own / community post dispatches exactly like a brand-sponsored one
-  // (retiring the old `isBrandSponsoredCampaign` coupling).
-  //
-  // ⛔ DO NOT re-key this on the plan. Spec Q17 moved the ULTRA entitlements into
-  // PRO and MAX, and it is tempting to read that as "so this should now be
-  // plan ∈ {PRO, MAX}". It must not be: `dispatchUltraPost` below requires
-  // campaignId + creativePhase FEEDBACK + editorState DONE, which an ordinary
-  // PRO/MAX post has none of, so a plan-keyed fork would fail EVERY PRO/MAX
-  // approval with `not-ready`. lib/va/managed-creator.ts has the full argument;
-  // `__tests__/plan-vs-membership-chokepoint.test.ts` fails if this regresses.
-  //
-  // Every unrostered approval keeps the legacy behavior verbatim (§6 / TRAP
-  // B12). `post.user` is a required relation (always present for a real row),
-  // but a caller/test with a narrower mock may omit it —
-  // isVaManagedFulfilmentActive fails closed to the legacy path (never throws).
-  // Cast acknowledges that runtime reality.
-  //
-  // ENTITLEMENT × MEMBERSHIP: membership alone is not enough. A creator whose
-  // plan has lapsed (including the trial-created MAX rows that `effectivePlan`
-  // resolves to FREE) drops back to the LEGACY approval path here rather than
-  // routing into staff dispatch — restoring the self-revocation the old
-  // `plan === "ULTRA"` fork had. Their VaAssignment row is untouched, so
-  // re-subscribing resumes managed dispatch with no re-onboarding.
-  const managedUser = post.user as ManagedFulfilmentUser | null | undefined;
-  const isUltraManagedApprove =
-    decision === "APPROVED" && isVaManagedFulfilmentActive(managedUser);
-
-  if (isUltraManagedApprove) {
-    // Belt-and-suspenders: dispatchUltraPost is contractually non-throwing (it
-    // resolves every failure to a result), but never let an unexpected escape
-    // crash the approval handler — degrade to a retryable failure instead.
-    try {
-      const dispatched = await dispatchUltraPost({ postId, now: new Date() });
-      if (!dispatched.ok) {
-        // Dispatch owns the claim, so a loser/replay maps to a 409-style failure
-        // here — never a double-dispatch. Post stays PENDING_APPROVAL (retryable).
-        return {
-          success: false,
-          error: dispatched.error ?? "Failed to schedule the post for publishing.",
-        };
-      }
-      // Winner: dispatch already claimed the row + scheduled + enqueued + minted
-      // tasks + fired reminders. Fall through to the shared winner-only tail.
-      //
-      // ⛳ THE DECISION ANCHOR, for this arm too. `dispatchUltraPost` owns the
-      // claim and does not stamp it, so without this write a VA-managed
-      // creator's brand approval leaves `reviewDecidedVideoId` NULL — exactly
-      // the hole the other two claims above close, for a whole population.
-      // PINNED to the cut we read (dispatch's own claim pins the same id): if
-      // the video moved, this stamps NOTHING rather than naming a cut the brand
-      // never saw. ponytail: a separate statement, not part of the claim, only
-      // because the claim lives in lib/ultra/dispatch.ts — fold it into that
-      // `updateMany`'s `data` when that file is next touched and delete this.
-      await prisma.scheduledPost.updateMany({
-        where: { id: postId, videoId: post.videoId },
-        data: { reviewDecidedVideoId: post.videoId },
-      });
-    } catch (err) {
-      console.error(
-        `[messaging] ultra dispatch threw unexpectedly for post ${postId} (decision not applied):`,
-        err,
-      );
-      return { success: false, error: "dispatch failed" };
-    }
-  } else if (decision === "APPROVED") {
+  if (decision === "APPROVED") {
     const timeUntilScheduled = post.scheduledAt.getTime() - Date.now();
     const jobId = `post-${postId}-${Date.now()}`;
     const scheduledTimePassed = timeUntilScheduled <= 0;
@@ -649,110 +551,16 @@ export async function handleApprovalDecision(
         : null;
     }
 
-    // ⛳ V2 DESTINATION SEAM (spec Q4) — BYPASS SITE 4 of 4, CLOSED.
-    //
-    // This block minted a `publish-post` job for ANY approved post, without ever
-    // consulting `resolvePublishDestination`. A PRO/MAX post that spec Q4 routes
-    // to the staff Sheet therefore auto-published the moment a brand approved
-    // it, silently — and the worker's handoff lock could not catch it, because
-    // this path never wrote `publishHandoff` at all.
-    //
-    // Resolved BEFORE the claim so the marker rides INSIDE the atomic
-    // PENDING_APPROVAL → SCHEDULED write: the row is never observable as
-    // SCHEDULED-with-neither-rail, which is the window the recovery sweep would
-    // use to drag it onto the publish queue.
-    //
-    // `hasTargets` is not asked for — see PublishDestinationIntent. `hasVideo`
-    // comes from the row we already read.
-    //
-    // ⛳ ONE PLAN READ FOR BOTH ANSWERS (Codex gpt-5.6, 2026-08, HIGH). The
-    // destination and the charge are the same decision seen from two sides, so
-    // they are computed from ONE snapshot rather than each reloading the plan.
-    // Threading it is what makes "went to the partner" and "paid for the
-    // partner" impossible to disagree, even across a mid-approval plan change.
-    //
-    // ⚠️ AND IT IS ONLY READ WHEN IT CAN CHANGE AN ANSWER. `resolvePublishRouting`
-    // returns AUTO_PUBLISH on its FIRST line for any post that did not opt in,
-    // and `resolvePublishDestination` returns PUBLISH_QUEUE for any row with no
-    // video — so for every other post both the rail and its price are the
-    // default no matter what the plan says. Reading it anyway would put a user
-    // query (and, below, the whole credit path) on every approval in the product
-    // to re-derive a constant.
-    const railMatters = Boolean(post.videoId) && post.premiumRail === true;
-    const approvalPlan = railMatters ? await loadEffectivePlan(post.userId) : null;
-    const railIntent = {
-      origin: "BRAND_APPROVAL",
-      userId: post.userId,
-      hasVideo: Boolean(post.videoId),
-      willPublish: true,
-      // ⛳ THE RAIL, FROM THE ROW. Since 2026-08-08 the partner rail is a
-      // per-post CHOICE and this path holds no `ScheduleIntent`. Omitting it
-      // would approve an opted-in post onto the free API rail after the
-      // creator paid credits for the partner one.
-      premiumRail: post.premiumRail,
-      // ⛳ THE CAMPAIGN GATE (2026-08-12) — `resolvePublishDestination`
-      // re-derives `campaignBoosted` fresh from this id. Without it a
-      // campaign un-boosted between schedule and approval would still be
-      // handed off here.
-      campaignId: post.campaignId,
-      ...(approvalPlan ? { plan: approvalPlan } : {}),
-    } as const;
+    // POSTING MAINTENANCE MODE: refuse an APPROVE before the atomic
+    // PENDING_APPROVAL → SCHEDULED claim. The post stays PENDING_APPROVAL and
+    // fully decidable — nothing is cancelled, rejected or lost — so the brand
+    // simply approves again once posting is back on. Every caller surfaces
+    // `error` to the user (the approve routes map it to a 4xx `{error}`), so
+    // this is a legible refusal, not a silent no-op. REJECT is unaffected.
+    if (isPostingPaused()) {
+      return { success: false, error: POSTING_PAUSED_MESSAGE };
+    }
 
-    const handOffToSheet =
-      (await resolvePublishDestination(railIntent)) === "EXTERNAL_SHEET";
-
-    // ⛳ AND THIS IS WHERE IT IS PAID FOR.
-    //
-    // A held post is NOT charged at creation any more — it had no rail then, and
-    // `resolvePublishDestination` says exactly that by returning PUBLISH_QUEUE
-    // for every `willPublish: false` intent. THIS call is the moment the rail is
-    // chosen and persisted, so it is the moment the premium price falls due.
-    //
-    // BEFORE the claim, deliberately: a refusal throws and the post is left
-    // exactly as unpublishable as it already was — still PENDING_APPROVAL, no
-    // job, no Sheet row, re-approvable once the creator tops up.
-    //
-    // It cannot double-charge: `scheduledPostChargeKey` is a function of the post
-    // id, so a post that DID pay at creation (an unheld one later sent back for
-    // approval) replay-acks here instead of paying twice.
-    //
-    // `origin` is the SEAM's name, not the row's birth origin, which this handler
-    // does not know — the publish seam ignores origin entirely (its docblock,
-    // point 1) and it reaches only the ledger memo. `campaignId`/`hasTargets` are
-    // likewise supplied only to satisfy `ScheduleIntent`.
-    //
-    // ⛳ THE `railMatters` GUARD IS NOT AN OPTIMISATION. The seam's own rail gate
-    // (`isPremiumRailIntent` → `resolvePublishRouting`) is GUARANTEED to answer
-    // "free" for a post that did not opt in — that is the function's first line —
-    // so skipping it changes no outcome, it only keeps the credit path off every
-    // approval in the product. ⛔ IF THE API RAIL EVER COSTS CREDITS THIS GUARD
-    // BECOMES A FREE RAIL: delete it and let the seam decide.
-    // ⛳ THE CHARGE AND THE CLAIM COMMIT TOGETHER (2026-08-12).
-    //
-    // Two things moved into this transaction, and each closes a hole:
-    //
-    //   · THE PLATFORM COUNT. The charge is priced per platform, and the seam
-    //     reads that count itself when the caller has none to give (this path
-    //     holds no `ScheduleIntent`). Read outside a transaction it was not
-    //     fenced to the delivery: a retarget committing between the count and
-    //     the claim meant N platforms handed to the partner at an (N−1)-platform
-    //     price. The `FOR UPDATE` below takes the same row lock the retarget
-    //     path takes, so one lands entirely before the other.
-    //   · THE ROLLBACK. A refusal used to leave the post un-claimed because the
-    //     charge ran first; now it leaves it un-claimed because the whole
-    //     transaction unwinds. Same guarantee, obtained structurally.
-    //
-    // `handOffToSheet` — the destination resolved above — is PASSED to the
-    // charge rather than re-derived by it. That is what makes "handed to the
-    // partner" and "billed for the partner" the same fact: this path and the
-    // seam used to each read `Campaign.fulfilment` independently, so a campaign
-    // un-boosted in between routed one way and billed the other.
-    //
-    // ⛳ AND, LIKE THE CHARGE ITSELF, THE TRANSACTION IS SCOPED BY `railMatters`.
-    // A post that never opted in cannot be billed, so wrapping EVERY approval in
-    // the product in a locked transaction would buy nothing and put a row lock
-    // on the hottest path here. Free approvals keep the bare atomic claim they
-    // have always used, byte for byte.
     // Atomic claim: only the winner transitions PENDING_APPROVAL → SCHEDULED.
     // rejectionReason is cleared so feedback from a PREVIOUS reject → re-queue
     // cycle can't linger on a now-approved post.

@@ -86,7 +86,7 @@ export default function InviteCodeLandingPage({
       });
       const data = await res.json();
       if (!res.ok) {
-        toast.error(data.error ?? "Could not join campaign");
+        toast.error(data.error ?? "Could not join UGC deal");
         return;
       }
       toast.success(
@@ -100,7 +100,7 @@ export default function InviteCodeLandingPage({
           (data.campaign?.id ? `/campaigns/${data.campaign.id}` : "/campaigns"),
       );
     } catch {
-      toast.error("Could not join campaign");
+      toast.error("Could not join UGC deal");
     } finally {
       setJoining(false);
     }

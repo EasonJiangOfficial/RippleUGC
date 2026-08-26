@@ -18,6 +18,7 @@ import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
 import { Plus, Save, ListChecks, Trash2 } from "lucide-react";
 import type { TrackerPhasePayload } from "@/lib/org/tracker";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
 type TrackerOrgKind = "brand" | "community";
 
@@ -175,16 +176,13 @@ export function TrackerPhaseSettings({
   };
 
   return (
-    <Card className="p-5">
-      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-        <ListChecks className="h-5 w-5 text-[var(--color-primary)]" />
-        <div>
-          <h2 className="text-base font-semibold text-themed">Tracker phases</h2>
-          <p className="text-xs text-themed-muted">
-            The phases your team can set on each creator&apos;s progress tracker
-          </p>
-        </div>
-      </div>
+    <Card className="p-4" data-testid="card-tracker-phases">
+      <SettingsCardHeader
+        icon={ListChecks}
+        meaning="people"
+        title="Tracker phases"
+        description="The phases your team can set on each creator's progress tracker"
+      />
 
       <div className="space-y-4">
         {phases.length > 0 ? (
@@ -228,13 +226,17 @@ export function TrackerPhaseSettings({
             }}
             className="flex-1"
           />
+          {/* shrink-0: the label is `whitespace-nowrap`, so flex shrinking this
+              button beside the flex-1 Input clipped it (9px at 390) instead of
+              reflowing it. The Input gives up the width instead. */}
           <Button
             variant="primary"
             size="sm"
+            className="shrink-0"
             isLoading={isAdding}
             onClick={handleAdd}
           >
-            <Plus className="h-4 w-4 mr-1" />
+            <Plus className="h-4 w-4 mr-1 shrink-0" />
             Add
           </Button>
         </div>

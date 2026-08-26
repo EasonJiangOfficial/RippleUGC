@@ -76,11 +76,7 @@ import { appendSkipToPopover } from "@/lib/onboarding/popover-skip";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Button } from "@/components/ui/Button";
-import { Avatar } from "@/components/ui/Avatar";
-import { PageHeader } from "@/components/ui/PageHeader";
-import { StatCard, statToneClass, type StatTone } from "@/components/ui/StatCard";
-import { INVITE_STATUS_TAG_CLASS } from "@/components/org/OrgInviteCreatorsCard";
-import { Tabs } from "@/components/ui/Tabs";
+import { formatHandle } from "@/lib/platform-display";
 
 // ─── Demo data ────────────────────────────────────────────────────────────
 
@@ -434,7 +430,7 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
           element: '[data-tutorial="creators-leaderboard"]',
           popover: {
             title: "Program Leaderboard",
-            description: progressHtml("Creators ranked by total views across every campaign. Toggle between the Creators and Videos views, and click any row to open their full profile."),
+            description: progressHtml("Creators ranked by total views across every UGC deal. Toggle between the Creators and Videos views, and click any row to open their full profile."),
             side: "top",
             align: "start",
           },
@@ -549,7 +545,7 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
         {
           popover: {
             title: "Team",
-            description: progressHtml("Invite teammates to help manage campaigns, approve content, and run pay cycles."),
+            description: progressHtml("Invite teammates to help manage UGC deals, approve content, and run pay cycles."),
             align: "center",
           },
         },
@@ -604,7 +600,7 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
           element: '[data-tutorial="settings-danger"]',
           popover: {
             title: "Danger Zone",
-            description: progressHtml("Permanently delete your brand and every creator relationship, campaign, and payment record. You're all set. Let's finish the tour!"),
+            description: progressHtml("Permanently delete your brand and every creator relationship, UGC deal, and payment record. You're all set. Let's finish the tour!"),
             side: "top",
             align: "start",
           },
@@ -716,16 +712,21 @@ function BrandDashboardView() {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title="Your command center"
-        description={`1 active campaign across ${DEMO_CREATORS.length} creators`}
-        actions={
-          <Button variant="secondary" size="sm">
-            <Activity className="h-4 w-4 mr-2" />
-            Refresh
-          </Button>
-        }
-      />
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-themed">
+            Your <span className="font-display italic text-blue-600 dark:text-blue-400">command center</span>
+          </h1>
+          <p className="mt-1 text-sm text-themed-muted">
+            1 active UGC deal across {DEMO_CREATORS.length} creators
+          </p>
+        </div>
+        <Button variant="ghost" size="sm" className="border border-themed">
+          <Activity className="h-4 w-4 mr-2" />
+          Refresh
+        </Button>
+      </div>
 
       {/* Compact Stat Strip — matches real surface-card + divide-x */}
       <DemoStatStrip
@@ -1236,14 +1237,19 @@ function BrandCreatorsView() {
                 email: "maya@example.com",
                 sent: "Apr 4, 2026",
                 label: "Pending",
-                className: "border-current text-[var(--color-warning)]",
+                // Kept byte-identical to inviteStatusBadge() in
+                // components/org/OrgInviteCreatorsCard.tsx — the demo drifting
+                // from the real card is what invite-tour-card.test.tsx guards.
+                className:
+                  "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]",
                 Icon: Clock,
               },
               {
                 email: "devon@example.com",
                 sent: "Apr 1, 2026",
                 label: "Accepted",
-                className: "border-current text-[var(--color-success)]",
+                className:
+                  "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]",
                 Icon: CheckCircle2,
               },
             ].map((inv) => (
@@ -1349,12 +1355,16 @@ function BrandCreatorDetailView() {
       <div className="surface-card p-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-4">
-            <Avatar name={creator.name} size={64} />
+            <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] border border-themed text-lg font-bold text-themed">
+              SM
+            </div>
             <div>
-              <h1 className="text-heading-2 text-themed">{creator.name}</h1>
-              <p className="mt-1 font-mono text-mono-data text-themed-muted">
-                @{creator.username}
-                <span className="mx-2">·</span>
+              <h1 className="text-2xl font-bold tracking-tight text-themed">
+                {creator.name}
+              </h1>
+              <p className="mt-1 text-sm text-themed-muted">
+                {formatHandle(creator.username)}
+                <span className="mx-2 text-themed-dim">•</span>
                 Joined {creator.joinedAt}
               </p>
             </div>
@@ -1661,7 +1671,9 @@ function BrandTeamView() {
                 key={member.id}
                 className="flex items-center gap-4 border border-[var(--hairline)] p-3 surface-secondary"
               >
-                <Avatar name={member.name} fallback={member.email} size={40} />
+                <div className="w-10 h-10 rounded-full bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] border border-themed flex items-center justify-center text-sm font-medium text-themed shrink-0">
+                  {member.name.charAt(0).toUpperCase()}
+                </div>
                 <div className="flex-1 min-w-0">
                   <p className="text-body-sm font-medium text-themed truncate">{member.name}</p>
                   <p className="font-mono text-micro text-themed-muted truncate">{member.email}</p>
@@ -2073,8 +2085,8 @@ function BrandPaymentsView() {
           <div className="overflow-x-auto -mx-6">
             <table className="w-full min-w-[900px]">
               <thead>
-                <tr className="border-b border-[var(--hairline)]">
-                  {["Creator", "Campaign", "Amount", "Method", "Status", "Date", "Actions"].map((h) => (
+                <tr className="border-b border-themed">
+                  {["Creator", "UGC Deal", "Amount", "Method", "Status", "Date", "Actions"].map((h) => (
                     <th
                       key={h}
                       className="px-4 py-3 text-left font-mono text-micro uppercase text-themed-muted"
@@ -2313,7 +2325,7 @@ function BrandSettingsView() {
           />
           <p className="text-body-sm text-themed-muted mb-4">
             Permanently delete your brand account and all associated data including
-            campaigns, payment history, and creator relationships. This action cannot
+            UGC deals, payment history, and creator relationships. This action cannot
             be undone.
           </p>
           <div className="flex gap-3">
@@ -2599,7 +2611,7 @@ export default function BrandOnboardingPage() {
         </div>
 
         {/* Bottom nav — manual prev/next in case user wants to skip driver popover */}
-        <div className="sticky bottom-0 z-[40] flex items-center justify-between gap-3 px-4 sm:px-6 py-3 border-t border-[var(--hairline)] bg-[var(--surface)]">
+        <div className="sticky bottom-0 z-[40] flex items-center justify-between gap-3 px-4 sm:px-6 py-3 border-t border-themed bg-[var(--surface)]">
           <Button
             variant="secondary"
             size="sm"

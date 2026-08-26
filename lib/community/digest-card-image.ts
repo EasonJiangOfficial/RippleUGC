@@ -10,17 +10,12 @@
  */
 import { Resvg } from "@resvg/resvg-js";
 import type { CreatorDigestData } from "./discord-digest";
+import { formatCompact } from "./digest-compact";
 import {
   DIGEST_CARD_FONT_FAMILY,
   loadDigestCardFontFiles,
 } from "./digest-card-fonts";
 
-function formatCompact(n: number): string {
-  const v = Math.max(0, Math.round(n));
-  if (v < 1000) return String(v);
-  if (v < 999_500) return `${(v / 1000).toFixed(1)}K`.replace(".0K", "K");
-  return `${(v / 1_000_000).toFixed(1)}M`.replace(".0M", "M");
-}
 
 const WIDTH = 640;
 const HEIGHT = 360;

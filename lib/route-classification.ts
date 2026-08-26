@@ -43,13 +43,17 @@ export interface RouteClassification {
    * `/editor` — the editor dashboard. An EDITOR account's ONLY surface. Always
    * shell-less: editors must never see the creator sidebar/nav. Auth is
    * enforced by middleware (bounces non-editors) + the page's requireEditor.
+   * Also EXEMPT from AppLayout's org-onboarding bounce: a BRAND-role seat in
+   * an un-onboarded org cannot finish `/onboarding/brand` (that tour is the
+   * org owner's), so ejecting them there walls them out of this workspace.
    */
   isEditor: boolean;
   /**
    * `/va` (+ `/va/*`) — the virtual-assistant workspace. Auth-required (NOT
    * public) but always shell-less: a VA never wears the creator/brand sidebar
    * (its nav must show ONLY the VA workspace). The middleware /va gate is the
-   * security boundary; this only controls chrome.
+   * security boundary; this only controls chrome. Also EXEMPT from AppLayout's
+   * org-onboarding bounce, for the same seat-holder reason as {@link isEditor}.
    */
   isVaWorkspace: boolean;
   /**
@@ -90,13 +94,14 @@ export function classifyRoute(pathname: string): RouteClassification {
     // and redirects unauthenticated visitors to /login (making it unreachable).
     pathname === "/community/login" ||
     pathname.startsWith("/register") ||
-    pathname === "/forgot-password" ||
-    // Standalone email-verify recovery. Verification used to live only as
-    // useState on /register, so closing that tab left the account unreachable
-    // (login refused, no resend, re-register would not rewrite the password).
-    // This URL is the way back in — it MUST stay public + shell-less or
-    // AppLayout bounces the logged-out owner to /login and the page is dead.
-    pathname === "/verify-email";
+    // /verify-email — the standalone recovery page for someone who closed the
+    // register tab before entering their emailed code. It is by definition
+    // reached while signed OUT, so without this entry AppLayout's client guard
+    // bounces it to /login?callbackUrl=/verify-email and the page can never be
+    // seen (confirmed by rendering it: the first version showed the LOGIN
+    // FORM, exactly as the /auth/* note above describes).
+    pathname === "/verify-email" ||
+    pathname === "/forgot-password";
   const isPreviewPage = pathname.startsWith("/preview");
   const isLegalPage = pathname === "/privacy" || pathname === "/terms";
   // BOTH invite landing surfaces are public + shell-less:
@@ -148,22 +153,17 @@ export function classifyRoute(pathname: string): RouteClassification {
   //      redirected to /login BY THE PAGE ITSELF (with a callbackUrl back here),
   //      so skipping AppLayout's bare-/login redirect loses nothing.
   const isEnableCreatorBridge = pathname === "/enable-creator";
-  // The self-serve EDITOR APPLICATION step (owner, 2026-08-11: "they should be
-  // able to just sign up to Ripple and then start editing… then I manually
-  // approve them"). Public + shell-less for the SAME two reasons as the
-  // enable-creator bridge above: a clean single-purpose card rather than the app
-  // sidebar, and no onboarding bounce yanking a brand-new signup off the step.
-  // The page redirects an unauthenticated visitor to /login itself, with a
-  // callbackUrl back here.
-  const isBecomeEditorBridge = pathname === "/become-editor";
-  // The public EDITOR PITCH page — the marketing front door that the
-  // /become-editor application step is not. Public + shell-less: its whole
-  // audience is logged-out video editors. It deliberately lives at the PLURAL
-  // /editors (outward-facing, like /creators/*) because middleware.ts confines
-  // the singular /editor surface to accounts that already hold an editor seat;
-  // its gate matches only "/editor" exactly or "/editor/", so this path is
-  // untouched by it.
-  const isEditorsPitch = pathname === "/editors";
+  // The self-serve EDITOR application step. Public + shell-less for the same
+  // two reasons as the bridge above: an applicant is not an editor yet (they
+  // hold no seat, so they must not wear a workspace), and AppLayout's
+  // authenticated onboarding bounce would otherwise yank a freshly-registered
+  // applicant straight off the form to CREATOR_HOME before they could fill it
+  // in — `/api/auth/register` does not set `onboardingCompleted`, so EVERY new
+  // signup arriving from /register?callbackUrl=/become-editor hits that bounce.
+  // The page itself redirects an unauthenticated visitor to /register with a
+  // callbackUrl back here, so skipping AppLayout's bare-/login push loses
+  // nothing.
+  const isBecomeEditor = pathname === "/become-editor";
   // The /fable design showcase (parallel landing rebuild by Claude Fable 5)
   // and its /fable/guide making-of page: public marketing surfaces, always
   // shell-less (they carry their own nav + footer).
@@ -205,8 +205,7 @@ export function classifyRoute(pathname: string): RouteClassification {
     isFableShowcase ||
     isPublicReview ||
     isEnableCreatorBridge ||
-    isBecomeEditorBridge ||
-    isEditorsPitch;
+    isBecomeEditor;
 
   return {
     isPublicPage,

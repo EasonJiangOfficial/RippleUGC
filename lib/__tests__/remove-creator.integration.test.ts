@@ -361,6 +361,20 @@ const mockPrisma = vi.hoisted(() => ({
       },
     ),
   },
+  // EditorAssignment teardown. This store models no assignment rows, so the
+  // delete is a no-op here and the SELECTIVITY (org-scoped, so a creator who
+  // also belongs to another org keeps that org's editor link) is covered by
+  // the unit tests in lib/__tests__/remove-creator.test.ts.
+  //
+  // ⚠️ ADDED 2026-08-18 BECAUSE ITS ABSENCE BROKE THIS FILE, NOT AS A NICETY.
+  // `removeCreatorFromOrg` gained an `editorAssignment.deleteMany` call, and a
+  // mock missing the model does not fail as "assertion wrong" — every test in
+  // the file dies with `Cannot read properties of undefined (reading
+  // 'deleteMany')`. A scoped run that skips this file reports green. Any model
+  // the function touches must exist here.
+  editorAssignment: {
+    deleteMany: vi.fn(async () => ({ count: 0 })),
+  },
   // (A2) Ultra pool teardown surfaces — no pool rows in these fixtures, so the
   // EditTask/ScheduledPost cleanup is a no-op (selectivity covered by the
   // pool-org-cleanup unit tests).

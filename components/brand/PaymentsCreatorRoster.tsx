@@ -48,6 +48,9 @@ import {
 import { useImpersonation } from "@/components/ImpersonationBanner";
 import { ManualMatchPanel } from "@/components/campaigns/ManualMatchPanel";
 import { brandMatchPanelEndpoints } from "@/components/brand/BrandVideoMatchingSection";
+import { formatHandle } from "@/lib/platform-display";
+import { UserAvatar } from "@/components/ui/UserAvatar";
+import { formatCompactCount } from "@/lib/format-views";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -111,7 +114,18 @@ interface RosterCreator {
   id: string;
   name: string | null;
   image: string | null;
-  accounts: { id: string; platform: string; username: string | null }[];
+  accounts: {
+    id: string;
+    platform: string;
+    username: string | null;
+    /**
+     * Every live ConnectedAccount row this chip stands for (the chip is a
+     * COLLAPSED group, `refreshIds[0] === id`). The Refresh views loop posts
+     * all of them — a hidden row still holds counted views. Optional so a
+     * legacy/cached response still refreshes the visible account.
+     */
+    refreshIds?: string[];
+  }[];
   videoCount: number;
   totalViews: number;
   basePay: number;
@@ -133,10 +147,12 @@ interface RosterCreator {
     ready: boolean;
   };
   /**
-   * Freshness watermark for this creator's counted views (max viewsSyncedAt
-   * across their in-lens accounts, falling back to max post.updatedAt). null
-   * when they have no in-lens posts. Drives the "views last refreshed ~X ago"
-   * signal so a brand can refresh stale views before snapshotting.
+   * Freshness watermark for this creator's counted views: the OLDEST (min)
+   * viewsSyncedAt across their in-lens accounts. null when they have no in-lens
+   * posts, OR when any one of those accounts has never been read — the API
+   * never substitutes an unrelated timestamp, so "not refreshed" here means
+   * some counted view really has never been fetched. Drives the "views last
+   * refreshed ~X ago" signal so a brand can refresh before snapshotting.
    */
   viewsSyncedAt: string | null;
   /** Stripe Connect chip — undefined when the feature flag is off. */
@@ -156,9 +172,10 @@ function fmtMoney(n: number): string {
 }
 
 function fmtViews(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
+  if (n < 1_000) return n.toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 /** Views are considered STALE for pay-snapshot purposes after 6 hours. */
@@ -368,10 +385,9 @@ export function PayoutMethodDisplay({
 function PlatformChipIcon({ platform }: { platform: string }) {
   const p = platform.toUpperCase();
   const cls = "w-2.5 h-2.5 shrink-0";
-  if (p === "INSTAGRAM")
-    return <Instagram className={`${cls} text-[var(--color-instagram)]`} />;
+  if (p === "INSTAGRAM") return <Instagram className={`${cls} text-themed-muted`} />;
   if (p === "YOUTUBE") return <YouTubeIcon className={cls} />;
-  if (p === "FACEBOOK") return <FacebookIcon className={`${cls} text-[#1877F2]`} />;
+  if (p === "FACEBOOK") return <FacebookIcon className={`${cls} text-[var(--chart-facebook)]`} />;
   return <TikTokIcon className={cls} />;
 }
 
@@ -471,7 +487,14 @@ export function PaymentsCreatorRoster({
   // `catch {}` + unchecked res.ok hid a 100% failure rate for a year).
   const handleRefreshViews = useCallback(async () => {
     if (!roster) return;
-    const accountIds = roster.creators.flatMap((c) => c.accounts.map((a) => a.id));
+    // `refreshIds`, not `id`: one chip can stand for several live rows that
+    // were collapsed to a single handle, and every one of them still holds
+    // counted views. Refreshing only the survivor leaves the hidden rows
+    // permanently unrefreshable from this screen. Legacy responses without
+    // `refreshIds` fall back to the chip id.
+    const accountIds = roster.creators.flatMap((c) =>
+      c.accounts.flatMap((a) => a.refreshIds ?? [a.id]),
+    );
     if (accountIds.length === 0) return;
     const seq = ++refreshSeq.current;
     setRefreshOutcome(null);
@@ -587,7 +610,7 @@ export function PaymentsCreatorRoster({
     <div>
       <div className="flex flex-col gap-3 border-b border-[var(--hairline)] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3 min-w-0">
-          <Users className="h-5 w-5 shrink-0 text-themed-muted" />
+          <Users className="h-5 w-5 text-[var(--color-primary)] shrink-0" />
           <div className="min-w-0">
             <h2 className="text-heading-3 text-themed">Creators</h2>
             <p className="truncate text-body-sm text-themed-dim">
@@ -637,8 +660,8 @@ export function PaymentsCreatorRoster({
               // secondary surface. Depth is structural in V2.1.
               className={`mb-3 flex flex-col gap-2 border px-3 py-2 sm:flex-row sm:items-center sm:justify-between ${
                 freshness.stale
-                  ? "border-[var(--color-warning)] bg-[var(--surface-secondary)]"
-                  : "border-[var(--hairline)] bg-[var(--surface-secondary)]"
+                  ? "border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)]"
+                  : "border-themed bg-white/40 bg-[var(--surface-hover)]"
               }`}
             >
               <div className="min-w-0 text-body-sm">
@@ -711,7 +734,7 @@ export function PaymentsCreatorRoster({
           )}
 
           {prefsError && (
-            <p className="mb-2 text-body-sm text-[var(--color-danger)]">
+            <p className="mb-2 text-[11px] text-[var(--color-danger)]">
               {prefsError}
             </p>
           )}
@@ -764,13 +787,11 @@ export function PaymentsCreatorRoster({
                       >
                         <td className="px-4 py-2">
                           <div className="flex min-w-0 items-center gap-2.5">
-                            {/* ui/Avatar — the square plate with the mono
-                                monogram, replacing this file's own
-                                image-or-first-letter block. */}
-                            <Avatar
+                            <UserAvatar
+                              image={creator.image}
                               name={creator.name}
-                              src={creator.image}
-                              size={28}
+                              className="h-7 w-7 shrink-0 rounded-full"
+                              fallbackClassName="text-[10px]"
                             />
                             <div className="min-w-0">
                               <p className="truncate text-body-sm font-medium text-themed">
@@ -789,7 +810,7 @@ export function PaymentsCreatorRoster({
                                         platform={acc.platform}
                                       />
                                       <span className="truncate">
-                                        @{acc.username ?? "unknown"}
+                                        {formatHandle(acc.username ?? "unknown")}
                                       </span>
                                     </span>
                                   ))
@@ -859,7 +880,7 @@ export function PaymentsCreatorRoster({
                               connectPipelineChip(creator.connectStatus)}
                           </div>
                           {rail?.warning && (
-                            <p className="mt-0.5 flex items-center gap-1 text-body-sm leading-tight text-[var(--color-warning)]">
+                            <p className="mt-0.5 flex items-center gap-1 text-[11px] leading-tight text-[var(--color-warning)]">
                               <AlertTriangle className="h-3 w-3 shrink-0" />
                               {RAIL_WARNING_COPY[rail.warning]}
                             </p>
@@ -897,7 +918,7 @@ export function PaymentsCreatorRoster({
                     {/* Per-cycle payout breakdown for this creator (frozen
                         entry amounts on closed cycles, live canonical
                         numbers on open ones — same source as the row total). */}
-                    <div className="grid grid-cols-2 gap-3 border border-[var(--hairline)] bg-[var(--surface-secondary)] px-4 py-3 sm:grid-cols-5">
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 rounded-xl border border-themed bg-white/40 bg-[var(--surface-hover)] px-4 py-3">
                       {[
                         { label: "Videos", value: String(creator.videoCount) },
                         { label: "Views", value: fmtViews(creator.totalViews) },

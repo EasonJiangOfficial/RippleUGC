@@ -26,7 +26,7 @@
  * assignment-scoped + status-filtered + money-stripped; this component adds no
  * write path except the editor Start/Finish PATCH to /api/editor/videos/[id].
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   CalendarDays,
@@ -37,9 +37,17 @@ import {
   Inbox,
   Pause,
   Play,
+  UploadCloud,
   Video as VideoIcon,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
+import {
+  uploadVideoFile,
+  isUploadCancelled,
+  EDITOR_VIDEO_UPLOAD_BASE,
+  VIDEO_UPLOAD_BASE,
+} from "@/lib/upload/video-upload";
+import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { VideoThumbnail } from "@/components/posts/VideoThumbnail";
@@ -95,23 +103,22 @@ function formatScheduled(iso: string): string {
   }
 }
 
-/**
- * Phase tone. `PHASE_PILL_STYLES` (lib/planner/creative-phase.ts) still supplies
- * the LABEL, but its `className` is dead on arrival: Tailwind only scans
- * `app/**` and `components/**`, so every class literal declared in `lib/` is
- * purged from the build. Those pills have been rendering unstyled. The label is
- * data and survives; the tone is declared here, where the scanner can see it —
- * and typographically, per spec § Components → Status.
- *
- * Klein is not spent here: the accent means action / selection / focus / links.
- */
-const PHASE_TONE: Record<string, string> = {
-  NOT_STARTED: "text-themed-dim",
-  FILMING: "text-themed-muted",
-  EDITING: "text-themed",
-  FEEDBACK: "text-[var(--color-warning)]",
-  ERROR: "text-[var(--color-danger)]",
-  POSTED: "text-[var(--color-success)]",
+const EDITOR_STATE_BADGE: Record<
+  ViewerEditorState,
+  { label: string; className: string }
+> = {
+  NOT_STARTED: {
+    label: "Not started editing",
+    className: "bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] text-[var(--text-muted)]",
+  },
+  IN_PROGRESS: {
+    label: "Editing",
+    className: "bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--link)]",
+  },
+  DONE: {
+    label: "Done",
+    className: "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]",
+  },
 };
 
 /** Compact row action. Primary = Klein fill; secondary = load-bearing outline. */
@@ -147,7 +154,7 @@ function ReferenceChip({ post }: { post: ViewerPlannerPost }) {
 
   const body = (
     <>
-      <span className="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden border border-[var(--hairline)] bg-[var(--surface-secondary)]">
+      <span className="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded bg-[var(--surface-secondary)]">
         {thumb ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
@@ -177,14 +184,17 @@ function ReferenceChip({ post }: { post: ViewerPlannerPost }) {
         rel="noopener noreferrer"
         aria-label={viewOnLabel(snapshot?.platform ?? null)}
         data-testid="viewer-reference"
-        className={`${chip} transition-colors duration-state ease-state hover:border-[var(--color-primary)]`}
+        className="inline-flex max-w-[200px] items-center gap-1.5 rounded-md bg-[var(--surface-secondary)] px-1.5 py-0.5 transition-colors hover:bg-[var(--surface-hover)]"
       >
         {body}
       </a>
     );
   }
   return (
-    <span data-testid="viewer-reference" className={chip}>
+    <span
+      data-testid="viewer-reference"
+      className="inline-flex max-w-[200px] items-center gap-1.5 rounded-md bg-[var(--surface-secondary)] px-1.5 py-0.5"
+    >
       {body}
     </span>
   );
@@ -199,6 +209,7 @@ interface ViewerRowProps {
   readonly pending: boolean;
   readonly onStart: (postId: string) => void;
   readonly onFinish: (postId: string) => void;
+  readonly onDeliver: (postId: string, file: File) => void;
   readonly onPause: (postId: string) => void;
   readonly onResume: (postId: string) => void;
   readonly onOpen: (post: ViewerPlannerPost) => void;
@@ -216,10 +227,12 @@ function ViewerRow({
   pending,
   onStart,
   onFinish,
+  onDeliver,
   onPause,
   onResume,
   onOpen,
 }: ViewerRowProps) {
+  const deliverInputRef = useRef<HTMLInputElement | null>(null);
   const videoUrl = safeExternalHref(post.video?.url ?? null);
   const editorState = post.editorState;
   const editTime = formatEditTimeLabel(readTiming(post));
@@ -238,11 +251,11 @@ function ViewerRow({
           onOpen(post);
         }
       }}
-      className="flex cursor-pointer flex-col gap-3 border border-[var(--hairline)] bg-[var(--surface)] p-3 text-left transition-colors duration-state ease-state hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] sm:flex-row sm:items-start"
+      className="flex cursor-pointer flex-col gap-2.5 rounded-md border border-themed bg-[var(--surface)] p-2.5 text-left transition-colors hover:border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] hover:bg-[var(--surface-hover)] sm:flex-row sm:items-start"
       style={{ borderLeft: `3px solid ${brandColor}` }}
     >
       {/* Thumbnail — the creator's own uploaded video. */}
-      <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden border border-[var(--hairline)] bg-[var(--surface-secondary)]">
+      <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[var(--surface-secondary)]">
         {post.video?.id ? (
           <VideoThumbnail
             videoId={post.video.id}
@@ -320,7 +333,7 @@ function ViewerRow({
               <>
                 {isPaused && (
                   <span
-                    className="inline-flex items-center gap-1.5 font-mono text-micro uppercase text-[var(--color-warning)]"
+                    className="inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-warning)]"
                     data-testid="viewer-paused-chip"
                   >
                     <span
@@ -339,7 +352,7 @@ function ViewerRow({
                     }}
                     disabled={pending}
                     data-testid="viewer-resume-editing"
-                    className={ACTION_SECONDARY}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed transition hover:bg-[var(--surface-hover)] disabled:opacity-60"
                   >
                     <Play className="h-3.5 w-3.5" aria-hidden="true" />
                     {pending ? "Resuming…" : "Resume editing"}
@@ -353,12 +366,41 @@ function ViewerRow({
                     }}
                     disabled={pending}
                     data-testid="viewer-pause-editing"
-                    className={ACTION_SECONDARY}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed transition hover:bg-[var(--surface-hover)] disabled:opacity-60"
                   >
                     <Pause className="h-3.5 w-3.5" aria-hidden="true" />
                     {pending ? "Pausing…" : "Pause editing"}
                   </button>
                 )}
+                {/* The delivery. One press: pick the cut, it uploads, and
+                    the SAME request that finishes the row carries its id to
+                    the creator's post. "Move to Feedback" stays for the case
+                    where the file goes over some other way (Drive), which is
+                    how every delivery worked before this. */}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    stop(e);
+                    deliverInputRef.current?.click();
+                  }}
+                  disabled={pending}
+                  data-testid="viewer-deliver-edit"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-success)] px-2.5 py-1.5 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-60"
+                >
+                  <UploadCloud className="h-3.5 w-3.5" />
+                  {pending ? "Sending…" : "Send finished video"}
+                </button>
+                <input
+                  ref={deliverInputRef}
+                  type="file"
+                  accept="video/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    if (f) onDeliver(post.id, f);
+                  }}
+                />
                 <button
                   type="button"
                   onClick={(e) => {
@@ -385,7 +427,7 @@ function ViewerRow({
         {viewerRole === "EDITOR" && post.latestRevisionNote && (
           <div
             data-testid="viewer-revision-note"
-            className="mt-2 border border-[var(--color-warning)] bg-[var(--surface-secondary)] px-3 py-2 text-body-sm text-[var(--color-warning)]"
+            className="mt-2 rounded-lg border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-warning)]"
           >
             <span className="font-semibold">Changes requested:</span>{" "}
             {post.latestRevisionNote}
@@ -405,6 +447,7 @@ interface PhaseSectionProps {
   readonly pendingId: string | null;
   readonly onStart: (postId: string) => void;
   readonly onFinish: (postId: string) => void;
+  readonly onDeliver: (postId: string, file: File) => void;
   readonly onPause: (postId: string) => void;
   readonly onResume: (postId: string) => void;
   readonly onOpen: (post: ViewerPlannerPost) => void;
@@ -417,6 +460,7 @@ function PhaseSection({
   pendingId,
   onStart,
   onFinish,
+  onDeliver,
   onPause,
   onResume,
   onOpen,
@@ -431,7 +475,7 @@ function PhaseSection({
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={expanded}
         id={`viewer-phase-${group.phase}`}
-        className="group -mx-1 flex w-full items-center gap-2 px-1 py-2 transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
+        className="group -mx-1 flex w-full items-center gap-2 rounded-lg px-1 py-2 transition-colors hover:bg-[var(--surface-hover)]"
       >
         <ChevronRight
           className={`h-4 w-4 text-themed-muted transition-transform duration-state ease-state ${expanded ? "rotate-90" : ""}`}
@@ -448,7 +492,7 @@ function PhaseSection({
         <span className="font-mono text-micro nums uppercase text-themed-dim">
           {group.totalPosts} {group.totalPosts === 1 ? "post" : "posts"}
         </span>
-        <div className="ml-2 h-px flex-1 bg-[var(--hairline)]" />
+        <div className="ml-2 h-px flex-1 bg-[var(--surface-secondary)]" />
       </button>
 
       {expanded && (
@@ -484,6 +528,7 @@ function PhaseSection({
                       pending={pendingId === p.id}
                       onStart={onStart}
                       onFinish={onFinish}
+                      onDeliver={onDeliver}
                       onPause={onPause}
                       onResume={onResume}
                       onOpen={onOpen}
@@ -642,13 +687,29 @@ export function PlannerViewerBoard({
     }
   }, []);
 
-  const finishEditing = useCallback(async (postId: string) => {
+  /**
+   * FINISH, optionally CARRYING the cut the editor just uploaded.
+   *
+   * Owner, 2026-08-18: *"when the editor gets done and attaches it on their
+   * end it should show up on the creator's end"*. The file rides the same
+   * request as the state flip so a delivered cut and a finished row can never
+   * disagree — there is no window where one landed and the other did not.
+   *
+   * It is written to `ScheduledPost.editedVideoId`, never `videoId`: see the
+   * route and the schema comment. The creator presses "Use this video" to make
+   * it the one that publishes.
+   */
+  const finishEditing = useCallback(async (postId: string, deliveredVideoId?: string) => {
     setPendingId(postId);
     try {
       const res = await fetch(`/api/editor/videos/${postId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "FINISH" }),
+        body: JSON.stringify(
+          deliveredVideoId
+            ? { action: "FINISH", deliveredVideoId }
+            : { action: "FINISH" },
+        ),
       });
       if (!res.ok) return;
       // FINISH flips the creator's phase EDITING → FEEDBACK. The board now shows
@@ -674,6 +735,37 @@ export function PlannerViewerBoard({
       setPendingId(null);
     }
   }, []);
+
+  /**
+   * Upload the finished cut, then FINISH the row carrying its id.
+   *
+   * ENDPOINT BASE, NOT COSMETIC. middleware.ts confines an EDITOR session to
+   * /editor + /api/editor, and /api/videos/multipart/* is not exempt for them
+   * at all, so this upload used to 403 for every editor without the
+   * `isCreatorEnabled` dual-account flag — and 403 for ALL of them on any cut
+   * over the 16 MiB multipart threshold. The delivery simply could not be made.
+   * /api/editor/videos serves the identical handlers behind `requireEditor()`.
+   */
+  const deliverEdit = useCallback(
+    async (postId: string, file: File) => {
+      setPendingId(postId);
+      try {
+        const { videoId } = await uploadVideoFile(file, {
+          endpointBase:
+            viewerRole === "EDITOR" ? EDITOR_VIDEO_UPLOAD_BASE : VIDEO_UPLOAD_BASE,
+        });
+        await finishEditing(postId, videoId);
+      } catch (err) {
+        if (!isUploadCancelled(err)) {
+          setError(
+            err instanceof Error ? err.message : "Couldn't upload that video.",
+          );
+        }
+        setPendingId(null);
+      }
+    },
+    [finishEditing, viewerRole],
+  );
 
   if (error) {
     return (
@@ -724,6 +816,7 @@ export function PlannerViewerBoard({
           pendingId={pendingId}
           onStart={startEditing}
           onFinish={finishEditing}
+          onDeliver={deliverEdit}
           onPause={pauseEditing}
           onResume={resumeEditing}
           onOpen={setSelected}
@@ -735,6 +828,14 @@ export function PlannerViewerBoard({
         post={selected}
         open={selected !== null}
         onClose={() => setSelected(null)}
+        // EDITORS only. The endpoint fences on `requireEditor().creatorUserIds`
+        // and is the authority; this just avoids asking for a 403 on the leader
+        // surfaces, which are not editors of anybody.
+        assetsEndpoint={
+          viewerRole === "EDITOR"
+            ? (postId) => `/api/editor/posts/${encodeURIComponent(postId)}/edit-assets`
+            : undefined
+        }
       />
     </div>
   );

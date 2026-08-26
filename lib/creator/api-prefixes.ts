@@ -59,7 +59,7 @@
  *   /api/posts/[id]/retry-link                public email-token GET, not a
  *                                             session-authed dashboard call
  *   /api/community, /api/ultra, /api/stripe,  brand/VA-management/money/dark surfaces
- *   /api/portfolio                            (never listed; fail closed by default)
+ *   /api/portfolio                            (never listed except /api/portfolio/profile)
  *
  * (/api/auth is already exempt from the editor/VA gates via their `isAuthApi`
  * carve-out, so /api/auth/change-password on the settings page keeps working
@@ -82,6 +82,10 @@ export const CREATOR_SELF_SCOPED_API_ROUTES = [
   "/api/dashboard/instagram-insights",
   "/api/dashboard/posting-consistency",
   "/api/dashboard/views-by-campaign",
+
+  // Session-self marketplace editor (GET/PUT). Other /api/portfolio/* maker
+  // routes stay unlisted — fail closed.
+  "/api/portfolio/profile",
 
   // ── /api/campaigns — the creator's campaigns + joins. List is
   //    `where: { userId }`; [id] routes are ownership (`where: { id, userId }`)
@@ -153,6 +157,13 @@ export const CREATOR_SELF_SCOPED_API_ROUTES = [
   "/api/videos/from-drive",
   "/api/videos/from-drive-folder",
   "/api/videos/presign",
+  // Multipart counterparts of presign (files over MULTIPART_THRESHOLD_BYTES).
+  // Each handler is requireSession + Video row scoped to session userId:
+  // create writes `userId` / `${userId}/…`; complete and abort look up
+  // `where: { id, userId }`. storagePath is never taken from the body.
+  "/api/videos/multipart/create",
+  "/api/videos/multipart/complete",
+  "/api/videos/multipart/abort",
   "/api/videos/serve",
 
   // ── /api/user — profile / plan / avatar / onboarding-complete / enable-creator.
@@ -184,10 +195,7 @@ export const CREATOR_SELF_SCOPED_API_ROUTES = [
   "/api/creator/referrals/link",
   "/api/creator/referrals/withdraw",
 
-  // ── /api/targets — [id] PATCH ownership-checked via scheduledPost.userId ─────
-  "/api/targets/[id]",
-
-  // ── /api/drive — folders; requireSoftwareFeatureUser (session plan gate), userId-scoped ──
+  // ── /api/drive — folders; requireProUser (session plan gate), userId-scoped ──
   "/api/drive/folders",
 
   // ── /api/sapient — requireSapientAccess wraps requireSession, creator's own ──
@@ -274,5 +282,23 @@ export function isCreatorApiPath(pathname: string): boolean {
 export function isCreatorBootstrapApiPath(pathname: string): boolean {
   return CREATOR_BOOTSTRAP_API_ROUTES.some((route) =>
     matchesRoutePattern(pathname, route),
+  );
+}
+
+/**
+ * Paths the Portfolio Maker kill switch 404s unless PORTFOLIO_MAKER_ENABLED
+ * is true. The in-app editor at `/api/portfolio/profile` is exempt — that
+ * route is the shareable-portfolio settings API, not the generated-site maker.
+ */
+export function isPortfolioMakerGatedPath(pathname: string): boolean {
+  if (
+    pathname === "/api/portfolio/profile" ||
+    pathname === "/api/portfolio/profile/"
+  ) {
+    return false;
+  }
+  return (
+    pathname.startsWith("/portfolio-maker") ||
+    pathname.startsWith("/api/portfolio")
   );
 }

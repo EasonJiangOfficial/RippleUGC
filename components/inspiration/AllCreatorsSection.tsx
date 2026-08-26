@@ -17,7 +17,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { SkeletonGrid } from "./SkeletonGrid";
 import { ErrorRetry } from "./ErrorRetry";
 import { AffiliationTag } from "@/components/ui/AffiliationTag";
-import { platformShortLabel } from "@/lib/platform-display";
+import { platformShortLabel, formatHandle } from "@/lib/platform-display";
 import { timeAgo } from "@/lib/relative-time";
 import {
   CREATOR_GROUP_DESCRIPTION,
@@ -140,7 +140,7 @@ export function AllCreatorsSection() {
   const refreshCreators = useCallback(
     async (creatorIds: string[], label: string) => {
       if (creatorIds.length === 0) {
-        setNotice("Nothing to refresh: no creator here has a scraper.");
+        setNotice("Nothing to refresh. No creator here has a scraper.");
         return;
       }
       setNotice(null);
@@ -199,7 +199,7 @@ export function AllCreatorsSection() {
     if (
       warning &&
       !confirm(
-        `Promote @${creator.username} anyway?\n\n${warning}\n\nYou can demote them again at any time from Popular Creators.`,
+        `Promote ${formatHandle(creator.username)} anyway?\n\n${warning}\n\nYou can demote them again at any time from Popular Creators.`,
       )
     ) {
       return;
@@ -232,8 +232,8 @@ export function AllCreatorsSection() {
       );
       setNotice(
         promoted
-          ? `@${creator.username} is now a Popular Creator.`
-          : `@${creator.username} is marked popular, but its connected account is disconnected, so it stays off the page until it reconnects.`,
+          ? `${formatHandle(creator.username)} is now a Popular Creator.`
+          : `${formatHandle(creator.username)} is marked popular, but its connected account is disconnected, so it stays off the page until it reconnects.`,
       );
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "Promote failed");
@@ -246,7 +246,7 @@ export function AllCreatorsSection() {
     async (creator: CreatorHubRow) => {
       if (
         !confirm(
-          `Delete @${creator.username} (${creator.platform})? This will remove all their videos and inspiration links.`,
+          `Delete ${formatHandle(creator.username)} (${creator.platform})? This will remove all their videos and inspiration links.`,
         )
       ) {
         return;
@@ -322,7 +322,7 @@ export function AllCreatorsSection() {
       ) : (
         <>
           {/* Toolbar — search, sort, batch refresh. */}
-          <div className="flex flex-col gap-3 rounded-[14px] border border-themed surface-card p-3 sm:flex-row sm:items-center">
+          <div className="flex flex-col gap-3 rounded-xl border border-themed surface-card p-3 sm:flex-row sm:items-center">
             <label className="relative flex-1">
               <span className="sr-only">Search creators</span>
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-themed-dim" />
@@ -331,7 +331,7 @@ export function AllCreatorsSection() {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search by handle or name…"
-                className="w-full rounded-xl border border-themed surface-secondary py-2 pl-9 pr-3 text-sm text-themed placeholder:text-themed-dim focus:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] focus:outline-none"
+                className="w-full rounded-xl border border-themed surface-secondary py-2 pl-9 pr-3 text-sm text-themed placeholder:text-themed-dim focus:border-[var(--color-primary)] focus:outline-none"
               />
             </label>
 
@@ -341,7 +341,7 @@ export function AllCreatorsSection() {
                 value={sort}
                 onChange={(e) => setSort(e.target.value as CreatorSortKey)}
                 title={CREATOR_SORTS.find((s) => s.key === sort)?.hint}
-                className="rounded-xl border border-themed surface-secondary px-2.5 py-2 text-sm text-themed focus:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] focus:outline-none"
+                className="rounded-xl border border-themed surface-secondary px-2.5 py-2 text-sm text-themed focus:border-[var(--color-primary)] focus:outline-none"
               >
                 {CREATOR_SORTS.map((option) => (
                   <option key={option.key} value={option.key}>
@@ -356,7 +356,7 @@ export function AllCreatorsSection() {
               onClick={handleRefreshBatch}
               disabled={batchBusy}
               title={`Enqueue a rescrape for the first ${BATCH_SIZE} refreshable creators in the current order.`}
-              className="flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-themed surface-secondary px-3 py-2 text-xs font-medium text-themed transition-colors hover:bg-black/[0.04] disabled:opacity-50 dark:hover:bg-white/[0.06]"
+              className="flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-themed surface-secondary px-3 py-2 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-50"
             >
               {batchBusy ? (
                 <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
@@ -368,7 +368,7 @@ export function AllCreatorsSection() {
           </div>
 
           {notice && (
-            <p className="rounded-[14px] border border-themed surface-secondary px-3 py-2 text-xs text-themed-muted">
+            <p className="rounded-xl border border-themed surface-secondary px-3 py-2 text-xs text-themed-muted">
               {notice}
             </p>
           )}
@@ -450,12 +450,12 @@ function CreatorGroup({
       </p>
 
       {rows.length === 0 ? (
-        <p className="rounded-[14px] border border-dashed border-themed surface-secondary px-4 py-6 text-center text-xs text-themed-dim">
+        <p className="rounded-xl border border-dashed border-themed surface-secondary px-4 py-6 text-center text-xs text-themed-dim">
           No creators in this group.
         </p>
       ) : (
         <>
-          <div className="divide-y divide-[var(--border)] overflow-hidden rounded-[14px] border border-themed surface-card">
+          <div className="divide-y divide-[var(--border)] overflow-hidden rounded-xl border border-themed surface-card">
             {visible.map((creator) => (
               <CreatorRow
                 key={creator.id}
@@ -475,7 +475,7 @@ function CreatorGroup({
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
                 disabled={page === 1}
                 aria-label={`Previous page of ${CREATOR_GROUP_LABEL[group]}`}
-                className="rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-black/[0.04] disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-white/[0.06]"
+                className="rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
@@ -487,7 +487,7 @@ function CreatorGroup({
                 onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
                 disabled={page === pageCount}
                 aria-label={`Next page of ${CREATOR_GROUP_LABEL[group]}`}
-                className="rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-black/[0.04] disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-white/[0.06]"
+                className="rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
@@ -523,7 +523,7 @@ function CreatorRow({
   const emptyCardWarning = promotionEmptyCardWarning(creator);
 
   return (
-    <div className="flex items-center gap-3 px-3 py-2.5 transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.02]">
+    <div className="flex items-center gap-3 px-3 py-2.5 transition-colors hover:bg-[var(--surface-hover)]">
       <span className="shrink-0 rounded border border-themed bg-[var(--surface-secondary)] px-1.5 py-0.5 text-[10px] font-bold uppercase text-themed-muted">
         {platformShortLabel(creator.platform)}
       </span>
@@ -532,7 +532,7 @@ function CreatorRow({
           stay in their own fixed lanes — a variable number of tags must not
           shove the numbers to a different x on every row. */}
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="truncate text-sm text-themed">@{creator.username}</span>
+        <span className="truncate text-sm text-themed">{formatHandle(creator.username)}</span>
         {/* Derived tags — same chip as the Manage tab's affiliation pills. */}
         {tags.map((tag) => (
           <AffiliationTag key={tag.key} tone={tag.tone} title={tag.title}>
@@ -578,13 +578,13 @@ function CreatorRow({
           disabled={busy}
           className={`shrink-0 flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors disabled:opacity-50 ${
             emptyCardWarning
-              ? "border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-[var(--color-warning)] hover:bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)]"
-              : "border-[color-mix(in_srgb,var(--color-success)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] text-[var(--color-success)] hover:bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)]"
+              ? "border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_14%,transparent)] text-[var(--color-warning)] hover:bg-[color-mix(in_srgb,var(--color-warning)_14%,transparent)]"
+              : "border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-success)_14%,transparent)] text-[var(--color-success)] hover:bg-[color-mix(in_srgb,var(--color-success)_14%,transparent)]"
           }`}
           title={
             emptyCardWarning
               ? `${emptyCardWarning} You'll be asked to confirm.`
-              : `Show @${creator.username} on the Inspiration page's Popular Creators section.`
+              : `Show ${formatHandle(creator.username)} on the Inspiration page's Popular Creators section.`
           }
         >
           {busy ? (
@@ -603,10 +603,10 @@ function CreatorRow({
         className="shrink-0 rounded p-1 text-themed-muted transition-colors hover:bg-[var(--surface-secondary)] hover:text-[var(--color-primary)] disabled:opacity-50"
         title={
           refreshable
-            ? `Refresh @${creator.username}`
-            : `No ${platformShortLabel(creator.platform)} scraper yet: this creator can't be refreshed`
+            ? `Refresh ${formatHandle(creator.username)}`
+            : `No ${platformShortLabel(creator.platform)} scraper yet, so this creator can't be refreshed`
         }
-        aria-label={`Refresh @${creator.username}`}
+        aria-label={`Refresh ${formatHandle(creator.username)}`}
       >
         {busy ? (
           <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
@@ -620,8 +620,8 @@ function CreatorRow({
         onClick={() => onDelete(creator)}
         disabled={busy}
         className="shrink-0 rounded p-1 text-themed-muted transition-colors hover:bg-[var(--surface-secondary)] hover:text-[var(--color-danger)] disabled:opacity-50"
-        title={`Delete @${creator.username}`}
-        aria-label={`Delete @${creator.username}`}
+        title={`Delete ${formatHandle(creator.username)}`}
+        aria-label={`Delete ${formatHandle(creator.username)}`}
       >
         <Trash2 className="h-3.5 w-3.5" />
       </button>

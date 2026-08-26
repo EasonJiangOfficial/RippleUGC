@@ -247,11 +247,9 @@ export function PaymentControlModal({
           {/* Computed default reference — single-row only; in bulk mode each
               row has its own default, so showing one number would mislead. */}
           {!isBulkMode && (
-            <div className="mb-4 flex items-center justify-between border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2">
-              <span className="font-mono text-micro uppercase text-themed-muted">
-                Campaign default
-              </span>
-              <span className="font-mono text-body-sm font-semibold tabular-nums text-themed">
+            <div className="flex items-center justify-between rounded-xl surface-secondary px-3 py-2 mb-4">
+              <span className="text-xs text-themed-muted">UGC Deal default</span>
+              <span className="text-sm font-semibold text-themed">
                 {formatMoney(computedAmount)}
               </span>
             </div>
@@ -293,7 +291,7 @@ export function PaymentControlModal({
           <p className="mb-4 text-body-sm text-themed-dim">
             {isBulkMode
               ? "Each selected post will be stamped with this exact amount."
-              : "Leave blank to use the campaign-computed amount."}
+              : "Leave blank to use the UGC deal-computed amount."}
           </p>
 
           {/* Brand-lock note — the creator can't change or exclude a payout
@@ -371,8 +369,8 @@ export function PaymentControlModal({
                 disabled={isSaving || locked || !hasAnyCustom}
                 title={
                   hasAnyCustom
-                    ? "Clear override and un-ignore: revert to campaign default"
-                    : "Already using the campaign default"
+                    ? "Clear override and un-ignore: revert to UGC deal default"
+                    : "Already using the UGC deal default"
                 }
               >
                 <RotateCcw className="w-3.5 h-3.5 mr-1" />

@@ -62,9 +62,11 @@ vi.mock("@/lib/plan", () => ({
 }));
 
 const mockRecordAlert = vi.fn();
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+  }),
+);
 
 // HYPER CREDITS: the in-place upgrade path grants immediately rather than
 // leaving the creator to wait for the webhook or the 03:00 cron. Mocked here so
@@ -448,29 +450,6 @@ describe("POST /api/stripe/checkout", () => {
     expect(mockCheckoutCreate).not.toHaveBeenCalled();
   });
 
-  it("Q17 — a managed creator with a NULL subscription reaches checkout (the B1 block is gone)", async () => {
-    // ⚠️ REVERSED BY spec Q17, together with the deletion of
-    // `lib/stripe/checkout-guard.ts`. The block existed because ULTRA approval
-    // NULLed `stripeSubscriptionId`, hiding a comped managed creator from the
-    // `sub_`-prefix "already subscribed" check below — so they could open a
-    // second checkout on top of a tier they already had for free.
-    //
-    // ULTRA is gone; a managed creator is entitled BY their PRO/MAX
-    // subscription, so this is the flow they must be able to complete.
-    mockUserFindUnique.mockResolvedValue({
-      id: "u1",
-      email: "managed@example.com",
-      name: "Managed User",
-      plan: "FREE",
-      stripeCustomerId: "cus_managed",
-      stripeSubscriptionId: null,
-    });
-
-    const res = await POST(req({ tier: "PRO", interval: "monthly" }));
-
-    expect(res.status).toBe(200);
-    expect(mockCheckoutCreate).toHaveBeenCalledTimes(1);
-  });
 
   it("returns 400 (not 500) on a malformed JSON body", async () => {
     const badReq = new NextRequest("http://localhost/api/stripe/checkout", {

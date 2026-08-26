@@ -102,7 +102,7 @@ async function postHandler(
   const campaign = invite.campaign;
   if (!campaign) {
     return NextResponse.json(
-      { error: "Campaign not found for this invite" },
+      { error: "UGC Deal not found for this invite" },
       { status: 404 },
     );
   }

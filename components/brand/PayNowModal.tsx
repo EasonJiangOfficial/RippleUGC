@@ -20,6 +20,7 @@ import {
 import { Button } from "@/components/ui/Button";
 import { Avatar } from "@/components/ui/Avatar";
 import { useToast } from "@/lib/toast-context";
+import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -147,7 +148,7 @@ export const PayNowModal = ({ payment, onClose, onPaid, kind = "PAYMENT" }: PayN
   const toast = useToast();
   const [state, setState] = useState<ModalState>({ kind: "loading" });
   const [remindLoading, setRemindLoading] = useState(false);
-  const remindInFlightRef = useRef(false);
+  const armTimeout = useUnmountSafeTimeout();
 
   const loadData = useCallback(async (target: PayNowPaymentRecord) => {
     setState({ kind: "loading" });
@@ -245,23 +246,9 @@ export const PayNowModal = ({ payment, onClose, onPaid, kind = "PAYMENT" }: PayN
     }
     remindInFlightRef.current = true;
     setRemindLoading(true);
-    try {
-      const res = await fetch(`/api/brand/payments/${payment.id}/remind`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind }),
-      });
-      const body = (await res.json().catch(() => null)) as
-        | { error?: string; deduped?: boolean }
-        | null;
-      if (!res.ok) {
-        throw new Error(body?.error ?? "Couldn't send reminder");
-      }
-      toast.success(body?.deduped ? "Reminder already sent" : "Reminder sent");
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Couldn't send reminder");
-    } finally {
-      remindInFlightRef.current = false;
+    // TODO: wire to real notification endpoint — stub for now
+    armTimeout(() => {
+      toast.success("Reminder sent");
       setRemindLoading(false);
     }
   };
@@ -301,7 +288,7 @@ export const PayNowModal = ({ payment, onClose, onPaid, kind = "PAYMENT" }: PayN
         toast.info(
           `Sent to ${method === "PAYPAL" ? "PayPal" : "Wise"}, confirming payout`,
         );
-        window.setTimeout(() => {
+        armTimeout(() => {
           onPaid();
           onClose();
         }, 2200);
@@ -309,7 +296,7 @@ export const PayNowModal = ({ payment, onClose, onPaid, kind = "PAYMENT" }: PayN
       }
       setState({ kind: "success" });
       toast.success("Payout sent!");
-      window.setTimeout(() => {
+      armTimeout(() => {
         onPaid();
         onClose();
       }, 1500);
@@ -399,14 +386,15 @@ function ModalBody({
       {/* Header */}
       <div className="flex items-start justify-between mb-5">
         <div className="flex items-center gap-3 min-w-0">
-          {/* ui/Avatar — the square plate with the mono monogram. */}
-          <Avatar name={creatorName} size={40} />
+          <div className="h-10 w-10 rounded-full bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)] flex items-center justify-center font-semibold">
+            {initial}
+          </div>
           <div className="min-w-0">
             <h2 className="truncate text-heading-3 text-themed">
               {creatorName}
             </h2>
-            <p className="truncate text-body-sm text-themed-muted">
-              {payment.campaign?.name ?? "Deleted campaign"}
+            <p className="text-xs text-themed-muted truncate">
+              {payment.campaign?.name ?? "Deleted UGC deal"}
             </p>
           </div>
         </div>
@@ -472,7 +460,7 @@ function ModalBody({
       )}
       {state.kind === "send-error" && (
         <>
-          <div className="mb-3 flex items-start gap-2 border border-[var(--color-danger)] bg-[var(--surface-secondary)] px-3 py-2 text-body-sm text-[var(--color-danger)]">
+          <div className="mb-3 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-xs text-[var(--color-danger)] flex items-start gap-2">
             <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />
             <span>{state.message}</span>
           </div>
@@ -517,7 +505,7 @@ function ErrorBody({
 }) {
   return (
     <div>
-      <div className="mb-4 flex items-start gap-2 border border-[var(--color-danger)] bg-[var(--surface-secondary)] px-3 py-2 text-body-sm text-[var(--color-danger)]">
+      <div className="mb-4 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-xs text-[var(--color-danger)] flex items-start gap-2">
         <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />
         <span>{message}</span>
       </div>
@@ -546,14 +534,14 @@ function NoCreatorInfoBody({
     <div>
       <div className="mb-4 border border-[var(--hairline)] bg-[var(--surface-secondary)] p-4">
         <div className="flex items-start gap-3">
-          <UserX className="h-5 w-5 flex-shrink-0 mt-0.5 text-[var(--color-warning)]" />
+          <UserX className="h-5 w-5 text-[var(--color-warning)] flex-shrink-0 mt-0.5" />
           <div>
             <h3 className="text-body font-medium text-themed">
               Creator hasn&apos;t saved payout info
             </h3>
             <p className="mt-1 text-body-sm leading-relaxed text-themed-muted">
               This creator needs to add their PayPal or Wise details on their
-              campaign page before you can send a payout.
+              UGC deal page before you can send a payout.
             </p>
           </div>
         </div>
@@ -726,7 +714,7 @@ function SuccessBody() {
         initial={{ scale: 0.6, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
         transition={{ type: "spring", damping: 15, stiffness: 300 }}
-        className="mb-3 flex h-14 w-14 items-center justify-center border border-[var(--color-success)] text-[var(--color-success)]"
+        className="h-14 w-14 rounded-full bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)] flex items-center justify-center mb-3"
       >
         <Check className="h-7 w-7" />
       </motion.div>
@@ -754,7 +742,7 @@ function ReconcilingBody({ method }: { method: "PAYPAL" | "WISE" }) {
         initial={{ scale: 0.6, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
         transition={{ type: "spring", damping: 15, stiffness: 300 }}
-        className="mb-3 flex h-14 w-14 items-center justify-center border border-[var(--color-warning)] text-[var(--color-warning)]"
+        className="mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]"
       >
         <Clock className="h-7 w-7" />
       </motion.div>

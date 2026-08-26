@@ -31,8 +31,9 @@ import { encrypt } from "@/lib/encrypt";
 import { matchQueue, matchJobId } from "@/lib/queue";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { postForMeProvider } from "@/lib/providers/post-for-me";
+import { assignedProvider } from "@/lib/providers/platform-support";
 import { syncFollowerCount } from "@/lib/sync/follower-sync";
-import { refuseAdminControlledCampaignWrite } from "@/lib/connected-account/campaign-bind-guard";
+import { retireSupersededAccounts } from "@/lib/accounts/retire-superseded";
 import {
   isPfm429,
   isRetryablePfmError,
@@ -669,6 +670,7 @@ export async function reconcilePfmAccounts(args: {
       existing?.username,
     );
     const storedDisplayName = resolvePfmStoredDisplayName(sa, platform);
+    const provider = assignedProvider("POST_FOR_ME", platform);
 
     const account = await prisma.connectedAccount.upsert({
       where: {
@@ -678,7 +680,7 @@ export async function reconcilePfmAccounts(args: {
         userId,
         platform,
         platformUserId,
-        provider: "POST_FOR_ME",
+        provider,
         providerAccountId: sa.id,
         username: storedUsername,
         ...(storedDisplayName ? { displayName: storedDisplayName } : {}),
@@ -693,7 +695,7 @@ export async function reconcilePfmAccounts(args: {
         ...attachCampaignData,
       },
       update: {
-        provider: "POST_FOR_ME",
+        provider,
         providerAccountId: sa.id,
         username: storedUsername,
         ...(storedDisplayName ? { displayName: storedDisplayName } : {}),
@@ -745,6 +747,43 @@ export async function reconcilePfmAccounts(args: {
           : {}),
       },
     });
+
+    // RETIRE THE ROW THIS RECONNECT SUPERSEDED — the return leg of the
+    // provider move. The Outstand callback always did this for
+    // POST_FOR_ME → OUTSTAND (that route was deleted with the provider in
+    // PR #1509); the reverse direction did not, so
+    // a creator who moved back to Post for Me kept a LIVE Outstand row for the
+    // same handle. Outstand is a RETIRED_PROVIDER, so
+    // `isAccountTokenExpired` calls every such row dead regardless of its
+    // timestamps: a permanent "Needs Reconnect" badge on an account that was
+    // successfully reconnected, and one that is barred from composer
+    // selection. Production 2026-08-23, five live OUTSTAND rows.
+    //
+    // Cross-provider only (`provider: { not: survivor.provider }` inside
+    // findSupersededAccounts), so this can never merge two genuinely different
+    // Post-for-Me accounts — the sweep below, scoped `provider:
+    // "POST_FOR_ME"`, is a different concern and stays.
+    //
+    // Best-effort by the helper's contract: a failure here leaves the creator
+    // with the duplicate they already had, never with a failed reconnect.
+    try {
+      const retired = await retireSupersededAccounts(account);
+      if (retired.retiredAccountIds.length) {
+        console.log("[pfm-reconcile] retired superseded account(s)", {
+          userId,
+          platform,
+          survivorId: account.id,
+          retired: retired.retiredAccountIds.length,
+          repointed: retired.repointedTargetIds.length,
+          duplicates: retired.duplicateTargetIds.length,
+        });
+      }
+    } catch (err) {
+      console.warn(
+        "[pfm-reconcile] retire superseded failed:",
+        err instanceof Error ? err.message : err,
+      );
+    }
 
     const row: ReconciledRow = {
       id: account.id,

@@ -6,10 +6,11 @@
  * or a completed-post row (Ultra Inc 8, requirement B / G / H).
  *
  * Component-reuse, NOT a new bespoke viewer: it renders the SAME building blocks
- * the creator's `PlannerSlideout` uses for the read-only surfaces — the design
- * system `Modal` shell, the reference-video `EmbedFrame` + `deriveEmbed`
- * pipeline, and the uploaded-video `<video>` stream — driven ENTIRELY by the
- * money-free `ViewerPlannerPost` the caller already holds.
+ * the creator's `PlannerSlideout` uses for the read-only surfaces — the app
+ * `SlideoutPanel` shell (right drawer, same as planner / AddToPlanner), the
+ * reference-video `EmbedFrame` + `deriveEmbed` pipeline, and the uploaded-video
+ * `<video>` stream — driven ENTIRELY by the money-free `ViewerPlannerPost` the
+ * caller already holds.
  *
  * DELIBERATELY money-safe: this component NEVER fetches `/api/posts/[id]` (which
  * returns revenue / CPM / connected accounts). There is NO write path, NO input,
@@ -18,10 +19,10 @@
  * this is the sanctioned fallback for requirement B after `PlannerSlideout` was
  * assessed as too money-coupled to safely reuse in read-only mode.
  */
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { CalendarDays, FileText, Film, Clock } from "lucide-react";
 import { format, parseISO } from "date-fns";
-import { Modal } from "@/components/ui/Modal";
+import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
 import { EmbedFrame } from "@/components/posts/ReferenceVideoViewer";
 import {
   decodeSnapshot,
@@ -30,28 +31,37 @@ import {
 import type { ViewerPlannerPost } from "@/lib/planner/viewer-post";
 import type { ViewerEditorState } from "@/lib/planner/viewer-post";
 import { formatEditTimeLabel, readTiming } from "@/components/posts/viewerPostTiming";
+import { EditorClipAssets } from "@/components/editor/EditorClipAssets";
 
 export interface ReadOnlyPostDetailProps {
   readonly post: ViewerPlannerPost | null;
   readonly open: boolean;
   readonly onClose: () => void;
+  /**
+   * When set, the detail also lists EVERY file the creator handed over for this
+   * post, each with a download. Built as `/api/editor/posts/{id}/edit-assets`.
+   *
+   * A FUNCTION of the post id, not a flag, because this component is also used
+   * by leader surfaces that are not editors and would get a 403 from that
+   * endpoint. Passing it is an explicit statement that the viewer is an editor
+   * with an assignment; the endpoint re-checks that anyway and is the authority.
+   */
+  readonly assetsEndpoint?: (postId: string) => string;
 }
 
-/**
- * The editor-state vocabulary, defined ONCE. `PlannerViewerBoard` carried a
- * byte-identical copy of this map (as `EDITOR_STATE_BADGE`) and imports the tag
- * from here now — it already imports this module for the detail modal, so the
- * dedupe costs no new file and no new import edge.
- *
- * V2.1 status is TYPOGRAPHIC (spec § Components → Status): a 7px square dot
- * plus a micro mono-caps label in the status colour. Never a filled pill.
- * Klein is deliberately absent — the accent means action / selection / focus /
- * links, so "Editing" takes `warn` (in flight) and "Done" takes `ok`.
- */
-const EDITOR_STATE: Record<ViewerEditorState, { label: string; className: string }> = {
-  NOT_STARTED: { label: "Not started editing", className: "text-themed-muted" },
-  IN_PROGRESS: { label: "Editing", className: "text-[var(--color-warning)]" },
-  DONE: { label: "Done", className: "text-[var(--color-success)]" },
+const STATE_LABEL: Record<ViewerEditorState, { label: string; className: string }> = {
+  NOT_STARTED: {
+    label: "Not started editing",
+    className: "bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] text-[var(--text-muted)]",
+  },
+  IN_PROGRESS: {
+    label: "Editing",
+    className: "bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--link)]",
+  },
+  DONE: {
+    label: "Done",
+    className: "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]",
+  },
 };
 
 export function EditorStateTag({
@@ -88,16 +98,25 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Read-only prose plate — hairline frame, no radius, no wash. */
-const PLATE = "border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3";
-/** Media letterbox — the instrument fill, so it reads the same in both themes. */
-const LETTERBOX =
-  "aspect-video w-full overflow-hidden border border-[var(--hairline)] bg-[var(--loud)]";
+export function ReadOnlyPostDetail({
+  post,
+  open,
+  onClose,
+  assetsEndpoint,
+}: ReadOnlyPostDetailProps) {
+  // Keep the last post so SlideoutPanel can finish its slide-out exit after
+  // the caller clears `post` (same retain pattern as AddToPlannerSlideout).
+  const [rendered, setRendered] = useState<ViewerPlannerPost | null>(post);
+  if (post !== null && post !== rendered) setRendered(post);
 
-export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailProps) {
+  const visible = open && post !== null;
+  useEffect(() => {
+    if (open && post === null) onClose();
+  }, [open, post, onClose]);
+
   const snapshot = useMemo(
-    () => (post ? decodeSnapshot(post.referenceVideoSnapshot) : null),
-    [post],
+    () => (rendered ? decodeSnapshot(rendered.referenceVideoSnapshot) : null),
+    [rendered],
   );
   const embed = useMemo(
     () =>
@@ -110,16 +129,28 @@ export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailPr
     [snapshot],
   );
 
-  if (!post) return null;
-
-  const timing = readTiming(post);
-  const editTime = formatEditTimeLabel(timing);
-  const videoSrc = post.video?.url ?? (post.video?.id ? `/api/videos/${post.video.id}/stream` : null);
-  const referenceLinked = Boolean(post.referenceVideoType && post.referenceVideoId);
+  const badge = rendered
+    ? (STATE_LABEL[rendered.editorState] ?? STATE_LABEL.NOT_STARTED)
+    : STATE_LABEL.NOT_STARTED;
+  const timing = rendered ? readTiming(rendered) : null;
+  const editTime = timing ? formatEditTimeLabel(timing) : null;
+  const videoSrc = rendered
+    ? rendered.video?.url ??
+      (rendered.video?.id ? `/api/videos/${rendered.video.id}/stream` : null)
+    : null;
+  const referenceLinked = Boolean(
+    rendered?.referenceVideoType && rendered.referenceVideoId,
+  );
 
   return (
-    <Modal isOpen={open} onClose={onClose} title="Post details" size="3xl">
-      <div className="max-h-[70vh] space-y-5 overflow-y-auto pr-1">
+    <SlideoutPanel
+      open={visible}
+      onClose={onClose}
+      title="Post details"
+      width="max-w-3xl"
+    >
+      {rendered ? (
+      <div className="space-y-5">
         {/* Uploaded video — playable, read-only. */}
         <div>
           <SectionLabel>Video</SectionLabel>
@@ -130,7 +161,7 @@ export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailPr
                 src={videoSrc}
                 controls
                 playsInline
-                poster={post.video?.thumbnailUrl ?? undefined}
+                poster={rendered.video?.thumbnailUrl ?? undefined}
                 className="h-full w-full object-contain"
               />
             ) : (
@@ -144,12 +175,37 @@ export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailPr
           </div>
         </div>
 
+        {/* ── Everything else the creator handed over ────────────────────
+            The post's ONE video above is no longer the whole job: a brief is
+            several clips plus stills and a sound bed. Without this list an
+            editor opens a multi-file hand-off and sees one file. */}
+        {assetsEndpoint ? (
+          <div>
+            <SectionLabel>Clips, photos and sounds from the creator</SectionLabel>
+            <EditorClipAssets endpoint={assetsEndpoint(rendered.id)} />
+          </div>
+        ) : null}
+
+        {rendered.latestRevisionNote ? (
+          <div
+            data-testid="viewer-revision-note"
+            className="rounded-lg border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-warning)]"
+          >
+            <span className="font-semibold">Changes requested:</span>{" "}
+            {rendered.latestRevisionNote}
+          </div>
+        ) : null}
+
         {/* Status + schedule + edit time. */}
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <EditorStateTag state={post.editorState} />
-          <span className="inline-flex items-center gap-1.5 font-mono text-mono-data nums text-themed-muted">
-            <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
-            {formatScheduled(post.scheduledAt)}
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium ${badge.className}`}
+          >
+            {badge.label}
+          </span>
+          <span className="inline-flex items-center gap-1 text-[11px] text-themed-dim">
+            <CalendarDays className="h-3 w-3" />
+            {formatScheduled(rendered.scheduledAt)}
           </span>
           {editTime && (
             <span className="inline-flex items-center gap-1.5 font-mono text-mono-data nums text-themed-muted">
@@ -162,8 +218,8 @@ export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailPr
         {/* Caption (read-only). */}
         <div>
           <SectionLabel>Caption</SectionLabel>
-          <p className={`whitespace-pre-wrap text-body text-themed ${PLATE}`}>
-            {post.description?.trim() || "No caption."}
+          <p className="whitespace-pre-wrap rounded-lg border border-themed bg-[var(--surface-secondary)] p-3 text-sm text-themed">
+            {rendered.description?.trim() || "No caption."}
           </p>
         </div>
 
@@ -175,8 +231,8 @@ export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailPr
               Script
             </span>
           </SectionLabel>
-          <p className={`whitespace-pre-wrap text-body text-themed-muted ${PLATE}`}>
-            {post.script?.trim() || "No script yet."}
+          <p className="whitespace-pre-wrap rounded-lg border border-themed bg-[var(--surface-secondary)] p-3 text-sm text-themed-muted">
+            {rendered.script?.trim() || "No script yet."}
           </p>
         </div>
 
@@ -199,12 +255,13 @@ export function ReadOnlyPostDetail({ post, open, onClose }: ReadOnlyPostDetailPr
               )}
             </div>
           ) : (
-            <p className={`text-body-sm text-themed-muted ${PLATE}`}>
+            <p className="rounded-lg border border-themed bg-[var(--surface-secondary)] p-3 text-xs text-themed-dim">
               No reference video linked.
             </p>
           )}
         </div>
       </div>
-    </Modal>
+      ) : null}
+    </SlideoutPanel>
   );
 }

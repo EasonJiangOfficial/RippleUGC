@@ -53,8 +53,6 @@ function toResponse(dashboard: EditorDashboard): EditorDashboardResponse {
       ],
     })),
     queue,
-    // Bucketed on the server (lib/editor/dashboard.ts) from the SAME rows the
-    // overview tiles are computed from — the client reduces nothing.
     editTimeDistribution: dashboard.editTimeDistribution,
     revisionDistribution: dashboard.revisionDistribution,
     activity: dashboard.recentActivity.map((activity) => {
@@ -109,17 +107,5 @@ export async function GET(req: Request) {
   return NextResponse.json({
     ...toResponse(dashboard),
     hasOrgRelationship,
-    releaseStats: {
-      releases: releaseStats.releases,
-      completions: releaseStats.completions,
-      decided: releaseStats.decided,
-      ratePct: Math.round(releaseStats.rate * 100),
-      windowDays: releaseStats.windowDays,
-    },
-    // ONE aggregation feeds both the "Earned" tile and the earnings chart:
-    // `totalCents` IS the sum of `points`, so the tile cannot read a different
-    // number than the chart draws. See getEditorEarningsSeriesSince.
-    earnedCentsForPeriod: earnings.totalCents,
-    earningsSeries: earnings.points,
   });
 }

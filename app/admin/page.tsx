@@ -15,20 +15,12 @@ import {
   AlertOctagon,
   Megaphone,
   Gift,
-  Crown,
   FileText,
   Film,
-  GraduationCap,
-  Map as MapIcon,
-  Route as RouteIcon,
-  FolderOpen,
-  Link2,
-  PhoneCall,
 } from "lucide-react";
 import type {
   AdminStats,
   SiteSettingsData,
-  InspirationStats,
   UsageData,
 } from "./components/AdminUI";
 import AdminStatsTab from "./components/AdminStatsTab";
@@ -44,11 +36,7 @@ import AdminInvoicesTab from "./components/AdminInvoicesTab";
 import AdminInspirationTab from "./components/AdminInspirationTab";
 import AdminPortfolioBuilderTab from "./components/AdminPortfolioBuilderTab";
 import AdminSystemHealthTab from "./components/AdminSystemHealthTab";
-import AdminEditorsTab from "./components/AdminEditorsTab";
-import AdminEditorCourseTab from "./components/AdminEditorCourseTab";
-import AdminEditorRoadmapTab from "./components/AdminEditorRoadmapTab";
-import AdminCreatorRoadmapTab from "./components/AdminCreatorRoadmapTab";
-import AdminEditorResourcesTab from "./components/AdminEditorResourcesTab";
+import AdminEditJobQueue from "./components/AdminEditJobQueue";
 import { AdminNav, type AdminNavItem } from "./components/AdminNav";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -98,15 +86,7 @@ export default function AdminPage() {
   const [creatorList, setCreatorList] = useState<{ id: string; email: string; name: string | null; plan: string; onboardingCompleted: boolean; role: string; createdAt: string; postCount: number }[]>([]);
   const [togglingOnboardingId, setTogglingOnboardingId] = useState<string | null>(null);
 
-  // Inspiration
-  const [inspirationStats, setInspirationStats] = useState<InspirationStats | null>(null);
-  const [refreshingCreators, setRefreshingCreators] = useState(false);
-  const [refreshResult, setRefreshResult] = useState<string | null>(null);
 
-  // Add/sync/delete creators
-  const [addCreatorPlatform, setAddCreatorPlatform] = useState<"INSTAGRAM" | "TIKTOK">("INSTAGRAM");
-  const [addCreatorUsername, setAddCreatorUsername] = useState("");
-  const [addingCreator, setAddingCreator] = useState(false);
 
 
   // System Health alert counts — fed into the AdminNav badge so the
@@ -117,6 +97,8 @@ export default function AdminPage() {
     warn: number;
     error: number;
     critical: number;
+    /** Open WARNs that are no longer transient — see lib/alerts/persistent-warn.ts. */
+    persistentWarn?: number;
     total: number;
   } | null>(null);
 
@@ -141,6 +123,7 @@ export default function AdminPage() {
           warn: number;
           error: number;
           critical: number;
+          persistentWarn?: number;
           total: number;
         };
         if (!cancelled) setSystemAlertCounts(json);
@@ -213,26 +196,12 @@ export default function AdminPage() {
     loadStats();
   }, [loadStats]);
 
-  const loadInspirationStats = useCallback(async () => {
-    try {
-      const res = await fetch("/api/admin/inspiration");
-      if (res.ok) {
-        const data = await res.json();
-        setInspirationStats(data);
-      }
-    } catch {
-      // ignore
-    }
-  }, []);
-
-
   useEffect(() => {
     if (authenticated) {
       loadSettings();
-      loadInspirationStats();
       loadUsageData();
     }
-  }, [authenticated, loadSettings, loadInspirationStats, loadUsageData]);
+  }, [authenticated, loadSettings, loadUsageData]);
 
   // Reload usage when range changes
   useEffect(() => {
@@ -276,70 +245,6 @@ export default function AdminPage() {
       // ignore
     } finally {
       setSaving(false);
-    }
-  };
-
-  // ─── Bulk refresh creators ─────────────────────────────────────────────────
-
-  const handleBulkRefresh = async () => {
-    setRefreshingCreators(true);
-    setRefreshResult(null);
-    try {
-      const res = await fetch("/api/admin/inspiration", { method: "POST" });
-      const data = await readAdminApiResponse<{ message?: string }>(res);
-      setRefreshResult(data?.message ?? "Refresh queued");
-      loadInspirationStats();
-    } catch (err) {
-      // Previously this catch swallowed all errors (including TypeErrors
-      // from reading missing response fields) and labelled them "network
-      // error". Now we surface the real backend message — see
-      // lib/admin/api-fetch.ts.
-      setRefreshResult(`Refresh failed: ${describeAdminApiError(err)}`);
-    } finally {
-      setRefreshingCreators(false);
-      setTimeout(() => setRefreshResult(null), 8000);
-    }
-  };
-
-  // ─── Add creator ───────────────────────────────────────────────────────────
-
-  const handleAddCreator = async () => {
-    const trimmed = addCreatorUsername.toLowerCase().trim().replace(/^@/, "");
-    if (!trimmed) return;
-
-    setAddingCreator(true);
-    setRefreshResult(null);
-    try {
-      const res = await fetch("/api/admin/inspiration", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ platform: addCreatorPlatform, username: trimmed }),
-      });
-      // The PUT endpoint enqueues an async scrape job (IG/TikTok) — it does
-      // NOT scrape synchronously. Old copy said "X videos scraped" which was
-      // misleading because the count reflected pre-existing videos, not work
-      // the click had just performed.
-      const data = await readAdminApiResponse<{
-        creator?: { username?: string; platform?: string };
-        queued?: boolean;
-        note?: string;
-      }>(res);
-      const cr = data?.creator;
-      const handle = cr?.username ?? trimmed;
-      const platform = cr?.platform ?? addCreatorPlatform;
-      const note = data?.note ? ` Note: ${data.note}` : "";
-      setRefreshResult(
-        data?.queued
-          ? `Queued scrape for @${handle} (${platform}). Videos will appear in a couple of minutes.${note}`
-          : `Saved @${handle} (${platform}).${note}`,
-      );
-      setAddCreatorUsername("");
-      loadInspirationStats();
-    } catch (err) {
-      setRefreshResult(`Failed to add creator: ${describeAdminApiError(err)}`);
-    } finally {
-      setAddingCreator(false);
-      setTimeout(() => setRefreshResult(null), 8000);
     }
   };
 
@@ -405,19 +310,13 @@ export default function AdminPage() {
   // ─── Toggle plan ──────────────────────────────────────────────────────────
 
   const handleTogglePlan = async (userId: string, currentPlan: string) => {
-    // The cycle (and the tooltip that describes it) now live in ONE place —
-    // lib/admin/plan-cycle.ts. They used to be separate literals here and in
-    // AdminManageTab, and they drifted: this handler already cycled through MAX
-    // while the badge still promised the old pre-MAX order.
-    //
-    // LITE (Ripple V2's entry paid tier) is now in the cycle. It was reachable
-    // by no admin control at all before — absent from the cycle, from the PATCH
-    // route's enum, and from every badge colour map.
-    //
-    // Unknown plans still ABORT rather than falling back to FREE: one stray
-    // click on a legacy row (e.g. a surviving ULTRA, deleted by spec Q17) must
-    // never silently downgrade a paying customer and cancel their Stripe sub.
-    const newPlan = nextAdminPlan(currentPlan);
+    // FREE → PRO → MAX → ADMIN → FREE. MAX was previously skipped, so admins
+    // could never set a user to MAX (the API already accepts it).
+    // Unknown plans ABORT instead of the
+    // old destructive ?? "FREE" fallback — one stray click on a paid tier
+    // must never silently downgrade (and cancel a real Stripe sub).
+    const planCycle: Record<string, string> = { FREE: "PRO", PRO: "MAX", MAX: "ADMIN", ADMIN: "FREE" };
+    const newPlan = planCycle[currentPlan];
     if (!newPlan) {
       alert(`Unknown plan "${currentPlan}", not cycling.`);
       return;
@@ -666,47 +565,56 @@ export default function AdminPage() {
   if (!authenticated) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[var(--background)] p-4">
-        {/* No entrance animation: motion is an event, never an ambience
-            (visual spec § Motion), and a spring on first paint is ambience. */}
-        <div className="w-full max-w-sm">
-          {/* The frame — a 1px load-bearing border plus a second hairline at
-              outline-offset, the technical-drawing registration mark the spec
-              gives modals. This is the panel's one moment of ceremony. */}
-          <div className="border border-[var(--border-strong)] bg-[var(--surface)] p-8 text-center outline outline-1 -outline-offset-[6px] outline-[var(--hairline)]">
-            {authChecked ? (
-              <>
-                <Lock
-                  className="mx-auto mb-4 h-7 w-7 text-[var(--color-danger)]"
-                  aria-hidden
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ type: "spring", stiffness: 400, damping: 30 }}
+          className="w-full max-w-sm"
+        >
+          {/* RIPPLE x LINEAR: one framed panel, no 56px icon plate, no serif
+              display italic. The lock glyph beside the field is the only
+              ornament, and it labels the input rather than repeating the
+              title. */}
+          <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
+            <div className="mb-5">
+              <h1 className="text-heading-3 text-themed [&_em]:font-medium [&_em]:not-italic">
+                <em>Admin</em> Panel
+              </h1>
+              <p className="text-caption mt-1 text-themed-muted">
+                Enter the admin password to continue
+              </p>
+            </div>
+
+            <form onSubmit={handleLogin} className="space-y-4">
+              <div className="relative">
+                <Lock className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-themed-dim" />
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Password"
+                  className="glass-input text-control h-11 w-full px-3 pl-9 focus:outline-none"
+                  autoFocus
                 />
-                <h1 className="text-heading-2 text-themed">Admin only</h1>
-                <p className="mt-2 text-body-sm text-themed-muted">
-                  This panel needs an account with the ADMIN role. Sign in with
-                  one, or ask an admin to grant yours.
-                </p>
-              </>
-            ) : (
-              <>
-                <Shield
-                  className="mx-auto mb-4 h-7 w-7 text-[var(--color-primary)]"
-                  aria-hidden
-                />
-                <h1 className="text-heading-2 text-themed">Admin Panel</h1>
+              </div>
+
+              {authError && (
                 <p
-                  className="mt-2 flex items-center justify-center gap-2 text-body-sm text-themed-muted"
-                  role="status"
+                  role="alert"
+                  className="text-caption rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-center text-[var(--color-danger)]"
                 >
-                  <RippleLoader
-                    variant="inline"
-                    hideLabel
-                    color="current"
-                    label="Checking access"
-                    size={14}
-                  />
-                  Checking access…
+                  {authError}
                 </p>
-              </>
-            )}
+              )}
+
+              <button
+                type="submit"
+                disabled={authLoading || !password}
+                className="glass-button-primary text-control h-11 w-full font-medium transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+              >
+                {authLoading ? "Verifying…" : "Unlock"}
+              </button>
+            </form>
           </div>
         </div>
       </div>
@@ -720,49 +628,32 @@ export default function AdminPage() {
   const navItems: AdminNavItem[] = [
     { id: "stats", label: "Stats", icon: BarChart3 },
     { id: "manage", label: "Manage", icon: Users },
-    { id: "campaigns", label: "Campaigns", icon: Megaphone },
-    { id: "boosted-accounts", label: "Boosted Accounts", icon: Link2 },
-    // Beside Boosted Accounts on purpose: a row in the partner-call queue is
-    // resolved by attaching an account on that tab.
-    { id: "partner-calls", label: "Partner Calls", icon: PhoneCall },
+    { id: "campaigns", label: "UGC Deals", icon: Megaphone },
     { id: "settings", label: "Settings", icon: Settings },
     { id: "referrals", label: "Referrals", icon: Gift },
     { id: "costs", label: "Costs", icon: DollarSign },
     { id: "invoices", label: "Invoices", icon: FileText },
     { id: "inspiration-content", label: "Inspiration", icon: Sparkles },
     { id: "portfolio-builder", label: "Portfolio Builder", icon: LayoutTemplate },
-    // TOMBSTONE (2026-08-14): the `ultra-managed` "Managed Creators" tab was
-    // deleted with the Ripple-operated managed-creator program (owner: "VA and
-    // editor service should be on brand and community side not ripple side").
-    // The VA/editor product itself lives on, org-side: /brand/team/va,
-    // /community/team/va and the VA's own /va workspace. Do not re-add a
-    // Ripple-run roster tab here.
-    { id: "editors", label: "Editors", icon: Film },
-    // Ripple's own editor-training course. The learner half is /editor/course.
-    { id: "editor-course", label: "Editor Course", icon: GraduationCap },
-    {
-      id: "editor-roadmap",
-      label: "Editor Roadmap",
-      icon: MapIcon,
-      hint: "Ripple editors",
-    },
-    {
-      id: "creator-roadmap",
-      label: "Creator Roadmap",
-      icon: RouteIcon,
-      hint: "Creator onboarding",
-    },
-    { id: "editor-resources", label: "Editor Resources", icon: FolderOpen },
     {
       id: "system-health",
       label: "System Health",
       icon: AlertOctagon,
       badge: systemAlertCounts?.total ?? 0,
+      // Three rungs, deliberately: RED for an active failure (critical/error),
+      // AMBER for a WARN that has stopped being transient (open >= 72 h or
+      // >= 50 occurrences — lib/alerts/persistent-warn.ts), MUTED for routine
+      // open warnings that clear themselves. Making every WARN red would put
+      // the badge permanently in alarm and hide the real ones, which is exactly
+      // how SCRAPE_PROVIDER_PAYMENT_REQUIRED got ignored 422 times.
       badgeTone:
         (systemAlertCounts?.critical ?? 0) > 0 || (systemAlertCounts?.error ?? 0) > 0
           ? "danger"
-          : "muted",
+          : (systemAlertCounts?.persistentWarn ?? 0) > 0
+            ? "warning"
+            : "muted",
     },
+    { id: "edit-jobs", label: "Edit jobs", icon: Film },
   ];
 
   const handleSelectTab: (next: typeof activeTab) => void = (next) => {
@@ -772,13 +663,21 @@ export default function AdminPage() {
   return (
     <div className="min-h-screen bg-[var(--background)] px-4 py-6 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-7xl space-y-6">
-        {/* The one page title block in the product (ui/PageHeader). Replaces a
-            hand-rolled <h1> + icon chip + subtitle that only this page had. */}
-        <PageHeader
-          icon={Shield}
-          title="Admin Panel"
-          description="Platform overview, site settings, and operations"
-        />
+        {/* Header — stacks on narrow viewports, splits on wide. */}
+        <div className="space-y-4 lg:flex lg:items-start lg:justify-between lg:gap-6 lg:space-y-0">
+          <div className="min-w-0">
+            <p className="text-micro flex items-center gap-1.5 uppercase text-themed-dim">
+              <Shield className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              Platform
+            </p>
+            <h1 className="text-heading-2 mt-1.5 text-themed [&_em]:font-medium [&_em]:not-italic">
+              <em>Admin</em> Panel
+            </h1>
+            <p className="text-caption mt-1.5 text-themed-muted">
+              Platform overview, site settings, and operations
+            </p>
+          </div>
+        </div>
 
         {/* Brand-aligned tab strip — single row, edge-faded scroll on narrow
             viewports. Replaces the old `flex-wrap` row that overflowed at
@@ -818,22 +717,12 @@ export default function AdminPage() {
               usageData={usageData}
               usageRange={usageRange}
               usageLoading={usageLoading}
-              inspirationStats={inspirationStats}
-              refreshingCreators={refreshingCreators}
-              refreshResult={refreshResult}
-              addCreatorPlatform={addCreatorPlatform}
-              addCreatorUsername={addCreatorUsername}
-              addingCreator={addingCreator}
               deletingId={deletingId}
               togglingPlanId={togglingPlanId}
               togglingAdminRoleId={togglingAdminRoleId}
               togglingOnboardingId={togglingOnboardingId}
               currentUserId={currentUserId}
               onSetUsageRange={setUsageRange}
-              onSetAddCreatorPlatform={setAddCreatorPlatform}
-              onSetAddCreatorUsername={setAddCreatorUsername}
-              onBulkRefresh={handleBulkRefresh}
-              onAddCreator={handleAddCreator}
               onDeleteBrand={handleDeleteBrand}
               onTogglePlan={handleTogglePlan}
               onToggleAdminRole={handleToggleAdminRole}
@@ -870,20 +759,10 @@ export default function AdminPage() {
             <AdminInspirationTab />
           ) : activeTab === "portfolio-builder" ? (
             <AdminPortfolioBuilderTab />
-          ) : activeTab === "editors" ? (
-            <AdminEditorsTab />
-          ) : activeTab === "editor-course" ? (
-            <AdminEditorCourseTab />
-          ) : activeTab === "editor-roadmap" ? (
-            <AdminEditorRoadmapTab />
-          ) : activeTab === "creator-roadmap" ? (
-            <AdminCreatorRoadmapTab />
-          ) : activeTab === "editor-resources" ? (
-            <AdminEditorResourcesTab />
-          ) : activeTab === "partner-calls" ? (
-            <AdminPartnerCallsTab />
           ) : activeTab === "system-health" ? (
             <AdminSystemHealthTab />
+          ) : activeTab === "edit-jobs" ? (
+            <AdminEditJobQueue />
           ) : null}
         </AnimatePresence>
       </div>

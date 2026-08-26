@@ -29,6 +29,18 @@ const PAST = new Date(Date.now() - TEN_DAYS); // clearly expired (real clock)
 const FUTURE = new Date(Date.now() + TEN_DAYS); // clearly active (real clock)
 const REAL_SUB = "sub_realStripe123";
 
+/**
+ * A spent trial budget: five settled posts, the shape EFFECTIVE_PLAN_SELECT
+ * produces. ⚠️ SINCE THE OWNER RULING (2026-08-15) A PAST `trialEndsAt` NO
+ * LONGER ENDS A TRIAL — the trial is five posted videos and `trialEndsAt` is
+ * only the marker that one exists. Every fixture below that means "this trial
+ * is over" therefore carries this, not just a past date.
+ */
+const SPENT = Array.from({ length: 5 }, (_, i) => ({
+  createdAt: new Date(2026, 0, i + 1),
+}));
+
+
 function user(overrides: Partial<CreatorTrialGrantUser> = {}): CreatorTrialGrantUser {
   return {
     plan: "FREE" as Plan,
@@ -40,10 +52,10 @@ function user(overrides: Partial<CreatorTrialGrantUser> = {}): CreatorTrialGrant
   };
 }
 
-describe("decideCreatorTrialGrant — GRANTS a fresh 7-day MAX trial", () => {
+describe("decideCreatorTrialGrant — GRANTS a fresh MAX trial (5 free posts)", () => {
   it("downgraded-to-FREE user (decided, expired trial) → grants", () => {
     const d = decideCreatorTrialGrant(
-      user({ plan: "FREE", trialDecisionMade: true, trialEndsAt: PAST }),
+      user({ plan: "FREE", trialDecisionMade: true, trialEndsAt: PAST, scheduledPosts: SPENT }),
       NOW,
     );
     expect(d.grant).toBe(true);
@@ -56,6 +68,19 @@ describe("decideCreatorTrialGrant — GRANTS a fresh 7-day MAX trial", () => {
   it("recycle-dropped FREE user (plan FREE, trialEndsAt null, decided) → grants", () => {
     const d = decideCreatorTrialGrant(
       user({ plan: "FREE", trialDecisionMade: true, trialEndsAt: null }),
+      NOW,
+    );
+    expect(d.grant).toBe(true);
+    if (!d.grant) throw new Error("expected grant");
+    expect(d.trialEndsAt.getTime()).toBe(NOW.getTime() + TRIAL_DURATION_MS);
+  });
+
+  it("THE GAP CASE — stored plan MAX but trial expired + undecided (effective FREE) → grants", () => {
+    // Registration sets plan=MAX; a lapsed, undecided trial resolves to FREE via
+    // needsTrialDecision. Keying off STORED plan would wrongly no-op this — the
+    // whole point of the directive. Prove we grant.
+    const d = decideCreatorTrialGrant(
+      user({ plan: "MAX", trialEndsAt: PAST, trialDecisionMade: false, scheduledPosts: SPENT }),
       NOW,
     );
     expect(d.grant).toBe(true);
@@ -110,38 +135,6 @@ describe("decideCreatorTrialGrant — NO-OP when already MAX-or-better / active 
       user({ plan: "MAX", trialEndsAt: PAST, trialDecisionMade: true }),
       NOW,
     );
-    expect(d.grant).toBe(false);
-    if (d.grant) throw new Error("expected no grant");
-    expect(d.reason).toBe("effective-plan-MAX");
-  });
-
-  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "THE GAP CASE — stored plan MAX
-  // but trial expired + undecided (effective FREE) → grants", in the GRANTS
-  // describe above — a lapsed `trialEndsAt` used to resolve `effectivePlan` to
-  // FREE via the old date-based `needsTrialDecision`, opening a real gap the
-  // directive closed. Owner ruling: `needsTrialDecision` now fires only on a
-  // SPENT post budget, and `EffectivePlanUser` (this predicate's whole input,
-  // same shape `effectivePlan` takes) carries no post count — so a lapsed date
-  // alone can no longer flip anyone to FREE here. The stored-MAX, undecided,
-  // past-trialEndsAt user resolves to MAX and is correctly a no-op: this gap
-  // is now closed BY CONSTRUCTION, not opened, so the test moved out of the
-  // GRANTS describe and into this one.
-  it("a stored-MAX, undecided user with a lapsed trialEndsAt still resolves MAX — the gap is closed, not opened", () => {
-    const d = decideCreatorTrialGrant(
-      user({ plan: "MAX", trialEndsAt: PAST, trialDecisionMade: false }),
-      NOW,
-    );
-    expect(d.grant).toBe(false);
-    if (d.grant) throw new Error("expected no grant");
-    expect(d.reason).toBe("effective-plan-MAX");
-  });
-
-  it("a residual ULTRA row → no-op, reported as MAX", () => {
-    // Spec Q17 deleted the tier; the column value narrows to MAX at the DB
-    // boundary, so this row is caught by the MAX case. Still correctly DENIED a
-    // fresh trial — the outcome that matters — but the reason string reflects
-    // the tier it actually resolved to, since "ULTRA" is no longer a PlanTier.
-    const d = decideCreatorTrialGrant(user({ plan: "ULTRA" }), NOW);
     expect(d.grant).toBe(false);
     if (d.grant) throw new Error("expected no grant");
     expect(d.reason).toBe("effective-plan-MAX");

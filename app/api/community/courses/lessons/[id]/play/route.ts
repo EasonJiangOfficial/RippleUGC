@@ -20,8 +20,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireCommunityMember } from "@/lib/community/member-access";
 import { getLessonForPlayback } from "@/lib/community/courses";
+import { memberBlockForCourseKind, navFeatureKeyForCourseKind } from "@/lib/community/course-kind";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { resolveLessonVideoPlayback } from "@/lib/community/lesson-transcode";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 export async function GET(
   req: NextRequest,
@@ -45,11 +47,8 @@ export async function GET(
   // one that most needs the gate: a hidden Course must not remain playable by a
   // member who kept a lesson URL. Checked after membership inside the guard, so
   // a non-member never learns the block state. See lib/org/member-blocks.ts.
-  const { error } = await requireCommunityMember(lesson.module.course.brandId, {
-    block: "course",
-    // The Ripple editor-training course lives on the platform org; approved
-    // editors are its members. No-op for every other org id.
-    allowPlatformEditor: true,
+  const { memberId, error } = await requireCommunityMember(lesson.module.course.brandId, {
+    block: memberBlockForCourseKind(lesson.module.course.kind),
   });
   if (error) {
     // J3-2: collapse EVERY 404 requireCommunityMember can return into the SAME
@@ -66,6 +65,17 @@ export async function GET(
       return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
     }
     return error;
+  }
+
+  // Org-wide MASTER gate — outranks the member block above. Same 404 shape as
+  // the existence check so this stays indistinguishable to a non-member.
+  const disabled = await refuseHiddenNavFeature(
+    lesson.module.course.brandId,
+    memberId!,
+    navFeatureKeyForCourseKind(lesson.module.course.kind),
+  );
+  if (disabled) {
+    return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
   }
 
   // Only now — for a PROVEN member of this lesson's community — resolve which

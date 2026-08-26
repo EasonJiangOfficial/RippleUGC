@@ -15,10 +15,33 @@ import { EmptyState } from "@/components/ui/EmptyState";
 export default function PortfolioMakerLanding() {
   return (
     <main className="mx-auto max-w-4xl px-6 py-20">
-      <p className="mb-5 flex items-center gap-2 font-mono text-micro uppercase text-themed-muted">
-        <Sparkles className="h-3.5 w-3.5 text-[var(--color-primary)]" />
-        AI-built in minutes
-      </p>
+      <div className="text-center">
+        <div className="mx-auto mb-6 inline-flex items-center gap-2 rounded-full border border-[var(--input-border)] bg-[var(--surface)] px-4 py-1.5 text-sm font-medium text-[var(--glass-text-muted)]">
+          <Sparkles className="h-4 w-4 text-[var(--color-primary)]" />
+          AI-built in minutes
+        </div>
+        <h1 className="text-4xl font-bold tracking-tight sm:text-5xl">
+          Your UGC portfolio,
+          <br />
+          <span className="text-[var(--color-primary)]">built for you.</span>
+        </h1>
+        <p className="mx-auto mt-5 max-w-xl text-lg text-[var(--glass-text-muted)]">
+          Showcase your niches, handles, viral videos, metrics, and brand work
+          on a bespoke website at your own subdomain. No design skills, no
+          login. Just fill the form.
+        </p>
+        <div className="mt-8 flex flex-col items-center gap-3">
+          <Link
+            href="/portfolio-maker/create"
+            className="rounded-xl bg-[var(--color-primary)] px-8 py-3.5 text-base font-semibold text-[var(--color-primary-foreground)] transition hover:bg-[var(--color-primary-hover)]"
+          >
+            Build my portfolio
+          </Link>
+          <p className="text-sm text-[var(--glass-text-dim)]">
+            Included on every plan · Yours to keep, at no cost
+          </p>
+        </div>
+      </div>
 
       <EmptyState
         title="Your UGC portfolio, built for you."
@@ -43,8 +66,8 @@ export default function PortfolioMakerLanding() {
         />
         <Feature
           icon={<Check className="h-5 w-5" />}
-          title="Free, on every plan"
-          body="It costs nothing. No one-off fee, no subscription. Your portfolio stays online permanently."
+          title="Pay only if you love it"
+          body="Included on every plan. Your portfolio stays online permanently, at no cost and with no subscription."
         />
       </div>
 

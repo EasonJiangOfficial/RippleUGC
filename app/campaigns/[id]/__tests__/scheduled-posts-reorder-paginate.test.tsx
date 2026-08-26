@@ -222,6 +222,18 @@ async function renderPage() {
   return view;
 }
 
+/**
+ * Mirror of `SCHEDULED_POSTS_PAGE_SIZE` in app/campaigns/[id]/page.tsx.
+ *
+ * It went 5 -> 25 when the post list stopped being a stack of 154px cards
+ * and became the planner's 45px rows (0e0a11dfa): at the old size a whole
+ * 900px viewport showed five posts and thirteen paginated across three
+ * pages, which is the reason the page size existed at all. Every fixture
+ * size below is derived from this so the next tune is a one-line change,
+ * not eight rewrites.
+ */
+const PAGE_SIZE = 25;
+
 function paginationNav() {
   return screen.queryByRole("navigation", {
     name: /scheduled posts pagination/i,
@@ -263,13 +275,13 @@ describe("CampaignDetailPage — Posted Videos precedes Scheduled Posts", () => 
 });
 
 describe("CampaignDetailPage — Scheduled Posts pagination", () => {
-  it("renders exactly 5 of 7 items on page 1; page 2 shows the remaining 2", async () => {
-    const posts = Array.from({ length: 7 }, (_, i) => makePost(i + 1));
+  it("renders exactly one page of items on page 1; page 2 shows the remainder", async () => {
+    const posts = Array.from({ length: PAGE_SIZE + 2 }, (_, i) => makePost(i + 1));
     mockFetch(posts);
     await renderPage();
 
     let cards = screen.getAllByTestId("post-card");
-    expect(cards).toHaveLength(5);
+    expect(cards).toHaveLength(PAGE_SIZE);
 
     const nav = paginationNav();
     expect(nav).toBeTruthy();
@@ -281,7 +293,7 @@ describe("CampaignDetailPage — Scheduled Posts pagination", () => {
   });
 
   it("left arrow disabled on page 1, right arrow disabled on last page, arrows navigate", async () => {
-    const posts = Array.from({ length: 7 }, (_, i) => makePost(i + 1));
+    const posts = Array.from({ length: PAGE_SIZE + 2 }, (_, i) => makePost(i + 1));
     mockFetch(posts);
     await renderPage();
 
@@ -298,23 +310,24 @@ describe("CampaignDetailPage — Scheduled Posts pagination", () => {
     expect(prevBtn).not.toBeDisabled();
 
     fireEvent.click(prevBtn);
-    expect(screen.getAllByTestId("post-card")).toHaveLength(5);
+    expect(screen.getAllByTestId("post-card")).toHaveLength(PAGE_SIZE);
     expect(prevBtn).toBeDisabled();
   });
 
   it("changing platform filter resets to page 1", async () => {
-    // 4 instagram + 4 tiktok = 8 total under ALL; sort stays "recent" so
-    // ordering (and thus which 5 land on page 1) is deterministic.
+    // 4 instagram + one full page of tiktok, so ALL spills onto page 2 while
+    // the Instagram-only filter fits on one page. Sort stays "recent" so the
+    // ordering (and thus which rows land on page 1) is deterministic.
     const posts = [
       ...Array.from({ length: 4 }, (_, i) => makePost(i + 1, { platform: "instagram", daysFromNow: i + 1 })),
-      ...Array.from({ length: 4 }, (_, i) => makePost(i + 5, { platform: "tiktok", daysFromNow: i + 5 })),
+      ...Array.from({ length: PAGE_SIZE }, (_, i) => makePost(i + 5, { platform: "tiktok", daysFromNow: i + 5 })),
     ];
     mockFetch(posts);
     await renderPage();
 
     let nav = paginationNav()!;
     fireEvent.click(within(nav).getByRole("button", { name: "2" }));
-    expect(screen.getAllByTestId("post-card")).toHaveLength(3);
+    expect(screen.getAllByTestId("post-card")).toHaveLength(4);
 
     // Switch to Instagram-only (4 items) — must land back on page 1, not
     // stay pinned to a now out-of-range page 2.
@@ -327,12 +340,12 @@ describe("CampaignDetailPage — Scheduled Posts pagination", () => {
     const cards = screen.getAllByTestId("post-card");
     expect(cards).toHaveLength(4);
     expect(cards.every((c) => c.getAttribute("data-post-id")?.match(/post-[1-4]$/))).toBe(true);
-    // 4 <= 5 → pagination UI gone entirely.
+    // 4 <= PAGE_SIZE → pagination UI gone entirely.
     expect(paginationNav()).toBeNull();
   });
 
   it("changing sort resets to page 1", async () => {
-    const posts = Array.from({ length: 8 }, (_, i) => makePost(i + 1));
+    const posts = Array.from({ length: PAGE_SIZE + 3 }, (_, i) => makePost(i + 1));
     mockFetch(posts);
     await renderPage();
 
@@ -340,8 +353,8 @@ describe("CampaignDetailPage — Scheduled Posts pagination", () => {
     fireEvent.click(within(nav).getByRole("button", { name: "2" }));
     expect(screen.getAllByTestId("post-card")).toHaveLength(3);
 
-    // Default sort "recent" is descending scheduledAt → page 1 was
-    // post-8..post-4; page 2 was post-3..post-1. Switching to "Oldest"
+    // Default sort "recent" is descending scheduledAt → page 1 was the
+    // newest full page and page 2 the remaining 3. Switching to "Oldest"
     // (ascending) must reset to page 1, not keep showing "page 2" of the
     // newly-ordered list.
     fireEvent.click(screen.getByRole("tab", { name: "Oldest" }));
@@ -350,37 +363,34 @@ describe("CampaignDetailPage — Scheduled Posts pagination", () => {
     const page1Button = within(nav).getByRole("button", { name: "1" });
     expect(page1Button.getAttribute("aria-current")).toBe("page");
     const cards = screen.getAllByTestId("post-card");
-    expect(cards).toHaveLength(5);
-    // Ascending order → page 1 is post-1..post-5.
-    expect(cards.map((c) => c.getAttribute("data-post-id"))).toEqual([
-      "post-1",
-      "post-2",
-      "post-3",
-      "post-4",
-      "post-5",
-    ]);
+    expect(cards).toHaveLength(PAGE_SIZE);
+    // Ascending order → page 1 is post-1..post-PAGE_SIZE, in order.
+    expect(cards.map((c) => c.getAttribute("data-post-id"))).toEqual(
+      Array.from({ length: PAGE_SIZE }, (_, i) => `post-${i + 1}`),
+    );
   });
 
   it("count badge always shows the TOTAL, not the current page's count", async () => {
-    const posts = Array.from({ length: 7 }, (_, i) => makePost(i + 1));
+    const total = PAGE_SIZE + 2;
+    const posts = Array.from({ length: total }, (_, i) => makePost(i + 1));
     mockFetch(posts);
     await renderPage();
 
-    expect(screen.getByText("7 posts")).toBeInTheDocument();
+    expect(screen.getByText(`${total} posts`)).toBeInTheDocument();
 
     const nav = paginationNav()!;
     fireEvent.click(within(nav).getByRole("button", { name: "2" }));
 
-    // Still 7 — never drops to "2 posts" for the page's row count.
-    expect(screen.getByText("7 posts")).toBeInTheDocument();
+    // Still the total — never drops to "2 posts" for the page's row count.
+    expect(screen.getByText(`${total} posts`)).toBeInTheDocument();
   });
 
-  it("renders no pagination controls when there are 5 or fewer items", async () => {
-    const posts = Array.from({ length: 5 }, (_, i) => makePost(i + 1));
+  it("renders no pagination controls when there are one page's items or fewer", async () => {
+    const posts = Array.from({ length: PAGE_SIZE }, (_, i) => makePost(i + 1));
     mockFetch(posts);
     await renderPage();
 
-    expect(screen.getAllByTestId("post-card")).toHaveLength(5);
+    expect(screen.getAllByTestId("post-card")).toHaveLength(PAGE_SIZE);
     expect(paginationNav()).toBeNull();
   });
 });

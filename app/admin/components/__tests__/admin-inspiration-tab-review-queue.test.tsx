@@ -229,13 +229,11 @@ describe("AdminInspirationTab — approve and reject", () => {
         { creatorId: "cand-1", override: "PROMOTE" },
       ]);
     });
-    // ⚠️ ALL THREE IN ONE waitFor, not one waitFor plus two bare assertions.
-    // Dropping the row and decrementing the badge are SEPARATE React state
-    // updates. Waiting only on the row and then reading the badge bare means
-    // reading it a tick early — which is exactly what happened once the suite
-    // grew big enough to slow the render down (green alone and at directory
-    // scope, red twice in the full run). The assertion was racing, not the
-    // component.
+    // All three settle together on the SAME render, so they belong in one
+    // waitFor. Asserting the last two synchronously after the row disappears
+    // races React under CPU load: the row can be gone a tick before the empty
+    // state paints. That gap is why this test flaked three times on 2026-08-23
+    // at load 25-46 while passing alone in 1.35s every time.
     await waitFor(() => {
       expect(screen.queryByText("@skynews")).toBeNull();
       expect(screen.queryByLabelText(/waiting for review/)).toBeNull();

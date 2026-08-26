@@ -219,7 +219,7 @@ export function ReferenceVideoCell({
             e.stopPropagation();
             setPickerOpen(true);
           }}
-          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium text-themed-dim hover:text-[var(--color-primary)] hover:bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
+          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium text-themed-dim hover:text-[var(--link)] hover:bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
           aria-label="Add reference video"
         >
           <Plus className="w-3 h-3" />
@@ -271,8 +271,8 @@ export function ReferenceVideoCell({
        * interactive-control a11y violation. Sibling buttons inside a
        * neutral <div> wrapper solve both at once. */}
       <div
-        className={`inline-flex items-center gap-1 max-w-[180px] rounded-md bg-black/5 dark:bg-white/5 transition-colors ${
-          snapshotMissing ? "opacity-70" : "hover:bg-black/10 dark:hover:bg-white/10"
+        className={`inline-flex items-center gap-1 max-w-[180px] rounded-md bg-[var(--surface-secondary)] transition-colors ${
+          snapshotMissing ? "opacity-70" : "hover:bg-[var(--surface-hover)]"
         }`}
       >
         <button
@@ -295,11 +295,11 @@ export function ReferenceVideoCell({
               ? "This reference video is no longer available. Use × to remove it."
               : undefined
           }
-          className={`flex items-center gap-1.5 pl-0.5 pr-1 py-0.5 rounded-md text-left min-w-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] ${
+          className={`flex items-center gap-1.5 pl-0.5 pr-1 py-0.5 rounded-md text-left min-w-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${
             snapshotMissing ? "cursor-not-allowed" : "cursor-pointer"
           }`}
         >
-          <span className="w-5 h-5 rounded overflow-hidden bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+          <span className="w-5 h-5 rounded overflow-hidden bg-[var(--surface-secondary)] flex items-center justify-center shrink-0">
             {thumb ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
@@ -321,7 +321,7 @@ export function ReferenceVideoCell({
           onClick={handleUnlinkClick}
           disabled={unlinking}
           aria-label="Remove reference video"
-          className="shrink-0 mr-0.5 w-4 h-4 inline-flex items-center justify-center rounded text-themed-dim hover:text-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] transition-colors disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
+          className="shrink-0 mr-0.5 w-4 h-4 inline-flex items-center justify-center rounded text-themed-dim hover:text-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] transition-colors disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
         >
           <XIcon className="w-3 h-3" />
         </button>

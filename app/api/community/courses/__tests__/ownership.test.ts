@@ -20,6 +20,14 @@ const {
   createSignedUploadUrlMock: vi.fn(),
 }));
 
+vi.mock("@/lib/org/nav-feature-guard", () => ({
+  // Wiring only: this suite is not about the Team-members visibility toggles,
+  // and the real guard reads prisma. The gate itself is covered by
+  // lib/org/__tests__/nav-feature-guard.test.ts.
+  refuseHiddenNavFeature: vi.fn().mockResolvedValue(null),
+  isNavFeatureVisible: vi.fn().mockResolvedValue(true),
+}));
+
 vi.mock("@/lib/community/auth", () => ({ requireOrgLeader: requireLeaderMock }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/storage", () => ({ createSignedUploadUrl: createSignedUploadUrlMock }));
@@ -56,7 +64,7 @@ describe("community courses — ownership + upload guards", () => {
   });
 
   it("PATCH course → updates when owned", async () => {
-    findOwnedCourseMock.mockResolvedValue({ id: "c1" });
+    findOwnedCourseMock.mockResolvedValue({ id: "c1", kind: "COURSE" });
     prismaMock.course.update.mockResolvedValue({ id: "c1", title: "x" });
     const res = await patchCourse(jsonReq({ title: "x" }), {
       params: Promise.resolve({ id: "c1" }),
@@ -66,7 +74,11 @@ describe("community courses — ownership + upload guards", () => {
   });
 
   it("upload-url → 400 on a non-video content type", async () => {
-    findOwnedLessonMock.mockResolvedValue({ id: "l1", videoPath: null });
+    findOwnedLessonMock.mockResolvedValue({
+      id: "l1",
+      videoPath: null,
+      module: { course: { kind: "COURSE" } },
+    });
     const res = await uploadUrl(jsonReq({ contentType: "image/png" }), {
       params: Promise.resolve({ id: "l1" }),
     });
@@ -75,7 +87,11 @@ describe("community courses — ownership + upload guards", () => {
   });
 
   it("upload-url → signed URL + namespaced videoPath when owned + video/*", async () => {
-    findOwnedLessonMock.mockResolvedValue({ id: "l1", videoPath: null });
+    findOwnedLessonMock.mockResolvedValue({
+      id: "l1",
+      videoPath: null,
+      module: { course: { kind: "COURSE" } },
+    });
     const res = await uploadUrl(jsonReq({ contentType: "video/mp4" }), {
       params: Promise.resolve({ id: "l1" }),
     });

@@ -11,16 +11,15 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   prisma: {
-    user: { findUnique: vi.fn() },
+    user: { findUnique: vi.fn(), findMany: vi.fn() },
     brandMembership: { findUnique: vi.fn() },
     campaign: { findFirst: vi.fn(), create: vi.fn() },
     connectedAccount: { findMany: vi.fn() },
     scheduledPost: { findMany: vi.fn() },
     platformPost: { findMany: vi.fn() },
     payment: { findMany: vi.fn(), aggregate: vi.fn() },
-    // The route resolves the creator's PUBLIC marketplace profile link via
-    // getPublicProfileUrls() -> prisma.portfolio.findMany. Mirrors the mock the
-    // community creator-detail route test already carries.
+    // The route resolves the creator's PUBLIC marketplace portfolio link via
+    // getPublicProfileUrls() -> prisma.user.findMany (marketplaceSlug).
     portfolio: { findMany: vi.fn() },
     // Team-member resolution path of requireBrandSession (non-BRAND roles).
     brandTeamMember: { findMany: vi.fn() },
@@ -61,6 +60,7 @@ function seedBaseline() {
   mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
   mocks.prisma.scheduledPost.findMany.mockResolvedValue([]);
   mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+  mocks.prisma.user.findMany.mockResolvedValue([]);
   mocks.prisma.portfolio.findMany.mockResolvedValue([]);
   mocks.prisma.payment.findMany.mockResolvedValue([]);
   mocks.prisma.payment.aggregate.mockResolvedValue({ _sum: { amount: 0 } });

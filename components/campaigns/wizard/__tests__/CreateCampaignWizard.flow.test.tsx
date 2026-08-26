@@ -233,22 +233,14 @@ describe("CreateCampaignWizard · driver flow", () => {
 
   it("starts on Step 1 (fulfilment choice) with no Back, then Step 2 (create) blocks advancing without a created campaign", async () => {
     render(<CreateCampaignWizardPage />);
-    const user = userEvent.setup();
-    await screen.findByRole("heading", { name: /choose your campaign type/i });
-    // Nothing to go back to on step 1.
-    expect(screen.queryByRole("button", { name: /^back$/i })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /continue/i })).toBeDisabled();
-
-    await chooseFulfilment(user, "normal");
-
-    await screen.findByRole("heading", { name: /create your campaign/i });
+    await screen.findByRole("heading", { name: /create your UGC deal/i });
     // No campaign was created, so no configuration step is rendered.
     expect(
       screen.queryByRole("heading", { name: /default hashtags/i }),
     ).not.toBeInTheDocument();
     // Create button disabled until a name is entered.
     expect(
-      screen.getByRole("button", { name: /create campaign/i }),
+      screen.getByRole("button", { name: /create UGC deal/i }),
     ).toBeDisabled();
   });
 
@@ -256,16 +248,10 @@ describe("CreateCampaignWizard · driver flow", () => {
     render(<CreateCampaignWizardPage />);
     const user = userEvent.setup();
 
-    // ── Step 1: fulfilment ─────────────────────────────────────────────
-    await screen.findByRole("heading", { name: /choose your campaign type/i });
-    expect(screen.getByText(/1\/7/)).toBeInTheDocument();
-    await chooseFulfilment(user, "normal");
-
-    // ── Step 2: create ────────────────────────────────────────────────
-    await screen.findByRole("heading", { name: /create your campaign/i });
-    expect(screen.getByText(/2\/7/)).toBeInTheDocument();
-    await user.type(screen.getByLabelText(/campaign name/i), "Study");
-    await user.click(screen.getByRole("button", { name: /create campaign/i }));
+    // ── Step 1: create ────────────────────────────────────────────────
+    await screen.findByRole("heading", { name: /create your UGC deal/i });
+    await user.type(screen.getByLabelText(/UGC deal name/i), "Study");
+    await user.click(screen.getByRole("button", { name: /create UGC deal/i }));
 
     // ── Step 3: hashtags → PATCH ──────────────────────────────────────
     await screen.findByRole("heading", { name: /default hashtags/i });
@@ -334,7 +320,7 @@ describe("CreateCampaignWizard · driver flow", () => {
     // No fulfilment picker at Review anymore — the choice already happened.
     expect(screen.queryByTestId("fulfilment-choice")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
     expect(pushSpy).toHaveBeenCalledWith("/campaigns/new1");
 
     // Exactly one create POST, carrying the legacy { name, color } shape only
@@ -360,10 +346,8 @@ describe("CreateCampaignWizard · driver flow", () => {
 
   it("Cancel before anything is created leaves straight to /campaigns (no confirm, no writes)", async () => {
     render(<CreateCampaignWizardPage />);
-    const user = userEvent.setup();
-    await chooseFulfilment(user, "normal");
-    await screen.findByRole("heading", { name: /create your campaign/i });
-    await userEvent.click(screen.getByRole("button", { name: /back to campaigns/i }));
+    await screen.findByRole("heading", { name: /create your UGC deal/i });
+    await userEvent.click(screen.getByRole("button", { name: /back to UGC deals/i }));
     expect(pushSpy).toHaveBeenCalledWith("/campaigns");
     // No draft row exists yet, so there is nothing to keep/discard and no POST.
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

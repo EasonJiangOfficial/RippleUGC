@@ -45,7 +45,6 @@ import {
 } from "@/lib/team/workspace";
 import { sessionSeesStaffNav } from "@/lib/org/hideable-nav-items";
 import {
-  isCoachOnlyStaff,
   isStaffRoadmapPath,
   staffNavKeyFromPath,
 } from "@/lib/org/staff-nav-access";
@@ -84,6 +83,14 @@ export default function BrandLayout({
         role: user?.role,
         isCoachingAccount: (session?.user as { isCoachingAccount?: boolean })
           ?.isCoachingAccount,
+        // The BRAND-org seat this viewer holds, if any. Without it a brand
+        // OWNER whose primary role is CREATOR fails sessionSeesStaffNav and
+        // gets bounced off /brand/team — the same seam as the sidebar's.
+        staffSeat: (
+          session?.user as {
+            teamMemberships?: { role: string; orgType?: string }[];
+          }
+        )?.teamMemberships?.find((row) => row.orgType === "BRAND")?.role,
       };
       const staffRole = viewerStaffRoleFromMemberships(
         user?.role,
@@ -101,7 +108,11 @@ export default function BrandLayout({
       }
       const staffKey = staffNavKeyFromPath(pathname);
       const staffRoadmap = isStaffRoadmapPath(pathname);
-      if ((staffKey || staffRoadmap) && isCoachOnlyStaff(staffViewer)) {
+      // EVERY recognised seat is subject to the Team-members toggles, the org
+      // owner included — they are inside the "Owners & Managers" group now, not
+      // exempt from it. (`isCoachOnlyStaff` also used to miss a creator who
+      // holds a real seat; that seam is unchanged.)
+      if ((staffKey || staffRoadmap) && staffRole) {
         void fetch("/api/brand/settings")
           .then((r) => (r.ok ? r.json() : null))
           .then((d) => {

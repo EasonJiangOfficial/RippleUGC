@@ -95,30 +95,6 @@ describe("this repo's jobId shapes under the real rule", () => {
   /**
    * TOMBSTONE (2026-08-08) — the `vaWarmupReminderJobId` case lived here.
    *
-   * It was the regression guard for a bug THIS suite found (#75): the helper
-   * returned `ultra-va-warmup-<kind>:<postId>` — ONE colon — so every VA warmup
-   * reminder enqueue threw on BullMQ >= 5.58.7 and the reminders silently
-   * stopped scheduling from the 5.34 → 5.81 bump onward. The mocked unit suite
-   * could not see it; only a real Redis could.
-   *
-   * `vaWarmupReminderQueue` and its jobId helper were deleted with the in-app
-   * warmup product. The COLON RULE THIS PROVED IS NOT WARMUP-SPECIFIC and the
-   * remaining cases in this describe block still enforce it against every live
-   * custom jobId shape in the repo — keep them.
-   */
-
-  /**
-   * REGRESSION GUARD for the second instance of the same bug, also fixed here.
-   *
-   * app/api/admin/inspiration/sync-popular-creators/route.ts built
-   * `admin-sync-popular-creators:<userId>:<creatorId|all>:<Date.now()>` — THREE
-   * colons — so the admin "sync popular creators" button threw on every click.
-   * Now dash-separated.
-   *
-   * The other four admin routes (discover-formats:41, bulk-enrich-creators:68,
-   * seed-trend-from-creators:169, backfill-mediaurls:129) sit at exactly two
-   * colons and are legal only by luck — a fifth path segment breaks each of
-   * them identically. They are covered by the test below.
    */
   it("the admin sync-popular-creators jobId is colon-free and enqueues", async () => {
     const id = `admin-sync-popular-creators-user_1-all-${Date.now()}`;

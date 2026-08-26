@@ -501,7 +501,11 @@ export function EmbedFrame({
         alt={snapshot.title ?? ""}
         imgClassName="h-full w-full object-cover"
         fallback={
-          <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-neutral-900 text-white/50">
+          /* A MEDIA surface, not a themed one: this stands in for the video
+             frame itself and sits under the same black scrim and white CTA as
+             a real thumbnail would, so it stays dark in both themes. Stated
+             as black rather than borrowed from Tailwind's neutral ramp. */
+          <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-black text-[color-mix(in_srgb,#ffffff_50%,transparent)]">
             <Video className="h-9 w-9" />
             <span className="text-xs">Preview unavailable</span>
           </div>

@@ -225,7 +225,7 @@ describe('BrandPaymentsPage — pay-cycle anchor settings', () => {
 });
 
 /** Open the New Pay Cycle modal and return its campaign select. The modal's
- * select is the one with the "Select campaign..." placeholder (the campaign
+ * select is the one with the "Select UGC deal..." placeholder (the campaign
  * FILTER select renders "All Campaigns" instead). */
 async function openNewCycleModal() {
   const buttons = await screen.findAllByRole('button', {
@@ -233,7 +233,7 @@ async function openNewCycleModal() {
   });
   fireEvent.click(buttons[0]);
   const placeholder = await screen.findByRole('option', {
-    name: 'Select campaign...',
+    name: 'Select UGC deal...',
   });
   return placeholder.closest('select') as HTMLSelectElement;
 }
@@ -254,7 +254,7 @@ describe('BrandPaymentsPage — auto/manual coexistence copy in the modal', () =
 
     expect(
       screen.getByText(
-        /cycles are created automatically for this campaign; manual cycles are for one-off windows/i,
+        /cycles are created automatically for this UGC deal; manual cycles are for one-off windows/i,
       ),
     ).toBeTruthy();
   });
@@ -265,7 +265,7 @@ describe('BrandPaymentsPage — auto/manual coexistence copy in the modal', () =
     fireEvent.change(campaignSelect, { target: { value: 'camp-1' } });
 
     expect(
-      screen.queryByText(/cycles are created automatically for this campaign/i),
+      screen.queryByText(/cycles are created automatically for this UGC deal/i),
     ).toBeNull();
   });
 
@@ -291,12 +291,12 @@ describe('BrandPaymentsPage — auto/manual coexistence copy in the modal', () =
 
     fireEvent.change(campaignSelect, { target: { value: 'camp-copy' } });
     expect(
-      screen.queryByText(/cycles are created automatically for this campaign/i),
+      screen.queryByText(/cycles are created automatically for this UGC deal/i),
     ).toBeNull();
 
     fireEvent.change(campaignSelect, { target: { value: 'camp-1' } });
     expect(
-      screen.getByText(/cycles are created automatically for this campaign/i),
+      screen.getByText(/cycles are created automatically for this UGC deal/i),
     ).toBeTruthy();
   });
 
@@ -352,13 +352,13 @@ describe('BrandPaymentsPage — auto/manual coexistence copy in the modal', () =
     const buttons = screen.getAllByRole('button', { name: /new pay cycle/i });
     fireEvent.click(buttons[0]);
     const placeholder = screen.getByRole('option', {
-      name: 'Select campaign...',
+      name: 'Select UGC deal...',
     });
     const campaignSelect = placeholder.closest('select') as HTMLSelectElement;
 
     fireEvent.change(campaignSelect, { target: { value: 'camp-1' } });
     expect(
-      screen.getByText(/cycles are created automatically for this campaign/i),
+      screen.getByText(/cycles are created automatically for this UGC deal/i),
     ).toBeTruthy();
   });
 });

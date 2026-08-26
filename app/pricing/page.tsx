@@ -1,26 +1,43 @@
 "use client";
 
-import { Suspense, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
-import { safeInternalPath } from "@/lib/safe-redirect";
+import { useState } from "react";
+import { TRIAL_INCLUDES_SENTENCE, TRIAL_LIMIT_SENTENCE } from "@/app/trial-copy";
+import { useRouter } from "next/navigation";
+import { Spinner } from "@/components/ui/Spinner";
 import { Toggle } from "@/components/ui/Toggle";
-import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import { Check, Crown, Sparkles, ChevronLeft, X, Rocket } from "lucide-react";
+import { Check, ChevronLeft, X } from "lucide-react";
 import Link from "next/link";
+import { cn } from "@/lib/utils";
 import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
-import { planRefusalAction } from "@/lib/plan/refusal-action";
 import {
+  PLAN_CARD_TAGLINES,
   PRICING,
-  PLAN_RAILS_SUMMARY,
   UGC_VIDEO_RATE,
   vidsForPrice,
-  formatPrice,
-  ANNUAL_DISCOUNT_PERCENT_MAX,
-  SOLD_TIERS,
-  type SoldTier,
 } from "@/lib/pricing-display";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 import { TRIAL_LIMIT_SENTENCE } from "@/app/trial-copy";
+
+/**
+ * RIPPLE x LINEAR redesign (docs/design/RIPPLE-LINEAR-SPEC.md) — the in-app
+ * upgrade page, reached from Settings.
+ *
+ * The old page put a FILLED BLUE button on both cards, which is the exact
+ * thing spec §6 rules out: "If a screen appears to need two blue buttons, one
+ * of them is not primary." Pro was already flagged `highlighted` and labelled
+ * Most Popular, so Pro keeps the one filled accent and Max takes the neutral
+ * ghost. Both still start the same checkout; only the fill changed.
+ *
+ * Also gone: the `glowColor="primary"` GlassCard halo (decorative elevation —
+ * this language uses the surface ladder and a hairline), the fixed
+ * `blue-500/30` and `emerald-500` literals that could not flip with the theme,
+ * and the `text-red-400/50` cross beside an excluded feature. A cross that
+ * says "not in this plan" is a LABEL, not a failure, so it is neutral now;
+ * red is reserved for state that has actually gone wrong.
+ *
+ * Behaviour is untouched: POST /api/stripe/checkout with { tier, interval },
+ * the "Already subscribed" bounce to /dashboard, and the alert() failure path.
+ */
 
 type Interval = "monthly" | "yearly";
 /** Upper-case tier ids, as `/api/stripe/checkout` expects them. */
@@ -122,8 +139,8 @@ function PricingPageInner() {
     key: SoldTier;
     label: string;
     badge: string;
-    badgeIcon: typeof Sparkles;
-    highlighted: boolean;
+    /** The ONE filled accent on this view (spec §6). */
+    primary: boolean;
   }> = [
     {
       tier: "LITE",
@@ -137,247 +154,194 @@ function PricingPageInner() {
       tier: "PRO",
       key: "pro",
       label: "Creator Pro",
-      badge: "Most Popular",
-      badgeIcon: Sparkles,
-      highlighted: true,
+      badge: "Most popular",
+      primary: true,
     },
     {
       tier: "MAX",
       key: "max",
       label: "Ripple Max",
-      badge: "Power Creator",
-      badgeIcon: Rocket,
-      highlighted: false,
+      badge: "Power creator",
+      primary: false,
     },
   ];
 
+  const yearly = interval === "yearly";
+
   return (
-    <div className="min-h-[80vh] flex flex-col items-center">
-      <div className="w-full max-w-4xl px-4 py-8">
-        <Link
-          href="/settings"
-          className="mb-8 inline-flex items-center gap-1.5 text-body-sm text-themed-dim transition-colors duration-state ease-state hover:text-themed"
-        >
-          <ChevronLeft className="w-4 h-4" aria-hidden="true" />
-          Settings
-        </Link>
+    <div className="mx-auto w-full max-w-[860px] px-6 py-12 sm:py-16">
+      <Link
+        href="/settings"
+        className="inline-flex items-center gap-1 text-[13px] text-[var(--text-muted)] transition-colors duration-state ease-state hover:text-[var(--text-primary)]"
+      >
+        <ChevronLeft className="h-3.5 w-3.5" />
+        Settings
+      </Link>
 
-        <div className="text-center mb-8">
-          <div className="flex flex-wrap items-center justify-center gap-2 mb-4">
-            <span className="inline-flex items-center gap-2 border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-1.5 font-mono text-micro uppercase text-[var(--color-success)]">
-              <Sparkles className="w-3 h-3" aria-hidden="true" />
-              Free trial: full Max access, no card required
-            </span>
-          </div>
-          <h1 className="text-heading-1 text-themed">Pick your plan</h1>
-          <p className="mt-2 text-body text-themed-muted">
-            {/* Same shared sentence the landing page's trial card renders,
-                sourced from app/trial-copy.ts so this can't say something
-                different from lib/trial-gate.ts's actual enforcement. */}
-            {TRIAL_LIMIT_SENTENCE} Cancel anytime.
-          </p>
-          {/* THE TWO RAILS. Without this line a buyer reads the credit numbers
-              in the table below as their posting budget and prices the whole
-              product wrong — API posting is free on every plan. Sourced from
-              lib/plan-features.ts so all three pricing surfaces say it
-              identically and none of them can drift. */}
-          <p className="mx-auto mt-3 max-w-2xl text-body-sm text-themed-dim">
-            {PLAN_RAILS_SUMMARY}
-          </p>
-        </div>
-
-        {/* Checkout failure, in the page — was a native alert(). */}
-        {checkoutError && (
-          <p
-            role="alert"
-            data-testid="pricing-checkout-error"
-            className="mx-auto mb-6 max-w-lg border border-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_8%,transparent)] p-3 text-center text-body-sm text-[var(--color-danger)]"
-          >
-            {checkoutError}
-          </p>
-        )}
-
-        {/* Billing toggle */}
-        <div className="flex items-center justify-center gap-3 mb-8">
-          <span
-            className={`text-body-sm font-medium transition-colors duration-state ease-state ${
-              interval === "monthly" ? "text-themed" : "text-themed-dim"
-            }`}
-          >
-            Monthly
-          </span>
-          <Toggle
-            checked={interval === "yearly"}
-            onChange={(next) => setInterval(next ? "yearly" : "monthly")}
-            ariaLabel="Toggle yearly billing"
-            tone="blue"
-          />
-          <span
-            className={`text-body-sm font-medium transition-colors duration-state ease-state ${
-              interval === "yearly" ? "text-themed" : "text-themed-dim"
-            }`}
-          >
-            Yearly
-            <span className="ml-1.5 font-mono text-micro uppercase text-[var(--color-success)]">
-              save up to {ANNUAL_DISCOUNT_PERCENT_MAX}%
-            </span>
-          </span>
-        </div>
-
-        {/* Tier cards. Flat raised surfaces on a hairline; the recommended
-            card is the one that takes the Klein frame — selection, per the
-            spec, is the only thing Klein is spent on besides the action. */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          {cards.map((c) => {
-            const price = PRICING[c.key];
-            const BadgeIcon = c.badgeIcon;
-            const monthly =
-              interval === "yearly" ? price.yearlyMonthly : price.monthly;
-            // The card the visitor actually chose on the landing page wins the
-            // frame — otherwise "Choose Lite" lands on a page where Pro is the
-            // one wearing the selected border, which is the same lie in a
-            // different place.
-            const chosen = highlightedTier === c.key;
-            return (
-              <div
-                key={c.tier}
-                data-testid={chosen ? "pricing-card-chosen" : undefined}
-                className={`relative flex flex-col bg-[var(--surface)] p-7 ${
-                  chosen || (c.highlighted && !highlightedTier)
-                    ? "border-2 border-[var(--color-primary)]"
-                    : "border border-[var(--hairline)]"
-                }`}
-              >
-                <div className="absolute -top-3 left-1/2 -translate-x-1/2">
-                  <span
-                    className={`inline-flex items-center gap-1.5 whitespace-nowrap px-4 py-1.5 font-mono text-micro uppercase ${
-                      c.highlighted
-                        ? "bg-[var(--accent-fill)] text-[var(--accent-fill-label)]"
-                        : "border border-[var(--border-strong)] bg-[var(--surface)] text-themed-muted"
-                    }`}
-                  >
-                    <BadgeIcon className="w-3 h-3" aria-hidden="true" />
-                    {c.badge}
-                  </span>
-                </div>
-
-                <div className="mb-5">
-                  <p className="mb-2 font-mono text-micro uppercase text-themed-muted">
-                    {c.label}
-                  </p>
-                  <div className="flex items-end gap-1">
-                    <span className="nums text-4xl font-extrabold leading-none tracking-tight text-themed">
-                      {vidsForPrice(monthly)}
-                    </span>
-                    <span className="text-heading-3 text-themed">
-                      UGC videos
-                      <span className="text-body-sm font-normal text-themed-dim">
-                        {" "}
-                        /mo
-                      </span>
-                    </span>
-                  </div>
-                  <p className="mt-1 text-body-sm text-themed-dim">
-                    <span className="nums">${formatPrice(monthly)}</span>/mo, the
-                    price of <span className="nums">{vidsForPrice(monthly)}</span>{" "}
-                    UGC videos at <span className="nums">${UGC_VIDEO_RATE}</span>{" "}
-                    each
-                  </p>
-                  {interval === "yearly" ? (
-                    <p className="mt-1 text-body-sm text-[var(--color-success)]">
-                      <span className="nums">
-                        ${price.yearlyTotal.toLocaleString("en-US")}
-                      </span>
-                      /year billed annually &middot; {price.annualDiscountPercent}% off
-                    </p>
-                  ) : (
-                    <p className="mt-1 text-body-sm text-themed-dim">
-                      Billed monthly
-                    </p>
-                  )}
-                  <PlanEarningsBadge plan={c.key} className="mt-3" />
-                </div>
-
-                <ul className="mb-7 flex flex-1 flex-col gap-2.5 text-body-sm text-themed-muted">
-                  {PLAN_FEATURES.map((f) => {
-                    const line = tierValue(f, c.key);
-                    if (!line) {
-                      return (
-                        <li
-                          key={f.name}
-                          className="flex items-center gap-2.5 text-themed-dim"
-                        >
-                          <X
-                            className="w-4 h-4 shrink-0 text-themed-dim"
-                            aria-hidden="true"
-                          />
-                          <span className="line-through decoration-[var(--hairline)]">
-                            {f.name}
-                          </span>
-                        </li>
-                      );
-                    }
-                    return (
-                      <li key={f.name} className="flex items-center gap-2.5">
-                        <Check
-                          className="w-4 h-4 shrink-0 text-[var(--color-success)]"
-                          aria-hidden="true"
-                        />
-                        {line}
-                      </li>
-                    );
-                  })}
-                </ul>
-
-                {/* One Klein-filled primary per card; the surrounding grid
-                    reads its hierarchy off the card frame, not three fills. */}
-                <button
-                  onClick={() => handleUpgrade(c.tier)}
-                  disabled={loading !== null}
-                  className={`flex w-full items-center justify-center gap-2 py-3.5 text-body-sm font-semibold transition-colors duration-state ease-state disabled:opacity-60 ${
-                    c.highlighted
-                      ? "bg-[var(--accent-fill)] text-[var(--accent-fill-label)] hover:bg-[var(--color-primary-hover)]"
-                      : "border border-[var(--border-strong)] text-themed hover:border-[var(--color-primary)] hover:text-[var(--color-primary)]"
-                  }`}
-                >
-                  {loading === c.tier ? (
-                    <>
-                      <RippleLoader
-                        variant="inline"
-                        hideLabel
-                        color="current"
-                        label="Redirecting to checkout"
-                        size={14}
-                      />
-                      Redirecting...
-                    </>
-                  ) : (
-                    <>
-                      {c.highlighted ? (
-                        <Crown className="w-4 h-4" aria-hidden="true" />
-                      ) : (
-                        <Rocket className="w-4 h-4" aria-hidden="true" />
-                      )}
-                      Get {c.label}
-                    </>
-                  )}
-                </button>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* No-subscription note.
-            This used to describe the Free PLAN and list what it included. FREE
-            is no longer a plan — it is the internal state for "no active
-            subscription" (spec Q17), and it grants no access. Describing it as
-            a tier with features would advertise something we do not sell and
-            do not deliver. */}
-        <p className="mx-auto mt-6 max-w-lg text-center text-body-sm text-themed-dim">
-          No subscription after your trial? Your account and data are kept, but
-          scheduling and posting are paused until you pick a plan.
+      {/* ── One focal heading, left-aligned ─────────────────────────── */}
+      <div className="mt-8 max-w-[560px]">
+        <h1 className="text-[32px] font-normal leading-[1.13] tracking-[-0.022em] text-[var(--text-primary)]">
+          Pick your plan
+        </h1>
+        <p className="mt-3 text-[15px] leading-[1.6] tracking-[-0.011em] text-[var(--text-muted)]">
+          {TRIAL_INCLUDES_SENTENCE} {TRIAL_LIMIT_SENTENCE} Cancel anytime.
         </p>
       </div>
+
+      {/* ── Billing interval ────────────────────────────────────────── */}
+      <div className="mt-8 flex items-center gap-3">
+        <span
+          className={cn(
+            "text-[13px] transition-colors duration-state ease-state",
+            yearly ? "text-[var(--text-muted)]" : "text-[var(--text-primary)]",
+          )}
+        >
+          Monthly
+        </span>
+        <Toggle
+          checked={yearly}
+          onChange={(next) => setInterval(next ? "yearly" : "monthly")}
+          ariaLabel="Toggle yearly billing"
+          tone="blue"
+        />
+        <span
+          className={cn(
+            "text-[13px] transition-colors duration-state ease-state",
+            yearly ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]",
+          )}
+        >
+          Yearly
+        </span>
+        {/* Neutral, not the success token: a discount label is a LABEL, not
+            state (spec §2). The single "money goes up" signal on this view is
+            PlanEarningsBadge. */}
+        <span className="text-[13px] text-[var(--text-faint)]">
+          Save up to 29%
+        </span>
+      </div>
+
+      {/* ── Tier panels — Pro + Max ─────────────────────────────────── */}
+      <div className="mt-8 grid grid-cols-1 gap-4 md:grid-cols-2">
+        {cards.map((c) => {
+          const price = PRICING[c.key];
+          const monthly = yearly ? price.yearlyMonthly : price.monthly;
+          const videos = vidsForPrice(monthly);
+          return (
+            <div
+              key={c.tier}
+              className={cn(
+                "flex flex-col rounded-xl border bg-[var(--surface)] p-6",
+                c.primary
+                  ? "border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
+                  : "border-[var(--glass-border)]",
+              )}
+            >
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-[15px] font-medium text-[var(--text-primary)]">
+                  {c.label}
+                </h2>
+                <span
+                  className={cn(
+                    "inline-flex h-5 shrink-0 items-center rounded-sm border px-1.5 text-[12px] leading-none",
+                    c.primary
+                      ? "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] text-[var(--link)]"
+                      : "border-[var(--glass-border)] bg-[var(--surface-hover)] text-[var(--text-muted)]",
+                  )}
+                >
+                  {c.badge}
+                </span>
+              </div>
+              <p className="mt-1.5 text-[13px] leading-[1.45] text-[var(--text-muted)]">
+                {PLAN_CARD_TAGLINES[c.key]}
+              </p>
+
+              <div className="mt-6 flex items-baseline gap-2">
+                <span className="nums text-[44px] font-medium leading-none tracking-[-0.022em] text-[var(--text-primary)]">
+                  {videos}
+                </span>
+                <span className="text-[15px] text-[var(--text-body)]">
+                  UGC videos
+                  <span className="text-[13px] text-[var(--text-muted)]">
+                    {" "}
+                    /mo
+                  </span>
+                </span>
+              </div>
+              <p className="mt-2 text-[13px] leading-[1.45] text-[var(--text-muted)]">
+                ${monthly}/mo, the price of {videos} UGC videos at $
+                {UGC_VIDEO_RATE} each
+              </p>
+              <p className="mt-1 text-[13px] text-[var(--text-faint)]">
+                {yearly
+                  ? `$${price.yearlyTotal}/year billed annually`
+                  : "Billed monthly"}
+              </p>
+
+              <PlanEarningsBadge plan={c.key} className="mt-4" />
+
+              <ul className="mt-6 flex flex-1 flex-col gap-2.5 border-t border-[var(--glass-border)] pt-6 text-[13px] leading-[1.45]">
+                {PLAN_FEATURES.map((f) => {
+                  const line = tierValue(f, c.key);
+                  return (
+                    <li
+                      key={f.name}
+                      className={cn(
+                        "flex items-start gap-2.5",
+                        line
+                          ? "text-[var(--text-body)]"
+                          : "text-[var(--text-faint)]",
+                      )}
+                    >
+                      {line ? (
+                        <Check className="mt-px h-3.5 w-3.5 shrink-0 text-[var(--color-primary)]" />
+                      ) : (
+                        /* A cross here means "not in this plan" — a label, not
+                           a failure. Neutral, never the danger token. */
+                        <X className="mt-px h-3.5 w-3.5 shrink-0" />
+                      )}
+                      <span>{line ?? f.name}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+
+              <button
+                onClick={() => handleUpgrade(c.tier)}
+                disabled={loading !== null}
+                className={cn(
+                  "mt-6 flex h-9 w-full items-center justify-center gap-2 rounded-md text-[13px] font-medium transition-colors duration-state ease-state",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--surface)]",
+                  "disabled:pointer-events-none disabled:opacity-60",
+                  // Mobile touch target: pad the HIT AREA, not the visual box.
+                  "after:content-[''] max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-1 relative",
+                  c.primary
+                    ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)]"
+                    : "border border-[var(--border-strong)] text-[var(--text-body)] hover:bg-[var(--surface-hover)]",
+                )}
+              >
+                {loading === c.tier ? (
+                  <>
+                    <Spinner size="sm" />
+                    Redirecting...
+                  </>
+                ) : (
+                  `Get ${c.label}`
+                )}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* ── What happens if you pick nothing ────────────────────────── */}
+      <p className="mt-6 max-w-[560px] text-[13px] leading-[1.6] text-[var(--text-faint)]">
+        No subscription after your trial? You drop to the Free plan:{" "}
+        {PLAN_FEATURES.filter((f) => f.free !== false)
+          .slice(1, 4)
+          .map((f) => (typeof f.free === "string" ? f.free : f.name))
+          .join(" · ")}
+        . No inspiration page or research agent.
+      </p>
     </div>
   );
 }

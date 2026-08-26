@@ -17,7 +17,7 @@ import { NextResponse } from "next/server";
 
 import { resolveActingUserId } from "@/lib/community";
 import {
-  scopeControlledCampaignIds,
+  scopeRowAdmission,
   connectedAccountScopeWhere,
 } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
@@ -26,6 +26,7 @@ import {
   fetchMediaInsights,
   type MediaInsights,
 } from "@/lib/instagram/insights";
+import { holdsPlaceholderToken } from "@/lib/providers/placeholder-token";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -84,6 +85,8 @@ export async function GET(_req: Request, { params }: Params): Promise<NextRespon
               id: true,
               platformUserId: true,
               accessToken: true,
+              // Needed to tell a real Graph token from an aggregator PLACEHOLDER.
+              provider: true,
             },
           },
         },
@@ -98,15 +101,13 @@ export async function GET(_req: Request, { params }: Params): Promise<NextRespon
   // Impersonation scope (TENANT-BOUND): a leader "viewing as" M may not read IG
   // insights for a post whose campaign is owned by ANOTHER brand M belongs to.
   // Admit iff the post's campaign is owned by the bound org (`scopeOrgId`); a
-  // post with no campaign is denied under impersonation (fail-closed). 404 to
-  // hide existence, matching this route's not-found style. No-op for self.
+  // 404 to hide existence, matching this route's not-found style. No-op for self.
   if (impersonating) {
-    if (
-      post.campaignId === null ||
-      !(await scopeControlledCampaignIds(scopeOrgId!, [post.campaignId])).has(
-        post.campaignId,
-      )
-    ) {
+    // Campaignless posts follow the SHARED rule (`scopeRowAdmission`): admitted
+    // under a COMMUNITY scope, denied under a BRAND one — the same answer the
+    // list surfaces give, so a post the leader can SEE listed never 404s here.
+    const admission = await scopeRowAdmission(scopeOrgId!, [post.campaignId]);
+    if (!admission.admits(post.campaignId)) {
       return NextResponse.json(
         { insights: null, error: "Post not found" },
         { status: 404 },
@@ -141,6 +142,21 @@ export async function GET(_req: Request, { params }: Params): Promise<NextRespon
     },
     select: { mediaType: true },
   });
+
+  // Aggregator providers (lib/providers/placeholder-token.ts) store a
+  // PLACEHOLDER accessToken, so the Graph call below can only ever 401. The
+  // placeholder DECRYPTS FINE, so the catch beneath never fires and the creator
+  // was shown "Reconnect this account" — advice that rewrites the same
+  // placeholder and can never help. Answer 200 with null insights, the same
+  // shape the not-yet-published branch uses.
+  if (holdsPlaceholderToken(publishedTarget.connectedAccount.provider)) {
+    return NextResponse.json({
+      insights: null,
+      error:
+        "Instagram insights are not available for this account. We publish it " +
+        "through a posting service that does not report per post metrics.",
+    });
+  }
 
   let decryptedToken: string;
   try {

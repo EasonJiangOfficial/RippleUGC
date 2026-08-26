@@ -64,8 +64,8 @@ export default function TermsOfServicePage() {
               <li>Upload and store video content.</li>
               <li>Schedule and automatically publish videos to connected Instagram and TikTok accounts.</li>
               <li>Track post performance and analytics.</li>
-              <li>Manage multiple campaigns and social media accounts.</li>
-              <li>Collaborate with brands on UGC (user-generated content) campaigns.</li>
+              <li>Manage multiple UGC deals and social media accounts.</li>
+              <li>Collaborate with brands on UGC (user-generated content) deals.</li>
             </ul>
             <p className="mt-2">
               The Service requires you to connect your social media accounts via OAuth. We act as an
@@ -157,7 +157,7 @@ export default function TermsOfServicePage() {
             <h2 className="text-xl font-semibold text-themed mb-3">7.4 Creator Payouts</h2>
             <p>
               Creators can be paid through two different arrangements. Which one applies depends
-              on how you fund the campaign, and they are not equivalent. Please read both.
+              on how you fund the UGC deal, and they are not equivalent — please read both.
             </p>
 
             <h3 className="text-lg font-medium text-themed mt-4 mb-2">
@@ -174,7 +174,7 @@ export default function TermsOfServicePage() {
               (b) Prefunded balances (&quot;escrow&quot;)
             </h3>
             <p>
-              If you add funds to a prefunded campaign balance, those funds are transferred to
+              If you add funds to a prefunded UGC deal balance, those funds are transferred to
               RippleUGC and are held in accounts controlled by RippleUGC until a payout is
               released. RippleUGC records your balance on a per-brand ledger, but the underlying
               funds are not held in a segregated or separately insured account for you, and they

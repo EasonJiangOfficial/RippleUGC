@@ -36,19 +36,6 @@ describe("impersonationViewPlanStatus — full read-only view grant", () => {
     expect(impersonationViewPlanStatus().isAdmin).toBe(false);
   });
 
-  it("is NOT flagged as VA-managed — a leader viewing-as is not on the staff roster", () => {
-    // Explicit false (not merely absent): the Drive READY-folder field
-    // (DriveReadyFolderField, keyed off isVaManaged) must fail closed while
-    // impersonating, since the view is read-only and the leader is not the
-    // rostered creator being viewed.
-    //
-    // Was `isUltra` until spec Q17 deleted that tier. Note the flag stays FALSE
-    // even though the grant hands out full MAX access above — that is the
-    // entitlement/membership split: impersonation grants ENTITLEMENTS, never a
-    // staff assignment.
-    expect(impersonationViewPlanStatus().isVaManaged).toBe(false);
-  });
-
   it("flags itself as an impersonation grant", () => {
     expect(impersonationViewPlanStatus().impersonating).toBe(true);
   });
@@ -58,10 +45,10 @@ describe("impersonationViewPlanStatus — full read-only view grant", () => {
     expect(status.trialUser).toBe(false);
     expect(status.trial.isTrialing).toBe(false);
     expect(status.trial.trialExpired).toBe(false);
-    // ⚠️ Was `expect(status.trial.daysLeft).toBe(0)`. The field is gone: the
-    // trial has no clock (owner ruling, 2026-08-15), and a field that always
-    // read 0 is an invitation to render "0 days left".
-    expect(status.trial).not.toHaveProperty("daysLeft");
+    // No countdown exists any more (owner ruling 2026-08-15) — the impersonation
+    // view reports an untouched five-post budget instead of zero days.
+    expect(status.trial.trialPostsUsed).toBe(0);
+    expect(status.trial.trialPostsLimit).toBe(5);
     expect(status.trial.trialEndsAt).toBeNull();
     // trialDecisionMade=true + needsDecision=false → no trial-decision prompt.
     expect(status.trialDecisionMade).toBe(true);
@@ -87,7 +74,6 @@ describe("impersonationViewPlanStatus — full read-only view grant", () => {
       "storedPlan",
       "isPro",
       "isMax",
-      "isVaManaged",
       "isAdmin",
       "trialUser",
       "limits",

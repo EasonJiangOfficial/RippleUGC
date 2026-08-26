@@ -35,10 +35,7 @@ function Notice({
   action: React.ReactNode;
 }) {
   return (
-    <div
-      className="border border-[var(--color-warning)] bg-[var(--surface)] px-4 py-3"
-      style={{ boxShadow: "inset 2px 0 0 var(--color-warning)" }}
-    >
+    <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-4 py-3">
       <div className="flex items-start gap-3">
         <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-warning)]" />
         <div className="min-w-0 flex-1">

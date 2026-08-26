@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Public inquiry form on a creator's profile (/creators/[slug]). Posts to
+ * Public inquiry form on a creator's portfolio (/portfolio/[slug]). Posts to
  * POST /api/marketplace/creators/[slug]/inquiries. Provider-independent (renders
  * on the public surface) — plain styled controls, dark editorial palette.
  *
@@ -76,7 +76,7 @@ export function InquiryForm({
   }
 
   const inputClass =
-    "w-full rounded-xl border border-themed surface-card px-4 py-2.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]";
+    "w-full rounded-xl border border-themed surface-card px-4 py-2.5 text-sm text-themed placeholder:text-themed-dim focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]";
 
   return (
     <form onSubmit={submit} className="space-y-3" noValidate>

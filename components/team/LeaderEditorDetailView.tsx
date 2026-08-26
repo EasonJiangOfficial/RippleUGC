@@ -63,7 +63,10 @@ function firstLine(text: string): string {
 export interface LeaderEditorDetailViewProps {
   editorId: string;
   detailEndpoint: string;
-  overviewHref: "/brand/team/editors" | "/community/team/editors";
+  /** The Editors tab of the org's Team page. Was the retired
+   *  /{org}/team/editors overview page, which is now a redirect — pointing at
+   *  it would cost the reader an extra hop on every "back" click. */
+  overviewHref: "/brand/team?tab=editors" | "/community/team?tab=editors";
 }
 
 export function LeaderEditorDetailView({
@@ -139,29 +142,27 @@ export function LeaderEditorDetailView({
 
   return (
     <div className="space-y-6">
-      <div>
-        <Link
-          href={overviewHref}
-          className="mb-2 inline-flex items-center gap-1 text-control text-themed-muted transition-colors duration-state ease-state hover:text-themed"
-        >
-          <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-          Editor overview
-        </Link>
-        <PageHeader
-          title={label}
-          description={
-            editor?.name ? (
-              <span className="font-mono text-mono-data">{editor.email}</span>
-            ) : undefined
-          }
-          actions={<WorkspacePeriodTabs value={period} onChange={setPeriod} />}
-        />
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <Link
+            href={overviewHref}
+            className="inline-flex items-center gap-1 text-xs text-[var(--glass-text-muted)] hover:underline"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+            Team / Editors
+          </Link>
+          <h1 className="mt-1 text-heading-3 text-themed">{label}</h1>
+          {editor?.name && (
+            <p className="text-xs text-[var(--glass-text-muted)]">{editor.email}</p>
+          )}
+        </div>
+        <WorkspacePeriodTabs value={period} onChange={setPeriod} />
       </div>
 
       <WorkspaceOverviewTiles tiles={tiles} loading={loading} columns={4} />
 
       <div className="space-y-4">
-        <h2 className="text-heading-2 text-themed">Assigned students</h2>
+        <h2 className="text-body-sm text-themed">Assigned students</h2>
         {students.length === 0 ? (
           /* A quiet plate, not the display surface: the spec allows ONE poster
              moment per view, and this page already has a second empty section
@@ -202,8 +203,11 @@ export function LeaderEditorDetailView({
               ) : (
                 <ul className="divide-y divide-[var(--hairline)] border-y border-[var(--hairline)]">
                   {student.videos.map((video) => (
-                    <li key={video.id} className="flex items-start gap-3 py-3">
-                      <div className="h-12 w-12 shrink-0 overflow-hidden border border-[var(--hairline)] bg-[var(--surface-secondary)]">
+                    <li
+                      key={video.id}
+                      className="flex items-start gap-3 rounded-lg bg-[var(--surface-secondary)] p-3"
+                    >
+                      <div className="h-12 w-12 shrink-0 overflow-hidden rounded-md bg-[var(--surface-hover)]">
                         {video.video?.id ? (
                           <VideoThumbnail
                             videoId={video.video.id}
@@ -219,8 +223,8 @@ export function LeaderEditorDetailView({
                         <p className="truncate text-body-sm font-medium text-themed">
                           {firstLine(video.description)}
                         </p>
-                        <p className="mt-1 truncate font-mono text-mono-data text-themed-muted">
-                          {video.campaign?.name ?? "No campaign"} ·{" "}
+                        <p className="mt-0.5 text-xs text-[var(--glass-text-muted)]">
+                          {video.campaign?.name ?? "No UGC deal"} ·{" "}
                           {format(parseISO(video.scheduledAt), "MMM d")} ·{" "}
                           {STATE_LABEL[video.editorState] ?? video.editorState}
                         </p>

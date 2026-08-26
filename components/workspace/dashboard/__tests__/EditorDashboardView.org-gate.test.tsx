@@ -1,18 +1,9 @@
 // @vitest-environment jsdom
 /**
- * EditorDashboardView — the "Assigned clients" gate (owner: "why is this on
- * the editor dashboard, this shouldnt show up unless the editor is apart of
- * a community or brand, and it should be rebranded to 'asigned clients'").
+ * EditorDashboardView — the "Assigned clients" gate.
  *
- * Proves BOTH halves against the real fetch-driven `load()` path (not
- * `initialData`, which never renders this surface at all):
- *   - an editor WITH an org relationship sees the card AND the overview
- *     tile, both headed "Assigned clients";
- *   - an editor with NO org relationship sees NEITHER — absent, not an
- *     empty card / a zeroed tile;
- *   - no surviving "Your students" / "No students assigned yet" copy;
- *   - the merged-in "Earned" tile renders a currency-formatted figure with a
- *     label that names the actual selected period.
+ * An editor WITH an org relationship sees the card AND the overview tile;
+ * an editor with NO org relationship sees NEITHER.
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, waitFor, cleanup } from "@testing-library/react";
@@ -25,7 +16,6 @@ vi.mock("next-auth/react", () => ({
   }),
 }));
 
-// Avoid pulling the recharts trend chart (dynamic import) into the test.
 vi.mock("next/dynamic", () => ({
   default: () =>
     function Stub() {
@@ -37,15 +27,16 @@ vi.mock("@/components/posts/VideoThumbnail", () => ({
   VideoThumbnail: () => null,
 }));
 
+vi.mock("@/components/posts/PlannerViewerBoard", () => ({
+  PlannerViewerBoard: () => null,
+}));
+
 vi.mock("next/link", () => ({
   default: ({ href, children }: { href: string; children: React.ReactNode }) => (
     <a href={href}>{children}</a>
   ),
 }));
 
-// AssignedPersonCard (rendered inside the card when there is >=1 assigned
-// client) calls useRouter() to navigate on click — stub it, no app router
-// mounted in this test.
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
 }));
@@ -79,7 +70,6 @@ function stubFetch(hasOrgRelationship: boolean) {
             queue: [],
             activity: [],
             hasOrgRelationship,
-            earnedCentsForPeriod: 3150,
           }),
         } as Response;
       }
@@ -94,9 +84,6 @@ function stubFetch(hasOrgRelationship: boolean) {
           }),
         } as Response;
       }
-      if (url.startsWith("/api/editor/planner")) {
-        return { ok: true, json: async () => ({ campaigns: [], posts: [] }) } as Response;
-      }
       throw new Error(`unexpected fetch in test: ${url}`);
     }),
   );
@@ -107,11 +94,9 @@ describe("EditorDashboardView — assigned-clients gate", () => {
     stubFetch(true);
     render(<EditorDashboardView />);
 
-    await waitFor(() => expect(screen.getByText("Earned (30d)")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Videos edited")).toBeInTheDocument());
 
-    // Card heading + overview tile label — both read "Assigned clients".
     expect(screen.getAllByText("Assigned clients").length).toBeGreaterThanOrEqual(2);
-    // All 8 tiles present (7 base + the merged-in Earned tile).
     for (const label of [
       "Videos edited",
       "Avg edit time",
@@ -122,10 +107,7 @@ describe("EditorDashboardView — assigned-clients gate", () => {
     ]) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
-    // $31.50 = 3150 cents, currency-formatted via the shared `formatCredits`.
-    expect(screen.getByText("$31.50")).toBeInTheDocument();
 
-    // No surviving old copy anywhere on the surface.
     expect(screen.queryByText("Your students")).toBeNull();
     expect(screen.queryByText("No students assigned yet")).toBeNull();
   });
@@ -134,13 +116,10 @@ describe("EditorDashboardView — assigned-clients gate", () => {
     stubFetch(false);
     render(<EditorDashboardView />);
 
-    await waitFor(() => expect(screen.getByText("Earned (30d)")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Videos edited")).toBeInTheDocument());
 
-    // Absent, not an empty card / a zeroed tile.
     expect(screen.queryByText("Assigned clients")).toBeNull();
     expect(screen.queryByText("No clients assigned yet")).toBeNull();
-
-    // No surviving old copy either.
     expect(screen.queryByText("Your students")).toBeNull();
     expect(screen.queryByText("No students assigned yet")).toBeNull();
   });

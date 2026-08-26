@@ -98,7 +98,7 @@ export function CommunityRoadmapOverview() {
               <li key={m.memberId}>
                 <Link
                   href={`/community/creators/${m.memberId}`}
-                  className="flex items-center gap-3 px-3 py-2.5 transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
+                  className="flex items-center gap-3 rounded-lg surface-secondary px-3 py-2.5 transition hover:border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
                 >
                   <AlertCircle className="h-4 w-4 shrink-0 text-[var(--color-danger)]" />
                   <span className="min-w-0 flex-1 truncate text-body-sm text-themed">

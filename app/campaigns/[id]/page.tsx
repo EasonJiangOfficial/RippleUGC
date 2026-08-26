@@ -15,9 +15,15 @@ import type { ReviewLinkSurface } from "@/lib/review-link/types";
 import { ScheduledPostsPagination } from "@/components/posts/ScheduledPostsPagination";
 import { InspirationSection } from "@/components/campaigns/InspirationSection";
 import { AccountStatusIndicator } from "@/components/campaigns/AccountStatusIndicator";
+import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
+import { ColorPickerPanel, DEFAULT_COLOR } from "@/components/ui/ColorPicker";
 import { CampaignStatsCard } from "@/components/campaigns/CampaignStatsCard";
-import { BoostCampaignPanel } from "@/components/campaigns/BoostCampaignPanel";
-import { BOOSTED_EMPTY_ACCOUNTS_COPY } from "@/lib/creator/partner-call";
+import { RevenueTrackingCard } from "@/components/campaigns/RevenueTrackingCard";
+import { DealStatusControl } from "@/components/campaigns/DealStatusControl";
+import {
+  SegmentedTabs,
+  type SegmentedTabOption,
+} from "@/components/dashboard/RangeControls";
 import {
   ManualMatchPanel,
   creatorMatchPanelEndpoints,
@@ -26,7 +32,10 @@ import { DocumentList } from "@/components/brand/DocumentList";
 import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
 import { CreatorPayoutPrompt } from "@/components/creator/CreatorPayoutPrompt";
 import { RequiredPlatformsNudge } from "@/components/creator/RequiredPlatformsNudge";
-import { parseBrandThemeColors } from "@/lib/brand-theme";
+import { DealViewWindowBanner } from "@/components/campaigns/DealViewWindowBanner";
+import { dealViewWindowRisk } from "@/lib/campaigns/deal-view-window";
+import { resolveViewFreezeDays } from "@/lib/view-freeze";
+import { parseBrandThemeColors, readableForeground } from "@/lib/brand-theme";
 import { isFinishedCampaignPostStatus } from "@/lib/campaigns/scheduled-post-window";
 import { PayoutInfoCard } from "@/components/creator/PayoutInfoCard";
 import { CampaignIncomeOutlook } from "@/components/creator/CampaignIncomeOutlook";
@@ -34,6 +43,15 @@ import { CampaignLeaderboard } from "@/components/campaigns/CampaignLeaderboard"
 import { CampaignCreatorLeaderboard } from "@/components/campaigns/CampaignCreatorLeaderboard";
 import { CampaignFeedbackFeed } from "@/components/campaigns/CampaignFeedbackFeed";
 import { CampaignAnalyticsSection } from "@/components/campaigns/analytics/CampaignAnalyticsSection";
+
+/** The Earnings stat tile's scope segments. Module scope so the array identity
+ *  is stable across renders (a fresh literal would re-render the control). */
+type EarningsScope = "day" | "month" | "all";
+const EARNINGS_SCOPE_OPTIONS: ReadonlyArray<SegmentedTabOption<EarningsScope>> = [
+  { value: "day", label: "Today" },
+  { value: "month", label: "This month" },
+  { value: "all", label: "All time" },
+];
 import { SponsoredClickStats } from "@/components/campaigns/SponsoredClickStats";
 import { PayStructureForm } from "@/components/campaigns/PayStructureForm";
 import { CampaignDeactivateControl } from "@/components/campaigns/CampaignDeactivateControl";
@@ -90,6 +108,7 @@ import {
   RefreshCw,
 
   Hash,
+  ImagePlus,
   Sparkles,
   Youtube,
 } from "lucide-react";
@@ -103,6 +122,8 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { format, isBefore, isSameDay, startOfDay, startOfMonth, subDays } from "date-fns";
+import { formatHandle } from "@/lib/platform-display";
+import { formatCompactCount } from "@/lib/format-views";
 
 type SortOption = "recent" | "upcoming" | "oldest";
 type PlatformFilter = "ALL" | "instagram" | "tiktok";
@@ -111,7 +132,7 @@ type TimeRange = "7d" | "30d" | "90d";
 // Scheduled Posts list is paginated client-side (campaign.scheduledPosts is
 // already fully loaded with the campaign fetch — no separate limit/offset
 // endpoint to page against).
-const SCHEDULED_POSTS_PAGE_SIZE = 5;
+const SCHEDULED_POSTS_PAGE_SIZE = 25;
 
 /**
  * V2.1 card: raised surface + hairline, radius 0 (`--radius`), flat. This
@@ -393,19 +414,17 @@ function fmt(n: number) {
   return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 function fmtViews(n: number) {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
+  if (n < 1_000) return n.toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 export const CustomTooltip = ({ active, payload, label }: any) => {
   if (!active || !payload?.length) return null;
   return (
-    // Radius 0 + a load-bearing hairline instead of the old rounded-xl plate
-    // and shadow-xl — depth in V2.1 is structural, never a blur. The
-    // `bg-[var(--surface)]` pin is asserted by chart-tooltip-theme.test.tsx.
-    <div className="border border-[var(--border-strong)] bg-[var(--surface)] p-3 text-body-sm">
-      <p className={`${MICRO} mb-2`}>{label}</p>
+    <div className="bg-[var(--surface)] border border-themed rounded-xl p-3 text-sm overlay-shadow">
+      <p className="text-themed-muted mb-2 text-xs">{label}</p>
       {payload.map((entry: any) => (
         <div key={entry.name} className="flex items-center gap-2">
           {/* A dot is a shape, not an edge-scale step — rounded-full stays. */}
@@ -423,7 +442,56 @@ export const CustomTooltip = ({ active, payload, label }: any) => {
 // thing that would have been passed to its `onSave`. Per-target view editing
 // lives in ManualMatchPanel's payout chips now.)
 
-/** Loader row shown in a platform section while an account connects. */
+  useEffect(() => {
+    if (editing) inputRef.current?.focus();
+  }, [editing]);
+
+  const commit = () => {
+    const n = parseInt(val, 10);
+    if (!isNaN(n) && n >= 0) onSave(targetId, n);
+    setEditing(false);
+  };
+
+  if (editing) {
+    return (
+      <form
+        onSubmit={(e) => { e.preventDefault(); commit(); }}
+        className="flex items-center gap-1"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <input
+          ref={inputRef}
+          type="number"
+          min="0"
+          value={val}
+          onChange={(e) => setVal(e.target.value)}
+          className="w-20 bg-[var(--surface-hover)] border border-[var(--border-strong)] rounded-lg px-2 py-0.5 text-xs text-themed focus:outline-none focus:border-[var(--color-primary)]"
+          onBlur={commit}
+        />
+        <button type="submit" className="text-[var(--color-success)] hover:text-[var(--color-success)]">
+          <Check className="w-3.5 h-3.5" />
+        </button>
+        <button type="button" onClick={() => setEditing(false)} className="text-themed-dim hover:text-themed-muted">
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </form>
+    );
+  }
+
+  return (
+    <button
+      onClick={(e) => { e.stopPropagation(); setEditing(true); }}
+      className="flex items-center gap-1 text-xs text-themed-muted hover:text-themed transition-colors group"
+      title="Click to update views"
+    >
+      <Eye className="w-3 h-3" />
+      <span>{initial !== null ? fmtViews(initial) : "-"}</span>
+      <Pencil className="w-2.5 h-2.5 opacity-0 group-hover:opacity-60 transition-opacity" />
+    </button>
+  );
+}
+
+/** Spinner row shown in a platform section while an account connects. */
 function ConnectingRow() {
   return (
     <div className={`mb-2 flex items-center gap-2 px-3 py-2.5 ${SUBPANEL}`}>
@@ -456,9 +524,9 @@ function PlatformPostCount({
           <span>Syncing posts…</span>
           <span className="tabular-nums">{count} so far</span>
         </div>
-        <div className="h-1 overflow-hidden bg-[var(--surface-secondary)]">
+        <div className="h-1 rounded-full bg-[var(--surface-hover)] overflow-hidden">
           <div
-            className="h-full bg-[var(--color-primary)] transition-[width] duration-500 ease-out"
+            className="h-full bg-[var(--color-primary)] rounded-full transition-[width] duration-500 ease-out"
             style={{ width: `${width}%` }}
           />
         </div>
@@ -582,6 +650,8 @@ export default function CampaignDetailPage() {
   const [savingName, setSavingName] = useState(false);
   const [colorPickerOpen, setColorPickerOpen] = useState(false);
   const [savingColor, setSavingColor] = useState(false);
+  const [savingLogo, setSavingLogo] = useState(false);
+  const logoInputRef = useRef<HTMLInputElement>(null);
   const [editingHashtags, setEditingHashtags] = useState(false);
   const [draftHashtags, setDraftHashtags] = useState("");
   const [savingHashtags, setSavingHashtags] = useState(false);
@@ -598,6 +668,23 @@ export default function CampaignDetailPage() {
 
   // Synced videos (unified + standalone)
   const [campaignVideos, setCampaignVideos] = useState<CampaignVideo[]>([]);
+  /** Resolved campaign-over-site freeze window from GET /videos. */
+  const [effectiveViewFreezeDays, setEffectiveViewFreezeDays] = useState<
+    number | null
+  >(null);
+
+  const applyVideosPayload = (vd: {
+    videos?: CampaignVideo[];
+    effectiveViewFreezeDays?: unknown;
+  }) => {
+    setCampaignVideos(vd.videos ?? []);
+    if (
+      typeof vd.effectiveViewFreezeDays === "number" &&
+      Number.isFinite(vd.effectiveViewFreezeDays)
+    ) {
+      setEffectiveViewFreezeDays(vd.effectiveViewFreezeDays);
+    }
+  };
 
   // Section collapse
   const [postsOpen, setPostsOpen] = useState(true);
@@ -738,7 +825,7 @@ export default function CampaignDetailPage() {
           setBoundElsewhere((prev) => ({
             ...prev,
             [P]: {
-              campaignName: seeded.campaignName ?? "another campaign",
+              campaignName: seeded.campaignName ?? "another UGC deal",
               reason: seeded.reason ?? "bound_elsewhere",
             },
           }));
@@ -1010,7 +1097,7 @@ export default function CampaignDetailPage() {
             setBoundElsewhere((prev) => ({
               ...prev,
               [P]: {
-                campaignName: be.campaignName ?? "another campaign",
+                campaignName: be.campaignName ?? "another UGC deal",
                 reason: be.reason ?? "bound_elsewhere",
               },
             }));
@@ -1218,7 +1305,7 @@ export default function CampaignDetailPage() {
         setBoundElsewhere((prev) => ({
           ...prev,
           [P]: {
-            campaignName: seeded.campaignName ?? "another campaign",
+            campaignName: seeded.campaignName ?? "another UGC deal",
             reason: seeded.reason ?? "bound_elsewhere",
           },
         }));
@@ -1337,7 +1424,7 @@ export default function CampaignDetailPage() {
       }
       if (videosRes.ok) {
         const vd = await videosRes.json();
-        setCampaignVideos(vd.videos ?? []);
+        applyVideosPayload(vd);
       }
       if (graphRes.ok) {
         const gd = await graphRes.json();
@@ -1359,7 +1446,7 @@ export default function CampaignDetailPage() {
     if (!campaign || togglingActive) return;
     if (
       !window.confirm(
-        "Deactivate this campaign? It stops adding new daily planner rows and is hidden from your active surfaces. Your earnings and past posts are kept, and you can reactivate it anytime.",
+        "Deactivate this UGC deal? It stops adding new daily planner rows and is hidden from your active surfaces. Your earnings and past posts are kept, and you can reactivate it anytime.",
       )
     )
       return;
@@ -1368,13 +1455,13 @@ export default function CampaignDetailPage() {
       const res = await fetch(`/api/campaigns/${id}/archive`, { method: "POST" });
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
-        toast.error(d.error ?? "Could not deactivate the campaign.");
+        toast.error(d.error ?? "Could not deactivate the UGC deal.");
         return;
       }
-      toast.success("Campaign deactivated.");
+      toast.success("UGC Deal deactivated.");
       await fetchCampaign();
     } catch {
-      toast.error("Could not deactivate the campaign.");
+      toast.error("Could not deactivate the UGC deal.");
     } finally {
       setTogglingActive(false);
     }
@@ -1390,13 +1477,13 @@ export default function CampaignDetailPage() {
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
         // 409 carries the plan-cap message ("upgrade or archive another first").
-        toast.error(d.error ?? "Could not reactivate the campaign.");
+        toast.error(d.error ?? "Could not reactivate the UGC deal.");
         return;
       }
-      toast.success("Campaign reactivated.");
+      toast.success("UGC Deal reactivated.");
       await fetchCampaign();
     } catch {
-      toast.error("Could not reactivate the campaign.");
+      toast.error("Could not reactivate the UGC deal.");
     } finally {
       setTogglingActive(false);
     }
@@ -1405,7 +1492,7 @@ export default function CampaignDetailPage() {
   const handleSaveName = async () => {
     const next = draftName.trim();
     if (!next) {
-      toast.error("Campaign name can't be empty");
+      toast.error("UGC Deal name can't be empty");
       return;
     }
     if (next === campaign?.name) {
@@ -1423,13 +1510,13 @@ export default function CampaignDetailPage() {
       if (res.ok) {
         setCampaign((prev) => (prev ? { ...prev, name: data.name } : prev));
         setEditingName(false);
-        toast.success("Campaign renamed");
+        toast.success("UGC Deal renamed");
       } else {
-        const msg = typeof data.error === "string" ? data.error : "Failed to rename campaign";
+        const msg = typeof data.error === "string" ? data.error : "Failed to rename UGC deal";
         toast.error(msg);
       }
     } catch {
-      toast.error("Network error: could not rename campaign");
+      toast.error("Network error: could not rename UGC deal");
     } finally {
       setSavingName(false);
     }
@@ -1451,7 +1538,7 @@ export default function CampaignDetailPage() {
       if (res.ok) {
         setCampaign((prev) => (prev ? { ...prev, color: data.color } : prev));
         setColorPickerOpen(false);
-        toast.success("Campaign color updated");
+        toast.success("UGC Deal color updated");
       } else {
         const msg = typeof data.error === "string" ? data.error : "Failed to update color";
         toast.error(msg);
@@ -1460,6 +1547,68 @@ export default function CampaignDetailPage() {
       toast.error("Network error: could not update color");
     } finally {
       setSavingColor(false);
+    }
+  };
+
+  /**
+   * Custom campaign image. Reuses the SAME server-side multipart upload as the
+   * brand logo (POST /api/brand/logo): the browser posts the file to our own
+   * route and the route streams the buffer to storage. The presign flow used by
+   * portfolio uploads would need a browser PUT straight at the bucket, which
+   * this origin's CORS policy does not allow.
+   *
+   * The image never replaces the campaign COLOR — the color stays stored and
+   * keeps driving the card edge, planner dot and composer picker. Removing the
+   * image falls straight back to the colored mark.
+   */
+  const MAX_LOGO_BYTES = 5 * 1024 * 1024;
+  const handleUploadLogo = async (file: File) => {
+    // Client-side pre-check so the common mistakes fail instantly and locally;
+    // the route re-validates both, so this is convenience, not the boundary.
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      toast.error("Choose a JPEG, PNG or WebP image");
+      return;
+    }
+    if (file.size > MAX_LOGO_BYTES) {
+      toast.error("Image must be under 5 MB");
+      return;
+    }
+    setSavingLogo(true);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const res = await fetch(`/api/campaigns/${id}/logo`, { method: "POST", body });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(typeof data.error === "string" ? data.error : "Could not upload the image");
+        return;
+      }
+      setCampaign((prev) => (prev ? { ...prev, campaignLogoUrl: data.logoUrl } : prev));
+      setColorPickerOpen(false);
+      toast.success("UGC Deal image updated");
+    } catch {
+      toast.error("Network error: could not upload the image");
+    } finally {
+      setSavingLogo(false);
+    }
+  };
+
+  const handleRemoveLogo = async () => {
+    setSavingLogo(true);
+    try {
+      const res = await fetch(`/api/campaigns/${id}/logo`, { method: "DELETE" });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        toast.error(typeof data.error === "string" ? data.error : "Could not remove the image");
+        return;
+      }
+      setCampaign((prev) => (prev ? { ...prev, campaignLogoUrl: null } : prev));
+      setColorPickerOpen(false);
+      toast.success("UGC Deal image removed");
+    } catch {
+      toast.error("Network error: could not remove the image");
+    } finally {
+      setSavingLogo(false);
     }
   };
 
@@ -1547,7 +1696,7 @@ export default function CampaignDetailPage() {
         const videosRes = await fetch(`/api/campaigns/${id}/videos`);
         if (videosRes.ok) {
           const vd = await videosRes.json();
-          setCampaignVideos(vd.videos ?? []);
+          applyVideosPayload(vd);
         }
         setGalleryRefreshToken((t) => t + 1);
       }, 5000);
@@ -1557,7 +1706,7 @@ export default function CampaignDetailPage() {
   };
 
   const handleDisconnect = async (accountId: string) => {
-    if (!confirm("Unlink this account from the campaign? The account will remain in your database for easy re-linking.")) return;
+    if (!confirm("Unlink this account from the UGC deal? The account will remain in your database for easy re-linking.")) return;
     setDisconnecting(accountId);
     try {
       const res = await fetch(`/api/campaigns/${campaign!.id}/accounts/${accountId}`, { method: "DELETE" });
@@ -1657,6 +1806,7 @@ export default function CampaignDetailPage() {
     }
   };
 
+
   // Revenue calculations — must be before early returns to satisfy Rules of Hooks
   const payPerVideo = campaign?.paymentPerVideo ?? 0;
   const bonusTiers = (campaign?.viewBonuses ?? []) as ViewBonusTier[];
@@ -1701,6 +1851,21 @@ export default function CampaignDetailPage() {
     // basePayMinViews must be a dependency — calcPay gates base pay on it, so
     // a campaign rate edit that changes the view minimum has to recompute.
   }, [campaignVideos, payPerVideo, bonusTiers, bonusMode, campaign?.basePayMinViews, cpmRateVal, cpmViewUnitVal, cpmCapViewsVal, cpmTiersVal, cpmModeVal, cpmMinViewsVal, campaign?.viewAggregationMode]);
+
+  // Both the banner's visibility AND the exposure its dismissal baselines
+  // against come from one pass — see deal-view-window-dismiss.ts.
+  const viewWindowRisk = useMemo(() => {
+    if (!campaign) return { atRiskPosts: 0, atRiskViews: 0 };
+    const freezeDays =
+      effectiveViewFreezeDays ??
+      resolveViewFreezeDays(campaign.viewFreezeDays, null);
+    return dealViewWindowRisk({
+      posts: campaignVideos.flatMap((video) => video.posts),
+      dealCreatedAt: campaign.createdAt,
+      freezeDays,
+    });
+  }, [campaign, campaignVideos, effectiveViewFreezeDays]);
+  const showViewWindowBanner = viewWindowRisk.atRiskPosts > 0;
   // Retainer (Stack 2): the campaign's fixed PER-PAY-CYCLE amount, paid to
   // every active roster member regardless of views. retainerAmount arrives as
   // a Decimal (may be a string) and is inactive unless enabled AND > 0 —
@@ -1737,7 +1902,7 @@ export default function CampaignDetailPage() {
   // want at-a-glance (current pay cycle). Day / month / lifetime.
   // A video's full pay counts toward a scope when any of its posts
   // went live on/after the scope's cutoff.
-  const [earningsScope, setEarningsScope] = useState<"day" | "month" | "all">(
+  const [earningsScope, setEarningsScope] = useState<EarningsScope>(
     "month",
   );
   const dayCutoff = useMemo(() => startOfDay(new Date()).getTime(), []);
@@ -1964,7 +2129,10 @@ export default function CampaignDetailPage() {
 
   const hasGraphData = graphEntries.length > 0;
   const chartData = hasGraphData ? buildChartData(graphEntries, timeRange, chartPlatform) : (hasPosts ? buildChartData([], timeRange, chartPlatform) : buildPlaceholderData());
-  const accentColor = campaign.color ?? "#2563eb";
+  const accentColor = campaign.color ?? DEFAULT_COLOR;
+  // Readable text for the generated monogram fallback below (hardcoded
+  // `text-white` was unreadable on a light DB-snapshot campaign color).
+  const accentTextColor = readableForeground(accentColor);
   // Sponsoring brand's theme (brand campaigns only; null when the brand has no
   // usable theme → page renders exactly as before). Colors ONLY — the sidebar
   // keeps the RIPPLE logo, unlike the brand login experience.
@@ -2003,149 +2171,207 @@ export default function CampaignDetailPage() {
           rides in the title node because it is part of the title, not an
           action. The back-link stays above, per PageHeader's contract. */}
       <div>
-        <Link
-          href="/campaigns"
-          className="mb-4 inline-flex items-center gap-1.5 text-body-sm text-themed-muted transition-colors duration-state ease-state hover:text-themed"
-        >
-          <ChevronLeft className="h-4 w-4" />
-          Campaigns
+        <Link href="/campaigns" className="inline-flex items-center gap-1.5 text-sm text-themed-dim hover:text-themed-muted transition-colors mb-4">
+          <ChevronLeft className="w-4 h-4" />
+          UGC Deals
         </Link>
-        <PageHeader
-          description={campaign.description}
-          title={
-            <span className="flex min-w-0 flex-wrap items-center gap-3">
-              {/* Color accent — click to recolor (self-serve campaigns only;
-                  brand campaigns own their color, stripped server-side). The
-                  rail is a 4px plotted edge now, not a pill. */}
-              {isProgramCampaign ? (
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+          <div className="flex items-center gap-4 min-w-0">
+          {/* Color accent — click to recolor (self-serve campaigns only;
+              brand campaigns own their color, stripped server-side). */}
+          {isProgramCampaign ? (
+            <div className="flex items-center gap-3">
+              <div className="w-4 h-12 rounded-full shrink-0" style={{ backgroundColor: accentColor }} />
+              {/* Owning org's logo beside the campaign title (creator-facing).
+                  For sponsoring brands this is their uploaded logo; for
+                  community programs it's the community org's logo (resolved
+                  server-side via the master's owning org). When no logo
+                  resolves, show a GENERATED monogram on the accent color so the
+                  header is never logo-less. */}
+              {/* ImageWithFallback, not a bare <img>: the old onError only
+                  HID the broken image, leaving a 44px hole where the mark
+                  should be. Now a dead URL falls back to the same generated
+                  monogram a logo-less campaign gets. */}
+              <ImageWithFallback
+                src={headerLogoUrl}
+                alt={`${headerOrgName || "Brand"} logo`}
+                className="h-11 w-11 shrink-0 rounded-xl object-contain ring-1 ring-[var(--glass-border)]"
+                fallback={
+                  <div
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg font-bold ring-1 ring-[var(--glass-border)]"
+                    style={{ backgroundColor: accentColor, color: accentTextColor }}
+                    role="img"
+                    aria-label={`${headerOrgName || "Program"} logo`}
+                  >
+                    {headerMonogram}
+                  </div>
+                }
+              />
+            </div>
+          ) : (
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setColorPickerOpen((o) => !o)}
+                className="relative block h-9 w-9 overflow-hidden rounded-lg border border-themed transition-transform hover:scale-105 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-[var(--background)] focus:ring-[var(--color-primary)]"
+                title="Change UGC deal image or color"
+                aria-label="Change UGC deal image or color"
+              >
+                {/* The uploaded image when there is one, the campaign COLOR
+                    when there is not. ImageWithFallback, never a bare <img>:
+                    a signed URL that has expired paints its alt text, and alt
+                    text obeys neither border-radius nor object-fit. */}
+                <ImageWithFallback
+                  src={headerLogoUrl}
+                  alt={`${campaign.name} image`}
+                  className="h-full w-full object-cover"
+                  fallback={
+                    <span
+                      className="block h-full w-full"
+                      style={{ backgroundColor: accentColor }}
+                    />
+                  }
+                />
+              </button>
+              {colorPickerOpen && (
                 <>
                   <span
                     aria-hidden="true"
                     className="h-11 w-1 shrink-0"
                     style={{ backgroundColor: accentColor }}
                   />
-                  {/* ui/Avatar owns both cases the hand-rolled block covered:
-                      the org's uploaded logo and the initials fallback. */}
-                  <Avatar src={headerLogoUrl} name={headerOrgName} size={44} />
-                </>
-              ) : (
-                <span className="relative shrink-0">
-                  {/* The rail reads as 4px, but the BUTTON is 24×44 — the
-                      visual weight dropped from the old 16px pill, the touch
-                      target must not. */}
-                  <button
-                    type="button"
-                    onClick={() => setColorPickerOpen((o) => !o)}
-                    className="flex h-11 w-6 items-center justify-center"
-                    title="Change campaign color"
-                    aria-label="Change campaign color"
-                  >
-                    <span
-                      className="h-full w-1"
-                      style={{ backgroundColor: accentColor }}
-                    />
-                  </button>
-                  {colorPickerOpen && (
-                    <>
-                      {/* click-away */}
-                      <span
-                        className="fixed inset-0 z-10"
-                        onClick={() => setColorPickerOpen(false)}
+                  <div className="absolute left-0 top-11 z-20 w-56 rounded-xl glass-panel border border-themed p-3 overlay-shadow">
+                    {/* The shared picker: drag, type a hex, or pick from the
+                        default palette. This popover is where the palette
+                        lived; it is now components/ui/ColorPicker.tsx and the
+                        Creator status editor renders the same file, so the two
+                        pickers cannot drift apart again. */}
+                    <ColorPickerPanel
+                      value={campaign.color ?? DEFAULT_COLOR}
+                      onChange={(c) => handleSaveColor(c)}
+                      disabled={savingColor}
+                      idPrefix="campaign-color"
+                      footer={
+                        <>
+                    {/* Image controls sit UNDER the swatches, not instead of
+                        them: the color is data the rest of the product reads
+                        (card edge, planner dot, composer picker), so it stays
+                        editable whether or not an image is set. */}
+                    <div className="mt-2 border-t border-themed pt-2 space-y-1">
+                      <input
+                        ref={logoInputRef}
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          // Reset so re-picking the SAME file still fires change.
+                          e.target.value = "";
+                          if (f) void handleUploadLogo(f);
+                        }}
                       />
-                      <span className={`absolute left-0 top-12 z-20 block p-2 ${CARD} border-[var(--border-strong)]`}>
-                        {/* Fixed-width columns (1.75rem = w-7), NOT grid-cols-4.
-                            grid-cols-4 uses minmax(0,1fr) tracks, which collapse to
-                            0 width inside this shrink-to-fit absolute popover —
-                            stacking all 8 swatches on top of each other. Explicit
-                            column tracks keep them in a clean 4×2 grid. */}
-                        <span
-                          className="grid gap-2"
-                          style={{ gridTemplateColumns: "repeat(4, 1.75rem)" }}
+                      <button
+                        type="button"
+                        disabled={savingLogo}
+                        onClick={() => logoInputRef.current?.click()}
+                        className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed transition-colors disabled:opacity-50"
+                      >
+                        {savingLogo ? (
+                          <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />
+                        ) : (
+                          <ImagePlus className="h-3.5 w-3.5" />
+                        )}
+                        {headerLogoUrl ? "Replace image" : "Upload image"}
+                      </button>
+                      {headerLogoUrl && (
+                        <button
+                          type="button"
+                          disabled={savingLogo}
+                          onClick={() => void handleRemoveLogo()}
+                          className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-themed-muted hover:bg-[var(--surface-hover)] hover:text-[var(--color-danger)] transition-colors disabled:opacity-50"
                         >
-                          {["#2563eb", "#3b82f6", "#8b5cf6", "#10b981", "#f59e0b", "#ef4444", "#06b6d4", "#84cc16"].map((c) => (
-                            <button
-                              key={c}
-                              type="button"
-                              disabled={savingColor}
-                              onClick={() => handleSaveColor(c)}
-                              className={`h-7 w-7 transition-transform duration-state ease-state hover:scale-110 disabled:opacity-50 ${
-                                (campaign.color ?? "#2563eb").toLowerCase() === c.toLowerCase()
-                                  ? "outline outline-2 outline-offset-2 outline-[var(--focus)]"
-                                  : ""
-                              }`}
-                              style={{ backgroundColor: c }}
-                              aria-label={`Set color ${c}`}
-                            />
-                          ))}
-                        </span>
-                      </span>
-                    </>
-                  )}
-                </span>
-              )}
-              {editingName ? (
-                <span className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="text"
-                    autoFocus
-                    value={draftName}
-                    maxLength={80}
-                    onChange={(e) => setDraftName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") void handleSaveName();
-                      if (e.key === "Escape") setEditingName(false);
-                    }}
-                    className="glass-input text-heading-2 text-themed px-2 py-0.5"
-                  />
-                  <button
-                    onClick={handleSaveName}
-                    disabled={savingName}
-                    className={GHOST_BTN}
-                  >
-                    {savingName ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <Check className="h-3.5 w-3.5" />}
-                    Save
-                  </button>
-                  <button
-                    onClick={() => setEditingName(false)}
-                    className="px-2 py-1 text-body-sm text-themed-muted transition-colors duration-state ease-state hover:text-themed"
-                  >
-                    Cancel
-                  </button>
-                </span>
-              ) : (
-                <>
-                  <span className="min-w-0 truncate">{campaign.name}</span>
-                  {/* Brand-SPONSORED campaigns own their name (the brand PATCH
-                      clobbers it), so only creator-owned campaigns (self-serve OR a
-                      COMMUNITY-org replica) are renamable — matches the server's
-                      isBrandSponsored strip in PATCH /api/campaigns/[id]. */}
-                  {!brandControlled && (
-                    <button
-                      onClick={() => {
-                        setDraftName(campaign.name);
-                        setEditingName(true);
-                      }}
-                      className="shrink-0 text-themed-muted transition-colors duration-state ease-state hover:text-themed"
-                      title="Rename campaign"
-                      aria-label="Rename campaign"
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </button>
-                  )}
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Remove image
+                        </button>
+                      )}
+                      <p className="px-2 pt-0.5 text-[10px] text-themed-dim">JPEG, PNG or WebP. Max 5 MB.</p>
+                    </div>
+                        </>
+                      }
+                    />
+                  </div>
                 </>
               )}
-            </span>
-          }
-          actions={
-            <CampaignDeactivateControl
-              archivedAt={campaign.archivedAt ?? null}
-              toggling={togglingActive}
-              disabled={!campaign}
-              onDeactivate={handleDeactivate}
-              onReactivate={handleReactivate}
-            />
-          }
-        />
+            </div>
+          )}
+          <div className="min-w-0">
+            {editingName ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  autoFocus
+                  value={draftName}
+                  maxLength={80}
+                  onChange={(e) => setDraftName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void handleSaveName();
+                    if (e.key === "Escape") setEditingName(false);
+                  }}
+                  className="text-2xl font-bold text-themed bg-[var(--surface-hover)] border border-themed focus:border-[var(--color-primary)] rounded-lg px-2 py-0.5 focus:outline-none transition-all"
+                />
+                <button
+                  onClick={handleSaveName}
+                  disabled={savingName}
+                  className="flex items-center gap-1 text-xs text-[var(--link)] hover:text-[var(--color-primary)] border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] hover:border-[color-mix(in_srgb,var(--color-primary)_52%,transparent)] rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
+                >
+                  {savingName ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <Check className="w-3 h-3" />}
+                  Save
+                </button>
+                <button
+                  onClick={() => setEditingName(false)}
+                  className="text-xs text-themed-dim hover:text-themed-muted px-2 py-1 transition-colors"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <h1 className="text-2xl font-bold text-themed">{campaign.name}</h1>
+                {/* Brand-SPONSORED campaigns own their name (the brand PATCH
+                    clobbers it), so only creator-owned campaigns (self-serve OR a
+                    COMMUNITY-org replica) are renamable — matches the server's
+                    isBrandSponsored strip in PATCH /api/campaigns/[id]. */}
+                {!brandControlled && (
+                  <button
+                    onClick={() => {
+                      setDraftName(campaign.name);
+                      setEditingName(true);
+                    }}
+                    className="text-themed-dim hover:text-themed-muted transition-colors shrink-0"
+                    title="Rename UGC deal"
+                    aria-label="Rename UGC deal"
+                  >
+                    <Pencil className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            )}
+            {campaign.description && <p className="mt-1 text-themed-dim">{campaign.description}</p>}
+          </div>
+          </div>
+
+          {/* Deal status — deactivate (soft-archive) / reactivate. A PAGE-level
+              action, across from the deal name: it stops new planner rows and
+              hides the deal from active surfaces, which has nothing to do with
+              the pay structure it used to sit inside. */}
+          <DealStatusControl
+            archived={campaign?.archivedAt != null}
+            busy={togglingActive}
+            disabled={!campaign}
+            onDeactivate={handleDeactivate}
+            onReactivate={handleReactivate}
+          />
+        </div>
       </div>
 
       {/* Connect-bank prompt for PAID sponsored brand campaigns. Self-gated:
@@ -2162,6 +2388,12 @@ export default function CampaignDetailPage() {
         connectedPlatforms={campaign.connectedAccounts.map((a) => a.platform)}
       />
 
+      <DealViewWindowBanner
+        visible={showViewWindowBanner}
+        dealId={campaign.id}
+        atRiskViews={viewWindowRisk.atRiskViews}
+      />
+
       {/* Brand onboarding documents (only for brand campaigns) */}
       {campaign.brandId && <DocumentList campaignId={campaign.id} />}
 
@@ -2172,73 +2404,114 @@ export default function CampaignDetailPage() {
           one strip. Tone tints the icon only, and only where the tone means
           a real status — Klein is never spent on decoration here. */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch" data-tutorial="campaign-stats">
-        {/* h-full on BOTH the grid item and the card: the row's
-            align-items:stretch stretches the item, but the card inside is a
-            plain block and won't fill that height on its own — this is what
-            keeps all four visible card borders aligned when the Earnings
-            tile's toggle wraps to a second line. */}
-        <div className="h-full">
-          <StatCard className="h-full" layout="row" label="Published" value={publishedCount} icon={CheckCircle2} tone="ok" />
-        </div>
-        <div className="h-full">
-          <StatCard className="h-full" layout="row" label="Scheduled" value={scheduledCount} icon={CalendarClock} />
-        </div>
-        <div className="h-full">
-          <StatCard className="h-full" layout="row" label="Failed" value={failedCount} icon={AlertOctagon} tone={failedCount > 0 ? "danger" : "neutral"} />
-        </div>
-        <div className="h-full">
-          <div className={`flex h-full min-w-0 items-center gap-3 p-5 ${CARD}`}>
-            <DollarSign className="h-4 w-4 shrink-0 text-[var(--color-success)]" aria-hidden="true" />
-            <div className="min-w-0 flex-1">
-              {/* flex-wrap (not justify-between on a single nowrap line):
-                  at narrow card widths a `justify-between` row squeezes the
-                  title toward 0 width via its flex-shrink auto-min-size,
-                  since the 3-button toggle is shrink-0 and claims whatever
-                  space it needs — the title ends up a sliver of a character
-                  sitting against the toggle. Wrapping lets the toggle drop to
-                  its own line, right-aligned via ml-auto. This wrap is the
-                  proven (#858, owner-verified) fix — kept as-is on purpose. */}
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <p className={`${MICRO} truncate`}>
-                  {earningsScope === "day"
-                    ? "Earnings (Today)"
-                    : earningsScope === "month"
-                      ? "Earnings (This month)"
-                      : "Total Earnings"}
-                </p>
-                {/* Same frame weight as ui/Tabs (segmented): the Klein fill is
-                    only ~1.9:1 against the Night ground, so the load-bearing
-                    `--border-strong` edge (≥3:1) defines the control. */}
-                <div
-                  role="group"
-                  aria-label="Earnings range"
-                  className="ml-auto flex shrink-0 divide-x divide-[var(--border-strong)] border border-[var(--border-strong)]"
-                >
-                  {(["day", "month", "all"] as const).map((s) => (
-                    <button
-                      key={s}
-                      type="button"
-                      onClick={() => setEarningsScope(s)}
-                      aria-pressed={earningsScope === s}
-                      className={`px-1.5 py-0.5 text-control transition-colors duration-state ease-state ${
-                        earningsScope === s
-                          ? "bg-[var(--accent-fill)] text-[var(--accent-fill-label)]"
-                          : "text-themed-muted hover:text-themed"
-                      }`}
-                    >
-                      {s === "day" ? "Today" : s === "month" ? "This month" : "All time"}
-                    </button>
-                  ))}
+        {[
+          { label: "Published", value: publishedCount, icon: CheckCircle2, color: "text-[var(--color-success)]", bg: "bg-[color-mix(in_srgb,var(--color-success)_14%,transparent)]" },
+          { label: "Scheduled", value: scheduledCount, icon: CalendarClock, color: "text-themed", bg: "bg-[var(--surface-hover)]" },
+          { label: "Failed", value: failedCount, icon: AlertOctagon, color: "text-[var(--color-danger)]", bg: "bg-[color-mix(in_srgb,var(--color-danger)_14%,transparent)]" },
+          // Each entry above declares the tone the tile wears WHEN IT HAS
+          // SOMETHING TO REPORT. `toneForValue` below decides whether it gets
+          // to wear it — see the note there.
+          {
+            // Just "Earnings". The scope used to be spelled into the label
+            // as well ("Earnings (This month)", "Total Earnings"), which
+            // said the same thing as the pressed segment sitting 8px to its
+            // right AND made the label too wide to share a line with the
+            // toggle — so it wrapped, and the wrap is what stopped this tile
+            // being a peer of the other three: its label sat 15px higher and
+            // its value 15px lower than every sibling. The scope is still
+            // stated, by the control that sets it.
+            label: "Earnings",
+            value: `$${fmt(displayedEarnings)}`,
+            icon: DollarSign,
+            color: "text-[var(--color-success)]",
+            bg: "bg-[color-mix(in_srgb,var(--color-success)_14%,transparent)]",
+            scopeToggle: true as const,
+          },
+        ].map((stat, i) => {
+          const Icon = stat.icon;
+          // ── Status colour marks the VALUE, not the category ──────────────
+          // A campaign with nothing published showed a green tile; one with
+          // zero failures showed a RED one. Painting the tone on the CATEGORY
+          // means the red badge is always there, which teaches a creator to
+          // stop reading red — the exact opposite of why red exists. A tile
+          // with nothing to report is neutral, and earns its tone the moment
+          // it has a non-zero value. The label still says what the tile is,
+          // so nothing is carried by colour alone either way.
+          const hasValue =
+            typeof stat.value === "number"
+              ? stat.value > 0
+              : /[1-9]/.test(String(stat.value));
+          const toneColor = hasValue ? stat.color : "text-themed-muted";
+          const toneBg = hasValue ? stat.bg : "bg-[var(--surface-secondary)]";
+          return (
+            <motion.div key={stat.label} className="h-full" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.07 }}>
+              {/* h-full: the grid row's default align-items:stretch already
+                  stretches this motion.div (the actual grid item) to match
+                  the tallest sibling, but the Card *inside* it is a plain
+                  block div and won't fill that stretched height on its own
+                  — h-full here (and on the Card below) is what makes all
+                  four visible card borders line up instead of only the
+                  invisible motion.div wrapper matching height while the
+                  Earnings card (taller — it carries the period toggle)
+                  visibly towers over its siblings. */}
+              <Card className="flex items-start gap-3 p-4 min-w-0 h-full">
+                <div className={`p-2 rounded-md ${toneBg} border border-themed shrink-0`}>
+                  <Icon className={`w-4 h-4 ${toneColor}`} />
                 </div>
-              </div>
-              <p className="mt-1 truncate font-mono text-[20px] font-semibold leading-none tabular-nums text-themed">
-                ${fmt(displayedEarnings)}
-              </p>
-            </div>
-          </div>
-        </div>
+                <div className="min-w-0 flex-1">
+                  {/* The period toggle used to share the LABEL's line with
+                      `flex-wrap` + `ml-auto` — the proven (#858) fix for the
+                      overlap bug where the title was squeezed to a sliver
+                      against the toggle. That fix worked, but the wrap it
+                      relied on is exactly why this tile was not a peer of the
+                      other three: its label sat 15px higher and its value
+                      15px lower than every sibling, and the `$` icon read as
+                      floating at a different height. The toggle is now on its
+                      own full-width line UNDER the value, and the Card is
+                      `items-start`, so all four tiles put icon, label and
+                      value on the same baselines and an extra line in ONE
+                      tile can no longer move them. The overlap #858 fixed
+                      cannot return: nothing shares a line with the title any
+                      more. `h-full`/`items-stretch` still keeps the four
+                      rendered heights equal. */}
+                  <p className="text-xs text-themed-dim truncate">{stat.label}</p>
+                  <p className="text-2xl font-bold text-themed truncate tabular-nums">{stat.value}</p>
+                  {"scopeToggle" in stat && stat.scopeToggle && (
+                    /* Owner 2026-08-24: *"this is weird spacing"*. This was a
+                       SECOND COPY of the segmented control, laid out with
+                       `justify-between` over labels of very different widths —
+                       so each gap was set by the label lengths and no two
+                       matched, and picking "All time" reflowed the other two.
+                       It now routes through the SHARED SegmentedTabs (the same
+                       component as the page-level range selector) in its
+                       equal-width `fill` mode at the stat-tile `xs` scale. */
+                    <SegmentedTabs
+                      ariaLabel="Earnings range"
+                      className="mt-2"
+                      fill
+                      size="xs"
+                      value={earningsScope}
+                      onChange={setEarningsScope}
+                      options={EARNINGS_SCOPE_OPTIONS}
+                    />
+                  )}
+                </div>
+              </Card>
+            </motion.div>
+          );
+        })}
       </div>
 
+      {/* Connected Accounts — FOUR PEER BUTTONS, ONE LOOK.
+          The header "Connect" on each platform card does the same job on all
+          four cards, so it wears the same neutral hairline button on all four.
+          It used to be accent-blue on Instagram and Facebook, neutral on
+          TikTok and RED on YouTube: three colours for one action, and a red
+          that read as an error on a card where nothing had gone wrong. Brand
+          colour belongs to the platform GLYPH, which still carries it; the
+          action next to it is not the brand. The inline "Connect <platform> →"
+          fallbacks are LINKS and all now take --link, which the language
+          already reserves for links. */}
       {/* Connected Accounts */}
       {/* (removed: the "Link All Sessions" trigger + its BatchLinkCookiesModal —
           engagement-bot cookie linking existed only for auto-warmup, which is
@@ -2253,17 +2526,296 @@ export default function CampaignDetailPage() {
           </span>
         </div>
       )}
-      {campaign.fulfilment === "BOOSTED" && campaign.connectedAccounts.length === 0 ? (
-        <div
-          className={`p-5 ${CARD}`}
-          data-tutorial="campaign-accounts"
-          data-testid="boosted-accounts-empty"
-        >
-          <p className="text-body-sm text-themed-muted">{BOOSTED_EMPTY_ACCOUNTS_COPY}</p>
-        </div>
-      ) : (
+      {/* items-start is DELIBERATELY absent. These four are peers — the same
+          card, once per platform — so a ragged row reads as a layout bug, not
+          as breathing room. (The settings page's items-start rows pair
+          genuinely different things and stay as they are.) The row height is
+          set by the tallest card's real content, which is why the Facebook
+          caveat below was cut to the one line that changes what you do. */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4" data-tutorial="campaign-accounts">
-        {PLATFORM_CARDS.map((cfg) => renderPlatformCard(cfg))}
+        {/* Instagram */}
+        <Card className="p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div className="flex items-center gap-3">
+              <div className="p-2 rounded-md bg-[color-mix(in_srgb,var(--color-instagram)_12%,transparent)] border border-themed">
+                <Instagram className="w-4 h-4 text-[var(--color-instagram)]" />
+              </div>
+              <h3 className="text-[15px] font-medium tracking-[-0.011em] text-themed">Instagram</h3>
+            </div>
+            <button onClick={() => startConnect("instagram")} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-[var(--border-strong)] rounded-lg px-2.5 py-1.5">
+              <Plus className="w-3.5 h-3.5" />
+              Connect
+            </button>
+          </div>
+          {connectingPlatform === "INSTAGRAM" && <ConnectingRow />}
+          {connectingPlatform !== "INSTAGRAM" && boundElsewhere.INSTAGRAM && (
+            <BoundElsewhereCard
+              platformLabel="Instagram"
+              campaignName={boundElsewhere.INSTAGRAM.campaignName}
+              reason={boundElsewhere.INSTAGRAM.reason}
+            />
+          )}
+          {instagramAccounts.length === 0 && connectingPlatform !== "INSTAGRAM" && !boundElsewhere.INSTAGRAM ? (
+            <div className="py-5 text-center border border-dashed border-themed rounded-xl">
+              <p className="text-sm text-themed-dim">No Instagram accounts linked</p>
+              <button onClick={() => startConnect("instagram")} className="mt-2 text-xs text-[var(--link)] hover:text-[var(--color-primary)] transition-colors">Connect Instagram →</button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {instagramAccounts.map((a) => {
+                const expired = a.tokenExpired || (a.tokenExpiresAt ? isBefore(new Date(a.tokenExpiresAt), new Date()) : false);
+                return (
+                  <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
+                    <div className="flex items-center justify-between">
+                      <AccountStatusIndicator expired={expired} provider={a.provider} usernameLabel={`${formatHandle(a.username)}`} />
+                      {expired ? (
+                        <button
+                          onClick={() => startConnect(a.platform.toLowerCase() as "instagram" | "tiktok")}
+                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-[var(--link)] hover:text-[var(--color-primary)] hover:bg-[var(--surface-hover)] transition-colors touch-manipulation"
+                          aria-label="Reconnect account"
+                          title="Reconnect account"
+                        >
+                          <RefreshCw className="w-4 h-4" />
+                        </button>
+                      ) : (
+                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-[var(--color-danger)] hover:bg-[var(--surface-hover)] transition-colors disabled:opacity-50 touch-manipulation">
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                    {/* (removed: auto-warmup feature disabled — the per-account
+                        "Auto Warmup" row + Toggle were removed. autoWarmup /
+                        cookieLinked / cookieExpired fields stay on the type so the
+                        backend route + data layer are untouched.) */}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <PlatformPostCount
+            count={campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "INSTAGRAM").length}
+            platformLabel="Instagram"
+            syncing={syncingPlatform === "INSTAGRAM"}
+            progressPct={feedPollProgressPct({
+              attempt: syncAttempt,
+              maxAttempts: CONNECT_PHASE2_MAX_ATTEMPTS,
+            })}
+          />
+        </Card>
+
+        {/* TikTok */}
+        <Card className="p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div className="flex items-center gap-3">
+              <div className="p-2 rounded-md bg-[var(--surface-hover)] border border-themed">
+                <TikTokIcon className="w-4 h-4 text-[var(--color-tiktok)]" />
+              </div>
+              <h3 className="text-[15px] font-medium tracking-[-0.011em] text-themed">TikTok</h3>
+            </div>
+            <button onClick={() => startConnect("tiktok")} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-[var(--border-strong)] rounded-lg px-2.5 py-1.5">
+              <Plus className="w-3.5 h-3.5" />
+              Connect
+            </button>
+          </div>
+          {connectingPlatform === "TIKTOK" && <ConnectingRow />}
+          {connectingPlatform !== "TIKTOK" && boundElsewhere.TIKTOK && (
+            <BoundElsewhereCard
+              platformLabel="TikTok"
+              campaignName={boundElsewhere.TIKTOK.campaignName}
+              reason={boundElsewhere.TIKTOK.reason}
+            />
+          )}
+          {tiktokAccounts.length === 0 && connectingPlatform !== "TIKTOK" && !boundElsewhere.TIKTOK ? (
+            <div className="py-5 text-center border border-dashed border-themed rounded-xl">
+              <p className="text-sm text-themed-dim">No TikTok accounts linked</p>
+              <button onClick={() => startConnect("tiktok")} className="mt-2 text-xs text-[var(--link)] hover:text-[var(--color-primary)] transition-colors">Connect TikTok →</button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {tiktokAccounts.map((a) => {
+                // TikTok access tokens expire every 24h. The API gives a 24h
+                // grace window past expiry (one refresh cycle) before flagging
+                // — `tokenExpired` here is already platform-aware.
+                const expired = a.tokenExpired ?? false;
+                return (
+                  <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
+                    <div className="flex items-center justify-between">
+                      <AccountStatusIndicator expired={expired} provider={a.provider} usernameLabel={`${formatHandle(a.username)}`} />
+                      {expired ? (
+                        <button
+                          onClick={() => startConnect(a.platform.toLowerCase() as "instagram" | "tiktok")}
+                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-[var(--link)] hover:text-[var(--color-primary)] hover:bg-[var(--surface-hover)] transition-colors touch-manipulation"
+                          aria-label="Reconnect account"
+                          title="Reconnect account"
+                        >
+                          <RefreshCw className="w-4 h-4" />
+                        </button>
+                      ) : (
+                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-[var(--color-danger)] hover:bg-[var(--surface-hover)] transition-colors disabled:opacity-50 touch-manipulation">
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                    {/* (removed: auto-warmup feature disabled — the per-account
+                        "Auto Warmup" row + Toggle were removed. See the Instagram
+                        block above for the same change.) */}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <PlatformPostCount
+            count={campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "TIKTOK").length}
+            platformLabel="TikTok"
+            syncing={syncingPlatform === "TIKTOK"}
+            progressPct={feedPollProgressPct({
+              attempt: syncAttempt,
+              maxAttempts: CONNECT_PHASE2_MAX_ATTEMPTS,
+            })}
+          />
+        </Card>
+
+        {/* YouTube — no Auto Warmup (YouTube uses an API-only flow, no
+            browser bot, so warmup never applies). */}
+        <Card className="p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div className="flex items-center gap-3">
+              <div className="p-2 rounded-md bg-[color-mix(in_srgb,var(--chart-youtube)_12%,transparent)] border border-themed">
+                <Youtube className="w-4 h-4 text-[var(--chart-youtube)]" />
+              </div>
+              <h3 className="text-[15px] font-medium tracking-[-0.011em] text-themed">YouTube</h3>
+            </div>
+            <button onClick={() => startConnect("youtube")} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-[var(--border-strong)] rounded-lg px-2.5 py-1.5">
+              <Plus className="w-3.5 h-3.5" />
+              Connect
+            </button>
+          </div>
+          {connectingPlatform === "YOUTUBE" && <ConnectingRow />}
+          {connectingPlatform !== "YOUTUBE" && boundElsewhere.YOUTUBE && (
+            <BoundElsewhereCard
+              platformLabel="YouTube"
+              campaignName={boundElsewhere.YOUTUBE.campaignName}
+              reason={boundElsewhere.YOUTUBE.reason}
+            />
+          )}
+          {youtubeAccounts.length === 0 && connectingPlatform !== "YOUTUBE" && !boundElsewhere.YOUTUBE ? (
+            <div className="py-5 text-center border border-dashed border-themed rounded-xl">
+              <p className="text-sm text-themed-dim">No YouTube accounts linked</p>
+              <button onClick={() => startConnect("youtube")} className="mt-2 text-xs text-[var(--link)] hover:text-[var(--color-primary)] transition-colors">Connect YouTube →</button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {youtubeAccounts.map((a) => {
+                const expired = a.tokenExpired || (a.tokenExpiresAt ? isBefore(new Date(a.tokenExpiresAt), new Date()) : false);
+                return (
+                  <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
+                    <div className="flex items-center justify-between">
+                      <AccountStatusIndicator expired={expired} provider={a.provider} usernameLabel={a.username} />
+                      {expired ? (
+                        <button
+                          onClick={() => startConnect("youtube")}
+                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-[var(--color-danger)] hover:text-[var(--color-danger)] hover:bg-[var(--surface-hover)] transition-colors touch-manipulation"
+                          aria-label="Reconnect account"
+                          title="Reconnect account"
+                        >
+                          <RefreshCw className="w-4 h-4" />
+                        </button>
+                      ) : (
+                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-[var(--color-danger)] hover:bg-[var(--surface-hover)] transition-colors disabled:opacity-50 touch-manipulation">
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <PlatformPostCount
+            count={campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "YOUTUBE").length}
+            platformLabel="YouTube"
+            syncing={syncingPlatform === "YOUTUBE"}
+            progressPct={feedPollProgressPct({
+              attempt: syncAttempt,
+              maxAttempts: CONNECT_PHASE2_MAX_ATTEMPTS,
+            })}
+          />
+        </Card>
+
+        {/* Facebook — PFM-managed like Instagram (token lifecycle handled by
+            Post-for-Me; no Auto Warmup, same as YouTube). */}
+        <Card className="p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div className="flex items-center gap-3">
+              <div className="p-2 rounded-md bg-[color-mix(in_srgb,var(--chart-facebook)_12%,transparent)] border border-themed">
+                <FacebookIcon className="w-4 h-4 text-[var(--chart-facebook)]" />
+              </div>
+              <h3 className="text-[15px] font-medium tracking-[-0.011em] text-themed">Facebook</h3>
+            </div>
+            <button onClick={() => startConnect("facebook")} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-[var(--border-strong)] rounded-lg px-2.5 py-1.5">
+              <Plus className="w-3.5 h-3.5" />
+              Connect
+            </button>
+          </div>
+          {connectingPlatform === "FACEBOOK" && <ConnectingRow />}
+          {connectingPlatform !== "FACEBOOK" && boundElsewhere.FACEBOOK && (
+            <BoundElsewhereCard
+              platformLabel="Facebook"
+              campaignName={boundElsewhere.FACEBOOK.campaignName}
+              reason={boundElsewhere.FACEBOOK.reason}
+            />
+          )}
+          {facebookAccounts.length === 0 && connectingPlatform !== "FACEBOOK" && !boundElsewhere.FACEBOOK ? (
+            <div className="py-5 text-center border border-dashed border-themed rounded-xl">
+              <p className="text-sm text-themed-dim">No Facebook pages linked</p>
+              {/* One line, not four. The rest of it (sign in as the Page
+                  admin, tick the Page, allow every permission) only matters
+                  once you are ON Meta's screen, and the connect flow already
+                  says it there when a link fails. What has to be known BEFORE
+                  clicking is only this: a personal profile will not work. */}
+              <p className="mt-1 mx-auto max-w-xs text-xs text-themed-dim">
+                Needs a <span className="font-medium">Page you admin</span>, not a personal profile.
+              </p>
+              <button onClick={() => startConnect("facebook")} className="mt-2 text-xs text-[var(--link)] hover:text-[var(--color-primary)] transition-colors">Connect Facebook →</button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {facebookAccounts.map((a) => {
+                const expired = a.tokenExpired || (a.tokenExpiresAt ? isBefore(new Date(a.tokenExpiresAt), new Date()) : false);
+                return (
+                  <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
+                    <div className="flex items-center justify-between">
+                      <AccountStatusIndicator expired={expired} provider={a.provider} usernameLabel={a.username} />
+                      {expired ? (
+                        <button
+                          onClick={() => startConnect("facebook")}
+                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-[var(--link)] hover:text-[var(--color-primary)] hover:bg-[var(--surface-hover)] transition-colors touch-manipulation"
+                          aria-label="Reconnect account"
+                          title="Reconnect account"
+                        >
+                          <RefreshCw className="w-4 h-4" />
+                        </button>
+                      ) : (
+                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-[var(--color-danger)] hover:bg-[var(--surface-hover)] transition-colors disabled:opacity-50 touch-manipulation">
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <PlatformPostCount
+            count={campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "FACEBOOK").length}
+            platformLabel="Facebook"
+            syncing={syncingPlatform === "FACEBOOK"}
+            progressPct={feedPollProgressPct({
+              attempt: syncAttempt,
+              maxAttempts: CONNECT_PHASE2_MAX_ATTEMPTS,
+            })}
+          />
+        </Card>
       </div>
       )}
 
@@ -2286,8 +2838,8 @@ export default function CampaignDetailPage() {
         <div className={`h-full min-w-0 p-4 ${CARD}`}>
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Hash className="h-4 w-4 text-themed-muted" />
-              <span className={MICRO}>Default Hashtags</span>
+              <Hash className="w-4 h-4 text-themed-dim" />
+              <span className="text-sm font-medium text-themed-muted">Default Hashtags</span>
             </div>
             {!editingHashtags && !brandControlled && (
               <button
@@ -2310,10 +2862,10 @@ export default function CampaignDetailPage() {
                 }}
                 placeholder="#brand #marketing #ugc"
                 rows={2}
-                className="glass-input w-full resize-none px-3 py-2 text-body"
+                className="w-full bg-[var(--surface-hover)] border border-themed focus:border-[var(--color-primary)] rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all resize-none"
               />
               <div className="flex items-center justify-between">
-                <span className={`font-mono text-micro uppercase tabular-nums ${(draftHashtags.match(/#\S+/g) ?? []).length >= 5 ? "text-[var(--color-warning)]" : "text-themed-muted"}`}>
+                <span className={`text-xs ${(draftHashtags.match(/#\S+/g) ?? []).length >= 5 ? "text-[var(--color-warning)]" : "text-themed-dim"}`}>
                   {(draftHashtags.match(/#\S+/g) ?? []).length} / 5 hashtags
                 </span>
                 <div className="flex gap-2">
@@ -2323,7 +2875,7 @@ export default function CampaignDetailPage() {
                   <button
                     onClick={handleSaveHashtags}
                     disabled={savingHashtags}
-                    className={GHOST_BTN}
+                    className="flex items-center gap-1 text-xs text-[var(--link)] hover:text-[var(--color-primary)] border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] hover:border-[color-mix(in_srgb,var(--color-primary)_52%,transparent)] rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
                   >
                     {savingHashtags ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <Check className="h-3.5 w-3.5" />}
                     Save
@@ -2361,8 +2913,8 @@ export default function CampaignDetailPage() {
         <div className={`h-full min-w-0 p-4 ${CARD}`} data-testid="budget-target-card">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <VideoIcon className="h-4 w-4 text-themed-muted" />
-              <span className={MICRO}>Posting Target</span>
+              <VideoIcon className="w-4 h-4 text-themed-dim" />
+              <span className="text-sm font-medium text-themed-muted">Posting Target</span>
             </div>
             {!editingBudgetTarget && !brandControlled && (
               <button
@@ -2392,7 +2944,7 @@ export default function CampaignDetailPage() {
                     value={draftDailyVideos}
                     onChange={(e) => setDraftDailyVideos(e.target.value === "" ? "" : parseInt(e.target.value) || "")}
                     onBlur={() => setDraftDailyVideos((v) => Math.min(30, Math.max(1, Number(v) || 1)))}
-                    className="glass-input w-20 px-3 py-2 font-mono text-body tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                    className="w-20 bg-[var(--surface-hover)] border border-themed focus:border-[var(--color-primary)] rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                   />
                   <span className="text-body-sm text-themed-muted">videos per day</span>
                 </div>
@@ -2404,7 +2956,7 @@ export default function CampaignDetailPage() {
                 <button
                   onClick={handleSaveBudgetTarget}
                   disabled={savingBudgetTarget}
-                  className={GHOST_BTN}
+                  className="flex items-center gap-1 text-xs text-[var(--link)] hover:text-[var(--color-primary)] border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] hover:border-[color-mix(in_srgb,var(--color-primary)_52%,transparent)] rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
                 >
                   {savingBudgetTarget ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <Check className="h-3.5 w-3.5" />}
                   Save
@@ -2447,21 +2999,21 @@ export default function CampaignDetailPage() {
             <h2 className="text-heading-3 text-themed">Post Activity</h2>
             {!hasPosts && !hasGraphData && <p className="mt-0.5 text-body-sm text-themed-muted">Schedule posts to see real data</p>}
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Tabs
-              variant="segmented"
-              label="Chart platform"
-              value={chartPlatform}
-              onChange={setChartPlatform}
-              items={CHART_PLATFORM_TABS}
-            />
-            <Tabs
-              variant="segmented"
-              label="Chart time range"
-              value={timeRange}
-              onChange={setTimeRange}
-              items={TIME_RANGE_TABS}
-            />
+          <div className="flex gap-2">
+            <div className="flex gap-1 p-1 surface-secondary border border-themed rounded-xl">
+              {(["ALL", "instagram", "tiktok"] as PlatformFilter[]).map((p) => (
+                <button key={p} onClick={() => setChartPlatform(p)} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${chartPlatform === p ? "bg-[var(--surface-hover)] text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
+                  {p === "ALL" ? "All" : p.charAt(0).toUpperCase() + p.slice(1)}
+                </button>
+              ))}
+            </div>
+            <div className="flex gap-1 p-1 surface-secondary border border-themed rounded-xl">
+              {(["7d", "30d", "90d"] as TimeRange[]).map((r) => (
+                <button key={r} onClick={() => setTimeRange(r)} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${timeRange === r ? "bg-[var(--surface-hover)] text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
+                  {r}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
         <div className={`relative h-52 ${!hasPosts && !hasGraphData ? "pointer-events-none select-none opacity-25" : ""}`}>
@@ -2472,11 +3024,11 @@ export default function CampaignDetailPage() {
                     traces stay legible in both themes (the old literals were
                     tuned for the dark ground only). */}
                 <linearGradient id="igGradD" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="var(--chart-instagram)" stopOpacity={0.28} />
+                  <stop offset="5%" stopColor="var(--chart-instagram)" stopOpacity={0.3} />
                   <stop offset="95%" stopColor="var(--chart-instagram)" stopOpacity={0} />
                 </linearGradient>
                 <linearGradient id="ttGradD" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="var(--chart-tiktok)" stopOpacity={0.28} />
+                  <stop offset="5%" stopColor="var(--chart-tiktok)" stopOpacity={0.3} />
                   <stop offset="95%" stopColor="var(--chart-tiktok)" stopOpacity={0} />
                 </linearGradient>
               </defs>
@@ -2484,162 +3036,85 @@ export default function CampaignDetailPage() {
               <XAxis dataKey="date" tick={{ fill: "var(--chart-axis)", fontSize: 11 }} axisLine={false} tickLine={false} interval={timeRange === "7d" ? 0 : timeRange === "30d" ? 4 : 13} />
               <YAxis allowDecimals={false} tick={{ fill: "var(--chart-axis)", fontSize: 11 }} axisLine={false} tickLine={false} />
               {(hasPosts || hasGraphData) && <Tooltip content={<CustomTooltip />} />}
-              {(chartPlatform === "ALL" || chartPlatform === "instagram") && <Area type="monotone" dataKey="instagram" stroke="var(--chart-instagram)" strokeWidth={1.5} fill="url(#igGradD)" dot={false} />}
-              {(chartPlatform === "ALL" || chartPlatform === "tiktok") && <Area type="monotone" dataKey="tiktok" stroke="var(--chart-tiktok)" strokeWidth={1.5} fill="url(#ttGradD)" dot={false} />}
+              {(chartPlatform === "ALL" || chartPlatform === "instagram") && <Area type="monotone" dataKey="instagram" stroke="var(--chart-instagram)" strokeWidth={2} fill="url(#igGradD)" dot={false} />}
+              {(chartPlatform === "ALL" || chartPlatform === "tiktok") && <Area type="monotone" dataKey="tiktok" stroke="var(--chart-tiktok)" strokeWidth={2} fill="url(#ttGradD)" dot={false} />}
             </AreaChart>
           </ResponsiveContainer>
           {!hasPosts && !hasGraphData && (
             <div className="absolute inset-0 flex items-center justify-center">
               <div className="text-center">
-                <VideoIcon className="mx-auto mb-2 h-8 w-8 text-themed-muted" />
-                <p className="text-body font-medium text-themed-muted">No posts yet</p>
-                <Link href="/posts/create" className="mt-1 inline-block text-body-sm text-[var(--link)] underline-offset-2 transition-colors duration-state ease-state hover:underline">Schedule your first post →</Link>
+                <VideoIcon className="w-8 h-8 mx-auto mb-2 text-themed-muted" />
+                <p className="text-sm text-themed-muted font-medium">No posts yet</p>
+                <Link href="/posts/create" className="text-xs text-[var(--link)] hover:text-[var(--color-primary)] transition-colors mt-1 inline-block">Schedule your first post →</Link>
               </div>
             </div>
           )}
         </div>
       </div>
 
-      {/* Revenue Tracking */}
-      <div className={`p-5 ${CARD}`}>
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <DollarSign className="h-5 w-5 shrink-0 text-[var(--color-success)]" />
-            <h2 className="text-heading-3 text-themed">Revenue Tracking</h2>
+      {/* Revenue Tracking — the card itself lives in
+          components/campaigns/RevenueTrackingCard.tsx so the no-database
+          harness can render the REAL thing and its dead space can be measured.
+          The deal's Active/Deactivate control is NOT here any more: it is a
+          page-level action and now sits in the page header. */}
+      <RevenueTrackingCard
+        campaignId={campaign.id}
+        brandControlled={brandControlled}
+        brandLabel={campaign.brand?.brandName ?? campaign.brand?.name ?? "brand"}
+        editingRevenue={editingRevenue}
+        onStartEditing={() => setEditingRevenue(true)}
+        onCancelEditing={() => setEditingRevenue(false)}
+        savingRevenue={savingRevenue}
+        onSubmit={handlePayFormSubmit}
+        payFormKey={editingRevenue ? "edit" : "view"}
+        payFormInitial={{
+          paymentPerVideo: campaign.paymentPerVideo,
+          basePayMinViews: campaign.basePayMinViews,
+          viewBonuses: campaign.viewBonuses ?? [],
+          viewBonusMode: campaign.viewBonusMode === "ADD" ? "ADD" : "REPLACE",
+          cpmRate: campaign.cpmRate,
+          cpmViewUnit: campaign.cpmViewUnit,
+          cpmCapViews: campaign.cpmCapViews,
+          cpmMinViews: campaign.cpmMinViews,
+          cpmTiers: campaign.cpmTiers,
+          cpmMode: campaign.cpmMode === "REPLACE" ? "REPLACE" : "ADD",
+          tierEvaluationMode:
+            campaign.tierEvaluationMode === "COMBINED_BRACKETED" ||
+            campaign.tierEvaluationMode === "COMBINED_FLAT"
+              ? campaign.tierEvaluationMode
+              : "PER_VIDEO",
+          viewAggregationMode:
+            campaign.viewAggregationMode === "COMBINED" ? "COMBINED" : "HIGHEST",
+          viewFreezeDays: campaign.viewFreezeDays ?? null,
+          retainerEnabled: campaign.retainerEnabled ?? false,
+          retainerAmount:
+            campaign.retainerAmount != null ? Number(campaign.retainerAmount) : null,
+          flatRateEnabled: campaign.flatRateEnabled ?? false,
+          flatRateAmount:
+            campaign.flatRateAmount != null ? Number(campaign.flatRateAmount) : null,
+        }}
+        videoCount={revenueByVideo.length}
+        tierSummary={tierSummary}
+        payPerVideo={payPerVideo}
+        cpmRateVal={cpmRateVal}
+        cpmViewUnitVal={cpmViewUnitVal}
+        grandTotal={grandTotal}
+        retainerPerCycle={retainerPerCycle}
+      />
+
+      {/* Video Inspiration — Pro only */}
+      <div className="relative">
+        {!isPro && (
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-[color-mix(in_srgb,var(--foreground)_28%,transparent)] rounded-xl backdrop-blur-[2px]">
+            <Link href="/pricing" className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--color-primary)] text-[var(--color-primary-foreground)] text-xs font-medium hover:bg-[var(--color-primary-hover)] transition-colors">
+              <Sparkles className="w-3 h-3" />
+              Upgrade to Pro
+            </Link>
           </div>
-          {brandControlled ? (
-            <span className="border border-[var(--hairline)] px-2 py-1 font-mono text-micro uppercase text-themed-muted">
-              Set by {campaign.brand?.brandName ?? campaign.brand?.name ?? "brand"}
-            </span>
-          ) : !editingRevenue ? (
-            <button onClick={() => setEditingRevenue(true)} className={GHOST_BTN}>
-              <Pencil className="h-3.5 w-3.5" />
-              Edit
-            </button>
-          ) : null}
+        )}
+        <div className={!isPro ? "pointer-events-none grayscale opacity-60" : ""}>
+          <InspirationSection campaignId={campaign.id} />
         </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* Settings */}
-          <div className="space-y-4">
-            <PayStructureForm
-              key={editingRevenue ? "edit" : "view"}
-              initial={{
-                paymentPerVideo: campaign.paymentPerVideo,
-                basePayMinViews: campaign.basePayMinViews,
-                viewBonuses: campaign.viewBonuses ?? [],
-                viewBonusMode:
-                  campaign.viewBonusMode === "ADD" ? "ADD" : "REPLACE",
-                cpmRate: campaign.cpmRate,
-                cpmViewUnit: campaign.cpmViewUnit,
-                cpmCapViews: campaign.cpmCapViews,
-                cpmMinViews: campaign.cpmMinViews,
-                cpmTiers: campaign.cpmTiers,
-                cpmMode: campaign.cpmMode === "REPLACE" ? "REPLACE" : "ADD",
-                tierEvaluationMode:
-                  campaign.tierEvaluationMode === "COMBINED_BRACKETED" ||
-                  campaign.tierEvaluationMode === "COMBINED_FLAT"
-                    ? campaign.tierEvaluationMode
-                    : "PER_VIDEO",
-                viewAggregationMode:
-                  campaign.viewAggregationMode === "COMBINED"
-                    ? "COMBINED"
-                    : "HIGHEST",
-                viewFreezeDays: campaign.viewFreezeDays ?? null,
-                retainerEnabled: campaign.retainerEnabled ?? false,
-                retainerAmount:
-                  campaign.retainerAmount != null
-                    ? Number(campaign.retainerAmount)
-                    : null,
-                flatRateEnabled: campaign.flatRateEnabled ?? false,
-                flatRateAmount:
-                  campaign.flatRateAmount != null
-                    ? Number(campaign.flatRateAmount)
-                    : null,
-              }}
-              saving={savingRevenue}
-              readOnly={brandControlled || !editingRevenue}
-              onSubmit={handlePayFormSubmit}
-              onCancel={() => setEditingRevenue(false)}
-            />
-          </div>
-
-          {/* Earnings breakdown — grouped by tier. Lane markers are the spec's
-              tag variant: 1px current-colour border, transparent fill, 2px
-              radius — never a filled pill. */}
-          <div className={`space-y-3 p-4 ${SUBPANEL}`}>
-            <h3 className={`${MICRO} mb-3`}>Earnings breakdown</h3>
-
-            {revenueByVideo.length === 0 ? (
-              <p className="text-body-sm italic text-themed-muted">No posted videos yet</p>
-            ) : (
-              <div className="space-y-2">
-                {/* Base pay tier */}
-                {tierSummary.base.count > 0 && (
-                  <div className="flex items-center justify-between gap-2 text-body-sm">
-                    <div className="flex items-center gap-2 text-themed-muted">
-                      <span className={LANE_TAG}>Base</span>
-                      <span>{tierSummary.base.count} video{tierSummary.base.count !== 1 ? "s" : ""} × ${fmt(payPerVideo)}</span>
-                    </div>
-                    <span className="font-mono tabular-nums text-themed">${fmt(tierSummary.base.subtotal)}</span>
-                  </div>
-                )}
-                {/* View bonus tiers */}
-                {tierSummary.tiers.map((t) => (
-                  t.count > 0 && (
-                    <div key={t.tier.views} className="flex items-center justify-between gap-2 text-body-sm">
-                      <div className="flex items-center gap-2 text-themed-muted">
-                        <span className={`${LANE_TAG} text-[var(--color-success)]`}>{fmtViews(t.tier.views)}+</span>
-                        <span>{t.count} video{t.count !== 1 ? "s" : ""} × ${fmt(t.tier.bonus)}</span>
-                      </div>
-                      <span className="font-mono tabular-nums text-[var(--color-success)]">${fmt(t.subtotal)}</span>
-                    </div>
-                  )
-                ))}
-                {/* CPM earnings — its own line so rows still sum to the total */}
-                {tierSummary.cpmTotal > 0 && (
-                  <div className="flex items-center justify-between gap-2 text-body-sm">
-                    <div className="flex items-center gap-2 text-themed-muted">
-                      <span className={`${LANE_TAG} text-[var(--link)]`}>CPM</span>
-                      <span>
-                        {cpmRateVal !== null && cpmRateVal > 0
-                          ? `$${fmt(cpmRateVal)} / ${fmtViews(cpmViewUnitVal)} views`
-                          : "tiered rate"}
-                      </span>
-                    </div>
-                    <span className="font-mono tabular-nums text-[var(--link)]">${fmt(tierSummary.cpmTotal)}</span>
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="flex items-baseline justify-between gap-2 border-t border-[var(--hairline)] pt-3">
-              <span className={MICRO}>Total Earned</span>
-              <span className="font-mono text-[20px] font-semibold tabular-nums text-[var(--color-success)]">${fmt(grandTotal)}</span>
-            </div>
-
-            {/* Retainer — its OWN line, deliberately OUTSIDE the total above.
-                The engine pays this every pay cycle, and this page cannot know
-                how many cycles have run, so it is stated as a RATE ("per pay
-                cycle") rather than an accrued amount. See retainerPerCycle. */}
-            {retainerPerCycle > 0 && (
-              <div className="flex items-start justify-between gap-2 text-body-sm">
-                <div className="flex min-w-0 items-center gap-2 text-themed-muted">
-                  <span className={`${LANE_TAG} shrink-0`}>Retainer</span>
-                  <span>on top of the videos above</span>
-                </div>
-                <span className="whitespace-nowrap font-mono tabular-nums text-themed">
-                  +${fmt(retainerPerCycle)}
-                  <span className="text-themed-muted"> / cycle</span>
-                </span>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Display-only Current / Projected / Realistic — same lib math as
-            the finances page, scoped to this campaign (never feeds payouts). */}
-        <CampaignIncomeOutlook campaignId={campaign.id} />
       </div>
 
       {/* Video Inspiration. ⚠️ 2026-08-14 — NO LONGER a blanket scrim on
@@ -2725,7 +3200,7 @@ export default function CampaignDetailPage() {
                 <button
                   onClick={handleRefreshViews}
                   disabled={refreshingViews || (!refreshIsAdmin && refreshesRemaining <= 0)}
-                  className={`${GHOST_BTN} disabled:pointer-events-none`}
+                  className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed disabled:opacity-40 disabled:pointer-events-none transition-colors border border-themed hover:border-[var(--border-strong)] rounded-lg px-3 py-1.5"
                   title={
                     refreshIsAdmin
                       ? "Unlimited refreshes (admin)"
@@ -2770,7 +3245,7 @@ export default function CampaignDetailPage() {
       {/* Scheduled Posts — moved below Posted Videos (owner request). Count
           badge always shows the TOTAL (sortedPosts.length), never the
           current page's count; the list itself renders only the current
-          page's 5 rows (pagedPosts). */}
+          page's SCHEDULED_POSTS_PAGE_SIZE rows (pagedPosts). */}
       <div data-tutorial="campaign-posts">
         <button
           onClick={() => setPostsOpen(!postsOpen)}
@@ -2782,8 +3257,8 @@ export default function CampaignDetailPage() {
             {sortedPosts.length} post{sortedPosts.length !== 1 ? "s" : ""}
             {hiddenPostCount > 0 && (
               <span
-                className="ml-1 text-[var(--color-warning)]"
-                title="This list is at its display limit. The oldest, most overdue posts are shown first; the rest are hidden."
+                className="ml-1 text-themed-muted"
+                title="This list is at its display limit. The oldest, most overdue posts are shown first, and the rest are hidden."
               >
                 · {hiddenPostCount} hidden
               </span>
@@ -2799,38 +3274,42 @@ export default function CampaignDetailPage() {
               exit={{ opacity: 0, height: 0 }}
               className="overflow-hidden"
             >
-              <div className="mb-4 flex flex-wrap gap-2">
-                <Tabs
-                  variant="segmented"
-                  label="Post platform"
-                  value={platformFilter}
-                  onChange={setPlatformFilter}
-                  items={POST_PLATFORM_TABS}
-                />
-                <Tabs
-                  variant="segmented"
-                  label="Post order"
-                  value={sort}
-                  onChange={setSort}
-                  items={SORT_TABS}
-                />
+              <div className="flex flex-wrap gap-2 mb-4">
+                <div className="flex gap-1 p-1 glass-panel rounded-xl">
+                  {(["ALL", "instagram", "tiktok"] as PlatformFilter[]).map((f) => (
+                    <button key={f} onClick={() => setPlatformFilter(f)} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${platformFilter === f ? "bg-[var(--surface-hover)] text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
+                      {f === "ALL" ? "All Platforms" : f.charAt(0).toUpperCase() + f.slice(1)}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex gap-1 p-1 glass-panel rounded-xl">
+                  {([{ value: "recent", label: "Recent" }, { value: "upcoming", label: "Upcoming" }, { value: "oldest", label: "Oldest" }] as { value: SortOption; label: string }[]).map((s) => (
+                    <button key={s.value} onClick={() => setSort(s.value)} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${sort === s.value ? "bg-[var(--surface-hover)] text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              <div className="space-y-3">
+              {/* ONE outer border with hairline dividers between rows — the
+                  planner list's container, not a stack of bordered cards with
+                  a 12px gap. The last row's `border-b` is clipped by
+                  `overflow-hidden` + the container's own bottom border, so the
+                  list never ends on a doubled hairline. */}
+              <div className="divide-y divide-[var(--glass-border)] overflow-hidden rounded-xl border border-themed">
                 {sortedPosts.length === 0 ? (
-                  <EmptyState
-                    icon={VideoIcon}
-                    title="No scheduled posts"
-                    description="Nothing is queued for this campaign yet. Schedule a post and it will show up here with its platforms and status."
-                    action={{ label: "Schedule a post", href: "/posts/create" }}
-                  />
+                  <div className="py-10 text-center text-themed-dim">
+                    <VideoIcon className="w-5 h-5 mx-auto mb-2.5 text-themed-dim" />
+                    <p className="text-sm">No scheduled posts found.</p>
+                    <Link href="/posts/create" className="inline-block mt-3 text-[var(--link)] hover:text-[var(--color-primary)] text-sm transition-colors">Schedule a post →</Link>
+                  </div>
                 ) : (
                   pagedPosts.map((post, i) => (
                     <motion.div
                       key={post.id}
-                      initial={{ opacity: 0, x: -10 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{ delay: i * 0.04 }}
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      transition={{ delay: Math.min(i, 8) * 0.02 }}
                     >
                       <PostCard
                         id={post.id}
@@ -2838,6 +3317,7 @@ export default function CampaignDetailPage() {
                         status={post.status}
                         video={post.video}
                         targets={post.targets}
+                        scheduledAt={post.scheduledAt}
                         reviewLink={post.reviewLink}
                         campaignId={post.campaignId}
                         creativePhase={post.creativePhase}
@@ -2860,6 +3340,42 @@ export default function CampaignDetailPage() {
           )}
         </AnimatePresence>
       </div>
+
+      {/* Reschedule modal */}
+      {reschedulePostId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={() => setReschedulePostId(null)}>
+          <div className="bg-[var(--surface)] rounded-2xl p-6 w-full max-w-sm overlay-shadow border border-themed" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-lg font-bold text-themed mb-4 flex items-center gap-2">
+              <CalendarClock className="w-5 h-5 text-[var(--color-warning)]" />
+              Reschedule Post
+            </h3>
+            <label className="block text-sm text-themed-muted mb-2">New date &amp; time</label>
+            <DateTimePicker
+              value={rescheduleDate}
+              onChange={(v) => setRescheduleDate(v)}
+              min={format(new Date(), "yyyy-MM-dd'T'HH:mm")}
+              className="w-full mb-4"
+            />
+            <div className="flex gap-3 justify-end">
+              <button
+                onClick={() => setReschedulePostId(null)}
+                className="px-4 py-2 text-sm text-themed-muted hover:text-themed transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleReschedule}
+                disabled={rescheduling || !rescheduleDate}
+                className="px-4 py-2 text-sm bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-[var(--color-primary-foreground)] rounded-lg disabled:opacity-50 transition-colors flex items-center gap-2"
+              >
+                {rescheduling && <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />}
+                Reschedule
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
 
       {/* Warmed-up-account warning — shown before every IG/TikTok/YouTube
           connect-initiation (per-platform Connect + per-account Reconnect). */}

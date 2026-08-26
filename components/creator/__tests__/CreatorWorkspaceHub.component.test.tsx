@@ -807,9 +807,6 @@ describe("Dashboard focusMode wiring", () => {
     vi.doMock("@/components/ui/Confetti", () => ({
       Confetti: () => null,
     }));
-    vi.doMock("@/components/dashboard/ExpiredTokenBanner", () => ({
-      ExpiredTokenBanner: () => null,
-    }));
     vi.doMock("@/components/dashboard/ConsistencyHeatmap", () => ({
       ConsistencyHeatmap: () => null,
     }));

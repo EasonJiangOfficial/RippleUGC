@@ -21,6 +21,16 @@ import {
 } from "vitest";
 import type { ConnectedAccount } from "@prisma/client";
 
+/**
+ * PFM's feed carries `posted_at` on every real item, and the sync now
+ * REFUSES an item without one rather than reading it as "posted now"
+ * (ticket d0615eb0). Fixtures below state a recent, in-window timestamp so
+ * they keep exercising the branch they are about.
+ */
+const PFM_POSTED_AT = new Date(
+  Date.now() - 2 * 24 * 60 * 60 * 1000,
+).toISOString();
+
 const ORIGINAL_ENV = process.env;
 const mockAxiosPost = vi.fn();
 const mockAxiosGet = vi.fn();
@@ -41,6 +51,12 @@ vi.mock("axios", async () => {
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    // getSiteSettings' only query. The sync reads the SITE view-freeze window
+    // when its caller supplies none, instead of silently falling through to
+    // the hardcoded 14-day default (ticket dab2c1e3).
+    siteSettings: {
+      findUnique: async () => ({ id: "default", viewFreezeDays: 14 }),
+    },
     postViewSnapshot: {
       findFirst: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockResolvedValue({ id: "snap-mock" }),
@@ -86,6 +102,23 @@ vi.mock("@/lib/capacity/instrument", async () => {
   >("@/lib/capacity/instrument");
   return { ...actual, meterPostForMePublish: vi.fn() };
 });
+
+/**
+ * Fixture timestamps are RELATIVE to now, never hardcoded.
+ *
+ * lib/providers/post-for-me.ts freezes a post once it is past its campaign's
+ * view-counting window (default 14 days). A hardcoded `posted_at` therefore
+ * drifts out of that window as wall-clock time passes and silently changes
+ * which branch these tests exercise. `RECENT_MS` keeps every fixture two days
+ * old — comfortably inside any window — so the assertions below stay about
+ * what they are actually testing. Freeze behaviour has its own file:
+ * lib/providers/__tests__/pfm-view-freeze.test.ts.
+ */
+const RECENT_MS = Date.now() - 2 * 24 * 60 * 60 * 1000;
+/** ISO timestamp `offsetSeconds` from the shared recent base. */
+function recentIso(offsetSeconds = 0): string {
+  return new Date(RECENT_MS + offsetSeconds * 1000).toISOString();
+}
 
 function makeAccount(overrides: Partial<ConnectedAccount> = {}): ConnectedAccount {
   return {
@@ -619,7 +652,7 @@ describe("POST_FOR_ME provider", () => {
             {
               platform: "instagram",
               platform_post_id: "ig_1",
-              posted_at: "2026-05-18T10:00:00Z",
+              posted_at: recentIso(),
               caption: "hi",
               media: [{ url: "https://cdn/img.jpg", thumbnail_url: "https://cdn/thumb.jpg" }],
               metrics: {
@@ -665,8 +698,9 @@ describe("POST_FOR_ME provider", () => {
         mediaUrl: "https://cdn/thumb.jpg",
       });
       // viewsSyncedAt freshness stamp (test 12, PFM path): viewCount came from
-      // this feed fetch's metrics on BOTH the create and the update branch —
-      // PFM has no frozen-skip branch, so both stamp.
+      // this feed fetch's metrics on BOTH the create and the update branch,
+      // and this fixture is INSIDE its counting window, so both stamp. A
+      // frozen post stamps neither — see pfm-view-freeze.test.ts.
       expect(upsertCall.create.viewsSyncedAt).toBeInstanceOf(Date);
       expect(upsertCall.update.viewsSyncedAt).toBeInstanceOf(Date);
     });
@@ -678,7 +712,7 @@ describe("POST_FOR_ME provider", () => {
             {
               platform: "tiktok",
               platform_post_id: "tt_1",
-              posted_at: "2026-05-18T10:00:00Z",
+              posted_at: recentIso(),
               media: [{ url: "https://cdn/v.mp4" }],
               metrics: {
                 like_count: 50,
@@ -713,7 +747,7 @@ describe("POST_FOR_ME provider", () => {
             {
               platform: "tiktok",
               platform_post_id: "tt_biz",
-              posted_at: "2026-05-18T10:00:00Z",
+              posted_at: recentIso(),
               media: [],
               metrics: {
                 likes: 80,
@@ -746,8 +780,8 @@ describe("POST_FOR_ME provider", () => {
       mockAxiosGet.mockResolvedValueOnce({
         data: {
           data: [
-            { platform: "instagram", platform_post_id: null, metrics: {} },
-            { platform: "instagram", platform_post_id: "ig_ok", metrics: { likes: 1 } },
+            { platform: "instagram", platform_post_id: null, posted_at: PFM_POSTED_AT, metrics: {} },
+            { platform: "instagram", platform_post_id: "ig_ok", posted_at: PFM_POSTED_AT, metrics: { likes: 1 } },
           ],
           meta: { cursor: null, has_more: false },
         },
@@ -777,7 +811,7 @@ describe("POST_FOR_ME provider", () => {
         .mockResolvedValueOnce({
           data: {
             data: [
-              { platform: "instagram", platform_post_id: "p1", metrics: {}, media: [] },
+              { platform: "instagram", platform_post_id: "p1", posted_at: PFM_POSTED_AT, metrics: {}, media: [] },
             ],
             meta: { cursor: "cur-2", has_more: true },
           },
@@ -785,7 +819,7 @@ describe("POST_FOR_ME provider", () => {
         .mockResolvedValueOnce({
           data: {
             data: [
-              { platform: "instagram", platform_post_id: "p2", metrics: {}, media: [] },
+              { platform: "instagram", platform_post_id: "p2", posted_at: PFM_POSTED_AT, metrics: {}, media: [] },
             ],
             meta: { cursor: "cur-3", has_more: true },
           },
@@ -793,7 +827,7 @@ describe("POST_FOR_ME provider", () => {
         .mockResolvedValueOnce({
           data: {
             data: [
-              { platform: "instagram", platform_post_id: "p3", metrics: {}, media: [] },
+              { platform: "instagram", platform_post_id: "p3", posted_at: PFM_POSTED_AT, metrics: {}, media: [] },
             ],
             meta: { cursor: null, has_more: false },
           },
@@ -822,7 +856,7 @@ describe("POST_FOR_ME provider", () => {
       const EXPECTED_MAX_PAGES = 40;
       mockAxiosGet.mockResolvedValue({
         data: {
-          data: [{ platform: "instagram", platform_post_id: "loop", metrics: {}, media: [] }],
+          data: [{ platform: "instagram", platform_post_id: "loop", posted_at: PFM_POSTED_AT, metrics: {}, media: [] }],
           meta: { cursor: "next", has_more: true },
         },
       });
@@ -850,7 +884,7 @@ describe("POST_FOR_ME provider", () => {
       const items = Array.from({ length: 50 }, (_, i) => ({
         platform: "instagram",
         platform_post_id: `bulk_${i}`,
-        posted_at: "2026-05-18T10:00:00Z",
+        posted_at: recentIso(),
         caption: `post ${i}`,
         media: [],
         metrics: { likes: i, comments: 0, views: i * 10, shares: 0, saved: 0 },

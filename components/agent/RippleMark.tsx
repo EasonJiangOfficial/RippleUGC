@@ -7,9 +7,6 @@ import { cn } from "@/lib/utils";
  * not a redrawn approximation: the same pair the wordmark uses, cropped to the
  * square mark instead of the full lockup. Nothing here is new art.
  *
- * It is the icon-sized sibling of `RippleWordmark` (components/layout/Sidebar.tsx)
- * and follows that component's rules exactly, including the reason they exist:
- *
  *  · `data-logo-variant` is LOAD-BEARING. lib/brand-theme.ts emits
  *    `img[data-logo-variant=…] { display: … !important }` so a themed org shows
  *    whichever variant is readable on ITS background regardless of page theme.

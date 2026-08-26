@@ -93,11 +93,11 @@ const STATUS_FILTERS = [
 ] as const;
 
 const STATUS_BADGE: Record<string, string> = {
-  CLICKED: "bg-[var(--surface-secondary)] text-themed-muted border-themed",
-  SIGNED_UP: "bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] text-[var(--color-warning)] border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)]",
-  CONVERTED: "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)] border-[color-mix(in_srgb,var(--color-success)_30%,transparent)]",
-  INVALID: "bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)] border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)]",
-  REVERSED: "bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)] border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)]",
+  CLICKED: "bg-[var(--surface-hover)] text-themed-muted border-themed",
+  SIGNED_UP: "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)]",
+  CONVERTED: "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)] border-[color-mix(in_srgb,var(--color-success)_30%,transparent)]",
+  INVALID: "bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)] border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)]",
+  REVERSED: "bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)] border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)]",
 };
 
 function SettingsGroup({
@@ -121,7 +121,7 @@ function SettingsGroup({
           <Icon className={`h-4 w-4 ${iconColor}`} />
         </span>
         <div>
-          <h3 className="text-base font-semibold text-themed">{title}</h3>
+          <h3 className="text-body-sm text-themed">{title}</h3>
           {hint && <p className="text-xs text-themed-muted">{hint}</p>}
         </div>
       </div>
@@ -257,7 +257,7 @@ function AdminReferralsAnalyticsSection() {
 
       {data && data.topReferrers.length > 0 && (
         <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-          <h3 className="mb-4 flex items-center gap-2 text-sm font-medium text-themed-muted">
+          <h3 className="mb-4 flex items-center gap-2 text-caption text-themed-muted">
             <Users className="h-4 w-4" />
             Top referrers
           </h3>
@@ -318,8 +318,8 @@ function AdminReferralsAnalyticsSection() {
             }}
             className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-all ${
               filter === f
-                ? "bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--color-primary)]"
-                : "text-themed-muted hover:text-themed hover:bg-white/5"
+                ? "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]"
+                : "text-themed-muted hover:text-themed hover:bg-[var(--surface-hover)]"
             }`}
           >
             {f === ""
@@ -330,7 +330,7 @@ function AdminReferralsAnalyticsSection() {
         <button
           type="button"
           onClick={() => void loadAnalytics()}
-          className="ml-auto flex items-center gap-1 rounded-lg bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary)] transition-colors hover:bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)]"
+          className="ml-auto flex items-center gap-1 rounded-lg bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary)] transition-colors hover:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)]"
         >
           <RefreshCw className="h-3 w-3" />
           Refresh
@@ -425,7 +425,7 @@ function AdminReferralsAnalyticsSection() {
                           type="button"
                           onClick={() => void handleInvalidate(row.id)}
                           disabled={invalidatingId === row.id}
-                          className="inline-flex items-center gap-1 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] px-2.5 py-1 text-xs font-medium text-[var(--color-danger)] transition-colors hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] disabled:opacity-40"
+                          className="inline-flex items-center gap-1 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] px-2.5 py-1 text-xs font-medium text-[var(--color-danger)] transition-colors hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] disabled:opacity-40"
                         >
                           {invalidatingId === row.id ? (
                             <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />
@@ -456,7 +456,7 @@ function AdminReferralsAnalyticsSection() {
               setPage(p);
               void loadAnalytics(undefined, p);
             }}
-            className="rounded-lg px-3 py-1.5 text-sm text-themed-muted hover:bg-white/5 hover:text-themed disabled:opacity-30"
+            className="rounded-lg px-3 py-1.5 text-sm text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-30"
           >
             Previous
           </button>
@@ -473,7 +473,7 @@ function AdminReferralsAnalyticsSection() {
               setPage(p);
               void loadAnalytics(undefined, p);
             }}
-            className="rounded-lg px-3 py-1.5 text-sm text-themed-muted hover:bg-white/5 hover:text-themed disabled:opacity-30"
+            className="rounded-lg px-3 py-1.5 text-sm text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-30"
           >
             Next
           </button>
@@ -571,7 +571,7 @@ export default function AdminReferralsTab() {
           <div className="grid gap-6 lg:grid-cols-2">
             <SettingsGroup
               icon={Power}
-              iconBg="bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)]"
+              iconBg="bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)]"
               iconColor="text-[var(--color-success)]"
               title="Program status"
               hint="Requires REFERRAL_PROGRAM_ENABLED env flag"

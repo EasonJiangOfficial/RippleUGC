@@ -1,0 +1,185 @@
+/**
+ * GET /api/editor/jobs — the ONE thing worth guarding here is the SCOPE.
+ *
+ * The editing surfaces already leaked once this week: every editor's admin room
+ * became visible to every other editor for about an hour (#1462). This route
+ * reads posts belonging to OTHER PEOPLE, so the test that matters is not what
+ * it renders, it is the `where` clause it builds. If somebody later drops the
+ * assignment bound or widens the second arm from "posts I worked" to "posts in
+ * my org", this file fails.
+ *
+ * `resolveEditingState` is deliberately NOT mocked, for the same reason the
+ * creator route's test does not mock it: the editor and the creator must never
+ * file one job under two different names.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const mockRequireEditor = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/editor/auth", () => ({
+  requireEditor: () => mockRequireEditor(),
+}));
+
+const mockPostFindMany = vi.hoisted(() => vi.fn());
+const mockRevisionFindMany = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    scheduledPost: { findMany: (...a: unknown[]) => mockPostFindMany(...a) },
+    postRevisionEvent: {
+      findMany: (...a: unknown[]) => mockRevisionFindMany(...a),
+    },
+  },
+}));
+
+import { GET } from "../route";
+
+const post = (over: Record<string, unknown> = {}) => ({
+  id: "p1",
+  description: "A post",
+  scheduledAt: new Date("2026-09-01T10:00:00Z"),
+  status: "SCHEDULED",
+  creativePhase: "EDITING",
+  videoId: "raw",
+  editedVideoId: null,
+  editorState: "NOT_STARTED",
+  editRevisionCount: 0,
+  editStartedAt: null,
+  editorDeliveredAt: null,
+  editClaimDueAt: null,
+  editDeliveryDueAt: null,
+  user: { id: "c1", name: "Casey Reed", email: "casey@example.com", image: null },
+  _count: { editAssets: 0 },
+  editAssets: [],
+  editBreaks: [],
+  ...over,
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockRequireEditor.mockResolvedValue({
+    userId: "e1",
+    creatorUserIds: ["c1", "c2"],
+    error: null,
+  });
+  mockPostFindMany.mockResolvedValue([]);
+  mockRevisionFindMany.mockResolvedValue([]);
+});
+
+describe("GET /api/editor/jobs", () => {
+  it("hands back the auth refusal untouched", async () => {
+    const refusal = { status: 403 };
+    mockRequireEditor.mockResolvedValue({ error: refusal });
+    expect(await GET()).toBe(refusal);
+    expect(mockPostFindMany).not.toHaveBeenCalled();
+  });
+
+  it("reads NOTHING when the editor has no assignments", async () => {
+    mockRequireEditor.mockResolvedValue({
+      userId: "e1",
+      creatorUserIds: [],
+      error: null,
+    });
+    const res = await GET();
+    expect(await res.json()).toEqual({ rows: [] });
+    // An unbounded `in: []` is the shape that turns "no clients" into "every
+    // client", so the query must not run at all.
+    expect(mockPostFindMany).not.toHaveBeenCalled();
+  });
+
+  it("bounds every row to the caller's own assigned creators", async () => {
+    await GET();
+    const where = mockPostFindMany.mock.calls[0][0].where;
+    expect(where.userId).toEqual({ in: ["c1", "c2"] });
+  });
+
+  it("only admits a post outside EDITING when THIS editor worked it", async () => {
+    await GET();
+    const where = mockPostFindMany.mock.calls[0][0].where;
+    expect(where.OR).toEqual([
+      { creativePhase: "EDITING" },
+      { editedByUserId: "e1" },
+    ]);
+  });
+
+  it("derives the state with the shared function, not a second vocabulary", async () => {
+    mockPostFindMany.mockResolvedValue([
+      post({ id: "working", editorState: "IN_PROGRESS" }),
+      post({ id: "delivered", editedVideoId: "cut" }),
+      // Never an editing job: phase moved on, no editor ever touched it.
+      post({ id: "not-a-job", creativePhase: "POSTED", status: "PUBLISHED" }),
+    ]);
+    const res = await GET();
+    const body = (await res.json()) as { rows: { id: string; state: string }[] };
+    expect(body.rows.map((r) => [r.id, r.state])).toEqual([
+      ["working", "EDITOR_WORKING"],
+      ["delivered", "DELIVERED"],
+    ]);
+  });
+
+  it("splits clips from refs and reports an open break as paused", async () => {
+    mockPostFindMany.mockResolvedValue([
+      post({
+        editAssets: [{ kind: "VIDEO" }, { kind: "VIDEO" }, { kind: "IMAGE" }],
+        editBreaks: [{ id: "b1" }],
+      }),
+    ]);
+    const res = await GET();
+    const body = (await res.json()) as {
+      rows: { clipCount: number; refCount: number; paused: boolean; href: string }[];
+    };
+    expect(body.rows[0]).toMatchObject({
+      clipCount: 2,
+      refCount: 1,
+      paused: true,
+      href: "/editor/c1",
+    });
+  });
+
+  it("names the creator, falling back to their email", async () => {
+    mockPostFindMany.mockResolvedValue([
+      post({ user: { id: "c1", name: "  ", email: "casey@example.com", image: null } }),
+    ]);
+    const res = await GET();
+    const body = (await res.json()) as { rows: { counterpartName: string }[] };
+    expect(body.rows[0].counterpartName).toBe("casey@example.com");
+  });
+
+  it("threads the latest revision note onto the job detail", async () => {
+    mockPostFindMany.mockResolvedValue([
+      post({ id: "p1", editorState: "NOT_STARTED", editRevisionCount: 1 }),
+    ]);
+    mockRevisionFindMany.mockResolvedValue([
+      { scheduledPostId: "p1", note: "Recut the hook" },
+      { scheduledPostId: "p1", note: "And shorten the intro" },
+    ]);
+    const res = await GET();
+    const body = (await res.json()) as {
+      rows: { detail: { latestRevisionNote?: string } }[];
+    };
+    expect(body.rows[0].detail.latestRevisionNote).toBe("And shorten the intro");
+    expect(mockRevisionFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { scheduledPostId: { in: ["p1"] } },
+      }),
+    );
+  });
+
+  it("does not copy one job's revision note onto another job", async () => {
+    mockPostFindMany.mockResolvedValue([
+      post({ id: "p1" }),
+      post({ id: "p2", user: { id: "c2", name: "Riley", email: "riley@example.com", image: null } }),
+    ]);
+    mockRevisionFindMany.mockResolvedValue([
+      { scheduledPostId: "p1", note: "Only for p1" },
+    ]);
+    const res = await GET();
+    const body = (await res.json()) as {
+      rows: { id: string; detail: { latestRevisionNote?: string } }[];
+    };
+    expect(body.rows.find((r) => r.id === "p1")?.detail.latestRevisionNote).toBe(
+      "Only for p1",
+    );
+    expect(
+      body.rows.find((r) => r.id === "p2")?.detail.latestRevisionNote,
+    ).toBeUndefined();
+  });
+});

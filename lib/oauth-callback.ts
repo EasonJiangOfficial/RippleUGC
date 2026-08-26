@@ -186,6 +186,7 @@ export function popupCloseOrRedirect(
   let errorReason: string | null = null;
   let notice: string | null = null;
   let detail: string | null = null;
+  let message: string | null = null;
   try {
     const parsed = new URL(fallbackUrl).searchParams;
     errorReason = parsed.get("error");
@@ -199,8 +200,15 @@ export function popupCloseOrRedirect(
     // (lib/oauth-pfm-return.ts's mapPfmFailureDetail). Never raw upstream
     // text; extracted exactly like notice/errorReason.
     detail = parsed.get("detail");
+    // The WRITTEN failure sentence. The Outstand callback (and any future
+    // callback) puts a real, human sentence on the redirect URL as `message`;
+    // without extracting it here the popup bridge drops it on the floor and the
+    // opener has nothing to show but the raw `outstand_failed` slug. Only
+    // Outstand emits it today, so the conditional spreads below keep every
+    // other provider's payload byte-identical.
+    message = parsed.get("message");
   } catch {
-    // fallbackUrl is malformed — leave errorReason / notice / detail null
+    // fallbackUrl is malformed — leave errorReason / notice / detail / message null
   }
   const be =
     boundElsewhere && boundElsewhere.length > 0
@@ -246,6 +254,7 @@ export function popupCloseOrRedirect(
       // Conditional spread keeps every non-PFM-failure payload byte-identical
       // (only the PFM callback's failure redirects ever carry a detail param).
       ...(detail ? { detail } : {}),
+      ...(message ? { message } : {}),
     }),
   );
   // safeFallback/safeOrigin carry only URLs/origins (campaign name is
@@ -268,6 +277,7 @@ export function popupCloseOrRedirect(
       ...(be.length > 0 ? { boundElsewhere: be } : {}),
       ...(notice ? { notice } : {}),
       ...(detail ? { detail } : {}),
+      ...(message ? { message } : {}),
     }),
   );
   // The noscript anchor must HTML-attribute-encode the URL — encodeURI does
@@ -289,7 +299,16 @@ export function popupCloseOrRedirect(
       transport: "popup",
     }),
   );
-  const html = `<!DOCTYPE html><html><body><script${nonceAttr}>
+  // Visible, human-readable body copy. Without it this response is a page whose
+  // ENTIRE content is an inline script that writes localStorage, postMessages an
+  // opener, closes the window, or self-navigates — a blank auto-redirector, which
+  // is the cloaking/redirect-kit shape Google Safe Browsing scores as deceptive.
+  // Safe Browsing crawls regardless of robots.txt and X-Robots-Tag, so the
+  // existing noindex on /api/* never suppressed this.
+  const visible = success
+    ? "Account connected. You can close this window."
+    : "We could not finish connecting this account. You can close this window and try again from RippleUGC.";
+  const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>RippleUGC</title><meta name="robots" content="noindex, nofollow"></head><body><p>${htmlAttrEncode(visible)}</p><script${nonceAttr}>
     try {
       localStorage.setItem("oauth_signal", ${JSON.stringify(storagePayload)});
     } catch(e) {}
@@ -306,8 +325,16 @@ export function popupCloseOrRedirect(
     }
   </script><noscript><a href="${safeNoscriptHref}">Click here to continue</a></noscript></body></html>`;
 
+  // A FAILED connect is an error response, so give it an error status. An
+  // anonymous crawler (no session, no OAuth params) always lands here, and a
+  // 200 made every /api/oauth/*/callback a permanently crawlable HTML page —
+  // three of them were in Google's flagged-URL sample. Browsers still render
+  // and execute a 4xx body, so the popup bridge behaves exactly as before for
+  // real users. `success` is only ever true after an authenticated, verified
+  // OAuth exchange, which a crawler cannot reach.
   return new NextResponse(html, {
-    headers: { "Content-Type": "text/html" },
+    status: success ? 200 : 400,
+    headers: { "Content-Type": "text/html; charset=utf-8" },
   });
 }
 

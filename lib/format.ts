@@ -1,9 +1,11 @@
 // Shared display formatters for onboarding demo views and chart styling.
 
+import { formatCompactCount } from "@/lib/format-views";
+
 export function formatNumber(n: number): string {
-  if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + "M";
-  if (n >= 1_000) return (n / 1_000).toFixed(1) + "K";
-  return n.toString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 export function formatCurrency(n: number): string {
@@ -13,7 +15,7 @@ export function formatCurrency(n: number): string {
 export const chartTooltipStyle = {
   background: "var(--glass-bg)",
   border: "1px solid var(--glass-border)",
-  borderRadius: "0.75rem",
+  borderRadius: "var(--radius-card)",
   backdropFilter: "blur(12px)",
   color: "var(--glass-text)",
 } as const;

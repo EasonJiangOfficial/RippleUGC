@@ -18,13 +18,19 @@ function getRedis(): IORedis {
 }
 
 /**
- * The SAME lazily-connected client the limiter uses.
+ * The SAME lazily-created client the limiter uses, for the handful of modules
+ * that need short-lived server-held state rather than a counter (today:
+ * lib/inspiration/ask-proposal.ts).
  *
- * Exported so the other tiny KV user in the app (`lib/idempotency/batch-
- * operations.ts`, two commands) shares one connection per lambda rather than
- * opening a second pool beside this one. It inherits this module's connection
- * policy — `maxRetriesPerRequest: 1` and a swallowed `error` handler — which is
- * what makes both callers fail OPEN on a Redis outage instead of throwing.
+ * Exported as an alias rather than by widening `getRedis` so the name at the
+ * call site says what it is — one shared connection, not a private handle
+ * belonging to the limiter. A second `new IORedis` per feature would open a
+ * second connection per serverless instance for no reason.
+ *
+ * ⚠️ IT DOES NOT INHERIT THE LIMITER'S FAIL-OPEN POSTURE. `checkRateLimit`
+ * treats an unreachable Redis as `allowed: true` on purpose; a caller holding
+ * this client owns its own failure policy and must state it. The proposal store
+ * fails CLOSED — see its docblock.
  */
 export function sharedRedis(): IORedis {
   return getRedis();

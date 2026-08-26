@@ -1,330 +1,302 @@
 // @vitest-environment jsdom
 /**
- * DiscordConnectionCard — the entry point the Discord feature shipped without.
+ * DiscordConnectionCard — the settings entry point for the identity link.
  *
- * Before this card existed a creator could not link a Discord account at all
- * except by typing `/api/oauth/discord/link` into the address bar, so
- * `assertAutoEditingAllowed` answered `not_linked` for every user forever.
- * And `/settings` ignored `?discord=` entirely, so someone who DID complete
- * the flow saw nothing and could not tell success from failure.
- *
- * What these tests pin:
- *   - all NINE callback statuses render, distinctly, and the param is then
- *     consumed so a refresh does not re-announce a stale outcome;
- *   - a linked account never sees a bare "Connect" button (the reason people
- *     link three times);
- *   - disconnect is two-step and sends the confirmation the route demands;
- *   - an unconfigured deployment SAYS SO instead of offering a button that
- *     lands on a 503 JSON blob.
+ * The view half takes every state as a prop, so all of them are asserted
+ * directly rather than through a network sequence. The container half is
+ * exercised for the two behaviours that carry risk: Connect must be a full
+ * navigation to the state-minting route (never a client-built discord.com URL),
+ * and Disconnect must send the confirm body only after a second click.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, waitFor, fireEvent } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+const replace = vi.fn();
+let search = "";
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace }),
+  useSearchParams: () => new URLSearchParams(search),
+}));
+
+const toastSuccess = vi.fn();
+const toastError = vi.fn();
+vi.mock("@/lib/toast-context", () => ({
+  useToast: () => ({ success: toastSuccess, error: toastError }),
+}));
+
+import {
+  DiscordConnectionCard,
+  DiscordConnectionCardView,
+  type LinkStatus,
+} from "../DiscordConnectionCard";
 import {
   DISCORD_LINK_STATUSES,
   describeDiscordLinkStatus,
 } from "@/lib/discord/link-status";
+import { DISCORD_INVITE_URL } from "@/components/layout/JoinDiscordCard";
 
-const replace = vi.fn();
-let currentSearch = new URLSearchParams("");
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({ replace, push: vi.fn(), refresh: vi.fn() }),
-  useSearchParams: () => currentSearch,
-}));
+function expectJoinInvite(container: HTMLElement) {
+  const links = screen.getAllByTestId("discord-join-server-link");
+  expect(links.length).toBeGreaterThan(0);
+  for (const link of links) {
+    expect(link.getAttribute("href")).toBe(DISCORD_INVITE_URL);
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toMatch(/noopener/);
+    expect(link.textContent).toMatch(/join the Ripple server/i);
+  }
+  expect(container.textContent).toMatch(/private channels/i);
+  expect(container.textContent).toMatch(/Ripple server/i);
+  expect(container.textContent ?? "").not.toMatch(/[—–]/);
+}
 
-const toastError = vi.fn();
-const toastSuccess = vi.fn();
-vi.mock("@/lib/toast-context", () => ({
-  useToast: () => ({ error: toastError, success: toastSuccess, info: vi.fn() }),
-}));
-
-import { DiscordConnectionCard } from "@/components/settings/DiscordConnectionCard";
-
-const UNLINKED = {
+const NOT_LINKED: LinkStatus = {
   linked: false,
   linkedAt: null,
-  discordUserId: null,
+  discordUsername: null,
   configured: true,
   missingConfig: [],
   startPath: "/api/oauth/discord/link",
 };
-
-const LINKED = {
-  ...UNLINKED,
+const LINKED: LinkStatus = {
+  ...NOT_LINKED,
   linked: true,
-  linkedAt: "2026-08-05T10:00:00.000Z",
-  discordUserId: "222222222222222222",
+  linkedAt: "2026-08-09T12:00:00.000Z",
+  discordUsername: "Ripple Fan",
 };
 
-/** A fetch stub that answers the two endpoints this card touches. */
-function stubFetch(
-  linkStatus: unknown,
-  opts: { gate?: unknown; deleteResponse?: unknown; deleteOk?: boolean } = {},
-) {
-  const f = vi.fn(async (url: string, init?: RequestInit) => {
-    if (url.startsWith("/api/discord/link")) {
-      if (init?.method === "DELETE") {
-        return {
-          ok: opts.deleteOk !== false,
-          status: opts.deleteOk === false ? 500 : 200,
-          text: async () => JSON.stringify(opts.deleteResponse ?? UNLINKED),
-        } as unknown as Response;
+const noop = () => {};
+const viewProps = {
+  notice: null,
+  status: NOT_LINKED,
+  isLoading: false,
+  loadFailed: false,
+  confirmingDisconnect: false,
+  isDisconnecting: false,
+  onConnect: noop,
+  onReload: noop,
+  onStartDisconnect: noop,
+  onCancelDisconnect: noop,
+  onConfirmDisconnect: noop,
+};
+
+describe("DiscordConnectionCardView states", () => {
+  it("renders NOT CONNECTED with a Connect button", () => {
+    render(<DiscordConnectionCardView {...viewProps} />);
+    const notConnected = screen.getByTestId("discord-not-connected");
+    expect(notConnected).toBeTruthy();
+    expect(screen.getByTestId("discord-connect-button")).toBeTruthy();
+    expect(screen.queryByTestId("discord-linked-state")).toBeNull();
+    // Pre-connect copy must name joining the server. Connecting only stores
+    // the Discord account id; private channels come from the guild invite.
+    expect(notConnected.textContent).toMatch(/private channels/i);
+    expect(notConnected.textContent).toMatch(/Ripple server/i);
+    expectJoinInvite(screen.getByTestId("discord-connection-card"));
+  });
+
+  it("names joining the Ripple server in the header after connect too", () => {
+    render(<DiscordConnectionCardView {...viewProps} status={LINKED} />);
+    expectJoinInvite(screen.getByTestId("discord-connection-card"));
+    // The invite is not only on the not-connected panel. JoinDiscordCard is
+    // permanently dismissible, so this card is the remaining route.
+    expect(screen.queryByTestId("discord-not-connected")).toBeNull();
+    expect(screen.getAllByTestId("discord-join-server-link").length).toBe(1);
+  });
+
+  it("renders CONNECTED with the display name and date, never a raw id", () => {
+    render(<DiscordConnectionCardView {...viewProps} status={LINKED} />);
+    const linked = screen.getByTestId("discord-linked-state");
+    expect(linked.textContent).toContain("Connected as Ripple Fan");
+    expect(linked.textContent).toContain("August 9, 2026");
+    // A snowflake is 17-20 digits; none may reach the page.
+    expect(linked.textContent ?? "").not.toMatch(/\d{17,20}/);
+    expect(screen.queryByTestId("discord-connect-button")).toBeNull();
+  });
+
+  it("still says connected when Discord gave us no display name", () => {
+    render(
+      <DiscordConnectionCardView
+        {...viewProps}
+        status={{ ...LINKED, discordUsername: null }}
+      />,
+    );
+    expect(screen.getByTestId("discord-linked-state").textContent).toContain(
+      "Discord account connected",
+    );
+  });
+
+  it("renders every one of the nine ERROR/outcome notices distinctly", () => {
+    for (const status of DISCORD_LINK_STATUSES) {
+      const notice = describeDiscordLinkStatus(status);
+      const { unmount } = render(
+        <DiscordConnectionCardView {...viewProps} notice={notice} />,
+      );
+      const el = screen.getByTestId("discord-link-notice");
+      expect(el.getAttribute("data-status")).toBe(status);
+      expect(el.getAttribute("data-tone")).toBe(notice.tone);
+      expect(el.textContent).toContain(notice.title);
+      expect(el.textContent).toContain(notice.message);
+      // The retry affordance follows the copy, so an unfixable outcome has no
+      // button offering a fix.
+      if (notice.retryLabel === null) {
+        expect(el.querySelector("button")).toBeNull();
+      } else {
+        expect(el.querySelector("button")?.textContent).toContain(
+          notice.retryLabel,
+        );
       }
+      unmount();
+    }
+  });
+
+  it("renders the not-configured state with NO connect button", () => {
+    render(
+      <DiscordConnectionCardView
+        {...viewProps}
+        status={{ ...NOT_LINKED, configured: false, missingConfig: ["DISCORD_CLIENT_ID"] }}
+      />,
+    );
+    expect(screen.getByTestId("discord-not-configured")).toBeTruthy();
+    // Offering Connect against a deployment with no credentials is a dead end.
+    expect(screen.queryByTestId("discord-connect-button")).toBeNull();
+  });
+
+  it("renders the loading and could-not-read states", () => {
+    const { unmount } = render(
+      <DiscordConnectionCardView {...viewProps} isLoading status={null} />,
+    );
+    expect(screen.getByTestId("discord-loading")).toBeTruthy();
+    unmount();
+    render(<DiscordConnectionCardView {...viewProps} loadFailed status={null} />);
+    expect(screen.getByTestId("discord-load-failed")).toBeTruthy();
+    // Never a Connect button on an unknown state: an already-linked user
+    // clicking it can only end at already_linked.
+    expect(screen.queryByTestId("discord-connect-button")).toBeNull();
+  });
+
+  it("states the REAL consequence of disconnecting, and not a scarier one", () => {
+    render(
+      <DiscordConnectionCardView {...viewProps} status={LINKED} confirmingDisconnect />,
+    );
+    const text = screen.getByTestId("discord-disconnect-confirm").textContent ?? "";
+    // What actually breaks: the bot cannot resolve the slash-command caller.
+    expect(text).toMatch(/\/remind/);
+    expect(text).toMatch(/\/note/);
+    // What does NOT break, said out loud rather than left to fear: the digest
+    // and alert pings go to a channel and are not keyed on this link.
+    expect(text).toMatch(/not affected/i);
+    // And the reason unlink exists at all.
+    expect(text).toMatch(/frees this discord account/i);
+    expect(text).not.toMatch(/[—–]/);
+  });
+});
+
+describe("DiscordConnectionCard behaviour", () => {
+  const origLocation = window.location;
+
+  beforeEach(() => {
+    search = "";
+    replace.mockReset();
+    toastSuccess.mockReset();
+    toastError.mockReset();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      writable: true,
+      value: { ...origLocation, href: "https://app.example.com/settings" },
+    });
+  });
+  afterEach(() => {
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      writable: true,
+      value: origLocation,
+    });
+    vi.unstubAllGlobals();
+  });
+
+  function stubFetch(impl: (url: string, init?: RequestInit) => unknown) {
+    const fn = vi.fn(async (url: string, init?: RequestInit) => {
+      const body = impl(url, init);
+      // safeJson() reads res.text() and parses it, so a stub with only json()
+      // silently yields null and the card falls into its load-failed branch.
       return {
         ok: true,
         status: 200,
-        text: async () => JSON.stringify(linkStatus),
+        text: async () => JSON.stringify(body),
       } as unknown as Response;
-    }
-    if (url.startsWith("/api/discord/auto-edit-gate")) {
-      return {
-        ok: true,
-        json: async () =>
-          opts.gate ?? {
-            allowed: true,
-            reason: "member",
-            message: "You're in the Ripple Discord. Auto-editing is available.",
-            joinUrl: "https://discord.gg/example",
-            actionLabel: "Open Discord",
-            userActionable: false,
-          },
-      } as unknown as Response;
-    }
-    throw new Error(`unexpected fetch: ${url}`);
-  });
-  vi.stubGlobal("fetch", f);
-  return f;
-}
+    });
+    vi.stubGlobal("fetch", fn);
+    return fn;
+  }
 
-beforeEach(() => {
-  vi.clearAllMocks();
-  cleanup();
-  currentSearch = new URLSearchParams("");
-});
-
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-});
-
-describe("the unlinked state — the affordance that did not exist", () => {
-  it("offers a Connect Discord control", async () => {
-    stubFetch(UNLINKED);
+  it("sends Connect through the server route that mints the signed state", async () => {
+    stubFetch(() => NOT_LINKED);
     render(<DiscordConnectionCard />);
     const btn = await screen.findByTestId("discord-connect-button");
-    expect(btn.textContent).toContain("Connect Discord");
+    await userEvent.click(btn);
+    // A client-built discord.com URL would carry no state at all, and a fetch()
+    // would follow the 302 into an opaque CORS failure.
+    expect(window.location.href).toBe("/api/oauth/discord/link");
+    expect(window.location.href).not.toMatch(/discord\.com/);
   });
 
-  it("navigates to the LINK route (a full navigation, not a fetch)", async () => {
-    // The route answers 302 -> discord.com; fetch() would follow it into an
-    // opaque CORS failure, so this must be a location assignment.
-    stubFetch(UNLINKED);
-    const assigned: string[] = [];
-    Object.defineProperty(window, "location", {
-      configurable: true,
-      value: {
-        get href() {
-          return "https://app/settings";
-        },
-        set href(v: string) {
-          assigned.push(v);
-        },
-      },
-    });
+  it("shows the outcome from ?discord= once, then strips the param", async () => {
+    search = "discord=already_linked&tab=creator";
+    stubFetch(() => NOT_LINKED);
     render(<DiscordConnectionCard />);
-    fireEvent.click(await screen.findByTestId("discord-connect-button"));
-    expect(assigned).toEqual(["/api/oauth/discord/link"]);
-  });
-
-  it("does NOT ask Discord about a membership it cannot have", async () => {
-    const f = stubFetch(UNLINKED);
-    render(<DiscordConnectionCard />);
-    await screen.findByTestId("discord-connect-button");
-    const urls = f.mock.calls.map((c) => c[0] as string);
-    expect(urls.some((u) => u.startsWith("/api/discord/auto-edit-gate"))).toBe(false);
-  });
-
-  it("says the deployment is not switched on INSTEAD of offering a dead button", async () => {
-    stubFetch({ ...UNLINKED, configured: false, missingConfig: ["DISCORD_CLIENT_ID"] });
-    render(<DiscordConnectionCard />);
-    await screen.findByTestId("discord-not-configured");
-    expect(screen.queryByTestId("discord-connect-button")).toBeNull();
-  });
-});
-
-describe("the linked state — why people link three times", () => {
-  it("says CONNECTED, with the date, and shows no Connect button", async () => {
-    stubFetch(LINKED);
-    render(<DiscordConnectionCard />);
-    const panel = await screen.findByTestId("discord-linked-state");
-    expect(panel.textContent).toMatch(/Discord account connected/i);
-    expect(panel.textContent).toMatch(/Connected on August 5, 2026/);
-    expect(screen.queryByTestId("discord-connect-button")).toBeNull();
-  });
-
-  it("shows WHICH Discord account, so a wrong link is identifiable", async () => {
-    stubFetch(LINKED);
-    render(<DiscordConnectionCard />);
-    const panel = await screen.findByTestId("discord-linked-state");
-    expect(panel.textContent).toContain("222222222222222222");
-  });
-
-  it("renders no membership panel for a creator who IS in the guild", async () => {
-    stubFetch(LINKED);
-    render(<DiscordConnectionCard />);
-    await screen.findByTestId("discord-linked-state");
+    const notice = await screen.findByTestId("discord-link-notice");
+    expect(notice.getAttribute("data-status")).toBe("already_linked");
+    // The unrelated query survives; only ours is removed, so a refresh does not
+    // re-announce a stale outcome.
     await waitFor(() =>
-      expect(screen.queryByTestId("auto-edit-gate-notice")).toBeNull(),
+      expect(replace).toHaveBeenCalledWith("/settings?tab=creator", {
+        scroll: false,
+      }),
     );
   });
 
-  it("surfaces the SERVER's sentence when linked but not in the guild", async () => {
-    stubFetch(LINKED, {
-      gate: {
-        allowed: false,
-        reason: "not_in_guild",
-        message: "Join the server with the account you connected and it'll unlock.",
-        joinUrl: "https://discord.gg/example",
-        actionLabel: "Join the Discord",
-        userActionable: true,
-      },
-    });
+  it("renders nothing for a hand-typed ?discord= value", async () => {
+    search = "discord=lol";
+    stubFetch(() => NOT_LINKED);
     render(<DiscordConnectionCard />);
-    await screen.findByText(/Join the server with the account you connected/i);
+    await screen.findByTestId("discord-connect-button");
+    expect(screen.queryByTestId("discord-link-notice")).toBeNull();
+  });
+
+  it("disconnects only after a second click, and sends the confirm body", async () => {
+    const fetchFn = stubFetch((_url, init) =>
+      init?.method === "DELETE" ? NOT_LINKED : LINKED,
+    );
+    render(<DiscordConnectionCard />);
+    await userEvent.click(await screen.findByTestId("discord-disconnect-button"));
+    // First click only opens the confirmation: nothing has been sent.
     expect(
-      screen.getByRole("link", { name: /join the discord/i }).getAttribute("href"),
-    ).toBe("https://discord.gg/example");
-  });
-});
+      fetchFn.mock.calls.some(([, init]) => (init as RequestInit)?.method === "DELETE"),
+    ).toBe(false);
 
-describe("disconnect — the undo the backend had no route for", () => {
-  it("is TWO-STEP: the first press only asks", async () => {
-    const f = stubFetch(LINKED);
-    render(<DiscordConnectionCard />);
-    fireEvent.click(await screen.findByRole("button", { name: /^disconnect$/i }));
-    await screen.findByTestId("discord-disconnect-confirm");
-    expect(f.mock.calls.some((c) => (c[1] as RequestInit | undefined)?.method === "DELETE")).toBe(
-      false,
-    );
-  });
+    await userEvent.click(screen.getByTestId("discord-disconnect-confirm-button"));
+    await waitFor(() => expect(toastSuccess).toHaveBeenCalled());
 
-  it("can be cancelled without touching anything", async () => {
-    const f = stubFetch(LINKED);
-    render(<DiscordConnectionCard />);
-    fireEvent.click(await screen.findByRole("button", { name: /^disconnect$/i }));
-    fireEvent.click(await screen.findByRole("button", { name: /cancel/i }));
-    await waitFor(() =>
-      expect(screen.queryByTestId("discord-disconnect-confirm")).toBeNull(),
+    const del = fetchFn.mock.calls.find(
+      ([, init]) => (init as RequestInit)?.method === "DELETE",
     );
-    expect(f.mock.calls.some((c) => (c[1] as RequestInit | undefined)?.method === "DELETE")).toBe(
-      false,
-    );
-  });
-
-  it("sends DELETE with the confirmation the route demands", async () => {
-    const f = stubFetch(LINKED);
-    render(<DiscordConnectionCard />);
-    fireEvent.click(await screen.findByRole("button", { name: /^disconnect$/i }));
-    fireEvent.click(await screen.findByRole("button", { name: /yes, disconnect/i }));
-    await waitFor(() => {
-      const del = f.mock.calls.find(
-        (c) => (c[1] as RequestInit | undefined)?.method === "DELETE",
-      );
-      expect(del).toBeTruthy();
-      expect(del![0]).toBe("/api/discord/link");
-      expect(JSON.parse((del![1] as RequestInit).body as string)).toEqual({
-        confirm: "DISCONNECT",
-      });
+    expect(del?.[0]).toBe("/api/discord/link");
+    expect(JSON.parse((del?.[1] as RequestInit).body as string)).toEqual({
+      confirm: "DISCONNECT",
     });
+    // The card flips to not-connected from the response, with no refetch.
+    await waitFor(() => expect(screen.getByTestId("discord-not-connected")).toBeTruthy());
   });
 
-  it("flips the card back to the Connect affordance on success", async () => {
-    stubFetch(LINKED);
+  it("shows the could-not-read state when the status request fails", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          ({ ok: false, status: 503, text: async () => "" }) as unknown as Response,
+      ),
+    );
     render(<DiscordConnectionCard />);
-    fireEvent.click(await screen.findByRole("button", { name: /^disconnect$/i }));
-    fireEvent.click(await screen.findByRole("button", { name: /yes, disconnect/i }));
-    await screen.findByTestId("discord-connect-button");
-    expect(toastSuccess).toHaveBeenCalled();
-  });
-
-  it("keeps the linked state and tells the user when the DELETE fails", async () => {
-    stubFetch(LINKED, { deleteOk: false, deleteResponse: { error: "nope" } });
-    render(<DiscordConnectionCard />);
-    fireEvent.click(await screen.findByRole("button", { name: /^disconnect$/i }));
-    fireEvent.click(await screen.findByRole("button", { name: /yes, disconnect/i }));
-    await waitFor(() => expect(toastError).toHaveBeenCalledWith("nope"));
-    expect(screen.getByTestId("discord-linked-state")).toBeTruthy();
-  });
-});
-
-describe("the nine callback statuses — /settings?discord=<status>", () => {
-  it("renders a DISTINCT notice for every one of them", async () => {
-    const seen = new Set<string>();
-    for (const status of DISCORD_LINK_STATUSES) {
-      cleanup();
-      currentSearch = new URLSearchParams(`discord=${status}`);
-      stubFetch(status === "linked" ? LINKED : UNLINKED);
-      render(<DiscordConnectionCard />);
-      const notice = await screen.findByTestId("discord-link-notice");
-      expect(notice.getAttribute("data-status")).toBe(status);
-      const expected = describeDiscordLinkStatus(status);
-      expect(notice.textContent).toContain(expected.title);
-      expect(notice.textContent).toContain(expected.message);
-      expect(seen.has(notice.textContent ?? ""), `${status} duplicates another`).toBe(false);
-      seen.add(notice.textContent ?? "");
-    }
-    expect(seen.size).toBe(DISCORD_LINK_STATUSES.length);
-  });
-
-  it("reads `denied` and `not_configured` COMPLETELY differently", async () => {
-    // The owner's explicit ask: a cancelled consent screen and an
-    // unconfigured deployment must not say the same thing.
-    currentSearch = new URLSearchParams("discord=denied");
-    stubFetch(UNLINKED);
-    render(<DiscordConnectionCard />);
-    const denied = await screen.findByTestId("discord-link-notice");
-    const deniedText = denied.textContent ?? "";
-    expect(denied.getAttribute("data-tone")).toBe("info");
-    // A cancelled flow is retryable…
-    expect(denied.querySelector("button")).toBeTruthy();
-
-    cleanup();
-    currentSearch = new URLSearchParams("discord=not_configured");
-    stubFetch({ ...UNLINKED, configured: false, missingConfig: ["DISCORD_CLIENT_ID"] });
-    render(<DiscordConnectionCard />);
-    const unconfigured = await screen.findByTestId("discord-link-notice");
-    expect(unconfigured.textContent).not.toBe(deniedText);
-    expect(unconfigured.getAttribute("data-tone")).toBe("danger");
-    // …an unconfigured deployment is NOT: a retry would fail identically.
-    expect(unconfigured.querySelector("button")).toBeNull();
-  });
-
-  it("CONSUMES the param, so a refresh does not re-announce a stale outcome", async () => {
-    currentSearch = new URLSearchParams("discord=linked");
-    stubFetch(LINKED);
-    render(<DiscordConnectionCard />);
-    await screen.findByTestId("discord-link-notice");
-    expect(replace).toHaveBeenCalledWith("/settings", { scroll: false });
-  });
-
-  it("strips ONLY its own param, leaving the rest of the query intact", async () => {
-    currentSearch = new URLSearchParams("tab=billing&discord=denied");
-    stubFetch(UNLINKED);
-    render(<DiscordConnectionCard />);
-    await screen.findByTestId("discord-link-notice");
-    expect(replace).toHaveBeenCalledWith("/settings?tab=billing", { scroll: false });
-  });
-
-  it("renders NOTHING for an absent or hand-typed status", async () => {
-    for (const q of ["", "discord=", "discord=lol", "discord=LINKED"]) {
-      cleanup();
-      vi.clearAllMocks();
-      currentSearch = new URLSearchParams(q);
-      stubFetch(UNLINKED);
-      render(<DiscordConnectionCard />);
-      await screen.findByTestId("discord-connect-button");
-      expect(screen.queryByTestId("discord-link-notice"), q).toBeNull();
-      // An unrecognised value is left alone rather than rewritten.
-      expect(replace, q).not.toHaveBeenCalled();
-    }
+    expect(await screen.findByTestId("discord-load-failed")).toBeTruthy();
   });
 });

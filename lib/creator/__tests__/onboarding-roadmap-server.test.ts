@@ -85,6 +85,7 @@ function seedCounts(counts: {
   driveFolders?: number;
   /** Live connected accounts, ANY campaign — feeds the "accounts" roadmap step, NOT the partner-call gate. */
   accounts?: number;
+  joined?: number;
   plannedPosts?: number;
   publishedPosts?: number;
 }) {
@@ -99,12 +100,14 @@ function seedCounts(counts: {
       counts.boostedCampaignsAwaitingCall ?? counts.boostedCampaignsMissingAccounts ?? 0,
     );
   mocks.prisma.driveWatchFolder.count.mockResolvedValue(counts.driveFolders ?? 0);
-  // ONE `connectedAccount.count` call — the GLOBAL "accounts" step count.
-  // The partner-call escape hatch no longer touches this model at all, which
-  // is itself part of the fix: bug 1 (a shared count between the two
-  // questions) is now structurally impossible, not just avoided by
-  // discipline.
-  mocks.prisma.connectedAccount.count.mockResolvedValue(counts.accounts ?? 0);
+  mocks.prisma.connectedAccount.count.mockImplementation(
+    (arg: { where?: { campaignId?: unknown } }) => {
+      if (arg?.where && "campaignId" in (arg.where ?? {})) {
+        return Promise.resolve(counts.joined ?? 0);
+      }
+      return Promise.resolve(counts.accounts ?? 0);
+    },
+  );
   mocks.prisma.scheduledPost.count.mockReset();
   mocks.prisma.scheduledPost.count
     .mockResolvedValueOnce(counts.plannedPosts ?? 0)
@@ -236,7 +239,7 @@ describe("loadCreatorOnboardingSignals", () => {
   });
 
   it.each(["PRO", "MAX", "ADMIN"] as const)(
-    "sets requiresDrive FALSE for %s plan (was true)",
+    "sets requiresDrive true for %s plan",
     async (plan) => {
       seedPlan(plan, false);
       const signals = await loadCreatorOnboardingSignals(USER_ID);

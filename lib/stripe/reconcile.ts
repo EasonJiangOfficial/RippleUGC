@@ -48,7 +48,7 @@ export interface ReconciliationReport {
 export function expectedPlanFromStatus(
   status: Stripe.Subscription.Status,
   priceId?: string | null,
-): "LITE" | "PRO" | "MAX" | "FREE" | null {
+): "PRO" | "MAX" | "FREE" | null {
   switch (status) {
     case "active":
     case "trialing":
@@ -124,11 +124,6 @@ export async function runStripeReconciliation(): Promise<ReconciliationReport> {
     if (!isStripeSubscriptionId(user.stripeSubscriptionId)) {
       continue;
     }
-    // (Q17) An ULTRA skip used to sit here, mirroring the webhook's
-    // `preserveUltra`: an operator-granted Ultra user holding a legacy PRO/MAX
-    // sub would otherwise flag a "divergence" every day. Both are gone with the
-    // tier — the webhook no longer preserves anything, so the reconciler has
-    // nothing to mirror.
     report.scanned += 1;
 
     let subscription: Stripe.Subscription;

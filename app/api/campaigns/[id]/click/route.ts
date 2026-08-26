@@ -31,11 +31,11 @@ async function postHandler(
 
   const campaign = await loadCampaign(id);
   if (!campaign || campaign.userId !== userId) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
   if (!isSponsoredCampaignCard(campaign)) {
     return NextResponse.json(
-      { error: "Not a sponsored campaign" },
+      { error: "Not a sponsored UGC deal" },
       { status: 400 },
     );
   }
@@ -57,7 +57,7 @@ export async function GET(
 
   const campaign = await loadCampaign(id);
   if (!campaign || campaign.userId !== userId) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
   if (!isSponsoredCampaignCard(campaign)) {
     return NextResponse.json({ eligible: false, totalClicks: 0, yourClicks: 0 });

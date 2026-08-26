@@ -17,15 +17,23 @@
  * suppressed.
  *
  * Team / Editors / VAs are staff chrome: they render on the Team members
- * tab, not the Creators tab, and creator-role sessions never see those
- * three in nav even when the toggle is on ({@link sessionSeesStaffNav}).
+ * tab, not the Creators tab, and a session with NO org staff seat never sees
+ * those three in nav even when the toggle is on ({@link sessionSeesStaffNav}).
  *
- * "dashboard"/"creators" are deliberately NEVER listed here (load-bearing
- * navigation). Settings is not a navbar row on the community nav (profile
- * menu only), so it has no toggle. Creator program tabs (roadmap /
- * opportunities / to-dos) are toggled on the Creators navbar via their
- * existing kill keys, not this hideable list. Alerts stays on leader nav.
+ * "dashboard"/"creators"/"settings" are deliberately NEVER listed here
+ * (load-bearing navigation) — the Creators tab can never remove them. The
+ * Team members tab CAN hide them per staff seat, through the separate
+ * `staff:<role>:<key>` list in lib/org/staff-role-visibility.ts — EXCEPT
+ * `settings` for the "Owners & Managers" group, which is refused outright
+ * (OWNER_GROUP_UNHIDEABLE_NAV_KEYS) because that group contains the owner and
+ * an owner who hid Settings could never unhide anything. The profile-menu
+ * Settings link is unaffected either way, so no seat is ever locked out.
+ * Creator program tabs (roadmap / opportunities / to-dos) are toggled on the
+ * Creators navbar via their existing kill keys, not this hideable list.
+ * Alerts stays on leader nav.
  */
+
+import { staffRoleFromSeat } from "@/lib/org/staff-role-visibility";
 
 export interface HideableNavItem {
   /** Stable key — must match the `key` on the corresponding
@@ -48,18 +56,42 @@ export const STAFF_NAV_KEYS: ReadonlySet<string> = new Set(
 
 /**
  * True when this session may see Team / Editors / VAs in org nav (and hit
- * those routes). Org accounts (role BRAND) and coach-only staff
- * (isCoachingAccount) may. Creator-role sessions — including a creator who
- * also sits on a staff team — may not.
+ * those routes).
+ *
+ * The question is "does this viewer hold an org STAFF SEAT", NOT "what is
+ * their primary role". Three ways to qualify:
+ *   - the org's own account (role BRAND),
+ *   - an auto-provisioned coach-only account (isCoachingAccount), or
+ *   - a real `BrandTeamMember` seat — OWNER / MANAGER / HEAD_EDITOR / EDITOR /
+ *     VA — carried on `staffSeat`.
+ *
+ * The third case is what this used to miss: a community OWNER whose primary
+ * role is CREATOR (they created the community from a creator account, so they
+ * are neither role BRAND nor auto-provisioned) returned false, and
+ * `stripStaffNavForCreators` then removed Team / Editors / VAs from their own
+ * nav. The two now agree.
+ *
+ * Seeing the chrome is not the same as keeping it: the per-seat Team-members
+ * toggles still run afterwards (`staffNavHiddenForRole`), and the OWNER IS NO
+ * LONGER EXEMPT there — OWNER and MANAGER are one group and its toggles change
+ * the owner's own nav (see lib/org/staff-role-visibility.ts). A session with NO
+ * seat at all (a plain creator) still returns false, so staff chrome never
+ * leaks to a non-staff account.
+ *
+ * `staffSeat` is the raw `BrandTeamMember.role` string; it is mapped through
+ * the SAME {@link staffRoleFromSeat} the visibility toggles use, so an unknown
+ * or absent seat value grants nothing (fail closed) and the two can never
+ * disagree about what counts as a seat.
  */
 export function sessionSeesStaffNav(user?: {
   role?: string;
   isCoachingAccount?: boolean;
+  staffSeat?: string | null;
 } | null): boolean {
   if (!user) return false;
   if (user.role === "BRAND") return true;
   if (user.isCoachingAccount === true) return true;
-  return false;
+  return staffRoleFromSeat(user.staffSeat) !== null;
 }
 
 export function withoutStaffNavItems(
@@ -72,6 +104,7 @@ export function withoutStaffNavItems(
  *  `brandNavigation`). Order matches the nav's own top-to-bottom order. */
 export const BRAND_HIDEABLE_NAV_ITEMS: HideableNavItem[] = [
   { key: "course", label: "Course" },
+  { key: "recorded-calls", label: "Group calls" },
   { key: "resources", label: "Resources" },
   { key: "payments", label: "Creator Payments" },
   ...STAFF_HIDEABLE_NAV_ITEMS,
@@ -86,6 +119,7 @@ export const BRAND_HIDEABLE_NAV_ITEMS: HideableNavItem[] = [
  */
 export const COMMUNITY_HIDEABLE_NAV_ITEMS: HideableNavItem[] = [
   { key: "course", label: "Course" },
+  { key: "recorded-calls", label: "Group calls" },
   { key: "resources", label: "Resources" },
   { key: "leaderboard", label: "Leaderboard" },
   ...STAFF_HIDEABLE_NAV_ITEMS,

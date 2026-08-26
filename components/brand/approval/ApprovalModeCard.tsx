@@ -141,9 +141,9 @@ export function ApprovalModeCard() {
 
   return (
     <GlassCard>
-      <div className="mb-6 flex items-center gap-3 border-b border-themed pb-4">
-        <ShieldCheck className="h-5 w-5 text-[var(--color-primary)]" />
-        <h2 className="text-heading-3 text-themed">Post Approval</h2>
+      <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
+        <ShieldCheck className="h-5 w-5 text-[var(--color-success)]" />
+        <h2 className="text-base font-semibold text-themed">Post Approval</h2>
       </div>
 
       <div className="space-y-5">
@@ -153,7 +153,7 @@ export function ApprovalModeCard() {
           tone="emerald"
           testId="require-approval-toggle"
           label="Require approval before publishing"
-          description="When on, every creator posting to your campaign is held for your review before it publishes. Creators on this campaign can't opt out."
+          description="When on, every creator posting to your UGC deal is held for your review before it publishes. Creators on this UGC deal can't opt out."
         />
 
         {requireApproval && (
@@ -177,8 +177,8 @@ export function ApprovalModeCard() {
                     // spec gives tables. No tinted fill, no rounded chip.
                     className={`flex items-center gap-2 border px-3 py-2.5 text-body-sm font-medium transition-colors duration-state ease-state ${
                       active
-                        ? "border-[var(--color-primary)] bg-[var(--sel)] text-themed shadow-[inset_2px_0_0_var(--color-primary)]"
-                        : "border-[var(--border-strong)] text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed"
+                        ? "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]"
+                        : "border-themed text-themed-muted hover:text-themed hover:bg-themed-hover"
                     }`}
                   >
                     <Icon className="h-4 w-4 shrink-0" />

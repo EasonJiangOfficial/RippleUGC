@@ -93,7 +93,7 @@ export function PlannerViewMenu({
           type="button"
           aria-label={ariaLabel}
           data-testid="planner-view-control"
-          className="group/view inline-flex min-w-0 items-center gap-1.5 rounded-xl border border-themed bg-black/5 px-2.5 py-2 text-sm text-themed transition-colors hover:bg-black/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] data-[state=open]:bg-black/10 dark:bg-white/5 dark:hover:bg-white/10 dark:data-[state=open]:bg-white/10"
+          className="group/view inline-flex min-w-0 items-center gap-1.5 rounded-xl border border-themed bg-[var(--surface-secondary)] px-2.5 py-2 text-sm text-themed transition-colors hover:bg-[var(--surface-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] data-[state=open]:bg-[var(--surface-hover)]"
         >
           <SlidersHorizontal
             className="h-4 w-4 shrink-0 text-themed-dim"
@@ -125,7 +125,7 @@ export function PlannerViewMenu({
                 </DropdownMenuRadioItem>
               ))}
             </DropdownMenuRadioGroup>
-            <DropdownMenuSeparator className="bg-black/10 dark:bg-white/10" />
+            <DropdownMenuSeparator className="bg-[var(--surface-secondary)]" />
             <DropdownMenuLabel className="text-[11px] font-semibold uppercase tracking-wider text-themed-dim">
               Sort
             </DropdownMenuLabel>
@@ -139,7 +139,7 @@ export function PlannerViewMenu({
                 </DropdownMenuRadioItem>
               ))}
             </DropdownMenuRadioGroup>
-            <DropdownMenuSeparator className="bg-black/10 dark:bg-white/10" />
+            <DropdownMenuSeparator className="bg-[var(--surface-secondary)]" />
           </>
         )}
         <DropdownMenuLabel className="text-[11px] font-semibold uppercase tracking-wider text-themed-dim">

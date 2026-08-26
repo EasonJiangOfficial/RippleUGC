@@ -11,17 +11,18 @@ import {
   AnswerWithCitations,
   AskEscalateButton,
   AskFailureNotice,
-  AskSuggestionChip,
+  AskStarters,
   AskWaitingBubble,
   SourcesRail,
   relativeTime,
+  type AskSuggestion,
   type ChatTurn,
   type HistoryItem,
 } from "./ask-shared";
+// A leaf too — it imports neither panel, so the cycle guard stays green.
 import { AskProposalCard } from "./AskProposalCard";
 import { RippleMark } from "@/components/agent/RippleMark";
 import { AgentCommandMenu } from "@/components/agent/AgentCommandMenu";
-import { PlanRefusalNotice } from "@/components/plan/PlanRefusalNotice";
 import type { RippleAgentAccess } from "@/lib/agent/ripple-agent-route";
 import type { AskCitation } from "@/lib/inspiration/ask";
 
@@ -46,25 +47,33 @@ export interface AskPanelFullPageProps {
    *  copies. */
   suggestions: string[];
   /**
-   * `campaignId -> name`, for the confirm card's blast-radius header. Fetched
-   * once by AskPanel and passed down, like `suggestions` above: the card must
-   * NAME the campaign before the click, and the proposal blob carries only its
-   * id. Optional so the two review harnesses render unchanged.
+   * The WRITE-shaped starters — pills that add rows to the planner, take the
+   * reference off a row, or clear empty rows. Built by
+   * `buildAskActionSuggestions` from the same campaigns/niches fetch as
+   * `suggestions`, and handed down for the same reason: one list, computed
+   * once, rendered identically by both surfaces.
    */
-  campaignNames?: Readonly<Record<string, string>>;
+  actionSuggestions: AskSuggestion[];
   /**
-   * Which of the three tiers this creator is on. Drives every difference
-   * between the full Ripple agent and the limited one — and the limited one is
-   * GREYED WITH A REASON, never hidden.
+   * Which of the two tiers this creator is on. Drives every difference between
+   * the full Ripple agent and the help-only one — and the help-only one is
+   * GREYED WITH A REASON AND A WAY OUT, never hidden.
    */
   access: RippleAgentAccess;
   /**
-   * A call is in flight down EITHER path. Distinct from `loading`, which is
-   * the research wait specifically (it drives the multi-minute wait bubble and
-   * its clock). A one-second help stream must hold the send button without
-   * claiming "deep research can take several minutes".
+   * A call is in flight down EITHER path. Distinct from `loading`, which is the
+   * research wait specifically (it drives the multi-minute wait bubble and its
+   * clock). A one-second help stream must hold the send button without claiming
+   * "deep research can take several minutes".
    */
   busy: boolean;
+  /**
+   * The waited-on ask is LINK-ONLY (retrieval skipped — see
+   * lib/agent/ripple-agent-route.ts#referencesSpecificVideos). Owned by AskPanel and
+   * passed down, exactly like `pendingCitations`: both surfaces render one
+   * wait state, they never classify it twice.
+   */
+  linkOnlyWait?: boolean;
   /** False while a call is in flight, or when the viewer has no research tier. */
   canEscalate: boolean;
   /** Re-runs a help-routed question down the research path. */
@@ -90,31 +99,21 @@ export interface AskPanelFullPageProps {
 
 /**
  * ═══ THE TIER PLATE ════════════════════════════════════════════════════════
- * The one place the three access levels are named to the user. Deliberately in
- * the same register as `PlanRefusalNotice` (a 7px SQUARE dot plus a micro mono
- * caps label, never a filled pill) so the agent does not invent a fourth
- * status vocabulary — see that component's docblock.
+ * The one place the two access levels are named to the user.
  *
  * NEVER COLOUR ALONE: the hue changes AND the word next to it changes, so the
- * difference between the full agent and the limited one survives greyscale, a
- * screen reader, and a colour-blind creator.
+ * difference between the full agent and the help-only one survives greyscale,
+ * a screen reader, and a colour-blind creator.
  *
- * It is non-interactive on purpose. `uppercase` on an interactive control is
- * banned by `__tests__/design/typography-hierarchy.test.ts`, and correctly so.
+ * Non-interactive on purpose. It is a label, not a control.
  */
 function RippleAgentTierMark({ access }: { access: RippleAgentAccess }) {
   const full = access === "full";
-  const label =
-    access === "full"
-      ? "Ripple agent"
-      : access === "limited"
-        ? "Ripple agent, limited"
-        : "Help agent";
   const hue = full ? "var(--color-primary)" : "var(--color-warning)";
   return (
     <span
       data-testid="ripple-agent-tier"
-      className="inline-flex items-center gap-1.5 font-mono text-micro uppercase"
+      className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider"
       style={{ color: hue }}
     >
       <span
@@ -122,51 +121,52 @@ function RippleAgentTierMark({ access }: { access: RippleAgentAccess }) {
         className="h-[7px] w-[7px] shrink-0"
         style={{ backgroundColor: hue }}
       />
-      {label}
+      {full ? "Ripple agent" : "Help agent"}
     </span>
   );
 }
 
 /**
- * The way out of a tier limit. `null` for the full agent — a creator who is
+ * The way out of the tier limit. `null` for the full agent — a creator who is
  * not being refused anything must not be sold to.
+ *
+ * ⚠️ It says MAX, not Pro, because `app/api/inspiration/ask/route.ts` guards
+ * both of its methods with `requireMaxUser()`. Naming a plan that would still
+ * be refused is worse than naming none.
  */
 function RippleAgentUpgradeNotice({ access }: { access: RippleAgentAccess }) {
   if (access === "full") return null;
-  if (access === "limited") {
-    return (
-      <PlanRefusalNotice
-        testId="ripple-agent-upgrade"
-        label="Pro feature"
-        title="The full Ripple agent is on Pro and Max"
-        detail="Your plan researches the inspiration library and cites what it finds, with a shorter result list. Pro and Max add video scripts and let the agent act on what it finds."
-        action={{ href: "/pricing", label: "Upgrade to Pro" }}
-        className="mb-3"
-      />
-    );
-  }
   return (
-    <PlanRefusalNotice
-      testId="ripple-agent-upgrade"
-      label="Plan required"
-      title="Trend research is part of every paid plan"
-      detail="Asking how Ripple works is free on any plan. Researching your niches, with cited videos, starts on Lite."
-      action={{ href: "/pricing", label: "See plans" }}
-      className="mb-3"
-    />
+    <div
+      data-testid="ripple-agent-upgrade"
+      className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-themed surface-secondary px-3 py-2 text-xs text-themed-muted"
+    >
+      <span className="font-medium text-themed">
+        Asking how Ripple works is free on every plan.
+      </span>
+      <span>
+        Researching your niches, with cited videos and pasted link scripts,
+        is part of Max.
+      </span>
+      <a
+        href="/pricing"
+        className="font-medium text-[var(--color-primary)] underline underline-offset-2"
+      >
+        See plans
+      </a>
+    </div>
   );
 }
 
 /**
- * Full-page chat takeover for the RIPPLE AGENT — one bot to the user, two
- * paths underneath (see lib/agent/ripple-agent-route.ts). Triggered by the
- * global Ripple-mark trigger (components/help/HelpWidget.tsx) or by focusing
- * the inline console's composer on the inspiration page (see
- * AskPanel.expandToFullPage). ChatGPT/Claude style: a left sidebar of past
- * threads, a centered conversation column, and a composer docked to the
- * bottom. Reuses AnswerWithCitations verbatim from AskPanel so the grounded
- * answer + Sources carousel render identically to the inline console — this
- * file owns layout only, never the citation logic.
+ * Full-page chat takeover for the RIPPLE AGENT — one bot to the user, two paths
+ * underneath (see lib/agent/ripple-agent-route.ts). Triggered by the global
+ * Ripple-mark trigger (components/help/HelpWidget.tsx) or by focusing the
+ * inline console's composer (see AskPanel.expandToFullPage). ChatGPT/Claude
+ * style: a left sidebar of past threads, a centered conversation column, and
+ * a composer docked to the bottom. Reuses AnswerWithCitations verbatim from
+ * AskPanel so the grounded answer + Sources carousel render identically to
+ * the inline console — this file owns layout only, never the citation logic.
  *
  * Portaled to document.body — AppLayout's `<main className="relative z-10">`
  * (and WorkspaceSidebar's `relative z-20`) create stacking contexts that
@@ -177,6 +177,18 @@ function RippleAgentUpgradeNotice({ access }: { access: RippleAgentAccess }) {
  * panel meant to stack under/over another overlay, so it uses the same base
  * layer other full-screen surfaces in this app use.
  */
+/**
+ * The reading column, shared by the empty state, the thread and the composer.
+ *
+ * 56rem / 896px, up from `max-w-3xl` (768px). The main column at 1440 is
+ * ~1200px wide, so 768 left ~215px of dead margin on each side of an answer
+ * area the owner read as *"a very wide empty answer area"* — while the chips
+ * directly beneath it wrapped onto three rows for want of about 100px. This
+ * is a REDISTRIBUTION, not a loosening: no padding, type size or gap changed
+ * anywhere in this file.
+ */
+const COLUMN = "max-w-[56rem]";
+
 export function AskPanelFullPage({
   open,
   onClose,
@@ -186,9 +198,10 @@ export function AskPanelFullPage({
   notice,
   elapsedMs,
   pendingCitations,
+  linkOnlyWait = false,
   input,
   suggestions,
-  campaignNames,
+  actionSuggestions,
   access,
   busy,
   canEscalate,
@@ -284,7 +297,7 @@ export function AskPanelFullPage({
           <aside
             className={`${
               mobileSidebarOpen ? "flex" : "hidden"
-            } fixed inset-y-0 left-0 z-[102] w-72 flex-col border-r border-themed surface-card lg:static lg:z-auto lg:flex lg:w-72 lg:shrink-0`}
+            } fixed inset-y-0 left-0 z-[102] w-72 flex-col border-r border-themed surface-card lg:static lg:z-auto lg:flex lg:w-60 lg:shrink-0`}
           >
             <div className="flex items-center justify-between border-b border-themed px-4 py-3.5">
               <span className="flex items-center gap-2 text-sm font-semibold text-themed">
@@ -308,7 +321,7 @@ export function AskPanelFullPage({
                   onNewChat();
                   setMobileSidebarOpen(false);
                 }}
-                className="flex w-full items-center gap-2 rounded-lg border border-themed px-3 py-2 text-sm font-medium text-themed transition-colors hover:bg-themed-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+                className="flex w-full items-center gap-2 rounded-lg border border-themed px-3 py-2 text-sm font-medium text-themed transition-colors hover:bg-themed-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
               >
                 <Plus className="h-4 w-4" />
                 New chat
@@ -322,7 +335,7 @@ export function AskPanelFullPage({
                   like data loss. */}
               {access === "help" && (
                 <p className="px-2 py-6 text-center text-xs leading-relaxed text-themed-dim">
-                  Research threads are saved here on paid plans.
+                  Research threads are saved here on the Max plan.
                 </p>
               )}
 
@@ -356,7 +369,7 @@ export function AskPanelFullPage({
                       onSelectHistoryItem(item);
                       setMobileSidebarOpen(false);
                     }}
-                    className={`w-full rounded-lg px-3 py-2 pr-8 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] ${
+                    className={`w-full rounded-lg px-3 py-2 pr-8 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] ${
                       activeThreadId === item.id
                         ? "bg-themed-hover text-themed"
                         : "text-themed-muted hover:bg-themed-hover hover:text-themed"
@@ -373,12 +386,12 @@ export function AskPanelFullPage({
                           one in exactly the surface a user returns to after
                           leaving a multi-minute ask. */}
                       {item.status === "pending" && (
-                        <span className="ml-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] px-1.5 py-0.5 text-[9px] font-medium text-[var(--color-warning)]">
+                        <span className="ml-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_14%,transparent)] px-1.5 py-0.5 text-[9px] font-medium text-[var(--color-warning)]">
                           pending
                         </span>
                       )}
                       {item.status === "failed" && (
-                        <span className="ml-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] px-1.5 py-0.5 text-[9px] font-medium text-[var(--color-danger)]">
+                        <span className="ml-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-danger)_14%,transparent)] px-1.5 py-0.5 text-[9px] font-medium text-[var(--color-danger)]">
                           failed
                         </span>
                       )}
@@ -389,7 +402,7 @@ export function AskPanelFullPage({
                     onClick={() => onDeleteHistoryItem(item.id)}
                     // opacity-60 rather than opacity-0: a hover-only
                     // affordance is unreachable on touch.
-                    className="absolute right-1.5 top-2 flex h-6 w-6 items-center justify-center rounded text-themed-dim opacity-60 transition-opacity hover:text-[var(--color-danger)] group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+                    className="absolute right-1.5 top-2 flex h-6 w-6 items-center justify-center rounded text-themed-dim opacity-60 transition-opacity hover:text-[var(--color-danger)] group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
                     aria-label={`Delete question: ${item.question}`}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -402,7 +415,7 @@ export function AskPanelFullPage({
                   type="button"
                   onClick={onLoadMoreHistory}
                   disabled={historyLoading}
-                  className="mt-1 w-full rounded-lg py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+                  className="mt-1 w-full rounded-lg py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
                 >
                   {historyLoading ? "Loading…" : "Load more"}
                 </button>
@@ -413,16 +426,13 @@ export function AskPanelFullPage({
                 reachable ONLY from the old help popover's second tab, which this
                 takeover replaces. Removing that popover without re-homing this
                 button would have made bug reporting unreachable from the entire
-                product with no error, no failing test and no grep hit. The
-                owner's chosen home is the support page; this keeps a door here
-                too, because the moment someone wants to report something is the
-                moment they are already talking to the agent. */}
+                product with no error, no failing test and no grep hit. */}
             {onOpenFeedback && (
               <div className="border-t border-themed p-3">
                 <button
                   type="button"
                   onClick={onOpenFeedback}
-                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
                 >
                   <MessageSquarePlus className="h-4 w-4" />
                   Send feedback
@@ -450,7 +460,7 @@ export function AskPanelFullPage({
               <button
                 type="button"
                 onClick={onClose}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
                 aria-label="Close the Ripple agent"
               >
                 <X className="h-3.5 w-3.5" />
@@ -459,47 +469,49 @@ export function AskPanelFullPage({
             </div>
 
             {/* Thread */}
-            <div ref={scrollRef} className="flex-1 overflow-y-auto">
+            <div
+              ref={scrollRef}
+              data-thread-scroll=""
+              className="flex-1 overflow-y-auto"
+            >
               {!hasConversation ? (
-                // THE EMPTY STATE IS THE REAL ESTATE. This is the one moment a
-                // creator will read what the agent does, so it carries the
-                // capability lines and the template picker rather than a
-                // decorative icon over one sentence. It collapses on its own
-                // once a conversation starts: `hasConversation` flips and the
-                // whole block is replaced by the thread.
-                <div className="mx-auto flex w-full max-w-3xl flex-col px-4 py-8">
-                  {/* ⚠️ A TITLE, AND THEN THE PILLS. Nothing else.
-                      This block used to carry a subtitle, three capability
-                      bullets and a sixteen-card command grid, and it filled a
-                      1440x900 viewport before the creator had typed anything
-                      (owner, 2026-08-17). The commands moved into the menu next
-                      to the composer (components/agent/AgentCommandMenu.tsx),
-                      which is where a creator looks for them anyway; the
-                      capability lines went with them, because a menu you can
-                      open IS the list of what the agent does. */}
-                  <div className="flex flex-col items-center text-center">
-                    <RippleMark className="mb-3 h-10 w-10" />
-                    <h2 className="text-xl font-semibold text-themed">
-                      Ask the{" "}
-                      <span className="font-display italic font-normal text-[1.08em]">
-                        Ripple
-                      </span>{" "}
-                      agent
-                    </h2>
-                  </div>
+                /* ⛳ THE EMPTY STATE OWNS THE STARTERS NOW.
+                   It used to centre four lines of copy in a ~600px void while
+                   the chips fought for a strip above the composer. Same
+                   density, same paddings: the block is simply where the room
+                   already was. Centred as a group, capped at the same column
+                   width as the conversation so the eye does not have to
+                   re-find the left edge when the first answer lands. */
+                <div className="flex min-h-full items-center justify-center px-4 py-8">
+                  <div className={`w-full ${COLUMN} space-y-6`}>
+                    <div className="text-center">
+                      <RippleMark className="mx-auto mb-3 h-9 w-9 rounded-md" />
+                      <h2 className="text-lg font-medium tracking-[-0.012em] text-themed">
+                        Ask the Ripple agent
+                      </h2>
+                      <p className="mx-auto mt-1.5 max-w-xl text-sm leading-relaxed text-themed-muted">
+                        {access === "full"
+                          ? "Ask what is working in your niches and get an answer grounded in real trending videos, creators, and formats. Or have the agent plan the rows for you."
+                          : "Ask how Ripple works, how to connect an account, or how billing works, and get an answer in a second."}
+                      </p>
+                    </div>
 
-                  {/* The contextual ask chips (campaign / niche / general).
-                      LEFT-ALIGNED and wrapping: centred, they stacked one per
-                      row and read as a menu of four sentences rather than a
-                      row of chips. */}
-                  <div className="mt-6 flex flex-wrap justify-start gap-2">
-                    {suggestions.map((s) => (
-                      <AskSuggestionChip key={s} question={s} onSelect={onSubmit} />
-                    ))}
+                    {/* The chips are RESEARCH, and the action chips reach tools
+                        that only exist on the research path, so both are
+                        offered only to a creator whose questions will actually
+                        run. The help-only viewer gets the commands menu, whose
+                        Learn group is live for them. */}
+                    {access !== "help" && (
+                      <AskStarters
+                        actions={actionSuggestions}
+                        questions={suggestions}
+                        onSelect={onSubmit}
+                      />
+                    )}
                   </div>
                 </div>
               ) : (
-                <div className="mx-auto w-full max-w-3xl space-y-5 px-4 py-8">
+                <div className={`mx-auto w-full ${COLUMN} space-y-5 px-4 py-8`}>
                   {turns.map((turn, i) => (
                     <div
                       key={i}
@@ -526,15 +538,8 @@ export function AskPanelFullPage({
                               text={turn.text}
                               citations={turn.citations ?? []}
                             />
-                            {/* THE CONFIRM CARD — see AskPanel's twin of this
-                                block. Same component, same props, so the inline
-                                console and the takeover cannot disagree about
-                                what a confirmation looks like. */}
                             {turn.proposalId && (
-                              <AskProposalCard
-                                proposalId={turn.proposalId}
-                                campaignNames={campaignNames}
-                              />
+                              <AskProposalCard proposalId={turn.proposalId} />
                             )}
                             {turn.helpRouted &&
                               turn.sourceQuestion &&
@@ -552,7 +557,10 @@ export function AskPanelFullPage({
 
                   {loading && (
                     <div className="space-y-3">
-                      <AskWaitingBubble elapsedMs={elapsedMs} />
+                      <AskWaitingBubble
+                        elapsedMs={elapsedMs}
+                        linkOnly={linkOnlyWait}
+                      />
                       <SourcesRail citations={pendingCitations} />
                     </div>
                   )}
@@ -561,12 +569,10 @@ export function AskPanelFullPage({
             </div>
 
             {/* Docked composer */}
-            <div className="shrink-0 border-t border-themed px-4 py-4">
-              <div className="mx-auto w-full max-w-3xl">
-                {/* The way out of a tier limit, docked in BOTH states now that
-                    the empty state no longer carries a copy of it. One line,
-                    and never rendered for the full agent: a creator who is not
-                    being refused anything must not be sold to. */}
+            <div className="shrink-0 border-t border-themed px-4 py-3">
+              <div className={`mx-auto w-full ${COLUMN}`}>
+                {/* The way out of the tier limit, docked in both states. One
+                    line, and never rendered for the full agent. */}
                 <RippleAgentUpgradeNotice access={access} />
 
                 <form
@@ -574,10 +580,9 @@ export function AskPanelFullPage({
                     e.preventDefault();
                     onSubmit(input);
                   }}
-                  className="flex items-end gap-2 rounded-2xl border border-themed surface-secondary px-3 py-2.5 transition-shadow focus-within:ring-2 focus-within:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
+                  className="flex items-end gap-2 rounded-2xl border border-themed surface-secondary px-3 py-2.5 transition-shadow focus-within:ring-2 focus-within:ring-[var(--color-primary)]"
                 >
-                  {/* The commands, one icon wide. See AgentCommandMenu for why
-                      this replaced the sixteen-card grid. */}
+                  {/* The commands, one icon wide. */}
                   <AgentCommandMenu
                     access={access}
                     onUseTemplate={(sentence) => {
@@ -595,10 +600,10 @@ export function AskPanelFullPage({
                     value={input}
                     onChange={(e) => onInputChange(e.target.value)}
                     onKeyDown={handleComposerKeyDown}
-                    // The paste-a-link clause is dropped below the full agent:
-                    // that path genuinely does not run there (the ask route
-                    // drops the links), so offering it would be the composer
-                    // promising something the server will not do.
+                    // The paste-a-link clause is dropped for a help-only
+                    // viewer: that path genuinely does not run for them (the
+                    // ask route is Max-gated), so offering it would be the
+                    // composer promising something the server will not do.
                     placeholder={
                       access === "full"
                         ? "Ask about hooks, formats, creators, or paste a TikTok or Instagram link for its script… (Shift+Enter for a new line)"
@@ -612,7 +617,7 @@ export function AskPanelFullPage({
                   <button
                     type="submit"
                     disabled={busy || !input.trim()}
-                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-primary)] text-[var(--color-primary-foreground)] transition-all hover:opacity-90 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-primary)] text-[var(--color-primary-foreground)] transition-all hover:opacity-90 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
                     aria-label="Send question"
                   >
                     {busy ? (

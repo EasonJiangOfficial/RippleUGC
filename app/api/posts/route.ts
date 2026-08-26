@@ -8,20 +8,18 @@ import { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
 import {
-  scopeControlledCampaignIds,
+  scopeRowAdmission,
   connectedAccountScopeWhere,
 } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
-import { createScheduledPostRow } from "@/lib/scheduling/create";
-import { isScheduleCreditsRefusedError } from "@/lib/scheduling/hooks";
-import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
+import { postQueue, enqueuePostReminder } from "@/lib/queue";
 import {
-  enqueueScheduledPublish,
-  ExternalSheetHandoffError,
-} from "@/lib/scheduling/enqueue";
-import { canCreatePost, effectivePlan, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
-import { requireLinkedAccountCampaign } from "@/lib/posts/require-linked-account-campaign";
-import { createManagedUltraPost, isVaGridManaged } from "@/lib/ultra/snap-schedule";
+  isPostingPaused,
+  POSTING_PAUSED_STATUS,
+  postingPausedResponseBody,
+} from "@/lib/posting/maintenance";
+import type { PublishJobData } from "@/lib/queue";
+import { canCreatePost, incrementPostUsage, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getPublicUrlSafe } from "@/lib/media/safe-url";
 import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
@@ -30,14 +28,14 @@ import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { TERMINAL_PHASES } from "@/lib/planner/creative-phase";
 import { comparePlannerWireOrder } from "@/lib/planner/wire-order";
 import { PLANNER_ROW_CAP, PLANNER_HIDDEN_HEADER } from "@/lib/planner/window";
-import {
-  MANAGED_FULFILMENT_SELECT,
-  type ManagedFulfilmentUser,
-} from "@/lib/va/managed-creator";
+import { shouldScheduleWarmupAtCreation } from "@/lib/posts/warmup-gate";
 import { postNeedsApproval } from "@/lib/approval/gate";
+import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
 import { notifyApprovalRequest } from "@/lib/messaging";
-import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
-import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
+import {
+  isCreatorScopedCampaign,
+  plannableCampaignWhere,
+} from "@/lib/campaigns/creator-scope";
 import { syncReviewLinkForPostSafe } from "@/lib/review-link/auto-mint";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
@@ -45,18 +43,7 @@ import {
   buildReviewLinkSurface,
   REVIEW_LINK_RAW_COLUMNS,
 } from "@/lib/review-link/surface";
-import {
-  batchOperationKey,
-  beginBatchOperation,
-  claimBatchOperation,
-  readBatchOperation,
-  releaseBatchOperation,
-} from "@/lib/idempotency/batch-operations";
-import {
-  findBatchOperation,
-  isDuplicateBatchOperation,
-  recordBatchOperation,
-} from "@/lib/idempotency/batch-operation-record";
+import { formatHandle } from "@/lib/platform-display";
 
 const createSchema = z.object({
   /**
@@ -152,7 +139,19 @@ const createSchema = z.object({
    * batch import, AddToPlannerSlideout, and every script — none of which has a
    * user standing by to release them.
    */
-  creatorRequireApproval: z.boolean().optional(),
+  /**
+   * Per-post creator self-hold. **DEFAULTS TO `true`** (owner directive,
+   * repeated): a client that says nothing gets the hold. `.default()` rather
+   * than `.optional()` is the entire fix for this route — the parsed value then
+   * flows unchanged into BOTH the `postNeedsApproval` call and the `create`
+   * below, so the status the row is born at and the column it stores can never
+   * disagree.
+   *
+   * ⚠️ This defaults the REQUEST, not the COLUMN. See NEW_POST_REQUIRE_APPROVAL
+   * (lib/approval/gate.ts) for why a `@default` on the column would be an
+   * outage. A client that genuinely wants no hold sends `false` explicitly.
+   */
+  creatorRequireApproval: z.boolean().default(NEW_POST_REQUIRE_APPROVAL),
   // Per-account TikTok settings keyed by connectedAccountId. Required for
   // every TIKTOK accountId in `accountIds` — validated below. No default
   // values per TikTok's content sharing guidelines; the user must select
@@ -389,7 +388,7 @@ export async function POST(req: NextRequest) {
   } | null = null;
   if (campaignId) {
     postCampaign = await prisma.campaign.findFirst({
-      where: { id: campaignId, userId: userId!, archivedAt: null },
+      where: { id: campaignId, ...plannableCampaignWhere(userId!) },
       select: {
         id: true,
         // userId is loaded so the org-root guard below can compare it to
@@ -412,9 +411,9 @@ export async function POST(req: NextRequest) {
     // brandId (the org paying its own owner). Reject with the SAME 404 the
     // not-found/archived branch returns, so the org-root row is indistinguishable
     // from a non-existent one (no enumeration signal).
-    if (!postCampaign || isOrgRootBrandCampaign(postCampaign)) {
+    if (!postCampaign || !isCreatorScopedCampaign(postCampaign)) {
       return NextResponse.json(
-        { error: "Campaign not found or is archived" },
+        { error: "UGC Deal not found or is archived" },
         { status: 404 },
       );
     }
@@ -459,26 +458,13 @@ export async function POST(req: NextRequest) {
   // R2: held posts start at PENDING_APPROVAL; everything else starts SCHEDULED.
   const initialStatus = needsApproval ? "PENDING_APPROVAL" : "SCHEDULED";
 
-  // Inc 5b/9 — a ROSTERED creator's post is SNAPPED to the VA grid (its time is
-  // not client-chosen). The snap + the row create run as ONE advisory-locked
-  // transaction below so two concurrent creates can't pick the same slot.
-  // Strictly gated on roster membership (spec Q17; lib/va/managed-creator.ts):
-  // every unrostered row keeps the raw client time, byte-for-byte.
-  const isManaged = isVaGridManaged(
-    planUser as ManagedFulfilmentUser | null,
-    postCampaign,
-  );
-
   // Buffer logic — needs 5 min only when something has to happen BEFORE the
   // scheduled time:
   //   - Approval: a held post that's later approved publishes via a 5-min
   //     buffer, so reserve the lead time up front and ignore postNow.
   // Otherwise 30 sec is enough for BullMQ to pick up the publish job.
-  //
-  // TOMBSTONE (2026-08-08): pre-post WARMUP was the other lead-time reason
-  // (`shouldScheduleWarmupAtCreation(runWarmup, accounts)`). The in-app warmup
-  // product is deleted, so approval is now the only thing that needs lead time.
-  const needsLeadTime = needsApproval;
+  const willRunWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts);
+  const needsLeadTime = willRunWarmup || needsApproval;
   // postNow opts into the absolute minimum buffer (10 sec) — barely
   // enough for BullMQ to pick up the job. Only honored when there's
   // no lead-time requirement, since approval needs real lead time and can't
@@ -505,12 +491,7 @@ export async function POST(req: NextRequest) {
     scheduledDate = new Date(Date.now() + minBufferMs);
   }
 
-  // Buffer check applies to the NON-managed (client-time) path only. A managed
-  // row's time is assigned by the VA-grid snap inside the locked create tx below
-  // (`onBrandApproval` already guarantees slot − now ≥ 5-min buffer + the grid's
-  // pre-slot lead), so a soon client time must NOT be rejected here — the snap pushes it
-  // to the next qualifying grid slot.
-  if (!isManaged && scheduledDate.getTime() - Date.now() < minBufferMs) {
+  if (scheduledDate.getTime() - Date.now() < minBufferMs) {
     return NextResponse.json(
       { error: `Posts must be scheduled at least ${minBufferLabel} in the future` },
       { status: 400 }
@@ -528,7 +509,7 @@ export async function POST(req: NextRequest) {
     if (!s) {
       return NextResponse.json(
         {
-          error: `TikTok account @${a.username} requires privacy + interaction settings. Please review the TikTok section in the planner.`,
+          error: `TikTok account ${formatHandle(a.username)} requires privacy + interaction settings. Please review the TikTok section in the planner.`,
         },
         { status: 400 },
       );
@@ -536,7 +517,7 @@ export async function POST(req: NextRequest) {
     if (s.isBrandedContent && s.privacyLevel === "SELF_ONLY") {
       return NextResponse.json(
         {
-          error: `TikTok @${a.username}: branded content cannot use the private (Only Me) privacy level. Choose a public privacy level or turn off branded content.`,
+          error: `TikTok ${formatHandle(a.username)}: branded content cannot use the private (Only Me) privacy level. Choose a public privacy level or turn off branded content.`,
         },
         { status: 400 },
       );
@@ -547,7 +528,7 @@ export async function POST(req: NextRequest) {
     if (s.disclosureEnabled && !s.isBrandOrganic && !s.isBrandedContent) {
       return NextResponse.json(
         {
-          error: `TikTok @${a.username}: indicate whether your content promotes yourself ("Your brand"), a third party ("Branded content"), or both before posting.`,
+          error: `TikTok ${formatHandle(a.username)}: indicate whether your content promotes yourself ("Your brand"), a third party ("Branded content"), or both before posting.`,
         },
         { status: 400 },
       );
@@ -604,15 +585,13 @@ export async function POST(req: NextRequest) {
       ...(campaignId ? { campaignId } : {}),
       // Per-post creator self-hold. Persisted so a later re-queue (a rejected
       // post sent back to SCHEDULED, a campaign move) re-derives the SAME hold
-      // decision from the row instead of silently un-holding it. Omitted when
-      // the client did not send the field, so the column stays NULL rather than
-      // being written false — NULL and false behave identically to the gate,
-      // but NULL records "this composer never asked".
-      ...(creatorRequireApproval !== undefined ? { creatorRequireApproval } : {}),
-      // Inc 9: only a VA-grid-managed row occupies a VA slot, so ONLY it is
-      // constrained by the (narrowed) partial slot-unique index. Non-managed
-      // rows stay unflagged (default false) → free to share an instant.
-      ...(isManaged ? { vaGridManaged: true } : {}),
+      // decision from the row instead of silently un-holding it.
+      //
+      // ALWAYS written now — the schema above defaults an absent field to
+      // `NEW_POST_REQUIRE_APPROVAL`, so there is no longer an "omitted" case to
+      // guard and a new row never lands on NULL. Pre-existing NULL rows are not
+      // touched by this route and keep behaving exactly as they do today.
+      creatorRequireApproval,
       targets: {
         create: accounts.map((a) => {
           const tiktok =
@@ -727,153 +706,7 @@ export async function POST(req: NextRequest) {
       },
     );
 
-  // ⛳ TAKE THE OPERATION KEY, IMMEDIATELY BEFORE THE FIRST WRITE.
-  //
-  // Not at the top of the handler: every refusal above this line (a 400 on the
-  // schedule time, a 403 plan cap, a 404 account, a 409) is a pre-commit refusal
-  // and must leave the key free so the creator can fix the cause and retry. Not
-  // after the commit either — that was the defect. `SET NX` is what makes two
-  // CONCURRENT submits of the same `(batchRunId, ref)` resolve to ONE row; the
-  // replay GET at the top of the handler cannot, because both attempts pass it.
-  const opClaim = batchOpKey ? await beginBatchOperation(batchOpKey) : null;
-  if (opClaim?.state === "replay") {
-    return NextResponse.json(
-      { id: opClaim.result.postId, idempotentReplay: true },
-      { status: 200 },
-    );
-  }
-  if (opClaim?.state === "in-flight") {
-    // Another attempt is mid-write and may already have committed. 409 rather
-    // than a fabricated success: there is no id to hand back, and retrying is
-    // safe — it resolves to the replay above once the other attempt finishes.
-    return NextResponse.json(
-      {
-        error: "This post is already being created. Give it a moment, then retry.",
-        reason: "in-flight",
-      },
-      { status: 409 },
-    );
-  }
-  const opToken = opClaim?.state === "claimed" ? opClaim.token : null;
-  /** Give the key back — ONLY on a path that proves nothing was committed. */
-  const releaseOpKey = async () => {
-    if (batchOpKey && opToken) await releaseBatchOperation(batchOpKey, opToken);
-  };
-
-  // VA-managed rows: snap + create as ONE advisory-locked unit (Inc 9).
-  let post: Awaited<ReturnType<typeof createScheduledPost>>;
-  try {
-  if (isManaged) {
-    const managed = await createManagedUltraPost({
-      campaignId: postCampaign!.id,
-      creatorUserId: userId!,
-      requestedAt: scheduledDate,
-      createPost: (tx, slot) => createScheduledPost(tx, slot),
-    });
-    if ("conflict" in managed) {
-      // Nothing persisted — the snap returned before the row create.
-      await releaseOpKey();
-      return NextResponse.json(
-        {
-          error: "No available VA posting slot for this campaign: capacity/backlog.",
-          reason: "no-slot",
-        },
-        { status: 409 },
-      );
-    }
-    if ("paused" in managed) {
-      // Campaign paused (dailyVideos = 0) — no VA grid to snap onto (E3). Hold the
-      // post with an actionable 409; nothing was persisted or enqueued (the snap
-      // returned before the row create), and no admin capacity alert is raised.
-      await releaseOpKey();
-      return NextResponse.json(
-        {
-          error: "Campaign is paused. Resume it to schedule this post.",
-          reason: "campaign-paused",
-        },
-        { status: 409 },
-      );
-    }
-    post = managed.post;
-    // Side effects below (enqueue delay, reminders) use the SNAPPED slot, not
-    // the raw client time.
-    scheduledDate = managed.slot;
-  } else {
-    // ⚠️ WRAPPED IN A TRANSACTION *ONLY* SO THE CREDIT DEBIT HAS ONE TO JOIN.
-    // The insert itself is a single statement with a nested `targets.create`,
-    // which Postgres already runs atomically — this adds no atomicity to the
-    // row. What it adds is a handle: `intent.tx` is what lets
-    // lib/scheduling/hooks.ts post the 1-credit charge through
-    // `debitCreditsInTx` in the SAME transaction, so a refusal rolls the post
-    // back with it (lib/credits/debit.ts:31). Without it a metered creator's
-    // post would be created and THEN found to be unpayable.
-    //
-    // Explicit non-default timings (CREDIT_TX_OPTIONS: maxWait 5s / timeout
-    // 10s) because this transaction now takes the per-account advisory lock
-    // and can genuinely queue behind another writer on the same balance;
-    // Prisma's 2s/5s library defaults are not sized for that.
-    post = await prisma.$transaction(
-      (tx) => createScheduledPost(tx, scheduledDate),
-      CREDIT_TX_OPTIONS,
-    );
-  }
-  } catch (err) {
-    // ── THE DURABLE CONSTRAINT FIRED: THIS ITEM ALREADY COMMITTED ─────────
-    // Checked FIRST, because it is the one throw that proves the opposite of a
-    // failure. The unique index on (userId, flow, batchRunId, ref) rejected the
-    // insert, so the whole transaction — post AND debit — rolled back and the
-    // ORIGINAL post is still there. Answer with it, exactly as the Redis replay
-    // above would have if the lease had survived.
-    //
-    // ⛔ AND DO NOT RELEASE THE KEY HERE. A row exists; handing the lease back
-    // would invite a retry that races this same constraint again.
-    if (batchOpId && isDuplicateBatchOperation(err)) {
-      const prior = await findBatchOperation(batchOpId);
-      if (prior) {
-        return NextResponse.json(
-          { id: prior.postId, idempotentReplay: true },
-          { status: 200 },
-        );
-      }
-      // The index fired but the row is unreadable — do not fabricate a success.
-      // 409 keeps it retryable, and the retry resolves to the replay above.
-      return NextResponse.json(
-        {
-          error: "This post was already created. Refresh, then retry if it is missing.",
-          reason: "in-flight",
-        },
-        { status: 409 },
-      );
-    }
-    // ── OWNER SPEC Q6: BLOCK, WITH AN UPSELL TO BUY TOP-UPS ───────────────
-    // A refusal is an ORDINARY, EXPECTED outcome, not a server fault, so it
-    // gets 402 and the exact numbers the upsell needs — never a generic
-    // "something went wrong". Nothing was persisted: the debit and the insert
-    // shared a transaction and both unwound.
-    if (isScheduleCreditsRefusedError(err)) {
-      // The debit and the insert shared a transaction and both unwound, so this
-      // is a proven-nothing-committed path and the key goes back — a creator who
-      // tops up must be able to retry the same batch item.
-      await releaseOpKey();
-      return NextResponse.json(
-        {
-          error: err.message,
-          reason: err.reason,
-          requiredCredits: err.requiredCredits,
-          balanceCredits: err.balanceCredits,
-          shortfallCredits: err.shortfallCredits,
-          buyCreditsUrl: "/pricing",
-        },
-        { status: 402 },
-      );
-    }
-    // ⛔ AND THE UNKNOWN FAILURE IS NOT RELEASED, DELIBERATELY. A throw that is
-    // not the typed refusal is not proof the transaction rolled back — and a
-    // wrongly-released key turns the next Retry into a second post with a second
-    // debit. Holding the lease costs the creator a wait (PENDING_TTL_SECONDS),
-    // which is the recoverable side of the trade.
-    throw err;
-  }
+  const post = await createScheduledPost(prisma, scheduledDate);
 
   // ⛳ CLAIM THE OPERATION — the row and its debit are committed, so from here
   // on a replay must be answered with THIS post rather than a second one. Done
@@ -923,43 +756,54 @@ export async function POST(req: NextRequest) {
           console.error("[posts] notifyApprovalRequest failed (post still held):", err);
         });
       }
+    } else if (isPostingPaused()) {
+      // POSTING MAINTENANCE MODE. Deliberately placed AFTER the row is
+      // created and BEFORE the publish job is minted: the creator keeps their
+      // work (the post exists, SCHEDULED, with its targets and caption) and
+      // gets a plain sentence instead of a silent no-op. `publishJobId` stays
+      // null, so once POSTING_PAUSED is removed the overdue-recovery sweep
+      // (lib/posts/recover-scheduled.ts) enqueues it and it publishes normally.
+      return NextResponse.json(postingPausedResponseBody(), {
+        status: POSTING_PAUSED_STATUS,
+      });
     } else {
-      // Shared scheduling layer (lib/scheduling/enqueue.ts): mints the
-      // versioned publishJobId, persists it, and enqueues the delayed
-      // `publish-post` job. Identical to the sequence that used to be inlined
-      // here.
-      await enqueueScheduledPublish({
-        postId: post.id,
-        scheduledAt: scheduledDate,
-        intent: {
-          origin: "CREATOR_API",
-          userId: userId!,
-          campaignId: campaignId ?? null,
-          hasVideo: true,
-          hasTargets: accounts.length > 0,
-          // Matches the creation charge's unit count — see the comment there.
-          // This call replay-acks the same idempotency key when already
-          // charged, but must still resolve to a positive integer.
-          targetCount: accounts.length,
-          willPublish: true,
-          premiumRail: stampedPremiumRail,
-          // ⛳ THE SAME CAMPAIGN DECISION THE CREATION CHARGE WAS POSTED
-          // AGAINST — see the comment on the `createScheduledPostRow` intent
-          // above.
-          campaignBoosted: postCampaignBoosted,
-          // ⛳ THE SAME DECISION THE CREATION CHARGE WAS POSTED AGAINST. This
-          // field used to be omitted, so the promotion seam and
-          // `resolvePublishDestination` each reloaded the plan and could
-          // disagree with the debit above. See `requestEffectivePlan`.
-          plan: requestEffectivePlan,
-        },
-        // TOMBSTONE (2026-08-08): the Next.js-coupled `afterEnqueue` tail used
-        // to (a) schedule the delayed VA warmup reminders and (b) mint the
-        // PRE/POST `VaWarmupTask` rows for a VA-grid-managed NON-approval post
-        // (Inc 9 S.gap0). Both belonged to the in-app warmup product, which was
-        // deleted — see the tombstone in lib/posts/warmup-gate.ts. The seam
-        // itself stays on `enqueueScheduledPublish` (it is what keeps
-        // lib/scheduling free of next/server), it just has no body here now.
+      const jobId = `post-${post.id}-${Date.now()}`;
+      await prisma.scheduledPost.update({
+        where: { id: post.id },
+        data: { publishJobId: jobId },
+      });
+      const delayMs = Math.max(0, scheduledDate.getTime() - Date.now());
+      await postQueue.add(
+        "publish-post",
+        { scheduledPostId: post.id } satisfies PublishJobData,
+        { delay: delayMs, jobId }
+      );
+
+      // Warm-up reminder ~5 min before go-live (no-ops if the post is sooner
+      // than that). Tells the user to warm up the accounts this post targets.
+      await enqueuePostReminder(post.id, scheduledDate);
+
+    }
+
+    // Warmup is enqueued by the publish worker (the SINGLE authoritative
+    // enqueue site — worker/index.ts), which runs the pre-post warmup right
+    // before publishing (blocking until it finishes) and the post-post warmup
+    // right after. The worker gates that on `post.warmupScheduled`, so this
+    // route's only warmup responsibility is to RECORD the per-post decision:
+    // set the flag true iff warmup is wanted (per-post runWarmup override on)
+    // AND at least one selected account is warmup-eligible (autoWarmup +
+    // cookies on a browser-bot platform). YouTube is API-only, never warms up.
+    //
+    // This single flag is the end-to-end gate: runWarmup=false leaves it
+    // false (no warmup anywhere), and the "Cancel warmup" button / cancel
+    // paths clear it (so the worker skips warmup too). It also drives the
+    // "Cancel warmup" button visibility in the planner slideout.
+    const willScheduleWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts);
+
+    if (willScheduleWarmup) {
+      await prisma.scheduledPost.update({
+        where: { id: post.id },
+        data: { warmupScheduled: true },
       });
     }
 
@@ -1228,21 +1072,18 @@ export async function GET(req: NextRequest) {
 
   // Impersonation scope (TENANT-BOUND): under "View as" only posts whose
   // CAMPAIGN is owned by the bound org (`scopeOrgId`) are visible — a leader
-  // viewing member M must never see M's other-brand posts. Posts with NO campaign
-  // linkage are denied under impersonation (fail-closed). No-op / byte-identical
-  // when not impersonating (a normal creator sees all their own posts).
-  const scopedCampaignIds = impersonating
-    ? await scopeControlledCampaignIds(
-        scopeOrgId!,
-        posts
-          .map((p) => p.campaignId)
-          .filter((c): c is string => c !== null),
-      )
+  // viewing member M must never see M's other-brand posts.
+  //
+  // Campaignless posts follow the SHARED rule (lib/community/session-scope.ts,
+  // `scopeRowAdmission`): admitted under a COMMUNITY scope, still denied under a
+  // BRAND one. This used to deny them unconditionally, which is what made an
+  // impersonated Analytics page read 164 posts where the creator's own read 367.
+  // No-op / byte-identical when not impersonating.
+  const admission = impersonating
+    ? await scopeRowAdmission(scopeOrgId!, posts.map((p) => p.campaignId))
     : null;
-  const scopedPosts = scopedCampaignIds
-    ? posts.filter(
-        (p) => p.campaignId !== null && scopedCampaignIds.has(p.campaignId),
-      )
+  const scopedPosts = admission
+    ? posts.filter((p) => admission.admits(p.campaignId))
     : posts;
 
   // Ultra viral-script P3 (creator surface) — join TrendingFormat name +
@@ -1337,6 +1178,8 @@ export async function GET(req: NextRequest) {
             videoId: post.videoId,
             autoFeedbackOverride: post.autoFeedbackOverride,
             ownerLinksDisabled,
+            creativePhase: post.creativePhase,
+            editedVideoId: post.editedVideoId,
             reviewPublicId: post.reviewPublicId,
             reviewLinkExpiresAt: post.reviewLinkExpiresAt,
             reviewLinkRevokedAt: post.reviewLinkRevokedAt,

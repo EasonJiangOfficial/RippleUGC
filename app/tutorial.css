@@ -18,10 +18,11 @@
    --accent-fill-label on the Klein fill 10.69:1, with the lifted-Klein border
    defining its shape. */
 .tutorial-popover {
-  background: var(--loud) !important;
-  border: 1px solid var(--loud-hairline) !important;
-  border-radius: 0 !important;
-  color: var(--loud-text) !important;
+  background: rgba(9, 9, 11, 0.95) !important;
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  border-radius: var(--radius-card) !important;
+  color: white !important;
 }
 
 .tutorial-popover .driver-popover-title {
@@ -52,10 +53,10 @@
    restate the Night rgba() literal here for exactly that reason — the token
    now carries it, so the value can no longer drift out from under this file. */
 .tutorial-popover button {
-  background: var(--accent-fill) !important;
-  color: var(--accent-fill-label) !important;
-  border: 1px solid var(--loud-border) !important;
-  border-radius: 0 !important;
+  background: #2563eb !important;
+  color: white !important;
+  border: none !important;
+  border-radius: var(--radius-control) !important;
   padding: 6px 16px !important;
   font-weight: 500 !important;
   /* driver.js ships `text-shadow: 1px 1px 0 #fff` on popover buttons (built

@@ -37,6 +37,8 @@ import {
   shouldEnqueueLessonTranscode,
 } from "@/lib/community/lesson-transcode";
 import { enqueueLessonTranscode } from "@/lib/queue";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
+import { navFeatureKeyForCourseKind } from "@/lib/community/course-kind";
 
 const patchSchema = z
   .object({
@@ -60,7 +62,7 @@ async function patchHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { orgId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
   if (error) return error;
   const { id } = await params;
 
@@ -68,6 +70,14 @@ async function patchHandler(
   if (!owned) {
     return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
   }
+
+  // The nav key FOLLOWS THE ROW'S KIND, and so this guard has to run AFTER
+  // the ownership lookup that tells us the kind. Recorded calls is a Course
+  // twin with its own nav row and its own toggle: hard-coding "course" here
+  // both left Recorded calls open when it was switched off, and locked
+  // Recorded calls out when Course was switched off.
+  const disabled = await refuseHiddenNavFeature(orgId!, userId!, navFeatureKeyForCourseKind(owned.module.course.kind));
+  if (disabled) return disabled;
 
   const parsed = patchSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
@@ -338,7 +348,7 @@ async function deleteHandler(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { orgId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
   if (error) return error;
   const { id } = await params;
 
@@ -346,6 +356,14 @@ async function deleteHandler(
   if (!owned) {
     return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
   }
+
+  // The nav key FOLLOWS THE ROW'S KIND, and so this guard has to run AFTER
+  // the ownership lookup that tells us the kind. Recorded calls is a Course
+  // twin with its own nav row and its own toggle: hard-coding "course" here
+  // both left Recorded calls open when it was switched off, and locked
+  // Recorded calls out when Course was switched off.
+  const disabled = await refuseHiddenNavFeature(orgId!, userId!, navFeatureKeyForCourseKind(owned.module.course.kind));
+  if (disabled) return disabled;
 
   // Capture the roadmap steps that REQUIRE this lesson BEFORE deleting it — the
   // join rows cascade away with the lesson, so afterwards there is no way to

@@ -64,7 +64,7 @@ import {
 } from "@/lib/payout/rail-resolution";
 import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
 import { isSettled } from "@/lib/payout-status";
-import { recordAlert } from "@/lib/alerts/record";
+import { recordAlert, resolveAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import {
   evaluateEscrowCloseGate,
@@ -227,6 +227,35 @@ function fallbackRateFromCampaign(campaign: VideoEarningsCampaign): FallbackRate
 }
 
 /**
+ * PAY_BASIS_INCLUDES_RETIRED_ACCOUNTS
+ *
+ * Why the pay paths do NOT filter `disconnectedAt` (2026-08-20, money defect)
+ * ──────────────────────────────────────────────────────────────────────────
+ * A `PlatformPost` is HISTORY. It was published while the account was live,
+ * its views are real, and the brand received the work. Whether the creator
+ * later disconnected that account — or a cross-provider reconnect soft-retired
+ * it (`lib/accounts/retire-superseded.ts`) — changes nothing about the work
+ * that was already delivered inside the cycle window.
+ *
+ * Filtering `disconnectedAt: null` here paid $0 for that work. Concretely: a
+ * creator publishes 40 videos through Post for Me during an OPEN cycle, follows
+ * the reconnect banner, the old row is retired, and the cycle then closes
+ * paying nothing for 40 real, viewed videos. The retirement is meant to stop
+ * one handle rendering twice — it was never meant to touch money.
+ *
+ * WHAT STILL SCOPES THESE QUERIES (all three, unchanged):
+ *   1. `campaign: { brandId }` — the account must be linked to a campaign this
+ *      brand owns. This is the deliberate exclusion lever: removing a creator
+ *      from a campaign nulls `campaignId` (lib/remove-creator.ts) and DOES drop
+ *      their posts, which is the behaviour the brand actually asked for.
+ *   2. The cycle window (`publishedAt` / `postedAt` in [periodStart, periodEnd)).
+ *   3. Post status — PUBLISHED / PARTIALLY_PUBLISHED only.
+ *
+ * So dropping the filter widens the basis by exactly one thing: accounts whose
+ * campaign link is intact but whose credential is gone. That set is precisely
+ * the set that was being underpaid.
+ */
+/**
  * Live owed totals for an OPEN cycle, scoped to the brand's whole program:
  * connectedAccount.campaign.brandId === brandId (+ optional creator ids).
  * Snapshot-less legacy rows fall back to each post's own campaign rate.
@@ -258,7 +287,9 @@ export async function calculateLivePayCycleOwedEntries(params: {
       connectedAccount: {
         ...(params.creatorIds ? { userId: { in: params.creatorIds } } : {}),
         campaign: { brandId: params.brandId },
-        disconnectedAt: null,
+        // NO `disconnectedAt` filter — see PAY_BASIS_INCLUDES_RETIRED_ACCOUNTS
+        // above. Published history stays payable after the account is
+        // disconnected or superseded-and-retired.
       },
       postedAt: { gte: params.periodStart, lt: params.periodEnd },
     },
@@ -524,7 +555,8 @@ async function computePayCycleEntryValues(
         some: {
           connectedAccount: {
             campaign: { brandId: payCycle.brandId },
-            disconnectedAt: null,
+            // NO `disconnectedAt` filter — see
+            // PAY_BASIS_INCLUDES_RETIRED_ACCOUNTS above.
           },
           // Upper bound is EXCLUSIVE (lt) to prevent a post published at
           // exactly `periodEnd` from being counted in both this cycle and
@@ -542,7 +574,8 @@ async function computePayCycleEntryValues(
         where: {
           connectedAccount: {
             campaign: { brandId: payCycle.brandId },
-            disconnectedAt: null,
+            // NO `disconnectedAt` filter — see
+            // PAY_BASIS_INCLUDES_RETIRED_ACCOUNTS above.
           },
         },
         select: {
@@ -570,7 +603,8 @@ async function computePayCycleEntryValues(
         where: {
           connectedAccount: {
             campaign: { brandId: payCycle.brandId },
-            disconnectedAt: null,
+            // NO `disconnectedAt` filter — see
+            // PAY_BASIS_INCLUDES_RETIRED_ACCOUNTS above.
           },
           OR: platformPostKeys.map((k) => ({
             connectedAccountId: k.connectedAccountId,
@@ -705,6 +739,19 @@ async function computePayCycleEntryValues(
         // column in prod, so a linked row always carries a number. Fall back to
         // the legacy PostTarget.viewCount only when there is no linked
         // PlatformPost row (or, defensively, when the row carries no count).
+        //
+        // ⚠️ MONEY — PostTarget.viewCount MUST STAY WRITE-DEAD. Until 2026-08-25
+        // `PATCH /api/targets/[id]` let any creator set this field to any number
+        // on their own target, and this fallback paid it — self-served pay that
+        // also skipped the view-freeze window (the freeze only ever gates
+        // PlatformPost.viewCount via the sync). That route is DELETED and no
+        // application code writes the column any more; the guard that keeps it
+        // that way is app/api/__tests__/no-creator-writable-view-count.test.ts.
+        // Measured on production 2026-08-25 before the deletion: of 8,303
+        // PostTarget rows exactly 2 carried a non-zero viewCount, and both were
+        // `qa-862-*` fixtures — ZERO real rows depend on this fallback. It stays
+        // only because unlinked legacy targets are still a legitimate shape.
+        // If a writer is ever reintroduced, DELETE this fallback instead.
         viewCount: row?.viewCount ?? target.viewCount ?? 0,
         // Stable per-row key: the PlatformPost id when linked, else a stable
         // target composite (a failed-publish target has no post) — F3.
@@ -2199,12 +2246,22 @@ export async function closePayCycle(
   // so skip the dispatch section below entirely and alert now, OUTSIDE the tx
   // (recordAlert opens its own connection via the top-level `prisma` client,
   // same reason the CONNECT/WISE dispatch-failure alerts below are also
-  // fired post-commit). WARN, not ERROR — this is an expected, brand-fixable
-  // state, not an operator failure.
+  // fired post-commit).
+  //
+  // ERROR, not WARN (#1416 follow-up): a HELD cycle means real money owed to
+  // creators is stuck and STAYS stuck until a human acts — nothing in the
+  // codebase re-closes a HELD cycle on its own. WARN never reached anyone
+  // (lib/health/digest.ts selects ERROR+CRITICAL) and the persistent-WARN
+  // escalation from #1416 only fires after 72h/50 occurrences, which is too
+  // slow for held payouts. ERROR puts it in the batched 6-hourly digest.
+  // Deliberately NOT CRITICAL: CRITICAL emails individually per occurrence,
+  // and holds arrive in bursts (settleMaturityOnClose loops over every prior
+  // settlement in a campaign), which would mailbomb the owner into ignoring
+  // the channel — the exact failure this thread is fixing.
   if (closed.escrowHeld) {
     const { owedCents, availableCents, shortfallCents, reason } = closed.escrowHeld;
     await recordAlert({
-      severity: "WARN",
+      severity: "ERROR",
       source: ALERT_SOURCES.ESCROW_CYCLE_CLOSE,
       code: ALERT_CODES.ESCROW_CYCLE_HELD,
       message:
@@ -2284,6 +2341,33 @@ export async function closePayCycle(
         }
       }
     }
+  }
+
+  // The hold is OVER — close the ESCROW_CYCLE_HELD row this cycle filed on an
+  // earlier, unfunded attempt. Reached only when `closed.escrowHeld` was falsy
+  // (the early return above owns the still-held case), so the cycle really did
+  // commit as CLOSED, and only when `dispatchPending` is false, so the payments
+  // really did dispatch. A lane that failed to dispatch keeps this row OPEN and
+  // is separately alerted as STRIPE_CONNECT_PREP_FAILED / WISE_BATCH_ENQUEUE_FAILED:
+  // money still owed must never be reported as cleared.
+  //
+  // Same (source, code, entityType, entityId) tuple as the raise above, so it
+  // closes THIS cycle's fingerprint and no other cycle's — resolving a global
+  // source:code row would silently clear a DIFFERENT brand's stuck cycle.
+  // Post-commit and best-effort by construction: resolveAlert is contractually
+  // non-throwing and self-bounded, and it runs OUTSIDE the close tx, so alert
+  // hygiene can never roll back a close that already moved money.
+  if (!dispatchPending) {
+    await resolveAlert({
+      source: ALERT_SOURCES.ESCROW_CYCLE_CLOSE,
+      code: ALERT_CODES.ESCROW_CYCLE_HELD,
+      entityType: "payCycle",
+      entityId: payCycleId,
+    }).catch(() => {
+      // Belt-and-braces. resolveAlert is contractually non-throwing and
+      // self-bounded, but alert hygiene must NEVER be able to fail a path
+      // that already moved money or already imported a file.
+    });
   }
 
   // Rolling settlement (owner ruling): a cycle close ALSO progressively settles
@@ -2561,6 +2645,13 @@ async function loadMaturitySettlementBaselines(
  * combined with the floor, correctly yields 0 rather than silently skipping
  * them (skipping would be indistinguishable from "no data", not "verified
  * zero delta").
+ *
+ * NOTE (2026-08-20): `disconnectedAt` is no longer one of the ways a creator
+ * can drop out of `current` — see PAY_BASIS_INCLUDES_RETIRED_ACCOUNTS; a
+ * disconnected or retired account's published history keeps paying. The union
+ * iteration below still matters for every OTHER way a creator can leave the
+ * map (removed from the campaign, all videos excluded, campaign unlinked), so
+ * nothing here changes.
  *
  * PURE — no writes. `db` defaults to `prisma`; pass a `tx` to read inside a
  * caller's transaction (`settleCycleMaturity` does, to recompute the
@@ -3391,13 +3482,16 @@ export async function settleCycleMaturity(
   );
 
   // Mirrors closePayCycle's post-commit ESCROW_CYCLE_HELD alert exactly (see
-  // above): fired OUTSIDE the tx via the top-level `prisma` client, WARN not
-  // ERROR — a HELD settlement is an expected, brand-fixable state (fund the
-  // balance and retry the confirm), not an operator failure.
+  // above): fired OUTSIDE the tx via the top-level `prisma` client, at ERROR
+  // for the same reason — the top-up owed to creators is stuck until the brand
+  // funds AND a retry happens, so it must reach the digest instead of dying as
+  // an unemailed WARN. Not CRITICAL: settleMaturityOnClose calls this in a loop
+  // over every prior settlement in the campaign, so one close can file several
+  // holds at once and CRITICAL would send one email each.
   if (result.held) {
     const { owedCents, availableCents, shortfallCents, reason } = result.held;
     await recordAlert({
-      severity: "WARN",
+      severity: "ERROR",
       source: ALERT_SOURCES.PAY_CYCLE_MATURITY_SETTLE,
       code: ALERT_CODES.MATURITY_SETTLEMENT_HELD,
       message:
@@ -3415,6 +3509,35 @@ export async function settleCycleMaturity(
         shortfallCents,
         reason,
       },
+    });
+  }
+
+  // The hold is OVER — close the MATURITY_SETTLEMENT_HELD row this settlement
+  // filed on an earlier, unfunded attempt.
+  //
+  // `heldAt === null` is the settlement's OWN "not currently held" predicate:
+  // the wave write above clears `heldReason`/`heldAt` in the same statement that
+  // leaves HELD, and the module states that `heldAt != null` means "currently
+  // held", not "was held once". Using it (rather than `!result.held` alone) is
+  // what keeps the no-op early return honest: a zero-delta wave on a still-HELD
+  // settlement returns `held: null` WITHOUT writing anything, and must not clear
+  // an alert about money that is still stuck. The already-SETTLED fast-fail and
+  // a real PARTIAL/SETTLED wave both carry `heldAt === null` and do resolve.
+  //
+  // Scoped to entityType "payCycle" / entityId payCycleId — byte-for-byte the
+  // tuple the raise above uses, so it closes THIS settlement's fingerprint only.
+  // Fired post-commit, outside the settle tx; resolveAlert never throws, so a
+  // failure here cannot roll back a top-up that already paid.
+  if (!result.held && result.settlement.heldAt === null) {
+    await resolveAlert({
+      source: ALERT_SOURCES.PAY_CYCLE_MATURITY_SETTLE,
+      code: ALERT_CODES.MATURITY_SETTLEMENT_HELD,
+      entityType: "payCycle",
+      entityId: payCycleId,
+    }).catch(() => {
+      // Belt-and-braces. resolveAlert is contractually non-throwing and
+      // self-bounded, but alert hygiene must NEVER be able to fail a path
+      // that already moved money or already imported a file.
     });
   }
 

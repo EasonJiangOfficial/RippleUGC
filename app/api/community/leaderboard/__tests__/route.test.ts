@@ -30,6 +30,9 @@ const mockPrisma = vi.hoisted(() => ({
   connectedAccount: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
+vi.mock("@/lib/org/nav-feature-guard", () => ({
+  refuseHiddenNavFeature: vi.fn().mockResolvedValue(null),
+}));
 
 vi.mock("@/lib/resolve-image", () => ({
   resolveDisplayImage: (v: string | null) => Promise.resolve(v),

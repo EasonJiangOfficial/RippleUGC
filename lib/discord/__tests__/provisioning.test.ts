@@ -205,6 +205,8 @@ import {
   fetchAllGuildMembers,
   MAX_PROVISION_ATTEMPTS,
   MAX_PROVISIONS_PER_TICK,
+  isGuildWideFailureKind,
+  failureKindOf,
 } from "../provisioning";
 import {
   getDiscordProvisioningConfig,
@@ -438,24 +440,169 @@ describe("IDEMPOTENCY — the property this whole model exists for", () => {
     expect(out.status).toBe("skipped");
     expect(restMock.createGuildChannel).not.toHaveBeenCalled();
   });
+
+  /**
+   * BOTS ARE NOT PEOPLE. Discord's member listing returns every application in
+   * the guild exactly like a human, and until 2026-08-24 the sweep provisioned
+   * them: two private channels and the creator role apiece. Harmless in
+   * isolation, expensive in aggregate — a category holds 50 channels, and that
+   * ceiling is what parked two real members on `[HTTP 400]`.
+   *
+   * The row assertion is the half that matters most: skipping AFTER the upsert
+   * would still leave a DiscordMemberProvision row per bot, which is the same
+   * bookkeeping junk one layer down.
+   */
+  it("provisions nothing at all for a bot, not even a row", async () => {
+    const out = await provisionMemberChannels(
+      configured(),
+      { user: { id: "900000000000000001", username: "MEE6", bot: true }, roles: [] },
+      NOW,
+    );
+    expect(out).toMatchObject({ status: "skipped", reason: "member is a bot" });
+    expect(restMock.createGuildChannel).not.toHaveBeenCalled();
+    expect(restMock.addGuildMemberRole).not.toHaveBeenCalled();
+    expect(store.rows).toHaveLength(0);
+  });
+
+  /**
+   * The other direction, and the reason the guard reads `=== true`: Discord
+   * OMITS `bot` on a human rather than sending `false`, so an absent flag must
+   * provision normally or every real creator loses their channels.
+   */
+  it("still provisions a human, whose payload carries no bot flag at all", async () => {
+    const out = await provisionMemberChannels(configured(), member(ALICE), NOW);
+    expect(out.status).toBe("created");
+    expect(restMock.createGuildChannel).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("failures are bounded, not retried forever", () => {
-  it("counts a failure and records why", async () => {
+  it("counts a MEMBER-SPECIFIC failure and records why", async () => {
+    // Deliberately not a 401/403/5xx: those are guild-wide and must NOT be
+    // counted — see the block below and `isGuildWideFailureKind`. `not_found`
+    // is the one kind that really is about THIS member.
     restMock.createGuildChannel.mockResolvedValue({
       ok: false,
-      failure: { kind: "forbidden", message: "Missing Permissions" },
+      failure: { kind: "not_found", message: "Discord returned not found." },
     });
     await provisionMemberChannels(configured(), member(ALICE), NOW);
     const row = (store.rows as Row[])[0];
     expect(row.failedAttempts).toBe(1);
-    expect(row.lastError).toContain("forbidden");
+    expect(row.lastError).toContain("not_found");
+  });
+
+  // ── REGRESSION, 2026-08-23. The Ripple guild had 13 of 13 members parked at
+  //    exactly MAX_PROVISION_ATTEMPTS, every one of them on `forbidden` —
+  //    ONE misconfigured bot, not 13 poison members. Because the reset to 0
+  //    lives in the success path, which the park check returns before ever
+  //    reaching, fixing the bot's guild permissions in Discord would have
+  //    provisioned NOBODY. Nothing unparks a row: no cron, no route, no decay.
+  describe("a guild-wide failure never parks the whole guild", () => {
+    it.each(["unauthorized", "forbidden"] as const)(
+      "does not spend the member's retry budget on a %s",
+      async (kind) => {
+        restMock.createGuildChannel.mockResolvedValue({
+          ok: false,
+          failure: { kind, message: "Missing Permissions" },
+        });
+        for (let i = 0; i < MAX_PROVISION_ATTEMPTS + 3; i++) {
+          await provisionMemberChannels(configured(), member(ALICE), NOW);
+        }
+        const row = (store.rows as Row[])[0];
+        expect(row.failedAttempts).toBe(0);
+        // Still RECORDED — the operator has to be able to see why.
+        expect(row.lastError).toContain(kind);
+      },
+    );
+
+    it("un-parks a row already stranded on a 403, so fixing Discord is enough", async () => {
+      // The exact shape found in production: parked at the cap, lastError 403.
+      restMock.createGuildChannel.mockResolvedValue({
+        ok: false,
+        failure: { kind: "forbidden", message: "Missing Permissions" },
+      });
+      await provisionMemberChannels(configured(), member(ALICE), NOW);
+      const row = (store.rows as Row[])[0];
+      row.failedAttempts = MAX_PROVISION_ATTEMPTS;
+
+      // Operator grants the bot MANAGE_CHANNELS. Nothing in our DB changed.
+      restMock.createGuildChannel.mockImplementation(async () => ({
+        ok: true,
+        value: { id: `chan-${++store.seq}` },
+      }));
+      const out = await provisionMemberChannels(configured(), member(ALICE), NOW);
+      expect(out.status).toBe("created");
+      expect(row.supportChannelId).toBeTruthy();
+      expect(row.editingChannelId).toBeTruthy();
+      expect(row.failedAttempts).toBe(0);
+    });
+
+    it("still parks a genuinely poison row whose failures are its own", async () => {
+      restMock.createGuildChannel.mockResolvedValue({
+        ok: false,
+        failure: { kind: "not_found", message: "no" },
+      });
+      for (let i = 0; i < MAX_PROVISION_ATTEMPTS; i++) {
+        await provisionMemberChannels(configured(), member(ALICE), NOW);
+      }
+      restMock.createGuildChannel.mockClear();
+      const parked = await provisionMemberChannels(configured(), member(ALICE), NOW);
+      expect(parked.status).toBe("skipped");
+      expect(restMock.createGuildChannel).not.toHaveBeenCalled();
+    });
+
+    it("classifies exactly the three not-the-member's-fault kinds, and parses our own lastError", () => {
+      expect(isGuildWideFailureKind("forbidden")).toBe(true);
+      expect(isGuildWideFailureKind("unauthorized")).toBe(true);
+      // 2026-08-24: `unavailable` is a network throw, a 5xx, OR a guild that
+      // hit a Discord channel ceiling — never one member's own problem.
+      expect(isGuildWideFailureKind("unavailable")).toBe(true);
+      for (const k of ["not_found", "rate_limited", null, undefined, ""]) {
+        expect(isGuildWideFailureKind(k)).toBe(false);
+      }
+      expect(failureKindOf("forbidden: Discord refused the request.")).toBe("forbidden");
+      expect(failureKindOf("unavailable: [HTTP 400] nope")).toBe("unavailable");
+      expect(failureKindOf(null)).toBeNull();
+      expect(failureKindOf("no colon here")).toBeNull();
+      expect(failureKindOf(": leading colon")).toBeNull();
+    });
+
+    // ── REGRESSION, 2026-08-24. Hours after the 403 above was fixed, the last
+    //    TWO members of the last tick — and only those two, with all 50 before
+    //    them provisioned — parked at exactly MAX_PROVISION_ATTEMPTS on
+    //    `unavailable`. That is the shape of a guild-level ceiling, not of two
+    //    poison members, and it was the same permanent park in a new coat.
+    it("does not spend the member's retry budget on an `unavailable`", async () => {
+      restMock.createGuildChannel.mockResolvedValue({
+        ok: false,
+        failure: { kind: "unavailable", message: "Discord is unreachable right now.", status: 400 },
+      });
+      for (let i = 0; i < MAX_PROVISION_ATTEMPTS + 3; i++) {
+        await provisionMemberChannels(configured(), member(ALICE), NOW);
+      }
+      const row = (store.rows as Row[])[0];
+      expect(row.failedAttempts).toBe(0);
+      // ...and the STATUS is recorded, so 400 "you hit a limit" is
+      // distinguishable from a transient 502 without calling Discord.
+      expect(row.lastError).toContain("unavailable");
+      expect(row.lastError).toContain("[HTTP 400]");
+    });
+
+    it("omits the status bracket for a network throw, whose fate is unknown", async () => {
+      restMock.createGuildChannel.mockResolvedValue({
+        ok: false,
+        failure: { kind: "unavailable", message: "Discord is unreachable right now." },
+      });
+      await provisionMemberChannels(configured(), member(ALICE), NOW);
+      const row = (store.rows as Row[])[0];
+      expect(row.lastError).toBe("unavailable: Discord is unreachable right now.");
+    });
   });
 
   it("parks a poison row after MAX_PROVISION_ATTEMPTS", async () => {
     restMock.createGuildChannel.mockResolvedValue({
       ok: false,
-      failure: { kind: "unavailable", message: "no" },
+      failure: { kind: "not_found", message: "no" },
     });
     for (let i = 0; i < MAX_PROVISION_ATTEMPTS; i++) {
       await provisionMemberChannels(configured(), member(ALICE), NOW);
@@ -861,6 +1008,29 @@ describe("the editor role and the editor category", () => {
     }
   });
 
+  it("does NOT give the editor role read on an editor's OWN new channels — creators' editing channels only", async () => {
+    // The two rooms share one `kind`. An editor's own editing channel is where
+    // they talk to the ADMINS; their colleagues do not belong in it.
+    await provisionMemberChannels(configured(), member(ALICE), NOW, editors());
+    for (const call of restMock.createGuildChannel.mock.calls) {
+      expect(call[2].permission_overwrites.map((o: { id: string }) => o.id)).not.toContain(
+        EDITOR_ROLE,
+      );
+    }
+
+    // A CREATOR's editing channel is the opposite case, on the same tick.
+    restMock.createGuildChannel.mockClear();
+    await provisionMemberChannels(configured(), member(BOB), NOW, editors());
+    const byCategory = new Map(
+      restMock.createGuildChannel.mock.calls.map((c) => [
+        c[2].parent_id as string,
+        (c[2].permission_overwrites as Array<{ id: string }>).map((o) => o.id),
+      ]),
+    );
+    expect(byCategory.get(CREATOR_EDITOR_CHAT_CATEGORY)).toContain(EDITOR_ROLE);
+    expect(byCategory.get(MEMBER_CATEGORY)).not.toContain(EDITOR_ROLE);
+  });
+
   it("grants NOTHING to a member who is not a Ripple editor", async () => {
     const out = await provisionMemberChannels(configured(), member(BOB), NOW, editors());
 
@@ -1147,6 +1317,67 @@ describe("repairChannelOverwrites — taking staff access back", () => {
     // THE POINT: the role the owner removed is gone from the channel, not just
     // from the config that future channels are built from.
     expect(ids).not.toContain(OLD_STAFF);
+  });
+
+  /**
+   * THE BACKFILL. ~15 editing channels already existed when the editor role was
+   * added, and changing the CREATE path alone would never reach them. The
+   * rotating repair is the backfill — no one-off script, and idempotent because
+   * it PATCHes the full desired set from the same pure builder every tick.
+   */
+  it("backfills the editor role onto an EXISTING editing channel, and not onto the support channel", async () => {
+    seedRow(1, ALICE, new Date(0));
+    store.editors = []; // ALICE is a CREATOR here — the other case is below.
+    process.env.DISCORD_EDITOR_ROLE_ID = EDITOR_ROLE;
+
+    const out = await repairChannelOverwrites(configured(), 5, NOW);
+    expect(out.repaired).toBe(2);
+
+    const byChannel = new Map(
+      restMock.replaceChannelOverwrites.mock.calls.map((c) => [
+        c[1] as string,
+        (c[2] as Array<{ id: string }>).map((o) => o.id),
+      ]),
+    );
+    expect(byChannel.get("edt-1")).toContain(EDITOR_ROLE);
+    expect(byChannel.get("sup-1")).not.toContain(EDITOR_ROLE);
+    // Both stay private: the @everyone deny is still the first overwrite.
+    for (const ids of byChannel.values()) expect(ids[0]).toBe(GUILD);
+  });
+
+  /**
+   * THE CORRECTION TO #1459. Both rooms are kind "editing", so granting on kind
+   * alone let every editor read every other editor's private admin room. The
+   * repair PATCHes the FULL desired set (not a merge), so tightening the
+   * builder actively REMOVES the over-broad grant from channels that already
+   * have it — asserted here rather than assumed, because a repair that only
+   * ever added would leave it in place forever.
+   */
+  it("does NOT put the editor role on a RIPPLE EDITOR's own editing channel, and strips it if present", async () => {
+    seedRow(1, ALICE, new Date(0));
+    store.editors = [{ userId: "ed_1", discordUserId: ALICE }];
+    process.env.DISCORD_EDITOR_ROLE_ID = EDITOR_ROLE;
+
+    const out = await repairChannelOverwrites(configured(), 5, NOW);
+    expect(out.repaired).toBe(2);
+
+    for (const call of restMock.replaceChannelOverwrites.mock.calls) {
+      const ids = (call[2] as Array<{ id: string }>).map((o) => o.id);
+      expect(ids).not.toContain(EDITOR_ROLE);
+      // Still their room, and still private.
+      expect(ids).toContain(ALICE);
+      expect(ids[0]).toBe(GUILD);
+    }
+  });
+
+  it("adds nothing when DISCORD_EDITOR_ROLE_ID is unset — the repair is unchanged", async () => {
+    seedRow(1, ALICE, new Date(0));
+    delete process.env.DISCORD_EDITOR_ROLE_ID;
+
+    await repairChannelOverwrites(configured(), 5, NOW);
+    for (const call of restMock.replaceChannelOverwrites.mock.calls) {
+      expect((call[2] as Array<{ id: string }>).map((o) => o.id)).toEqual([GUILD, ALICE, STAFF]);
+    }
   });
 
   it("is BOUNDED per tick and rotates, so cost is constant rather than per-member", async () => {

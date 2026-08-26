@@ -5,16 +5,41 @@ import { signIn } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
-  AuthShell,
+  AUTH_LINK,
   AuthCard,
-  AuthError,
+  AuthCodeInput,
   AuthHeading,
-  CodeInput,
-  AUTH_LINK_CLASS,
+  AuthNotice,
+  AuthShell,
 } from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { ShieldCheck } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
+
+/**
+ * RIPPLE x LINEAR redesign — password recovery.
+ *
+ * This page was the odd one out of the seven auth surfaces: it did NOT use
+ * AuthShell. It rendered a centred `GlassCard` on a bare `--background`, so
+ * arriving here from the "Forgot password?" link on /login dropped the split
+ * layout, the mark and the ripple panel, and the page read as a different
+ * product. It now uses the same shell, heading, card, notice and code field
+ * as every other auth step.
+ *
+ * Two other things this fixes, which were real defects rather than taste:
+ *  - The 6-digit field's focus state was `focus:border-white/30
+ *    focus:ring-white/30` — a white ring on a white card, i.e. no visible
+ *    focus indicator at all in the light theme.
+ *  - The email and password fields had a placeholder and NO label, so their
+ *    accessible name vanished the moment a value was typed. Both now carry a
+ *    real <label> (app/forgot-password/__tests__/page.test.tsx queries them by
+ *    label instead of by placeholder as a result).
+ *
+ * Every step's behaviour (POST /api/auth/forgot-password, the local
+ * 6-digit gate, POST /api/auth/reset-password, the auto sign-in that follows)
+ * is untouched.
+ */
 
 type Step = "email" | "code" | "password";
 
@@ -105,23 +130,24 @@ export default function ForgotPasswordPage() {
             initial={{ opacity: 0, x: -20 }}
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: -20 }}
-            transition={{ duration: 0.2 }}
+            transition={{ duration: 0.25 }}
           >
-            <AuthHeading
-              eyebrow="Password reset"
-              title="Forgot password"
-              description="Enter your email and we'll send you a reset code."
-            />
+            <AuthHeading title="Forgot password">
+              Enter your email and we&apos;ll send you a reset code.
+            </AuthHeading>
 
             <AuthCard
               footer={
-                <Link href="/login" className={AUTH_LINK_CLASS}>
-                  Back to login
-                </Link>
+                <>
+                  Remembered it?{" "}
+                  <Link href="/login" className={AUTH_LINK}>
+                    Back to login
+                  </Link>
+                </>
               }
             >
               <form onSubmit={handleSendCode} className="space-y-4">
-                {error && <AuthError>{error}</AuthError>}
+                {error && <AuthNotice>{error}</AuthNotice>}
 
                 <Input
                   label="Email address"
@@ -137,10 +163,10 @@ export default function ForgotPasswordPage() {
                 <Button
                   type="submit"
                   variant="primary"
-                  className="h-11 w-full text-body"
+                  className="h-11 w-full text-sm"
                   isLoading={isLoading}
                 >
-                  Send Reset Code
+                  Send reset code
                 </Button>
               </form>
             </AuthCard>
@@ -153,43 +179,49 @@ export default function ForgotPasswordPage() {
             initial={{ opacity: 0, x: 20 }}
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: 20 }}
-            transition={{ duration: 0.2 }}
+            transition={{ duration: 0.25 }}
           >
-            <AuthHeading
-              eyebrow="Check your email"
-              title="Enter your code"
-              description={
-                <>
-                  We sent a 6-digit code to{" "}
-                  <span className="font-mono text-body-sm text-themed">{email}</span>
-                </>
-              }
-            />
+            <AuthHeading icon={ShieldCheck} title="Check your email">
+              We sent a 6-digit code to{" "}
+              <span className="font-medium text-[var(--text-primary)]">
+                {email}
+              </span>
+            </AuthHeading>
 
             <AuthCard>
               <form onSubmit={handleVerifyCode} className="space-y-4">
-                {error && <AuthError>{error}</AuthError>}
+                {error && <AuthNotice>{error}</AuthNotice>}
 
-                <CodeInput label="6-digit code" value={code} onChange={setCode} />
+                <AuthCodeInput
+                  aria-label="6-digit code"
+                  value={code}
+                  onChange={(e) =>
+                    setCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+                  }
+                  required
+                />
 
                 <Button
                   type="submit"
                   variant="primary"
-                  className="h-11 w-full text-body"
+                  className="h-11 w-full text-sm"
                   isLoading={isLoading}
                 >
                   Continue
                 </Button>
               </form>
-            </AuthCard>
 
-            <button
-              type="button"
-              onClick={() => setStep("email")}
-              className="mt-6 w-full text-center text-control text-themed-dim transition-colors hover:text-themed"
-            >
-              Didn&apos;t get it? Go back
-            </button>
+              <p className="mt-4 text-[13px] leading-[1.45] text-[var(--text-muted)]">
+                Didn&apos;t get it?{" "}
+                <button
+                  type="button"
+                  onClick={() => setStep("email")}
+                  className={AUTH_LINK}
+                >
+                  Go back
+                </button>
+              </p>
+            </AuthCard>
           </motion.div>
         )}
 
@@ -199,17 +231,15 @@ export default function ForgotPasswordPage() {
             initial={{ opacity: 0, x: 20 }}
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: 20 }}
-            transition={{ duration: 0.2 }}
+            transition={{ duration: 0.25 }}
           >
-            <AuthHeading
-              eyebrow="Almost done"
-              title="New password"
-              description="Choose a new password for your account."
-            />
+            <AuthHeading title="New password">
+              Choose a new password for your account.
+            </AuthHeading>
 
             <AuthCard>
               <form onSubmit={handleResetPassword} className="space-y-4">
-                {error && <AuthError>{error}</AuthError>}
+                {error && <AuthNotice>{error}</AuthNotice>}
 
                 <Input
                   label="New password"
@@ -226,10 +256,10 @@ export default function ForgotPasswordPage() {
                 <Button
                   type="submit"
                   variant="primary"
-                  className="h-11 w-full text-body"
+                  className="h-11 w-full text-sm"
                   isLoading={isLoading}
                 >
-                  Reset Password &amp; Sign In
+                  Reset password &amp; sign in
                 </Button>
               </form>
             </AuthCard>

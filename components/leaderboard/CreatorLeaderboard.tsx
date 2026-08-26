@@ -49,6 +49,7 @@ import {
   type CreatorLeaderboardEntry,
   type LeaderboardMetric,
 } from "./shared";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 export type { CreatorLeaderboardEntry } from "./shared";
 
@@ -162,16 +163,13 @@ function LeaderCard({
         )}
       </span>
 
-      {/* Profile picture — the shared V2 Avatar plate: the payload image, or
-          the mono monogram on the hairline surface when there is none. It is
-          DECORATIVE by design (aria-hidden, alt="") because the name renders
-          directly beneath it; labelling it would make a screen reader say the
-          creator's name twice. #1 gets the medal-gold ring. */}
-      <Avatar
+      {/* Big avatar — image, or an initial in the rank's hue. */}
+      <UserAvatar
+        image={entry.image}
         name={entry.name}
-        src={entry.image}
-        size={64}
-        className={rank === 1 ? RANK_ONE_AVATAR_RING : undefined}
+        alt={entry.name ?? "Creator"}
+        className={`h-16 w-16 shrink-0 rounded-full ${rank === 1 ? "ring-2 ring-amber-400" : ""}`}
+        fallbackClassName={`text-xl ${RANK_AVATAR_HUES[(rank - 1) % RANK_AVATAR_HUES.length]}`}
       />
 
       {/* Numbered rank chip, tucked under the avatar. */}
@@ -276,7 +274,7 @@ function SegmentedToggle<T extends string>({
           type="button"
           aria-pressed={value === o.value}
           onClick={() => onChange(o.value)}
-          className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+          className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] ${
             value === o.value
               ? "bg-[var(--surface)] text-themed shadow-sm"
               : "text-themed-muted hover:text-themed"

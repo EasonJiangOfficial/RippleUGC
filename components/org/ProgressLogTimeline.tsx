@@ -171,7 +171,7 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
 
   return (
     <div className="surface-card p-6">
-      <h2 className="mb-1 text-base font-semibold text-themed">Progress log</h2>
+      <h2 className="mb-1 text-body-sm text-themed">Progress log</h2>
       <p className="mb-4 text-sm text-themed-muted">
         A dated journal: the creator&apos;s own daily check-ins, plus any
         notes you add.
@@ -203,7 +203,7 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
               type="button"
               onClick={() => void post()}
               disabled={!note.trim() || posting}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:bg-[var(--color-primary-hover)] disabled:opacity-40"
             >
               Post
             </button>
@@ -249,7 +249,7 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
                         and so nobody replies to a private note as though it
                         were shared. */}
                     {entry.authorRole === "LEADER" && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] px-2 py-0.5 font-medium text-[var(--color-warning)]">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] px-2 py-0.5 font-medium text-[var(--color-warning)]">
                         <Lock className="h-3 w-3" aria-hidden />
                         Private
                       </span>

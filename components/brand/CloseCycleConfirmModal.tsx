@@ -202,7 +202,7 @@ export function CloseCycleConfirmModal({
     >
       <div className="space-y-5">
         <div className="flex gap-3">
-          <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] text-[var(--color-warning)]">
+          <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]">
             <Lock className="h-5 w-5" />
           </div>
           <p className="text-sm leading-relaxed text-themed-muted">
@@ -265,7 +265,7 @@ export function CloseCycleConfirmModal({
         {/* LEGACY_MANUAL: nobody auto-pays. Names the RIGHT reason (unset /
             auto-off / lane-unavailable) instead of a generic "manual". */}
         {key === "legacyManual" && (
-          <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-4 py-3 text-sm text-[var(--color-warning)]">
+          <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] px-4 py-3 text-sm text-[var(--color-warning)]">
             <p>
               This records each creator&apos;s payment as pending.{" "}
               <span className="font-semibold">No creators will be paid now</span>
@@ -318,7 +318,7 @@ export function CloseCycleConfirmModal({
 
         {/* WISE_BATCH insufficient/unknown balance: blocked, with a Refresh-preview action. */}
         {key === "wiseInsufficientOrUnknown" && (
-          <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-4 py-3 text-sm text-[var(--color-warning)]">
+          <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] px-4 py-3 text-sm text-[var(--color-warning)]">
             <p>
               {wiseSplit?.balanceState === "insufficient" && availableUsd != null
                 ? `Your Wise balance is insufficient (${formatCurrency(availableUsd)} available, ${formatCurrency(requiredUsd)} required).`
@@ -404,14 +404,14 @@ export function CloseCycleConfirmModal({
 
         {/* 409 drift: the cycle changed since preview — re-preview before confirming. */}
         {driftMessage && (
-          <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-4 py-3 text-sm text-[var(--color-warning)]">
+          <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] px-4 py-3 text-sm text-[var(--color-warning)]">
             <p>{driftMessage}</p>
           </div>
         )}
 
         {/* A genuine preview failure on an auto-pay route blocks the close with a retry. */}
         {key === "previewError" && !driftMessage && (
-          <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-4 py-3 text-sm text-[var(--color-warning)]">
+          <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] px-4 py-3 text-sm text-[var(--color-warning)]">
             <p>
               We couldn&apos;t determine the payout route, so closing is paused to
               avoid an unconfirmed debit. Retry the preview.

@@ -5,26 +5,7 @@ import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { DiscordIcon } from "@/components/ui/PlatformIcon";
 
-// ⚠️ IMPORTED, NOT RE-TYPED (2026-08-14). This was a second hardcoded copy
-// of the same invite string. The values happened to agree, and nothing
-// asserted that they did, so an operator rotating the invite through
-// DISCORD_COMMUNITY_INVITE_URL would have silently desynced this card from
-// every gate in the app. lib/discord/community-config.ts is the one source
-// of truth.
-//
-// DEFAULT is the first-paint FALLBACK only. The live value is
-// `discordCommunityInviteUrl()` on the server. This card cannot call that
-// (client, no process.env). GET /api/user/profile already runs before the
-// card is shown (dismiss reconciliation), and now carries the accessor's
-// answer, so a rotation reaches the sidebar without a redeploy. A missing
-// or malformed field keeps the fallback; it never invents a third literal.
-const DISCORD_INVITE_URL = DEFAULT_DISCORD_COMMUNITY_INVITE_URL;
-
-function inviteFromProfile(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  if (!value.startsWith("https://discord.gg/")) return null;
-  return value;
-}
+export const DISCORD_INVITE_URL = "https://discord.gg/KCC4QztBh";
 
 // `ripple:` prefix matches the repo's other localStorage keys (e.g.
 // `ripple:sidebar-collapsed`, `ripple:roadmapCardDismissed:${id}`). This is
@@ -36,8 +17,10 @@ const DISMISS_KEY = "ripple:joinDiscordDismissed";
  * account/profile footer. Shown for every role and org kind (brand,
  * community, creator) since it is a shared community invite, not
  * plan/role-gated content. Rendered in the V2.1 footer-card idiom — hairline
- * frame, Discord's brand colour as the inset accent edge, and a large faded
- * Discord mark clipped on the right (see the inline note at the anchor).
+ * frame, Discord's brand colour as the inset accent edge, and the 16px Discord
+ * glyph beside the label. The large faded mark it used to carry on the right is
+ * gone: at this card height an 8%-opacity logo read as a smudge behind the
+ * dismiss control, and spec §8 keeps no ornament that carries no information.
  *
  * Dismissible, PERMANENTLY (owner directive 2026-07-23): both the X and
  * following the "Join Discord" CTA itself hide the card for good, on every
@@ -144,11 +127,11 @@ export function JoinDiscordCard() {
   };
 
   return (
-    <div className="mx-4 mb-3">
+    <div className="mx-3 mb-3">
       {/* ═══ V2.1 TREATMENT, DISCORD'S BRAND COLOUR ═══════════════════════
           This was a rounded, blurple-to-indigo GRADIENT card with a drop
           shadow, a hover lift, a brightness bump and a press-scale. Every one
-          of those is off-language: V2.1 sets `--radius: 0`, uses no gradients,
+          of those is off-language: the redesign's radius vocabulary is 12/6/4/pill, it uses no gradients,
           and expresses depth structurally: "a hairline frame plus a 2px inset
           accent edge — never a tinted pill, never a shadow" (the PlanNote idiom
           in Sidebar.tsx, which this now matches). In dark mode the gradient was
@@ -171,20 +154,17 @@ export function JoinDiscordCard() {
         rel="noopener noreferrer"
         aria-label="Join our Discord community"
         onClick={persistDismiss}
-        className="group relative flex h-14 items-center overflow-hidden border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3.5 shadow-[inset_2px_0_0_#5865F2] transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
+        className="group relative flex h-12 items-center overflow-hidden rounded-xl border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 shadow-[inset_2px_0_0_#5865F2] transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
       >
-        <DiscordIcon
-          className="pointer-events-none absolute -right-4 top-1/2 h-20 w-20 -translate-y-1/2 text-[#5865F2] opacity-[0.08] transition-opacity duration-state ease-state group-hover:opacity-[0.12]"
-        />
         <div className="relative z-10 flex items-center gap-2">
           <DiscordIcon className="h-4 w-4 shrink-0 text-[#5865F2]" />
-          <span className="text-body-sm font-medium text-themed">Join Discord</span>
+          <span className="text-control font-medium text-themed">Join Discord</span>
         </div>
         <button
           type="button"
           onClick={dismiss}
           aria-label="Dismiss Join Discord"
-          className="absolute right-1.5 top-1.5 z-20 flex h-6 w-6 items-center justify-center text-themed-dim transition-colors duration-state ease-state hover:text-themed focus:outline-none focus:ring-2 focus:ring-[var(--link)] focus-visible:ring-2"
+          className="absolute right-1 top-1 z-20 flex h-6 w-6 items-center justify-center rounded-md text-themed-dim transition-colors duration-state ease-state hover:text-themed focus:outline-none focus:ring-2 focus:ring-[var(--ring)] focus-visible:ring-2"
         >
           <X className="h-3.5 w-3.5" aria-hidden="true" />
         </button>

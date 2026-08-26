@@ -49,6 +49,7 @@ import { MAX_PAY_RATE, MAX_PAY_VIEWS } from "@/lib/pay-validation";
 // The PURE constants module, deliberately NOT "@/lib/view-freeze" — that one
 // imports PrismaClient and this is a client component.
 import { DEFAULT_VIEW_FREEZE_DAYS } from "@/lib/view-freeze-defaults";
+import { formatCompactCount } from "@/lib/format-views";
 
 /** How the CPM lane composes against the base+bonus lane. */
 export type CpmMode = "ADD" | "REPLACE";
@@ -156,9 +157,10 @@ export function hasCpmValues(
 }
 
 function fmtViews(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
-  return n.toLocaleString();
+  if (n < 1_000) return n.toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n).replace(/\.0(?=[KMB]$)/, "");
 }
 
 // ─── Client-side sanity checks (server zod schema is the authority) ─────────
@@ -307,6 +309,17 @@ export interface PayStructureFormProps {
    * community) master now passes, because nobody set those numbers for it.
    */
   readonly lockedLanes?: readonly PayLaneKey[];
+  /**
+   * Flow the EDITABLE lanes into two CSS columns from `md` up, instead of one
+   * tall stack. Opt-in and off by default, so the create wizard, onboarding
+   * and the JOIN replica — all of which render this form in a narrow column —
+   * are byte-identical. The UGC deal page turns it on while editing, where the
+   * form has the card's full width: a 775px single stack beside a ~230px
+   * earnings summary was the dead space the owner reported. The split point is
+   * fixed in the markup (pay lanes | counting, retainer and one-time pay), not
+   * balanced by the browser, so it cannot move when a lane is added.
+   */
+  readonly laneColumns?: boolean;
 }
 
 export function PayStructureForm({
@@ -317,6 +330,7 @@ export function PayStructureForm({
   renderActions,
   readOnly = false,
   lockedLanes,
+  laneColumns = false,
 }: PayStructureFormProps) {
   // Stable per-instance prefix. The bonus-mode radios are a NAME-GROUPED
   // control with no <form> wrapper, so a hardcoded name collides across
@@ -542,21 +556,20 @@ export function PayStructureForm({
   };
 
   const inputCls =
-    "w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-lg px-2 py-1.5 text-themed text-xs focus:outline-none transition-all tabular-nums disabled:cursor-not-allowed disabled:text-themed-muted disabled:bg-black/[0.02] dark:disabled:bg-white/[0.02]";
+    "w-full bg-[var(--surface-hover)] border border-themed focus:border-[var(--color-primary)] rounded-lg px-2 py-1.5 text-themed text-xs focus:outline-none transition-all tabular-nums disabled:cursor-not-allowed disabled:text-themed-muted disabled:bg-black/[0.02]";
 
   /**
-   * Segmented-control pill. A read-only or LOCKED lane must not read as an
-   * interactive blue button: `disabled:opacity-70` alone left the saturated
-   * blue pill looking pressable in both themes, so the only real tell that a
-   * form was read-only was the ABSENCE of an action row. Frozen "on" pills
-   * render as a neutral filled chip instead.
+   * Segmented-control pill. A LOCKED lane must not read as an interactive blue
+   * button, so a frozen "on" pill renders as a neutral filled chip instead.
+   * (Whole-form read-only no longer reaches here at all — it returns the
+   * summary above rather than a disabled copy of this form.)
    */
   const pillCls = (on: boolean, frozen: boolean) =>
     `px-3 py-1 text-xs whitespace-nowrap transition-colors ${
       on
         ? frozen
-          ? "bg-black/10 dark:bg-white/15 text-themed font-medium"
-          : "bg-blue-600 text-white"
+          ? "bg-[var(--surface-hover)] text-themed font-medium"
+          : "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
         : frozen
           ? "text-themed-dim"
           : "text-themed-muted hover:text-themed"
@@ -566,32 +579,269 @@ export function PayStructureForm({
   const lockNote = (
     <span className="inline-flex items-center gap-1 text-[10px] uppercase tracking-wider text-themed-dim">
       <Lock className="w-3 h-3" />
-      Set by the campaign
+      Set by the UGC deal
     </span>
   );
 
+  // ─── Read-only: a SUMMARY, not a greyed-out form ──────────────────────────
+  //
+  // Rendering a view-only pay structure as a disabled form was the root of five
+  // separate owner complaints at once: every control painted at disabled
+  // opacity so nothing had hierarchy and the panel receded; the SELECTED
+  // segmented values ("View bonuses", "Highest platform") drawn the same washed
+  // grey as the unselected ones beside them, so the information was present and
+  // unreadable; and five empty tier rows each spending a full input box, label
+  // and placeholder to say nothing.
+  //
+  // A value that is not editable is DATA, so it is stated as text. That single
+  // change collapses the height, restores hierarchy, and lets the selected
+  // options carry real ink — a selected value stated as data is not a disabled
+  // button, so it needs no colour to look enabled.
+  //
+  // NOTHING here computes pay. Every figure is the same `initial` value the
+  // form would have put in an input, formatted for reading only; the editable
+  // branch below is untouched and remains the only thing that can submit.
+  //
+  // There is deliberately no "view only" banner: this branch renders under a
+  // header that already carries either an Edit button (the owner's own
+  // campaign) or a "Set by <brand>" chip (a brand-controlled one), and the
+  // onboarding step prints its own sentence above the form. A summary sitting
+  // beside an Edit affordance does not need to apologise for not being a form.
+  if (readOnly) {
+    const money = (raw: string): number | null => {
+      const n = parseFloat(raw);
+      return isNaN(n) || n <= 0 ? null : n;
+    };
+    const views = (raw: string): number | null => {
+      const n = parseInt(raw, 10);
+      return isNaN(n) || n <= 0 ? null : n;
+    };
+    const amt = (n: number) =>
+      `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+    const basePay = money(draftBasePay);
+    const minViews = views(draftMinViews);
+    const freezeDays = views(draftFreezeDays);
+    const cpmRate = money(draftCpmRate);
+    const cpmUnit = views(draftCpmUnit) ?? 1000;
+    const retainerAmt = money(draftRetainer);
+    const flatRateAmt = money(draftFlatRate);
+    // Read from `initial`, NOT from draftTiers. draftTiers seeds itself with
+    // seedViewBonusTiers() whenever a campaign has no bonuses configured —
+    // which is right for an editor (it gives you rows to fill in) and wrong
+    // for a summary, because those placeholder thresholds have never been
+    // agreed with anyone. Those seeds ARE the five `10000 -> blank` rows the
+    // read-only panel used to spend five input boxes on to say nothing.
+    //
+    // Display ORDER is sorted: the pay engine selects a tier by THRESHOLD and
+    // never by array position, so ordering the ladder for reading cannot move
+    // a payout — and the stored order is genuinely arbitrary (a live campaign
+    // has 1M sitting above 500K), which makes an unsorted ladder unreadable.
+    const sortByViews = <T extends { views: number }>(rows: readonly T[]) =>
+      rows.filter((t) => t.views > 0).slice().sort((a, b) => a.views - b.views);
+    const tiers = sortByViews(initial.viewBonuses);
+    const rateTiers = sortByViews(initial.cpmTiers ?? []);
+    // A lane is "on" here when it is CONFIGURED, not when the editor would
+    // have opened it — bonusOn defaults to true for an unconfigured campaign.
+    const bonusConfigured = tiers.length > 0;
+    const cpmConfigured = hasCpmValues(initial);
+
+    // Lanes that are OFF are named once, in one line, instead of each spending
+    // a greyed-out pill that reads identically whether it is on or off.
+    const unused = [
+      !cpmConfigured && "CPM",
+      !bonusConfigured && "View bonuses",
+      !retainerOn && "Retainer",
+      !flatRateOn && "One-time flat rate",
+    ].filter((x): x is string => typeof x === "string");
+
+    /** Money ink. Semantic success green — see the tile in the panel header. */
+    const Money = ({ children }: { children: ReactNode }) => (
+      <span className="font-medium tabular-nums text-[var(--color-success)]">{children}</span>
+    );
+
+    const Row = ({ label, children }: { label: string; children: ReactNode }) => (
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-[3px]">
+        <dt className="w-28 shrink-0 text-xs text-themed-dim">{label}</dt>
+        <dd className="min-w-0 flex-1 text-[13px] leading-snug text-themed">{children}</dd>
+      </div>
+    );
+
+    return (
+      <div className="space-y-2">
+        <dl className="m-0 divide-y divide-[var(--border)]">
+          <Row label="Base pay">
+            {basePay !== null ? (
+              <>
+                <Money>{amt(basePay)}</Money>
+                <span className="text-themed-dim"> / video</span>
+                {minViews !== null && (
+                  <span className="text-themed-dim">
+                    {" "}
+                    · from <span className="tabular-nums">{minViews.toLocaleString()}</span> views
+                  </span>
+                )}
+              </>
+            ) : (
+              <span className="text-themed-dim">Not set</span>
+            )}
+          </Row>
+
+          {bonusConfigured && (
+            <Row label="View bonuses">
+              {(
+                <>
+                  <span className="text-themed-muted">
+                    {draftBonusMode === "ADD" ? "Adds onto base pay" : "Replaces base pay"}
+                  </span>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {tiers.map((t) => (
+                      <span
+                        key={t.views}
+                        className="inline-flex items-baseline gap-1 rounded-md border border-themed bg-[var(--surface-secondary)] px-1.5 py-0.5 text-[11px] tabular-nums"
+                      >
+                        <span className="text-themed-dim">{fmtViews(t.views)}+</span>
+                        <span className="font-medium text-[var(--color-success)]">
+                          {t.bonus > 0 ? amt(t.bonus) : "skipped"}
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                </>
+              )}
+            </Row>
+          )}
+
+          {cpmConfigured && (
+            <Row label="CPM">
+              {cpmRate !== null ? (
+                <>
+                  <Money>{amt(cpmRate)}</Money>
+                  <span className="text-themed-dim">
+                    {" "}
+                    per <span className="tabular-nums">{cpmUnit.toLocaleString()}</span> views
+                  </span>
+                  <span className="text-themed-muted">
+                    {" "}
+                    · {draftCpmMode === "REPLACE" ? "higher of the two" : "adds on top"}
+                  </span>
+                </>
+              ) : (
+                <span className="text-themed-dim">Rate not set.</span>
+              )}
+              {(views(draftCpmMin) !== null || views(draftCpmCap) !== null) && (
+                <span className="text-themed-dim">
+                  {views(draftCpmMin) !== null && (
+                    <>
+                      {" "}
+                      · from{" "}
+                      <span className="tabular-nums">
+                        {views(draftCpmMin)!.toLocaleString()}
+                      </span>{" "}
+                      views
+                    </>
+                  )}
+                  {views(draftCpmCap) !== null && (
+                    <>
+                      {" "}
+                      · capped at{" "}
+                      <span className="tabular-nums">
+                        {views(draftCpmCap)!.toLocaleString()}
+                      </span>{" "}
+                      views
+                    </>
+                  )}
+                </span>
+              )}
+              {rateTiers.length > 0 && (
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {rateTiers.map((t) => (
+                    <span
+                      key={t.views}
+                      className="inline-flex items-baseline gap-1 rounded-md border border-themed bg-[var(--surface-secondary)] px-1.5 py-0.5 text-[11px] tabular-nums"
+                    >
+                      <span className="text-themed-dim">{fmtViews(t.views)}+</span>
+                      <span className="font-medium text-[var(--color-success)]">
+                        {amt(t.ratePerUnit)}
+                      </span>
+                    </span>
+                  ))}
+                  <span className="self-center text-[11px] text-themed-dim">
+                    {draftTierEval === "COMBINED_BRACKETED"
+                      ? "combined, brackets"
+                      : draftTierEval === "COMBINED_FLAT"
+                        ? "combined, flat"
+                        : "per video"}
+                  </span>
+                </div>
+              )}
+            </Row>
+          )}
+
+          <Row label="View counting">
+            {draftAggMode === "COMBINED" ? "Combine platforms" : "Highest platform"}
+            {freezeDays !== null && (
+              <span className="text-themed-dim">
+                {" "}
+                · freezes after <span className="tabular-nums">{freezeDays}</span> days
+              </span>
+            )}
+          </Row>
+
+          {retainerOn && retainerAmt !== null && (
+            <Row label="Per-cycle pay">
+              <Money>{amt(retainerAmt)}</Money>
+              <span className="text-themed-dim"> every pay cycle, regardless of views</span>
+            </Row>
+          )}
+
+          {flatRateOn && flatRateAmt !== null && (
+            <Row label="One-time pay">
+              <Money>{amt(flatRateAmt)}</Money>
+              <span className="text-themed-dim"> once, on the first pay cycle</span>
+            </Row>
+          )}
+        </dl>
+
+        {unused.length > 0 && (
+          <p className="text-[11px] leading-snug text-themed-dim">
+            Not used: {unused.join(" · ")}
+          </p>
+        )}
+
+        {/* The onboarding step passes its own Continue/Back here. Read-only has
+            no default action row — a structure you cannot edit has no save. */}
+        {renderActions?.({ submit, saving, invalid })}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-2.5">
-      {/* Read-only affordance #1: an explicit banner. The disabled fieldset
-          below is the mechanism, but opacity alone is not a legible signal —
-          say it in words before the controls. */}
-      {readOnly && (
-        <p
-          role="note"
-          className="flex items-center gap-1.5 text-[11px] text-themed-dim rounded-lg border border-themed border-dashed px-2.5 py-1.5"
-        >
-          <Lock className="w-3 h-3 shrink-0" />
-          View only: this pay structure isn&apos;t editable from here.
-        </p>
-      )}
-      {/* A disabled fieldset natively disables EVERY nested control (inputs,
-          mode toggle, tier add/remove) — the read-only affordance for a brand
-          replica's brand-controlled pay lane. The action row below stays
-          OUTSIDE it so Continue/Back remain usable. */}
+      {/* Below here is the EDITABLE form only: `readOnly` returned above with a
+          summary, so every control in this branch is live. The wrapper stays a
+          fieldset purely to keep the lane fieldsets nested inside one element. */}
+      {/* The lanes are split into two GROUPS, always. Stacked (the default)
+          the outer `space-y-2.5` sets the same gap between the groups as
+          inside them, so the rendering is identical to one flat list — the
+          create wizard, onboarding and the JOIN replica see no change at all.
+          `laneColumns` then only has to sit the two groups side by side.
+
+          Deliberately a grid and NOT `columns-2`: a CSS multi-column flow
+          fragments the boxes it balances, and every money input here hangs its
+          "$" off an `absolute` span inside a `relative` wrapper. Fragmenting
+          that wrapper stranded the last bonus tier's "$" alone at the top of
+          column two — measured, not theorised — and `break-inside-avoid` on
+          the descendants did not stop it. Two explicit groups cannot
+          fragment. */}
       <fieldset
-        disabled={readOnly}
-        className="space-y-2.5 min-w-0 m-0 p-0 border-0 disabled:opacity-70 disabled:select-none"
+        className={
+          laneColumns
+            ? "min-w-0 m-0 p-0 border-0 space-y-2.5 md:space-y-0 md:grid md:grid-cols-2 md:items-start md:gap-x-8"
+            : "space-y-2.5 min-w-0 m-0 p-0 border-0"
+        }
       >
+      <div className="space-y-2.5 min-w-0">
       <div className="flex items-center gap-2">
         <label className="text-xs text-themed-dim shrink-0 w-28">Base pay / video</label>
         <div className="relative flex-1 max-w-[120px]">
@@ -629,7 +879,7 @@ export function PayStructureForm({
               type="button"
               onClick={toggle}
               aria-pressed={on}
-              className={pillCls(on, readOnly)}
+              className={pillCls(on, false)}
             >
               {label}
             </button>
@@ -712,9 +962,7 @@ export function PayStructureForm({
                       aria-pressed={draftCpmMode === value}
                       className={`text-xs px-2.5 py-1 rounded-lg border whitespace-nowrap transition-colors ${
                         draftCpmMode === value
-                          ? readOnly
-                            ? "border-themed bg-black/10 dark:bg-white/15 text-themed font-medium"
-                            : "border-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--color-primary)] font-medium"
+                          ? "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] text-[var(--link)] font-medium"
                           : "border-themed text-themed-muted hover:text-themed"
                       }`}
                     >
@@ -735,7 +983,7 @@ export function PayStructureForm({
                     onClick={() =>
                       setDraftCpmTiers((t) => [...t, { views: 0, ratePerUnit: 0 }])
                     }
-                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-[var(--color-primary)] hover:text-[var(--color-primary-hover)] transition-colors"
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-[var(--link)] hover:text-[var(--color-primary)] transition-colors"
                   >
                     <Plus className="w-3 h-3 shrink-0" />
                     Add CPM tier
@@ -743,7 +991,7 @@ export function PayStructureForm({
                 </div>
                 {draftCpmTiers.length === 0 ? (
                   <p className="text-[11px] text-themed-dim leading-snug">
-                    No rate tiers: every view pays the flat CPM rate above.
+                    No rate tiers. Every view pays the flat CPM rate above.
                   </p>
                 ) : (
                   draftCpmTiers.map((tier, i) => (
@@ -817,12 +1065,12 @@ export function PayStructureForm({
                       ["PER_VIDEO", "Per video", "Each video's own views walk the tiers."],
                       [
                         "COMBINED_BRACKETED",
-                        "Combined: brackets",
+                        "Combined, brackets",
                         "Total period views walk the tiers like tax brackets.",
                       ],
                       [
                         "COMBINED_FLAT",
-                        "Combined: flat",
+                        "Combined, flat",
                         "Crossing a tier reprices ALL views at that rate.",
                       ],
                     ] as const
@@ -834,19 +1082,13 @@ export function PayStructureForm({
                       aria-pressed={draftTierEval === value}
                       className={`text-left text-xs px-2.5 py-1.5 rounded-lg border transition-colors ${
                         draftTierEval === value
-                          ? readOnly
-                            ? "border-themed bg-black/10 dark:bg-white/15"
-                            : "border-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)]"
-                          : "border-themed hover:border-black/25 dark:hover:border-white/25"
+                          ? "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)]"
+                          : "border-themed hover:border-[var(--border-strong)]"
                       }`}
                     >
                       <span
                         className={`block font-medium ${
-                          draftTierEval === value
-                            ? readOnly
-                              ? "text-themed"
-                              : "text-[var(--color-primary)]"
-                            : "text-themed-muted"
+                          draftTierEval === value ? "text-[var(--link)]" : "text-themed-muted"
                         }`}
                       >
                         {label}
@@ -870,9 +1112,9 @@ export function PayStructureForm({
               three stacked lines ("+" / "Add" / "tier"). */}
           <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
             <span className="text-xs text-themed-dim">
-              View bonuses: blank pay skips a tier
+              View bonuses, and a blank pay skips a tier
             </span>
-            <button type="button" onClick={() => setDraftTiers((t) => [...t, { views: 0, bonus: 0 }])} className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-[var(--color-primary)] hover:text-[var(--color-primary-hover)] transition-colors">
+            <button type="button" onClick={() => setDraftTiers((t) => [...t, { views: 0, bonus: 0 }])} className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-[var(--link)] hover:text-[var(--color-primary)] transition-colors">
               <Plus className="w-3 h-3 shrink-0" />
               Add tier
             </button>
@@ -918,6 +1160,8 @@ export function PayStructureForm({
         </div>
       )}
 
+      </div>
+      <div className="space-y-2.5 min-w-0">
       {/* Stack 2 — how a cross-platform video's per-platform views are counted.
           `disabled` per-lane (not via the outer fieldset) so the JOIN wizard
           can freeze this lane while the rest of the step stays editable. */}
@@ -936,7 +1180,7 @@ export function PayStructureForm({
               type="button"
               onClick={() => setDraftAggMode(mode)}
               aria-pressed={draftAggMode === mode}
-              className={pillCls(draftAggMode === mode, readOnly || countingLocked)}
+              className={pillCls(draftAggMode === mode, countingLocked)}
             >
               {label}
             </button>
@@ -966,7 +1210,7 @@ export function PayStructureForm({
             type="button"
             onClick={() => setRetainerOn((v) => !v)}
             aria-pressed={retainerOn}
-            className={pillCls(retainerOn, readOnly || retainerLocked)}
+            className={pillCls(retainerOn, retainerLocked)}
           >
             Retainer
           </button>
@@ -1001,7 +1245,7 @@ export function PayStructureForm({
             type="button"
             onClick={() => setFlatRateOn((v) => !v)}
             aria-pressed={flatRateOn}
-            className={pillCls(flatRateOn, readOnly || flatRateLocked)}
+            className={pillCls(flatRateOn, flatRateLocked)}
           >
             Flat rate
           </button>
@@ -1029,9 +1273,10 @@ export function PayStructureForm({
       )}
       </fieldset>
 
+      </div>
       </fieldset>
 
-      {!readOnly && invalidMessage && (
+      {invalidMessage && (
         <p className="text-xs text-[var(--color-warning)]" role="alert">
           {invalidMessage}
         </p>
@@ -1039,22 +1284,19 @@ export function PayStructureForm({
 
       {renderActions ? (
         renderActions({ submit, saving, invalid })
-      ) : !readOnly ? (
-        // Display-only mode shows NO default action row — a brand-controlled
-        // pay lane has nothing to save. Consumers that need a control in
-        // read-only mode (onboarding's Continue) pass renderActions instead.
+      ) : (
         <div className="flex items-center justify-end gap-2">
           {onCancel && (
             <button type="button" onClick={onCancel} disabled={saving} className="text-xs text-themed-dim hover:text-themed-muted border border-themed rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50">
               Cancel
             </button>
           )}
-          <button type="button" onClick={submit} disabled={saving} className="inline-flex items-center gap-1.5 text-xs text-[var(--color-success)] border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] hover:border-[color-mix(in_srgb,var(--color-success)_50%,transparent)] rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50">
+          <button type="button" onClick={submit} disabled={saving} className="inline-flex items-center gap-1.5 text-xs text-[var(--color-success)] hover:text-[var(--color-success)] border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] hover:border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50">
             <Check className="w-3.5 h-3.5" />
             {saving ? "Saving…" : "Save"}
           </button>
         </div>
-      ) : null}
+      )}
     </div>
   );
 }

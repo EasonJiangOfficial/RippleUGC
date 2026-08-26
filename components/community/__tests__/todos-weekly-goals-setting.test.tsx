@@ -221,6 +221,9 @@ describe("setting · member tab bar (CommunityMemberTabs)", () => {
 describe("setting · member sidebar (CreatorProgramNav)", () => {
   it("DEFAULT ON (field absent from the payload): both deep links render with their hrefs", async () => {
     render(<CreatorProgramNav />);
+    // The program nav groups by ORG now, with the role as a sub-heading
+    // INSIDE it (and omitted entirely when the viewer holds one relation),
+    // so the org row is the readiness signal, not "Student · <org>".
     await screen.findByText("Creator Catalyst");
 
     await waitFor(() =>
@@ -233,6 +236,9 @@ describe("setting · member sidebar (CreatorProgramNav)", () => {
   it("OFF: both deep links stay dropped, the student program links stay", async () => {
     stubApis({ programField: false });
     render(<CreatorProgramNav />);
+    // The program nav groups by ORG now, with the role as a sub-heading
+    // INSIDE it (and omitted entirely when the viewer holds one relation),
+    // so the org row is the readiness signal, not "Student · <org>".
     await screen.findByText("Creator Catalyst");
 
     await waitFor(() =>

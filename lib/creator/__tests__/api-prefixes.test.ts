@@ -20,6 +20,7 @@ import {
   CREATOR_BOOTSTRAP_API_ROUTES,
   isCreatorApiPath,
   isCreatorBootstrapApiPath,
+  isPortfolioMakerGatedPath,
   matchesRoutePattern,
 } from "../api-prefixes";
 
@@ -75,6 +76,7 @@ describe("isCreatorApiPath — listed self-scoped routes pass", () => {
     const allowed = [
       "/api/dashboard",
       "/api/dashboard/instagram-insights",
+      "/api/portfolio/profile",
       "/api/campaigns",
       "/api/campaigns/abc123",
       "/api/campaigns/abc/videos",
@@ -93,7 +95,6 @@ describe("isCreatorApiPath — listed self-scoped routes pass", () => {
       "/api/creator/payout-account/onboarding",
       "/api/creator/dashboard-block-visibility",
       "/api/creator/brand-payout-info/brand-A",
-      "/api/targets/t-1",
       "/api/drive/folders",
       "/api/sapient/scans",
       "/api/sapient/scans/s-1",
@@ -161,10 +162,18 @@ describe("isCreatorApiPath — unlisted / excluded namespaces do NOT pass", () =
       "/api/stripe/portal",
       "/api/stripe/checkout",
       "/api/portfolio/mine",
+      "/api/portfolio/submit",
     ];
     for (const e of excluded) {
       expect(isCreatorApiPath(e), `${e} must be denied`).toBe(false);
     }
+  });
+
+  it("allows /api/portfolio/profile and nothing else under /api/portfolio", () => {
+    expect(isCreatorApiPath("/api/portfolio/profile")).toBe(true);
+    expect(isCreatorApiPath("/api/portfolio/profile/")).toBe(true);
+    expect(isCreatorApiPath("/api/portfolio/mine")).toBe(false);
+    expect(isCreatorApiPath("/api/portfolio/connected/accounts")).toBe(false);
   });
 
   it("rejects an UNKNOWN sub-route under a listed namespace (fail closed)", () => {
@@ -210,5 +219,26 @@ describe("isCreatorBootstrapApiPath — the unconditional opt-in set", () => {
 
   it("enable-creator is ALSO in the flag-gated self-scoped list (it is self-scoped)", () => {
     expect(isCreatorApiPath("/api/user/enable-creator")).toBe(true);
+  });
+});
+
+describe("isPortfolioMakerGatedPath — kill switch with editor exempt", () => {
+  it("exempts exactly /api/portfolio/profile", () => {
+    expect(isPortfolioMakerGatedPath("/api/portfolio/profile")).toBe(false);
+    expect(isPortfolioMakerGatedPath("/api/portfolio/profile/")).toBe(false);
+  });
+
+  it("still gates other /api/portfolio routes and /portfolio-maker", () => {
+    expect(isPortfolioMakerGatedPath("/api/portfolio/mine")).toBe(true);
+    expect(isPortfolioMakerGatedPath("/api/portfolio/submit")).toBe(true);
+    expect(isPortfolioMakerGatedPath("/api/portfolio/connected/accounts")).toBe(true);
+    expect(isPortfolioMakerGatedPath("/portfolio-maker")).toBe(true);
+    expect(isPortfolioMakerGatedPath("/portfolio-maker/create")).toBe(true);
+  });
+
+  it("does not gate unrelated paths", () => {
+    expect(isPortfolioMakerGatedPath("/dashboard/portfolio")).toBe(false);
+    expect(isPortfolioMakerGatedPath("/portfolio/jane")).toBe(false);
+    expect(isPortfolioMakerGatedPath("/api/user/profile")).toBe(false);
   });
 });

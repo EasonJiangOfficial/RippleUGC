@@ -42,7 +42,6 @@ import {
 } from "@/lib/team/workspace";
 import { sessionSeesStaffNav } from "@/lib/org/hideable-nav-items";
 import {
-  isCoachOnlyStaff,
   isStaffRoadmapPath,
   staffNavKeyFromPath,
 } from "@/lib/org/staff-nav-access";
@@ -110,10 +109,11 @@ export default function CommunityLayout({
       }
       const staffKey = staffNavKeyFromPath(pathname);
       const staffRoadmap = isStaffRoadmapPath(pathname);
-      if (
-        (staffKey || staffRoadmap) &&
-        isCoachOnlyStaff(staffViewer)
-      ) {
+      // EVERY recognised seat is subject to the Team-members toggles, the org
+      // owner included — they are inside the "Owners & Managers" group now, not
+      // exempt from it. (`isCoachOnlyStaff` also used to miss a creator who
+      // holds a real seat; that seam is unchanged.)
+      if ((staffKey || staffRoadmap) && staffRole) {
         void fetch("/api/community/settings")
           .then((r) => (r.ok ? r.json() : null))
           .then((d) => {

@@ -34,10 +34,10 @@ const CATEGORY_LABELS: Record<string, string> = {
 
 function getCategoryColor(cat: string): string {
   switch (cat) {
-    case "BRAND_GUIDELINES": return "bg-purple-500/20 text-purple-600 dark:text-purple-300";
-    case "VIDEO_GUIDELINES": return "bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] text-[var(--color-primary)]";
-    case "WARMUP": return "bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] text-[var(--color-warning)]";
-    case "CONTACT": return "bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] text-[var(--color-success)]";
+    case "BRAND_GUIDELINES": return "bg-[var(--surface-hover)] text-themed-muted";
+    case "VIDEO_GUIDELINES": return "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]";
+    case "WARMUP": return "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]";
+    case "CONTACT": return "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]";
     default: return "surface-secondary text-themed-muted";
   }
 }
@@ -127,7 +127,7 @@ export function DocumentList({ campaignId }: DocumentListProps) {
                 return (
                   <div
                     key={doc.id}
-                    className="flex items-center gap-3 p-2.5 rounded-lg bg-black/5 dark:bg-white/5"
+                    className="flex items-center gap-3 p-2.5 rounded-lg bg-[var(--surface-hover)]"
                   >
                     <Icon className="w-4 h-4 text-themed-dim shrink-0" />
                     <div className="flex-1 min-w-0">
@@ -145,7 +145,7 @@ export function DocumentList({ campaignId }: DocumentListProps) {
                       href={doc.downloadUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="p-1.5 rounded-lg hover:bg-white/10 transition-colors"
+                      className="p-1.5 rounded-lg hover:bg-[var(--surface-hover)] transition-colors"
                     >
                       <Download className="w-4 h-4 text-[var(--color-primary)]" />
                     </a>

@@ -116,9 +116,9 @@ export function DetectedBrands({
   };
 
   return (
-    <div className="surface-card p-3">
-      <p className="flex items-center gap-1.5 font-mono text-micro uppercase text-themed-muted">
-        <Sparkles className="h-3.5 w-3.5" /> Detected from your campaigns
+    <div className="rounded-lg border border-[var(--input-border)] bg-[var(--surface)] p-3">
+      <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-[var(--glass-text-dim)]">
+        <Sparkles className="h-3.5 w-3.5" /> Detected from your UGC deals
       </p>
       <p className="mt-1.5 text-body-sm text-themed-muted">
         Brands you work with on RippleUGC. Tap to add. We&apos;ll use their

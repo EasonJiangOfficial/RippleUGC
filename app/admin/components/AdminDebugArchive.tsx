@@ -52,7 +52,7 @@ export default function AdminDebugArchive() {
       className="space-y-4"
     >
       <Card className="p-5">
-        <h2 className="text-base font-semibold text-themed flex items-center gap-2">
+        <h2 className="text-body-sm text-themed flex items-center gap-2">
           <Bug className="h-4 w-4" />
           Debug Request Archive
         </h2>
@@ -83,8 +83,8 @@ export default function AdminDebugArchive() {
             }}
             className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
               debugFilter === f
-                ? "bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--color-primary)]"
-                : "text-themed-muted hover:text-themed hover:bg-white/5"
+                ? "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]"
+                : "text-themed-muted hover:text-themed hover:bg-[var(--surface-hover)]"
             }`}
           >
             {f === "" ? "All" : f === "IN_PROGRESS" ? "In Progress" : f.charAt(0) + f.slice(1).toLowerCase()}
@@ -93,7 +93,7 @@ export default function AdminDebugArchive() {
         <button
           type="button"
           onClick={() => void load()}
-          className="ml-auto flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--color-primary)] text-xs font-medium"
+          className="ml-auto flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] text-[var(--color-primary)] text-xs font-medium"
         >
           <RefreshCw className="w-3 h-3" />
           Refresh
@@ -111,17 +111,17 @@ export default function AdminDebugArchive() {
           {debugData.requests.map((dr) => {
             const isExpanded = expandedDebugId === dr.id;
             const statusColors: Record<string, string> = {
-              OPEN: "bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)] border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)]",
-              IN_PROGRESS: "bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] text-[var(--color-warning)] border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)]",
-              RESOLVED: "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)] border-[color-mix(in_srgb,var(--color-success)_30%,transparent)]",
-              DISMISSED: "bg-[var(--surface-secondary)] text-themed-muted border-themed",
+              OPEN: "bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)] border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)]",
+              IN_PROGRESS: "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)]",
+              RESOLVED: "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)] border-[color-mix(in_srgb,var(--color-success)_30%,transparent)]",
+              DISMISSED: "bg-[var(--surface-hover)] text-themed-muted border-themed",
             };
             return (
               <Card key={dr.id} className="overflow-hidden">
                 <button
                   type="button"
                   onClick={() => setExpandedDebugId(isExpanded ? null : dr.id)}
-                  className="w-full text-left px-4 py-3 flex items-center gap-3 hover:bg-black/[0.03] dark:hover:bg-white/[0.03]"
+                  className="w-full text-left px-4 py-3 flex items-center gap-3 hover:bg-[var(--surface-hover)]"
                 >
                   <ChevronDown className={`w-4 h-4 shrink-0 transition-transform ${isExpanded ? "rotate-180" : ""}`} />
                   <div className="flex-1 min-w-0">

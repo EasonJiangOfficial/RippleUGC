@@ -31,7 +31,6 @@ const BRAND = "brand-1";
 /** Owning brand user fixtures for the setup PRO+ gate (EFFECTIVE_PLAN_SELECT). */
 const PLAN_USER = {
   MAX: { plan: "MAX", trialEndsAt: null, stripeSubscriptionId: "sub_max", trialDecisionMade: true },
-  ULTRA: { plan: "ULTRA", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true },
   ADMIN: { plan: "ADMIN", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true },
   FREE: { plan: "FREE", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true },
   PRO: { plan: "PRO", trialEndsAt: null, stripeSubscriptionId: "sub_pro", trialDecisionMade: true },
@@ -301,13 +300,6 @@ describe("feedback-channel · plan gate (setup is PRO+)", () => {
       where: { id: "cm-1" },
       data: { feedbackChannelId: "chan-9", feedbackChannelName: "cf" },
     });
-  });
-
-  it("ULTRA brand ENABLING a channel → 200", async () => {
-    mockPrisma.user.findUnique.mockResolvedValue({ ...PLAN_USER.ULTRA });
-    const res = await PUT(putReq({ channelId: "chan-9" }), ctx());
-    expect(res.status).toBe(200);
-    expect(mockPrisma.campaignMessaging.update).toHaveBeenCalledTimes(1);
   });
 
   it("ADMIN brand ENABLING a channel → 200", async () => {

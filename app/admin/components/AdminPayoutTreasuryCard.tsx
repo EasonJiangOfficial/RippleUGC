@@ -74,7 +74,7 @@ const INITIAL_VERIFY_STATE: VerifyState = {
 
 function ConfiguredBadge({ configured }: { configured: boolean }) {
   return configured ? (
-    <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] px-2.5 py-1 text-xs font-medium text-[var(--color-success)]">
+    <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] px-2.5 py-1 text-xs font-medium text-[var(--color-success)]">
       <CheckCircle2 className="h-3.5 w-3.5" />
       Configured
     </span>
@@ -99,7 +99,8 @@ function ModeLine({ info }: { info: EffectiveModeInfo }) {
       Mode: <span className="font-medium text-themed">{label(info.effectiveMode)}</span>
       {info.gated && (
         <span className="text-[var(--color-warning)]">
-          ; requested {label(info.requestedMode)}, actually contacted{" "}
+          {" "}
+          — requested {label(info.requestedMode)}, actually contacted{" "}
           {label(info.effectiveMode)} (app-wide{" "}
           <code className="rounded bg-[var(--surface-secondary)] px-1 py-0.5">
             PAYMENT_MODE
@@ -143,7 +144,7 @@ function ProviderRow({
           type="button"
           onClick={onVerify}
           disabled={!configured || verify.loading}
-          className="inline-flex items-center gap-1.5 rounded-lg glass-button-primary px-3 py-1.5 text-xs font-medium disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition-colors hover:bg-[var(--color-primary-hover)] disabled:opacity-50"
         >
           {verify.loading ? (
             <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
@@ -232,14 +233,10 @@ export default function AdminPayoutTreasuryCard() {
   return (
     <Card className="p-5 space-y-4">
       <div className="flex items-start gap-3 border-b border-themed pb-4">
-        <span
-          className="flex h-9 w-9 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)]"
-          aria-hidden
-        >
-          <Landmark className="h-4 w-4 text-[var(--color-success)]" />
-        </span>
+        {/* No tinted plate: a card header glyph is identity, not state (§8). */}
+        <Landmark className="mt-0.5 h-4 w-4 shrink-0 text-themed-dim" aria-hidden />
         <div>
-          <h3 className="text-base font-semibold text-themed">Payout treasury</h3>
+          <h3 className="text-body-sm text-themed">Payout treasury</h3>
           <p className="text-xs text-themed-muted">
             Ripple&apos;s own Wise and PayPal accounts, used to pay creators
             out of escrow, not a brand&apos;s connected credentials.
@@ -250,7 +247,7 @@ export default function AdminPayoutTreasuryCard() {
       {loadError && (
         <div
           role="alert"
-          className="rounded-lg bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-3 py-2 text-sm text-[var(--color-danger)]"
+          className="rounded-lg bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-sm text-[var(--color-danger)]"
         >
           {loadError}
         </div>

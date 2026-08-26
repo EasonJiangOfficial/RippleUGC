@@ -24,7 +24,7 @@
  */
 import React from "react";
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { cleanup, render, screen, fireEvent } from "@testing-library/react";
 
 import {
   PayStructureForm,
@@ -63,7 +63,7 @@ function renderForm(
   } = {},
 ) {
   const onSubmit = props.onSubmit ?? vi.fn();
-  render(
+  const view = render(
     <PayStructureForm
       initial={{ ...BASE, ...over }}
       saving={false}
@@ -73,7 +73,7 @@ function renderForm(
       lockedLanes={props.lockedLanes}
     />,
   );
-  return { onSubmit };
+  return { ...view, onSubmit };
 }
 
 const retainerToggle = () => screen.getByRole("button", { name: "Retainer" });
@@ -319,8 +319,14 @@ describe("PayStructureForm — view freeze window (14 prefilled, blank = inherit
 // ─── readOnly across the new lanes ─────────────────────────────────────────
 
 describe("PayStructureForm — readOnly covers the new lanes", () => {
-  it("disables the retainer, aggregation and freeze controls (brand-controlled pay)", () => {
-    renderForm(
+  // Read-only renders a SUMMARY, not a disabled copy of the form. The old
+  // assertions here checked that every control came back `disabled`; the
+  // contract they were protecting — a viewer cannot change a brand-controlled
+  // pay lane — is now enforced by there being no control to disable, which is
+  // strictly stronger. Both halves of the original intent are still asserted:
+  // nothing is editable, and nothing is hidden.
+  it("exposes NO editable control at all (stronger than disabling them)", () => {
+    const { container } = renderForm(
       {
         retainerEnabled: true,
         retainerAmount: 250,
@@ -329,12 +335,13 @@ describe("PayStructureForm — readOnly covers the new lanes", () => {
       },
       { readOnly: true },
     );
-    // A disabled <fieldset> natively disables every nested control.
-    expect(retainerToggle()).toBeDisabled();
-    expect(amountInput()).toBeDisabled();
-    expect(freezeInput()).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Combine platforms" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Highest platform" })).toBeDisabled();
+    expect(container.querySelectorAll("input")).toHaveLength(0);
+    expect(container.querySelectorAll("button")).toHaveLength(0);
+    expect(container.querySelectorAll("select, textarea")).toHaveLength(0);
+    // The lane toggles the old test reached for are gone, not merely inert.
+    expect(screen.queryByRole("button", { name: "Retainer" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Combine platforms" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Highest platform" })).toBeNull();
   });
 
   it("still SHOWS the configured values (display-only, not hidden)", () => {
@@ -347,11 +354,58 @@ describe("PayStructureForm — readOnly covers the new lanes", () => {
       },
       { readOnly: true },
     );
-    expect(amountInput().value).toBe("250");
-    expect(freezeInput().value).toBe("30");
-    expect(
-      screen.getByRole("button", { name: "Combine platforms" }),
-    ).toHaveAttribute("aria-pressed", "true");
+    // The same three values the disabled inputs used to carry, now as text.
+    expect(screen.getByText("$250.00")).toBeInTheDocument();
+    expect(screen.getByText("Combine platforms")).toBeInTheDocument();
+    expect(screen.getByText(/freezes after/)).toHaveTextContent("freezes after 30 days");
+  });
+
+  // The three behaviours the summary adds over "print the same fields".
+  it("never renders the editor's SEED tiers as if they were configured", () => {
+    // draftTiers seeds seedViewBonusTiers() for an unconfigured campaign, and
+    // those placeholder thresholds used to render as five `10000 -> blank`
+    // input rows in the read-only panel. A summary reads stored data only: an
+    // unconfigured ladder gets no row at all, and one line naming the lane.
+    const { container } = renderForm({ viewBonuses: [] }, { readOnly: true });
+    expect(container.querySelectorAll("input")).toHaveLength(0);
+    expect(screen.queryByText(/10K\+/)).toBeNull();
+    expect(screen.queryByText("Replaces base pay")).toBeNull();
+    expect(screen.getByText(/^Not used:/)).toHaveTextContent("View bonuses");
+  });
+
+  it("orders the tier ladder by threshold for reading, whatever the stored order", () => {
+    // Real campaigns genuinely store these out of order (1M sitting above
+    // 500K). The engine picks a tier by THRESHOLD, never by array position,
+    // so display order cannot change a payout — but an unsorted ladder is
+    // unreadable, which is the whole point of the summary.
+    renderForm(
+      {
+        viewBonuses: [
+          { views: 1_000_000, bonus: 750 },
+          { views: 10_000, bonus: 50 },
+          { views: 500_000, bonus: 325 },
+        ],
+      },
+      { readOnly: true },
+    );
+    const ladder = screen
+      .getByText("Replaces base pay")
+      .parentElement!.textContent!.replace("Replaces base pay", "");
+    expect(ladder).toBe("10K+$50.00500K+$325.001M+$750.00");
+  });
+
+  it("names every unconfigured lane once, instead of a greyed pill each", () => {
+    // BASE configures base pay only, so all four bonus/extra lanes are off.
+    renderForm({}, { readOnly: true });
+    expect(screen.getByText(/^Not used:/)).toHaveTextContent(
+      "Not used: CPM · View bonuses · Retainer · One-time flat rate",
+    );
+    // A configured lane drops off the list rather than being named twice.
+    cleanup();
+    renderForm({ retainerEnabled: true, retainerAmount: 250 }, { readOnly: true });
+    const off = screen.getByText(/^Not used:/).textContent!;
+    expect(off).not.toContain("Retainer");
+    expect(off).toContain("CPM");
   });
 
   it("renders no default Save row, so a read-only viewer cannot submit at all", () => {
@@ -407,7 +461,7 @@ describe("PayStructureForm — lockedLanes freezes ONE lane, not the form", () =
 
   it("labels each locked lane 'Set by the campaign' rather than looking merely broken", () => {
     renderForm(CONFIGURED, { lockedLanes: LOCKED });
-    expect(screen.getAllByText("Set by the campaign")).toHaveLength(2);
+    expect(screen.getAllByText("Set by the UGC deal")).toHaveLength(2);
     // The whole-form read-only banner is a DIFFERENT state and must not appear.
     expect(screen.queryByRole("note")).toBeNull();
   });
@@ -453,7 +507,7 @@ describe("PayStructureForm — lockedLanes freezes ONE lane, not the form", () =
     const onSubmit = vi.fn();
     renderForm(CONFIGURED, { onSubmit });
     expect(retainerToggle()).not.toBeDisabled();
-    expect(screen.queryByText("Set by the campaign")).toBeNull();
+    expect(screen.queryByText("Set by the UGC deal")).toBeNull();
     const body = submitBody(onSubmit);
     expect(body.viewAggregationMode).toBe("COMBINED");
     expect(body.retainerAmount).toBe(250);

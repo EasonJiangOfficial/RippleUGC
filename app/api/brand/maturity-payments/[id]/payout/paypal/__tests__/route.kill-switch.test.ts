@@ -83,7 +83,11 @@ vi.mock("@/lib/payout/paypal-payouts", () => ({
   sendPayPalPayout: (...a: unknown[]) => mockSendPayPalPayout(...a),
   sendPayPalPayoutWithCredentials: (...a: unknown[]) => mockSendWithCredentials(...a),
 }));
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: (...a: unknown[]) => mockRecordAlert(...a) }));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
+  }),
+);
 vi.mock("@/lib/escrow/treasury", () => ({
   checkPlatformPayPalBalance: async () => ({
     ok: false,

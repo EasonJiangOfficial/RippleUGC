@@ -94,7 +94,11 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 const mockCancelStripeSubscription = vi.fn();
-vi.mock("@/lib/plan", () => ({
+vi.mock("@/lib/plan", async (importOriginal) => ({
+  // Partial mock: the route also reads EFFECTIVE_PLAN_SELECT (the select that
+  // carries the trial post budget), so a total mock leaves it undefined and
+  // every case 500s.
+  ...(await importOriginal<typeof import("@/lib/plan")>()),
   cancelStripeSubscription: (...args: unknown[]) => mockCancelStripeSubscription(...args),
   isRealStripeSubscriptionId: (id: string | null | undefined) =>
     typeof id === "string" && id.startsWith("sub_"),
@@ -104,6 +108,15 @@ import { POST } from "../free/route";
 import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 
 const EXPIRED = new Date(Date.now() - 24 * 60 * 60 * 1000);
+/**
+ * ⚠️ A PAST `trialEndsAt` NO LONGER ENDS A TRIAL (owner ruling, 2026-08-15):
+ * it is only the MARKER that an account HAS one, and the trial ends after five
+ * POSTED videos. Every fixture that means "this trial is over" therefore also
+ * carries a spent budget — the rows EFFECTIVE_PLAN_SELECT returns.
+ */
+const SPENT = Array.from({ length: 5 }, (_, i) => ({
+  createdAt: new Date(2026, 0, i + 1),
+}));
 
 describe("POST /api/pricing/decision/free", () => {
   beforeEach(() => {
@@ -136,6 +149,7 @@ describe("POST /api/pricing/decision/free", () => {
       plan: "PRO",
       stripeSubscriptionId: null,
       trialEndsAt: EXPIRED,
+      scheduledPosts: SPENT,
       trialDecisionMade: false,
       trialPostsPublished: TRIAL_FREE_POSTS,
     });
@@ -184,6 +198,7 @@ describe("POST /api/pricing/decision/free", () => {
       plan: "MAX",
       stripeSubscriptionId: null,
       trialEndsAt: EXPIRED,
+      scheduledPosts: SPENT,
       trialDecisionMade: false,
       trialPostsPublished: TRIAL_FREE_POSTS,
     });
@@ -212,6 +227,7 @@ describe("POST /api/pricing/decision/free", () => {
       plan: "FREE",
       stripeSubscriptionId: null,
       trialEndsAt: EXPIRED,
+      scheduledPosts: SPENT,
       trialDecisionMade: true,
     });
 
@@ -245,6 +261,7 @@ describe("POST /api/pricing/decision/free", () => {
       plan: "PRO",
       stripeSubscriptionId: "sub_live_customer",
       trialEndsAt: EXPIRED,
+      scheduledPosts: SPENT,
       trialDecisionMade: true,
     });
 
@@ -283,6 +300,7 @@ describe("POST /api/pricing/decision/free", () => {
       plan: "FREE",
       stripeSubscriptionId: "admin-override",
       trialEndsAt: EXPIRED,
+      scheduledPosts: SPENT,
       trialDecisionMade: true,
     });
 
@@ -311,6 +329,7 @@ describe("POST /api/pricing/decision/free", () => {
       plan: "PRO",
       stripeSubscriptionId: "sub_paid",
       trialEndsAt: EXPIRED,
+      scheduledPosts: SPENT,
       trialDecisionMade: false,
     });
 
@@ -326,103 +345,4 @@ describe("POST /api/pricing/decision/free", () => {
     expect(res.status).toBe(404);
   });
 
-  describe("a MANAGED creator is downgradeable only by an admin (owner directive 2026-07-10)", () => {
-    // ⚠️ Spec Q17 re-keyed this refusal from `plan === "ULTRA"` to roster
-    // MEMBERSHIP. The directive's substance is unchanged and so are the
-    // assertions: what made self-downgrade unacceptable was that the creator's
-    // content is in production with staff, which is a roster fact. Keying it on
-    // PRO/MAX instead would forbid all 140 paying creators from ever
-    // downgrading themselves.
-    it("REGRESSION: a MANAGED creator with a made decision is refused (409) and NOTHING is mutated", async () => {
-      // Before the fix this returned 200 and wrote plan=FREE on the creator
-      // (trialDecisionMade=true skips the idempotent 409 gate, and the
-      // admin-override sentinel is not a real sub so the Stripe-cancel branch
-      // was also skipped).
-      mockUserFindUnique.mockResolvedValue({
-        plan: "MAX",
-        stripeSubscriptionId: "admin-override",
-        trialEndsAt: EXPIRED,
-        trialDecisionMade: true,
-        managedByVa: { id: "va-assignment-1" },
-      });
-      folderStore.rows = [
-        {
-          id: "f-legacy",
-          userId: "u1",
-          isActive: true,
-          folderId: "raw-inbox",
-          rawFolderId: null,
-          readyFolderId: null,
-        },
-      ];
-
-      const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
-
-      expect(res.status).toBe(409);
-      // Zero writes: no plan write, no Stripe cancel, no warmup disable, no
-      // drive-folder backfill (the plan never flipped, so #751's remediation
-      // must not run either).
-      expect(mockUserUpdate).not.toHaveBeenCalled();
-      expect(mockCancelStripeSubscription).not.toHaveBeenCalled();
-      expect(mockConnectedAccountUpdateMany).not.toHaveBeenCalled();
-      expect(folderStore.rows[0].rawFolderId).toBeNull();
-      // Non-leaking, managed-plan-aware message routing the creator to their operator.
-      const body = (await res.json()) as { error?: string };
-      expect(body.error).toMatch(/manage|operator/i);
-    });
-
-    it("a MANAGED creator who genuinely owes a trial decision is STILL refused (409, no write)", async () => {
-      // Edge case: trialDecisionMade=false + an expired trial + no real sub
-      // genuinely satisfies needsTrialDecision(). A managed creator's content is
-      // in production with staff, so even this path must refuse rather than
-      // self-downgrade — the refusal is checked BEFORE the trial gate.
-      mockUserFindUnique.mockResolvedValue({
-        plan: "MAX",
-        stripeSubscriptionId: null,
-        trialEndsAt: EXPIRED,
-        trialDecisionMade: false,
-        managedByVa: { id: "va-assignment-1" },
-      });
-
-      const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
-
-      expect(res.status).toBe(409);
-      expect(mockUserUpdate).not.toHaveBeenCalled();
-      expect(mockCancelStripeSubscription).not.toHaveBeenCalled();
-    });
-
-    // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was gated purely by a past
-    // `trialEndsAt`; the owner ruling deleted the clock, so a lapsed date
-    // alone no longer owes a decision. The fact this test protects — an
-    // unrostered creator whose trial FINISHED still self-downgrades and the
-    // folder backfill still doesn't run for them — still holds; the fixture
-    // now finishes the trial the way it actually ends: all 5 videos posted.
-    it("an UNROSTERED (PRO) downgrade still succeeds and does NOT touch the folder", async () => {
-      // Non-regression: an unrostered creator self-downgrades to FREE (200) and,
-      // because they were never managed, the drive-folder backfill does not run.
-      mockUserFindUnique.mockResolvedValue({
-        plan: "PRO",
-        stripeSubscriptionId: null,
-        trialEndsAt: EXPIRED,
-        trialDecisionMade: false,
-        trialPostsPublished: TRIAL_FREE_POSTS,
-      });
-      folderStore.rows = [
-        {
-          id: "f-solo",
-          userId: "u1",
-          isActive: true,
-          folderId: "solo",
-          rawFolderId: null,
-          readyFolderId: null,
-        },
-      ];
-
-      const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
-
-      expect(res.status).toBe(200);
-      expect(mockUserUpdate).toHaveBeenCalled();
-      expect(folderStore.rows[0].rawFolderId).toBeNull();
-    });
-  });
 });

@@ -1,54 +1,56 @@
 /**
  * lib/planner/material-groups.ts — THE BULK ORGANISER'S RULES, WITHOUT A DOM.
  *
- * Owner, 2026-08-12, verbatim: *"it should be upload your material and the user
- * uplaods images, sounds, vids whatever adn then theres a organzing tool that
- * assigns clips to certain videos so the editors know what clips to use for the
- * video … I was on the bulk plan vid option, thats where the organizer should
- * be"*.
+ * When a creator hands a BATCH of videos to an editor at once, they upload one
+ * pile of raw material and then say which clips belong to which video. This
+ * module is that decision, and nothing else.
  *
- * ═══ THE TWO RULES, AND WHY THEY LIVE HERE ════════════════════════════════
+ * ── Provenance ───────────────────────────────────────────────────────────────
+ * Ported from the V2 branch's `lib/planner/material-groups.ts`. The RULES came
+ * across; the packaging did not. What was dropped, and why:
+ *   - Every mention of `EditRequest` / `EditRequestAsset`. That model family
+ *     does not exist on main and is not being added. Main's asset model is
+ *     `PostEditAsset`, attached to a `ScheduledPost`.
+ *   - Every credit concept. There are none in this loop.
+ *   - The import direction for the batch cap. V2 declared the batch cap in its
+ *     batch module and imported it here, which made this module depend on the
+ *     batch planner. Inverted: `MAX_BATCH_HANDOFF_ITEMS` is declared HERE and
+ *     the batch module imports it, so this file stays dependency-free apart
+ *     from the one real server cap below.
  *
- *   ① ONE MATERIAL BELONGS TO EXACTLY ONE VIDEO. Asked and answered directly:
- *      a single assignment, not a shared pool. This module makes that
- *      STRUCTURAL rather than a thing the UI remembers — {@link assignMaterial}
- *      removes the path from every video before adding it to the target, so
- *      there is no ordering of clicks, drags or re-renders that can produce a
- *      clip filed under two videos. A UI-level "check it isn't already
- *      somewhere" would be a rule three call sites have to keep.
+ * ── The rules, and why they are structural ───────────────────────────────────
  *
- *   ② UNASSIGNED IS DERIVED, NEVER STORED. {@link unassignedPaths} computes the
+ *   1. ONE MATERIAL BELONGS TO EXACTLY ONE VIDEO. A single assignment, not a
+ *      shared pool. {@link assignMaterial} removes the path from every video
+ *      BEFORE adding it to the target, so no ordering of clicks, drags or
+ *      re-renders can file one clip under two videos. A UI-level "check it is
+ *      not already somewhere" would be a rule every call site has to remember.
+ *
+ *   2. UNASSIGNED IS DERIVED, NEVER STORED. {@link unassignedPaths} computes the
  *      pile from the tray minus the board. A stored pile is a second source of
- *      truth that goes wrong the first time a file is removed from the tray
- *      while it sits inside a video.
- *
- * ═══ A "VIDEO" IS ONE `EditRequest`. THAT IS WHERE THE CAPS COME FROM. ═════
- * On commit each group becomes ONE planner row and ONE `EditRequest` carrying
- * exactly that group's files as `EditRequestAsset` rows — which is how the
- * grouping reaches the editor at all. So the per-video cap is not invented
- * here: it IS `MAX_INGREDIENTS_PER_REQUEST`, the cap `verifyIngredientObjects`
- * and `createEditRequest` already enforce server-side. Inventing a second
- * number would let the organiser build a group the server then refuses AFTER
- * the creator has been quoted for it.
+ *      truth, and the two drift the first time a file leaves the tray while it
+ *      sits inside a video.
  *
  * PURE — no React, no Prisma, no fetch. The panel renders what this decides.
  */
-import { MAX_INGREDIENTS_PER_REQUEST } from "@/lib/editor/ingredients";
-import type { IngredientKind } from "@/lib/editor/ingredients";
-import { MAX_BATCH_EDIT_ITEMS } from "@/lib/planner/batch-plan";
+import {
+  MAX_EDIT_ASSETS_PER_POST,
+  type EditAssetKind,
+} from "@/lib/editing/edit-assets";
 
 /**
  * One uploaded file sitting in the bulk tray.
  *
- * ⚠️ `storagePath` IS THE IDENTITY, and it is the SERVER'S key (minted by
- * `POST /api/editing/requests/upload-url`), never the client's. Two files with
- * the same name are two different objects and must remain assignable to two
- * different videos, so the filename cannot be the key.
+ * `storagePath` IS THE IDENTITY, and it is the SERVER'S key: main mints
+ * `{userId}/edit-assets/{id}.{ext}` in `app/api/posts/[id]/edit-assets/route.ts`.
+ * Two files the creator happens to have named the same are two different
+ * objects and must stay separately assignable, so `filename` is display only
+ * and can never be the key.
  */
 export interface StagedMaterial {
   readonly storagePath: string;
   readonly filename: string;
-  readonly kind: IngredientKind;
+  readonly kind: EditAssetKind;
   readonly sizeBytes: number;
 }
 
@@ -58,21 +60,65 @@ export interface MaterialVideo {
   readonly id: string;
   /** In assignment order — the order the editor will see them in. */
   readonly materialPaths: readonly string[];
+  /**
+   * ⛳ THE NAME THE CREATOR TYPED, ON THE VIDEO ITSELF.
+   *
+   * Owner, 2026-08-23: *"when I renamed them why doesnt it reflect the names on
+   * the next page"*. The name shipped in a map beside the board, so the ONE
+   * screen holding that map showed it and the four screens rendering the board
+   * showed "Video 1..N" — every one of them building that string itself.
+   *
+   * It lives here instead because the board IS the batch: every batch step
+   * already receives this list, so a name on the row reaches all of them with
+   * no prop to thread and nothing to keep in sync. Undefined and "" both mean
+   * "not named" — {@link videoLabel} is the only thing that decides what a
+   * video is called.
+   */
+  readonly name?: string;
 }
 
-/** Files in one video = files in one `EditRequest`. Not a second number. */
-export const MAX_MATERIAL_PER_VIDEO = MAX_INGREDIENTS_PER_REQUEST;
+/**
+ * ⛳ THE ONE PLACE A VIDEO GETS ITS DISPLAY NAME. Every surface that lists a
+ * batch calls this — the list step, the clips organiser, the finished-file
+ * queue, the reference step, the schedule step and the results — so "Video 2"
+ * means the same video on all of them and a rename reaches all of them at once.
+ *
+ * Positional, because the fallback IS positional: an unnamed video is called by
+ * where it sits, which is what the creator sees on the list.
+ *
+ * ⚠️ NEVER BUILD `Video ${i + 1}` ANYWHERE ELSE. Four screens each built their
+ * own copy, which is exactly how a rename could reach one of them and no other.
+ */
+export function videoLabel(
+  video: Pick<MaterialVideo, "name"> | undefined,
+  index: number,
+): string {
+  return video?.name?.trim() || `Video ${index + 1}`;
+}
 
-/** Videos in one batch = edit requests in one batch. Also not a second number. */
-export const MAX_MATERIAL_VIDEOS = MAX_BATCH_EDIT_ITEMS;
+/**
+ * Files in one video = files on one post. Not a second number: each group
+ * becomes one post's `PostEditAsset` rows, and the server already refuses more
+ * than this many. Inventing a second cap here would let the organiser build a
+ * group the server then rejects at submit.
+ */
+export const MAX_MATERIAL_PER_VIDEO = MAX_EDIT_ASSETS_PER_POST;
+
+/**
+ * Videos in one batch hand-off. Declared HERE so this module depends on nothing
+ * in the batch planner; the batch module imports this.
+ */
+export const MAX_BATCH_HANDOFF_ITEMS = 10;
+
+/** Videos on one board = items in one batch hand-off. */
+export const MAX_MATERIAL_VIDEOS = MAX_BATCH_HANDOFF_ITEMS;
 
 /**
  * A new, empty video.
  *
- * ⚠️ THE ID IS DERIVED FROM THE HIGHEST ONE EVER USED ON THIS BOARD, not from
- * `length`. After a delete, `length` re-issues an id a stale drag handler or a
- * mid-flight click still refers to — and that material would land in a video
- * the creator did not aim at.
+ * THE ID IS DERIVED FROM THE HIGHEST ONE EVER USED ON THIS BOARD, not from
+ * `length`. After a delete, `length` re-issues an id a stale drag handler still
+ * refers to, and that material would land in a video the creator did not aim at.
  */
 export function newMaterialVideo(
   existing: readonly MaterialVideo[],
@@ -87,8 +133,8 @@ export function newMaterialVideo(
 /**
  * Put `storagePath` in `targetId`, or back in the pile when `targetId` is null.
  *
- * THE REMOVE ALWAYS HAPPENS FIRST — that single line is rule ① above, and it is
- * why no caller has to check whether the file is already filed somewhere.
+ * THE REMOVE ALWAYS HAPPENS FIRST — that is rule 1 above, and it is why no
+ * caller has to check whether the file is already filed somewhere.
  *
  * A full target and an unknown target are both NO-OPS rather than partial
  * moves: dropping the file out of its current video and failing to land it
@@ -104,8 +150,7 @@ export function assignMaterial(
     // Unknown id: a stale handler. Silently dropping the material into nowhere
     // is the failure this guard exists to prevent.
     if (!target) return videos;
-    // Already there — nothing to do, and re-running the move would append a
-    // duplicate path into the same video.
+    // Already there — re-running the move would append a duplicate path.
     if (target.materialPaths.includes(storagePath)) return videos;
     if (materialVideoIsFull(target)) return videos;
   }
@@ -113,7 +158,9 @@ export function assignMaterial(
   return videos.map((video) => {
     const held = video.materialPaths.includes(storagePath);
     if (video.id === targetId) {
-      return held ? video : { ...video, materialPaths: [...video.materialPaths, storagePath] };
+      return held
+        ? video
+        : { ...video, materialPaths: [...video.materialPaths, storagePath] };
     }
     if (!held) return video;
     return {
@@ -132,15 +179,15 @@ export function unassignedPaths(
   return material.map((m) => m.storagePath).filter((p) => !claimed.has(p));
 }
 
-/** True once this video holds as many files as one edit request may carry. */
+/** True once this video holds as many files as one post may carry. */
 export function materialVideoIsFull(video: MaterialVideo): boolean {
   return video.materialPaths.length >= MAX_MATERIAL_PER_VIDEO;
 }
 
 /**
  * Delete a video. Its material returns to the pile — it is NOT discarded.
- * The bytes are uploaded and paid for; losing them to a mis-click would be the
- * worse failure, and re-assigning them is one press.
+ * The bytes are already uploaded; losing them to a mis-click would be the worse
+ * failure, and re-assigning them is one press.
  */
 export function removeMaterialVideo(
   videos: readonly MaterialVideo[],

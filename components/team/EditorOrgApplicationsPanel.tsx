@@ -1,142 +1,169 @@
 "use client";
 
 /**
- * components/team/EditorOrgApplicationsPanel.tsx — an org's incoming
- * editor-join applications (the mirror of the OrgTeamCard invite-link panel,
- * but for the editor-INITIATED door). Shared verbatim by the brand and
- * community team pages, same convention as OrgTeamCard/EditorManager/VaManager
- * on those pages — `GET/POST /api/org/editor-applications*` resolve the
- * acting org from the session (`requireOrgSession`), so no orgKind prop is
- * needed here.
+ * Applicant inbox for editors who asked to join this org — the PULL twin of
+ * ShareableInviteLink's push. Mounted on the unified team card for both the
+ * brand (/brand/team) and community (/community/team) surfaces; the org is
+ * resolved server-side from the session, so this component only passes the
+ * orgKind the sibling /api/org/* collections already expect.
+ *
+ * OWNER or MANAGER only — the route gates on requireTeamInviteManager, exactly
+ * as the invite-link routes do, because accepting mints a staff seat.
+ *
+ * Applications only exist once the org switches "Open to editor applications"
+ * on in Settings → Team. Until then this card renders its empty state and does
+ * nothing, which is the correct picture: nobody can be waiting.
+ *
+ * MONEY-FREE: accepting grants a BrandTeamMember EDITOR seat and nothing else.
  */
 import { useCallback, useEffect, useState } from "react";
-import { UserPlus } from "lucide-react";
+import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
-import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { UserPlus, Check, X } from "lucide-react";
 
-interface ApplicationDto {
+interface EditorApplication {
   id: string;
-  status: "PENDING" | "ACCEPTED" | "DECLINED";
-  message: string | null;
+  note: string | null;
   createdAt: string;
-  editor: { id: string; name: string | null; email: string; image: string | null };
+  editor: {
+    id: string;
+    name: string | null;
+    email: string | null;
+    image: string | null;
+  };
 }
 
-const DECISION_ERRORS: Record<string, string> = {
-  already_decided: "This application was already decided.",
-  cross_org_staff_conflict:
-    "This editor already staffs another Ripple team and can hold only one editor seat. Ask them to resolve their other seat first.",
-};
-
-export function EditorOrgApplicationsPanel() {
-  const [applications, setApplications] = useState<ApplicationDto[] | null>(null);
-  const [loading, setLoading] = useState(true);
+export function EditorOrgApplicationsPanel({
+  orgKind,
+}: {
+  orgKind: "brand" | "community";
+}) {
+  const endpoint = `/api/org/editor-applications?orgKind=${orgKind}`;
+  const [applications, setApplications] = useState<EditorApplication[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [rowError, setRowError] = useState<Record<string, string>>({});
+  const [error, setError] = useState("");
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch("/api/org/editor-applications", { cache: "no-store" });
-      if (!res.ok) return;
-      const data = (await res.json()) as { applications: ApplicationDto[] };
-      setApplications(data.applications);
+      const res = await fetch(endpoint);
+      if (res.ok) {
+        const data = await res.json();
+        setApplications(data.applications ?? []);
+      }
+    } catch {
+      // zero-state renders
     } finally {
-      setLoading(false);
+      setLoaded(true);
     }
-  }, []);
+  }, [endpoint]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const decide = useCallback(
-    async (id: string, decision: "accept" | "decline") => {
-      setBusyId(id);
-      setRowError((prev) => ({ ...prev, [id]: "" }));
-      try {
-        const res = await fetch(`/api/org/editor-applications/${id}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ decision }),
-        });
-        if (res.ok) {
-          setApplications((prev) => (prev ?? []).filter((a) => a.id !== id));
-          return;
-        }
-        const data = (await res.json().catch(() => null)) as { error?: string } | null;
-        setRowError((prev) => ({
-          ...prev,
-          [id]: (data?.error && DECISION_ERRORS[data.error]) || "Something went wrong.",
-        }));
-      } catch {
-        setRowError((prev) => ({ ...prev, [id]: "Network error. Please try again." }));
-      } finally {
-        setBusyId(null);
+  const decide = async (id: string, decision: "ACCEPT" | "DECLINE") => {
+    setBusyId(id);
+    setError("");
+    try {
+      const res = await fetch(endpoint, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, decision }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error ?? "Could not save that decision");
+        // The row may have been decided by a colleague; re-read either way.
+        await load();
+        return;
       }
-    },
-    [],
-  );
-
-  if (loading) {
-    return (
-      <div className="flex min-h-[15vh] items-center justify-center">
-        <RippleLoader variant="inline" hideLabel label="Loading applications" size={24} />
-      </div>
-    );
-  }
-
-  if (!applications || applications.length === 0) return null;
+      setApplications((rows) => rows.filter((row) => row.id !== id));
+    } catch {
+      setError("Network error");
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-2">
-        <UserPlus className="h-4 w-4 text-themed-dim" aria-hidden="true" />
-        <h3 className="text-heading-3 text-themed">
-          Editor applications
-          <span className="ml-2 font-mono text-body-sm text-themed-dim">
-            {applications.length}
-          </span>
-        </h3>
+    <GlassCard>
+      <div className="mb-4 flex items-start gap-2.5 border-b border-themed pb-4">
+        <UserPlus className="mt-0.5 shrink-0 h-4 w-4 text-themed-dim" />
+        <div>
+          <h2 className="text-body-sm text-themed">
+            Editor applications
+          </h2>
+          <p className="text-xs text-themed-muted">
+            Editors who asked to join your team. Accepting adds them as an
+            Editor straight away. Turn applications on or off in Settings.
+          </p>
+        </div>
       </div>
-      <div className="flex flex-col gap-3">
-        {applications.map((app) => (
-          <div key={app.id} className="border border-[var(--hairline)] p-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-body font-medium text-themed">
-                  {app.editor.name || app.editor.email}
+
+      {error && (
+        <p className="mb-3 text-sm text-[var(--color-danger)]">{error}</p>
+      )}
+
+      {applications.length === 0 ? (
+        <p className="text-xs text-themed-muted">
+          {loaded
+            ? "No one is waiting right now."
+            : "Loading applications..."}
+        </p>
+      ) : (
+        <div className="space-y-2">
+          {applications.map((application) => (
+            <div
+              key={application.id}
+              className="flex flex-col gap-2 rounded-lg surface-secondary p-3 sm:flex-row sm:items-start"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold text-themed">
+                  {application.editor.name ?? application.editor.email ?? "Editor"}
                 </p>
-                <p className="text-body-sm text-themed-muted">{app.editor.email}</p>
-                {app.message && (
-                  <p className="mt-2 max-w-lg text-body-sm text-themed-muted">
-                    &ldquo;{app.message}&rdquo;
+                {application.editor.email && (
+                  <p className="truncate text-xs text-themed-muted">
+                    {application.editor.email}
                   </p>
                 )}
+                {application.note && (
+                  <p className="mt-1 whitespace-pre-wrap text-xs text-themed-muted">
+                    {application.note}
+                  </p>
+                )}
+                <p className="mt-1 text-xs text-themed-dim">
+                  Applied{" "}
+                  {new Date(application.createdAt).toLocaleDateString("en-US", {
+                    month: "short",
+                    day: "numeric",
+                  })}
+                </p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 <Button
                   size="sm"
-                  variant="secondary"
-                  onClick={() => void decide(app.id, "decline")}
-                  isLoading={busyId === app.id}
+                  onClick={() => decide(application.id, "ACCEPT")}
+                  isLoading={busyId === application.id}
+                  disabled={busyId !== null}
                 >
-                  Decline
+                  <Check className="mr-1.5 h-4 w-4" />
+                  Accept
                 </Button>
                 <Button
                   size="sm"
-                  onClick={() => void decide(app.id, "accept")}
-                  isLoading={busyId === app.id}
+                  variant="secondary"
+                  onClick={() => decide(application.id, "DECLINE")}
+                  disabled={busyId !== null}
                 >
-                  Accept
+                  <X className="mr-1.5 h-4 w-4" />
+                  Decline
                 </Button>
               </div>
             </div>
-            {rowError[app.id] && (
-              <p className="mt-2 text-body-sm text-[var(--color-danger)]">{rowError[app.id]}</p>
-            )}
-          </div>
-        ))}
-      </div>
-    </div>
+          ))}
+        </div>
+      )}
+    </GlassCard>
   );
 }

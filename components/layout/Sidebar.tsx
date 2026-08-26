@@ -7,6 +7,11 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import {
+  TRIAL_FREE_POSTS,
+  trialPostsRemaining,
+  trialRemainingSentence,
+} from "@/app/trial-copy";
+import {
   LayoutDashboard,
   ListVideo,
   LogOut,
@@ -30,8 +35,6 @@ import {
   AlertTriangle,
   Users,
   UserCog,
-  Film,
-  Flame,
   Handshake,
   Trophy,
   GraduationCap,
@@ -42,9 +45,14 @@ import {
   Shield,
   Gift,
   Lock,
-  LifeBuoy,
+  Video,
+  // Used by the "Editing" nav entry below. Its absence made this module throw
+  // `ReferenceError: Film is not defined` at IMPORT time, which takes the whole
+  // app shell down, not just one nav row.
+  Film,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
+import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { fullLogout } from "@/lib/auth/logout";
 import { AnimatePresence, motion } from "framer-motion";
 import { useTheme } from "@/lib/theme-context";
@@ -220,35 +228,33 @@ const creatorCoreNavigation: CreatorNavItem[] = [
   // agent's placement; "Inspiration directly under Auto Poster" is an explicit
   // owner directive, so the directive keeps the slot and Editing follows it.
   { name: "Inspiration", href: "/inspiration", icon: Sparkles, proOnly: true },
-  // ═══ "Editing" IS BACK, AND THE 2026-08-08 RULING IS RECORDED, NOT ERASED ══
-  // Owner, 2026-08-08: "editing shouldnt be it's own page. this should be built
-  // into the plan post flow and also the auto poster slideout when I click on a
-  // row." That shipped and STILL STANDS — RAISING a request is still done from
-  // the composer's Plan path and the planner row slideout, and nothing here
-  // moves it back out.
-  //
-  // Owner, 2026-08-14, asking for something the slideout cannot be: "add a
-  // editing page too showing all things editing in que… for the creator side,
-  // all the jobs htey sent out, the finished ones, ect". A per-row slideout
-  // answers "what is happening to THIS post"; it can never answer "what is
-  // happening to ALL my jobs", and a standalone job (no planner row) has no
-  // slideout to appear in at all. So this is an ADDITIVE list view over the
-  // same rows, not a return of the retired Q12.5 board.
-  //
-  // ⚠️ POINTS AT `/auto-edit`, NOT `/editing`. `/editing` is a 307 redirect that
-  // three creator notification types and a pre-2026-08-08 Stripe `success_url`
-  // still target; it is load-bearing and stays exactly as it is
-  // (app/editing/page.tsx). `/auto-edit` is the real page.
-  //
-  // ⚠️ DELIBERATELY NOT `proOnly`, AND THAT IS NOT AN OVERSIGHT. `proOnly`
-  // HIDES the item and is filtered by `hasSoftwareFeatureAccess`, which
-  // EXCLUDES a trial-funded account. Auto-editing is one of the trial's
-  // promised capabilities. LITE still SEES the item (owner 2026-08-17:
-  // grey it, do not hide) via `applyLiteEditingLock` once the plan loads.
-  { name: "Editing", href: "/auto-edit", icon: Scissors },
+  // Owner 2026-08-24: *"rename dashboard to analytics"*. The label read
+  // "Analytics" once before and was changed to "Dashboard" because /analytics
+  // 404'd; that half is now fixed too — app/analytics/page.tsx redirects here,
+  // so the word and the destination finally agree. The route stays /dashboard
+  // because it owns children (inbox, portfolio), the middleware auth prefix
+  // and every bookmark/email link.
   { name: "Analytics", href: "/dashboard", icon: LayoutDashboard },
+  { name: "Portfolio", href: "/dashboard/portfolio", icon: Globe },
   { name: "Finances", href: "/finances", icon: DollarSign },
 ];
+
+/**
+ * The `/editing` row. NOT in `creatorCoreNavigation` because it is the only
+ * creator row whose visibility depends on a SERVER answer (does this creator
+ * belong to an org that employs editors, and is their auto-editing switch on)
+ * rather than on the session or a plan tier.
+ *
+ * ⚠️ The row appearing is VISIBILITY, never authorization. `/editing` itself
+ * re-decides the same rule server-side in app/editing/require-editing-access.ts,
+ * so a creator who types the URL with no editor is redirected either way. Both
+ * sides read `resolveEditingPageAccess`, so a dead row is impossible.
+ */
+const editingNavItem: CreatorNavItem = {
+  name: "Editing",
+  href: "/editing",
+  icon: Film,
+};
 
 // Referrals lives in the account dropdown (bottom of the sidebar), not the
 // nav list — owner directive: "move the referrals item from the nav bar into
@@ -266,18 +272,31 @@ const creatorNavigation: CreatorNavItem[] = creatorCoreNavigation;
 // Every item carries a stable `key` (see lib/org/hideable-nav-items.ts) —
 // the identity `filterOrgNavByFeatureFlags` below consults for the org's
 // hiddenNavItems visibility preference. dashboard/creators/settings keys are
-// intentionally absent from HIDEABLE_NAV_KEYS so they can NEVER be hidden.
-const brandNavigation = [
+// intentionally absent from HIDEABLE_NAV_KEYS, so the Creators tab can never
+// hide them; the Team members tab can, per staff seat, via the separate
+// `staff:<role>:<key>` list (lib/org/staff-role-visibility.ts).
+//
+// These two arrays are EXPORTED for lib/org/__tests__/
+// staff-navbar-covers-owner-nav.test.ts, which asserts that every row the
+// owner sees here has a Team-members toggle behind it — a new nav row with no
+// toggle is a row a leader can neither grant nor deny.
+export const brandNavigation = [
   { name: "Dashboard", href: "/brand/dashboard", icon: LayoutDashboard, key: "dashboard" },
   { name: "Creators", href: "/brand/creators", icon: Users, key: "creators" },
   { name: "Course", href: "/brand/course", icon: GraduationCap, key: "course" },
+  { name: "Group calls", href: "/brand/recorded-calls", icon: Video, key: "recorded-calls" },
   { name: "Resources", href: "/brand/resources", icon: FolderOpen, key: "resources" },
   { name: "Roadmap", href: "/brand/roadmap", icon: Map, key: "roadmap" },
   { name: "Alerts", href: "/brand/alerts", icon: AlertCircle, key: "alerts" },
   { name: "Creator Payments", href: "/brand/payments", icon: DollarSign, key: "payments" },
+  // ONE Team row. The separate "Editors" and "VAs" rows are gone — both pages
+  // folded into tabs on /brand/team, and three rows pointing at one page is
+  // nonsense. The `editors` and `vas` KEYS are deliberately still live in
+  // HIDEABLE_NAV_KEYS / GATEABLE_NAV_FEATURE_KEYS: they gate the org's editor
+  // and VA APIs and the per-person detail routes, and OrgTeamPageView omits the
+  // matching TAB when one is hidden. Deleting them would un-hide a surface a
+  // leader deliberately hid.
   { name: "Team", href: "/brand/team", icon: UserCog, key: "team" },
-  { name: "Editors", href: "/brand/team/editors", icon: Film, key: "editors" },
-  { name: "VAs", href: "/brand/team/va", icon: Flame, key: "vas" },
   // Unified settings (feature #71): the ONE canonical /settings page composes the
   // brand facet group for a brand owner. The legacy /brand/settings redirects here.
   { name: "Settings", href: "/settings", icon: Settings, key: "settings" },
@@ -285,7 +304,7 @@ const brandNavigation = [
 
 // COMMUNITY orgs are metrics-only: drops "Creator Payments" (no payouts /
 // pay-cycles) and surfaces the community dashboard + leaderboard instead.
-const communityNavigation = [
+export const communityNavigation = [
   { name: "Dashboard", href: "/community/dashboard", icon: LayoutDashboard, key: "dashboard" },
   { name: "Creators", href: "/community/creators", icon: Users, key: "creators" },
   // Opportunities board (leader). Gated by the community's opportunitiesEnabled
@@ -293,14 +312,18 @@ const communityNavigation = [
   // The Creators entry above is ALWAYS shown (Creator List is not flag-gated).
   { name: "Opportunities", href: "/community/opportunities", icon: Handshake, key: "opportunities" },
   { name: "Course", href: "/community/course", icon: GraduationCap, key: "course" },
+  { name: "Group calls", href: "/community/recorded-calls", icon: Video, key: "recorded-calls" },
   { name: "Resources", href: "/community/resources", icon: FolderOpen, key: "resources" },
   { name: "Roadmap", href: "/community/roadmap", icon: Map, key: "roadmap" },
   { name: "Alerts", href: "/community/alerts", icon: AlertCircle, key: "alerts" },
   { name: "Leaderboard", href: "/community/leaderboard", icon: Trophy, key: "leaderboard" },
   { name: "Team", href: "/community/team", icon: UserCog, key: "team" },
-  { name: "Editors", href: "/community/team/editors", icon: Film, key: "editors" },
-  { name: "VAs", href: "/community/team/va", icon: Flame, key: "vas" },
-  // Settings lives in the profile menu only — not a second navbar row.
+  // Settings USED to be profile-menu-only here while brandNavigation carried a
+  // row — so a community owner had no Settings entry in their nav at all and
+  // had to know the avatar menu ("if im both sutdent and owner, I should see
+  // settings for both"). The two org navs now agree, and /settings itself is
+  // already faceted, so one row reaches BOTH identities' settings.
+  { name: "Settings", href: "/settings", icon: Settings, key: "settings" },
 ];
 
 /** The org-settings feature flags that gate nav items (see
@@ -428,6 +451,8 @@ interface PlanData {
   trial?: {
     isTrialing: boolean;
     trialExpired: boolean;
+    trialPostsUsed: number;
+    trialPostsLimit: number;
     trialEndsAt?: string | null;
     /**
      * ⚠️ `daysLeft` IS GONE (owner ruling, 2026-08-15). The trial is 5 posted
@@ -450,6 +475,28 @@ interface SidebarContentProps {
    *  unchanged — this is a presentation flag only. Defaults false (the full
    *  expanded sidebar, byte-identical to before this flag existed). */
   collapsed?: boolean;
+}
+
+/** The Ripple wordmark, theme-swapped. Local static assets, so no fallback. */
+function RippleWordmark({ className }: { readonly className?: string }) {
+  return (
+    <>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src="/logo-black.webp"
+        alt="RippleUGC logo"
+        data-logo-variant="dark"
+        className={cn(className, "dark:hidden")}
+      />
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src="/logo-white.webp"
+        alt="RippleUGC logo"
+        data-logo-variant="light"
+        className={cn(className, "hidden dark:block")}
+      />
+    </>
+  );
 }
 
 export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false }: SidebarContentProps) => {
@@ -518,6 +565,19 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
       .catch(() => { });
   }, []);
 
+  // Does this session see the Editing row? One cheap read of the SAME endpoint
+  // the page itself uses, so the row and the page can never disagree. BRAND
+  // sessions with no creator account never ask (the route 403s them), and a
+  // failed/pending fetch leaves the row hidden — never a row that 404s on click.
+  const [showEditingNav, setShowEditingNav] = useState(false);
+  useEffect(() => {
+    if (sessionRole === "BRAND") return;
+    fetch("/api/creator/editing-queue")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => { if (data?.visible === true) setShowEditingNav(true); })
+      .catch(() => { });
+  }, [sessionRole]);
+
   const userRole =
     actingTarget?.role ??
     (session?.user as { role?: string })?.role ??
@@ -555,6 +615,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     impersonating,
     name: impersonatedName,
     image: impersonatedImage,
+    editorRole: impersonatedEditorRole,
   } = useImpersonationStatus();
 
   // Managed-org logo: show the org's custom logo (fallback: the Ripple logo)
@@ -602,10 +663,12 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     window.addEventListener("brand-logo-updated", handler);
     return () => window.removeEventListener("brand-logo-updated", handler);
   }, [canShowOrgLogo]);
-  // TIER membership — PRO/MAX/ADMIN, and an active trial counts (a trial
-  // resolves to effective MAX). Gates things the trial legitimately gets
-  // (currently: mounting the SidebarCredits fetch below). Kept name-stable
-  // since it still answers "is this a Pro-or-better tier".
+  // Pro-only nav links. Free creators get them filtered out — the pages
+  // also enforce server-side so a direct URL hit redirects to /billing.
+  // MUST mirror lib/plan.ts `isPro` (PRO | MAX | ADMIN; trial counts): this
+  // list once missed MAX, so a creator who UPGRADED to Max lost the
+  // Inspiration/Tools links while the server gates (requireProUser) would
+  // have admitted them fine (live user report).
   const hasProAccess =
     planData.plan === "PRO" ||
     planData.plan === "MAX" ||
@@ -702,10 +765,15 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // Onboarding-locked items STAY in the nav (owner directive: grey out +
   // explain, never remove) — only the `proOnly` plan gate still filters
   // items out entirely (unchanged, out of scope for the onboarding-lock work).
-  const creatorCoreItems: CreatorNavItem[] = creatorCoreNavigation
-    .filter((item) => !item.proOnly || hasSoftwareFeatureAccess)
-    .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps, creatorRoadmap?.navRules))
-    .map((item) => applyLiteEditingLock(item, planData.plan, planLoaded));
+  const creatorCoreItems: CreatorNavItem[] = [
+    ...creatorCoreNavigation,
+    // Appended, not spliced into the module-level array: the array identity of
+    // `creatorNavigation`/`creatorCoreNavigation` is compared elsewhere, and a
+    // per-session item must not mutate a module-level constant.
+    ...(showEditingNav ? [editingNavItem] : []),
+  ]
+    .filter((item) => !item.proOnly || hasProAccess)
+    .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps));
 
   // Referrals (account-dropdown item, see referralsNavItem above): same
   // onboarding-roadmap gate ("plan" step, NAV_RULES["/referrals"]) the old nav
@@ -732,31 +800,37 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   const showReferralsInMenu = hasCreatorIdentity && referralsMenuItem !== null;
 
   // Unread creator-trend-alert badges for the Alerts nav items. Polls ONLY
-  // the workspace nav(s) actually shown (enabled flags) — creators and
-  // impersonation sessions never fetch. Silent failure ⇒ badge hidden.
+  // the workspace nav(s) actually shown (enabled flags). Silent failure ⇒
+  // badge hidden.
+  //
+  // These no longer exclude `impersonating`. While a leader views one of their
+  // members, the sidebar keeps the leader's OWN org section (see navSections)
+  // so there is a route back to the organisation side — these two predicates
+  // are what load that section's feature flags and badges. They read the
+  // LEADER's own session (isBrand / isCommunity), which is the correct identity
+  // for the leader's own org: nothing about the impersonated member is
+  // consulted here, and `isHybridCoach` still excludes impersonation so the
+  // MEMBER's sections can never be drawn from the leader's memberships.
   const showsBrandNav =
-    !impersonating &&
-    ((isBrand && !isCommunity) ||
-      coachOnlyNav === brandNavigation ||
-      (isHybridCoach && hasBrandMembership(teamMemberships)));
+    (isBrand && !isCommunity) ||
+    coachOnlyNav === brandNavigation ||
+    (isHybridCoach && hasBrandMembership(teamMemberships));
   const showsCommunityNav =
-    !impersonating &&
-    (isCommunity ||
-      coachOnlyNav === communityNavigation ||
-      (isHybridCoach && hasCommunityMembership(teamMemberships)));
+    isCommunity ||
+    coachOnlyNav === communityNavigation ||
+    (isHybridCoach && hasCommunityMembership(teamMemberships));
   // Community program group (leader-UX item 5, extended to OWNED communities).
   //
   // This gate decides ONLY whether <CreatorProgramNav> mounts (its single use,
   // below) — no other nav section depends on it. WHAT appears is decided by the
   // server (GET /api/creator/programs returns joined + owned + staffed rows,
-  // each tagged with a `relation`) and by CreatorProgramNav (which renders
-  // MEMBER and OWNER rows and drops STAFF ones). The component self-hides when
-  // the resulting list is empty, so mounting it is never a visual commitment.
+  // each tagged with EVERY `relation` the viewer holds to it) and by
+  // CreatorProgramNav, which gives each relation its own collapsible group —
+  // owner AND student of one org is two groups, not one. The component
+  // self-hides when nothing is left, so mounting it is never a visual
+  // commitment.
   //
-  // It excludes exactly two session shapes:
-  //  - `impersonating` — the View-as branch below renders the plain
-  //    creatorNavigation with no program group, and /api/creator/programs also
-  //    fails closed to an empty list for that case (server-side backstop).
+  // It excludes exactly one session shape:
   //  - `coachOnlyNav` — a provisioned coaching account IS "part of the team",
   //    and the owner's rule is that a community you merely staff must not
   //    clutter the sidebar. Such an account has no creator life of its own, so
@@ -768,7 +842,16 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // already implied `!isCommunity` (isCommunity is defined as isBrand && …), so
   // dropping `!isCommunity` alone would have changed nothing — the real gate was
   // `!isBrand`, and both are gone now.
-  const showsCommunityProgramNav = !impersonating && !coachOnlyNav;
+  // It no longer excludes `impersonating`. That exclusion is exactly why a
+  // leader viewing one of their members saw no Creator Catalyst surface at all
+  // (owner, 2026-08-23 — "cant see what they see for creator catalyst"): the
+  // member's community rows were the one thing the preview was missing. The
+  // rows now come from /api/creator/programs FENCED to the single org the
+  // preview is bound to, so the leader sees the member's community and NEVER
+  // a second org the member also belongs to. `/community-view/[communityId]`
+  // has enforced that same binding server-side since CJ-7
+  // (isImpersonationCommunityMismatch), so the links land on an authorized page.
+  const showsCommunityProgramNav = !coachOnlyNav;
   // Org feature flags (Roadmap/Alerts master toggles): fetched from the same
   // settings endpoint the logo fetch already uses, but on its OWN trigger —
   // showsBrandNav/showsCommunityNav (below) already capture EXACTLY when
@@ -857,8 +940,12 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   const orgNavViewer = {
     role: userRole,
     isCoachingAccount,
+    // OWNER / role=BRAND / MANAGER all resolve to the "manager" group now
+    // (lib/org/staff-role-visibility.ts staffRoleFromSeat), so the org account
+    // reports an OWNER seat and is judged by that group's toggles rather than
+    // being exempt from them.
     staffSeat:
-      communityStaffRole === "owner" || brandStaffRole === "owner"
+      communityStaffRole === "manager" || brandStaffRole === "manager"
         ? "OWNER"
         : (teamMemberships[0]?.role ?? null),
   };
@@ -892,11 +979,40 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // single-surface navs); labeled sections appear only for hybrids.
   // Impersonation wins over everything: the full creator nav (the
   // impersonated creator's plan gates pages server-side, so no Pro filter).
+
+  // GAP B: the previewed member's own editing workspace. Offered ONLY when the
+  // status endpoint reports a real EDITOR/HEAD_EDITOR seat for that member IN
+  // THE BOUND ORG — a fact the server resolved, never a guess from the leader's
+  // session (the leader carries no editor claim at all, which is why this row
+  // could not exist before). requireEditor() re-derives and fences the same
+  // seat on every read, so an offered link can never outrun the authorization.
+  const viewAsCreatorItems: CreatorNavItem[] = impersonatedEditorRole
+    ? [...creatorNavigation, { name: "Editing", href: "/editor", icon: Film }]
+    : creatorNavigation;
+
+  // The leader's own org nav, kept visible during a preview (gap C above).
+  // `filtered*Navigation` already applied that org's hidden-nav-items list.
+  const viewAsOrgSection: { label: string; items: typeof creatorNavigation } | null =
+    !impersonating
+      ? null
+      : isCommunity
+        ? { label: "Organisation", items: filteredCommunityNavigation }
+        : isBrand
+          ? { label: "Organisation", items: filteredBrandNavigation }
+          : null;
   const navSections: Array<{
     label: string | null;
     items: typeof creatorNavigation;
   }> = impersonating
-    ? [{ label: null, items: creatorNavigation }]
+    ? [
+        { label: null, items: viewAsCreatorItems },
+        // GAP C: a route back to the organisation side. The leader still holds
+        // their own org authority during a preview — the impersonation cookie
+        // never touches it — so their own workspace nav is drawn from their own
+        // session and rendered as a labelled section. No new mechanism, no new
+        // authority: every one of these rows is a page they could already open.
+        ...(viewAsOrgSection ? [viewAsOrgSection] : []),
+      ]
     : coachOnlyNav
       ? [{ label: null, items: filteredCoachOnlyNav }]
       : isCommunity
@@ -986,14 +1102,11 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   const userPlan = planData.plan;
   const isTrialUser = planData.trialUser ?? false;
   const trialExpired = planData.trial?.trialExpired ?? false;
-  // ⚠️ VIDEOS, NOT DAYS (owner ruling, 2026-08-15). This was
-  // `planData.trial?.daysLeft ?? 0`, rendered below as "N days left in free
-  // trial" with a draining meter — on every page, for every trialing creator,
-  // and false in both directions once the clock stopped ending the trial.
-  const trialPostsLimit = planData.trial?.postsLimit ?? 0;
-  const trialPostsLeft =
-    planData.trial?.postsRemaining ??
-    Math.max(0, trialPostsLimit - (planData.trial?.postsUsed ?? 0));
+  // ⚠️ POSTS, NOT DAYS (owner ruling 2026-08-15). The trial ends after
+  // TRIAL_FREE_POSTS posted videos and has no clock, so this rail renders
+  // videos remaining. `trial.daysLeft` no longer exists in the payload.
+  const trialPostsUsed = planData.trial?.trialPostsUsed ?? 0;
+  const trialPostsLeft = trialPostsRemaining(trialPostsUsed);
 
   // Pro expiry countdown — bar fills up as expiry approaches (more filled = less time left)
   const planExpiresAt = planData.planExpiresAt ? new Date(planData.planExpiresAt) : null;
@@ -1005,33 +1118,31 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // Bar shows time remaining: full = lots of time, drains toward empty as expiry nears
   const expiryProgress = isExpiring ? Math.max(0, Math.min(1, daysLeft / totalDays)) : 0;
 
-  // Trial meter: full = all 5 videos unspent, drains as they are posted.
-  // Was `trialDaysLeft / 7` — a hardcoded 7 that no constant backed. The
-  // denominator now comes from the server's own `postsLimit`, so the bar cannot
-  // disagree with the number printed above it.
+  // Trial progress bar: full = all five videos left, drains as they are posted.
   // Use isTrialUser (which implies isTrialing) to avoid stale-state issues.
-  const trialProgress =
-    isTrialUser && trialPostsLimit > 0
-      ? Math.max(0, Math.min(1, trialPostsLeft / trialPostsLimit))
-      : 0;
+  const trialProgress = isTrialUser
+    ? Math.max(0, Math.min(1, trialPostsLeft / TRIAL_FREE_POSTS))
+    : 0;
 
   return (
     <TooltipProvider delayDuration={0}>
-      <div
-        className={cn(
-          "flex h-16 shrink-0 items-center gap-2 border-b border-[var(--hairline)]",
-          collapsed ? "justify-center px-2" : "px-5",
-        )}
-      >
+      {/* Header. h-14 matches the mobile top bar exactly, so the logo sits on
+          one line across every breakpoint, and a hairline separates it from
+          the nav instead of a gap (spec §5: elevation from borders). */}
+      <div className={cn("flex h-14 shrink-0 items-center gap-2 border-b border-themed", collapsed ? "justify-center px-2" : "px-4")}>
         {!collapsed && (
         <Link href={impersonating ? "/dashboard" : coachOnlyNav ? coachOnlyNav[0].href : isCommunity ? "/community/dashboard" : isBrand ? "/brand/dashboard" : "/dashboard"} className="flex items-center min-w-0 flex-1">
           {canShowOrgLogo && brandLogoUrl ? (
             <>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
+              {/* A removed org logo 404s on /api/brand/logo; the broken img
+                  painted the brand NAME as alt text at full body size across
+                  the sidebar header. Fall back to the Ripple wordmark. */}
+              <ImageWithFallback
                 src={brandLogoUrl}
                 alt={brandName ?? "Brand"}
-                className="h-8 max-w-[170px] w-auto object-contain shrink-0"
+                loading="eager"
+                className="h-7 max-w-[168px] w-auto shrink-0 object-contain"
+                fallback={<RippleWordmark className="h-7" />}
               />
               {brandName && (
                 <span className="sr-only">
@@ -1040,7 +1151,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               )}
             </>
           ) : (
-            <RippleWordmark />
+            <RippleWordmark className="h-7" />
           )}
         </Link>
         )}
@@ -1049,7 +1160,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
             type="button"
             onClick={onToggleCollapse}
             aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            className="hidden lg:inline-flex shrink-0 p-1.5 text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed"
+            className="hidden lg:inline-flex shrink-0 rounded-md p-1.5 text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
           >
             {collapsed ? (
               <PanelLeft className="h-4 w-4" />
@@ -1060,30 +1171,18 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
         )}
       </div>
 
-      <nav data-testid="sidebar-nav" data-tutorial="sidebar-nav" className={cn("relative flex min-h-0 flex-1 flex-col space-y-2 overflow-y-auto pt-4 pb-4", collapsed ? "px-2" : "px-4")}>
-        {/* Keyed by index, not label: an admin on a single-section layout
-            (e.g. a brand account that is not creator-enabled) gets a SECOND
-            label:null section pushed for the Admin link, so
-            `section.label ?? "main"` collided and React could drop one.
-            (The comment lives HERE, not inside the arrow's parenthesised
-            return: a braced comment there parses as an empty object literal
-            followed by an element with no operator between them, which is a
-            syntax error.) */}
-        {navSections.map((section, sIdx) => (
-            <div key={sIdx} className="space-y-1">
+      <nav data-testid="sidebar-nav" data-tutorial="sidebar-nav" className={cn("relative flex min-h-0 flex-1 flex-col space-y-1 overflow-y-auto py-3", collapsed ? "px-2" : "px-3")}>
+        <LayoutGroup>
+          {navSections.map((section, sIdx) => (
+            <div key={section.label ?? "main"} className="space-y-px">
               {/* Section divider — only hybrids have labeled sections. In the
                   icon rail the text label is suppressed; a plain rule keeps the
                   grouping between sections. */}
               {section.label && !collapsed && (
                 <p
                   className={cn(
-                    // Owner 2026-08-08: "I like the sizing of the OLD nav bar." A section
-                    // label is a QUIET label, not a heading — the V2 pass had inflated it
-                    // 11px micro-caps -> 21px sentence-case ink, which read as a title and
-                    // flattened label < item < heading. Back to the micro-caps voice this
-                    // file already uses for PLAN_LABEL.
-                    "px-2.5 font-mono text-micro uppercase tracking-[0.14em] text-themed-dim",
-                    sIdx > 0 && "mt-4 border-t border-[var(--hairline)] pt-4",
+                    "px-3 pb-1 text-label font-medium uppercase tracking-[0.06em] text-themed-dim",
+                    sIdx > 0 && "mt-3 border-t border-themed pt-3",
                   )}
                 >
                   {section.label}
@@ -1091,7 +1190,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               )}
               {section.label && collapsed && sIdx > 0 && (
                 <div
-                  className="mx-2 mt-3 mb-1 border-t border-[var(--hairline)]"
+                  className="mx-1 mt-2 mb-1 border-t border-themed"
                   aria-hidden="true"
                 />
               )}
@@ -1128,33 +1227,56 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                           ? item.name
                           : undefined
                     }
+                    /* 13px at weight 400, 8/12px padding (spec §4). Linear's
+                       nav is typography, so an ACTIVE row is stated by colour
+                       and the left indicator, never by a tinted pill; the only
+                       fill in this list is the hover interaction tint.
+                       `min-h-11` is the 44px mobile touch target — the drawer
+                       renders this same component below `lg`, so the rule
+                       relaxes at `lg` where a pointer is doing the aiming. */
                     className={cn(
-                      // V2.1 selection: the `--sel` tint plus a 2px inset Klein
-                      // edge — the same idiom the spec gives table selection.
-                      // Replaces the framer-motion sliding pill + rounded left
-                      // bar: a spring animation reduced-motion could not reach,
-                      // painted in off-token Tailwind blues.
-                      // Owner: the V2 rail "looks crowded". Item text was inflated to
-                      // 18.75px against unchanged padding; back to body (14px, the old
-                      // text-sm) with more vertical room so the list breathes.
-                      "group relative flex items-center text-body leading-[1.35] font-normal transition-colors duration-state ease-state",
+                      "group relative flex items-center rounded-md text-control transition-colors duration-state ease-state",
+                      "min-h-11 lg:min-h-0",
+                      // The kit's CONTROL focus idiom — a detached halo (the
+                      // same one Toggle uses). Fields get the blue edge
+                      // instead. These rows had neither and fell back to
+                      // Chrome's default outline, ~3.2:1 on the sidebar's own
+                      // surface, which is the whole keyboard path into the app.
+                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
                       collapsed
-                        ? "justify-center px-2 py-2.5"
-                        : "gap-x-3 px-2.5 py-2",
+                        ? "justify-center px-2 py-2"
+                        : "gap-x-2.5 px-3 py-2",
                       locked && "opacity-40 cursor-not-allowed",
                       isActive
-                        ? "bg-[var(--sel)] text-[var(--link)] shadow-[inset_2px_0_0_var(--link)]"
+                        ? "text-[var(--color-primary)]"
                         : "text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed"
                     )}
                   >
+                    {/* Accent left-edge indicator — the ONE active signal,
+                        sliding between items via the shared layoutId. It sits
+                        at the sidebar's inner edge (nav has px-3, so -left-3
+                        reaches it). Centred via symmetric inset-y, NOT
+                        translate-y: framer-motion overwrites a layoutId
+                        element's transform during the layout animation, so a
+                        CSS -translate-y-1/2 was silently dropped and the bar
+                        rendered off-centre. Suppressed in the icon rail (no
+                        room at -left-3). The soft blue pill that used to sit
+                        under this is gone: the nav reads as typography, and
+                        the only fill left in the list is the hover tint. */}
+                    {isActive && !collapsed && (
+                      <motion.div
+                        layoutId="sidebar-active-bar"
+                        className="absolute -left-3 inset-y-1.5 w-[2px] rounded-r-full bg-[var(--color-primary)]"
+                        transition={{ type: "spring", stiffness: 350, damping: 30 }}
+                      />
+                    )}
                     <item.icon
                       strokeWidth={1.75}
                       className={cn(
-                        // Owner: "I dont like the sizing of the icons" on the collapsed
-                        // rail. 26px glyphs nearly filled the 64px (w-16) rail; the old
-                        // rail used 18px at the same width and same strokeWidth.
-                        "relative z-10 h-[18px] w-[18px] shrink-0 transition-colors duration-state ease-state",
-                        isActive ? "text-[var(--link)]" : "text-themed-dim group-hover:text-themed-muted"
+                        "relative z-10 h-4 w-4 shrink-0 transition-colors duration-state ease-state",
+                        isActive
+                          ? "text-[var(--color-primary)]"
+                          : "text-themed-dim group-hover:text-themed-muted"
                       )}
                       aria-hidden="true"
                     />
@@ -1170,10 +1292,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                       <span
                         aria-label={`${alertsUnreadByHref[item.href]} unread alerts`}
                         className={cn(
-                          // Crimson fill + white label (6.29:1 in both themes).
-                          // 18px tall, so it takes the small-element 2px radius
-                          // (`rounded-sm`) — not the retired pill.
-                          "z-10 inline-flex items-center justify-center min-w-[18px] h-[18px] rounded-sm px-1 font-mono text-[10px] nums bg-[var(--danger-fill)] text-[var(--danger-fill-label)]",
+                          "z-10 inline-flex items-center justify-center min-w-[17px] h-[17px] rounded-full bg-[var(--color-danger)] px-1 text-micro text-white",
                           collapsed
                             ? "absolute -top-0.5 -right-0.5"
                             : "relative ml-auto"
@@ -1200,16 +1319,24 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
             </div>
           ))}
 
-        {/* Community program group (leader-UX item 5): a labeled collapsible
-            group per community the user has JOINED (deep-linking into that
-            community's member-view tabs) or OWNS (leader dashboard + student
-            view). Hidden in the icon rail (no room for per-program text labels,
-            mirrors the plan CTAs/Join Discord card below). See
-            showsCommunityProgramNav above + CreatorProgramNav's own docstring
-            for why brand-org rows and staff-only rows aren't rendered here. */}
-        {!collapsed && showsCommunityProgramNav && (
-          <CreatorProgramNav onNavigate={onNavigate} />
-        )}
+          {/* Program (community) sections — the member/owner hat, rendered as
+              more labelled sections of THIS list rather than a second nav
+              underneath it (owner: "combine it into the collapsable one").
+              Inside the LayoutGroup and inside the same section flow, so a
+              reader scrolls one nav top to bottom; it follows the rail into
+              icon-only mode with the rest. `hasLeaderNav` drops an owned
+              program's "Leader dashboard" link when the leader nav above
+              already carries it. See showsCommunityProgramNav above +
+              CreatorProgramNav's docstring for why brand-org rows and
+              staff-only rows aren't rendered here. */}
+          {showsCommunityProgramNav && (
+            <CreatorProgramNav
+              onNavigate={onNavigate}
+              collapsed={collapsed}
+              hasLeaderNav={showsCommunityNav}
+            />
+          )}
+        </LayoutGroup>
 
         {/* Dual-account opt-in (round-3): an org owner / community leader who
             has NOT yet added a creator account gets this button. Clicking it
@@ -1218,7 +1345,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
             nav section above appears additively (no page switch). Editors/VAs
             opt in from their own WorkspaceSidebar, never here. */}
         {canAddCreator && (
-          <div className="mt-2 border-t border-[var(--hairline)] pt-2">
+          <div className="mt-2 border-t border-themed pt-2">
             {(() => {
               const addBtn = (
                 <button
@@ -1228,22 +1355,18 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                   data-testid="sidebar-creator-add"
                   aria-label={collapsed ? "Add creator account" : undefined}
                   className={cn(
-                    // Siblings must agree: this button sits directly under the
-                    // nav items and is the same kind of control, so it takes the
-                    // SAME type step and the SAME rhythm. Leaving it at the old
-                    // 18.75px/py-1.5 made it render a third larger than the list
-                    // it belongs to.
-                    "group relative flex w-full items-center text-body leading-[1.35] font-normal text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-50 disabled:cursor-not-allowed",
+                    "group relative flex w-full items-center rounded-md text-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed disabled:cursor-not-allowed disabled:opacity-50",
+                    "min-h-11 lg:min-h-0",
                     collapsed
-                      ? "justify-center px-2 py-2.5"
-                      : "gap-x-3 px-2.5 py-2"
+                      ? "justify-center px-2 py-2"
+                      : "gap-x-2.5 px-3 py-2"
                   )}
                 >
                   {creatorSaving ? (
                     <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={18} className="relative z-10 shrink-0 text-themed-dim" />
                   ) : (
                     <Clapperboard
-                      className="relative z-10 h-[18px] w-[18px] shrink-0 text-themed-dim transition-colors duration-state ease-state group-hover:text-themed-muted"
+                      className="relative z-10 h-4 w-4 shrink-0 text-themed-dim transition-colors duration-state ease-state group-hover:text-themed-muted"
                       aria-hidden="true"
                     />
                   )}
@@ -1288,39 +1411,20 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
       {/* Plan CTAs — hidden in the icon rail (no room for the promo cards). */}
       {!collapsed && (
       <>
-      {/* Upgrade — for any creator who HAS somewhere to upgrade TO, labelled
-          with the plan they are actually on (owner: "in their app they should
-          see on the sidebar an option to upgrade").
-
-          WHY IT IS NOT `userPlan === "FREE"` ANY MORE. The V2 launch migration
-          (prisma/migrations/20260814120000_v2_all_users_to_lite) moves every
-          non-paying account to LITE, so a FREE-only gate would render this for
-          almost nobody the day V2 ships.
-
-          VISIBILITY IS {@link UPGRADEABLE_PLANS} — FREE, LITE, PRO. MAX and
-          ADMIN are deliberately absent: a permanent dead "Upgrade" link on a
-          top-tier account is worse than no link. `planLoaded` is required
-          because `planData` defaults to FREE, and this now PRINTS the plan — an
-          unloaded render would state a plan the user is not on.
-
-          Trial/expired/expiring users keep their own, more specific blocks
-          below ("Stay Max", "Choose your plan", "Regain Pro"); showing a second
-          generic upgrade CTA alongside one of those would contradict it.
-          Suppressed while the org-workspace (coach) nav is active — coaching is
-          an org-side role with no plan, so creator plan CTAs would only confuse. */}
-      {!isBrand &&
-        !coachOnlyNav &&
-        planLoaded &&
-        !isTrialUser &&
-        !trialExpired &&
-        !isExpiring &&
-        UPGRADEABLE_PLANS.includes(userPlan) && (
-        <PlanNote>
-          <p className={cn(PLAN_LABEL, "mb-2")}>Current plan · {userPlan}</p>
+      {/* Upgrade to Pro — only for genuine FREE creators. Trial users are on
+          MAX (effectivePlan) and get the "Stay Max" trial block below; expired
+          users get the "Choose your plan" block. Showing "Upgrade to Pro" to a
+          MAX trial user would contradict the trial CTA. Suppressed while the
+          org-workspace (coach) nav is active — coaching is an org-side role
+          with no plan, so creator plan CTAs would only confuse. */}
+      {!isBrand && !coachOnlyNav && userPlan === "FREE" && !isTrialUser && !trialExpired && (
+        <div className="mx-3 mb-3">
+          {/* GHOST, not filled. Spec §6: one filled accent element per view,
+              and the page's own primary action owns it — a permanently filled
+              blue button in the chrome would out-shout every page it frames. */}
           <Link
             href="/pricing"
-            data-testid="sidebar-upgrade"
-            className={cn(PLAN_LINK, "mt-0")}
+            className="flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-primary-tint bg-primary-tint px-3 py-2 text-control font-medium text-[var(--color-primary)] transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] lg:min-h-0"
           >
             <Sparkles className="h-3 w-3" />
             Upgrade
@@ -1335,41 +1439,47 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           denominator come from the server's `trial.postsLimit`, never a
           hardcoded 5, so this block cannot drift from lib/trial-gate.ts. */}
       {!isBrand && !coachOnlyNav && planLoaded && isTrialUser && (
-        <PlanNote>
-          <p className={cn(PLAN_LABEL, "mb-2")}>
-            {trialPostsLeft} of your {trialPostsLimit} free video
-            {trialPostsLimit !== 1 ? "s" : ""} left
-          </p>
-          <PlanMeter progress={trialProgress} />
-          <Link href="/pricing" className={PLAN_LINK}>
+        <div className="mx-3 mb-3 rounded-xl border border-themed bg-[var(--surface-secondary)] p-3">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-label font-medium text-themed">
+              {trialRemainingSentence(trialPostsUsed)}
+            </span>
+          </div>
+          <div className="h-1 overflow-hidden rounded-full bg-[var(--surface-hover)]">
+            <div
+              className="h-full rounded-full bg-[var(--color-primary)]"
+              style={{ width: `${trialProgress * 100}%` }}
+            />
+          </div>
+          <Link
+            href="/pricing"
+            className="mt-2 flex items-center gap-1 text-label font-medium text-[var(--color-primary)] transition-colors duration-state ease-state hover:opacity-80"
+          >
             <Sparkles className="h-3 w-3" />
             Stay Max
           </Link>
         </PlanNote>
       )}
 
-      {/* Trial budget spent — not subscribed. ⚠️ Was headed "Trial expired",
-          which named a date that no longer ends anything.
-          ⚠️ THE `userPlan === "FREE"` CONDITION IS GONE, AND DROPPING IT IS THE
-          POINT. It was correct only because a finished trial USED to resolve to
-          FREE — via `needsTrialDecision`'s date trigger, inside `effectivePlan`.
-          It no longer does: `effectivePlan` is handed an `EffectivePlanUser`,
-          which carries no post count, so a creator who has spent all five still
-          resolves to their stored MAX. Keeping the condition made this block
-          DEAD — a creator with 0 videos left saw the countdown block disappear
-          (isTrialUser is false) and nothing take its place.
-          `trialExpired` alone is the right test: lib/plan.ts computes it as
-          "budget spent AND no subscription", which is exactly this cohort. */}
-      {!isBrand && !coachOnlyNav && planLoaded && trialExpired && (
-        <PlanNote tone="danger">
-          <p className="mb-2 flex items-center gap-1.5 font-mono text-micro uppercase text-[var(--color-danger)]">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            Free videos used
-          </p>
-          <p className="mb-2 text-body-sm text-themed-muted">
+      {/* Trial expired — not subscribed */}
+      {!isBrand && !coachOnlyNav && planLoaded && userPlan === "FREE" && trialExpired && (
+        <div
+          className="mx-3 mb-3 rounded-xl border border-themed bg-[var(--surface-secondary)] p-3"
+          style={{ boxShadow: "inset 2px 0 0 var(--color-danger)" }}
+        >
+          <div className="mb-2 flex items-center gap-1.5">
+            <AlertTriangle className="h-3.5 w-3.5 text-[var(--color-danger)]" />
+            <span className="text-label font-medium text-themed">
+              Free posts used up
+            </span>
+          </div>
+          <p className="mb-2 text-label text-themed-dim">
             Choose a plan to continue using RippleUGC.
           </p>
-          <Link href="/pricing/decide" className={cn(PLAN_LINK, "mt-0")}>
+          <Link
+            href="/pricing/decide"
+            className="flex items-center gap-1 text-label font-medium text-[var(--color-primary)] transition-colors duration-state ease-state hover:opacity-80"
+          >
             <Sparkles className="h-3 w-3" />
             Choose your plan
           </Link>
@@ -1378,12 +1488,22 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
 
       {/* Pro expiry countdown */}
       {!isBrand && !coachOnlyNav && planLoaded && isExpiring && (
-        <PlanNote>
-          <p className={cn(PLAN_LABEL, "mb-2")}>
-            Pro expires in {daysLeft} day{daysLeft !== 1 ? "s" : ""}
-          </p>
-          <PlanMeter progress={expiryProgress} />
-          <Link href="/pricing" className={PLAN_LINK}>
+        <div className="mx-3 mb-3 rounded-xl border border-themed bg-[var(--surface-secondary)] p-3">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-label font-medium text-themed">
+              Pro expires in {daysLeft} day{daysLeft !== 1 ? "s" : ""}
+            </span>
+          </div>
+          <div className="h-1 overflow-hidden rounded-full bg-[var(--surface-hover)]">
+            <div
+              className="h-full rounded-full bg-[var(--color-primary)] transition-all duration-300"
+              style={{ width: `${expiryProgress * 100}%` }}
+            />
+          </div>
+          <Link
+            href="/pricing"
+            className="mt-2 flex items-center gap-1 text-label font-medium text-[var(--color-primary)] transition-colors duration-state ease-state hover:opacity-80"
+          >
             <Sparkles className="h-3 w-3" />
             Regain Pro
           </Link>
@@ -1398,26 +1518,25 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
       {!collapsed && <JoinDiscordCard />}
 
       {/* Profile menu */}
-      <div className="relative border-t border-[var(--hairline)] p-3" ref={menuRef}>
+      <div className="relative border-t border-themed p-3" ref={menuRef}>
         <AnimatePresence>
           {menuOpen && (
             <motion.div
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 8 }}
-              // V2.1 motion: reveal = 200ms on the state curve.
-              transition={{ duration: 0.2, ease: [0.2, 0, 0, 1] }}
-              // Opaque background, in both themes — a floating menu over the
-              // sidebar must not let the page through. V2.1 popovers sit on
-              // `raised` in Day and on the ink `elevated` surface in Night
-              // (chalk 11.62:1, lifted Klein 5.19:1), inside a load-bearing
-              // 1px border. Depth is that border, never a blur shadow.
-              className="absolute bottom-full left-4 mb-2 z-50 min-w-[200px] whitespace-nowrap border border-[var(--border-strong)] bg-[var(--surface)] p-2 dark:bg-[var(--elevated)]"
+              transition={{ duration: 0.15 }}
+              // Opaque and TOKENISED: this used to hardcode `bg-white` /
+              // `dark:bg-[#18181b]`, which is a colour that cannot flip with
+              // the palette. --glass-bg is the overlay surface in both themes.
+              // A dropdown genuinely floats, so it is one of the few places
+              // spec §5 allows a real drop shadow (.overlay-shadow).
+              className="overlay-shadow absolute bottom-full left-3 z-50 mb-2 min-w-[204px] whitespace-nowrap rounded-md border border-themed bg-[var(--glass-bg)] p-1"
             >
               <Link
                 href="/settings"
                 onClick={() => setMenuOpen(false)}
-                className="flex items-center gap-3 px-3 py-2.5 text-body-sm text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed"
+                className="flex min-h-11 items-center gap-2.5 rounded-md px-2.5 py-2 text-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed lg:min-h-0"
               >
                 <Settings className="h-4 w-4" />
                 Settings
@@ -1464,7 +1583,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                   aria-disabled={referralsMenuItem.locked || undefined}
                   title={referralsMenuItem.locked ? referralsMenuItem.lockReason : undefined}
                   className={cn(
-                    "flex items-center gap-3 px-3 py-2.5 text-body-sm text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed",
+                    "flex min-h-11 items-center gap-2.5 rounded-md px-2.5 py-2 text-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed lg:min-h-0",
                     referralsMenuItem.locked && "opacity-40 cursor-not-allowed",
                   )}
                 >
@@ -1491,7 +1610,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                       alert("Could not open payment portal");
                     }
                   }}
-                  className="flex w-full items-center gap-3 px-3 py-2.5 text-body-sm text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed"
+                  className="flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed lg:min-h-0"
                 >
                   <CreditCard className="h-4 w-4" />
                   Manage Subscription
@@ -1500,7 +1619,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                 <Link
                   href="/pricing"
                   onClick={() => setMenuOpen(false)}
-                  className="flex w-full items-center gap-3 px-3 py-2.5 text-body-sm text-[var(--link)] transition-colors duration-state ease-state hover:bg-[var(--sel)]"
+                  className="flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-control font-medium text-[var(--color-primary)] transition-colors duration-state ease-state hover:bg-primary-tint lg:min-h-0"
                 >
                   <Sparkles className="h-4 w-4" />
                   Regain Pro
@@ -1509,7 +1628,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                 <Link
                   href={trialExpired ? "/pricing/decide" : "/pricing"}
                   onClick={() => setMenuOpen(false)}
-                  className="flex w-full items-center gap-3 px-3 py-2.5 text-body-sm text-[var(--link)] transition-colors duration-state ease-state hover:bg-[var(--sel)]"
+                  className="flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-control font-medium text-[var(--color-primary)] transition-colors duration-state ease-state hover:bg-primary-tint lg:min-h-0"
                 >
                   <Sparkles className="h-4 w-4" />
                   {trialExpired
@@ -1521,7 +1640,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               )}
               <button
                 onClick={toggle}
-                className="flex w-full items-center gap-3 px-3 py-2.5 text-body-sm text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed"
+                className="flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed lg:min-h-0"
               >
                 {theme === "dark" ? (
                   <Sun className="h-4 w-4" />
@@ -1533,7 +1652,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               <div className="my-1 border-t border-[var(--hairline)]" />
               <button
                 onClick={() => fullLogout({ callbackUrl: "/" })}
-                className="flex w-full items-center gap-3 px-3 py-2.5 text-body-sm text-[var(--color-danger)] transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
+                className="flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-control text-[var(--color-danger)] transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] lg:min-h-0"
               >
                 <LogOut className="h-4 w-4" />
                 Log Out
@@ -1549,19 +1668,29 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               aria-label="User menu"
               aria-expanded={menuOpen}
               className={cn(
-                "group flex w-full items-center text-body-sm font-medium text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed",
+                "group flex w-full items-center rounded-md text-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed",
+                "min-h-11 lg:min-h-0",
                 collapsed ? "justify-center px-2 py-2" : "gap-2.5 px-2.5 py-1.5"
               )}
             >
-              {/* ui/Avatar (Wave 0): the square plate + mono monogram, replacing
-                  the local `initials` helper and the img/initials branch. */}
-              <Avatar name={userName} fallback={userEmail} src={userImage} size={24} />
+              {/* An expired OAuth picture URL used to paint the alt text
+                  "User profile picture" across the nav row. */}
+              <ImageWithFallback
+                src={userImage}
+                alt="User profile picture"
+                className="h-6 w-6 shrink-0 overflow-hidden rounded-md border border-themed object-cover"
+                fallback={
+                  <div className="bg-primary-tint flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-themed text-micro text-themed">
+                    {initials}
+                  </div>
+                }
+              />
               {!collapsed && (
                 <>
                   <div className="min-w-0 flex-1 text-left leading-tight">
-                    <p className="truncate text-body-sm font-medium text-themed">{userName}</p>
+                    <p className="truncate text-control font-medium text-themed">{userName}</p>
                     {userEmail ? (
-                      <p className="truncate font-mono text-[11px] text-themed-dim">{userEmail}</p>
+                      <p className="truncate text-label text-themed-dim">{userEmail}</p>
                     ) : null}
                   </div>
                   <ChevronUp

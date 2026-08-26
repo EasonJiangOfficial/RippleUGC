@@ -43,7 +43,7 @@ async function getHandler(_req: Request, { params }: Params) {
   });
   if (!isCreatorCapable(me)) {
     return NextResponse.json(
-      { error: "Only creator accounts can join a brand campaign." },
+      { error: "Only creator accounts can join a brand UGC deal." },
       { status: 403 },
     );
   }
@@ -108,7 +108,7 @@ async function getHandler(_req: Request, { params }: Params) {
     !(master.isMaster || master.userId === master.brandId)
   ) {
     return NextResponse.json(
-      { error: "This campaign is not open for joining." },
+      { error: "This UGC deal is not open for joining." },
       { status: 404 },
     );
   }
@@ -126,7 +126,7 @@ async function getHandler(_req: Request, { params }: Params) {
     return NextResponse.json(
       {
         error:
-          "This campaign belongs to your brand. It's already yours. Manage it from your brand's campaigns instead of joining it.",
+          "This UGC deal belongs to your brand — it's already yours. Manage it from your brand's UGC deals instead of joining it.",
       },
       { status: 404 },
     );

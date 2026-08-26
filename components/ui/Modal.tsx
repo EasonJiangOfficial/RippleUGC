@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { X } from "lucide-react";
+import { useFocusTrap } from "@/lib/use-focus-trap";
 
 interface ModalProps {
   isOpen: boolean;
@@ -62,6 +63,14 @@ export const Modal = ({
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
   useEffect(() => setPortalTarget(document.body), []);
 
+  // `aria-modal="true"` below is a promise that nothing outside this panel
+  // exists. It was being made with focus still parked on the trigger: Tab
+  // walked the page behind the backdrop (all seven campaign cards, before the
+  // modal's own Close), and Escape closed it without giving focus back. This
+  // is the half that was missing.
+  const panelRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(panelRef, isOpen);
+
   // Prevent scrolling when modal is open
   useEffect(() => {
     if (isOpen) {
@@ -99,6 +108,7 @@ export const Modal = ({
           />
           
           <motion.div
+            ref={panelRef}
             role="dialog"
             aria-modal="true"
             initial={{ opacity: 0, scale: 0.95, y: 20 }}

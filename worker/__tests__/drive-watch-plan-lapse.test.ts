@@ -87,25 +87,21 @@ const paidMax: DriveWatchPlanOwner = {
   trialDecisionMade: true,
 };
 const lapsedTrial: DriveWatchPlanOwner = {
-  // ⚠️ 2026-08-15: the plan stays MAX here on purpose now. `DriveWatchPlanOwner`
-  // carries no post count, so a past `trialEndsAt` alone no longer demotes the
-  // effective plan to FREE (the trial ends on 5 posted videos, not a date) —
-  // it resolves MAX and is paused as "trial-not-entitled" instead. See the
-  // updated assertion below.
+  // The defect shape: plan stays MAX, but the trial is SPENT undecided with no
+  // real sub → effective plan is FREE.
+  // ⚠️ The five posts, not the past date, are what end it (owner ruling
+  // 2026-08-15) — `trialEndsAt` is only the marker that a trial exists.
   plan: "MAX",
   trialEndsAt: past(),
+  scheduledPosts: Array.from({ length: 5 }, (_, i) => ({
+    createdAt: new Date(2026, 0, i + 1),
+  })),
   stripeSubscriptionId: null,
   trialDecisionMade: false,
 };
 const activeTrial: DriveWatchPlanOwner = {
   plan: "MAX",
   trialEndsAt: future(),
-  stripeSubscriptionId: null,
-  trialDecisionMade: false,
-};
-const ultra: DriveWatchPlanOwner = {
-  plan: "ULTRA",
-  trialEndsAt: null,
   stripeSubscriptionId: null,
   trialDecisionMade: false,
 };
@@ -157,17 +153,7 @@ describe("drive-watch poller — survives plan lapse (#78 seam)", () => {
     expect(logged).toContain("[reason: trial-not-entitled]");
   });
 
-  // ── INVERTED 2026-08-14 ──────────────────────────────────────────────────
-  // This case used to assert "imports for an ACTIVE-trial owner and an ULTRA
-  // owner (both effective PRO+)". The owner has since ruled the trial is
-  // "5 videos with auto-posting, auto-warmup and auto-editing" — NOT the
-  // PRO/MAX feature set — so Drive batch import (a PRO-tier FEATURE, not one
-  // of those three) must no longer run for a trial-funded owner even though
-  // its effective plan still reads MAX. The ULTRA owner is unaffected: it has
-  // no trial (`trialEndsAt: null`) so `isTrialFunded` is false, and it keeps
-  // importing exactly as before — this test now proves the split rather than
-  // the parity.
-  it("imports for the ULTRA owner but SKIPS the ACTIVE-trial owner as trial-not-entitled", () => {
+  it("imports for an ACTIVE-trial owner (effective PRO+)", () => {
     const folders: FolderRow[] = [
       {
         id: "f-trial",
@@ -176,29 +162,14 @@ describe("drive-watch poller — survives plan lapse (#78 seam)", () => {
         folderId: "drive-trial",
         user: activeTrial,
       },
-      {
-        id: "f-ultra",
-        userId: "u-ultra",
-        folderName: "Ultra Managed",
-        folderId: "drive-ultra",
-        user: ultra,
-      },
     ];
     const warn = vi.fn();
     const onImport = vi.fn();
     const result = runPollTick(folders, warn, onImport);
 
-    expect(result.imported).toEqual(["f-ultra"]);
-    expect(result.skipped).toEqual(["f-trial"]);
-    expect(onImport).toHaveBeenCalledTimes(1);
-    expect(onImport).toHaveBeenCalledWith("f-ultra");
-
-    expect(warn).toHaveBeenCalledTimes(1);
-    const [logged] = warn.mock.calls[0];
-    expect(logged).toContain('drive-watch folder "Active Trial"');
-    expect(logged).toContain("user u-trial");
-    expect(logged).toContain("effective plan MAX");
-    expect(logged).toContain("[reason: trial-not-entitled]");
+    expect(result.imported).toEqual(["f-trial"]);
+    expect(result.skipped).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it("fails CLOSED and logs owner-missing when the owner relation is absent", () => {

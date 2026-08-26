@@ -39,7 +39,10 @@ interface VaCreator {
 export interface LeaderVaDetailViewProps {
   vaId: string;
   detailEndpoint: string;
-  overviewHref: "/brand/team/va" | "/community/team/va";
+  /** The VAs tab of the org's Team page. Was the retired /{org}/team/va
+   *  overview page, which is now a redirect — pointing at it would cost the
+   *  reader an extra hop on every "back" click. */
+  overviewHref: "/brand/team?tab=vas" | "/community/team?tab=vas";
 }
 
 export function LeaderVaDetailView({
@@ -104,29 +107,27 @@ export function LeaderVaDetailView({
 
   return (
     <div className="space-y-6">
-      <div>
-        <Link
-          href={overviewHref}
-          className="mb-2 inline-flex items-center gap-1 text-control text-themed-muted transition-colors duration-state ease-state hover:text-themed"
-        >
-          <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-          VA overview
-        </Link>
-        <PageHeader
-          title={label}
-          description={
-            va?.name ? (
-              <span className="font-mono text-mono-data">{va.email}</span>
-            ) : undefined
-          }
-          actions={<WorkspacePeriodTabs value={period} onChange={setPeriod} />}
-        />
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <Link
+            href={overviewHref}
+            className="inline-flex items-center gap-1 text-xs text-[var(--glass-text-muted)] hover:underline"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+            Team / VAs
+          </Link>
+          <h1 className="mt-1 text-heading-3 text-themed">{label}</h1>
+          {va?.name && (
+            <p className="text-xs text-[var(--glass-text-muted)]">{va.email}</p>
+          )}
+        </div>
+        <WorkspacePeriodTabs value={period} onChange={setPeriod} />
       </div>
 
       <WorkspaceOverviewTiles tiles={tiles} loading={loading} columns={2} />
 
       <div className="space-y-4">
-        <h2 className="text-heading-2 text-themed">Assigned creators</h2>
+        <h2 className="text-body-sm text-themed">Assigned creators</h2>
         {creators.length === 0 ? (
           <div className="surface-card py-10 text-center text-body-sm text-themed-muted">
             No creators assigned to this VA yet.

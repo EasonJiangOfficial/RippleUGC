@@ -73,11 +73,13 @@ const META: Record<
     label: "Discord",
     icon: MessageSquare,
     oauthPath: "/api/oauth/discord",
+    accent: "text-[var(--color-primary)]",
   },
   SLACK: {
     label: "Slack",
     icon: Hash,
     oauthPath: "/api/oauth/slack",
+    accent: "text-[var(--color-success)]",
   },
 };
 
@@ -208,7 +210,7 @@ export function MessagingIntegrationCard({
           // Status is typographic, never a filled pill (visual spec § Status).
           <span
             data-testid={`${slug}-connected`}
-            className="inline-flex shrink-0 items-center gap-1.5 font-mono text-micro uppercase text-[var(--color-success)]"
+            className="inline-flex items-center gap-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)] px-2.5 py-1 text-xs font-medium"
           >
             <CheckCircle2 className="h-3.5 w-3.5" />
             Connected

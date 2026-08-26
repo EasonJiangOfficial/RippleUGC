@@ -7,7 +7,9 @@ import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
 import { connectedAccountScopeWhere } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
-import { addHours, differenceInDays, isBefore } from "date-fns";
+import { differenceInDays, isBefore } from "date-fns";
+import { isAccountTokenExpired } from "@/lib/accounts/token-expired";
+import { groupLiveAccountCards } from "@/lib/accounts/collapse-live-cards";
 
 export async function GET(req: NextRequest) {
   const { userId: sessionUserId, error } = await requireSession();
@@ -33,6 +35,11 @@ export async function GET(req: NextRequest) {
     },
     select: {
       id: true,
+      // Required by LiveAccountCard. This route is already hard-scoped to one
+      // `userId` in the where clause, so it can never merge two creators — but
+      // the field is mandatory precisely so a multi-user caller cannot omit
+      // it. Stripped from the response below; it is not part of the contract.
+      userId: true,
       platform: true,
       username: true,
       platformUserId: true,
@@ -76,22 +83,41 @@ export async function GET(req: NextRequest) {
     orderBy: { createdAt: "desc" },
   });
 
+  // Two live rows for the same platform + handle (Outstand + Post for Me)
+  // used to render as two cards. The composer selects against the card, so
+  // the survivor must be the usable credential — see collapseLiveAccountCards.
+  //
+  // Grouped, not collapsed: a hidden row keeps its own PlatformPosts, so the
+  // `_count` roll-up below has to span the whole group. Reading the survivor's
+  // `_count` alone under-reported a collapsed card's post total.
+  const groups = groupLiveAccountCards(accounts);
+  const byId = new Map(accounts.map((a) => [a.id, a]));
+
   return NextResponse.json(
-    accounts.map((a) => {
-      // Strip the encrypted proxyUrl and the raw needsReauthAt timestamp
-      // before sending to client — needsReauthAt only drives the computed
-      // tokenExpired boolean below; the response contract doesn't otherwise
-      // expose it.
-      const { proxyUrl, profileSyncedAt, needsReauthAt, _count, ...rest } = a;
-      // Display marker for a boosted handle. Safety stays on the token
-      // (hasApiRail / FORBIDDEN_SELECT). accessToken is never selected here.
-      const partnerManaged = a.provider === "PARTNER";
+    groups.map(({ card: a, memberIds }) => {
+      // Strip the encrypted proxyUrl, the raw needsReauthAt timestamp and the
+      // owner id before sending to client — needsReauthAt only drives the
+      // computed tokenExpired boolean below; the response contract doesn't
+      // otherwise expose either.
+      const {
+        proxyUrl,
+        profileSyncedAt,
+        needsReauthAt,
+        _count,
+        userId: _ownerId,
+        ...rest
+      } = a;
+      const groupPostCount = memberIds.reduce(
+        (n, id) => n + (byId.get(id)?._count.platformPosts ?? 0),
+        0,
+      );
       return {
         ...rest,
         partnerManaged,
         // Fall back to synced PlatformPost count when upstream mediaCount
-        // is absent (POST_FOR_ME accounts).
-        mediaCount: a.mediaCount ?? _count.platformPosts,
+        // is absent (POST_FOR_ME accounts) — summed over every row the card
+        // stands for, not just the survivor.
+        mediaCount: a.mediaCount ?? groupPostCount,
         // POST_FOR_ME accounts: PFM handles routine refresh transparently —
         // our tokenExpiresAt is null and meaningless, so tokenExpired instead
         // reflects needsReauthAt, stamped by the worker publish path when it
@@ -99,17 +125,8 @@ export async function GET(req: NextRequest) {
         // recover from (dead refresh token, revoked permission, invalidated
         // session — health-sweep #40). Direct accounts: TikTok access tokens
         // expire every 24h, so we give a 24h grace window past expiry (one
-        // refresh cycle). PARTNER rows have no API token — never expire.
-        tokenExpired:
-          partnerManaged
-            ? false
-            : a.provider === "POST_FOR_ME"
-              ? needsReauthAt != null
-              : a.tokenExpiresAt
-                ? a.platform.toUpperCase() === "TIKTOK"
-                  ? isBefore(addHours(a.tokenExpiresAt, 24), new Date())
-                  : isBefore(a.tokenExpiresAt, new Date())
-                : false,
+        // refresh cycle).
+        tokenExpired: isAccountTokenExpired({ ...a, needsReauthAt }),
         tokenExpiresInDays:
           partnerManaged || a.provider === "POST_FOR_ME"
             ? null

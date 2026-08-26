@@ -16,14 +16,14 @@
  */
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireOrgSession } from "@/lib/brand-auth";
+import { requireOrgSession, requireOrgStaffSession } from "@/lib/brand-auth";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/gating";
 import { canManageTeamInvites } from "@/lib/team/invite-link-http";
-import { requireAdmin } from "@/lib/admin-auth";
-import { getOrCreatePlatformOrg } from "@/lib/platform-org";
-import { ADMIN_PLATFORM_SCOPE_HEADER } from "@/lib/community/admin-platform-scope";
+import { STAFF_TEAM_ROLE } from "@/lib/org/staff-content-access";
 
 type TeamRole = "OWNER" | "MANAGER";
+/** Org-content seat — see lib/org/staff-content-access.ts. */
+type OrgContentRole = TeamRole | typeof STAFF_TEAM_ROLE;
 
 export interface CommunityLeaderSuccess {
   userId: string;
@@ -129,7 +129,11 @@ export interface OrgLeaderSuccess {
   orgName: string | null;
   /** DB-authoritative org sub-type ("BRAND" | "COMMUNITY"). */
   orgType: string;
-  teamRole: TeamRole;
+  /**
+   * "OWNER" | "MANAGER" for org authority, or "STAFF" for a confined seat
+   * (VA / EDITOR / HEAD_EDITOR) admitted to the CONTENT surfaces only.
+   */
+  teamRole: OrgContentRole;
   /**
    * The org's Roadmap MASTER toggle (Settings → Features). Only meaningful
    * to Roadmap routes — Course routes sharing this guard ignore it. Callers
@@ -236,23 +240,41 @@ async function resolvePlatformOrgForAdmin(): Promise<OrgLeaderSuccess | null> {
  * Course/Roadmap rows are keyed by `brandId` (the org), so scoping every read
  * and write to the returned `orgId` keeps each org isolated to its own content.
  */
-export async function requireOrgLeader(): Promise<OrgLeaderResult> {
-  // ADMIN PLATFORM SURFACE (Editor Course / Editor Roadmap tabs, +
-  // /api/org/resources reached from them): checked BEFORE requireOrgSession.
-  // An admin whose own account ALSO leads a real org (e.g. it IS that org's
-  // BRAND-role account) would otherwise resolve THAT org below and never
-  // reach the platform-admin fallback, which only runs on a requireOrgSession
-  // REFUSAL — exactly the owner-reported bug (an admin session that also
-  // resolves to "UGM" never sees Ripple's own course/roadmap). The header is
-  // only a HINT: resolvePlatformOrgForAdmin() independently re-checks
-  // requireAdmin(), so a non-admin sending it gains nothing and falls
-  // through to the ordinary resolution below unaffected.
-  if (await isAdminPlatformScopeRequest()) {
-    const asPlatformAdmin = await resolvePlatformOrgForAdmin();
-    if (asPlatformAdmin) return asPlatformAdmin;
-  }
+export interface OrgLeaderOptions {
+  /**
+   * Admit a CONFINED STAFF seat (VA / EDITOR / HEAD_EDITOR) when the org
+   * authority check declines. Defaults to FALSE — staff denied.
+   *
+   * ONLY the routes under `STAFF_ORG_CONTENT_API_PREFIXES`
+   * (lib/org/staff-content-access.ts) may pass `true`. That is the same list
+   * the edge gate in middleware.ts reads, so the two layers name one surface;
+   * `lib/org/__tests__/staff-content-guard-parity.test.ts` derives the expected
+   * set of route files from that constant and fails if they ever drift.
+   *
+   * Before #1359 the fallback below was UNCONDITIONAL, which widened every
+   * `requireOrgLeader` route (roadmap, editor-productivity) at the server layer
+   * and left the edge allowlist as the only thing closing them — one layer of
+   * defense where the code claimed two.
+   */
+  allowStaff?: boolean;
+}
 
-  const org = await requireOrgSession();
+export async function requireOrgLeader({
+  allowStaff = false,
+}: OrgLeaderOptions = {}): Promise<OrgLeaderResult> {
+  const authority = await requireOrgSession();
+  // Staff fallback (owner directive 2026-08-19). A VA / EDITOR / HEAD_EDITOR
+  // seat is org staff, not a creator: they must be able to read AND add the
+  // org's Resources and Recorded calls. `requireOrgSession` refuses them by
+  // design (it would hand them a MANAGER seat across the money/roster routes),
+  // so the widening lives HERE — on the content guard alone, opted into by the
+  // allowlisted content routes only — and only after that guard has already
+  // declined. A 401 (no session at all) is returned untouched; only a 403 is
+  // retried as staff. See lib/org/staff-content-access.ts.
+  const org =
+    allowStaff && authority.error && authority.error.status === 403
+      ? await requireOrgStaffSession()
+      : authority;
   if (org.error) {
     // PLATFORM ADMIN → THE RIPPLE ORG (owner, 2026-08-14: the editor-training
     // course). A platform admin owns no org and holds no team seat, so

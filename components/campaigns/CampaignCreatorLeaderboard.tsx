@@ -37,25 +37,30 @@ import type {
 } from "@/lib/campaigns/creator-leaderboard/types";
 import { Avatar } from "@/components/ui/Avatar";
 import { loadedTerminalThumbPixel } from "@/lib/inspiration/thumbnail-proxy";
+import { UserAvatar } from "@/components/ui/UserAvatar";
+import { formatViewCount, formatCompactCount } from "@/lib/format-views";
 
 function fmtNum(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return Math.round(n).toLocaleString();
+  if (n < 1_000) return Math.round(n).toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 function fmtPct(rate: number): string {
   return `${(rate * 100).toFixed(1)}%`;
 }
 
-// PROFILE PICTURE — restored 2026-08. #1265 read the owner's "remove the
-// visuals for the user names" as the avatar and dropped it here as well as in
-// components/leaderboard/*; the owner then corrected that verbatim ("why did
-// you remove the profile picture, I only wanted the usernames removed"). The
-// local <img>/initial-circle fork this file used to carry is NOT coming back:
-// the plate is now the shared `components/ui/Avatar` (square, hairline border,
-// mono monogram), same primitive as both shared leaderboard views. This board
-// never rendered @handles, so nothing here needed removing.
+function Avatar({ name, image }: { name: string | null; image: string | null }) {
+  return (
+    <UserAvatar
+      image={image}
+      name={name}
+      alt={name ?? "Creator"}
+      className="h-9 w-9 shrink-0 rounded-full"
+    />
+  );
+}
 
 function RankBadge({ rank }: { rank: number }) {
   if (rank === 1)
@@ -136,7 +141,7 @@ function VideoCard({ video }: { video: CampaignCreatorVideo }) {
       <div className="p-2 flex items-center justify-between gap-2 text-xs">
         <span className="flex items-center gap-1 text-themed font-semibold tabular-nums">
           <Eye className="w-3 h-3 text-themed-dim" />
-          {fmtNum(video.views)}
+          {formatViewCount(video.views)}
         </span>
         <span className="flex items-center gap-1 text-themed-muted tabular-nums">
           <Heart className="w-3 h-3 text-themed-dim" />
@@ -164,7 +169,7 @@ function CreatorRow({
         aria-expanded={expanded}
         className={`w-full flex items-center gap-3 px-4 py-3 text-left transition-colors ${
           row.isViewer
-            ? ""
+            ? "bg-[color-mix(in_srgb,var(--primary)_5%,transparent)] ring-1 ring-[color-mix(in_srgb,var(--primary)_40%,transparent)]"
             : "hover:bg-themed-hover"
         } ${expanded ? "rounded-t-xl" : "rounded-xl"}`}
       >
@@ -182,7 +187,7 @@ function CreatorRow({
               {row.isViewer ? "You" : row.name ?? "Creator"}
             </p>
             {row.isViewer && (
-              <span className="rounded-full bg-[var(--primary)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+              <span className="rounded-full bg-[var(--primary)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--color-primary-foreground)]">
                 You
               </span>
             )}
@@ -242,8 +247,8 @@ function CreatorRow({
               </div>
 
               {row.videos.length === 0 ? (
-                <p className="text-xs text-themed-dim italic">
-                  No videos on this campaign yet.
+                <p className="text-xs text-themed-dim">
+                  No videos on this UGC deal yet.
                 </p>
               ) : (
                 <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">
@@ -325,13 +330,13 @@ export function CampaignCreatorLeaderboard({
       >
         <span
           aria-hidden
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_14%,transparent)] text-[var(--color-warning)]"
         >
           <Trophy className="w-[18px] h-[18px]" />
         </span>
         <div className="flex-1 text-left min-w-0">
           <h3 className="text-[15px] font-semibold tracking-tight text-themed">
-            Campaign leaderboard
+            UGC Deal leaderboard
           </h3>
           <p className="text-xs text-themed-dim mt-0.5">
             How you rank vs the other {data.totalCreators} creators here

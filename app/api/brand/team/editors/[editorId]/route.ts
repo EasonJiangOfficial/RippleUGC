@@ -2,13 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireOrgManager } from "@/lib/community/auth";
 import { getOrgEditorDetail } from "@/lib/editor/leader-overview";
 import { parseWorkspacePeriod } from "@/lib/workspace/period";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ editorId: string }> },
 ) {
-  const { orgId, error } = await requireOrgManager();
+  const { orgId, userId, error } = await requireOrgManager();
   if (error) return error;
+  const disabled = await refuseHiddenNavFeature(orgId!, userId!, "editors");
+  if (disabled) return disabled;
 
   const { editorId } = await params;
   const { since, period } = parseWorkspacePeriod(

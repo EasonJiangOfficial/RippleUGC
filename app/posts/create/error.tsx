@@ -48,32 +48,30 @@ export default function PostsCreateError({
 
   return (
     <div className="flex min-h-[60vh] items-center justify-center p-6">
-      {/* V2.1 tokens + the frame, identical to app/error.tsx and the three
-          other segment boundaries — one error card, six routes. */}
-      <div className="w-full max-w-md border border-[var(--border-strong)] bg-[var(--surface)] p-8 text-center outline outline-1 outline-offset-[5px] outline-[var(--hairline)]">
-        <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center border border-[var(--color-danger)] text-[var(--color-danger)]">
-          <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <div className="max-w-md w-full rounded-xl border border-themed bg-[var(--surface)] p-6 text-center">
+        <div className="mx-auto mb-4 flex h-9 w-9 items-center justify-center rounded-md bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)]">
+          <svg className="h-4 w-4 text-[var(--color-danger)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
             <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
           </svg>
         </div>
-        <h2 className="mb-2 text-heading-3 text-themed">
+        <h2 className="text-base font-medium text-themed mb-1.5">
           {chunk ? "A new version is available" : "Something went wrong"}
         </h2>
-        <p className="mb-6 text-body text-themed-muted">
+        <p className="text-[13px] leading-relaxed text-themed-muted mb-5">
           {chunk
             ? "The app was updated in the background. Reload to get the latest version."
-            : "We've logged this automatically. Your scheduled posts and campaigns are safe, but this page won't work until it clears, so please try again. If it keeps happening, reload the page or head back to your dashboard."}
+            : "We've logged this automatically. Your scheduled posts and UGC deals are safe, but this page won't work until it clears, so please try again. If it keeps happening, reload the page or head back to your dashboard."}
         </p>
-        <div className="flex flex-col sm:flex-row justify-center gap-3">
+        <div className="flex gap-2 justify-center">
           <button
             onClick={chunk ? () => window.location.reload() : reset}
-            className="glass-button-primary w-full sm:w-auto min-h-11 h-auto py-2 px-6 text-body-sm font-semibold"
+            className="min-h-11 sm:min-h-0 rounded-md bg-[var(--color-primary)] px-3 py-2 text-[13px] font-medium text-[var(--color-primary-foreground)] transition-colors hover:bg-[var(--color-primary-hover)]"
           >
             {chunk ? "Reload" : "Try Again"}
           </button>
           <button
             onClick={() => (window.location.href = "/dashboard")}
-            className="glass-button w-full sm:w-auto min-h-11 h-auto py-2 px-6 text-body-sm font-medium text-themed"
+            className="min-h-11 sm:min-h-0 rounded-md border border-themed px-3 py-2 text-[13px] font-medium text-themed-body transition-colors hover:bg-[var(--surface-hover)]"
           >
             Go to Dashboard
           </button>

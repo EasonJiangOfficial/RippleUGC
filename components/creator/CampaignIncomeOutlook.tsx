@@ -29,10 +29,15 @@ function fmtMoney(n: number): string {
   return n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 }
 
-/** Micro-caps mono label (visual spec § Type — `micro`). */
-const LABEL = "font-mono text-micro uppercase text-themed-muted";
-
-export function CampaignIncomeOutlook({ campaignId }: { campaignId: string }) {
+export function CampaignIncomeOutlook({
+  campaignId,
+  className = "mt-4",
+}: {
+  campaignId: string;
+  /** Outer spacing. Defaults to the historical `mt-4` band spacing; a column
+      child passes "mt-0" and lets its parent stack own the gap. */
+  className?: string;
+}) {
   const [data, setData] = useState<OutlookData | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -76,35 +81,42 @@ export function CampaignIncomeOutlook({ campaignId }: { campaignId: string }) {
   const line = data?.line ?? null;
 
   return (
-    <div className="surface-secondary mt-6 border border-[var(--hairline)] p-4">
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <h3 className={LABEL}>Income outlook: this month</h3>
-        {/* Tag variant: 1px current-colour border, 2px radius, no fill. */}
-        <span className="rounded-sm border border-current px-1.5 py-0.5 font-mono text-micro uppercase text-themed-muted">
+    /* Two figures, stated as a dense row. They were two nested bordered cards
+       inside this card — three stacked lines and 12px of padding each, to show
+       one number apiece — which spent about a third of the Revenue Tracking
+       panel's height on two amounts. A stat does not need a box of its own to
+       be a stat. Same numbers, same source, same display-only contract. */
+    <div
+      className={`${className} bg-[var(--surface-secondary)] border border-themed rounded-xl px-4 py-3`}
+      data-testid="campaign-income-outlook"
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h3 className="text-xs text-themed-dim uppercase tracking-wider">
+          Income outlook: this month
+        </h3>
+        <span className="text-[10px] uppercase tracking-wider text-themed-dim border border-themed rounded-md px-1.5 py-0.5">
           Display only
         </span>
       </div>
 
       {error ? (
-        <p className="text-body-sm italic text-themed-muted">{error}</p>
+        <p className="mt-2 text-sm text-themed-dim">{error}</p>
       ) : (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="mt-2 flex flex-wrap items-baseline gap-x-6 gap-y-1.5">
           {/* Current — exactly the canonical month earnings */}
-          <div className="surface-card p-3">
-            <p className={LABEL}>Current</p>
-            <p className="mt-2 font-mono text-[20px] font-semibold leading-none tabular-nums text-[var(--color-success)]">
+          <div className="flex items-baseline gap-2">
+            <span className="text-xs text-themed-dim">Earned so far</span>
+            <span className="text-base font-medium text-themed tabular-nums">
               {data ? fmtMoney(data.current) : "-"}
-            </p>
-            <p className="mt-1.5 text-body-sm text-themed-muted">Earned so far</p>
+            </span>
           </div>
-
           {/* Projected — max posts × base pay (lib/finances/projection.ts) */}
-          <div className="surface-card p-3">
-            <p className={LABEL}>Projected</p>
-            <p className="mt-2 font-mono text-[20px] font-semibold leading-none tabular-nums text-themed">
+          <div className="flex flex-wrap items-baseline gap-2">
+            <span className="text-xs text-themed-dim">Projected</span>
+            <span className="text-base font-medium text-themed-muted tabular-nums">
               {line ? fmtMoney(line.projected) : "-"}
-            </p>
-            <p className="mt-1.5 text-body-sm text-themed-muted">
+            </span>
+            <span className="text-[11px] text-themed-dim">
               {line
                 ? `${line.maxPosts} post${line.maxPosts === 1 ? "" : "s"} max${
                     line.basePayPerPost !== null
@@ -112,7 +124,7 @@ export function CampaignIncomeOutlook({ campaignId }: { campaignId: string }) {
                       : ""
                   }`
                 : "Max posts × base pay"}
-            </p>
+            </span>
           </div>
         </div>
       )}

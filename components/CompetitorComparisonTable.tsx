@@ -1,22 +1,7 @@
 "use client";
 
-/**
- * CompetitorComparisonTable — the "How we stack up" marketing matrix.
- *
- * Currently UNMOUNTED: the section was removed from both the landing page and
- * /pricing (owner, 2026-07-24) and the file is deliberately kept in the tree —
- * see `app/__tests__/landing-no-competitor-comparison.test.ts`, which pins both
- * the removal and this file's survival.
- *
- * Transposed on purpose: the ROWS are features, the COLUMNS are competitors, so
- * the column set is data-driven off `competitors` and each column's `render`
- * reads its own competitor's value for the row's field.
- *
- * The old `variant: "light" | "themed"` prop is gone. It existed because the
- * light marketing surface hardcoded raw gray/blue Tailwind colours while every
- * other surface used themed tokens; under V2.1 the tokens resolve per theme, so
- * the fork was ~60 lines of ternary that produced one output.
- */
+import { Check, X } from "lucide-react";
+import { TRIAL_SHORT_LABEL } from "@/app/trial-copy";
 
 import { Check, X } from "lucide-react";
 import { Table, type TableColumn } from "@/components/ui/Table";
@@ -26,30 +11,12 @@ const competitors = [
   {
     name: "RippleUGC",
     highlight: true,
-    // Pricing comes from PRICING (lib/pricing-display.ts). MONTHLY rates, to
-    // match the competitor columns' basis: Lite $49 / Pro $129 / Max $349.
-    // "Starting price" is therefore Lite's monthly.
-    //
-    // ⚠️ These were "$29/mo" and the comment claimed "Pro $29/mo, Max $49/mo" —
-    // both stale by two price changes (the real prices were $69/$99 before
-    // today). A hand-copied number in a marketing table is exactly what goes
-    // stale; if this drifts again, derive it from PRICING rather than retyping.
-    //
-    // `freePlan` is now FALSE. It was `true`, which was defensible when a $0
-    // tier existed; it does not (owner, 2026-07-31 — FREE is an internal
-    // no-subscription state, not a product). Claiming a free plan we do not
-    // sell, in a table whose whole purpose is an honest comparison against
-    // competitors that DO have one (Buffer), is the one row here we cannot get
-    // wrong. The trial is real and stays in the detail line.
-    //
-    // ⚠️ `freePlanDetail` was "7-day free trial, no card" — false since the
-    // owner's 2026-08-15 ruling. The trial has NO clock; it is 5 posted videos
-    // (`TRIAL_FREE_POSTS`, lib/trial-gate.ts). The number is interpolated from
-    // `app/trial-copy.ts` for the same reason the prices above carry a warning:
-    // a hand-typed number in a marketing table is exactly what goes stale.
-    startingPrice: "$49/mo",
-    freePlan: false,
-    freePlanDetail: `${TRIAL_FREE_POSTS} free posted videos, no card`,
+    // Keep pricing in sync with PRICING (lib/pricing-display.ts: Pro $29/mo,
+    // Max $49/mo). Monthly rates, to match the competitor columns' basis. The
+    // ✓ feature rows are all real Ripple capabilities — do not overclaim.
+    startingPrice: "$29/mo",
+    freePlan: true,
+    freePlanDetail: `${TRIAL_SHORT_LABEL} free, no card`,
     ugcVideoFirst: true,
     accountWarmup: true,
     creatorPayments: true,

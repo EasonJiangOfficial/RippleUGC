@@ -178,7 +178,7 @@ export function AccountsModal({
                   aria-expanded={sourceOpen}
                   aria-controls="drive-source-panel"
                   data-state={sourceOpen ? "open" : "closed"}
-                  className="inline-flex items-center gap-2 rounded-xl border border-themed px-4 py-2 text-sm font-medium text-themed transition-colors hover:bg-black/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] data-[state=open]:bg-black/10 dark:hover:bg-white/5 dark:data-[state=open]:bg-white/10"
+                  className="inline-flex items-center gap-2 rounded-xl border border-themed px-4 py-2 text-sm font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] data-[state=open]:bg-[var(--surface-hover)]"
                 >
                   <HardDrive className="h-4 w-4 shrink-0 text-themed-muted" aria-hidden />
                   Google Drive
@@ -200,17 +200,12 @@ export function AccountsModal({
         ) : (
           <div className="rounded-2xl surface-card p-8 text-center" data-testid="accounts-modal-locked">
             <Lock className="mx-auto mb-3 h-8 w-8 text-themed-dim" />
-            {/* Both the heading and the CTA are derived from the step that is
-                ACTUALLY blocking, so this panel tells the truth for every rule
-                in NAV_RULES rather than only for the first one written. The
-                `nextStep` prop is kept as the fallback for the (fail-open)
-                case where the roadmap has no matching step. */}
-            <h3 className="text-sm font-semibold text-themed" data-blocked-by={lockedBy?.id}>
-              {lockedBy ? `${lockedBy.title} first` : "Finish setting up first"}
+            <h3 className="text-sm font-semibold text-themed">
+              Connect accounts after your UGC deal
             </h3>
             <p className="mt-2 text-sm text-themed-muted">
-              {lockedBy?.description ??
-                "Finish the step above, then link Instagram, TikTok, or YouTube here."}
+              Set up a UGC deal first, then link Instagram, TikTok, or YouTube
+              here.
             </p>
             <Link
               href={accountsLockCtaHref(lockedBy, nextStep?.href, discordGate)}

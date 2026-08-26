@@ -39,14 +39,12 @@ import { createScheduledPostRow } from "@/lib/scheduling/create";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { PLANNER_OPTIMISTIC_DRAFTS } from "@/lib/feature-flags";
-import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
-import { requireLinkedAccountCampaign } from "@/lib/posts/require-linked-account-campaign";
+import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
 import {
-  findBatchOperation,
-  recordBatchOperation,
-  isDuplicateBatchOperation,
-  type BatchOperationIdentity,
-} from "@/lib/idempotency/batch-operation-record";
+  isCreatorScopedCampaign,
+  plannableCampaignWhere,
+} from "@/lib/campaigns/creator-scope";
+import { EDITOR_HOLD_PHASE } from "@/lib/posts/editor-hold";
 
 // ─── Schema ────────────────────────────────────────────────────────────────
 
@@ -198,7 +196,7 @@ export async function POST(req: NextRequest) {
     // soft-archived (downgrade-dropped) campaign.
     if (campaignId) {
       const campaign = await prisma.campaign.findFirst({
-        where: { id: campaignId, userId: userId!, archivedAt: null },
+        where: { id: campaignId, ...plannableCampaignWhere(userId!) },
         select: { id: true, userId: true, brandId: true },
       });
       // Dual-account F1: an `isCreatorEnabled` brand owner's session userId IS the
@@ -206,9 +204,9 @@ export async function POST(req: NextRequest) {
       // campaign (userId === brandId) — a creator draft must never be parked in
       // it (it is the create-path for a schedulable post). Reject with the SAME
       // 404 as not-found/archived (no enumeration signal). Mirrors POST /api/posts.
-      if (!campaign || isOrgRootBrandCampaign(campaign)) {
+      if (!campaign || !isCreatorScopedCampaign(campaign)) {
         return NextResponse.json(
-          { error: "Campaign not found or is archived" },
+          { error: "UGC Deal not found or is archived" },
           { status: 404 },
         );
       }
@@ -218,58 +216,54 @@ export async function POST(req: NextRequest) {
       ? new Date(scheduledAt)
       : defaultScheduledAt();
 
-    // The row payload. Built once and shared by the plain path and the
-    // idempotent (`clientRef`) path below so the two can never drift apart.
-    const draftData = {
-      userId: userId!,
-      // videoId omitted → NULL via the new nullable column.
-      description: "",
-      scheduledAt: scheduledDate,
-      status: "SCHEDULED" as const,
-      // creativePhase is the canonical planner-section column on
-      // ScheduledPost (see prisma/schema.prisma CreativePhase enum).
-      // NOT_STARTED is the spec'd default for fresh drafts.
-      creativePhase: creativePhase ?? "NOT_STARTED",
-      // Explicit sortOrder so drafts never inherit the 0 sentinel from
-      // the column default — see lib/planner/sort-order.ts.
-      //
-      // Codex HIGH 5: layer a `Date.now() % 1_000_000` offset on top of
-      // INITIAL_TOP_SORT_ORDER so two clicks within the same render
-      // frame get distinct values. The wraparound is ~1000s (~16min)
-      // of ms-resolution offsets before two non-concurrent clicks
-      // could collide — far outside any realistic rapid-fire window.
-      // The next reorder still trips needsRebalance and the rebalance
-      // endpoint cleans up if the section drifts.
-      sortOrder: INITIAL_TOP_SORT_ORDER + (Date.now() % 1_000_000),
-      // ⛳ APPROVAL IS OPT-OUT, AND THIS IS THE ONLY PLACE THAT CAN SAY SO
-      // (owner, 2026-08-10: "this should be on by default not off it
-      // should be opt out not opt in").
-      //
-      // `PlannerSlideout` has had `useState(true)` for the toggle since
-      // forever, but that local default is consulted ONLY for a post with
-      // no row yet — `effectiveRequireApproval` reads the PERSISTED column
-      // the moment one exists, which is the fix for the owner's
-      // thrice-reported #1198/#1199 bug (the control showed green while
-      // the column said null). The planner PRE-CREATES this row before it
-      // opens the slide-out, so on the real path the local default is dead
-      // code and every planner row rendered the toggle OFF.
-      //
-      // The honest fix is to make the row itself carry the default, so the
-      // control and the data agree. Writing it at CREATION (rather than
-      // teaching the client to read null as "on") is deliberate:
-      // `lib/approval/gate.ts` treats null and false alike as "no hold",
-      // so a client-side reinterpretation would put the toggle back out of
-      // step with what actually publishes — the exact bug this codebase
-      // already paid for twice.
-      //
-      // Nothing retroactive: existing rows keep their null and stay
-      // unheld, and an explicit opt-OUT is stored as `false`, which
-      // survives untouched. Inert on a brand-managed campaign (the brand's
-      // setting wins — see gate.ts's creator branch) and inert until the
-      // row has targets, which it does not have here.
-      creatorRequireApproval: true,
-      ...(campaignId ? { campaignId } : {}),
-    };
+    const draft = await prisma.scheduledPost.create({
+      data: {
+        userId: userId!,
+        // videoId omitted → NULL via the new nullable column.
+        description: "",
+        scheduledAt: scheduledDate,
+        status: "SCHEDULED",
+        // creativePhase is the canonical planner-section column on
+        // ScheduledPost (see prisma/schema.prisma CreativePhase enum).
+        // NOT_STARTED is the spec'd default for fresh drafts.
+        // A BRAND NEW row cannot already be at an editor, so "EDITING" here
+        // would mint a post the publish worker holds forever and `/editing`
+        // lists as sent to somebody (lib/posts/editor-hold.ts). Coerced rather
+        // than refused: creating a planner row must never fail on a stale
+        // localStorage stage. The hand-off is what sets that phase.
+        creativePhase:
+          creativePhase === EDITOR_HOLD_PHASE
+            ? "FILMING"
+            : (creativePhase ?? "NOT_STARTED"),
+        // ─── Approval defaults ON for a brand-new row (owner directive) ──
+        // THE reason the planner slide-out's toggle used to render OFF: with
+        // PLANNER_OPTIMISTIC_DRAFTS on (it is, by default) this endpoint mints
+        // the row FIRST and the slide-out then opens on an EXISTING post, so it
+        // reads the persisted column — which was NULL, i.e. "off". Writing the
+        // value here is what makes the control and the data agree.
+        //
+        // Written EXPLICITLY, never via a column `@default` — see
+        // NEW_POST_REQUIRE_APPROVAL. Existing NULL rows are untouched.
+        creatorRequireApproval: NEW_POST_REQUIRE_APPROVAL,
+        // Explicit sortOrder so drafts never inherit the 0 sentinel from
+        // the column default — see lib/planner/sort-order.ts.
+        //
+        // Codex HIGH 5: layer a `Date.now() % 1_000_000` offset on top of
+        // INITIAL_TOP_SORT_ORDER so two clicks within the same render
+        // frame get distinct values. The wraparound is ~1000s (~16min)
+        // of ms-resolution offsets before two non-concurrent clicks
+        // could collide — far outside any realistic rapid-fire window.
+        // The next reorder still trips needsRebalance and the rebalance
+        // endpoint cleans up if the section drifts.
+        sortOrder: INITIAL_TOP_SORT_ORDER + (Date.now() % 1_000_000),
+        ...(campaignId ? { campaignId } : {}),
+      },
+      include: {
+        campaign: {
+          select: { id: true, name: true, color: true, brandId: true },
+        },
+      },
+    });
 
     // Shared scheduling layer (lib/scheduling/create.ts). This row is
     // DELIBERATELY a bare shell: no video, no targets, and NO publishJobId, so

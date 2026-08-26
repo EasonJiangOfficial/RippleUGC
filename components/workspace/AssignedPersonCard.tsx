@@ -1,7 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { type LucideIcon } from "lucide-react";
-import { Avatar } from "@/components/ui/Avatar";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 export interface AssignedPersonStat { label: string; value: string | number; icon: LucideIcon; }
 export interface AssignedPersonCardProps {
@@ -9,38 +9,45 @@ export interface AssignedPersonCardProps {
   href: string; stats: AssignedPersonStat[];
 }
 
+function initials(name: string | null, email: string): string {
+  const base = (name ?? email).trim();
+  const parts = base.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return base.slice(0, 2).toUpperCase();
+}
+
 /**
- * One assigned person (V2.1 · Signal · Grid · Klein). An interactive card:
- * flat by default, sharpening to the load-bearing border weight with a 2px
- * Klein top edge on hover, 1px press. No lift, no shadow, no radius.
- *
- * The `accentColor` prop is GONE — it painted a hardcoded indigo/amber rule
- * to colour-code editor vs VA, and role-as-hue is exactly the "Klein on every
- * interactive element" failure the spec rules out. One pigment, spent on
- * action and selection only.
+ * RIPPLE x LINEAR redesign: the card opened with a 4px bar in a HARDCODED hex
+ * (#6366f1 here, #f59e0b from the VA lens), which never flipped with the theme
+ * and put a chromatic band on every row of a roster. `accentColor` stays in
+ * the props for call sites; it no longer paints anything.
  */
 export function AssignedPersonCard({ name, email, image, href, stats }: AssignedPersonCardProps) {
   const router = useRouter();
   const displayName = name ?? email;
   const open = () => router.push(href);
   return (
-    <div
-      className="surface-card flex h-full min-h-[180px] cursor-pointer flex-col p-5 transition-[border-color,box-shadow] duration-state ease-state hover:border-[var(--border-strong)] hover:shadow-[inset_0_2px_0_var(--color-primary)] active:translate-y-px"
+    <GlassCard className="flex h-full min-h-[176px] cursor-pointer flex-col p-4 transition-colors hover:bg-[var(--surface-hover)]"
       tabIndex={0} role="button" aria-label={`Open ${displayName}`}
       onKeyDown={(e: React.KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } }}
       onClick={open}>
-      <div className="mb-5 flex items-start gap-3">
-        <Avatar name={name} fallback={email} src={image} size={40} />
+      <div className="mb-4 flex items-start gap-3">
+        <UserAvatar
+          image={image}
+          fallback={initials(name, email)}
+          className="h-9 w-9 shrink-0 rounded-full ring-1 ring-[var(--glass-border)]"
+          fallbackClassName="text-caption border border-themed bg-[var(--surface-hover)] font-normal"
+        />
         <div className="min-w-0 flex-1">
-          <h3 className="truncate text-heading-3 text-themed">{displayName}</h3>
-          {name && <p className="truncate font-mono text-micro text-themed-muted">{email}</p>}
+          <h3 className="text-body-sm truncate text-themed">{displayName}</h3>
+          {name && <p className="text-label truncate text-themed-muted">{email}</p>}
         </div>
       </div>
       <div className="mt-auto divide-y divide-[var(--hairline)] border-t border-[var(--hairline)]">
         {stats.map((stat) => { const Icon = stat.icon; return (
-          <div key={stat.label} className="flex items-center gap-2 py-2 text-body-sm text-themed-muted">
-            <Icon className="h-4 w-4 shrink-0 text-themed-dim" aria-hidden="true" />
-            <span><span className="font-mono font-medium tabular-nums text-themed">{stat.value}</span> {stat.label}</span>
+          <div key={stat.label} className="text-caption flex items-center gap-2 text-themed-muted">
+            <Icon className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
+            <span><span className="nums text-themed">{stat.value}</span> {stat.label}</span>
           </div>
         ); })}
       </div>

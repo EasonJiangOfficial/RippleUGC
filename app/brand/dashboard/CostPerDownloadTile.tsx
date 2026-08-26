@@ -151,28 +151,27 @@ export function CostPerDownloadTile({ window }: CostPerDownloadTileProps) {
   const hasDownloads = windowDownloads > 0;
 
   return (
-    // Flat card, hairline, radius 0 — the ui/StatCard grammar. The 3px accent
-    // bar and the tinted rounded icon chip are gone (V2.1: the icon is the
-    // only colour), as is the framer-motion mount fade (motion is an event).
-    <div className="chart-card p-5">
+    <motion.div
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.35, ease: "easeOut" }}
+      className="chart-card relative overflow-hidden p-4 sm:p-5"
+    >
+      {/* RIPPLE x LINEAR redesign: a 3px coloured bar across the top and a
+          32px tinted plate behind the glyph, for one number. Both gone (§8);
+          the glyph is 14px and neutral, like every other card on the band. */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <span
-              aria-hidden
-              className="shrink-0"
-              style={{ color: "var(--chart-earnings)" }}
-            >
-              <Download className="h-4 w-4" />
-            </span>
-            <p className="font-mono text-micro uppercase text-themed-muted">
+            <Download className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
+            <p className="text-micro uppercase text-themed-muted">
               Cost per download
             </p>
           </div>
-          <p className="nums mt-3 font-mono text-[34px] font-semibold leading-none tracking-tight text-themed">
+          <p className="nums text-heading-2 mt-2.5 text-themed">
             {isLoading ? "…" : fmtCpm(cpd)}
           </p>
-          <p className="mt-2 text-micro normal-case text-themed-muted">
+          <p className="text-label mt-2 text-themed-dim">
             {hasDownloads
               ? `${windowDownloads.toLocaleString()} downloads · ${periodLabel}`
               : isLoading
@@ -180,9 +179,7 @@ export function CostPerDownloadTile({ window }: CostPerDownloadTileProps) {
                 : `No downloads entered for the ${periodLabel}`}
           </p>
           {error && (
-            <p className="mt-1 text-micro normal-case text-[var(--color-danger)]">
-              {error}
-            </p>
+            <p className="text-label mt-1 text-[var(--color-danger)]">{error}</p>
           )}
         </div>
 

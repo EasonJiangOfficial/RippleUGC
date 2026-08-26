@@ -14,6 +14,7 @@ const { prismaMock } = vi.hoisted(() => ({
     publicCreatorVideo: { findMany: vi.fn() },
     trendingFormatExampleVideo: { findMany: vi.fn() },
     publicCreator: { findMany: vi.fn() },
+    campaign: { findMany: vi.fn() },
     trendingFormat: { findMany: vi.fn() },
   },
 }));
@@ -43,6 +44,7 @@ beforeEach(() => {
   prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
   prismaMock.trendingFormatExampleVideo.findMany.mockResolvedValue([]);
   prismaMock.publicCreator.findMany.mockResolvedValue([]);
+  prismaMock.campaign.findMany.mockResolvedValue([]);
   prismaMock.trendingFormat.findMany.mockResolvedValue([]);
 });
 
@@ -319,6 +321,17 @@ describe("buildAskSystemPrompt", () => {
         expect(prompt).toMatch(/tier 1/i);
         expect(prompt).toMatch(/tier 2/i);
         expect(prompt).toMatch(/not a refusal case/i);
+      }
+    });
+
+    it("names both planner write tools and forbids the add-only refusal", () => {
+      for (const tier of ["lookup", "creative", "generative"] as const) {
+        const prompt = buildAskSystemPrompt(tier);
+        expect(prompt).toContain("propose_planner_rows");
+        expect(prompt).toContain("unplan_planner_rows");
+        expect(prompt).toMatch(/Add is not the only planner write/i);
+        expect(prompt).toMatch(/NEVER say you can only propose new rows/i);
+        expect(prompt).toMatch(/Confirm/i);
       }
     });
 
@@ -783,12 +796,22 @@ describe("retrieveAskContext", () => {
 
     // Retrieval is capped at the top-K constant, and always popular-gated
     // (2026-07-29 owner ruling — see ask-scope.test.ts for the guard tests).
+    //
+    // The last three keys are the time/script narrowings, and their INERT
+    // values are exactly why they are asserted here: "hooks" names no time
+    // phrase and asks for no script, so it must reach the query with no date
+    // predicate and no transcript requirement — retrieving precisely as it did
+    // before lib/inspiration/ask-time.ts existed. The populated cases live in
+    // ./ask-time-and-scripts.test.ts.
     expect(searchTrendVideosMock).toHaveBeenCalledWith("hooks", {
       nicheId: "n1",
       limit: RETRIEVAL_K,
       popularCreatorsOnly: true,
       popularCampaignId: undefined,
       orderBy: "similarity",
+      postedAfter: undefined,
+      postedBefore: undefined,
+      requireTranscript: false,
     });
   });
 

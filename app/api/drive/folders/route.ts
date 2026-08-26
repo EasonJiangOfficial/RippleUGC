@@ -45,7 +45,7 @@ export async function GET(req: NextRequest) {
 
   if (!watchFolder?.driveAccessToken) {
     return NextResponse.json(
-      { error: "Google Drive not connected for this campaign. Please connect first." },
+      { error: "Google Drive not connected for this UGC deal. Please connect first." },
       { status: 400 },
     );
   }
@@ -63,7 +63,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(
       {
         error: reconnect
-          ? "Google Drive not connected for this campaign. Please connect first."
+          ? "Google Drive not connected for this UGC deal. Please connect first."
           : "Google Drive token expired and refresh failed. Please reconnect.",
       },
       { status: reconnect ? 400 : 401 },

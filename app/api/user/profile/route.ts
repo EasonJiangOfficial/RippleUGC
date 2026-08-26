@@ -55,24 +55,20 @@ const updateSchema = z
     // creator's own /dashboard. See lib/creator/dashboard-block-visibility.ts.
     hideDashboardRoadmap: z.boolean().optional(),
     hideDashboardTodos: z.boolean().optional(),
+    // The creator's own auto-editing switch (2026-08-18). Default TRUE in the
+    // column; turning it off removes the clips hand-off from every composer
+    // and planner surface. Visibility only — never a permission.
+    autoEditingEnabled: z.boolean().optional(),
     // Permanent cross-device dismissal of the sidebar Join Discord promo
     // card (components/layout/JoinDiscordCard.tsx) — write-once true, never
     // sent back to false by any client surface today.
     joinDiscordDismissed: z.boolean().optional(),
-    /**
-     * Dismissal of the V1 → V2 migration notice
-     * (components/plan/V1MigrationNotice.tsx). Rides THIS route rather than a
-     * new one because this is already where a per-user notice dismissal is
-     * persisted (`joinDiscordDismissed`, directly above) — one column per
-     * dismissible surface, one session-scoped writer.
-     *
-     * ⚠️ `literal(true)`, NOT `boolean()`, and NOT a timestamp. The stored value
-     * is a DATE that the SERVER stamps below; the client may only say "I
-     * dismissed it", never WHEN. A client-supplied timestamp would let a caller
-     * backdate or forward-date the audit trail, and `false` would be an un-dismiss
-     * no surface asks for.
-     */
-    v1NoticeDismissed: z.literal(true).optional(),
+    // Permanent cross-device dismissal of the two dismissible app-shell
+    // banners (lib/hooks/useBannerDismissal.ts). Same write-once-true shape
+    // as joinDiscordDismissed above; presentation only — neither flag touches
+    // account health or any posting predicate.
+    postingPausedBannerDismissed: z.boolean().optional(),
+    reconnectBannerDismissed: z.boolean().optional(),
   })
   .refine(
     (v) =>
@@ -87,8 +83,10 @@ const updateSchema = z
       v.autoLoadTrendingFormats !== undefined ||
       v.hideDashboardRoadmap !== undefined ||
       v.hideDashboardTodos !== undefined ||
+      v.autoEditingEnabled !== undefined ||
       v.joinDiscordDismissed !== undefined ||
-      v.v1NoticeDismissed !== undefined,
+      v.postingPausedBannerDismissed !== undefined ||
+      v.reconnectBannerDismissed !== undefined,
     { message: "No fields to update" },
   );
 
@@ -126,8 +124,10 @@ export async function PATCH(req: NextRequest) {
     autoLoadTrendingFormats?: boolean;
     hideDashboardRoadmap?: boolean;
     hideDashboardTodos?: boolean;
+    autoEditingEnabled?: boolean;
     joinDiscordDismissed?: boolean;
-    v1NoticeDismissedAt?: Date;
+    postingPausedBannerDismissed?: boolean;
+    reconnectBannerDismissed?: boolean;
   } = {};
   if (parsed.data.name !== undefined) data.name = parsed.data.name;
   // Persist the creator About with real blank→null normalization (never "").
@@ -151,12 +151,14 @@ export async function PATCH(req: NextRequest) {
     data.hideDashboardRoadmap = parsed.data.hideDashboardRoadmap;
   if (parsed.data.hideDashboardTodos !== undefined)
     data.hideDashboardTodos = parsed.data.hideDashboardTodos;
+  if (parsed.data.autoEditingEnabled !== undefined)
+    data.autoEditingEnabled = parsed.data.autoEditingEnabled;
   if (parsed.data.joinDiscordDismissed !== undefined)
     data.joinDiscordDismissed = parsed.data.joinDiscordDismissed;
-  // SERVER-STAMPED, for the SESSION user only (`userId` from requireSession,
-  // never an id off the body). The client sends a flag; the clock is ours.
-  if (parsed.data.v1NoticeDismissed !== undefined)
-    data.v1NoticeDismissedAt = new Date();
+  if (parsed.data.postingPausedBannerDismissed !== undefined)
+    data.postingPausedBannerDismissed = parsed.data.postingPausedBannerDismissed;
+  if (parsed.data.reconnectBannerDismissed !== undefined)
+    data.reconnectBannerDismissed = parsed.data.reconnectBannerDismissed;
 
   const user = await prisma.user.update({
     where: { id: userId! },
@@ -176,10 +178,10 @@ export async function PATCH(req: NextRequest) {
       autoLoadTrendingFormats: true,
       hideDashboardRoadmap: true,
       hideDashboardTodos: true,
+      autoEditingEnabled: true,
       joinDiscordDismissed: true,
-      // Echo the dismissal back so the caller sees the stamped time it did not
-      // get to choose.
-      ...V1_MIGRATION_NOTICE_SELECT,
+      postingPausedBannerDismissed: true,
+      reconnectBannerDismissed: true,
     },
   });
 
@@ -242,25 +244,10 @@ export async function GET() {
       autoLoadTrendingFormats: true,
       hideDashboardRoadmap: true,
       hideDashboardTodos: true,
+      autoEditingEnabled: true,
       joinDiscordDismissed: true,
-      /**
-       * The V1 → V2 migration markers, read by
-       * components/plan/V1MigrationNotice.tsx.
-       *
-       * These three DO ship to the client, unlike the trial timestamps stripped
-       * below, and the difference is what they are FOR. The trial dates are
-       * entitlement INPUTS: shipping them invites a client to re-derive a gate
-       * the server owns, which is the drift this route already fixed once. These
-       * are COHORT MARKERS: they pick a copy deck, nothing else. No
-       * entitlement, no money and no access follows from them, so there is no
-       * server answer for a client to contradict.
-       *
-       * `creatorTrialGrantedAt` is the discriminator (trial vs paying legacy),
-       * not an entitlement input. Without it on the wire the banner cannot
-       * tell the two groups apart and would show every migrated user the
-       * payer deck.
-       */
-      ...V1_MIGRATION_NOTICE_SELECT,
+      postingPausedBannerDismissed: true,
+      reconnectBannerDismissed: true,
       _count: {
         select: {
           connectedAccounts: true,

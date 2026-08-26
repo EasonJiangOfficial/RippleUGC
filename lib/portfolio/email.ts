@@ -125,61 +125,21 @@ export async function sendPortfolioLiveEmail(params: {
       <a href="${safeHref(params.liveUrl)}" style="color:${ACCENT};font-weight:600;">${escapeHtml(params.liveUrl)}</a>
     </p>
     <p style="color:#52525b;margin:0 0 8px;line-height:1.6;text-align:center;">
-      It's <strong>included free</strong> with your plan and stays online
-      permanently &mdash; there is nothing to pay.
+      It is included on your plan and stays online permanently, at no cost.
     </p>
-    ${button(params.statusUrl, "Manage my portfolio")}
+    ${button(params.statusUrl, "Open my portfolio")}
   `);
   await send(params.to, "Your RippleUGC portfolio is live", html);
 }
 
-// ─── Trial reminder ──────────────────────────────────────────────────────────
-
-/**
- * LEGACY-ONLY. Nothing schedules this any more: every portfolio is entitled, so
- * the worker's reminder sweep promotes a leftover LIVE_TRIAL row to permanent
- * instead of nagging it. Kept (with the money removed) so a row that somehow
- * reaches the sweep before promotion cannot be told to pay for something that
- * is free.
- */
-export async function sendTrialReminderEmail(params: {
-  to: string;
-  displayName: string;
-  statusUrl: string;
-  hoursLeft: number;
-}): Promise<void> {
-  void params.hoursLeft;
-  const html = shell(`
-    <h1 style="font-size:24px;margin:0 0 12px;text-align:center;">Your portfolio is yours to keep</h1>
-    <p style="color:#52525b;margin:0 0 8px;line-height:1.6;text-align:center;">
-      Hi ${escapeHtml(params.displayName)}, good news &mdash; your portfolio is
-      now <strong>included free</strong> with your plan. There is nothing to
-      pay and nothing expiring; it simply stays online.
-    </p>
-    ${button(params.statusUrl, "Manage my portfolio")}
-  `);
-  await send(params.to, "Your RippleUGC portfolio is included free", html);
-}
-
-// ─── Taken down ──────────────────────────────────────────────────────────────
-
-export async function sendTakenDownEmail(params: {
-  to: string;
-  displayName: string;
-  statusUrl: string;
-}): Promise<void> {
-  const html = shell(`
-    <h1 style="font-size:24px;margin:0 0 12px;text-align:center;">Your portfolio was taken down</h1>
-    <p style="color:#52525b;margin:0 0 8px;line-height:1.6;text-align:center;">
-      Hi ${escapeHtml(params.displayName)}, your portfolio is currently offline.
-      Your data is kept for 30 days &mdash; restore it from the link below at
-      <strong>no cost</strong>; portfolios are now included free with every
-      plan.
-    </p>
-    ${button(params.statusUrl, "Restore my portfolio")}
-  `);
-  await send(params.to, "Your RippleUGC portfolio was taken down", html);
-}
+// ─── Trial reminder / taken-down ────────────────────────────────────────────
+//
+// REMOVED 2026-08-20. `sendTrialReminderEmail` and `sendTakenDownEmail` both
+// existed only to chase a $50 payment ("claim it or it goes offline"). The
+// portfolio is included free on every plan, so there is no payment to chase and
+// no take-down for non-payment — the lifecycle sweep in worker/portfolio.ts now
+// grants every remaining trial instead of expiring it. Do not reintroduce these
+// without the owner reversing that ruling.
 
 // ─── Failure notifications ───────────────────────────────────────────────────
 

@@ -8,6 +8,7 @@
  */
 
 import React, { useEffect, useState } from "react";
+import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { motion } from "framer-motion";
 import { Folders, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -27,6 +28,7 @@ import {
   type WizardCampaign,
 } from "@/components/onboarding/wizard-core";
 import { PLATFORM_LABELS } from "@/lib/campaign/required-platforms";
+import { formatCompactCount } from "@/lib/format-views";
 
 /** The two sources a first campaign can come from. */
 const SOURCE_TABS = [
@@ -60,9 +62,9 @@ function requiredPlatformLabel(platform: string): string {
 }
 
 function fmtJoinViews(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
-  return String(n);
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n).replace(/\.0(?=[KMB]$)/, "");
 }
 
 function joinPaySummary(j: JoinableCampaign): string {
@@ -108,12 +110,12 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null);
     if (!Array.isArray(list)) {
-      throw new Error("Joined, but could not load your campaign. Refresh and try again");
+      throw new Error("Joined, but could not load your UGC deal — refresh and try again");
     }
     const raw = list.find((c: { id?: string }) => c?.id === campaignId);
     const campaign = parseWizardCampaign(raw);
     if (!campaign) {
-      throw new Error("Joined, but campaign data was unexpected. Refresh and try again");
+      throw new Error("Joined, but UGC deal data was unexpected — refresh and try again");
     }
     return campaign;
   };
@@ -134,14 +136,14 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
         const msg =
           typeof (data as { error?: unknown })?.error === "string"
             ? (data as { error: string }).error
-            : "Failed to create campaign";
+            : "Failed to create UGC deal";
         throw new Error(msg);
       }
       const campaign = parseWizardCampaign(data);
       if (!campaign) throw new Error("Unexpected response. Please try again");
       onCreated(campaign);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create campaign");
+      setError(err instanceof Error ? err.message : "Failed to create UGC deal");
     } finally {
       setCreating(false);
     }
@@ -160,7 +162,7 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
         const msg =
           typeof (data as { error?: unknown })?.error === "string"
             ? (data as { error: string }).error
-            : "Failed to join campaign";
+            : "Failed to join UGC deal";
         throw new Error(msg);
       }
       const campaignId = (data as { campaignId?: unknown })?.campaignId;
@@ -170,7 +172,7 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
       const campaign = await resolveCampaignById(campaignId);
       onCreated(campaign);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to join campaign");
+      setError(err instanceof Error ? err.message : "Failed to join UGC deal");
     } finally {
       setJoiningId(null);
     }
@@ -191,26 +193,41 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
       <StepHeading
         icon={Folders}
         kicker="Step 1"
-        title={tab === "join" ? "Join a campaign" : "Create your campaign"}
+        title={tab === "join" ? "Join a UGC deal" : "Create your UGC deal"}
         sub={
           tab === "join"
-            ? "Already part of a brand? Browse open campaigns you can join, no invite code needed. Pay, hashtags, and limits come from the brand."
-            : "A campaign groups everything for one content project: accounts, scheduled posts, views, and earnings. This is your real campaign, not a demo."
+            ? "Already part of a brand? Browse open UGC deals you can join — no invite code needed. Pay, hashtags, and limits come from the brand."
+            : "A UGC deal groups everything for one content project — accounts, scheduled posts, views, and earnings. This is your real UGC deal, not a demo."
         }
       />
 
       <motion.div variants={stepItemVariants}>
-        <div className="surface-card p-5 space-y-5">
-          <Tabs
-            items={SOURCE_TABS}
-            value={tab}
-            onChange={(key) => {
-              setTab(key);
-              setError(null);
-            }}
-            variant="segmented"
-            label="Where your first campaign comes from"
-          />
+        <Card className="p-5 space-y-5">
+          <div className="flex gap-1 p-1 rounded-xl bg-black/5 dark:bg-white/5">
+            {(
+              [
+                ["join", "Join a UGC deal"],
+                ["create", "Create your own"],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => {
+                  setTab(key);
+                  setError(null);
+                }}
+                className={cn(
+                  "flex-1 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors",
+                  tab === key
+                    ? "bg-[var(--surface)] text-themed shadow-sm"
+                    : "text-themed-dim hover:text-themed",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
 
           {tab === "join" ? (
             <div className="space-y-3">
@@ -219,27 +236,27 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
                   type="search"
                   value={joinSearch}
                   onChange={(e) => setJoinSearch(e.target.value)}
-                  placeholder="Search by campaign, brand, or niche…"
-                  className="glass-input w-full px-3 py-2 text-body-sm focus:outline-none"
+                  placeholder="Search by UGC deal, brand, or niche…"
+                  className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:border-blue-500/50"
                 />
               )}
               {joinableLoading ? (
-                <p className="text-body-sm text-themed-muted text-center py-6">
-                  Loading open campaigns…
+                <p className="text-sm text-themed-dim text-center py-6">
+                  Loading open UGC deals…
                 </p>
               ) : joinable.length === 0 ? (
                 <div className="text-center py-6 space-y-2">
-                  <p className="text-body-sm text-themed-muted">
-                    No open campaigns right now.
+                  <p className="text-sm text-themed-muted">
+                    No open UGC deals right now.
                   </p>
-                  <p className="text-body-sm text-themed-dim">
-                    Switch to &ldquo;Create your own&rdquo; to start a personal campaign, or
-                    ask your brand for an invite code from the campaigns page later.
+                  <p className="text-xs text-themed-dim">
+                    Switch to &ldquo;Create your own&rdquo; to start a personal UGC deal, or
+                    ask your brand for an invite code from the UGC deals page later.
                   </p>
                 </div>
               ) : filteredJoinable.length === 0 ? (
-                <p className="text-body-sm text-themed-muted text-center py-6">
-                  No campaigns match &ldquo;{joinSearch.trim()}&rdquo;.
+                <p className="text-sm text-themed-dim text-center py-6">
+                  No UGC deals match &ldquo;{joinSearch.trim()}&rdquo;.
                 </p>
               ) : (
                 filteredJoinable.map((j) => (
@@ -248,7 +265,22 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
                     className="p-3 border border-[var(--hairline)] space-y-2.5 transition-colors duration-state ease-state hover:border-[var(--border-strong)]"
                   >
                     <div className="flex items-center gap-3">
-                      <Avatar src={j.logoUrl} name={j.name} size={36} />
+                      <ImageWithFallback
+                        src={j.logoUrl}
+                        alt=""
+                        className="w-9 h-9 rounded-lg object-cover shrink-0 border border-themed"
+                        fallback={
+                          <span
+                            className="w-9 h-9 rounded-lg shrink-0 flex items-center justify-center text-sm font-semibold"
+                            style={{
+                              backgroundColor: j.color,
+                              color: readableForeground(j.color),
+                            }}
+                          >
+                            {j.name.charAt(0).toUpperCase()}
+                          </span>
+                        }
+                      />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <p className="text-body-sm font-medium text-themed truncate">
@@ -327,7 +359,7 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
                   htmlFor="wizard-campaign-name"
                   className="block font-mono text-micro uppercase text-themed-muted mb-2"
                 >
-                  Campaign name
+                  UGC Deal name
                 </label>
                 <input
                   id="wizard-campaign-name"
@@ -377,7 +409,7 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
 
       {tab === "create" && (
         <StepActions
-          primaryLabel="Create campaign"
+          primaryLabel="Create UGC deal"
           onPrimary={() => void handleCreate()}
           primaryDisabled={name.trim().length === 0}
           loading={creating}

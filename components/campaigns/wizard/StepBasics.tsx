@@ -119,14 +119,14 @@ export function StepBasics({
         const msg =
           typeof (data as { error?: unknown })?.error === "string"
             ? (data as { error: string }).error
-            : "Failed to create campaign";
+            : "Failed to create UGC deal";
         throw new Error(msg);
       }
-      const created = parseWizardCampaign(data);
-      if (!created) throw new Error("Unexpected response. Please try again");
-      onCreated(created);
+      const campaign = parseWizardCampaign(data);
+      if (!campaign) throw new Error("Unexpected response. Please try again");
+      onCreated(campaign);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create campaign");
+      setError(err instanceof Error ? err.message : "Failed to create UGC deal");
     } finally {
       setBusy(false);
     }
@@ -136,9 +136,9 @@ export function StepBasics({
     <motion.div variants={stepListVariants} initial="hidden" animate="show">
       <StepHeading
         icon={Folders}
-        kicker="Step 2"
-        title="Create your campaign"
-        sub="A campaign groups everything for one content project: accounts, scheduled posts, views, and earnings. Give it a name and color; you'll set up the rest over the next few screens."
+        kicker="Step 1"
+        title="Create your UGC deal"
+        sub="A UGC deal groups everything for one content project: accounts, scheduled posts, views, and earnings. Give it a name and color; you'll set up the rest over the next few screens."
       />
 
       <motion.div variants={stepItemVariants}>
@@ -148,7 +148,7 @@ export function StepBasics({
               htmlFor="create-campaign-name"
               className="block text-sm font-medium text-themed-muted mb-2"
             >
-              Campaign name
+              UGC Deal name
             </label>
             <input
               id="create-campaign-name"
@@ -160,7 +160,7 @@ export function StepBasics({
                 if (e.key === "Enter") void handleContinue();
               }}
               placeholder="e.g. Study Content, Fitness Clips…"
-              className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all"
+              className="w-full bg-[var(--surface-hover)] border border-themed focus:border-[var(--color-primary)] rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all"
               autoFocus
             />
           </div>
@@ -179,7 +179,7 @@ export function StepBasics({
                   className={cn(
                     "h-9 w-9 rounded-full flex items-center justify-center transition-transform",
                     color === c
-                      ? "ring-2 ring-offset-2 ring-[var(--color-primary)] ring-offset-white dark:ring-offset-black scale-110"
+                      ? "ring-2 ring-offset-2 ring-[var(--color-primary)] ring-offset-[var(--background)] scale-110"
                       : "hover:scale-105",
                   )}
                   style={{ backgroundColor: c }}
@@ -195,8 +195,8 @@ export function StepBasics({
       <StepError message={error} />
 
       <StepActions
-        primaryLabel={campaign ? "Continue" : "Create campaign"}
-        onPrimary={() => void handleContinue()}
+        primaryLabel="Create UGC deal"
+        onPrimary={() => void handleCreate()}
         primaryDisabled={name.trim().length === 0}
         loading={busy}
         onBack={onBack}

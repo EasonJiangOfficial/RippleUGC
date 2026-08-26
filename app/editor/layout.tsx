@@ -21,57 +21,44 @@
  * CONFIRMED not-impersonating result for a session that also lacks editor
  * access.
  *
- * ═══ THE ONBOARDING LOCK (owner, 2026-08-14) ═══════════════════════════════
- * *"and if the editor isnt onboarded they shouldnt be able to access the
- * pages, they should be locked"*. A SEPARATE gate from the access check
- * above, layered the SAME way: never bounce on an unresolved
- * (loading/idle/error) roadmap fetch, only on a CONFIRMED incomplete one — a
- * transient network blip must not lock out an editor who has already
- * finished onboarding, which is exactly why `status === "error"` FAILS OPEN
- * here (render normally; the real gate is server-side — see below).
+ * ═══ THE ONBOARDING NUDGE (NOT THE GATE) ═══════════════════════════════════
+ * `requireEditor` (lib/editor/auth.ts) is the ONE enforcement point: it 403s an
+ * APPROVED self-serve editor who has not finished onboarding. This layout only
+ * SENDS them to the screen that clears it, so they land on the brief instead of
+ * on a dashboard whose every call is refused.
  *
- * Unlike the access check, this does NOT block the initial render: doing so
- * would mean every editor sees a "Verifying…" flash on first load while the
- * roadmap fetch is in flight, and the existing resilience suite
- * (`layout-resilience.component.test.tsx`) already pins that a session-carried
- * editor's children render IMMEDIATELY, with no waiting screen, regardless of
- * ANY other check's state. So this is an EFFECT-ONLY redirect: children render
- * as before, and a not-yet-onboarded editor on a locked page is bounced to
- * `/editor/onboarding` the moment the roadmap confirms it. That is a real,
- * accepted gap — a one-frame flash of a locked page before the redirect fires
- * — and it is why this is explicitly NOT the enforcement boundary:
- * `lib/editor/requests.ts`'s `claimEditRequest` refuses server-side
- * regardless of what this layout does or does not render.
- *
- * `isEditorOnboardingComplete` is imported from the CLIENT-SAFE shared module
- * (no Prisma) — the same predicate `app/api/editor/onboarding/route.ts` and
- * `claimEditRequest` apply server-side, so the three surfaces cannot disagree
- * about what "onboarded" means.
+ * ⚠️ IT REDIRECTS ONLY ON A DEFINITE `complete: false`. A loading, failed or
+ * absent answer renders the workspace exactly as before — the entire existing
+ * editor roster has NO `EditorProfile` row and must never see a spinner, let
+ * alone a bounce, because of a feature they were never part of.
  */
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
-import { useRouter, usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
-  Building2,
-  GraduationCap,
   LayoutDashboard,
   ListChecks,
-  Map as MapIcon,
-  Settings as SettingsIcon,
-  Store,
   UserCog,
-  Wallet,
+  FolderOpen,
+  Video,
 } from "lucide-react";
 import {
   AccessCheckFailedCard,
   VerifyingAccessScreen,
 } from "@/components/access/ImpersonationGuardStates";
 import { useAdminImpersonationStatus } from "@/lib/admin/use-admin-impersonation";
+import { useImpersonationStatus } from "@/lib/community/use-impersonation";
+import {
+  usePreviewRoleStatus,
+  isPreviewingRole,
+} from "@/lib/org/use-preview-role";
+import { EDITOR_STAFF_ROLES } from "@/lib/editor/session";
 import {
   WorkspaceShell,
   type WorkspaceAssigneeNavConfig,
 } from "@/components/layout/WorkspaceShell";
 import {
+  HEAD_EDITOR_TEAM_ROLE,
   sessionIsEditor,
   sessionIsHeadEditor,
   type EditorSessionUser,
@@ -98,47 +85,17 @@ function isOnboardingLockExempt(pathname: string | null): boolean {
 }
 
 const EDITOR_HOME = "/editor/dashboard";
+const EDITOR_ONBOARDING = "/editor/onboarding";
 
 const EDITOR_NAV = [
   { name: "Dashboard", href: EDITOR_HOME, icon: LayoutDashboard },
-  // Q12 marketplace. Deliberately a SEPARATE entry from "Queue": Queue is the
-  // ULTRA EditTask pool (planner-minted, Drive-delivered, money-free);
-  // Marketplace is the charged EditRequest pool with Q14 refund timers. Same
-  // verb, different subsystems — see app/editor/marketplace/page.tsx.
-  { name: "Marketplace", href: "/editor/marketplace", icon: Store },
-  { name: "Queue", href: "/editor/queue", icon: ListChecks },
-  // "Overall" was removed 2026-08-14 — its content (four stat tiles +
-  // PlannerViewerBoard) is now merged into the Dashboard page itself
-  // (components/workspace/dashboard/EditorDashboardView.tsx); the route
-  // still resolves as a redirect (app/editor/overall/page.tsx) so nothing
-  // that already links there 404s.
-  // Editor-initiated "join a brand or community" (the mirror of the
-  // org-initiated invite link) — browse orgs open to applications and apply.
-  // See app/editor/orgs/page.tsx + lib/editor/org-applications.ts.
-  { name: "Join a team", href: "/editor/orgs", icon: Building2 },
-  // Owner 2026-08-09 ("have them input their paypal email though"): the
-  // editor's own balance + payout destination + withdrawal ask. A SEPARATE
-  // entry from the job board on purpose — see app/editor/earnings/page.tsx.
-  { name: "Earnings", href: "/editor/earnings", icon: Wallet },
-  // Owner, verbatim: "For the roadmap allow me to change the editor roadmap
-  // and admin... this is for ripple editors obviously" — the same weeks/steps
-  // checklist brand/community leaders build, pointed at the platform org. See
-  // app/editor/roadmap/page.tsx.
-  { name: "Roadmap", href: "/editor/roadmap", icon: MapIcon },
-  // Reference/onboarding material, not daily work — after every
-  // job-board/money entry (and after Roadmap, another reference entry), but
-  // still before Settings and the clients block. Built on v2/editor-course
-  // (commit 45372477) — that agent was correctly forbidden from touching
-  // this file, so the route existed with no nav entry until now.
-  { name: "Course", href: "/editor/course", icon: GraduationCap },
-  // LAST page link, deliberately: settings is meta to the workspace, not
-  // reference material for it, so it goes after even Course — but still
-  // before the clients block (assigneeNavPosition="bottom" below renders that
-  // after ALL of EDITOR_NAV, so being last here already puts Settings right
-  // above it). Owner, verbatim: "Also there should be a settings page for the
-  // editor side... Have notification settings in there." See
-  // app/editor/settings/page.tsx.
-  { name: "Settings", href: "/editor/settings", icon: SettingsIcon },
+  // The editor's half of the shared editing jobs list (owner, 2026-08-23). It
+  // sits second because it is the work, and the dashboard is the report.
+  { name: "Jobs", href: "/editor/jobs", icon: ListChecks },
+  // Org content the editor maintains for the org that employs them (owner
+  // directive 2026-08-19) — the SAME library and builder the leader uses.
+  { name: "Resources", href: "/editor/resources", icon: FolderOpen },
+  { name: "Group calls", href: "/editor/recorded-calls", icon: Video },
 ] as const;
 
 export default function EditorLayout({ children }: { children: React.ReactNode }) {
@@ -149,19 +106,33 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
     useAdminImpersonationStatus();
   const user = session?.user as EditorSessionUser | undefined;
   const isEditor = sessionIsEditor(user);
-  const isHeadEditor = sessionIsHeadEditor(user);
+  const sessionHeadEditor = sessionIsHeadEditor(user);
   const confirmedImpersonating = adminActAs === "impersonating";
-  // ⚠️ ONLY for a session-carried editor, and ONLY off an exempt path — an
-  // admin act-as session never needs its own onboarding (there is no editor
-  // account of the admin's own to onboard), and there is no point fetching
-  // the roadmap for a page the lock would never touch anyway.
-  const onboardingExempt = isOnboardingLockExempt(pathname);
-  const { status: onboardingStatus, roadmap: onboardingRoadmap } =
-    useEditorOnboardingRoadmap({ enabled: isEditor && !onboardingExempt });
-  const onboardingConfirmedIncomplete =
-    onboardingStatus === "ready" &&
-    onboardingRoadmap !== null &&
-    !isEditorOnboardingComplete(onboardingRoadmap);
+  // An org owner previewing one of their EDITOR/HEAD_EDITOR seats carries no
+  // editor JWT claim and is not an admin acting-as, so without this they were
+  // bounced to /dashboard the instant middleware let them in. Same three-valued
+  // discipline as the act-as check: admit only on a CONFIRMED preview, and
+  // never bounce while the answer is loading or errored.
+  const previewRole = usePreviewRoleStatus();
+  const previewingEditorSeat = isPreviewingRole(previewRole, EDITOR_STAFF_ROLES);
+  const previewUndecided = previewRole.status === "loading";
+  // Read-only "View as": a leader viewing one of their own members who holds an
+  // editor seat IN THE BOUND ORG (owner, 2026-08-23 — "he cant see editor side
+  // for student"). Same three-valued discipline as the two checks above: admit
+  // only on a CONFIRMED seat, never bounce while the status fetch is loading.
+  // The server still decides — requireEditor() 403s a member with no seat in
+  // that org, and the non-GET wall keeps the whole workspace read-only.
+  const viewAs = useImpersonationStatus();
+  const viewingAsEditorMember =
+    viewAs.impersonating && viewAs.editorRole !== null;
+  const viewAsUndecided = viewAs.loading;
+  // The label + the Assignments row follow the identity actually being served.
+  // While viewing as a member, that is the MEMBER's seat role, not the leader's
+  // (the leader carries no editor claim at all), so a head editor's workspace
+  // shows as a head editor's. requireHeadEditor() re-checks it server-side.
+  const isHeadEditor =
+    sessionHeadEditor ||
+    (viewAs.impersonating && viewAs.editorRole === HEAD_EDITOR_TEAM_ROLE);
   const navItems = useMemo(
     () => [
       ...EDITOR_NAV,
@@ -173,21 +144,48 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
   );
   const assigneeNav = useMemo<WorkspaceAssigneeNavConfig>(
     () => ({
-      // Owner, verbatim: "it should be your clients not students" — this is
-      // the NAV section label specifically (distinct from the dashboard
-      // card's "Assigned clients" heading, which is a separate string).
       sectionLabel: "Your clients",
       listEndpoint: "/api/editor/videos",
       responseKey: "students",
       hrefFor: (id) => `/editor/${id}`,
-      // Same shared gate as the dashboard card + overview tile
-      // (lib/editor/auth.ts `hasOrgRelationship`, carried on this same
-      // endpoint's response) — hidden entirely for an editor with no
-      // brand/community relationship, not shown with "None assigned".
       shouldShow: (json) => json.hasOrgRelationship === true,
     }),
     [],
   );
+
+  // null = not answered yet (loading, failed, or never asked). Only `false`
+  // moves anybody. See the docblock.
+  const [onboardingComplete, setOnboardingComplete] = useState<boolean | null>(
+    null,
+  );
+
+  useEffect(() => {
+    // The previewing OWNER is not the editor being onboarded — never send them
+    // to the editor onboarding brief.
+    if (status !== "authenticated" || !isEditor) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/editor/onboarding");
+        if (!res.ok) return;
+        const body = (await res.json()) as { complete?: boolean };
+        if (!cancelled && typeof body.complete === "boolean") {
+          setOnboardingComplete(body.complete);
+        }
+      } catch {
+        // Unanswered. The workspace renders; requireEditor is still the gate.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [status, isEditor]);
+
+  useEffect(() => {
+    if (onboardingComplete !== false) return;
+    if (pathname === EDITOR_ONBOARDING) return;
+    router.replace(EDITOR_ONBOARDING);
+  }, [onboardingComplete, pathname, router]);
 
   useEffect(() => {
     if (status === "unauthenticated") {
@@ -199,13 +197,27 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
     // Session-carried access needs no act-as check.
     if (isEditor) return;
 
+    // A confirmed seat preview is access. An undecided one is UNKNOWN — same
+    // rule as the act-as check below: never bounce on an unresolved answer.
+    if (previewingEditorSeat || previewUndecided) return;
+    if (viewingAsEditorMember || viewAsUndecided) return;
+
     // Redirect ONLY on a CONFIRMED not-impersonating result. "loading" and
     // terminal "error" leave the act-as state UNKNOWN — bouncing there is the
     // blank/bounce bug, so we wait / show a card instead.
     if (adminActAs !== "not-impersonating") return;
 
     router.replace("/dashboard");
-  }, [status, isEditor, router, adminActAs]);
+  }, [
+    status,
+    isEditor,
+    router,
+    adminActAs,
+    previewingEditorSeat,
+    previewUndecided,
+    viewingAsEditorMember,
+    viewAsUndecided,
+  ]);
 
   // ═══ THE ONBOARDING LOCK — effect-only, see the docblock at the top. ═════
   useEffect(() => {
@@ -217,24 +229,20 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
   }, [isEditor, onboardingExempt, onboardingConfirmedIncomplete, router]);
 
   // Access confirmed — render the workspace.
-  if (status === "authenticated" && (isEditor || confirmedImpersonating)) {
+  if (
+    status === "authenticated" &&
+    (isEditor ||
+      confirmedImpersonating ||
+      previewingEditorSeat ||
+      viewingAsEditorMember)
+  ) {
     return (
       <WorkspaceShell
         roleLabel={isHeadEditor ? "Head editor" : "Editor"}
         homeHref={EDITOR_HOME}
         navItems={navItems}
         assigneeNav={assigneeNav}
-        // Owner: the client list is reference material and belongs after the
-        // page links, not above them. EDITOR-ONLY — the prop defaults to
-        // "top" so VA (app/va/layout.tsx, which does not pass this) is
-        // unaffected.
         assigneeNavPosition="bottom"
-        // Owner, verbatim: "for the editor tag in nav bar it's on mobile view
-        // with the hamburger menu where it's not showing up" — the desktop
-        // sidebar already carries this as `roleLabel`'s own tag
-        // (`workspace-role-badge`); this is the SAME tag, same tokens, for the
-        // mobile top bar the owner was actually looking at. EDITOR-ONLY — VA
-        // (app/va/layout.tsx, which does not pass `mobileBadge`) is unaffected.
         mobileBadge={
           <span
             data-testid="editor-mobile-role-badge"
@@ -252,7 +260,15 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
   // Terminal act-as error for a non-editor session mid-check (no
   // session-carried access): show a Retry card instead of blanking/bouncing.
   // NO redirect.
-  if (status === "authenticated" && !isEditor && adminActAs === "error") {
+  if (
+    status === "authenticated" &&
+    !isEditor &&
+    !previewingEditorSeat &&
+    !previewUndecided &&
+    !viewingAsEditorMember &&
+    !viewAsUndecided &&
+    adminActAs === "error"
+  ) {
     return <AccessCheckFailedCard onRetry={retryAdminActAs} />;
   }
 

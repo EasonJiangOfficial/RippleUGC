@@ -26,7 +26,7 @@
  *   - the identity subline (@handle, else the email the brand lens carries);
  *   - videos / views / avg-views-per-video;
  *   - Total Paid and CPM behind {@link OrgCreatorsRosterProps.showEarnings};
- *   - the "View profile" marketplace action, View as, and Remove;
+ *   - the "View portfolio" marketplace action, View as, and Remove;
  *   - sorting on every dimension the table's headers offered, through the
  *     shared sort contract (lib/org/creator-sort.ts) — the money dimensions
  *     included, and only when `showEarnings` is on.
@@ -45,7 +45,6 @@ import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import {
   BarChart3,
-  ChevronDown,
   DollarSign,
   Eye,
   Link2,
@@ -56,8 +55,6 @@ import {
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { ViewProfileButton } from "@/components/marketplace/ViewProfileButton";
-import { PlatformGlyph } from "@/components/marketplace/PlatformGlyph";
-import type { MarketplacePlatform } from "@/lib/marketplace/types";
 import { fmtCompact, fmtMoney } from "@/components/leaderboard/format";
 import { cpm as computeCpm, fmtCpm } from "@/lib/brand/cpm";
 import {
@@ -73,7 +70,10 @@ import {
 } from "@/lib/org/creator-sort";
 import { CreatorRankBadge } from "@/components/org/CreatorRankBadge";
 import { ProgressLogFreshnessChip } from "@/components/org/ProgressLogFreshnessChip";
-import type { OrgRosterAccount, OrgRosterCreator } from "@/lib/org/roster-row";
+import type { OrgRosterCreator } from "@/lib/org/roster-row";
+import type { TrackerPhasePayload } from "@/lib/org/tracker";
+import { formatHandle } from "@/lib/platform-display";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 /** Which org's roster this is — drives ONLY the detail href and the noun. */
 export type OrgRosterKind = "brand" | "community";
@@ -105,50 +105,30 @@ export interface OrgCreatorsRosterProps {
   onRemove?: (creatorId: string) => void;
   /** Creator whose removal is in flight (its Remove shows a spinner). */
   removingId?: string | null;
+  /**
+   * The org's own TrackerPhase rows (GET /api/org/tracker-phases), exactly as
+   * the tracker table already loads them. Empty (or omitted) renders NO phase
+   * affordance at all — a roster for an org that has configured no phases must
+   * not grow a "set up phases" prompt on every card.
+   */
+  phaseOptions?: TrackerPhasePayload[];
+  /**
+   * Whether THIS viewer may change a member's phase. The phase is set by the
+   * STAFF of the org, so a read-only (view-as / impersonated) session gets the
+   * static label instead of the picker.
+   *
+   * This is presentation only. The real gate is server-side: the PATCH lands
+   * on /api/org/members/[creatorId]/tracker, which resolves the acting org
+   * through `requireOrgSession` (lib/brand-auth.ts) — the org account itself,
+   * or an OWNER/MANAGER BrandTeamMember row on that org, DB-read every
+   * request. A creator viewing their own card resolves no org session and is
+   * 403'd there regardless of what this prop says.
+   */
+  canEditPhase?: boolean;
 }
 
-/** Show at most this many deal chips before collapsing to "+N more". */
+/** Show at most this many UGC deal chips before collapsing to "+N more". */
 const MAX_VISIBLE_DEALS = 3;
-
-/**
- * Tag chip — 1px hairline border, 2px radius, transparent fill (V2.1 § Status).
- * NOT uppercased: these carry handles and campaign names, which are DATA, and
- * a handle is case-bearing.
- */
-const CHIP =
-  "inline-flex items-center gap-1 rounded-[2px] border border-current px-1.5 py-0.5 font-mono text-mono-data text-themed-muted";
-
-/**
- * Short platform labels for the collapsed account summary ("IG ×5 · TT ×6"),
- * in a canonical order so the summary always reads the same way regardless of
- * the order accounts happen to arrive in.
- */
-const PLATFORM_ABBREV: Record<string, string> = {
-  INSTAGRAM: "IG",
-  TIKTOK: "TT",
-  YOUTUBE: "YT",
-  FACEBOOK: "FB",
-};
-const PLATFORM_ORDER = ["INSTAGRAM", "TIKTOK", "YOUTUBE", "FACEBOOK"];
-
-/** Group accounts by platform (canonical order first) → [{platform, count}]. */
-function summarizeAccounts(
-  accounts: readonly OrgRosterAccount[],
-): { platform: string; count: number }[] {
-  const counts = new Map<string, number>();
-  for (const a of accounts) {
-    counts.set(a.platform, (counts.get(a.platform) ?? 0) + 1);
-  }
-  const ordered = [...counts.keys()].sort((a, b) => {
-    const ai = PLATFORM_ORDER.indexOf(a);
-    const bi = PLATFORM_ORDER.indexOf(b);
-    if (ai === -1 && bi === -1) return a.localeCompare(b);
-    if (ai === -1) return 1;
-    if (bi === -1) return -1;
-    return ai - bi;
-  });
-  return ordered.map((platform) => ({ platform, count: counts.get(platform)! }));
-}
 
 /**
  * Per-creator CPM = totalPaid ÷ totalViews × 1000. `null` when the creator has
@@ -162,7 +142,7 @@ function creatorCpm(c: OrgRosterCreator): number | null {
 
 /** The identity subline: the connected handle, else whatever the lens gives. */
 function identitySubline(c: OrgRosterCreator): string | null {
-  if (c.username) return `@${c.username}`;
+  if (c.username) return `${formatHandle(c.username)}`;
   return c.email ?? null;
 }
 
@@ -175,8 +155,60 @@ export function OrgCreatorsRoster({
   canRemove = false,
   onRemove,
   removingId = null,
+  phaseOptions = [],
+  canEditPhase = false,
 }: OrgCreatorsRosterProps) {
   const router = useRouter();
+  /**
+   * Optimistic phase overrides, keyed by creator id — the roster owns the
+   * mutation rather than each page re-implementing it, because BOTH pages
+   * would otherwise carry the identical optimistic-PATCH-rollback handler
+   * (they already do for member status). Reconciled from the route's own
+   * authoritative `tracker` payload on success, dropped back to the prop value
+   * on failure.
+   */
+  const [phaseOverride, setPhaseOverride] = useState<
+    Record<string, TrackerPhasePayload | null>
+  >({});
+  const [phaseSaving, setPhaseSaving] = useState<string | null>(null);
+
+  const setPhase = useCallback(
+    async (creatorId: string, phaseId: string | null) => {
+      const next = phaseId
+        ? (phaseOptions.find((p) => p.id === phaseId) ?? null)
+        : null;
+      setPhaseOverride((cur) => ({ ...cur, [creatorId]: next }));
+      setPhaseSaving(creatorId);
+      try {
+        const res = await fetch(
+          `/api/org/members/${creatorId}/tracker?orgKind=${orgKind}`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ phaseId }),
+          },
+        );
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = (await res.json()) as {
+          tracker?: { phase: TrackerPhasePayload | null };
+        };
+        setPhaseOverride((cur) => ({
+          ...cur,
+          [creatorId]: data.tracker?.phase ?? null,
+        }));
+      } catch {
+        // Roll back to whatever the roster payload says — including a 403 from
+        // the server-side staff check, which must never look like it applied.
+        setPhaseOverride((cur) => {
+          const { [creatorId]: _dropped, ...rest } = cur;
+          return rest;
+        });
+      } finally {
+        setPhaseSaving((cur) => (cur === creatorId ? null : cur));
+      }
+    },
+    [orgKind, phaseOptions],
+  );
   // Both fields in ONE state object so a single atomic updater derives the next
   // sort from the latest committed one — robust to React batching and to
   // StrictMode double-invoking updaters.
@@ -364,6 +396,15 @@ export function OrgCreatorsRoster({
             onRemove={onRemove}
             removingId={removingId}
             onNavigate={() => router.push(detailHref(c.id))}
+            phaseOptions={phaseOptions}
+            canEditPhase={canEditPhase}
+            phase={
+              c.id in phaseOverride
+                ? phaseOverride[c.id]
+                : (c.tracker?.phase ?? null)
+            }
+            phaseSaving={phaseSaving === c.id}
+            onSetPhase={setPhase}
           />
         ))}
       </div>
@@ -381,6 +422,12 @@ interface CreatorCardProps {
   onRemove?: (creatorId: string) => void;
   removingId: string | null;
   onNavigate: () => void;
+  phaseOptions: TrackerPhasePayload[];
+  canEditPhase: boolean;
+  /** The member's current phase, optimistic override applied. */
+  phase: TrackerPhasePayload | null;
+  phaseSaving: boolean;
+  onSetPhase: (creatorId: string, phaseId: string | null) => void;
 }
 
 function CreatorCard({
@@ -393,21 +440,55 @@ function CreatorCard({
   onRemove,
   removingId,
   onNavigate,
+  phaseOptions,
+  canEditPhase,
+  phase,
+  phaseSaving,
+  onSetPhase,
 }: CreatorCardProps) {
   const busy = viewingAs !== null || removingId !== null;
   const visibleDeals = c.deals.slice(0, MAX_VISIBLE_DEALS);
   const extraDeals = c.deals.length - visibleDeals.length;
   const label = c.name ?? identitySubline(c) ?? "member";
   const subline = identitySubline(c);
-  // Connected-account chips are collapsed behind a click by default — a
-  // creator with 20+ accounts used to render every chip (owner + community
-  // leader Jomar report). Local to the card: each card's toggle is independent
-  // and does not need to survive a remount.
-  const [accountsExpanded, setAccountsExpanded] = useState(false);
-  const accountSummary = useMemo(
-    () => summarizeAccounts(c.accounts),
-    [c.accounts],
-  );
+  /**
+   * The phase affordance, or null when this card has none to show. Three
+   * cases, in order:
+   *   - the org has configured phases AND this viewer is staff -> the picker;
+   *   - otherwise a phase that is already set -> a static chip (a member, or a
+   *     read-only view-as session, still SEES the phase they are in);
+   *   - nothing set and no picker -> null, and the row collapses.
+   * An org with no phases configured never renders a "set up phases" prompt
+   * here: that belongs on the tracker table, not on 14 roster cards.
+   */
+  const phaseControl =
+    canEditPhase && phaseOptions.length > 0 ? (
+      <select
+        aria-label={`Set phase for ${label}`}
+        value={phase?.id ?? ""}
+        disabled={phaseSaving}
+        onClick={(e) => e.stopPropagation()}
+        onChange={(e) => onSetPhase(c.id, e.target.value === "" ? null : e.target.value)}
+        // The house inline-picker surface (glass-input — the same class
+        // CreatorTracker's phase select and MemberStatusPicker use, so focus
+        // and both themes come from the shared input tokens), but with the
+        // CHIP geometry of the deals beside it: pill radius and py-0.5, not
+        // the taller rounded-lg py-1 a table cell can afford. Density must not
+        // loosen — this row replaced a row, it must not be heavier than one.
+        className="glass-input max-w-full rounded-full px-2 py-0.5 text-xs font-medium disabled:opacity-60"
+      >
+        <option value="">No phase</option>
+        {phaseOptions.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.label}
+          </option>
+        ))}
+      </select>
+    ) : phase ? (
+      <span className="surface-secondary inline-flex max-w-full items-center truncate rounded-full px-2 py-0.5 text-xs font-medium text-themed">
+        {phase.label}
+      </span>
+    ) : null;
   // Where the latest mousedown landed — lets the card-click handler tell a
   // plain click from the click that ENDS a text-selection drag. (Reading
   // document.getSelection() in onClick alone is not enough: the browser clears
@@ -444,30 +525,27 @@ function CreatorCard({
           onNavigate();
         }
       }}
-      // Depth is structural: the card sharpens its border and takes the 2px
-      // Klein top edge on hover (visual spec § Space, edge, depth). Focus is
-      // the global :focus-visible outline — no bespoke ring.
-      // `min-w-0`: a grid item's automatic minimum size is its MIN-CONTENT
-      // width, so without this the card silently grew past its 1fr track
-      // (Tailwind tracks are minmax(0,1fr)) whenever one row inside it could
-      // not shrink — which is the mechanism behind every "runs past the card"
-      // symptom on this surface. Pinned to the track, each row below is then
-      // individually made shrinkable.
-      className="surface-card flex min-w-0 cursor-pointer flex-col gap-3 p-4 transition-[background-color,border-color,box-shadow] duration-state ease-state hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] hover:shadow-[inset_0_2px_0_var(--color-primary)]"
+      className="surface-card flex cursor-pointer flex-col gap-3 rounded-2xl p-4 transition-colors hover:bg-[var(--surface-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
     >
       {/* Identity — the rank badge leads the card exactly as the Rank column
           led a brand table row (same badge, same canonical ordering). */}
       <div className="flex min-w-0 items-center gap-3">
         <CreatorRankBadge rank={c.rank} />
-        <Avatar name={c.name} fallback={subline} src={c.image} size={44} />
-        <div className="min-w-0 flex-1">
+        <UserAvatar
+          image={c.image}
+          name={c.name ?? subline}
+          alt={c.name ?? "Member"}
+          className="h-11 w-11 shrink-0 rounded-full"
+          fallbackClassName="text-sm"
+        />
+        <div className="min-w-0">
           {/* A REAL link, so cmd-click / keyboard / open-in-new-tab all work.
               `--link` is the one accent (Klein, lifted in Night); money keeps
               its own semantic token and nothing else spends the pigment. */}
           <Link
             href={href}
             onClick={(e) => e.stopPropagation()}
-            className="block truncate text-body font-medium text-themed transition-colors duration-state ease-state hover:text-[var(--link)] hover:underline"
+            className="block truncate font-semibold text-themed hover:text-[var(--color-primary)] hover:underline"
           >
             {c.name ?? "Unknown Member"}
           </Link>
@@ -501,7 +579,7 @@ function CreatorCard({
       {showEarnings && (
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-mono-data tabular-nums text-themed-muted">
           <span className="inline-flex items-center gap-1.5 text-themed">
-            <DollarSign className="h-3.5 w-3.5 shrink-0 text-[var(--color-success)]" />
+            <DollarSign className="h-3.5 w-3.5 text-[var(--color-success)]" />
             {fmtMoney(c.totalPaid ?? 0)} paid
           </span>
           <span title="Cost per 1,000 views (Total Paid ÷ Views × 1000)">
@@ -535,84 +613,6 @@ function CreatorCard({
           embed (no extra fetch per card). */}
       <ProgressLogFreshnessChip latestEntry={c.latestEntry} />
 
-      {/* Connected-account handle chips — collapsed by default behind a compact
-          platform-icon + count summary; the full @handle list only renders once
-          the summary button is clicked. */}
-      {c.accounts.length > 0 && (
-        <div className="min-w-0" onClick={(e) => e.stopPropagation()}>
-          {/* `max-w-full` + per-item `shrink-0`: the summary is a WRAPPING row
-              of indivisible atoms ("IG ×3", "7 accounts", the chevron). Capped
-              at the card width it wraps to a second line; uncapped it was free
-              to run the count label past its own border. The micro-label is
-              tracked, mono and `muted` so it reads as a LABEL and never
-              competes with the creator's name above it. */}
-          <button
-            type="button"
-            onClick={() => setAccountsExpanded((v) => !v)}
-            aria-expanded={accountsExpanded}
-            aria-label={`${accountsExpanded ? "Hide" : "Show"} connected accounts for ${label}`}
-            className="inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 border border-[var(--border-strong)] px-2 py-1 text-left font-mono text-micro uppercase text-themed-muted transition-colors duration-state ease-state hover:text-themed"
-          >
-            {accountSummary.map(({ platform, count }) => (
-              <span
-                key={platform}
-                className="inline-flex shrink-0 items-center gap-1"
-              >
-                <PlatformGlyph
-                  platform={platform as MarketplacePlatform}
-                  className="h-3 w-3 shrink-0"
-                />
-                {PLATFORM_ABBREV[platform] ?? platform.slice(0, 2)} ×{count}
-              </span>
-            ))}
-            <span aria-hidden className="shrink-0 text-themed-dim">
-              ·
-            </span>
-            <span className="shrink-0">
-              {c.accounts.length} account{c.accounts.length === 1 ? "" : "s"}
-            </span>
-            <ChevronDown
-              className={`h-3 w-3 shrink-0 transition-transform duration-state ease-state ${accountsExpanded ? "rotate-180" : ""}`}
-            />
-          </button>
-
-          {accountsExpanded && (
-            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-              {c.accounts.map((a, i) => {
-                const key = `${a.platform}:${a.username}:${i}`;
-                const body = (
-                  <>
-                    <PlatformGlyph
-                      platform={a.platform as MarketplacePlatform}
-                      className="h-3 w-3 shrink-0"
-                    />
-                    <span className="min-w-0 max-w-[7rem] truncate">
-                      @{a.username}
-                    </span>
-                  </>
-                );
-                return a.profileUrl ? (
-                  <a
-                    key={key}
-                    href={a.profileUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className={`${CHIP} min-w-0 max-w-full transition-colors duration-state ease-state hover:text-[var(--link)] hover:underline`}
-                    aria-label={`Open @${a.username} on ${a.platform}`}
-                  >
-                    {body}
-                  </a>
-                ) : (
-                  <span key={key} className={`${CHIP} min-w-0 max-w-full`}>
-                    {body}
-                  </span>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
-
       {/* Portfolio link — hidden when empty */}
       {c.portfolioUrl && (
         <a
@@ -620,34 +620,38 @@ function CreatorCard({
           target="_blank"
           rel="noopener noreferrer"
           onClick={(e) => e.stopPropagation()}
-          className="inline-flex w-fit items-center gap-1.5 text-body-sm font-medium text-[var(--link)] transition-colors duration-state ease-state hover:underline"
+          className="inline-flex w-fit items-center gap-1.5 text-xs font-medium text-[var(--color-primary)] transition hover:underline"
         >
           <Link2 className="h-3.5 w-3.5" />
           Portfolio ↗
         </a>
       )}
 
-      {/* Active deals — hidden entirely when empty. The blank was never a
-          glitch (Jomar/Discord, 2026-08-10; reaffirmed by the owner,
-          2026-08-14: "remove all the unnecessary fluff", no "No active
-          campaigns" line). The deals query itself is correct (verified: it
-          reads each member's own non-archived, brand-linked campaigns — see
-          lib/org/roster-row.ts callers and the F9 userId join tests) — both
-          roster lenses evaluate ONE campaign query for the WHOLE roster, so
-          two cards can only differ because the creators differ. The
-          community lens deliberately lists OTHER brands' non-archived
-          campaigns (`brandId: { not: null }`, `NOT: { brandId: communityId }`),
-          so a member whose only campaign is the community's own, or is
-          brand-less, correctly has no outside deal to show. */}
-      {c.deals.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {/* `truncate` on the CHIP did nothing: CHIP is an inline-flex, and
-              text-overflow does not apply to a flex container — its text is
-              an anonymous flex item. Worse, `white-space: nowrap` made the
-              chip's min-content width the WHOLE campaign string, and a flex
-              item's automatic minimum size is its min-content width, so the
-              chip could not shrink and hung off the card. The ellipsis
-              belongs on an inner block-level item with its own `min-w-0`. */}
+      {/* ASSIGNMENT ROW — the org-set phase and the member's UGC deals, on ONE
+          wrapping line. This row REPLACES the connected-account platform
+          summary ("IG x5 TT x3 ... 12 accounts" + disclosure) the card used to
+          carry (owner, 2026-08-20: platform counts are not what a manager
+          scanning a roster needs). Deals and phase share the row rather than
+          taking one each, so decluttering actually removes height instead of
+          trading one row for two.
+
+          "UGC deals" is the product name for campaigns; the group carries it
+          as its accessible name so the label exists without spending a line of
+          the card on a heading.
+
+          NO empty state either side: a member with no deal and no phase
+          renders nothing here. The blank is real, not a glitch — both roster
+          lenses evaluate ONE campaign query for the WHOLE roster, so two cards
+          can only differ because the members differ. The community lens lists
+          non-archived campaigns whose brand is a real BRAND org, so a member
+          whose only campaign is a community's own "<Community> UGC Program"
+          membership vehicle correctly shows no deal. */}
+      {(c.deals.length > 0 || phaseControl !== null) && (
+        <div
+          className="flex flex-wrap items-center gap-1.5"
+          aria-label={`Phase and UGC deals for ${label}`}
+        >
+          {phaseControl}
           {visibleDeals.map((d) => (
             <span
               key={`${d.campaignName}::${d.brandName}`}

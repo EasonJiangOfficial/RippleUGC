@@ -51,7 +51,7 @@ async function postHandler(_req: NextRequest, { params }: Params) {
     select: { id: true },
   });
   if (!campaign) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   const link = await prisma.campaignRefreshLink.findFirst({

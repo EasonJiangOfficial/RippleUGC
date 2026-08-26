@@ -153,7 +153,7 @@ describe("finishJoinOpenCampaign — cap invariant (real canCreateCampaign)", ()
     expect(r.ok).toBe(false);
     if (!r.ok) {
       expect(r.code).toBe("PLAN_CAP");
-      expect(r.message).toMatch(/Campaign limit reached/i);
+      expect(r.message).toMatch(/UGC Deal limit reached/i);
     }
     expect(txCampaignCreateMock).not.toHaveBeenCalled();
   });

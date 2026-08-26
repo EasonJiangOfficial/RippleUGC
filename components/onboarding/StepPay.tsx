@@ -107,8 +107,8 @@ export function StepPay({
         title="Pay structure"
         sub={
           readOnly
-            ? "This campaign's pay is set by the brand, shown here so you know what you'll earn. It isn't editable from your side."
-            : "Track what you earn per video: this is the same pay editor you'll find on your campaign later. Set your base rate, then add view bonuses or CPM pay on top. Leave anything blank to skip it."
+            ? "This UGC deal's pay is set by the brand — shown here so you know what you'll earn. It isn't editable from your side."
+            : "Track what you earn per video — this is the same pay editor you'll find on your UGC deal later. Set your base rate, then add view bonuses or CPM pay on top. Leave anything blank to skip it."
         }
       />
 

@@ -7,11 +7,20 @@
  *   - Everyone else (USER and ADMIN) → POST_FOR_ME.
  *
  * Override the active third-party provider with the env var
- * `NON_ADMIN_PROVIDER` — useful if Post for Me ever goes down and we need
- * to fall back to Post Bridge or another provider without code changes.
+ * `NON_ADMIN_PROVIDER`. Existing accounts keep the provider stored on their
+ * row, so this is a forward-looking switch, not a migration of live
+ * connections.
+ *
+ * OUTSTAND was accepted here until 2026-08-24, when the owner cancelled the
+ * subscription. It is deliberately NOT in the list any more: the env var is
+ * the one switch that could still point every new connection at a provider
+ * that answers HTTP 402 on every route, and an unknown value falls back to
+ * POST_FOR_ME rather than failing. Retired providers are listed in
+ * lib/providers/types.ts.
  */
 import type { Platform } from "@prisma/client";
 import { isReviewer } from "@/lib/feature-flags";
+import { assertProviderSupportsPlatform } from "./platform-support";
 import type { PostingProvider, ProviderName } from "./types";
 
 const VALID_NON_ADMIN_PROVIDERS: ProviderName[] = ["POST_FOR_ME"];
@@ -38,10 +47,11 @@ export function resolveProviderForNewConnection(args: {
   email: string | null | undefined;
   platform: Platform;
 }): ProviderName {
-  if (isReviewer(args.adminRole)) {
-    return resolveDirectProviderFor(args.platform);
-  }
-  return resolveNonAdminProvider();
+  const name = isReviewer(args.adminRole)
+    ? resolveDirectProviderFor(args.platform)
+    : resolveNonAdminProvider();
+  assertProviderSupportsPlatform(name, args.platform);
+  return name;
 }
 
 /**
@@ -66,6 +76,18 @@ export async function getProvider(name: ProviderName): Promise<PostingProvider> 
     case "POST_FOR_ME": {
       const m = await import("./post-for-me");
       return m.postForMeProvider;
+    }
+    case "OUTSTAND": {
+      // RETIRED 2026-08-24 — the implementation is deleted. The name survives
+      // in ProviderName because stored rows still carry it, but nothing can
+      // publish or sync through it, and the throw is deliberate: silently
+      // falling back to another provider would post a creator's video from
+      // the wrong account.
+      throw new Error(
+        "Provider OUTSTAND is retired — its subscription was cancelled on " +
+          "2026-08-24 and the API answers HTTP 402 on every route. The " +
+          "affected accounts must be reconnected through Post for Me.",
+      );
     }
     default: {
       const exhaustive: never = name;

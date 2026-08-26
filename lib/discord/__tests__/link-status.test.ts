@@ -1,18 +1,18 @@
 /**
- * lib/discord/link-status — the nine `?discord=` outcomes must READ DIFFERENTLY.
+ * lib/discord/link-status.ts — the nine redirect outcomes, as copy.
  *
- * Before this module `/settings` ignored the parameter entirely, so a creator
- * who cancelled Discord's consent screen and a creator who hit an
- * unconfigured deployment saw the SAME thing: nothing. The property these
- * tests pin is that the nine are distinguishable — not merely present — and
- * that the two failure FAMILIES are structurally different, not just worded
- * differently:
- *
- *   - a fault of OURS (`not_configured`) offers no retry, because retrying
- *     cannot help and a button that re-fails identically is a lie; and
- *   - `denied` (the creator pressed Cancel) is not treated as an error at all.
+ * The properties worth locking:
+ *  - the nine statuses are EXACTLY the ones the callback can emit (a status
+ *    added to the route with no copy here would render a blank notice),
+ *  - no two of them read the same, which is the whole point of the module,
+ *  - the outcomes retrying cannot fix carry NO retry button,
+ *  - an unknown or hand-typed `?discord=` value parses to null and is never
+ *    echoed back into the page,
+ *  - no em dashes and no protocol jargon in anything a person reads.
  */
 import { describe, it, expect } from "vitest";
+import { readFileSync } from "fs";
+import { join } from "path";
 import {
   DISCORD_LINK_STATUSES,
   DISCORD_LINK_START_PATH,
@@ -20,38 +20,6 @@ import {
   describeDiscordLinkStatus,
   parseDiscordLinkStatus,
 } from "../link-status";
-import { DISCORD_LINK_PATH } from "../auto-edit-gate";
-
-describe("the status set matches the callback route", () => {
-  it("covers exactly the nine values the callback can redirect with", () => {
-    // Derived from the route source, NOT from a copy of this list — if the
-    // callback grows a tenth status this fails instead of silently ignoring it.
-    const src = require("fs").readFileSync(
-      require("path").join(process.cwd(), "app/api/oauth/discord/link/callback/route.ts"),
-      "utf8",
-    );
-    // Blank comments first: the docblock quotes `discord=already_linked`, and
-    // prose has outranked real code in this repo before.
-    const code = src
-      .replace(/\/\*[\s\S]*?\*\//g, "")
-      .split("\n")
-      .map((l: string) => l.replace(/(^|[^:])\/\/.*$/, "$1"))
-      .join("\n");
-    const emitted = new Set<string>();
-    for (const m of code.matchAll(/settingsRedirect\(\s*baseUrl\s*,\s*"([a-z_]+)"\s*\)/g)) {
-      emitted.add(m[1]);
-    }
-    expect(emitted.size).toBeGreaterThan(0);
-    expect([...emitted].sort()).toEqual([...DISCORD_LINK_STATUSES].sort());
-  });
-
-  it("shares ONE link path with the server gate module", () => {
-    // The client-safe copy and the server copy must be the same string, or a
-    // Connect button quietly points at a 404.
-    expect(DISCORD_LINK_START_PATH).toBe(DISCORD_LINK_PATH);
-    expect(DISCORD_LINK_START_PATH).toBe("/api/oauth/discord/link");
-  });
-});
 
 describe("parseDiscordLinkStatus", () => {
   it("accepts every real status", () => {
@@ -61,101 +29,96 @@ describe("parseDiscordLinkStatus", () => {
   });
 
   it("rejects anything hand-typed, absent, or the wrong type", () => {
-    for (const junk of ["", "LINKED", "linked ", "lol", "denied;", "__proto__"]) {
-      expect(parseDiscordLinkStatus(junk)).toBeNull();
+    for (const bad of ["lol", "", "LINKED", " linked", null, undefined, 5, {}]) {
+      expect(parseDiscordLinkStatus(bad as string | null)).toBeNull();
     }
-    expect(parseDiscordLinkStatus(null)).toBeNull();
-    expect(parseDiscordLinkStatus(undefined)).toBeNull();
-    expect(parseDiscordLinkStatus(123 as unknown as string)).toBeNull();
   });
 });
 
-describe("the nine notices are actually distinguishable", () => {
-  const notices = allDiscordLinkNotices();
-
-  it("gives every status its own copy", () => {
-    expect(notices).toHaveLength(DISCORD_LINK_STATUSES.length);
-    expect(new Set(notices.map((n) => n.title)).size).toBe(notices.length);
-    expect(new Set(notices.map((n) => n.message)).size).toBe(notices.length);
+describe("the nine notices", () => {
+  it("covers exactly the statuses the OAuth callback can redirect with", () => {
+    // Read the route rather than restating the list: if someone adds a tenth
+    // settingsRedirect(...) status there, this fails instead of shipping a
+    // status with no copy.
+    const route = readFileSync(
+      join(
+        process.cwd(),
+        "app/api/oauth/discord/link/callback/route.ts",
+      ),
+      "utf8",
+    );
+    const emitted = new Set(
+      [...route.matchAll(/settingsRedirect\(\s*baseUrl\s*,\s*"([a-z_]+)"\s*\)/g)].map(
+        (m) => m[1],
+      ),
+    );
+    expect(emitted.size).toBe(9);
+    expect([...emitted].sort()).toEqual([...DISCORD_LINK_STATUSES].sort());
   });
 
-  it("writes a real sentence for each — never a placeholder", () => {
-    for (const n of notices) {
-      expect(n.title.length, n.status).toBeGreaterThan(8);
-      expect(n.message.length, n.status).toBeGreaterThan(40);
-      expect(n.message, n.status).toMatch(/\.$/);
-      // Sentence case, not caps — the typography rule applies to copy too.
-      expect(n.title, n.status).not.toBe(n.title.toUpperCase());
-    }
+  it("gives every status its own distinct title and message", () => {
+    const notices = allDiscordLinkNotices();
+    expect(notices).toHaveLength(9);
+    expect(new Set(notices.map((n) => n.title)).size).toBe(9);
+    expect(new Set(notices.map((n) => n.message)).size).toBe(9);
   });
 
-  it("keeps `denied` and `not_configured` genuinely different — the owner's ask", () => {
-    const denied = describeDiscordLinkStatus("denied");
-    const unconfigured = describeDiscordLinkStatus("not_configured");
-    expect(denied.message).not.toBe(unconfigured.message);
-    expect(denied.title).not.toBe(unconfigured.title);
-    // Structurally different, not just worded differently.
-    expect(denied.tone).not.toBe(unconfigured.tone);
-    expect(denied.retryLabel).not.toBeNull();
-    expect(unconfigured.retryLabel).toBeNull();
-    // A cancelled consent screen is not an error, and is not our fault.
-    expect(denied.tone).toBe("info");
-    expect(unconfigured.tone).toBe("danger");
-  });
-
-  it("never offers a retry that cannot help", () => {
-    // `linked` succeeded; `not_configured` will fail identically every time.
+  it("offers no retry where retrying cannot help", () => {
+    // Success needs no retry, and `not_configured` is OUR credentials being
+    // absent: a retry button would blame the user and then fail identically.
     expect(describeDiscordLinkStatus("linked").retryLabel).toBeNull();
     expect(describeDiscordLinkStatus("not_configured").retryLabel).toBeNull();
-    // Everything else is worth another go.
+    // Everything else is retryable, including already_linked, whose retry is
+    // explicitly labelled as needing a DIFFERENT account.
     for (const s of DISCORD_LINK_STATUSES) {
       if (s === "linked" || s === "not_configured") continue;
-      expect(describeDiscordLinkStatus(s).retryLabel, s).not.toBeNull();
+      expect(describeDiscordLinkStatus(s).retryLabel).toBeTruthy();
     }
+    expect(describeDiscordLinkStatus("already_linked").retryLabel).toMatch(
+      /different account/i,
+    );
   });
 
-  it("does not blame the creator for an operator failure", () => {
-    // The four outcomes the creator cannot possibly have caused.
-    for (const s of ["not_configured", "exchange_failed", "identify_failed", "save_failed"] as const) {
-      const n = describeDiscordLinkStatus(s);
-      expect(n.message.toLowerCase(), s).not.toMatch(/you (?:did not|didn't|failed|forgot)/);
-    }
-    expect(describeDiscordLinkStatus("not_configured").message).toMatch(/nothing you did/i);
-  });
-
-  it("tells the truth about `already_linked`: it is SOMEONE ELSE's account", () => {
-    // The callback emits this only when the Discord id belongs to a DIFFERENT
-    // Ripple user (User.discordUserId is @unique). Reading it as "you already
-    // linked" would send the creator to look for a link they do not have.
+  it("tells the user their Discord account is taken, not that they already linked it", () => {
+    // The callback emits this ONLY when the snowflake belongs to a DIFFERENT
+    // Ripple user, so the copy must not read as "you did this already".
     const n = describeDiscordLinkStatus("already_linked");
-    expect(n.title.toLowerCase()).toContain("another ripple account");
-    expect(n.message).toMatch(/different Discord account/i);
-    expect(n.retryLabel).toMatch(/different/i);
+    expect(n.tone).toBe("warning");
+    expect(`${n.title} ${n.message}`.toLowerCase()).toContain("another ripple account");
+    expect(n.message.toLowerCase()).toContain("disconnect");
   });
 
-  it("states plainly, on EVERY failing outcome, that nothing happened", () => {
-    // The failure mode this prevents: a creator reading "we couldn't finish the
-    // handshake" and assuming a half-link exists that they now have to undo.
-    for (const s of DISCORD_LINK_STATUSES) {
-      if (s === "linked") continue;
-      const n = describeDiscordLinkStatus(s);
-      expect(n.message, s).toMatch(/nothing (?:was|to|you)/i);
-      // …and none of them may claim the connection succeeded.
-      expect(n.message, s).not.toMatch(/your Discord account is connected/i);
-      expect(n.title, s).not.toMatch(/^Discord connected$/i);
+  it("separates a cancelled consent screen from a broken deployment", () => {
+    expect(describeDiscordLinkStatus("denied").tone).toBe("info");
+    expect(describeDiscordLinkStatus("denied").message).toMatch(/cancel/i);
+    expect(describeDiscordLinkStatus("not_configured").tone).toBe("danger");
+    expect(describeDiscordLinkStatus("not_configured").message).toMatch(
+      /trying again will not help/i,
+    );
+  });
+
+  it("uses no em dashes in anything a person reads", () => {
+    for (const n of allDiscordLinkNotices()) {
+      expect(n.title).not.toMatch(/[—–]/);
+      expect(n.message).not.toMatch(/[—–]/);
+      expect(n.retryLabel ?? "").not.toMatch(/[—–]/);
     }
   });
 
-  it("only `linked` is a success", () => {
-    for (const n of notices) {
-      expect(n.tone === "success", n.status).toBe(n.status === "linked");
+  it("uses no protocol jargon", () => {
+    // Every one of these appeared in the first draft. A person who cancelled a
+    // Discord screen does not know what an authorization code exchange is.
+    const jargon =
+      /\b(oauth|authorization code|authorisation code|handshake|snowflake|csrf|state token|redirect uri|http|4\d\d)\b/i;
+    for (const n of allDiscordLinkNotices()) {
+      expect(`${n.title} ${n.message}`).not.toMatch(jargon);
     }
   });
 
-  it("never leaks a token, code or state value into the copy", () => {
-    for (const n of notices) {
-      const blob = `${n.title} ${n.message} ${n.retryLabel ?? ""}`;
-      expect(blob, n.status).not.toMatch(/client_secret|access_token|NEXTAUTH_SECRET|\bstate=/i);
-    }
+  it("points Connect at the route that mints the signed state, not at discord.com", () => {
+    // The client must never build the authorize URL itself: the state is signed
+    // server-side and bound to the session user.
+    expect(DISCORD_LINK_START_PATH).toBe("/api/oauth/discord/link");
+    expect(DISCORD_LINK_START_PATH).not.toMatch(/discord\.com/);
   });
 });

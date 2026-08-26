@@ -11,8 +11,12 @@
  *   1. one incident renders as ONE row that states how many alerts it folds;
  *   2. a CRITICAL group is visually distinguishable from an ERROR one — the
  *      group list sorts worst-severity-first, so if CRITICAL renders
- *      identically to ERROR (it used to: same icon, same
- *      `text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)]`) that ranking is invisible.
+ *      identically to ERROR (it used to: same icon, same tinted danger
+ *      plate) that ranking is invisible. Retargeted for the RIPPLE x LINEAR
+ *      redesign: the chips now carry --color-danger via a token, so the
+ *      assertions name the token, not a Tailwind palette shade. The property
+ *      under test (CRITICAL filled, ERROR tinted, the two never equal) is
+ *      unchanged.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
@@ -160,17 +164,10 @@ describe("AlertGroupCard", () => {
 
     // The regression this guards: the two were byte-identical.
     expect(criticalClass).not.toBe(errorClass);
-    // CRITICAL is the only FILLED chip in the scale — the solid crimson
-    // destructive fill rather than the 10% tint every other severity uses.
-    //
-    // The tint MUST be spelled as a color-mix() arbitrary value, not
-    // `bg-[var(--color-danger)]/10`: Tailwind 3.4 emits no rule at all for an
-    // opacity modifier on an arbitrary var() colour, so that spelling silently
-    // renders a transparent chip. Verified against the compiled stylesheet.
-    expect(criticalClass).toMatch(/bg-\[var\(--danger-fill\)\]/);
-    expect(errorClass).toMatch(
-      /bg-\[color-mix\(in_srgb,var\(--color-danger\)_10%,transparent\)\]/,
-    );
+    // CRITICAL is the only FILLED chip in the scale — a solid background
+    // rather than the /10 tint every other severity uses.
+    expect(criticalClass).toMatch(/bg-\[var\(--color-danger\)\]/);
+    expect(errorClass).toMatch(/bg-\[color-mix\([^\]]*--color-danger/);
   });
 
   it("marks a fully-resolved group resolved and dims it", () => {

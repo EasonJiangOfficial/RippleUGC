@@ -134,33 +134,33 @@ const SEVERITY_META: Record<
   // CRITICAL is deliberately the ONLY filled chip in the scale. Everything else
   // is a soft tint of its hue, so the eye lands on a critical row first.
   //
-  // It used to be byte-identical to ERROR (same icon, same danger tint),
-  // which made the two indistinguishable in the feed. That is
+  // It used to be byte-identical to ERROR (same icon, same tinted danger
+  // plate), which made the two indistinguishable in the feed. That is
   // load-bearing now that rows are GROUPED: a group reports the WORST severity
   // it folds and the list sorts worst-first, so if CRITICAL renders like ERROR
   // the entire ranking is invisible and the owner has to read every line.
   CRITICAL: {
     label: "Critical",
     icon: AlertOctagon,
-    tone: "bg-[var(--danger-fill)] text-[var(--danger-fill-label)]",
+    tone: "text-white bg-[var(--color-danger)]",
     ringTone: "ring-[color-mix(in_srgb,var(--color-danger)_40%,transparent)]",
   },
   ERROR: {
     label: "Error",
     icon: AlertCircle,
-    tone: "text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)]",
+    tone: "text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)]",
     ringTone: "ring-[color-mix(in_srgb,var(--color-danger)_20%,transparent)]",
   },
   WARN: {
     label: "Warn",
     icon: AlertTriangle,
-    tone: "text-[var(--color-warning)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)]",
+    tone: "text-[var(--color-warning)] bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)]",
     ringTone: "ring-[color-mix(in_srgb,var(--color-warning)_20%,transparent)]",
   },
   INFO: {
     label: "Info",
     icon: Info,
-    tone: "text-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]",
+    tone: "text-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)]",
     ringTone: "ring-[color-mix(in_srgb,var(--color-primary)_20%,transparent)]",
   },
 };
@@ -457,8 +457,8 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
             <span
               className={`inline-flex items-center justify-center h-8 w-8 rounded-md ${
                 hasRed
-                  ? "bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] text-[var(--color-danger)]"
-                  : "bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-[var(--color-warning)]"
+                  ? "bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)]"
+                  : "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]"
               }`}
             >
               <Flame className="h-4 w-4" />
@@ -480,7 +480,7 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
                   onClick={() =>
                     onDrill({ severity: ["CRITICAL"], sources: [], state: "open" })
                   }
-                  className="text-[11px] inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] text-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] transition font-mono tabular-nums"
+                  className="text-[11px] inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] transition font-mono tabular-nums"
                 >
                   <AlertOctagon className="h-3 w-3" />
                   {summary.openCritical} open critical
@@ -493,7 +493,7 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
                       state: "open",
                     })
                   }
-                  className="text-[11px] inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-[var(--color-warning)] hover:bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] transition font-mono tabular-nums"
+                  className="text-[11px] inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] hover:bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] transition font-mono tabular-nums"
                 >
                   <Activity className="h-3 w-3" />
                   {summary.activeAnomalyCount} active{" "}
@@ -539,8 +539,8 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
       {/* Error RATE over time */}
       <Card className="p-5">
         <div className="flex items-center gap-2 mb-4">
-          <Activity className="h-4 w-4 text-[var(--color-danger)]" />
-          <h3 className="text-sm font-semibold text-themed">Error rate</h3>
+          <Activity className="h-4 w-4 text-themed-dim" />
+          <h3 className="text-caption text-themed">Error rate</h3>
           <span className="text-[11px] text-themed-dim">occurrences / hour</span>
         </div>
         {rateHasData ? (
@@ -595,7 +595,7 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
       <Card className="p-5">
         <div className="flex items-center gap-2 mb-4">
           <BarChart3 className="h-4 w-4 text-themed-dim" />
-          <h3 className="text-sm font-semibold text-themed">Error areas</h3>
+          <h3 className="text-caption text-themed">Error areas</h3>
           <span className="text-[11px] text-themed-dim">by source · click to filter the feed</span>
         </div>
         {topSources.length > 0 ? (
@@ -641,7 +641,7 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
         <div className="flex items-center justify-between gap-2 mb-4 flex-wrap">
           <div className="flex items-center gap-2">
             <Layers className="h-4 w-4 text-themed-dim" />
-            <h3 className="text-sm font-semibold text-themed">Error types</h3>
+            <h3 className="text-caption text-themed">Error types</h3>
             <span className="text-[11px] text-themed-dim">click a row to drill into the feed</span>
           </div>
           <button
@@ -775,12 +775,12 @@ function AlertRowCard({
               </span>
             )}
             {r.reopenCount > 0 && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-[var(--color-warning)] font-mono tabular-nums">
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] font-mono tabular-nums">
                 reopened ×{r.reopenCount}
               </span>
             )}
             {isResolved && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] text-[var(--color-success)]">
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]">
                 resolved
               </span>
             )}
@@ -818,7 +818,7 @@ function AlertRowCard({
               <ChevronRight className="h-3 w-3" />
               context
             </summary>
-            <pre className="text-[10px] text-themed font-mono whitespace-pre-wrap break-all max-h-64 overflow-y-auto bg-black/5 dark:bg-white/5 rounded p-2 mt-1">
+            <pre className="text-[10px] text-themed font-mono whitespace-pre-wrap break-all max-h-64 overflow-y-auto bg-[var(--surface-hover)] rounded p-2 mt-1">
               {JSON.stringify(r.context, null, 2)}
             </pre>
           </details>
@@ -842,7 +842,7 @@ function AlertRowCard({
               <button
                 onClick={() => void onResolve(r.id)}
                 disabled={resolvingId === r.id}
-                className="text-xs inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] text-[var(--color-success)] hover:bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] transition disabled:opacity-50"
+                className="text-xs inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)] hover:bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] transition disabled:opacity-50"
               >
                 {resolvingId === r.id ? (
                   <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />
@@ -964,13 +964,13 @@ export function AlertGroupCard({
               ×{group.occurrenceCount.toLocaleString()}
             </span>
             {fullyResolved ? (
-              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] text-[var(--color-success)]">
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]">
                 resolved
               </span>
             ) : (
               stateFilter === "all" &&
               group.openCount < group.alertCount && (
-                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-[var(--color-warning)] font-mono tabular-nums">
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] font-mono tabular-nums">
                   {group.openCount} open
                 </span>
               )
@@ -1201,8 +1201,8 @@ export default function AdminSystemHealthTab() {
       <Card className="p-5">
         <div className="flex items-start justify-between gap-3 mb-4 flex-wrap">
           <div>
-            <h2 className="text-base font-semibold text-themed flex items-center gap-2">
-              <AlertOctagon className="h-4 w-4 text-[var(--color-danger)]" />
+            <h2 className="text-body-sm text-themed flex items-center gap-2">
+              <AlertOctagon className="h-4 w-4 text-themed-dim" />
               System Health
             </h2>
             <p className="text-xs text-themed-muted mt-1">
@@ -1416,8 +1416,8 @@ export default function AdminSystemHealthTab() {
 
       {/* ── Feedback (merged from the retired standalone Feedback tab) ─── */}
       <div className="border-t border-[var(--glass-border)] pt-6 mt-2">
-        <h2 className="text-base font-semibold text-themed flex items-center gap-2 mb-4">
-          <MessageSquare className="h-4 w-4 text-[var(--color-primary)]" />
+        <h2 className="text-body-sm text-themed flex items-center gap-2 mb-4">
+          <MessageSquare className="h-4 w-4 text-themed-dim" />
           Feedback
         </h2>
         <AdminFeedbackTab />

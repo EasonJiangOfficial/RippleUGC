@@ -1,316 +1,332 @@
 /**
- * Tests for lib/inspiration/ask-proposal.ts — the server-held proposal store.
+ * ASK PROPOSALS — the agent's one action, and the rules that make it safe.
  *
- * Uses an in-memory fake implementing the subset of ioredis this module uses
- * (`get` + `set` with EX/NX). TTLs are tracked as absolute deadlines against a
- * fake clock so expiry can be tested without waiting an hour.
+ * The owner asked the research agent twice to add rows to their planner and got
+ * a set of manual instructions both times. These tests pin the properties that
+ * make "the agent can act" survivable:
  *
- * The load-bearing case is `double confirm`: it is the one that mints duplicate
- * planner rows if it is wrong.
+ *   1. A PROPOSAL WRITES NOTHING. Creating one touches Redis and nothing else.
+ *   2. ONE `batchRunId`, MINTED ONCE. It is what makes a second Confirm press
+ *      return the ORIGINAL rows instead of a second set, so it must be STABLE
+ *      across reads and must never be re-minted per attempt.
+ *   3. AN EXPIRED PROPOSAL FAILS CLOSED — including when Redis is the thing
+ *      that failed, and including for the wrong owner.
+ *   4. OVER-CAP IS REFUSED AS ONE THING, never truncated.
+ *   5. A PROPOSAL REQUEST STILL RETRIEVES — it is not a link-only ask (#1420).
+ *   6. A TIME WORD IN A PROPOSAL REQUEST STILL FILTERS the query (#1424).
  */
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 
-// ── In-memory fake ioredis ──────────────────────────────────────────────────
-class FakeRedis {
-  /** key → { value, expiresAtMs } */
-  store = new Map<string, { value: string; expiresAtMs: number }>();
-  now = 1_000_000;
-  /** Set to an Error to make every command throw (simulated outage). */
-  failWith: Error | null = null;
+const { redisSetMock, redisGetMock } = vi.hoisted(() => ({
+  redisSetMock: vi.fn(),
+  redisGetMock: vi.fn(),
+}));
 
-  private live(key: string) {
-    const e = this.store.get(key);
-    if (!e) return null;
-    if (e.expiresAtMs <= this.now) {
-      this.store.delete(key);
-      return null;
-    }
-    return e;
-  }
+vi.mock("@/lib/rate-limit", () => ({
+  sharedRedis: () => ({ set: redisSetMock, get: redisGetMock }),
+}));
 
-  async get(key: string): Promise<string | null> {
-    if (this.failWith) throw this.failWith;
-    return this.live(key)?.value ?? null;
-  }
-
-  async set(
-    key: string,
-    value: string,
-    _ex?: "EX",
-    ttlSec?: number,
-    nx?: "NX",
-  ): Promise<"OK" | null> {
-    if (this.failWith) throw this.failWith;
-    if (nx === "NX" && this.live(key)) return null;
-    this.store.set(key, { value, expiresAtMs: this.now + (ttlSec ?? 0) * 1000 });
-    return "OK";
-  }
-
-  /** Test helper: advance the fake clock. */
-  advanceSec(sec: number) {
-    this.now += sec * 1000;
-  }
-}
-
-const fake = new FakeRedis();
-vi.mock("@/lib/rate-limit", () => ({ sharedRedis: () => fake }));
+// ⛳ Prisma is mocked with NOTHING BUT THROWING MEMBERS. The store must not
+// reach the database at all: a proposal is a suggestion, and any write here
+// would mean rows exist before the creator pressed anything.
+vi.mock("@/lib/prisma", () => ({
+  prisma: new Proxy(
+    {},
+    {
+      get() {
+        throw new Error("the proposal store must never touch Prisma");
+      },
+    },
+  ),
+}));
 
 import {
   createAskProposal,
   readAskProposal,
-  claimAskProposal,
-  markAskProposalApplied,
-  normalizeProposalPhase,
-  ASK_PROPOSAL_TTL_SECONDS,
-  ASK_PROPOSAL_CLAIM_TTL_SECONDS,
+  proposalSchedule,
   MAX_ASK_PROPOSAL_ROWS,
-  type AskProposalItem,
-  type AskProposalSummary,
+  ASK_PROPOSAL_TTL_SECONDS,
+  STALE_PROPOSAL_MESSAGE,
 } from "@/lib/inspiration/ask-proposal";
-import { CREATIVE_PHASES } from "@/lib/planner/creative-phase";
+import {
+  formatAskProposalMarker,
+  extractAskProposalMarker,
+} from "@/lib/inspiration/ask-intent";
+import { referencesSpecificVideos } from "@/lib/agent/ripple-agent-route";
+import { parseAskTimeWindow } from "@/lib/inspiration/ask-time";
 
-const OWNER = "user_owner";
+const NOW = new Date("2026-08-22T12:00:00.000Z");
 
-function items(n: number): Omit<AskProposalItem, "ref">[] {
-  return Array.from({ length: n }, (_, i) => ({
-    source: "PUBLIC_CREATOR_VIDEO" as const,
-    videoId: `vid_${i}`,
-    handle: `@creator${i}`,
-    thumbnailUrl: `https://cdn.example/${i}.jpg`,
-    postedAt: "2026-08-01T00:00:00.000Z",
-    hasScript: i % 2 === 0,
-  }));
+function item(n: number) {
+  return {
+    referenceType: "TREND_VIDEO" as const,
+    referenceId: `v${n}`,
+    handle: `creator${n}`,
+    thumbnailUrl: null,
+    postUrl: `https://tiktok.com/${n}`,
+    postedAt: null,
+    hasScript: false,
+  };
 }
 
-async function createOwned(n = 3) {
-  const res = await createAskProposal({ userId: OWNER, items: items(n) });
-  if (!res.ok) throw new Error(`create failed: ${res.reason}`);
-  return res.proposalId;
+/** The blob the store wrote, parsed back. */
+function writtenProposal() {
+  expect(redisSetMock).toHaveBeenCalledTimes(1);
+  return JSON.parse(redisSetMock.mock.calls[0]![1] as string);
 }
-
-const SUMMARY: AskProposalSummary = {
-  createdPostIds: ["post_a", "post_b"],
-  skippedRefs: ["ref_c"],
-};
 
 beforeEach(() => {
-  fake.store.clear();
-  fake.now = 1_000_000;
-  fake.failWith = null;
-  vi.restoreAllMocks();
-  vi.spyOn(console, "error").mockImplementation(() => {});
+  redisSetMock.mockReset().mockResolvedValue("OK");
+  redisGetMock.mockReset();
 });
 
-describe("createAskProposal", () => {
-  it("mints refs server-side as `${proposalId}:${i}`", async () => {
-    const id = await createOwned(3);
-    const got = await readAskProposal(id, OWNER);
-    expect(got.status).toBe("pending");
-    if (got.status !== "pending") return;
-    expect(got.proposal.items.map((it) => it.ref)).toEqual([
-      `${id}:0`,
-      `${id}:1`,
-      `${id}:2`,
+describe("a proposal writes nothing until it is confirmed", () => {
+  it("stores ONE Redis key with the one-hour TTL and touches no database", async () => {
+    const created = await createAskProposal({
+      userId: "u1",
+      items: [item(1), item(2)],
+      now: NOW,
+    });
+
+    expect(created).toEqual({ ok: true, proposalId: expect.any(String) });
+    expect(redisSetMock).toHaveBeenCalledTimes(1);
+    const [key, , ex, ttl] = redisSetMock.mock.calls[0]!;
+    expect(String(key)).toMatch(/^ask-proposal:/);
+    expect(ex).toBe("EX");
+    expect(ttl).toBe(ASK_PROPOSAL_TTL_SECONDS);
+    // The Prisma proxy above throws on ANY property access, so reaching the
+    // database would have rejected this call rather than reaching here.
+  });
+
+  it("mints refs and instants server-side; the caller supplies neither", async () => {
+    await createAskProposal({ userId: "u1", items: [item(1), item(2)], now: NOW });
+    const stored = writtenProposal();
+
+    expect(stored.items.map((i: { ref: string }) => i.ref)).toEqual([
+      `${stored.id}:0`,
+      `${stored.id}:1`,
     ]);
-  });
-
-  it("carries no script text — only hasScript", async () => {
-    const id = await createOwned(2);
-    const raw = await fake.get(`ask-proposal:${id}`);
-    expect(raw).not.toBeNull();
-    expect(raw!.toLowerCase()).not.toContain("transcript");
-    const parsed = JSON.parse(raw!);
-    for (const it of parsed.items) {
-      expect(Object.keys(it).sort()).toEqual(
-        ["handle", "hasScript", "postedAt", "ref", "source", "thumbnailUrl", "videoId"],
-      );
-    }
-  });
-
-  it("refuses over-cap rather than truncating", async () => {
-    const res = await createAskProposal({
-      userId: OWNER,
-      items: items(MAX_ASK_PROPOSAL_ROWS + 1),
-    });
-    expect(res).toEqual({ ok: false, reason: "too_many" });
-    expect(fake.store.size).toBe(0);
-  });
-
-  it("accepts exactly the cap", async () => {
-    const res = await createAskProposal({
-      userId: OWNER,
-      items: items(MAX_ASK_PROPOSAL_ROWS),
-    });
-    expect(res.ok).toBe(true);
-  });
-
-  it("refuses an empty proposal", async () => {
-    const res = await createAskProposal({ userId: OWNER, items: [] });
-    expect(res).toEqual({ ok: false, reason: "empty" });
+    // Default cadence is one a day, starting an hour out.
+    expect(stored.items[0].scheduledAt).toBe("2026-08-22T13:00:00.000Z");
+    expect(stored.items[1].scheduledAt).toBe("2026-08-23T13:00:00.000Z");
   });
 });
 
-describe("TTL", () => {
-  it("is readable just before the TTL and expired just after", async () => {
-    const id = await createOwned();
+describe("the batchRunId is minted ONCE and never changes", () => {
+  it("is stored on the blob, so every read of one proposal serves one identity", async () => {
+    await createAskProposal({ userId: "u1", items: [item(1)], now: NOW });
+    const stored = writtenProposal();
+    expect(stored.batchRunId).toEqual(expect.any(String));
+    expect(stored.batchRunId.length).toBeGreaterThan(0);
 
-    fake.advanceSec(ASK_PROPOSAL_TTL_SECONDS - 1);
-    expect((await readAskProposal(id, OWNER)).status).toBe("pending");
-
-    fake.advanceSec(2);
-    expect(await readAskProposal(id, OWNER)).toEqual({ status: "expired" });
+    // Two reads of the same blob — the value a second Confirm press would send.
+    redisGetMock.mockResolvedValue(JSON.stringify(stored));
+    const first = await readAskProposal(stored.id, "u1");
+    const second = await readAskProposal(stored.id, "u1");
+    expect(first.status).toBe("pending");
+    expect(second.status).toBe("pending");
+    // The union narrows on `kind`: only an ADD proposal has an idempotency key,
+    // and a removal deliberately has none (delete is idempotent by nature).
+    const runIdOf = (l: Awaited<ReturnType<typeof readAskProposal>>) =>
+      l.status === "pending" && l.proposal.kind === "add"
+        ? l.proposal.batchRunId
+        : null;
+    expect(runIdOf(first)).toBe(stored.batchRunId);
+    expect(runIdOf(second)).toBe(stored.batchRunId);
   });
 
-  it("an expired proposal cannot be claimed", async () => {
-    const id = await createOwned();
-    fake.advanceSec(ASK_PROPOSAL_TTL_SECONDS + 1);
-    expect(await claimAskProposal(id, OWNER)).toEqual({ status: "expired" });
+  it("gives two SEPARATE proposals two different ids — a fresh ask must get fresh rows", async () => {
+    await createAskProposal({ userId: "u1", items: [item(1)], now: NOW });
+    const a = writtenProposal();
+    redisSetMock.mockClear();
+    await createAskProposal({ userId: "u1", items: [item(1)], now: NOW });
+    const b = writtenProposal();
+    expect(b.batchRunId).not.toBe(a.batchRunId);
   });
 });
 
-describe("ownership", () => {
-  it("a different user reads not-found, not forbidden", async () => {
-    const id = await createOwned();
-    // Identical to the missing/expired answer — the id space must not be
-    // enumerable by watching which error comes back.
-    expect(await readAskProposal(id, "user_other")).toEqual({ status: "expired" });
-    expect(await readAskProposal("no-such-id", "user_other")).toEqual({
+describe("an expired proposal refuses, and refuses the same way every time", () => {
+  it("a missing key is expired", async () => {
+    redisGetMock.mockResolvedValue(null);
+    expect(await readAskProposal("gone", "u1")).toEqual({ status: "expired" });
+  });
+
+  it("REDIS BEING DOWN is expired — this read fails CLOSED, unlike checkRateLimit", async () => {
+    redisGetMock.mockRejectedValue(new Error("ECONNREFUSED"));
+    expect(await readAskProposal("p1", "u1")).toEqual({ status: "expired" });
+  });
+
+  it("unreadable JSON is expired, never a partially trusted blob", async () => {
+    redisGetMock.mockResolvedValue("{not json");
+    expect(await readAskProposal("p1", "u1")).toEqual({ status: "expired" });
+  });
+
+  it("a DIFFERENT user is expired, indistinguishably — the id space stays unenumerable", async () => {
+    await createAskProposal({ userId: "u1", items: [item(1)], now: NOW });
+    redisGetMock.mockResolvedValue(JSON.stringify(writtenProposal()));
+    expect(await readAskProposal("p1", "someone-else")).toEqual({
       status: "expired",
     });
   });
 
-  it("a different user cannot claim, and does not consume the owner's claim", async () => {
-    const id = await createOwned();
-    expect(await claimAskProposal(id, "user_other")).toEqual({ status: "expired" });
-    // The owner's confirm still works — the intruder must not have taken the lock.
-    expect((await claimAskProposal(id, OWNER)).status).toBe("claimed");
-  });
-});
-
-describe("double confirm", () => {
-  it("two CONCURRENT confirms: exactly one claims, the other applies nothing", async () => {
-    const id = await createOwned();
-    const [a, b] = await Promise.all([
-      claimAskProposal(id, OWNER),
-      claimAskProposal(id, OWNER),
-    ]);
-    const claimed = [a, b].filter((r) => r.status === "claimed");
-    expect(claimed).toHaveLength(1);
-    expect([a, b].find((r) => r.status !== "claimed")).toEqual({
-      status: "applying",
-    });
-  });
-
-  it("a second confirm AFTER the apply returns the recorded summary", async () => {
-    const id = await createOwned();
-    const first = await claimAskProposal(id, OWNER);
-    expect(first.status).toBe("claimed");
-    await markAskProposalApplied(id, SUMMARY);
-
-    const second = await claimAskProposal(id, OWNER);
-    expect(second).toEqual({ status: "applied", summary: SUMMARY });
-    // ...and the read path agrees, so the card renders the same result.
-    expect(await readAskProposal(id, OWNER)).toEqual({
-      status: "applied",
-      summary: SUMMARY,
-    });
-  });
-
-  it("N concurrent confirms hand exactly one caller the items to write", async () => {
-    const id = await createOwned(5);
-    const results = await Promise.all(
-      Array.from({ length: 8 }, () => claimAskProposal(id, OWNER)),
+  it("a blob with no batchRunId is expired — it could not be confirmed safely", async () => {
+    redisGetMock.mockResolvedValue(
+      JSON.stringify({ id: "p1", userId: "u1", items: [], createdAt: "x" }),
     );
-    expect(results.filter((r) => r.status === "claimed")).toHaveLength(1);
+    expect(await readAskProposal("p1", "u1")).toEqual({ status: "expired" });
   });
 
-  it("an abandoned claim self-heals after the claim TTL", async () => {
-    const id = await createOwned();
-    expect((await claimAskProposal(id, OWNER)).status).toBe("claimed");
-    // Winner crashed before markApplied.
-    expect((await claimAskProposal(id, OWNER)).status).toBe("applying");
-
-    fake.advanceSec(ASK_PROPOSAL_CLAIM_TTL_SECONDS + 1);
-    expect((await claimAskProposal(id, OWNER)).status).toBe("claimed");
+  it("the stale sentence says nothing was added AND offers the re-ask", () => {
+    expect(STALE_PROPOSAL_MESSAGE).toMatch(/nothing was added/i);
+    expect(STALE_PROPOSAL_MESSAGE).toMatch(/ask again/i);
   });
 });
 
-describe("fail closed", () => {
-  it("a Redis outage reads as expired, never as a usable proposal", async () => {
-    const id = await createOwned();
-    fake.failWith = new Error("ECONNREFUSED");
-
-    expect(await readAskProposal(id, OWNER)).toEqual({ status: "expired" });
-    expect(await claimAskProposal(id, OWNER)).toEqual({ status: "expired" });
+describe("the cap refuses the whole proposal", () => {
+  it(`refuses ${MAX_ASK_PROPOSAL_ROWS + 1} rows as ONE thing and stores nothing`, async () => {
+    const created = await createAskProposal({
+      userId: "u1",
+      items: Array.from({ length: MAX_ASK_PROPOSAL_ROWS + 1 }, (_, i) => item(i)),
+      now: NOW,
+    });
+    expect(created).toEqual({ ok: false, reason: "too_many" });
+    // ⛔ NOT truncated to 20. A card that silently dropped rows 21+ would not
+    // match what the answer said.
+    expect(redisSetMock).not.toHaveBeenCalled();
   });
 
-  it("a write that could not be stored reports unavailable, not a dead id", async () => {
-    fake.failWith = new Error("ECONNREFUSED");
-    const res = await createAskProposal({ userId: OWNER, items: items(2) });
-    expect(res).toEqual({ ok: false, reason: "unavailable" });
+  it("accepts exactly the cap", async () => {
+    const created = await createAskProposal({
+      userId: "u1",
+      items: Array.from({ length: MAX_ASK_PROPOSAL_ROWS }, (_, i) => item(i)),
+      now: NOW,
+    });
+    expect(created.ok).toBe(true);
   });
 
-  it("a corrupt blob reads as expired", async () => {
-    const id = await createOwned();
-    await fake.set(`ask-proposal:${id}`, "{not json", "EX", 3600);
-    expect(await readAskProposal(id, OWNER)).toEqual({ status: "expired" });
+  it("an empty proposal is refused rather than stored as a card with no rows", async () => {
+    expect(await createAskProposal({ userId: "u1", items: [], now: NOW })).toEqual({
+      ok: false,
+      reason: "empty",
+    });
   });
 
-  it("a corrupt summary reads as in-flight, never as pending", async () => {
-    const id = await createOwned();
-    await claimAskProposal(id, OWNER);
-    await fake.set(`ask-proposal:${id}:applied`, "{not json", "EX", 3600);
-    // "pending" here would invite a second apply.
-    expect(await readAskProposal(id, OWNER)).toEqual({ status: "applying" });
+  it("a Redis write failure hands back no id — a confirm button guaranteed to expire is worse than none", async () => {
+    redisSetMock.mockRejectedValue(new Error("down"));
+    expect(
+      await createAskProposal({ userId: "u1", items: [item(1)], now: NOW }),
+    ).toEqual({ ok: false, reason: "unavailable" });
   });
 });
 
-describe("normalizeProposalPhase — clamped, never refused", () => {
-  it.each([...CREATIVE_PHASES])("keeps %s", (phase) => {
-    expect(normalizeProposalPhase(phase)).toBe(phase);
+describe("the schedule the card prints is the schedule the press sends", () => {
+  it("two per day is twelve hours apart, starting an hour out", () => {
+    expect(proposalSchedule(3, 2, NOW)).toEqual([
+      "2026-08-22T13:00:00.000Z",
+      "2026-08-23T01:00:00.000Z",
+      "2026-08-23T13:00:00.000Z",
+    ]);
   });
 
-  it("is case-insensitive", () => {
-    expect(normalizeProposalPhase("posted")).toBe("POSTED");
-    expect(normalizeProposalPhase("Filming")).toBe("FILMING");
-    expect(normalizeProposalPhase("  editing  ")).toBe("EDITING");
+  it("a junk perDay becomes one a day rather than a divide-by-zero", () => {
+    expect(proposalSchedule(2, 0, NOW)).toEqual([
+      "2026-08-22T13:00:00.000Z",
+      "2026-08-23T13:00:00.000Z",
+    ]);
+    expect(proposalSchedule(2, Number.NaN, NOW)).toEqual([
+      "2026-08-22T13:00:00.000Z",
+      "2026-08-23T13:00:00.000Z",
+    ]);
   });
 
-  it.each(["SHIPPED", "DONE", "PUBLISHED", "???", "", 0, true, null, undefined, { phase: "POSTED" }])(
-    "clamps %j to NOT_STARTED instead of refusing",
-    (raw) => {
-      expect(normalizeProposalPhase(raw)).toBe("NOT_STARTED");
-    },
-  );
+  it("every instant is strictly increasing, so two rows can never collide", () => {
+    const slots = proposalSchedule(MAX_ASK_PROPOSAL_ROWS, 20, NOW);
+    for (let i = 1; i < slots.length; i += 1) {
+      expect(new Date(slots[i]!).getTime()).toBeGreaterThan(
+        new Date(slots[i - 1]!).getTime(),
+      );
+    }
+  });
 });
 
-describe("a Redis blob minted before phase existed still parses", () => {
-  it("reads pending, with the key absent, not as expired", async () => {
-    const id = "legacy-no-phase";
-    const blob = {
-      id,
-      userId: OWNER,
-      createdAt: "2026-08-01T00:00:00.000Z",
-      campaignId: null,
-      items: [
-        {
-          ref: `${id}:0`,
-          source: "TREND_VIDEO",
-          videoId: "trend-0",
-          handle: "@c0",
-          thumbnailUrl: null,
-          postedAt: null,
-          hasScript: true,
-        },
-      ],
-    };
-    expect(blob).not.toHaveProperty("phase");
-    await fake.set(`ask-proposal:${id}`, JSON.stringify(blob), "EX", 3600);
+describe("the proposal marker is an id, and it never reaches the reader's eyes", () => {
+  it("round-trips", () => {
+    const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    const answer = `Here are five.${formatAskProposalMarker(id)}`;
+    expect(extractAskProposalMarker(answer)).toEqual({
+      text: "Here are five.",
+      proposalId: id,
+    });
+  });
 
-    const got = await readAskProposal(id, OWNER);
-    expect(got.status).toBe("pending");
-    if (got.status !== "pending") return;
-    expect(got.proposal.phase).toBeUndefined();
-    expect(got.proposal.items).toHaveLength(1);
+  it("strips the marker even when the caller ignores the id", () => {
+    const answer = `Done.${formatAskProposalMarker(
+      "0F8FAD5B-D9CB-469F-A165-70867728950E",
+    )}`;
+    expect(extractAskProposalMarker(answer).text).toBe("Done.");
+    expect(extractAskProposalMarker(answer).text).not.toContain("ripple-proposal");
+  });
+
+  it("leaves an ordinary answer untouched", () => {
+    expect(extractAskProposalMarker("Just an answer.")).toEqual({
+      text: "Just an answer.",
+      proposalId: null,
+    });
+  });
+});
+
+describe("a proposal request is not a link-only ask (#1420) and still retrieves", () => {
+  const PROPOSAL_ASKS = [
+    "can you add 5 phrasly rows to my post planner with some viral reference videos attached from that niche from this week?",
+    "add these to my planner",
+    "plan me 3 rows from the best hooks this week",
+  ];
+
+  for (const q of PROPOSAL_ASKS) {
+    it(`retrieves for: ${q.slice(0, 48)}…`, () => {
+      expect(referencesSpecificVideos(q)).toBe(false);
+    });
+  }
+
+  // The owner's other ask — a pasted link AND a request to act. Since
+  // 2026-08-23 the reference wins: "add THIS video" is scoped to the video
+  // that was referenced, so retrieval is skipped and the planner row is built
+  // from it. The propose tool is still granted — worker/inspiration-ask.ts
+  // grants it on RESOLVED LINKS as well as on corpus citations, so scoping
+  // retrieval away never takes the ability to act with it.
+  it("an add-to-planner ask about a REFERENCED video is scoped to that video", () => {
+    expect(
+      referencesSpecificVideos(
+        "can you add this video in the planner as a phrasly video https://www.instagram.com/reel/abc123/",
+      ),
+    ).toBe(true);
+  });
+
+  it("still short-circuits a genuine transcript request, so this pin did not widen retrieval", () => {
+    expect(
+      referencesSpecificVideos(
+        "can you give me the transcript of this video https://www.instagram.com/reel/abc123/",
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("a time word in a proposal request still filters the query (#1424)", () => {
+  it('"from this week" states a window even inside an add-to-planner request', () => {
+    const resolved = parseAskTimeWindow(
+      "add 5 phrasly rows to my post planner with viral reference videos from this week",
+      { now: NOW, tzOffsetMinutes: 0 },
+    );
+    expect(resolved.stated).toBe(true);
+    expect(resolved.window).not.toBeNull();
+  });
+
+  it("a proposal request with no time word states none — the pin is the WORD, not the phrasing", () => {
+    expect(
+      parseAskTimeWindow("add these to my planner", {
+        now: NOW,
+        tzOffsetMinutes: 0,
+      }).stated,
+    ).toBe(false);
   });
 });

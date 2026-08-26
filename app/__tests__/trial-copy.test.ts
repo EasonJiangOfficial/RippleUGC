@@ -1,151 +1,87 @@
 /**
- * Trial copy must not drift from the constants that actually enforce it.
+ * NO SURFACE MAY RETYPE THE TRIAL'S NUMBER, AND NONE MAY MENTION DAYS.
  *
- * The defect this guards: `app/page.tsx` used to say "Not a countdown" while
- * `app/pricing/page.tsx` said "7-day free trial" while `lib/trial-gate.ts`
- * cut people off on day 7. Three hand-typed numbers, three different facts.
- * `app/trial-copy.ts` is now the one place the number is read from; this test
- * proves both pages actually consume it (rather than a fresh hardcoded literal)
- * and that its own number still matches the real enforcing constant.
- *
- * ═══ THE 7-DAY BOUND IS GONE (owner ruling, 2026-08-15) ════════════════════
- * Verbatim: *"for trial contradctions fix them it should be 5 free psots"*.
- * The assertions that used to pin `TRIAL_DAYS` against `TRIAL_DURATION_MS` are
- * INVERTED, not deleted: `TRIAL_DURATION_MS` still exists and still sets
- * `trialEndsAt` (now purely a "this account HAS a trial" marker), so the thing
- * worth pinning is that no copy surface renders a day count DERIVED from it.
+ * This is the guard that stops the 2026-08-15 contradictions coming back: five
+ * pages each hand-typed their own claim about when the trial ends, and the code
+ * enforced a sixth. Every user-facing trial string now comes from
+ * `app/trial-copy.ts`, and this file fails if one drifts back out.
  */
 import { readFileSync } from "node:fs";
-import { describe, it, expect } from "vitest";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
 import {
+  TRIAL_ENDED_HEADLINE,
   TRIAL_FREE_POSTS,
+  TRIAL_INCLUDES_SENTENCE,
   TRIAL_LIMIT_SENTENCE,
+  TRIAL_SHORT_LABEL,
   trialPostsRemaining,
   trialRemainingSentence,
-} from "../trial-copy";
-import { TRIAL_FREE_POSTS as GATE_TRIAL_FREE_POSTS } from "@/lib/trial-gate";
-// SERVER-SIDE ONLY IMPORT — see the "NOT IMPORTED" note in trial-copy.ts for
-// why the page copy itself can't pull this in. Tests run in Node, never in a
-// browser bundle, so importing it here is exactly the safe half of that split.
-import { TRIAL_DURATION_MS } from "@/lib/stripe";
+} from "@/app/trial-copy";
 
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const ROOT = join(__dirname, "..", "..");
+const read = (p: string) => readFileSync(join(ROOT, p), "utf8");
 
-describe("app/trial-copy.ts matches the real enforcing constants", () => {
-  it("TRIAL_FREE_POSTS is read from lib/trial-gate.ts, not retyped", () => {
-    expect(TRIAL_FREE_POSTS).toBe(GATE_TRIAL_FREE_POSTS);
-  });
+/** Every file that states the trial's bound to a user. */
+const COPY_SURFACES = [
+  "app/page.tsx",
+  "app/pricing/page.tsx",
+  "app/pricing/decide/page.tsx",
+  "components/layout/Sidebar.tsx",
+  "components/CompetitorComparisonTable.tsx",
+  "lib/help/system-prompt.ts",
+  "lib/notifications.ts",
+];
 
-  it("the shared sentence states the post bound, DERIVED not retyped", () => {
+describe("the trial's copy states one number and no deadline", () => {
+  it("the sentence names five posts and says out loud that there is no clock", () => {
     expect(TRIAL_LIMIT_SENTENCE).toContain(String(TRIAL_FREE_POSTS));
+    expect(TRIAL_LIMIT_SENTENCE.toLowerCase()).toContain("no time limit");
   });
 
-  // ⚠️ INVERTED, NOT DELETED. Was "TRIAL_DAYS matches lib/stripe.ts's
-  // TRIAL_DURATION_MS" and "the shared sentence states BOTH bounds and the
-  // first-to-hit rule". Both were correct for a trial with a clock. There
-  // isn't one, so the same facts now have to be asserted the other way round.
-  it("the sentence claims NO day bound and no first-to-hit rule", () => {
-    expect(TRIAL_LIMIT_SENTENCE).not.toMatch(/whichever comes first/i);
-    expect(TRIAL_LIMIT_SENTENCE).not.toMatch(/\d+[\s-]days?\b/i);
-    expect(TRIAL_LIMIT_SENTENCE).not.toMatch(/\bweeks?\b|\bexpires?\b/i);
-  });
-
-  it("no copy surface renders a day count derived from TRIAL_DURATION_MS", () => {
-    // `TRIAL_DURATION_MS` still exists and still stamps `trialEndsAt` — that is
-    // deliberate (the column is the "has a trial" marker). What must never
-    // return is a page turning it back into user-facing days.
-    const days = TRIAL_DURATION_MS / MS_PER_DAY;
-    expect(days).toBeGreaterThan(0); // it is still a real duration…
-    expect(TRIAL_LIMIT_SENTENCE).not.toContain(String(days)); // …and still unsaid.
-    // Stripped: the docblock legitimately NAMES `TRIAL_DURATION_MS` to explain
-    // why it is deliberately not consumed here. Only live source counts.
-    const copySource = stripComments(
-      readFileSync(new URL("../trial-copy.ts", import.meta.url), "utf8"),
-    );
-    expect(copySource).not.toMatch(/TRIAL_DURATION_MS/);
-    expect(copySource).not.toMatch(/TRIAL_DAYS/);
-  });
-});
-
-describe("the remaining-posts counter that replaced the countdown", () => {
-  it("counts down VIDEOS, derived from the constant", () => {
-    expect(trialPostsRemaining(0)).toBe(TRIAL_FREE_POSTS);
-    expect(trialPostsRemaining(3)).toBe(TRIAL_FREE_POSTS - 3);
-  });
-
-  it("clamps at zero — a racing double-post must not render a negative", () => {
-    expect(trialPostsRemaining(TRIAL_FREE_POSTS)).toBe(0);
-    expect(trialPostsRemaining(TRIAL_FREE_POSTS + 4)).toBe(0);
-  });
-
-  it("renders the owner's shape: 'N of your 5 free videos left'", () => {
-    expect(trialRemainingSentence(3)).toBe(`2 of your ${TRIAL_FREE_POSTS} free videos left`);
-  });
-
-  it("says something honest at zero rather than '0 left'", () => {
-    expect(trialRemainingSentence(TRIAL_FREE_POSTS)).toMatch(/posted all/i);
-    expect(trialRemainingSentence(99)).toMatch(/posted all/i);
-  });
-
-  it("never mentions days, at any value", () => {
-    for (let used = 0; used <= TRIAL_FREE_POSTS + 2; used++) {
-      expect(trialRemainingSentence(used)).not.toMatch(/day|week|expire/i);
+  it("no user-facing string promises days", () => {
+    for (const s of [
+      TRIAL_LIMIT_SENTENCE,
+      TRIAL_SHORT_LABEL,
+      TRIAL_INCLUDES_SENTENCE,
+      TRIAL_ENDED_HEADLINE,
+      trialRemainingSentence(0),
+      trialRemainingSentence(TRIAL_FREE_POSTS),
+    ]) {
+      expect(s.toLowerCase()).not.toMatch(/\bdays?\b/);
     }
   });
+
+  it("the remaining counter is clamped, so a racing double-post never renders a negative", () => {
+    expect(trialPostsRemaining(0)).toBe(TRIAL_FREE_POSTS);
+    expect(trialPostsRemaining(TRIAL_FREE_POSTS)).toBe(0);
+    expect(trialPostsRemaining(TRIAL_FREE_POSTS + 3)).toBe(0);
+    expect(trialRemainingSentence(TRIAL_FREE_POSTS - 2)).toBe(
+      `2 of your ${TRIAL_FREE_POSTS} free videos left`,
+    );
+  });
 });
 
-/**
- * A literal `\d+-day` / `\d+ days` / `\d+ videos` in one of these two page
- * sources is exactly how the original defect happened: a number typed by
- * hand instead of interpolated from `app/trial-copy.ts`. These regexes only
- * match digit LITERALS in the source text — `{TRIAL_FREE_POSTS}` is an
- * identifier, not a digit, so a page that correctly interpolates the shared
- * constant passes untouched.
- */
-// Comments discuss the trial's numbers at length (by design — see the
-// docblocks in app/page.tsx and app/trial-copy.ts) and must not trip this
-// scan; only rendered/live source counts. Mirrors the stripper in
-// lib/editor/__tests__/tax-form-privacy.test.ts.
-function stripComments(src: string): string {
-  return src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
-}
+describe("no trial surface has retyped a day count", () => {
+  it.each(COPY_SURFACES)("%s never says '7-day trial' or 'N days ... trial'", (file) => {
+    const src = read(file);
+    expect(src).not.toMatch(/7[\s-]?day free trial/i);
+    expect(src).not.toMatch(/7[\s-]?day trial/i);
+    expect(src).not.toMatch(/free trial (expires|ends) in/i);
+    expect(src).not.toMatch(/days? of full Max access/i);
+    expect(src).not.toMatch(/left in free trial/i);
+  });
+});
 
-describe("no page hardcodes a trial number that could disagree with the constants", () => {
-  const pages = [
-    ["app/page.tsx", readFileSync(new URL("../page.tsx", import.meta.url), "utf8")],
-    [
-      "app/pricing/page.tsx",
-      readFileSync(new URL("../pricing/page.tsx", import.meta.url), "utf8"),
-    ],
-  ] as const;
-
-  const DAY_LITERAL = /\d+[\s-]day/i;
-  const VIDEO_COUNT_LITERAL = /\b\d+\s+(?:free\s+)?(?:posted\s+)?videos?\b/i;
-
-  it.each(pages)("%s has no hardcoded '<N>-day' / '<N> days' claim", (name, source) => {
-    expect(stripComments(source)).not.toMatch(DAY_LITERAL);
+describe("the enforcement module and the copy cannot disagree", () => {
+  it("app/trial-copy.ts re-exports the SAME constant lib/trial-gate.ts enforces", async () => {
+    const gate = await import("@/lib/trial-gate");
+    expect(TRIAL_FREE_POSTS).toBe(gate.TRIAL_FREE_POSTS);
   });
 
-  it.each(pages)("%s has no hardcoded '<N> videos' trial claim", (name, source) => {
-    expect(stripComments(source)).not.toMatch(VIDEO_COUNT_LITERAL);
-  });
-
-  it.each(pages)("%s imports the shared trial-copy constants", (name, source) => {
-    expect(source).toMatch(/from "@\/app\/trial-copy"/);
-  });
-
-  it.each(pages)("%s renders the shared TRIAL_LIMIT_SENTENCE", (name, source) => {
-    expect(source).toMatch(/\{TRIAL_LIMIT_SENTENCE\}/);
-  });
-
-  // ⚠️ INVERTED, NOT DELETED. Was "app/page.tsx no longer claims the trial is
-  // not a countdown" — true while there WAS a clock. There isn't one now, so
-  // the claim is honest and the assertion that matters is the opposite: no
-  // trial-copy surface may reintroduce a countdown promise.
-  it.each(pages)("%s makes no day-bound or countdown claim at all", (name, source) => {
-    const live = stripComments(source);
-    expect(live).not.toMatch(/whichever comes first/i);
-    expect(live).not.toMatch(/days? (?:left|remaining)/i);
-    expect(live).not.toMatch(/trial (?:expires|ends) in\b/i);
+  it("lib/trial-gate.ts contains no comparison of a trial date to now", () => {
+    const src = read("lib/trial-gate.ts");
+    // The whole class of bug: `trialEndsAt.getTime() > Date.now()`.
+    expect(src).not.toMatch(/trialEndsAt[\s\S]{0,40}(getTime\(\)\s*[<>]|Date\.now)/);
   });
 });

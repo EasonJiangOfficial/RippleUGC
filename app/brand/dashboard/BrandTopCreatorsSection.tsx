@@ -34,9 +34,7 @@ import {
   CustomRangePicker,
   SegmentedTabs,
 } from "@/components/dashboard/RangeControls";
-import { Avatar } from "@/components/ui/Avatar";
-import { CardError, CardPager, PagerError } from "./card-chrome";
-import { getPlatformProfileUrl } from "@/lib/platform-display";
+import { getPlatformProfileUrl, formatHandle } from "@/lib/platform-display";
 import type {
   TopCreator,
   TopCreatorAccount,
@@ -55,6 +53,7 @@ import {
   fmtCompact,
   PLATFORM_LABELS,
 } from "@/app/community/dashboard/charts/chart-kit";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 /**
  * Fetch one page of top creators. The PARENT owns the network call (it knows
@@ -175,7 +174,7 @@ export function BrandTopCreators({ fetchTopCreators }: BrandTopCreatorsProps) {
   const subtitle =
     total != null
       ? `Ranked by views · ${total} total`
-      : "Ranked by views on your campaign";
+      : "Ranked by views on your UGC deal";
 
   return (
     <ChartCard
@@ -294,10 +293,11 @@ function accountChipParts(platform: TopCreatorAccount["platform"]): {
   if (platform === "FACEBOOK") {
     return { Icon: FacebookIcon, tint: "text-[var(--chart-facebook)]" };
   }
-  // The tint colours TEXT as well as the glyph, so it can't be
-  // `--chart-youtube` (a series colour, 3.76:1 on the light card — under the
-  // 4.5:1 body floor). Measured pair: 6.29:1 light, 6.46:1 dark.
-  return { Icon: YouTubeIcon, tint: "text-[var(--color-danger)]" };
+  // YouTube red is a PLATFORM identity, not a failure — --chart-youtube is
+  // the token for it, exactly as --chart-facebook is for the branch above.
+  // (Was `text-red-600 dark:text-red-400`, which read as an error tone and
+  // never flipped from a token.)
+  return { Icon: YouTubeIcon, tint: "text-[var(--chart-youtube)]" };
 }
 
 /**
@@ -315,7 +315,7 @@ function AccountHandle({ account }: { account: TopCreatorAccount }) {
   const inner = (
     <>
       <Icon className="h-3 w-3 shrink-0" />
-      <span className="truncate">@{account.username}</span>
+      <span className="truncate">{formatHandle(account.username)}</span>
     </>
   );
   if (!profileUrl) {
@@ -332,7 +332,7 @@ function AccountHandle({ account }: { account: TopCreatorAccount }) {
       href={profileUrl}
       target="_blank"
       rel="noopener noreferrer"
-      aria-label={`Open @${account.username} on ${
+      aria-label={`Open ${formatHandle(account.username)} on ${
         PLATFORM_LABELS[account.platform] ?? account.platform
       }`}
       className={`inline-flex min-w-0 items-center gap-1 font-mono text-micro normal-case transition-opacity duration-state ease-state hover:opacity-80 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${tint}`}
@@ -364,13 +364,12 @@ function TopCreatorRankedRow({
         {rank}
       </span>
 
-      {/* Avatar — the shared primitive (square plate + mono initials, V2.1);
-          it is aria-hidden because the name renders right beside it. */}
-      <Avatar
+      {/* Avatar. */}
+      <UserAvatar
+        image={creator.image}
         name={creator.name}
-        fallback={creator.email}
-        src={creator.image}
-        size={36}
+        alt={creator.name ?? "Creator"}
+        className="h-9 w-9 shrink-0 rounded-full"
       />
 
       {/* Identity: name · email · platform-handle chips. */}

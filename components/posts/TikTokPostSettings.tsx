@@ -21,6 +21,7 @@ import { useEffect, useState } from "react";
 import { AlertCircle } from "lucide-react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Toggle } from "@/components/ui/Toggle";
+import { formatHandle } from "@/lib/platform-display";
 
 export type TikTokPrivacyLevel =
   | "PUBLIC_TO_EVERYONE"
@@ -275,7 +276,7 @@ export function TikTokPostSettings({
     return (
       <div className="border border-themed rounded-xl p-3 flex items-center gap-2 text-sm text-themed-dim">
         <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
-        Loading TikTok account settings for @{username}…
+        Loading TikTok account settings for {formatHandle(username)}…
       </div>
     );
   }
@@ -285,10 +286,12 @@ export function TikTokPostSettings({
       <div className="border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] rounded-xl p-3 text-sm">
         <div className="flex items-center gap-2 text-[var(--color-danger)] font-medium mb-1">
           <AlertCircle className="w-4 h-4" />
-          TikTok settings unavailable for @{username}
+          TikTok settings unavailable for {formatHandle(username)}
         </div>
         <p className="text-themed-dim text-xs">
-          {error ?? "Unknown error"}. Reconnect this TikTok account to continue.
+          {error ?? "Unknown error"}. Try reconnecting this account. If the
+          error stays, the problem is on our side and reconnecting will not fix
+          it.
         </p>
       </div>
     );
@@ -326,7 +329,7 @@ export function TikTokPostSettings({
           </div>
           {info.creatorUsername && (
             <div className="text-xs text-themed-dim truncate">
-              @{info.creatorUsername}
+              {formatHandle(info.creatorUsername)}
             </div>
           )}
         </div>
@@ -580,7 +583,7 @@ export function TikTokPostSettings({
               </div>
             </label>
             {labelNotice && (
-              <div className="text-xs text-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] rounded-lg p-2">
+              <div className="text-xs text-[var(--link)] bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] rounded-lg p-2">
                 {labelNotice}
               </div>
             )}
@@ -621,7 +624,7 @@ export function TikTokDisclaimer({
             href="https://www.tiktok.com/legal/page/global/bc-policy/en"
             target="_blank"
             rel="noopener noreferrer"
-            className="text-[var(--color-primary)] hover:underline"
+            className="text-[var(--link)] hover:underline"
           >
             Branded Content Policy
           </a>
@@ -632,7 +635,7 @@ export function TikTokDisclaimer({
         href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en"
         target="_blank"
         rel="noopener noreferrer"
-        className="text-[var(--color-primary)] hover:underline"
+        className="text-[var(--link)] hover:underline"
       >
         Music Usage Confirmation
       </a>

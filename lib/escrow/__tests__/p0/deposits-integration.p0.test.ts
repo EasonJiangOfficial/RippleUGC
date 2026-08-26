@@ -24,7 +24,11 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 const mockRecordAlert = vi.hoisted(() => vi.fn(async () => {}));
-vi.mock("@/lib/alerts/record", () => ({ recordAlert: mockRecordAlert }));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: mockRecordAlert,
+  }),
+);
 
 // H4 is now wired (U2 round 2, bbb3abf2+): reverseSettledEscrowDeposit calls
 // the REAL lib/escrow/debt.ts recordBrandDebt against the SAME fake store

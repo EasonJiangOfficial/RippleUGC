@@ -8,9 +8,11 @@
  * GET /api/admin/impersonate/status whether a live act-as session is in
  * effect and who the target is.
  *
- * Visually DISTINCT from the amber read-only community ImpersonationBanner:
- * this one is rose/red (a full act-as session with mutations allowed deserves
- * the loudest treatment). The Exit button POSTs /api/admin/impersonate/exit,
+ * Visually DISTINCT from the read-only view-as / preview / student-view rows:
+ * this is the only shell banner on the DANGER tone, because it is the only one
+ * where mutations actually land on someone else's account. The three read-only
+ * modes share the warning tone (components/layout/BannerRow.tsx).
+ * The Exit button POSTs /api/admin/impersonate/exit,
  * which stamps the audit row's endedAt (server-side revocation) and clears
  * the cookie, then returns the admin to /admin.
  *
@@ -20,6 +22,7 @@
 import React, { useCallback, useState } from "react";
 import { ShieldAlert, LogOut } from "lucide-react";
 import { useAdminImpersonationStatus } from "@/lib/admin/use-admin-impersonation";
+import { BannerRow, BannerButton } from "@/components/layout/BannerRow";
 
 const EXIT_PATH = "/api/admin/impersonate/exit";
 const ADMIN_HOME = "/admin";
@@ -51,28 +54,23 @@ export function AdminImpersonationBanner() {
   if (!impersonating || !target) return null;
 
   return (
-    <div
-      role="status"
-      aria-live="polite"
-      className="fixed inset-x-0 top-0 z-[61] flex items-center justify-center gap-3 border-b border-[color-mix(in_srgb,var(--color-danger)_50%,transparent)] bg-rose-600 px-4 py-2 text-sm font-medium text-rose-50 shadow-md"
+    <BannerRow
+      tone="danger"
+      emphasis="identity"
+      icon={ShieldAlert}
+      testId="admin-impersonation-banner"
+      action={
+        <BannerButton type="button" onClick={handleExit} disabled={exiting}>
+          <LogOut className="h-3 w-3" aria-hidden="true" />
+          {exiting ? "Exiting\u2026" : "Exit"}
+        </BannerButton>
+      }
     >
-      <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
-      <span className="truncate">
-        Logged in as{" "}
-        <span className="font-semibold">
-          {target.name || target.email}
-        </span>{" "}
-        (admin session)
-      </span>
-      <button
-        type="button"
-        onClick={handleExit}
-        disabled={exiting}
-        className="ml-2 inline-flex items-center gap-1.5 rounded-md bg-rose-950/90 px-3 py-1 text-xs font-semibold text-rose-50 transition-colors hover:bg-rose-950 disabled:cursor-not-allowed disabled:opacity-60"
-      >
-        <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-        {exiting ? "Exiting…" : "Exit"}
-      </button>
-    </div>
+      Logged in as{" "}
+      <span className="font-medium text-themed">
+        {target.name || target.email}
+      </span>{" "}
+      (admin session)
+    </BannerRow>
   );
 }

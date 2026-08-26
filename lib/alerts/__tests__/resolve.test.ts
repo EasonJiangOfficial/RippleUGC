@@ -33,8 +33,8 @@ beforeEach(() => {
 describe("resolveAlert", () => {
   it("resolves ONLY the open row for the entity-scoped fingerprint, stamping resolvedAt + default resolvedBy", async () => {
     const count = await resolveAlert({
-      source: ALERT_SOURCES.CRON_ULTRA_LATE_BACKLOG,
-      code: ALERT_CODES.ULTRA_LATE_BACKLOG,
+      source: ALERT_SOURCES.CRON_CAPACITY_CHECK,
+      code: ALERT_CODES.CAPACITY_NEAR_LIMIT,
       entityType: "user",
       entityId: "creator-1",
     });
@@ -50,8 +50,8 @@ describe("resolveAlert", () => {
     // recordAlert opened (never a different creator's incident).
     expect(arg.where.fingerprint).toBe(
       computeFingerprint(
-        ALERT_SOURCES.CRON_ULTRA_LATE_BACKLOG,
-        ALERT_CODES.ULTRA_LATE_BACKLOG,
+        ALERT_SOURCES.CRON_CAPACITY_CHECK,
+        ALERT_CODES.CAPACITY_NEAR_LIMIT,
         "user",
         "creator-1",
       ),
@@ -59,13 +59,13 @@ describe("resolveAlert", () => {
     // Only-open filter → idempotent.
     expect(arg.where.resolvedAt).toBeNull();
     expect(arg.data.resolvedAt).toBeInstanceOf(Date);
-    expect(arg.data.resolvedBy).toBe(`auto/${ALERT_SOURCES.CRON_ULTRA_LATE_BACKLOG}`);
+    expect(arg.data.resolvedBy).toBe(`auto/${ALERT_SOURCES.CRON_CAPACITY_CHECK}`);
   });
 
   it("honors a custom resolvedBy audit label", async () => {
     await resolveAlert({
-      source: ALERT_SOURCES.CRON_ULTRA_LATE_BACKLOG,
-      code: ALERT_CODES.ULTRA_LATE_BACKLOG,
+      source: ALERT_SOURCES.CRON_CAPACITY_CHECK,
+      code: ALERT_CODES.CAPACITY_NEAR_LIMIT,
       entityType: "user",
       entityId: "creator-2",
       resolvedBy: "cron/ultra-late-backlog",
@@ -78,14 +78,14 @@ describe("resolveAlert", () => {
 
   it("different creators resolve DISTINCT fingerprints (no cross-creator close)", async () => {
     await resolveAlert({
-      source: ALERT_SOURCES.CRON_ULTRA_LATE_BACKLOG,
-      code: ALERT_CODES.ULTRA_LATE_BACKLOG,
+      source: ALERT_SOURCES.CRON_CAPACITY_CHECK,
+      code: ALERT_CODES.CAPACITY_NEAR_LIMIT,
       entityType: "user",
       entityId: "creator-A",
     });
     await resolveAlert({
-      source: ALERT_SOURCES.CRON_ULTRA_LATE_BACKLOG,
-      code: ALERT_CODES.ULTRA_LATE_BACKLOG,
+      source: ALERT_SOURCES.CRON_CAPACITY_CHECK,
+      code: ALERT_CODES.CAPACITY_NEAR_LIMIT,
       entityType: "user",
       entityId: "creator-B",
     });
@@ -99,8 +99,8 @@ describe("resolveAlert", () => {
   it("returns 0 when there is no open incident (idempotent no-op)", async () => {
     prismaMock.systemAlert.updateMany.mockResolvedValue({ count: 0 });
     const count = await resolveAlert({
-      source: ALERT_SOURCES.CRON_ULTRA_LATE_BACKLOG,
-      code: ALERT_CODES.ULTRA_LATE_BACKLOG,
+      source: ALERT_SOURCES.CRON_CAPACITY_CHECK,
+      code: ALERT_CODES.CAPACITY_NEAR_LIMIT,
       entityType: "user",
       entityId: "creator-3",
     });
@@ -110,8 +110,8 @@ describe("resolveAlert", () => {
   it("NEVER throws — a Prisma failure is swallowed and returns 0", async () => {
     prismaMock.systemAlert.updateMany.mockRejectedValue(new Error("db down"));
     const count = await resolveAlert({
-      source: ALERT_SOURCES.CRON_ULTRA_LATE_BACKLOG,
-      code: ALERT_CODES.ULTRA_LATE_BACKLOG,
+      source: ALERT_SOURCES.CRON_CAPACITY_CHECK,
+      code: ALERT_CODES.CAPACITY_NEAR_LIMIT,
       entityType: "user",
       entityId: "creator-4",
     });

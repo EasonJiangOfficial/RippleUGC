@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   todayLocalISODate,
   toDateTimeValue,
-  fromDateTimeValue,
+  toDateInputValue,
 } from "@/lib/date-only";
 
 describe("todayLocalISODate", () => {
@@ -33,15 +33,33 @@ describe("DateTimePicker bridge round-trip (no off-by-one)", () => {
   it("YYYY-MM-DD ⇄ YYYY-MM-DDT00:00 round-trips to the same day", () => {
     const v = "2026-06-28";
     expect(toDateTimeValue(v)).toBe("2026-06-28T00:00");
-    expect(fromDateTimeValue(toDateTimeValue(v))).toBe(v);
+    expect(toDateInputValue(toDateTimeValue(v))).toBe(v);
   });
 
   it("keeps only the date part even when the picker emits a time (e.g. 09:00)", () => {
-    expect(fromDateTimeValue("2026-06-28T09:00")).toBe("2026-06-28");
+    expect(toDateInputValue("2026-06-28T09:00")).toBe("2026-06-28");
   });
 
   it("preserves empty in both directions", () => {
     expect(toDateTimeValue("")).toBe("");
-    expect(fromDateTimeValue("")).toBe("");
+    expect(toDateInputValue("")).toBe("");
+  });
+});
+
+describe("toDateInputValue (the ONE slice, formerly copied four times)", () => {
+  it("slices a stored UTC-midnight ISO to the SAME day it names", () => {
+    // The three private copies this replaced were all fed values in this
+    // shape. A `new Date(...).toISOString()` round-trip here would show the
+    // previous day west of Greenwich; the string slice cannot.
+    expect(toDateInputValue("2026-07-20T00:00:00.000Z")).toBe("2026-07-20");
+  });
+
+  it("passes an already-date-only value straight through", () => {
+    expect(toDateInputValue("2026-07-20")).toBe("2026-07-20");
+  });
+
+  it("degrades null and undefined to \"\", not to \"null\"", () => {
+    expect(toDateInputValue(null)).toBe("");
+    expect(toDateInputValue(undefined)).toBe("");
   });
 });

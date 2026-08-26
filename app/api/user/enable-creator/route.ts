@@ -25,13 +25,13 @@
  *     stay null until the normal creator flow fills them in.
  *
  * PERMANENT MAX PLACEMENT (owner directive): a staff/owner who creates a creator
- * account should start on the MAX plan FOREVER, not a lapsing 7-day trial. On a
+ * account should start on the MAX plan FOREVER, not a spendable free trial. On a
  * qualifying enable with no deliberate billing anchor we write plan="MAX",
  * stripeSubscriptionId=DUAL_ACCOUNT_SUBSCRIPTION_ID (the non-Stripe sentinel,
  * handled everywhere like admin-override) and trialDecisionMade=true, so
  * effectivePlan resolves to MAX and NEVER demotes at trial-end. A REAL Stripe
  * payer keeps their billing untouched; an already operator-provisioned row
- * (a sentinel sub, or ULTRA/ADMIN) is left as-is so a grant is never clobbered
+ * (a sentinel sub, or ADMIN) is left as-is so a grant is never clobbered
  * or downgraded (see decideCreatorPlacement). The write is a WHERE-guarded
  * optimistic-lock `updateMany` so a concurrent Stripe webhook that installs a
  * real subscription between our read and this write can never be overwritten;
@@ -42,7 +42,7 @@
  * (lib/connected-account/trial-fingerprint.ts). A row whose connected socials
  * are fingerprinted to a different, non-paying first user — the exact state the
  * rail demotes on — is enabled FLAG-ONLY ("recycle-denied"): permanent MAX is
- * strictly stronger than the 7-day trial the rail revokes, so handing it to a
+ * strictly stronger than the free trial the rail revokes, so handing it to a
  * recycle-demoted throwaway would gut the rail. Legitimate previously-trialed
  * dual accounts (socials fingerprinted to THEMSELVES) are unaffected, and the
  * admin false-positive heal (trial-restore.ts re-points fingerprints) clears

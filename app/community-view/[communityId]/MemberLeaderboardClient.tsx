@@ -89,6 +89,9 @@ import type { DashboardWindow } from "@/lib/community/dashboard-types";
 // (lib/org/member-blocks.ts). Client-safe: pure data + pure functions.
 import { ANALYTICS_MASTER_BLOCK_KEYS } from "@/lib/org/member-blocks";
 import { MemberHeroKpiRow } from "./charts/MemberHeroKpiRow";
+import { StatTile, statTileGridClass } from "@/components/org/StatTile";
+import { UserAvatar } from "@/components/ui/UserAvatar";
+import { formatViewCount, formatCompactCount } from "@/lib/format-views";
 
 /**
  * The recharts-heavy money-free chart bundle (Trends · Creators · Content) is
@@ -116,9 +119,10 @@ const MemberDashboardCharts = dynamic(
 );
 
 function fmtNum(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return Math.round(n).toLocaleString();
+  if (n < 1_000) return Math.round(n).toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 function fmtPct(rate: number): string {
@@ -131,7 +135,99 @@ function fmtCadence(perWeek: number): string {
   return `${perWeek.toFixed(1)}/wk`;
 }
 
-/** One labelled metric in the viewer's own breakdown. */
+const AVATAR_SIZE: Record<8 | 10, string> = {
+  8: "w-8 h-8",
+  10: "w-10 h-10",
+};
+
+function Avatar({
+  name,
+  image,
+  size = 8,
+}: {
+  name: string | null;
+  image: string | null;
+  size?: 8 | 10;
+}) {
+  return (
+    <UserAvatar
+      image={image}
+      name={name}
+      alt={name ?? "Member"}
+      className={`${AVATAR_SIZE[size]} shrink-0 rounded-full`}
+    />
+  );
+}
+
+/**
+ * The defensive empty-community fallback for the hero band, for when the
+ * money-free dashboard bundle carries no `hero` block. It shows the SAME three
+ * metrics as `MemberHeroKpiRow`, so it renders the SAME shared `StatTile` — it
+ * used to be a local hand-rolled `StatCard` (a flat `surface-secondary` row
+ * with a 20px number and per-metric Tailwind text colours), which meant this
+ * one page shipped two different "Members" cards depending on which branch it
+ * took. It differs from `MemberHeroKpiRow` in exactly one way, deliberately:
+ * no delta, because this path has no windowed data to compute one from.
+ */
+function FallbackHeroRow({
+  hiddenBlocks,
+  totalMembers,
+  totalVideos,
+  totalViews,
+}: {
+  hiddenBlocks: ReadonlySet<string>;
+  totalMembers: number;
+  totalVideos: number;
+  totalViews: number;
+}) {
+  const tiles = [
+    {
+      key: "heroMembers",
+      label: "Members",
+      value: fmtNum(totalMembers),
+      icon: Users,
+      meaning: "people" as const,
+      caption: "current roster",
+    },
+    {
+      key: "heroVideos",
+      label: "Videos",
+      value: fmtNum(totalVideos),
+      icon: Video,
+      meaning: "content" as const,
+      caption: "all time",
+    },
+    {
+      key: "heroViews",
+      label: "Views",
+      value: fmtNum(totalViews),
+      icon: Eye,
+      meaning: "performance" as const,
+      caption: "all time",
+    },
+  ].filter((t) => !hiddenBlocks.has(t.key));
+
+  if (tiles.length === 0) return null;
+
+  return (
+    <div className={statTileGridClass(tiles.length)}>
+      {tiles.map((t, i) => (
+        <StatTile
+          key={t.key}
+          cardKey={t.key}
+          index={i}
+          label={t.label}
+          value={t.value}
+          icon={t.icon}
+          meaning={t.meaning}
+          caption={t.caption}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** One labelled metric in the expanded member breakdown. */
 function MetricChip({
   label,
   value,
@@ -183,10 +279,10 @@ function VideoCard({ video }: { video: MemberVideo }) {
           {platformLabel(video.platform)}
         </span>
       </div>
-      <div className="flex items-center justify-between gap-2 p-2 font-mono text-mono-data tabular-nums">
-        <span className="flex items-center gap-1 font-medium text-themed">
-          <Eye className="h-3 w-3 text-themed-dim" />
-          {fmtNum(video.views)}
+      <div className="p-2 flex items-center justify-between gap-2 text-xs">
+        <span className="flex items-center gap-1 text-themed font-semibold tabular-nums">
+          <Eye className="w-3 h-3 text-themed-dim" />
+          {formatViewCount(video.views)}
         </span>
         <span className="flex items-center gap-1 text-themed-muted">
           <Heart className="h-3 w-3 text-themed-dim" />
@@ -541,23 +637,12 @@ export function MemberLeaderboardClient({
         (dashboard?.hero ? (
           <MemberHeroKpiRow hero={dashboard.hero} hiddenCards={hiddenBlocks} />
         ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            {!hiddenBlocks.has("heroMembers") && (
-              <div data-dashboard-card="heroMembers">
-                <StatCard label="Members" value={fmtNum(data.totalMembers)} icon={Users} />
-              </div>
-            )}
-            {!hiddenBlocks.has("heroVideos") && (
-              <div data-dashboard-card="heroVideos">
-                <StatCard label="Videos" value={fmtNum(data.totalVideos)} icon={Video} />
-              </div>
-            )}
-            {!hiddenBlocks.has("heroViews") && (
-              <div data-dashboard-card="heroViews">
-                <StatCard label="Total Views" value={fmtNum(data.totalViews)} icon={Eye} />
-              </div>
-            )}
-          </div>
+          <FallbackHeroRow
+            hiddenBlocks={hiddenBlocks}
+            totalMembers={data.totalMembers}
+            totalVideos={data.totalVideos}
+            totalViews={data.totalViews}
+          />
         ))}
 
       {/* Inline window-toggle error. When a 30d/90d refetch FAILS but we already

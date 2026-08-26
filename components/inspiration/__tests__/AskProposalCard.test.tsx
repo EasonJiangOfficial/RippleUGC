@@ -1,627 +1,442 @@
 // @vitest-environment jsdom
 /**
- * AskProposalCard — the confirm button, and the two lies it must never tell.
+ * AskProposalCard — the confirm door, from the creator's side.
  *
- * The interesting tests here are the first two, and both were written RED
- * against a deliberately broken card before the real one existed:
+ * What is pinned:
  *
- *  1. A DOUBLE CLICK SUBMITS TWICE. `setState` is async, so two clicks inside
- *     one frame both read the pre-click state and both pass a state-only
- *     guard. Against a state-only guard this test sees two POSTs. It is not a
- *     theoretical race: it is one impatient press on a slow connection, and
- *     the cost is a second set of planner rows.
- *
- *  2. AN ALREADY-APPLIED PROPOSAL RENDERS AS A FRESH SUCCESS. The server
- *     replays the recorded summary to every confirm after the first, and a
- *     card that renders that replay as "Added 12 rows" tells the creator they
- *     just did something they did not do. Twelve rows exist either way, so the
- *     only observable difference is the sentence, which is exactly why it is
- *     easy to get wrong and worth pinning.
- *
- * Everything else pins the blast radius (it must be on screen BEFORE the
- * click), the subtraction-only exclude rule, and the no-guaranteed-no-op retry
- * rule that AddToPlannerSlideout already encodes.
+ *   1. NOTHING IS WRITTEN UNTIL CONFIRM. Rendering the card performs exactly
+ *      one request, and it is the GET.
+ *   2. THE CREATOR SEES WHAT THEY ARE ABOUT TO GET — the row count, the dates,
+ *      and the reference video on each row — BEFORE they press.
+ *   3. CONFIRMING TWICE MAKES ONE SET OF ROWS. Both presses carry the SAME
+ *      server-minted `batchRunId`, which is the `BatchOperation` identity the
+ *      write door claims under a unique index.
+ *   4. AN EXPIRED PROPOSAL REFUSES AND WRITES NOTHING, and says so in a way
+ *      that offers the re-ask.
+ *   5. A REFUSAL FROM THE GATE IS SHOWN BEFORE THE BUTTON, as ONE message, and
+ *      the button cannot be pressed.
+ *   6. THERE IS NO COST COPY. V2's card said "0 credits now"; there is no
+ *      charge on main and no vocabulary for one.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, fireEvent, act } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
 import { AskProposalCard } from "@/components/inspiration/AskProposalCard";
 
-vi.mock("next/link", () => ({
-  default: ({
-    href,
-    children,
-  }: {
-    href: string;
-    children: React.ReactNode;
-  }) => <a href={href}>{children}</a>,
-}));
-
-const PROPOSAL_ID = "prop-abc";
-
-const ITEMS = [
-  {
-    ref: `${PROPOSAL_ID}:0`,
-    source: "TREND_VIDEO" as const,
-    videoId: "v1",
-    handle: "skincarequeen",
-    thumbnailUrl: "https://cdn.example.com/a.jpg",
-    postedAt: "2026-08-03T00:00:00.000Z",
-    hasScript: true,
-  },
-  {
-    ref: `${PROPOSAL_ID}:1`,
-    source: "PUBLIC_CREATOR_VIDEO" as const,
-    videoId: "v2",
-    handle: "glowupdaily",
-    thumbnailUrl: "https://cdn.example.com/b.jpg",
-    postedAt: "2026-08-11T00:00:00.000Z",
-    hasScript: false,
-  },
-  {
-    ref: `${PROPOSAL_ID}:2`,
-    source: "TREND_VIDEO" as const,
-    videoId: "v3",
-    handle: null,
-    thumbnailUrl: null,
-    postedAt: null,
-    hasScript: true,
-  },
-];
-
-const CAMPAIGN_NAMES = { "camp-1": "Phrasly" };
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
-}
-
-const PENDING_READ = {
-  status: "pending",
-  proposalId: PROPOSAL_ID,
-  campaignId: "camp-1",
-  createdAt: "2026-08-16T00:00:00.000Z",
-  items: ITEMS,
+const PROPOSAL = {
+  status: "pending" as const,
+  proposalId: "p1",
+  createdAt: "2026-08-22T12:00:00.000Z",
+  campaignId: null,
+  batchRunId: "run-fixed-123",
+  items: [
+    {
+      ref: "p1:0",
+      scheduledAt: "2026-08-23T13:00:00.000Z",
+      referenceType: "TREND_VIDEO" as const,
+      referenceId: "v1",
+      handle: "alice",
+      thumbnailUrl: null,
+      postUrl: "https://tiktok.com/1",
+      postedAt: null,
+      hasScript: true,
+    },
+    {
+      ref: "p1:1",
+      scheduledAt: "2026-08-24T13:00:00.000Z",
+      referenceType: "PUBLIC_CREATOR_VIDEO" as const,
+      referenceId: "v2",
+      handle: "bob",
+      thumbnailUrl: null,
+      postUrl: "https://tiktok.com/2",
+      postedAt: null,
+      hasScript: false,
+    },
+  ],
+  blocked: null as string | null,
 };
 
-let fetchMock: ReturnType<typeof vi.fn>;
+const fetchMock = vi.fn();
 
-/** Read door answers `read`; the confirm door answers `confirm`. */
-function stubFetch(read: () => Response, confirm?: () => Response) {
-  fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-    const url = typeof input === "string" ? input : String(input);
-    if (url.includes("/api/inspiration/ask/proposal/")) return read();
-    if (url.includes("/api/posts/batch-plan")) {
-      if (!confirm) throw new Error("unexpected confirm");
-      return confirm();
-    }
-    throw new Error(`unstubbed ${url}`);
-  });
-  global.fetch = fetchMock as unknown as typeof fetch;
+function json(status: number, body: unknown) {
+  return { ok: status >= 200 && status < 300, status, json: async () => body };
 }
 
-function confirmCalls() {
-  return fetchMock.mock.calls.filter((c) =>
-    String(c[0]).includes("/api/posts/batch-plan"),
+/** Every request this component made, as `METHOD url`. */
+function requests(): string[] {
+  return fetchMock.mock.calls.map(
+    (c) => `${(c[1] as { method?: string })?.method ?? "GET"} ${c[0] as string}`,
   );
 }
 
-function renderCard() {
-  return render(
-    <AskProposalCard proposalId={PROPOSAL_ID} campaignNames={CAMPAIGN_NAMES} />,
+/** The parsed body of the Nth batch-plan POST (1-based). */
+function batchPlanBody(n = 1): Record<string, unknown> {
+  const calls = fetchMock.mock.calls.filter(
+    (c) => c[0] === "/api/posts/batch-plan",
   );
+  return JSON.parse((calls[n - 1]![1] as { body: string }).body);
 }
 
 beforeEach(() => {
-  vi.restoreAllMocks();
+  fetchMock.mockReset();
+  vi.stubGlobal("fetch", fetchMock);
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-// ═══════════════════════════════════════════════════════════════════════════
-// 1 — THE DOUBLE CLICK
-// ═══════════════════════════════════════════════════════════════════════════
+describe("nothing is written until Confirm", () => {
+  it("renders from ONE read and makes no other request", async () => {
+    fetchMock.mockResolvedValue(json(200, PROPOSAL));
+    render(<AskProposalCard proposalId="p1" />);
 
-describe("AskProposalCard — one press, one confirm", () => {
-  it("two clicks in the same frame send exactly ONE confirm", async () => {
-    // The confirm never settles during the test, which is the realistic shape
-    // of the bug: the window between click one and the response is precisely
-    // when click two lands.
-    let release: (() => void) | null = null;
-    const inFlight = new Promise<Response>((resolve) => {
-      release = () => resolve(json({ applied: true, createdPostIds: [], outcomes: [] }));
-    });
-    fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes("/api/inspiration/ask/proposal/")) return json(PENDING_READ);
-      if (url.includes("/api/posts/batch-plan")) return inFlight;
-      throw new Error(`unstubbed ${url}`);
-    });
-    global.fetch = fetchMock as unknown as typeof fetch;
-
-    renderCard();
-    const button = await screen.findByTestId("ask-proposal-confirm");
-
-    // Both clicks dispatched before React can flush a state update between
-    // them. A state-only guard passes both; the ref guard stops the second.
-    await act(async () => {
-      button.click();
-      button.click();
-    });
-
-    expect(confirmCalls()).toHaveLength(1);
-
-    await act(async () => {
-      release!();
-      await inFlight;
-    });
+    await screen.findByRole("button", { name: /add 2 to planner/i });
+    expect(requests()).toEqual(["GET /api/inspiration/ask/proposal/p1"]);
   });
 
-  it("locks the button and freezes the list while a confirm is in flight", async () => {
-    let release: (() => void) | null = null;
-    const inFlight = new Promise<Response>((resolve) => {
-      release = () => resolve(json({ applied: true, createdPostIds: ["p1"], outcomes: [] }));
-    });
-    fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes("/api/inspiration/ask/proposal/")) return json(PENDING_READ);
-      return inFlight;
-    });
-    global.fetch = fetchMock as unknown as typeof fetch;
+  it("shows the count, each date and each reference video before the press", async () => {
+    fetchMock.mockResolvedValue(json(200, PROPOSAL));
+    render(<AskProposalCard proposalId="p1" />);
 
-    renderCard();
-    const button = await screen.findByTestId("ask-proposal-confirm");
-    await act(async () => {
-      button.click();
-    });
-
-    expect(screen.getByTestId("ask-proposal-confirm")).toBeDisabled();
-    // The list is still there, and no longer editable.
-    for (const box of screen.getAllByRole("checkbox")) {
-      expect(box).toBeDisabled();
-    }
-
-    await act(async () => {
-      release!();
-      await inFlight;
-    });
+    expect(
+      await screen.findByText(/add 2 rows to your planner/i),
+    ).toBeTruthy();
+    expect(screen.getByText(/@?alice/i)).toBeTruthy();
+    expect(screen.getByText(/@?bob/i)).toBeTruthy();
+    // The instants came from the server already computed, so the dates on the
+    // card are the dates the press sends.
+    expect(screen.getByText(/Aug 23/)).toBeTruthy();
+    expect(screen.getByText(/Aug 24/)).toBeTruthy();
+    expect(screen.getByText(/nothing is added until you press/i)).toBeTruthy();
   });
 
-  it("keeps saying WHICH campaign while the confirm is in flight", async () => {
-    // Found by a screenshot, not by a test: freezing only the item list
-    // dropped `campaignId`, so the header flipped to "Not tied to a campaign"
-    // at the exact moment the rows were being written into Phrasly. Every
-    // assertion at the time was about the pending state.
-    let release: (() => void) | null = null;
-    const inFlight = new Promise<Response>((resolve) => {
-      release = () => resolve(json({ applied: true, createdPostIds: ["p1"], outcomes: [] }));
-    });
-    fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes("/api/inspiration/ask/proposal/")) return json(PENDING_READ);
-      return inFlight;
-    });
-    global.fetch = fetchMock as unknown as typeof fetch;
-
-    renderCard();
-    await screen.findByTestId("ask-proposal-card");
-    fireEvent.click(screen.getAllByRole("checkbox")[0]!);
-    await act(async () => {
-      screen.getByTestId("ask-proposal-confirm").click();
-    });
-
-    const card = screen.getByTestId("ask-proposal-card");
-    expect(card.textContent).toContain("Phrasly");
-    expect(card.textContent).not.toContain("Not tied to a campaign");
-    // And the count is what was actually SENT, not the whole proposal.
-    expect(screen.getByTestId("ask-proposal-count").textContent).toBe("2 of 3 rows");
-
-    await act(async () => {
-      release!();
-      await inFlight;
-    });
+  it("says nothing about cost, credits, or a balance", async () => {
+    fetchMock.mockResolvedValue(json(200, PROPOSAL));
+    const { container } = render(<AskProposalCard proposalId="p1" />);
+    await screen.findByRole("button", { name: /add 2 to planner/i });
+    expect(container.textContent ?? "").not.toMatch(
+      /credit|cost|charge|balance|free/i,
+    );
   });
 });
 
-// ═══════════════════════════════════════════════════════════════════════════
-// 2 — ALREADY ADDED IS NOT A FRESH SUCCESS
-// ═══════════════════════════════════════════════════════════════════════════
-
-describe("AskProposalCard — an applied proposal is never a fresh success", () => {
-  it("the READ door reporting `applied` renders as already added, with no button", async () => {
-    stubFetch(() =>
-      json({
-        status: "applied",
-        proposalId: PROPOSAL_ID,
-        createdPostIds: ["p1", "p2", "p3"],
-        skippedRefs: [],
+/**
+ * ⛳ THE CARD IS WHAT THEY ACT ON, so it has to show what they are acting on.
+ *
+ * When retrieval fell back (lib/inspiration/ask-fallback.ts), some rows are
+ * from the creator's own deal and some are from a wider scope — sometimes from
+ * a different niche entirely, as material to ADAPT. The chat answer says so;
+ * without this chip the confirm card showed seven identical rows and the
+ * distinction vanished at exactly the moment the creator commits to it.
+ */
+describe("per-row provenance when retrieval fell back", () => {
+  it("renders each row's rung, and nothing when the row has none", async () => {
+    fetchMock.mockResolvedValue(
+      json(200, {
+        ...PROPOSAL,
+        items: [
+          { ...PROPOSAL.items[0], rungLabel: "Phrasly deal · this week" },
+          {
+            ...PROPOSAL.items[1],
+            rungLabel: "adapted from other niches · the last 30 days",
+          },
+        ],
       }),
     );
-    renderCard();
+    render(<AskProposalCard proposalId="p1" />);
 
-    const card = await screen.findByTestId("ask-proposal-applied");
-    expect(card.textContent).toContain("Already added");
-    expect(card.textContent).toContain("3 rows");
-    expect(card.textContent).toContain("Nothing was added again");
-    // It must NOT claim this press did anything.
-    expect(card.textContent).not.toContain("Added to your planner");
-    expect(screen.queryByTestId("ask-proposal-confirm")).toBeNull();
-  });
-
-  it("the CONFIRM door replaying its summary (no `outcomes`) also reads as already added", async () => {
-    stubFetch(
-      () => json(PENDING_READ),
-      // The replay shape the server sends after the first confirm: ids, no
-      // per-item reasons, because none were recorded.
-      () => json({ proposalId: PROPOSAL_ID, applied: true, createdPostIds: ["p1", "p2"], skippedRefs: [] }),
-    );
-    renderCard();
-    (await screen.findByTestId("ask-proposal-confirm")).click();
-
-    const card = await screen.findByTestId("ask-proposal-applied");
-    expect(card.textContent).toContain("Already added");
-    expect(card.textContent).not.toContain("Added to your planner");
-  });
-
-  it("a FRESH apply (with `outcomes`) does read as a fresh success", async () => {
-    stubFetch(
-      () => json(PENDING_READ),
-      () =>
-        json({
-          proposalId: PROPOSAL_ID,
-          applied: true,
-          createdPostIds: ["p1", "p2", "p3"],
-          skippedRefs: [],
-          outcomes: ITEMS.map((i) => ({ ref: i.ref, status: "planned", postId: "p" })),
-        }),
-    );
-    renderCard();
-    (await screen.findByTestId("ask-proposal-confirm")).click();
-
-    const card = await screen.findByTestId("ask-proposal-applied");
-    expect(card.textContent).toContain("Added to your planner");
-    expect(card.textContent).toContain("3 rows added");
-    expect(card.textContent).not.toContain("Already added");
-    expect(screen.getByText("Open the planner")).toBeInTheDocument();
-  });
-});
-
-// ═══════════════════════════════════════════════════════════════════════════
-// THE BLAST RADIUS, BEFORE THE CLICK
-// ═══════════════════════════════════════════════════════════════════════════
-
-describe("AskProposalCard — what the creator sees before pressing", () => {
-  it("names the row count, the campaign, the dates, and the price", async () => {
-    stubFetch(() => json(PENDING_READ));
-    renderCard();
-    const card = await screen.findByTestId("ask-proposal-card");
-
-    expect(screen.getByTestId("ask-proposal-count").textContent).toBe("3 of 3 rows");
-    expect(card.textContent).toContain("Phrasly");
-    expect(card.textContent).toContain("Posted");
-    // Stated, never implied. Silence about price reads as "unknown".
-    expect(screen.getByTestId("ask-proposal-credits").textContent).toBe("0 credits now");
-    expect(card.textContent).toContain("charged later");
-  });
-
-  it("counts how many of the videos actually have a script", async () => {
-    stubFetch(() => json(PENDING_READ));
-    renderCard();
-    await screen.findByTestId("ask-proposal-card");
-    expect(screen.getByTestId("ask-proposal-scripts").textContent).toBe(
-      "2 of 3 have scripts",
-    );
-  });
-
-  it("never invents a start date when the proposal carries no schedule", async () => {
-    // `PENDING_READ` has no `schedule`, which is BOTH the pre-schedule blob
-    // shape AND the live case where the agent asked for nothing — or asked for
-    // a past date and was refused (`normalizeProposalSchedule`). In all of them
-    // the door falls back to now+1h, so the card says that and nothing fancier,
-    // and the video-date row stays labelled as the VIDEOS' dates.
-    stubFetch(() => json(PENDING_READ));
-    renderCard();
-    const card = await screen.findByTestId("ask-proposal-card");
-    expect(card.textContent).toContain("Video dates");
-    expect(screen.getByTestId("ask-proposal-timing").textContent).toBe(
-      "Spread out from about an hour from now, 4 hours apart",
-    );
-    // The words that would signal a chosen start must not appear.
-    expect(card.textContent).not.toContain("Starts ");
-    expect(card.textContent).not.toContain("a day");
-  });
-
-  it("states the REAL start date and rate when the proposal carries one", async () => {
-    stubFetch(() =>
-      json({ ...PENDING_READ, schedule: { startDate: "2026-09-01", perDay: 3 } }),
-    );
-    renderCard();
-    await screen.findByTestId("ask-proposal-card");
-
-    // ⚠️ THE WHOLE STRING, NOT `toContain`. SWC drops the leading space of a
-    // text node that follows an expression and wraps, so "3 a day" can ship as
-    // "3a day" — which `toContain("a day")` passes happily. Every number in
-    // this row is concatenated in JS for that reason, and asserted whole here
-    // to prove it. (Only a screenshot proves it in the real Next build.)
-    expect(screen.getByTestId("ask-proposal-timing").textContent).toBe(
-      "Starts Sep 1, 3 a day",
-    );
-  });
-
-  it("⚠️ prints the stored ET calendar date, whatever zone the browser is in", async () => {
-    // `startDate` is ALREADY an America/New_York calendar date. Letting the
-    // browser's own zone reinterpret it is how a creator on the west coast
-    // reads "Aug 31" for a row the server will land on Sep 1.
-    stubFetch(() =>
-      json({ ...PENDING_READ, schedule: { startDate: "2026-09-01", perDay: 1 } }),
-    );
-    renderCard();
-    await screen.findByTestId("ask-proposal-card");
-
-    const timing = screen.getByTestId("ask-proposal-timing").textContent;
-    expect(timing).toBe("Starts Sep 1, one a day");
-    expect(timing).not.toContain("Aug 31");
-  });
-
-  it("lists EVERY row with its handle, date and whether a script was found", async () => {
-    stubFetch(() => json(PENDING_READ));
-    renderCard();
-    await screen.findByTestId("ask-proposal-card");
-
-    expect(screen.getByText("@skincarequeen")).toBeInTheDocument();
-    expect(screen.getByText("@glowupdaily")).toBeInTheDocument();
-    // A row the corpus has no handle for is still shown, not dropped.
-    expect(screen.getByText("Unknown creator")).toBeInTheDocument();
-    expect(screen.getAllByText("Script found")).toHaveLength(2);
-    expect(screen.getAllByText("No script")).toHaveLength(1);
-    expect(screen.getByText("No date")).toBeInTheDocument();
-    expect(screen.getAllByRole("checkbox")).toHaveLength(3);
-  });
-
-  it("says plainly when it cannot name the campaign, rather than guessing", async () => {
-    stubFetch(() => json(PENDING_READ));
-    render(<AskProposalCard proposalId={PROPOSAL_ID} />);
-    const card = await screen.findByTestId("ask-proposal-card");
-    expect(card.textContent).toContain("One of your campaigns");
-  });
-
-  it("prints Stage before the confirm button, even for the default", async () => {
-    stubFetch(() => json(PENDING_READ));
-    renderCard();
-    const card = await screen.findByTestId("ask-proposal-card");
-    const phase = await screen.findByTestId("ask-proposal-phase");
-    const button = screen.getByTestId("ask-proposal-confirm");
-
-    expect(card.textContent).toContain("Stage");
-    expect(phase.textContent).toBe("Not started");
     expect(
-      phase.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING,
+      await screen.findByText("Phrasly deal · this week"),
     ).toBeTruthy();
-    expect(screen.queryByTestId("ask-proposal-phase-consequence")).toBeNull();
-  });
-
-  it("names a non-default stage and warns only for Posted", async () => {
-    stubFetch(() => json({ ...PENDING_READ, phase: "POSTED" }));
-    renderCard();
-    const phase = await screen.findByTestId("ask-proposal-phase");
-    const note = screen.getByTestId("ask-proposal-phase-consequence");
-    const button = screen.getByTestId("ask-proposal-confirm");
-
-    expect(phase.textContent).toBe("Posted");
-    expect(note.textContent).toBe(
-      "These go in as already posted, so Ripple will not post them for you. That cannot be undone on these rows.",
-    );
-    expect(note.textContent).not.toMatch(/[—–]/);
     expect(
-      note.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING,
+      screen.getByText("adapted from other niches · the last 30 days"),
     ).toBeTruthy();
   });
 
-  it("names Filming without the Posted warning", async () => {
-    stubFetch(() => json({ ...PENDING_READ, phase: "FILMING" }));
-    renderCard();
-    expect((await screen.findByTestId("ask-proposal-phase")).textContent).toBe(
-      "Filming",
-    );
-    expect(screen.queryByTestId("ask-proposal-phase-consequence")).toBeNull();
+  it("shows NO chip at all when the tightest scope answered on its own", async () => {
+    // The common case. A chip on every row would be noise that teaches people
+    // to ignore the chip on the rows where it means something.
+    fetchMock.mockResolvedValue(json(200, PROPOSAL));
+    const { container } = render(<AskProposalCard proposalId="p1" />);
+
+    await screen.findByRole("button", { name: /add 2 to planner/i });
+    expect(container.textContent ?? "").not.toMatch(/ · /);
   });
 });
 
-// ═══════════════════════════════════════════════════════════════════════════
-// EXCLUDE — SUBTRACTION ONLY
-// ═══════════════════════════════════════════════════════════════════════════
+describe("confirming", () => {
+  function mockConfirmFlow() {
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/inspiration/ask/proposal/p1") return json(200, PROPOSAL);
+      if (url === "/api/posts/batch-plan") {
+        const body = JSON.parse(init!.body as string);
+        return json(201, {
+          outcomes: body.items.map((i: { ref: string }, n: number) => ({
+            ref: i.ref,
+            status: "planned",
+            postId: `post-${n}`,
+          })),
+        });
+      }
+      return json(200, { id: url });
+    });
+  }
 
-describe("AskProposalCard — exclude can only shrink the set", () => {
-  it("un-ticking a row sends it in `exclude` and updates the count and the button", async () => {
-    stubFetch(
-      () => json(PENDING_READ),
-      () =>
-        json({ proposalId: PROPOSAL_ID, applied: true, createdPostIds: ["p1", "p2"], skippedRefs: [], outcomes: [] }),
+  it("sends the rows to POST /api/posts/batch-plan with the SERVER'S batchRunId", async () => {
+    mockConfirmFlow();
+    render(<AskProposalCard proposalId="p1" />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: /add 2 to planner/i }),
     );
-    renderCard();
-    await screen.findByTestId("ask-proposal-card");
+    await screen.findByText(/added 2 rows to your planner/i);
 
-    fireEvent.click(screen.getAllByRole("checkbox")[1]!);
-    expect(screen.getByTestId("ask-proposal-count").textContent).toBe("2 of 3 rows");
-    expect(screen.getByTestId("ask-proposal-confirm").textContent).toContain("Add 2 rows");
-
-    screen.getByTestId("ask-proposal-confirm").click();
-    await waitFor(() => expect(confirmCalls()).toHaveLength(1));
-
-    const body = JSON.parse(String(confirmCalls()[0]![1]!.body)) as {
-      proposalId: string;
-      exclude?: string[];
-    };
-    expect(body.proposalId).toBe(PROPOSAL_ID);
-    expect(body.exclude).toEqual([`${PROPOSAL_ID}:1`]);
+    const body = batchPlanBody(1);
+    // ⛳ NOT a client-minted id. This is the value the read door served.
+    expect(body.batchRunId).toBe("run-fixed-123");
+    expect(body.items).toEqual([
+      { ref: "p1:0", scheduledAt: "2026-08-23T13:00:00.000Z" },
+      { ref: "p1:1", scheduledAt: "2026-08-24T13:00:00.000Z" },
+    ]);
   });
 
-  it("sends NO `exclude` key when nothing was un-ticked", async () => {
-    stubFetch(
-      () => json(PENDING_READ),
-      () => json({ proposalId: PROPOSAL_ID, applied: true, createdPostIds: [], skippedRefs: [], outcomes: [] }),
+  it("tells the open planner to show the new rows without a page reload", async () => {
+    const spy = vi.fn();
+    window.addEventListener("ripple:planner-refresh", spy);
+    mockConfirmFlow();
+    render(<AskProposalCard proposalId="p1" />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: /add 2 to planner/i }),
     );
-    renderCard();
-    (await screen.findByTestId("ask-proposal-confirm")).click();
-    await waitFor(() => expect(confirmCalls()).toHaveLength(1));
-    const body = JSON.parse(String(confirmCalls()[0]![1]!.body)) as Record<string, unknown>;
-    expect(body).not.toHaveProperty("exclude");
+    await screen.findByText(/added 2 rows to your planner/i);
+    expect(spy).toHaveBeenCalled();
+    window.removeEventListener("ripple:planner-refresh", spy);
   });
 
-  it("un-ticking everything disables the button instead of sending an empty confirm", async () => {
-    stubFetch(() => json(PENDING_READ));
-    renderCard();
-    await screen.findByTestId("ask-proposal-card");
-    for (const box of screen.getAllByRole("checkbox")) fireEvent.click(box);
+  it("attaches each reference video AFTER its row exists, through the planner's own door", async () => {
+    mockConfirmFlow();
+    render(<AskProposalCard proposalId="p1" />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: /add 2 to planner/i }),
+    );
+    await screen.findByText(/added 2 rows to your planner/i);
 
-    expect(screen.getByTestId("ask-proposal-confirm")).toBeDisabled();
-    expect(screen.getByText("Pick at least one video to add.")).toBeInTheDocument();
-    screen.getByTestId("ask-proposal-confirm").click();
-    expect(confirmCalls()).toHaveLength(0);
+    expect(requests()).toEqual([
+      "GET /api/inspiration/ask/proposal/p1",
+      "POST /api/posts/batch-plan",
+      "PATCH /api/posts/post-0/reference-video",
+      "PATCH /api/posts/post-1/reference-video",
+    ]);
+    const patch = fetchMock.mock.calls.find(
+      (c) => c[0] === "/api/posts/post-0/reference-video",
+    )!;
+    expect(JSON.parse((patch[1] as { body: string }).body)).toEqual({
+      type: "TREND_VIDEO",
+      referenceVideoId: "v1",
+    });
+  });
+
+  it("a reference that will not attach still leaves a usable row, and SAYS SO", async () => {
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/inspiration/ask/proposal/p1") return json(200, PROPOSAL);
+      if (url === "/api/posts/batch-plan") {
+        const body = JSON.parse(init!.body as string);
+        return json(201, {
+          outcomes: body.items.map((i: { ref: string }, n: number) => ({
+            ref: i.ref,
+            status: "planned",
+            postId: `post-${n}`,
+          })),
+        });
+      }
+      if (url === "/api/posts/post-1/reference-video") {
+        return json(404, { error: "Reference video not found" });
+      }
+      return json(200, {});
+    });
+    render(<AskProposalCard proposalId="p1" />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: /add 2 to planner/i }),
+    );
+    expect(await screen.findByText(/added 2 rows to your planner/i)).toBeTruthy();
+    expect(
+      screen.getByText(/1 row could not get the reference video attached/i),
+    ).toBeTruthy();
+  });
+
+  it("TWO PRESSES SEND ONE IDENTITY, so the write door replays instead of duplicating", async () => {
+    mockConfirmFlow();
+    const { unmount } = render(<AskProposalCard proposalId="p1" />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: /add 2 to planner/i }),
+    );
+    await screen.findByText(/added 2 rows to your planner/i);
+    unmount();
+
+    // A second tab, a reload, or a retry after a dropped response: the SAME
+    // proposal is read again and confirmed again.
+    render(<AskProposalCard proposalId="p1" />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: /add 2 to planner/i }),
+    );
+    await screen.findAllByText(/added 2 rows to your planner/i);
+
+    const first = batchPlanBody(1);
+    const second = batchPlanBody(2);
+    expect(second.batchRunId).toBe(first.batchRunId);
+    expect(second.items).toEqual(first.items);
+    // `(userId, flow, batchRunId, ref)` is identical, so the route's unique
+    // index answers the second press with the ORIGINAL rows. One set, not two.
+  });
+
+  it("renders the write door's refusal VERBATIM, as one message", async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === "/api/inspiration/ask/proposal/p1") return json(200, PROPOSAL);
+      return json(409, {
+        error:
+          "You can post 1 more video today and this batch has 2. Take out 1, or plan the rest tomorrow.",
+        reason: "DAILY_POST_CAP",
+        shortfallPosts: 1,
+      });
+    });
+    render(<AskProposalCard proposalId="p1" />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: /add 2 to planner/i }),
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(
+      "You can post 1 more video today and this batch has 2. Take out 1, or plan the rest tomorrow.",
+    );
+    // ONE message. Never one per row.
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    // No reference video was attached, because no row was created.
+    expect(requests().some((r) => r.includes("reference-video"))).toBe(false);
   });
 });
 
-// ═══════════════════════════════════════════════════════════════════════════
-// REFUSALS — RENDERED HONESTLY
-// ═══════════════════════════════════════════════════════════════════════════
+describe("a gate refusal is shown BEFORE the press", () => {
+  it("renders the gate's sentence and disables Confirm", async () => {
+    const blocked =
+      "You have used all of today's posts, and this batch has 2. Plan them tomorrow.";
+    fetchMock.mockResolvedValue(json(200, { ...PROPOSAL, blocked }));
+    render(<AskProposalCard proposalId="p1" />);
 
-const STALE = "That suggestion has expired. Ask again and confirm the new list.";
-
-describe("AskProposalCard — refusals", () => {
-  it("410 on the read door: the server's sentence, greyed, no button", async () => {
-    stubFetch(() => json({ status: "expired", error: STALE }, 410));
-    renderCard();
-    const card = await screen.findByTestId("ask-proposal-expired");
-    expect(card.textContent).toContain(STALE);
-    expect(screen.queryByTestId("ask-proposal-confirm")).toBeNull();
-    expect(screen.queryByTestId("ask-proposal-retry")).toBeNull();
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      blocked,
+    );
+    const button = await screen.findByRole("button", {
+      name: /add 2 to planner/i,
+    });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("410 on the confirm door: the same treatment, from a live card", async () => {
-    stubFetch(
-      () => json(PENDING_READ),
-      () => json({ error: STALE }, 410),
+  it("a disabled Confirm writes nothing when clicked anyway", async () => {
+    fetchMock.mockResolvedValue(
+      json(200, { ...PROPOSAL, blocked: "No room today." }),
     );
-    renderCard();
-    (await screen.findByTestId("ask-proposal-confirm")).click();
-    const card = await screen.findByTestId("ask-proposal-expired");
-    expect(card.textContent).toContain(STALE);
-    expect(screen.queryByTestId("ask-proposal-confirm")).toBeNull();
-  });
-
-  it("400 UNKNOWN_PROPOSAL_REF renders the message verbatim and offers NO retry", async () => {
-    const msg = "One of those videos isn't part of this suggestion.";
-    stubFetch(
-      () => json(PENDING_READ),
-      () => json({ error: msg, code: "UNKNOWN_PROPOSAL_REF" }, 400),
-    );
-    renderCard();
-    (await screen.findByTestId("ask-proposal-confirm")).click();
-    const card = await screen.findByTestId("ask-proposal-failed");
-    expect(card.textContent).toContain(msg);
-    // A rule does not stop being a rule if you press it again.
-    expect(screen.queryByTestId("ask-proposal-retry")).toBeNull();
-  });
-
-  it("400 EMPTY_CONFIRM renders the server's message verbatim", async () => {
-    const msg = "Pick at least one video to add.";
-    stubFetch(
-      () => json(PENDING_READ),
-      () => json({ error: msg, code: "EMPTY_CONFIRM" }, 400),
-    );
-    renderCard();
-    (await screen.findByTestId("ask-proposal-confirm")).click();
-    const card = await screen.findByTestId("ask-proposal-failed");
-    expect(card.textContent).toContain(msg);
-  });
-
-  it("429 is the ONE refusal that keeps a retry, because it is true now and false later", async () => {
-    stubFetch(
-      () => json(PENDING_READ),
-      () => json({ error: "Too many requests. Wait a moment." }, 429),
-    );
-    renderCard();
-    (await screen.findByTestId("ask-proposal-confirm")).click();
-    await screen.findByTestId("ask-proposal-failed");
-    expect(screen.getByTestId("ask-proposal-retry")).toBeInTheDocument();
-  });
-
-  it("409 CONFIRM_IN_FLIGHT reads as in-flight, not as a failure", async () => {
-    const msg = "These are still being added. Give it a moment, then refresh.";
-    stubFetch(
-      () => json(PENDING_READ),
-      () => json({ error: msg, code: "CONFIRM_IN_FLIGHT" }, 409),
-    );
-    renderCard();
-    (await screen.findByTestId("ask-proposal-confirm")).click();
+    render(<AskProposalCard proposalId="p1" />);
+    const button = await screen.findByRole("button", {
+      name: /add 2 to planner/i,
+    });
+    await userEvent.click(button);
     await waitFor(() =>
-      expect(screen.getByTestId("ask-proposal-confirm")).toBeDisabled(),
+      expect(requests()).toEqual(["GET /api/inspiration/ask/proposal/p1"]),
     );
-    expect(screen.getByTestId("ask-proposal-card").textContent).toContain(msg);
-    expect(screen.queryByTestId("ask-proposal-failed")).toBeNull();
   });
 });
 
-// ═══════════════════════════════════════════════════════════════════════════
-// PARTIAL — NAMED, AND WITHOUT A RETRY THAT CANNOT WORK
-// ═══════════════════════════════════════════════════════════════════════════
-
-describe("AskProposalCard — a partial apply", () => {
-  const PARTIAL = {
-    proposalId: PROPOSAL_ID,
-    applied: true,
-    createdPostIds: ["p1", "p2"],
-    skippedRefs: [`${PROPOSAL_ID}:2`],
-    outcomes: [
-      { ref: `${PROPOSAL_ID}:0`, status: "planned", postId: "p1" },
-      { ref: `${PROPOSAL_ID}:1`, status: "planned", postId: "p2" },
-      {
-        ref: `${PROPOSAL_ID}:2`,
-        status: "failed",
-        phase: "commit",
-        code: "NO_LINKED_ACCOUNT",
-        message: "Connect a TikTok account before planning this one.",
-      },
-    ],
-    // The server reports what a retry WOULD re-run. It is NOT a claim that
-    // this door can re-run it.
-    retryable: [`${PROPOSAL_ID}:2`],
-  };
-
-  it("shows both counts and names each failure with the server's own reason", async () => {
-    stubFetch(
-      () => json(PENDING_READ),
-      () => json(PARTIAL),
+describe("an expired proposal", () => {
+  it("refuses, writes nothing, and offers the re-ask", async () => {
+    fetchMock.mockResolvedValue(
+      json(410, {
+        status: "expired",
+        error:
+          "This suggestion has expired, so nothing was added. Ask again and I will put a fresh one together.",
+      }),
     );
-    renderCard();
-    (await screen.findByTestId("ask-proposal-confirm")).click();
+    render(<AskProposalCard proposalId="p1" />);
 
-    const card = await screen.findByTestId("ask-proposal-partial");
-    expect(card.textContent).toContain("2 added, 1 failed");
-    expect(card.textContent).toContain(
-      "Connect a TikTok account before planning this one.",
-    );
+    expect(await screen.findByText(/has expired, so nothing was added/i)).toBeTruthy();
+    expect(screen.getByText(/ask again/i)).toBeTruthy();
+    // ⛔ No confirm button at all — an expired proposal must never be able to
+    // write stale rows against a planner that has moved on.
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(requests()).toEqual(["GET /api/inspiration/ask/proposal/p1"]);
   });
 
-  it("offers NO retry button, because the proposal is already spent", async () => {
-    // `finishConfirm` calls `markAskProposalApplied` unconditionally, so a
-    // second confirm is answered from the recorded summary and mints nothing.
-    // A "Retry the 1" button here would be a guaranteed no-op dressed as a
-    // recovery, which is the rule AddToPlannerSlideout already encodes.
-    stubFetch(
-      () => json(PENDING_READ),
-      () => json(PARTIAL),
-    );
-    renderCard();
-    (await screen.findByTestId("ask-proposal-confirm")).click();
-    const card = await screen.findByTestId("ask-proposal-partial");
+  it("an unreadable read door is treated the same way, not as a live card", async () => {
+    fetchMock.mockRejectedValue(new Error("offline"));
+    render(<AskProposalCard proposalId="p1" />);
+    expect(await screen.findByText(/nothing was added/i)).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+});
 
-    expect(screen.queryByTestId("ask-proposal-retry")).toBeNull();
-    expect(screen.queryByTestId("ask-proposal-confirm")).toBeNull();
-    // And it says what DOES work.
-    expect(card.textContent).toContain("Ask again to plan the 1 that failed");
+/**
+ * ⛳ THE ADD CARD IS ALSO A CONTROL. "Get rid of some" is something a creator
+ * does to the card before pressing, not only something the agent proposes: the
+ * list arrives ticked, and unticking a row simply omits it from the press.
+ * These are pinned separately from the removal card because they change what
+ * the WRITE DOOR is sent.
+ */
+describe("per-row tick boxes on the add card", () => {
+  async function renderCard(proposal = PROPOSAL) {
+    fetchMock.mockResolvedValueOnce(json(200, proposal));
+    render(<AskProposalCard proposalId="p1" />);
+    await screen.findByRole("button", { name: /Add \d+ to planner/ });
+  }
+
+  it("every row starts ticked, and the button counts them", async () => {
+    await renderCard();
+    for (const box of screen.getAllByRole("checkbox")) {
+      expect((box as HTMLInputElement).checked).toBe(true);
+    }
+    expect(screen.getByRole("button", { name: "Add 2 to planner" })).toBeTruthy();
+  });
+
+  it("an UNTICKED row is absent from the batch-plan body and gets no reference attach", async () => {
+    await renderCard();
+    await userEvent.click(screen.getAllByRole("checkbox")[1]!);
+    fetchMock.mockResolvedValueOnce(
+      json(200, {
+        outcomes: [{ ref: "p1:0", status: "planned", postId: "new-1" }],
+      }),
+    );
+    fetchMock.mockResolvedValueOnce(json(200, {}));
+    await userEvent.click(screen.getByRole("button", { name: "Add 1 to planner" }));
+    await screen.findByRole("status");
+
+    const items = batchPlanBody().items as Array<{ ref: string }>;
+    expect(items.map((i) => i.ref)).toEqual(["p1:0"]);
+    // The unticked row's reference video is never attached either.
+    expect(requests()).not.toContain("PATCH /api/posts/new-2/reference-video");
+  });
+
+  it("unticking EVERYTHING disables Confirm, and no write is attempted", async () => {
+    await renderCard();
+    for (const box of screen.getAllByRole("checkbox")) {
+      await userEvent.click(box);
+    }
+    const button = screen.getByRole("button", { name: "Add 0 to planner" });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.click(button);
+    expect(requests()).toEqual(["GET /api/inspiration/ask/proposal/p1"]);
+  });
+
+  it("⛳ a second press still carries the SAME server-minted batchRunId", async () => {
+    await renderCard();
+    await userEvent.click(screen.getAllByRole("checkbox")[1]!);
+    fetchMock.mockResolvedValueOnce(
+      json(200, {
+        outcomes: [{ ref: "p1:0", status: "planned", postId: "new-1" }],
+      }),
+    );
+    fetchMock.mockResolvedValueOnce(json(200, {}));
+    await userEvent.click(screen.getByRole("button", { name: "Add 1 to planner" }));
+    await screen.findByRole("status");
+    expect(batchPlanBody().batchRunId).toBe(PROPOSAL.batchRunId);
   });
 });

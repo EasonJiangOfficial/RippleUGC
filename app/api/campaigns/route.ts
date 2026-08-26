@@ -13,10 +13,14 @@ import { requireNonEmptyString } from "@/lib/guards";
 import { toNumOrNull } from "@/lib/money";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { isSponsoredCampaignCard } from "@/lib/campaigns/sponsored-click";
-import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import {
+  isCreatorScopedCampaign,
+  plannableCampaignWhere,
+} from "@/lib/campaigns/creator-scope";
 import { reallyScheduledWhere } from "@/lib/posts/really-scheduled-where";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { isAccountTokenExpired } from "@/lib/accounts/token-expired";
 
 const createSchema = z.object({
   name: z.string().min(1).max(80),
@@ -55,10 +59,11 @@ export async function GET(req: NextRequest) {
     req.nextUrl.searchParams.get("excludeCommunities") === "1";
 
   const campaigns = await prisma.campaign.findMany({
-    // isMaster campaigns are admin-owned group TEMPLATES, never a creator's
-    // working campaign — exclude them so a master an admin creates doesn't
-    // leak into their own creator campaign list (owner report 2026-07-02).
-    where: { userId: userId!, isMaster: false, archivedAt: archived ? { not: null } : null },
+    // ⛳ THE AUTHORITATIVE ROW SET for "a deal a creator may plan against",
+    // shared verbatim with every write door (see `plannableCampaignWhere`). It
+    // drops isMaster rows — admin-owned group TEMPLATES, never a creator's
+    // working campaign (owner report 2026-07-02) — and archived rows.
+    where: plannableCampaignWhere(userId!, archived),
     orderBy: archived ? { archivedAt: "desc" } : { createdAt: "asc" },
     include: {
       connectedAccounts: {
@@ -75,6 +80,9 @@ export async function GET(req: NextRequest) {
           // Needed client-side to decide PFM-vs-direct: only the direct
           // YouTube path (provider === "YOUTUBE_DIRECT") honors categoryId.
           provider: true,
+          // Credential health. Stripped from the response below — it only
+          // feeds the computed `tokenExpired` boolean the composer filters on.
+          needsReauthAt: true,
         },
         orderBy: { createdAt: "asc" },
       },
@@ -130,9 +138,7 @@ export async function GET(req: NextRequest) {
   // Prisma `where` — because the discriminator compares two columns (userId vs
   // brandId), which a single findMany filter can't express; this list has no
   // pagination cap so post-filtering is exact.
-  const ownCreatorCampaigns = campaigns.filter(
-    (c) => !isOrgRootBrandCampaign(c),
-  );
+  const ownCreatorCampaigns = campaigns.filter(isCreatorScopedCampaign);
 
   // Impersonation scope (TENANT-BOUND): when a leader "views as" a member M who
   // also belongs to another brand B, M's OTHER-brand campaigns must NOT leak to
@@ -166,6 +172,18 @@ export async function GET(req: NextRequest) {
   const serialized = await Promise.all(
     scopedCampaigns.map(async (c) => ({
       ...c,
+      // The composer picks publishing targets off THIS list, so it has to be
+      // told which of them can actually publish. It used to filter on
+      // `tokenExpiresAt` alone, which is NULL on every Post for Me row — a
+      // filter that excluded nothing, ever, while the accounts page two clicks
+      // away showed the same account as "Needs Reconnect". Both real reasons
+      // an account is dead are computed here, on the server, because the
+      // cutover reads server-only env (NON_ADMIN_PROVIDER) the client cannot
+      // see. Same two predicates the accounts page uses — no third notion.
+      connectedAccounts: c.connectedAccounts.map(({ needsReauthAt, ...a }) => ({
+        ...a,
+        tokenExpired: isAccountTokenExpired({ ...a, needsReauthAt }),
+      })),
       paymentPerVideo: toNumOrNull(c.paymentPerVideo),
       logoUrl: await resolveDisplayImage(c.logo),
       isSponsored: isSponsoredCampaignCard(c),
@@ -194,7 +212,7 @@ async function postHandler(req: NextRequest) {
     ...rest
   } = parsed.data;
 
-  requireNonEmptyString(name, 'campaign name');
+  requireNonEmptyString(name, 'UGC deal name');
 
   // Check plan limits
   const planCheck = await canCreateCampaign(userId!);
@@ -214,7 +232,7 @@ async function postHandler(req: NextRequest) {
   });
   if (existing) {
     return NextResponse.json(
-      { error: "A campaign with that name already exists" },
+      { error: "A UGC deal with that name already exists" },
       { status: 409 }
     );
   }
@@ -240,7 +258,12 @@ async function postHandler(req: NextRequest) {
     // reads. The create-campaign wizard consumer (parseWizardCampaign) ignores
     // connectedAccounts entirely, so no field the UI needs is lost.
     include: {
+      // LIVE accounts only. A cross-provider reconnect soft-retires the
+      // superseded row but now KEEPS its `campaignId` (the pay cycle needs the
+      // link — see lib/accounts/retire-superseded.ts), so `campaignId` alone no
+      // longer implies "live". Without this the creator sees one handle twice.
       connectedAccounts: {
+        where: { disconnectedAt: null },
         select: {
           id: true,
           platform: true,

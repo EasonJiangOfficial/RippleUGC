@@ -16,6 +16,7 @@ const mockRequireCommunityLeader = vi.hoisted(() => vi.fn());
 const mockCanManage = vi.hoisted(() => vi.fn());
 const mockGetOrgEditorDetail = vi.hoisted(() => vi.fn());
 const mockParsePeriod = vi.hoisted(() => vi.fn());
+const mockRefuseHiddenNavFeature = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/community/auth", () => ({
   requireCommunityLeader: () => mockRequireCommunityLeader(),
@@ -28,6 +29,9 @@ vi.mock("@/lib/editor/leader-overview", () => ({
 }));
 vi.mock("@/lib/workspace/period", () => ({
   parseWorkspacePeriod: (...a: unknown[]) => mockParsePeriod(...a),
+}));
+vi.mock("@/lib/org/nav-feature-guard", () => ({
+  refuseHiddenNavFeature: (...a: unknown[]) => mockRefuseHiddenNavFeature(...a),
 }));
 
 import { GET } from "@/app/api/community/team/editors/[editorId]/route";
@@ -49,6 +53,7 @@ beforeEach(() => {
     error: null,
   });
   mockCanManage.mockResolvedValue(true);
+  mockRefuseHiddenNavFeature.mockResolvedValue(null);
   mockParsePeriod.mockReturnValue({ since: SINCE, period: "30d" });
   mockGetOrgEditorDetail.mockResolvedValue({
     editor: { userId: "ed-9", name: "Ed", email: "ed@x.com", image: null, videosEdited: 2, avgEditMs: 20 * 60_000, assignedStudents: 3, inEditingNow: 1 },

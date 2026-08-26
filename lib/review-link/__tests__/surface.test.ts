@@ -34,6 +34,8 @@ function post(over: Partial<Parameters<typeof buildReviewLinkSurface>[0]> = {}) 
     videoId: "vid_1",
     autoFeedbackOverride: null,
     ownerLinksDisabled: false,
+    creativePhase: "NOT_STARTED",
+    editedVideoId: null,
     reviewPublicId: TOKEN,
     reviewLinkExpiresAt: new Date("2026-07-30T12:00:00.000Z"),
     reviewLinkRevokedAt: null,

@@ -214,7 +214,9 @@ export function NotificationInbox() {
           requestNotifPermission();
           setOpen(!open);
         }}
-        className="relative flex items-center justify-center w-10 h-10 rounded-lg hover:bg-[var(--surface-hover)] transition-colors"
+        /* Control focus idiom (detached halo) — see Sidebar.tsx. The bell is
+           the first stop on the keyboard path and had no focus style at all. */
+        className="relative flex items-center justify-center w-10 h-10 rounded-lg hover:bg-[var(--surface-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
         aria-label="Notifications"
       >
         <Bell className="w-5 h-5 text-themed-muted" />

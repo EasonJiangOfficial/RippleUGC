@@ -3,8 +3,20 @@
 import { signOut } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { AuthShell, AUTH_ALT_LINK_CLASS, AUTH_LINK_CLASS } from "@/components/auth/AuthShell";
-import { LoginForm } from "@/components/auth/LoginForm";
+import {
+  AUTH_LINK,
+  AUTH_LINK_MUTED,
+  AuthCard,
+  AuthDivider,
+  AuthHeading,
+  AuthNotice,
+  AuthShell,
+  GoogleAuthButton,
+} from "@/components/auth/AuthShell";
+import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
+import { ShieldCheck } from "lucide-react";
+import { startTwoFactor, verifyTwoFactorCode } from "@/lib/auth/client";
 import { safeInternalPath } from "@/lib/safe-redirect";
 import {
   resolveLoginRedirect,
@@ -12,18 +24,22 @@ import {
 } from "@/lib/account-home";
 
 /**
- * Creator login. The 2FA state machine, the Google button, the credential
- * fields and the code step all live in `components/auth/LoginForm` — shared
- * with /login/brand and /community/login, which re-implemented the same flow
- * three times before this. What stays here is the ONLY thing that is actually
- * this entry's: what happens after NextAuth accepts the credentials (the
- * brand-role bounce, the VA / editor / coaching landings). Every guard below
- * is unchanged.
+ * RIPPLE x LINEAR redesign: left-aligned heading above a token-driven
+ * AuthCard — Google first, "or continue with", labeled fields, footer strip.
+ * The hardcoded blues, reds and greens are gone; every colour now comes from a
+ * token, so both themes flip together. ALL auth behavior below (2FA start /
+ * verify, credential signIn, brand-role bounce, VA / editor / coaching
+ * landings, callbackUrl handling, error + loading states, links) is unchanged.
  */
 export default function LoginPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const rawCallback = searchParams?.get("callbackUrl") ?? "";
+  // Set by /verify-email after it consumes the emailed code. That page is
+  // password-free (it is the recovery path, so it never holds one) and cannot
+  // auto sign-in, so it hands off here — and without this banner the handoff
+  // looked like a silent bounce back to a plain login form.
+  const justVerified = searchParams?.get("verified") === "1";
   // Open-redirect guarded by safeInternalPath: only a same-origin in-app path
   // is honored; absolute, protocol-relative, backslash, encoded-control-char,
   // and userinfo "@" payloads fall back to /dashboard. rawCallback is kept raw
@@ -76,16 +92,171 @@ export default function LoginPage() {
 
   return (
     <AuthShell>
-      <LoginForm
-        eyebrow="Creator access"
-        description="Sign in to your account"
-        googleCallbackUrl={callbackUrl}
-        onAuthenticated={handleAuthenticated}
-        footer={
-          <>
-            Don&apos;t have an account?{" "}
-            <Link href="/register" className={AUTH_LINK_CLASS}>
-              Create one
+      {twoFactor ? (
+        <>
+          <AuthHeading icon={ShieldCheck} title="Enter your code">
+            We emailed a 6-digit code{emailHint ? ` to ${emailHint}` : ""}. It
+            expires in 10 minutes.
+          </AuthHeading>
+
+          <AuthCard>
+            <form onSubmit={handleVerifyCode} className="space-y-3">
+              {codeDelayed && (
+                <AuthNotice tone="warning">
+                  We&apos;re having trouble sending email right now, so your
+                  code may take a minute or two to arrive.
+                </AuthNotice>
+              )}
+              {error && <AuthNotice>{error}</AuthNotice>}
+
+              <Input
+                className="h-11"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                placeholder="6-digit code"
+                aria-label="6-digit code"
+                icon={ShieldCheck}
+                value={code}
+                onChange={(e) =>
+                  setCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+                }
+                required
+              />
+
+              <Button
+                type="submit"
+                variant="primary"
+                className="h-11 w-full text-sm"
+                isLoading={isLoading}
+                disabled={code.length !== 6}
+              >
+                Verify and sign in
+              </Button>
+            </form>
+          </AuthCard>
+
+          <button
+            type="button"
+            onClick={() => {
+              setTwoFactor(false);
+              setCode("");
+              setError("");
+            }}
+            className={`mt-4 text-[13px] ${AUTH_LINK_MUTED}`}
+          >
+            Use a different account
+          </button>
+        </>
+      ) : (
+        <>
+          <AuthHeading title="Welcome back">
+            Sign in to your account
+          </AuthHeading>
+
+          <AuthCard
+            footer={
+              <>
+                Don&apos;t have an account?{" "}
+                <Link href="/register" className={AUTH_LINK}>
+                  Create one
+                </Link>
+              </>
+            }
+          >
+            <GoogleAuthButton
+              onClick={handleGoogleSignIn}
+              loading={isGoogleLoading}
+              label="Sign in with Google"
+            />
+
+            <AuthDivider />
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {justVerified && !error && (
+                <AuthNotice
+                  tone="success"
+                  icon={ShieldCheck}
+                  data-testid="login-verified-banner"
+                >
+                  Your email is verified. Sign in to finish setting up.
+                </AuthNotice>
+              )}
+              {error && (
+                <AuthNotice>
+                  {error}
+                  {/*
+                    The one refusal a user cannot act on from here: the
+                    account exists and the password is right, but the email
+                    was never verified. Until now the only code entry point
+                    was the /register tab they had already closed, which
+                    stranded the account for good. /verify-email is the way
+                    back. Rendered ONLY for this message, so it adds no
+                    enumeration signal the message itself did not already
+                    carry.
+                  */}
+                  {error.includes("verify your email") && (
+                    <>
+                      {" "}
+                      <Link
+                        href={`/verify-email${email ? `?email=${encodeURIComponent(email)}` : ""}`}
+                        data-testid="login-verify-email-link"
+                      >
+                        Enter your code
+                      </Link>
+                    </>
+                  )}
+                </AuthNotice>
+              )}
+
+              <Input
+                label="Email address"
+                className="h-11"
+                type="email"
+                placeholder="you@example.com"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+              />
+
+              <div>
+                <Input
+                  label="Password"
+                  className="h-11"
+                  type="password"
+                  revealable
+                  placeholder="••••••••"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+                <div className="mt-2 flex justify-end">
+                  <Link
+                    href="/forgot-password"
+                    className={`text-[12px] ${AUTH_LINK_MUTED}`}
+                  >
+                    Forgot password?
+                  </Link>
+                </div>
+              </div>
+
+              <Button
+                type="submit"
+                variant="primary"
+                className="h-11 w-full text-sm"
+                isLoading={isLoading}
+              >
+                Sign In
+              </Button>
+            </form>
+          </AuthCard>
+
+          <div className="mt-4 text-[13px]">
+            <Link href="/login/brand" className={AUTH_LINK_MUTED}>
+              Looking for Brand login?
             </Link>
           </>
         }

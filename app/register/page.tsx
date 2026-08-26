@@ -5,31 +5,36 @@ import { signIn } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
-  AuthShell,
+  AUTH_LINK,
+  AUTH_LINK_MUTED,
   AuthCard,
+  AuthCodeInput,
   AuthDivider,
-  AuthError,
   AuthHeading,
-  CodeInput,
+  AuthNotice,
+  AuthShell,
   GoogleAuthButton,
   AUTH_ALT_LINK_CLASS,
   AUTH_LINK_CLASS,
 } from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { ShieldCheck } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { stashPendingInviteToken } from "@/lib/invites/pending-invite-storage";
 import { safeInternalPath } from "@/lib/safe-redirect";
-import { SOLD_TIERS } from "@/lib/pricing-display";
-
-/** Mirrors the server's `min(8)` so the ordinary case never round-trips. */
-const MIN_PASSWORD_LENGTH = 8;
+import { TRIAL_INCLUDES_SENTENCE } from "@/app/trial-copy";
 
 /**
- * Creator sign-up, on the shared V2.1 auth chrome (AuthShell + AuthCard +
- * AuthHeading + AuthError + CodeInput). ALL auth behavior below (register POST,
- * email verification step, resend cooldown, auto sign-in after verify,
- * callbackUrl handling, error + loading states, links) is unchanged.
+ * RIPPLE x LINEAR redesign: left-aligned heading above a token-driven
+ * AuthCard — Google first, "or continue with", labeled fields, footer strip.
+ * ALL auth behavior below (register POST, email verification step, resend
+ * cooldown, auto sign-in after verify, callbackUrl handling, error + loading
+ * states, links) is unchanged from the previous layout.
+ *
+ * The subheading now IMPORTS the trial promise from app/trial-copy.ts rather
+ * than making its own claim, so it cannot drift from what /pricing and the
+ * landing page say (app/__tests__/trial-copy.test.ts).
  */
 export default function RegisterPage() {
   const router = useRouter();
@@ -264,40 +269,15 @@ export default function RegisterPage() {
             exit={{ opacity: 0, x: -20 }}
             transition={{ duration: 0.2 }}
           >
-            <AuthHeading
-              eyebrow={isEditorArrival ? "Editor sign-up" : "Creator sign-up"}
-              title="Create your account"
-              description={
-                isEditorArrival
-                  ? "One account, then apply for editor access on the next step"
-                  : requestedTierLabel
-                    ? `${requestedTierLabel} it is. Your first 5 videos are free on full Max, then you pick ${requestedTierLabel}`
-                    : "Start automating your social drops today"
-              }
-            />
+            <AuthHeading title="Create your account">
+              {TRIAL_INCLUDES_SENTENCE}
+            </AuthHeading>
 
             <AuthCard
               footer={
                 <>
                   Already have an account?{" "}
-                  {/*
-                    ⚠️ CARRY THE EDITOR DESTINATION. This was a bare `/login`,
-                    and it is the path MOST existing editors take: they arrive
-                    from /editors, see "Already have an account?", and click it
-                    WITHOUT ever submitting the form. The 409 bridge below only
-                    catches the ones who submit first, so fixing that alone left
-                    the ordinary route still dropping the callback and landing
-                    them on their default home with no way back to applying.
-                    Same literal as the 409 bridge — keep the two in step.
-                  */}
-                  <Link
-                    href={
-                      isEditorArrival
-                        ? "/login?callbackUrl=%2Fbecome-editor"
-                        : "/login"
-                    }
-                    className={AUTH_LINK_CLASS}
-                  >
+                  <Link href="/login" className={AUTH_LINK}>
                     Sign in
                   </Link>
                 </>
@@ -335,7 +315,7 @@ export default function RegisterPage() {
 
               <form onSubmit={handleRegister} className="space-y-4">
                 {emailTaken && (
-                  <AuthError tone="warn" testId="existing-email-bridge">
+                  <AuthNotice tone="warning" data-testid="existing-email-bridge">
                     {/*
                       Anti-enumeration (feature #60): DELIBERATELY uniform,
                       non-confirmatory copy. It must NOT confirm the account
@@ -357,22 +337,13 @@ export default function RegisterPage() {
                       who came here to apply as an editor. Every other arrival
                       keeps the original /enable-creator target.
                     */}
-                    <p>
-                      This email may already have an account.{" "}
-                      <Link
-                        href={
-                          isEditorArrival
-                            ? "/login?callbackUrl=%2Fbecome-editor"
-                            : "/login?callbackUrl=%2Fenable-creator"
-                        }
-                        className="font-medium underline underline-offset-4"
-                      >
-                        Sign in to continue
-                      </Link>
-                    </p>
-                  </AuthError>
+                    This email may already have an account.{" "}
+                    <Link href="/login?callbackUrl=%2Fenable-creator">
+                      Sign in to continue
+                    </Link>
+                  </AuthNotice>
                 )}
-                {error && !emailTaken && <AuthError>{error}</AuthError>}
+                {error && !emailTaken && <AuthNotice>{error}</AuthNotice>}
 
                 <Input
                   label="Full Name"
@@ -430,8 +401,8 @@ export default function RegisterPage() {
               </form>
             </AuthCard>
 
-            <div className="mt-6 text-center">
-              <Link href="/register/brand" className={AUTH_ALT_LINK_CLASS}>
+            <div className="mt-4 text-[13px]">
+              <Link href="/register/brand" className={AUTH_LINK_MUTED}>
                 Want a managed brand account? Talk to sales
               </Link>
             </div>
@@ -444,22 +415,23 @@ export default function RegisterPage() {
             exit={{ opacity: 0, x: 20 }}
             transition={{ duration: 0.2 }}
           >
-            <AuthHeading
-              eyebrow="Almost there"
-              title="Verify Email"
-              description={
-                <>
-                  We sent a 6-digit code to{" "}
-                  <span className="font-mono text-body-sm text-themed">{email}</span>
-                </>
-              }
-            />
+            <AuthHeading icon={ShieldCheck} title="Verify Email">
+              We sent a 6-digit code to{" "}
+              <span className="font-medium text-[var(--text-primary)]">
+                {email}
+              </span>
+            </AuthHeading>
 
             <AuthCard>
-              <form onSubmit={handleVerify} className="space-y-4">
-                {error && <AuthError>{error}</AuthError>}
+              <form onSubmit={handleVerify} className="space-y-3">
+                {error && <AuthNotice>{error}</AuthNotice>}
 
-                <CodeInput label="6-digit code" value={code} onChange={setCode} />
+                <AuthCodeInput
+                  aria-label="6-digit code"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  required
+                />
 
                 <Button
                   type="submit"
@@ -471,17 +443,15 @@ export default function RegisterPage() {
                 </Button>
               </form>
 
-              <div className="mt-5 space-y-1.5 text-center text-body-sm text-themed-dim">
-                {resendNotice && (
-                  <p className="text-themed-muted">{resendNotice}</p>
-                )}
+              <div className="mt-4 space-y-1.5 text-[13px] leading-[1.45] text-[var(--text-muted)]">
+                {resendNotice && <p>{resendNotice}</p>}
                 <p>
                   Didn&apos;t get it?{" "}
                   <button
                     type="button"
                     onClick={handleResend}
                     disabled={resendCooldown > 0 || isResending}
-                    className={`${AUTH_LINK_CLASS} disabled:cursor-not-allowed disabled:no-underline disabled:opacity-50`}
+                    className={`${AUTH_LINK} disabled:cursor-not-allowed disabled:no-underline disabled:opacity-50`}
                   >
                     {resendCooldown > 0
                       ? `Resend code (${resendCooldown}s)`
@@ -491,7 +461,7 @@ export default function RegisterPage() {
                   <button
                     type="button"
                     onClick={() => setStep("register")}
-                    className={AUTH_LINK_CLASS}
+                    className={AUTH_LINK}
                   >
                     Go back
                   </button>

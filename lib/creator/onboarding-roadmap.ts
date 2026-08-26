@@ -33,108 +33,12 @@ export async function loadCreatorOnboardingSignals(userId: string) {
   const isTrialing = Boolean(status?.trial?.isTrialing);
   const requiresDrive = requiresDriveForPlan(plan, isTrialing);
 
-  const [
-    campaignCount,
-    boostedCampaignCount,
-    boostedCampaignsMissingAccountCount,
-    boostedCampaignsAwaitingCallCount,
-    linkedDriveCount,
-    accountCount,
-    plannedPostCount,
-    publishedPostCount,
-    partnerCallBookingUrl,
-    discordJoin,
-  ] =
+  const [ownedCampaignCount, joinedDealCount, linkedDriveCount, accountCount, plannedPostCount, publishedPostCount] =
     await Promise.all([
       prisma.campaign.count({ where: { userId, archivedAt: null } }),
-      // ⚠️ FAILS CLOSED TO ZERO ⇒ NOT REQUIRED. `BOOSTED_CAMPAIGN_WHERE` selects
-      // `fulfilment`, which is a WRITTEN-BUT-UNAPPLIED migration in every
-      // environment today (prisma/migrations/20260809120000_v2_pricing_ladder)
-      // — selecting it throws P2022 at the database. The `.catch` — not a
-      // narrow P2022 check — is deliberate: this signal only ever LOOSENS the
-      // gate (see the module header's 2026-08-14 note), so treating an
-      // ARBITRARY failure the same as "column missing" cannot lock anyone out;
-      // it can only, in the worst case, skip a call that should have fired.
-      // That is the same fail-open direction `resolveCampaignConnectMode` and
-      // `creatorBindableCampaignId` already use for the CONNECT action (never
-      // the CONNECT REFUSAL's own database read, which fails closed the other
-      // way because a false ADMIN_CONTROLLED would block a paying creator).
-      //
-      // ⚠️ THIS FAIL DIRECTION IS SAFE PRECISELY BECAUSE IT NEVER REACHES REAL
-      // ENFORCEMENT. `hasBoostedCampaign` (derived below) only ever gates a UX
-      // NUDGE — the roadmap card and the accounts-modal nav lock. The ACTUAL
-      // per-campaign refusal (a creator's own OAuth bind refused on a
-      // genuinely boosted campaign) lives entirely in
-      // `isAdminControlledConnect` / `campaignConnectMode`
-      // (lib/connected-account/admin-connect-policy.ts), which independently
-      // re-reads `Campaign.fulfilment` at CONNECT time and has its OWN
-      // fail-closed-to-CREATOR_CONNECTED catch. A false `hasBoostedCampaign
-      // === false` here can only skip a nudge; it can never let a self-serve
-      // bind land on a campaign that is actually boosted. See
-      // partner-call.ts's `resolvePartnerCallState` docblock for the
-      // side-by-side contrast with the OPPOSITE fail direction just below.
-      prisma.campaign.count({ where: { userId, ...BOOSTED_CAMPAIGN_WHERE } }).catch(() => 0),
-      // ⚠️⚠️⚠️ THE ESCAPE HATCH, CORRECTED 2026-08-14 SECOND PASS. Counts
-      // boosted campaigns MISSING a live account — NOT accounts present (that
-      // was the FIRST correction, and it was STILL wrong: "any boosted
-      // campaign of mine has an account" let a brand-new boosted campaign
-      // borrow an ALREADY-SET-UP campaign's account as false evidence it too
-      // was done). See partner-call.ts's `resolvePartnerCallState` docblock
-      // for the full two-bug history and the owner quote this now honours
-      // ("the one they choose they'll need to reset up the account
-      // connections on the call").
-      //
-      // ⚠️ `.catch(() => 1)` — NOT `0` — AND THAT DIRECTION IS LOAD-BEARING.
-      // `0` is the value that GRANTS the escape hatch (nothing missing ⇒
-      // satisfied), so it is the one value a failure must never silently
-      // produce. `1` says "assume at least one boosted campaign is still
-      // unset up", which can only make the gate MORE likely to hold — the
-      // OPPOSITE fail direction from `hasBoostedCampaign` just above, and
-      // correctly so: that signal's `0`/`false` SKIPS the whole gate (safe,
-      // because skipping never bypasses real enforcement), while THIS
-      // signal's `0` would falsely SATISFY an already-active gate.
-      prisma.campaign
-        .count({
-          where: {
-            userId,
-            ...BOOSTED_CAMPAIGN_WHERE,
-            connectedAccounts: { none: { disconnectedAt: null } },
-          },
-        })
-        .catch(() => 1),
-      // ⚠️⚠️⚠️ THE CALL GATE, RE-KEYED 2026-08-15 FROM THE USER TO THE CAMPAIGN.
-      // Owner, verbatim: *"Also require a booked meeting for each new boosted
-      // campaigns set up, book a call each time to connect accounts on boosted
-      // campaigns"*.
-      //
-      // This REPLACES `selfAttestedBooked: onboardingUser.partnerCallBookedAt
-      // != null` — one booking per USER, for life. That was BUG 3 of the same
-      // root cause the two queries above already fixed twice (an aggregate
-      // answering "ANY campaign of mine" when the question is "THIS campaign"),
-      // and the worst of the three: a creator who attested once satisfied the
-      // gate for every boosted campaign they would ever create, so a campaign
-      // boosted months later, with nothing attached and never mentioned to the
-      // partner, was silently covered. See partner-call.ts's
-      // `resolvePartnerCallState` docblock for the full three-bug history.
-      //
-      // Deliberately the query DIRECTLY ABOVE plus `partnerCallBookedAt: null`,
-      // so it cannot count a campaign that already has an account and the two
-      // signals cannot drift apart about what "set up" means.
-      //
-      // ⚠️ `.catch(() => 1)` — NOT `0` — for exactly the reason its sibling
-      // gives: `0` is the value that SATISFIES the gate, so it is the one value
-      // a database error must never silently produce. Opposite direction from
-      // `hasBoostedCampaign` above, and both are correct.
-      prisma.campaign
-        .count({
-          where: {
-            userId,
-            ...BOOSTED_CAMPAIGN_WHERE,
-            connectedAccounts: { none: { disconnectedAt: null } },
-            partnerCallBookedAt: null,
-          },
-        })
-        .catch(() => 1),
+      prisma.connectedAccount.count({
+        where: { userId, campaignId: { not: null }, disconnectedAt: null },
+      }),
       prisma.driveWatchFolder.count({ where: { userId, driveTokenExpiry: { not: null } } }),
       // A DISCONNECTED account (disconnectedAt set) no longer backs a live
       // platform connection — only a live one should satisfy the "accounts"
@@ -228,7 +132,7 @@ export async function loadCreatorOnboardingSignals(userId: string) {
   });
 
   return {
-    campaignCount,
+    campaignCount: ownedCampaignCount + joinedDealCount,
     driveLinked: linkedDriveCount > 0,
     accountCount,
     plannedPostCount,

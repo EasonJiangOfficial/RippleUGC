@@ -27,6 +27,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { useToast } from "@/lib/toast-context";
+import { AdminPublicCreatorsCard } from "./AdminPublicCreatorsCard";
 import { AllCreatorsSection } from "@/components/inspiration/AllCreatorsSection";
 import { useExampleVideoPolling } from "@/lib/hooks/useExampleVideoPolling";
 import {
@@ -41,6 +42,8 @@ import {
 } from "@/lib/inspiration/example-video-status";
 import type { TrendingFormatView } from "@/lib/inspiration/trending-formats";
 import { hasManuallySetNiche } from "@/lib/inspiration/niche-provenance";
+import { formatHandle } from "@/lib/platform-display";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -147,7 +150,7 @@ function popularState(c: AdminCreator): {
       label: "Paused",
       title:
         "You promoted this creator, but the connected account behind it was disconnected, so it is off the Inspiration page for now. It comes back by itself if the account reconnects.",
-      className: "bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] text-[var(--color-warning)] border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)]",
+      className: "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)]",
     };
   }
   if (c.isPopular) {
@@ -155,15 +158,15 @@ function popularState(c: AdminCreator): {
       label: "Popular",
       title:
         "You promoted this creator. It shows on the Inspiration page and stays there until you demote or remove it.",
-      className: "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)] border-[color-mix(in_srgb,var(--color-success)_30%,transparent)]",
+      className: "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)] border-[color-mix(in_srgb,var(--color-success)_30%,transparent)]",
     };
   }
   if (c.excludedByAdmin) {
     return {
       label: "Removed",
       title:
-        "You removed this creator. It will never be suggested again. Promoting it here is the only way back.",
-      className: "bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)] border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)]",
+        "You removed this creator. It will never be suggested again — promoting it here is the only way back.",
+      className: "bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)] border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)]",
     };
   }
   return {
@@ -325,6 +328,13 @@ export default function AdminInspirationTab() {
       animate={{ opacity: 1, y: 0 }}
       className="space-y-6"
     >
+      {/* Public-creator corpus tools — MOVED here from the admin Stats tab
+          (owner ask 2026-08-20). Above the switcher rather than as a sixth
+          sub-view: the counters describe the whole corpus that every sub-view
+          below slices, and "Add Public Creator" belongs to none of them.
+          See app/admin/components/AdminPublicCreatorsCard.tsx. */}
+      <AdminPublicCreatorsCard />
+
       {/* Sub-view switcher */}
       <div className="flex flex-wrap gap-1 surface-secondary rounded-xl p-1 w-fit">
         {(
@@ -341,21 +351,25 @@ export default function AdminInspirationTab() {
             onClick={() => setSubView(v.id)}
             className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
               subView === v.id
-                ? "bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--color-primary)]"
+                ? "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]"
                 : "text-themed-muted hover:text-themed"
             }`}
           >
             <v.icon className="w-4 h-4 inline mr-1.5" />
             {v.label}
+            {/* Count badge. It used to be `bg-[var(--color-warning)]` with
+                `text-black`, which is black ink on the LIGHT theme's warning
+                token #984608 — a dark brown chosen to be readable AS TEXT on a
+                light ground, never to be a plate. Black on it measures 3.21:1,
+                which is why the owner reported it "barely visible". It is now
+                the same 15%-self-tint plate the rest of the app uses for a
+                status token, the exact worst case
+                __tests__/design/palette-contrast.test.ts already pins at
+                4.96:1 light / 6.38:1 dark. Guarded for this badge specifically
+                by __tests__/design/review-badge-contrast.test.ts. */}
             {v.id === "review" && reviewCount > 0 && (
               <span
-                /* The exact inverse of the niche chips above: `text-black` on
-                   --color-warning is fine in Night, where that token is a
-                   bright yellow, but Day's dark amber left the pending-review
-                   COUNT — 10px, bold, the number an admin scans the tab bar
-                   for — under the text-contrast floor. The theme-stable
-                   warning fill and its paired label clear it in both. */
-                className="ml-1.5 inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-[var(--warning-fill)] px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-[var(--warning-fill-label)]"
+                className="ml-1.5 inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-[var(--color-warning)]"
                 aria-label={`${reviewCount} creators waiting for review`}
               >
                 {reviewCount}
@@ -470,12 +484,12 @@ function NichesView({
           onChange={(e) => setNewName(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && addNiche()}
           placeholder="New niche name (e.g. Fitness)"
-          className="flex-1 surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed"
+          className="flex-1 surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
         />
         <button
           onClick={addNiche}
           disabled={adding || !newName.trim()}
-          className="flex items-center gap-1 glass-button-primary disabled:opacity-50 px-3 py-2 rounded-lg text-sm font-medium"
+          className="flex items-center gap-1 bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] disabled:opacity-50 text-[var(--color-primary-foreground)] px-3 py-2 rounded-lg text-sm font-medium"
         >
           {adding ? (
             <RippleLoader variant="inline" hideLabel color="current" label="Adding" size={16} />
@@ -505,13 +519,13 @@ function NichesView({
                     value={editName}
                     onChange={(e) => setEditName(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && renameNiche(n.id)}
-                    className="flex-1 surface-secondary border border-themed rounded-lg px-2 py-1 text-sm text-themed"
+                    className="flex-1 surface-secondary border border-themed rounded-lg px-2 py-1 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
                     autoFocus
                   />
                   <button
                     onClick={() => renameNiche(n.id)}
                     disabled={busyId === n.id}
-                    className="text-[var(--color-success)] hover:text-[var(--color-success)]"
+                    className="text-[var(--color-success)] hover:text-[color-mix(in_srgb,var(--color-success)_78%,var(--foreground))]"
                   >
                     <Check className="w-4 h-4" />
                   </button>
@@ -701,7 +715,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
   ) => {
     const effectiveNiche = popularNicheId ?? creator.derivedNicheId ?? null;
     if (!effectiveNiche) {
-      toast.error("Pick a niche: there is no campaign-derived one to fall back on.");
+      toast.error("Pick a niche — there is no UGC deal-derived one to fall back on.");
       return;
     }
     setBusyId(creator.id);
@@ -733,7 +747,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
       );
     } catch (err) {
       toast.error(
-        `Couldn't set the niche for @${creator.username}: ${describeAdminApiError(err)}`,
+        `Couldn't set the niche for ${formatHandle(creator.username)}: ${describeAdminApiError(err)}`,
       );
     } finally {
       setBusyId(null);
@@ -792,14 +806,14 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
       );
       toast.success(
         override === "PROMOTE"
-          ? `@${creator.username} is now a Popular Creator.`
+          ? `${formatHandle(creator.username)} is now a Popular Creator.`
           : override === "DEMOTE"
-            ? `@${creator.username} is no longer popular. It stays in the library. Promote it again any time.`
-            : `@${creator.username} removed. It won't be suggested for review again.`,
+            ? `${formatHandle(creator.username)} is no longer popular. It stays in the library — promote it again any time.`
+            : `${formatHandle(creator.username)} removed. It won't be suggested for review again.`,
       );
     } catch (err) {
       toast.error(
-        `Couldn't update @${creator.username}: ${describeAdminApiError(err)}`,
+        `Couldn't update ${formatHandle(creator.username)}: ${describeAdminApiError(err)}`,
       );
     } finally {
       setBusyId(null);
@@ -844,7 +858,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
           creator.popularNicheId ?? creator.derivedNicheId ?? null;
         if (!nicheToKeep) {
           throw new Error(
-            "Pick a niche first: clearing the campaign still needs one so they stay on Inspiration.",
+            "Pick a niche first — clearing the UGC deal still needs one so they stay on Inspiration.",
           );
         }
         body.popularNicheId = nicheToKeep;
@@ -893,19 +907,19 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
       );
       if (!nextCampaignId) {
         toast.success(
-          `@${creator.username} unassigned from campaign, still popular under their niche.`,
+          `${formatHandle(creator.username)} unassigned from UGC deal — still popular under their niche.`,
         );
         return;
       }
       const camp = campaigns.find((x) => x.id === nextCampaignId);
       toast.success(
-        `@${creator.username} now inspires ${camp?.name ?? "the campaign"}${
+        `${formatHandle(creator.username)} now inspires ${camp?.name ?? "the UGC deal"}${
           camp?.nicheName ? ` (niche: ${camp.nicheName})` : ""
         }. Its members will see them automatically.`,
       );
     } catch (err) {
       toast.error(
-        `Couldn't ${nextCampaignId ? "assign" : "unassign"} @${creator.username}: ${describeAdminApiError(err)}`,
+        `Couldn't ${nextCampaignId ? "assign" : "unassign"} ${formatHandle(creator.username)}: ${describeAdminApiError(err)}`,
       );
     } finally {
       setBusyId(null);
@@ -939,7 +953,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
           );
           assigned++;
         } catch (err) {
-          failed.push(`@${creator.username} (${describeAdminApiError(err)})`);
+          failed.push(`${formatHandle(creator.username)} (${describeAdminApiError(err)})`);
         }
       }
     } finally {
@@ -954,7 +968,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
         ? `${bulkAssignSkipped.manualNiche} with a manually-set niche`
         : null,
       bulkAssignSkipped.campaignNotJoinable > 0
-        ? `${bulkAssignSkipped.campaignNotJoinable} whose derived campaign isn't assignable here`
+        ? `${bulkAssignSkipped.campaignNotJoinable} whose derived UGC deal isn't assignable here`
         : null,
     ].filter((s): s is string => s !== null);
     const skipSummary =
@@ -962,12 +976,12 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
 
     if (failed.length > 0) {
       toast.error(
-        `Assigned ${assigned} of ${bulkAssignEligible.length} creators to their derived campaign.${skipSummary} ${failed.length} failed: ${failed.join("; ")}`,
+        `Assigned ${assigned} of ${bulkAssignEligible.length} creators to their derived UGC deal.${skipSummary} ${failed.length} failed: ${failed.join("; ")}`,
       );
       return;
     }
     toast.success(
-      `Assigned ${assigned} creator${assigned === 1 ? "" : "s"} to ${assigned === 1 ? "its" : "their"} derived campaign.${skipSummary}`,
+      `Assigned ${assigned} creator${assigned === 1 ? "" : "s"} to ${assigned === 1 ? "its" : "their"} derived UGC deal.${skipSummary}`,
     );
   };
 
@@ -982,7 +996,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
   const removeFromInspiration = async (creator: AdminCreator) => {
     if (
       !confirm(
-        `Remove @${creator.username}?\n\nThey come off the Inspiration page AND stop being suggested for review, permanently, until you promote them by hand.\n\nIf you only want them off the page for now, use Demote instead.`,
+        `Remove ${formatHandle(creator.username)}?\n\nThey come off the Inspiration page AND stop being suggested for review — permanently, until you promote them by hand.\n\nIf you only want them off the page for now, use Demote instead.`,
       )
     ) {
       return false;
@@ -1016,12 +1030,12 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
         ),
       );
       toast.success(
-        `Removed @${creator.username}. They won't be suggested for review again.`,
+        `Removed ${formatHandle(creator.username)}. They won't be suggested for review again.`,
       );
       return true;
     } catch (err) {
       toast.error(
-        `Couldn't remove @${creator.username}: ${describeAdminApiError(err)}`,
+        `Couldn't remove ${formatHandle(creator.username)}: ${describeAdminApiError(err)}`,
       );
       return false;
     } finally {
@@ -1046,11 +1060,11 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
       });
       await readAdminApiResponse<{ queued?: boolean; creatorId?: string }>(res);
       toast.info(
-        `Sync queued for @${creator.username}. Refresh the list in a couple of minutes to see the result.`,
+        `Sync queued for ${formatHandle(creator.username)}. Refresh the list in a couple of minutes to see the result.`,
       );
     } catch (err) {
       toast.error(
-        `Sync failed for @${creator.username}: ${describeAdminApiError(err)}`,
+        `Sync failed for ${formatHandle(creator.username)}: ${describeAdminApiError(err)}`,
       );
     } finally {
       setRescrapingId(null);
@@ -1101,7 +1115,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
             onChange={(e) => setAddInput(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && !adding && addCreator()}
             placeholder="Paste a profile URL or type @handle (e.g. https://instagram.com/babblershii or @khaby.lame)"
-            className="flex-1 min-w-[12rem] surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed"
+            className="flex-1 min-w-[12rem] surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
             disabled={adding}
           />
           <select
@@ -1112,7 +1126,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
               )
             }
             disabled={adding}
-            className="surface-secondary border border-themed rounded-lg px-2 py-2 text-sm text-themed"
+            className="surface-secondary border border-themed rounded-lg px-2 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
             title="Used when only a bare @handle is entered. URLs override this."
           >
             <option value="INSTAGRAM">Instagram</option>
@@ -1122,7 +1136,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
           <button
             onClick={addCreator}
             disabled={adding || !addInput.trim()}
-            className="flex items-center gap-1 glass-button-primary disabled:opacity-50 px-3 py-2 rounded-lg text-sm font-medium"
+            className="flex items-center gap-1 bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] disabled:opacity-50 text-[var(--color-primary-foreground)] px-3 py-2 rounded-lg text-sm font-medium"
           >
             {adding ? (
               <RippleLoader variant="inline" hideLabel color="current" label="Adding" size={16} />
@@ -1152,11 +1166,11 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
           onChange={(e) => setSearch(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && load(search.trim())}
           placeholder="Search existing creators by username…"
-          className="flex-1 surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed"
+          className="flex-1 surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
         />
         <button
           onClick={() => load(search.trim())}
-          className="glass-button-primary px-3 py-2 rounded-lg text-sm font-medium"
+          className="bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-[var(--color-primary-foreground)] px-3 py-2 rounded-lg text-sm font-medium"
         >
           Search
         </button>
@@ -1190,7 +1204,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
             {bulkAssignEligible.length}
           </span>{" "}
           promoted creator{bulkAssignEligible.length === 1 ? "" : "s"} already{" "}
-          {bulkAssignEligible.length === 1 ? "has" : "have"} a derived campaign
+          {bulkAssignEligible.length === 1 ? "has" : "have"} a derived UGC deal
           and {bulkAssignEligible.length === 1 ? "isn't" : "aren't"} assigned
           yet.
           {bulkAssignSkipped.notPromoted +
@@ -1201,7 +1215,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                 bulkAssignSkipped.notPromoted +
                 bulkAssignSkipped.manualNiche +
                 bulkAssignSkipped.campaignNotJoinable
-              } more have a derived campaign but are excluded: not promoted, a manual niche, or the campaign isn't currently open.)`
+              } more have a derived UGC deal but are excluded — not promoted, a manual niche, or the UGC deal isn't currently open.)`
             : ""}
         </p>
         <button
@@ -1209,17 +1223,17 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
           disabled={bulkAssignEligible.length === 0 || bulkAssigning}
           title={
             bulkAssignEligible.length === 0
-              ? "No promoted creator currently has an unassigned, open derived campaign."
-              : "Assign every eligible creator to the campaign Ripple already derived for them, same as picking it by hand in the campaign dropdown."
+              ? "No promoted creator currently has an unassigned, open derived UGC deal."
+              : "Assign every eligible creator to the UGC deal Ripple already derived for them — same as picking it by hand in the UGC deal dropdown."
           }
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg glass-button-primary px-3 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
         >
           {bulkAssigning ? (
             <RippleLoader variant="inline" hideLabel color="current" label="Assigning" size={14} />
           ) : (
             <Wand2 className="h-3.5 w-3.5" />
           )}
-          Assign {bulkAssignEligible.length} derived campaign
+          Assign {bulkAssignEligible.length} derived UGC deal
           {bulkAssignEligible.length === 1 ? "" : "s"}
         </button>
       </div>
@@ -1239,14 +1253,14 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
       </div>
 
       {loadError && (
-        <div className="flex items-start gap-2 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-danger)]">
+        <div className="flex items-start gap-2 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-xs text-[var(--color-danger)]">
           <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span className="flex-1">
             Couldn&apos;t load creators: {loadError}
           </span>
           <button
             onClick={() => load(search.trim())}
-            className="text-[var(--color-danger)] hover:text-[var(--color-danger)] underline"
+            className="text-[var(--color-danger)] hover:text-[color-mix(in_srgb,var(--color-danger)_78%,var(--foreground))] underline"
           >
             Retry
           </button>
@@ -1283,11 +1297,11 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
               <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                 <div className="flex-1 min-w-0 basis-full sm:basis-auto">
                   <span className="text-sm font-medium text-themed">
-                    @{c.username}
+                    {formatHandle(c.username)}
                   </span>
                   {c.source === "PLATFORM" && (
                     <span
-                      className="ml-2 inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-primary)] border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]"
+                      className="ml-2 inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-primary)] border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]"
                       title="Auto-joined from a creator's own connected social account. (Externally-curated rows have no chip.)"
                     >
                       Connected
@@ -1327,18 +1341,18 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                     <span
                       className={`ml-2 inline-flex max-w-full items-center gap-1 truncate rounded border px-1.5 py-0.5 text-[10px] font-medium ${
                         c.derivedCampaignKind === "COMMUNITY"
-                          ? "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]"
-                          : "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]"
+                          ? "border-themed bg-[var(--surface-hover)] text-themed-muted"
+                          : "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]"
                       }`}
                       title={
                         c.derivedCampaignKind === "COMMUNITY"
-                          ? `Already tracked by the community programme "${c.derivedCampaignName}". A community is not a campaign. This does NOT assign the creator to anything. Use the campaign dropdown for that.`
-                          : `This handle's connected account is attached to open campaign "${c.derivedCampaignName}". Auto-assign uses only that attachment, not other campaigns the same Ripple user joined.`
+                          ? `Already tracked by the community programme "${c.derivedCampaignName}". A community is not a UGC deal — this does NOT assign the creator to anything. Use the UGC deal dropdown for that.`
+                          : `This handle's connected account is attached to open UGC deal "${c.derivedCampaignName}". Auto-assign uses only that attachment — not other UGC deals the same Ripple user joined.`
                       }
                     >
                       {c.derivedCampaignKind === "COMMUNITY"
                         ? "Community"
-                        : "Campaign"}
+                        : "UGC Deal"}
                       :&nbsp;{c.derivedCampaignName}
                     </span>
                   ) : null}
@@ -1363,16 +1377,16 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                         disabled={busyId === c.id || !c.isPopular}
                         title={
                           !c.isPopular
-                            ? "Promote this creator first, then assign a campaign."
+                            ? "Promote this creator first, then assign a UGC deal."
                             : derived
-                              ? "Campaign auto-derived from this creator's inspiration link, not yet persisted. Pick it (or another) to save the assignment."
-                              : "Assign a campaign (sets niche from it) or No campaign to clear. They stay popular under their niche"
+                              ? "UGC Deal auto-derived from this creator's inspiration link — not yet persisted. Pick it (or another) to save the assignment."
+                              : "Assign a UGC deal (sets niche from it) or No UGC deal to clear — they stay popular under their niche"
                         }
-                        className={`surface-secondary border rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 ${
-                          derived ? "border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]" : "border-themed"
+                        className={`surface-secondary border rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)] ${
+                          derived ? "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]" : "border-themed"
                         }`}
                       >
-                        <option value="">No campaign</option>
+                        <option value="">No UGC deal</option>
                         {campaigns.map((cp) => (
                           <option key={cp.id} value={cp.id}>
                             {cp.name}
@@ -1389,12 +1403,12 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                     !c.isPopular
                       ? "Promote this creator first: the niche only decides who sees them on the Inspiration page."
                       : !c.popularNicheId && c.derivedNicheId
-                        ? "Niche auto-derived from the campaign this creator inspires. Pick a niche to override."
+                        ? "Niche auto-derived from the UGC deal this creator inspires. Pick a niche to override."
                         : undefined
                   }
-                  className={`surface-secondary border rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 ${
+                  className={`surface-secondary border rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)] ${
                     !c.popularNicheId && c.derivedNicheId
-                      ? "border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
+                      ? "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]"
                       : "border-themed"
                   }`}
                 >
@@ -1406,7 +1420,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                     {!c.popularNicheId && c.derivedNicheId
                       ? `Auto: ${
                           niches.find((n) => n.id === c.derivedNicheId)?.name ??
-                          "campaign niche"
+                          "UGC deal niche"
                         }`
                       : "No niche"}
                   </option>
@@ -1448,7 +1462,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                   <button
                     onClick={() => setOverride(c, "PROMOTE")}
                     disabled={busyId === c.id}
-                    className="flex items-center gap-1 rounded-lg border border-[color-mix(in_srgb,var(--color-success)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] px-2.5 py-1 text-xs font-semibold text-[var(--color-success)] hover:bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] disabled:opacity-40"
+                    className="flex items-center gap-1 rounded-lg border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] px-2.5 py-1 text-xs font-semibold text-[var(--color-success)] hover:bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] disabled:opacity-40"
                     title={
                       c.excludedByAdmin
                         ? "Put this creator back on the Inspiration page. This also clears the earlier removal."
@@ -1464,7 +1478,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                     <button
                       onClick={() => setOverride(c, "DEMOTE")}
                       disabled={busyId === c.id}
-                      className="flex items-center gap-1 rounded-lg border border-themed px-2.5 py-1 text-xs font-medium text-themed-muted hover:border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] hover:text-[var(--color-warning)] disabled:opacity-40"
+                      className="flex items-center gap-1 rounded-lg border border-themed px-2.5 py-1 text-xs font-medium text-themed-muted hover:border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] hover:text-[var(--color-warning)] disabled:opacity-40"
                       title="Take them off the Inspiration page but keep them in the library. You can promote them again any time."
                     >
                       <ArrowDownCircle className="w-3.5 h-3.5" />
@@ -1473,7 +1487,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                     <button
                       onClick={() => removeFromInspiration(c)}
                       disabled={removingId === c.id}
-                      className="flex items-center gap-1 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_50%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] px-2.5 py-1 text-xs font-semibold text-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] disabled:opacity-40"
+                      className="flex items-center gap-1 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-2.5 py-1 text-xs font-semibold text-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] disabled:opacity-40"
                       title="Take them off the page AND stop suggesting them for review. Permanent until you promote them by hand."
                     >
                       {removingId === c.id ? (
@@ -1599,12 +1613,12 @@ function PopularReviewQueueView({
       });
       toast.success(
         approve
-          ? `@${c.username} is now a Popular Creator.`
-          : `@${c.username} rejected. They won't be suggested again.`,
+          ? `${formatHandle(c.username)} is now a Popular Creator.`
+          : `${formatHandle(c.username)} rejected. They won't be suggested again.`,
       );
     } catch (err) {
       toast.error(
-        `Couldn't ${approve ? "approve" : "reject"} @${c.username}: ${describeAdminApiError(err)}`,
+        `Couldn't ${approve ? "approve" : "reject"} ${formatHandle(c.username)}: ${describeAdminApiError(err)}`,
       );
     } finally {
       setBusyId(null);
@@ -1632,14 +1646,14 @@ function PopularReviewQueueView({
       </div>
 
       {loadError && (
-        <div className="flex items-start gap-2 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-danger)]">
+        <div className="flex items-start gap-2 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-xs text-[var(--color-danger)]">
           <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span className="flex-1">
             Couldn&apos;t load the review queue: {loadError}
           </span>
           <button
             onClick={load}
-            className="text-[var(--color-danger)] hover:text-[var(--color-danger)] underline"
+            className="text-[var(--color-danger)] hover:text-[color-mix(in_srgb,var(--color-danger)_78%,var(--foreground))] underline"
           >
             Retry
           </button>
@@ -1678,21 +1692,16 @@ function PopularReviewQueueView({
               key={c.id}
               className="flex flex-wrap items-center gap-x-3 gap-y-2 surface-card rounded-lg px-3 py-2.5"
             >
-              {/* Avatar — the fastest recognition signal there is. Plain <img>
-                  on purpose: these are third-party CDN URLs that expire, and
-                  next/image would need every social CDN allow-listed. */}
-              {c.profilePicUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={c.profilePicUrl}
-                  alt=""
-                  className="h-10 w-10 shrink-0 rounded-full object-cover"
-                />
-              ) : (
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full surface-secondary text-[10px] font-semibold uppercase text-themed/40">
-                  {c.username.slice(0, 2)}
-                </div>
-              )}
+              {/* Avatar — the fastest recognition signal there is. UserAvatar,
+                  not next/image: these are third-party CDN URLs that expire (so
+                  the fallback is load-bearing, not decorative) and next/image
+                  would need every social CDN allow-listed. */}
+              <UserAvatar
+                image={c.profilePicUrl}
+                fallback={c.username.slice(0, 2)}
+                className="h-10 w-10 shrink-0 rounded-full"
+                fallbackClassName="text-[10px] font-semibold uppercase text-themed/40"
+              />
 
               <div className="min-w-0 flex-1 basis-full sm:basis-auto">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -1701,14 +1710,14 @@ function PopularReviewQueueView({
                       href={c.profileUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-sm font-medium text-[var(--color-primary)] hover:text-[var(--color-primary)] hover:underline"
+                      className="inline-flex items-center gap-1 text-sm font-medium text-[var(--color-primary)] hover:text-[color-mix(in_srgb,var(--color-primary)_78%,var(--foreground))] hover:underline"
                     >
-                      @{c.username}
+                      {formatHandle(c.username)}
                       <ExternalLink className="h-3 w-3" />
                     </a>
                   ) : (
                     <span className="text-sm font-medium text-themed">
-                      @{c.username}
+                      {formatHandle(c.username)}
                     </span>
                   )}
                   {c.displayName && (
@@ -1721,7 +1730,7 @@ function PopularReviewQueueView({
                   </span>
                   {c.source === "PLATFORM" && (
                     <span
-                      className="rounded-full border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-primary)]"
+                      className="rounded-full border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-primary)]"
                       title="Auto-joined from a creator's own connected social account."
                     >
                       Connected
@@ -1729,8 +1738,8 @@ function PopularReviewQueueView({
                   )}
                   {c.placeholderHandle && (
                     <span
-                      className="rounded-full border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-warning)]"
-                      title="This creator's real handle hasn't been resolved yet, so there's no profile to open. Safe to leave for now. It'll come back with a proper handle once it's fixed."
+                      className="rounded-full border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-warning)]"
+                      title="This creator's real handle hasn't been resolved yet, so there's no profile to open. Safe to leave for now — it'll come back with a proper handle once it's fixed."
                     >
                       Handle unresolved
                     </span>
@@ -1757,7 +1766,7 @@ function PopularReviewQueueView({
               <button
                 onClick={() => decide(c, true)}
                 disabled={busyId === c.id}
-                className="flex items-center gap-1 rounded-lg border border-[color-mix(in_srgb,var(--color-success)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] px-3 py-1.5 text-xs font-semibold text-[var(--color-success)] hover:bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] disabled:opacity-40"
+                className="flex items-center gap-1 rounded-lg border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] px-3 py-1.5 text-xs font-semibold text-[var(--color-success)] hover:bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] disabled:opacity-40"
                 title="Add this creator to the Inspiration page."
               >
                 {busyId === c.id ? (
@@ -1770,7 +1779,7 @@ function PopularReviewQueueView({
               <button
                 onClick={() => decide(c, false)}
                 disabled={busyId === c.id}
-                className="flex items-center gap-1 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_50%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] px-3 py-1.5 text-xs font-semibold text-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] disabled:opacity-40"
+                className="flex items-center gap-1 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-1.5 text-xs font-semibold text-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] disabled:opacity-40"
                 title="Never suggest this creator again."
               >
                 <Ban className="h-3.5 w-3.5" />
@@ -2078,7 +2087,7 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
       {/* Error banner — surfaces network/load failures so a failed initial
           GET doesn't masquerade as an empty list (codex audit P1). */}
       {error && (
-        <div className="flex items-start gap-2 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-danger)]">
+        <div className="flex items-start gap-2 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-xs text-[var(--color-danger)]">
           <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span className="flex-1">
             Couldn&apos;t load trending formats: {error}
@@ -2087,7 +2096,7 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
             onClick={() => {
               void refetch();
             }}
-            className="text-[var(--color-danger)] hover:text-[var(--color-danger)] underline"
+            className="text-[var(--color-danger)] hover:text-[color-mix(in_srgb,var(--color-danger)_78%,var(--foreground))] underline"
           >
             Retry
           </button>
@@ -2098,7 +2107,7 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
         <div className="flex items-center gap-3">
           <button
             onClick={startNew}
-            className="flex items-center gap-1 glass-button-primary px-3 py-2 rounded-lg text-sm font-medium"
+            className="flex items-center gap-1 bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-[var(--color-primary-foreground)] px-3 py-2 rounded-lg text-sm font-medium"
           >
             <Plus className="w-4 h-4" />
             New Format
@@ -2128,7 +2137,7 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
             value={draft.name}
             onChange={(e) => setDraft({ ...draft, name: e.target.value })}
             placeholder="Format name"
-            className="w-full surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed"
+            className="w-full surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
           />
           <textarea
             value={draft.description}
@@ -2137,7 +2146,7 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
             }
             placeholder="Description: what the format is and how to use it"
             rows={3}
-            className="w-full surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed"
+            className="w-full surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
           />
 
           {/* Current niches */}
@@ -2152,7 +2161,7 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
                   onClick={() => toggleNiche("currentNicheIds", n.id)}
                   className={`rounded-full border px-2.5 py-1 text-xs ${
                     draft.currentNicheIds.includes(n.id)
-                      ? NICHE_CHIP_ON.current
+                      ? "bg-[var(--color-success)] border-[var(--color-success)] text-white"
                       : "surface-secondary border-themed text-themed-muted"
                   }`}
                 >
@@ -2174,7 +2183,7 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
                   onClick={() => toggleNiche("experimentalNicheIds", n.id)}
                   className={`rounded-full border px-2.5 py-1 text-xs ${
                     draft.experimentalNicheIds.includes(n.id)
-                      ? NICHE_CHIP_ON.experimental
+                      ? "bg-[var(--color-warning)] border-[var(--color-warning)] text-white"
                       : "surface-secondary border-themed text-themed-muted"
                   }`}
                 >
@@ -2191,7 +2200,7 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
             }
             placeholder="Example video URLs, one TikTok/Instagram link per line"
             rows={3}
-            className="w-full surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed"
+            className="w-full surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
           />
 
           <label className="flex items-center gap-2 text-sm text-themed">
@@ -2210,7 +2219,7 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
             <button
               onClick={save}
               disabled={saving}
-              className="flex items-center gap-1 glass-button-primary disabled:opacity-50 px-3 py-2 rounded-lg text-sm font-medium"
+              className="flex items-center gap-1 bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] disabled:opacity-50 text-[var(--color-primary-foreground)] px-3 py-2 rounded-lg text-sm font-medium"
             >
               {saving ? (
                 <RippleLoader variant="inline" hideLabel color="current" label="Saving" size={16} />
@@ -2245,7 +2254,7 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
                   </span>
                   {f.autoGenerated && (
                     <span
-                      className="ml-2 inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-primary)] border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]"
+                      className="ml-2 inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-primary)] border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]"
                       title="Auto-published by the format-discovery worker. Review before keeping."
                     >
                       Auto
@@ -2503,7 +2512,7 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
         <button
           onClick={runSyncPopular}
           disabled={syncing}
-          className="flex items-center gap-1.5 glass-button-primary disabled:opacity-50 px-3 py-2 rounded-lg text-sm font-medium"
+          className="flex items-center gap-1.5 bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] disabled:opacity-50 text-[var(--color-primary-foreground)] px-3 py-2 rounded-lg text-sm font-medium"
           title="Check every popular creator for videos they've posted since the last check."
         >
           {syncing ? (
@@ -2547,7 +2556,7 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
               <button
                 onClick={runBackfillMediaUrls}
                 disabled={backfilling}
-                className="flex items-center gap-1.5 rounded-lg border border-themed px-3 py-2 text-sm font-medium text-themed hover:border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] hover:text-[var(--color-primary)] disabled:opacity-50"
+                className="flex items-center gap-1.5 rounded-lg border border-themed px-3 py-2 text-sm font-medium text-themed hover:border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] hover:text-[var(--color-primary)] disabled:opacity-50"
               >
                 {backfilling ? (
                   <RippleLoader variant="inline" hideLabel color="current" label="Backfilling" size={16} />
@@ -2576,7 +2585,7 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
                 value={seedNicheId}
                 onChange={(e) => setSeedNicheId(e.target.value)}
                 disabled={seeding}
-                className="surface-card border border-themed rounded-lg px-2 py-2 text-xs text-themed disabled:opacity-40"
+                className="surface-card border border-themed rounded-lg px-2 py-2 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
               >
                 <option value="">Pick a niche</option>
                 {niches.map((n) => (
@@ -2588,7 +2597,7 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
               <button
                 onClick={runSeed}
                 disabled={seeding || !seedNicheId}
-                className="flex items-center gap-1.5 rounded-lg border border-themed px-3 py-2 text-sm font-medium text-themed hover:border-[color-mix(in_srgb,var(--color-success)_40%,transparent)] hover:text-[var(--color-success)] disabled:opacity-50"
+                className="flex items-center gap-1.5 rounded-lg border border-themed px-3 py-2 text-sm font-medium text-themed hover:border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] hover:text-[var(--color-success)] disabled:opacity-50"
               >
                 {seeding ? (
                   <RippleLoader variant="inline" hideLabel color="current" label="Seeding" size={16} />

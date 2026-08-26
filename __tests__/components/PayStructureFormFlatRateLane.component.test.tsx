@@ -59,7 +59,7 @@ function renderForm(
   } = {},
 ) {
   const onSubmit = props.onSubmit ?? vi.fn();
-  render(
+  const view = render(
     <PayStructureForm
       initial={{ ...BASE, ...over }}
       saving={false}
@@ -69,7 +69,7 @@ function renderForm(
       lockedLanes={props.lockedLanes}
     />,
   );
-  return { onSubmit };
+  return { ...view, onSubmit };
 }
 
 const flatRateToggle = () => screen.getByRole("button", { name: "Flat rate" });
@@ -237,15 +237,21 @@ describe("PayStructureForm — one-time flat rate lane", () => {
 
   // ─── readOnly + lockedLanes ──────────────────────────────────────────────
 
-  it("readOnly disables the lane and renders no Save row", () => {
+  it("readOnly states the lane as text, with no control and no Save row", () => {
+    // Read-only is a summary, not a disabled form — so the lane is proved
+    // uneditable by the ABSENCE of its controls, and proved un-hidden by the
+    // amount and its once-only contract still being on screen.
     const onSubmit = vi.fn();
-    renderForm(
+    const { container } = renderForm(
       { flatRateEnabled: true, flatRateAmount: 500 },
       { readOnly: true, onSubmit },
     );
-    expect(flatRateToggle()).toBeDisabled();
-    expect(amountInput()).toBeDisabled();
+    expect(container.querySelectorAll("input")).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "Flat rate" })).toBeNull();
+    expect(screen.getByText("$500.00")).toBeInTheDocument();
+    expect(screen.getByText(/once, on the first pay cycle/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Save$/ })).toBeNull();
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 
   it("lockedLanes=['flatRate'] freezes the lane and OMITS its keys from the body", () => {

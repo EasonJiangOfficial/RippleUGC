@@ -45,9 +45,11 @@ vi.mock("@/lib/plan", async () => {
   };
 });
 
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+  }),
+);
 
 // ── Import under test (after mocks) ────────────────────────────────────────
 import { GET } from "@/app/api/user/plan/route";
@@ -92,9 +94,6 @@ describe("GET /api/user/plan · impersonation full-access grant (BUG 1)", () => 
     expect(body.isMax).toBe(true);
     expect(body.plan).toBe("MAX");
     expect(body.impersonating).toBe(true);
-    // A leader viewing-as is never on the staff roster (uses the REAL
-    // impersonationViewPlanStatus per this file's mock setup above).
-    expect(body.isVaManaged).toBe(false);
   });
 
   it("does NOT sync Stripe or read a real plan while impersonating", async () => {
@@ -161,51 +160,6 @@ describe("GET /api/user/plan · normal (non-impersonating) path", () => {
     expect(body.isPro).toBe(false);
     expect(body.isMax).toBe(false);
   });
-
-  // ── isVaManaged wiring (API contract) — this is the field the create-page
-  // Drive READY-folder toggle (`setIsVaManaged(data?.isVaManaged ?? false)`,
-  // app/posts/create/page.tsx) reads. getPlanStatus derives the real value
-  // (covered in lib/__tests__/plan-effective-status-edge-cases.test.ts); this
-  // asserts the ROUTE actually serializes that field through to the JSON body
-  // instead of dropping it, for both the true and false cases.
-  //
-  // ⚠️ Was `isUltra` until spec Q17 deleted that tier. The field now answers a
-  // MEMBERSHIP question, so the true case is a ROSTERED creator on an ordinary
-  // paid plan — not a plan of its own.
-  it("passes through isVaManaged: true for a ROSTERED creator", async () => {
-    mockGetPlanStatus.mockResolvedValue({
-      plan: "MAX",
-      isPro: true,
-      isMax: true,
-      isVaManaged: true,
-      trial: { isTrialing: false },
-    });
-
-    const res = await GET(req());
-    const body = await res.json();
-
-    expect(body.isVaManaged).toBe(true);
-  });
-
-  it.each(["FREE", "PRO", "MAX"] as const)(
-    "passes through isVaManaged: false for an UNROSTERED %s user",
-    async (plan) => {
-      // The plan is irrelevant to this flag — including MAX, which under the
-      // deleted tier's semantics was the closest thing to "Ultra".
-      mockGetPlanStatus.mockResolvedValue({
-        plan,
-        isPro: plan !== "FREE",
-        isMax: plan === "MAX",
-        isVaManaged: false,
-        trial: { isTrialing: false },
-      });
-
-      const res = await GET(req());
-      const body = await res.json();
-
-      expect(body.isVaManaged).toBe(false);
-    },
-  );
 
   it("records an alert (but still 200s) when the Stripe sync fails", async () => {
     mockSyncPlanFromStripe.mockResolvedValue({ success: false, error: "stripe down" });

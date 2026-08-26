@@ -32,6 +32,7 @@ export interface AdminStats {
       onboardingCompleted: boolean;
       postCount: number;
       trialUser: boolean;
+      trialPostsLeft: number | null;
       trialEndsAt: string | null;
       /** Names of COMMUNITY orgs this account belongs to / leads. */
       communities: string[];
@@ -53,6 +54,7 @@ export interface AdminStats {
       onboardingCompleted: boolean;
       postCount: number;
       trialUser: boolean;
+      trialPostsLeft: number | null;
       trialEndsAt: string | null;
       communities: string[];
       brands: string[];
@@ -273,17 +275,73 @@ export function AnimatedNumber({ value }: { value: number }) {
 }
 
 // ─── Stat Card ──────────────────────────────────────────────────────────────
-//
-// RETIRED (redesign plan unit 6.1). Admin's own StatCard was one of the four
-// hand-rolled metric tiles `components/ui/StatCard` was generalised FROM — its
-// micro-caps label, opposite icon and large mono figure ARE that primitive's
-// default `layout="stack"`. Every admin call site now imports
-// `@/components/ui/StatCard` and passes `tone` ("danger" / "warn" / "ok")
-// where it used to pass the decorative `color`. There is one StatCard again;
-// do not re-add a local one.
-//
-// `suffix` did not survive and had ZERO call sites when it was dropped — the
-// primitive's `value` takes a ReactNode, which covers it if it ever returns.
+
+/**
+ * StatCard — the metric tile every admin tab opens with.
+ *
+ * RIPPLE x LINEAR redesign: the number was set at 28px in the MONO face.
+ * Spec §3 keeps mono for IDs, shortcuts and technical metadata, and the type
+ * scale has no 28px rung, so the figure now reads at the 24px heading role in
+ * Inter with tabular lining numerals (`.nums`) — still a data sheet, but in
+ * the same voice as the rest of the product. Padding drops 20 -> 16 and the
+ * gaps tighten, which is what "compact everywhere" means for a tile that
+ * appears eight-across.
+ *
+ * `color` still only ever tints the ICON, and only for a real status
+ * (red / amber / green). It is never a decorative per-card accent, so a grid
+ * of these stays one quiet row.
+ */
+
+export type StatCardColor =
+  | "primary"
+  | "secondary"
+  | "blue"
+  | "green"
+  | "amber"
+  | "red"
+  | "violet"
+  | "cyan";
+
+// Only true status colors tint the icon; everything else is neutral ink.
+const STATUS_ICON: Partial<Record<StatCardColor, string>> = {
+  red: "text-[var(--color-danger)]",
+  amber: "text-[var(--color-warning)]",
+  green: "text-[var(--color-success)]",
+};
+
+export function StatCard({
+  label,
+  value,
+  icon: Icon,
+  color = "primary",
+  suffix,
+}: {
+  label: string;
+  value: number | string;
+  icon: React.ComponentType<React.SVGProps<SVGSVGElement>>;
+  color?: StatCardColor;
+  suffix?: string;
+}) {
+  // A status tint on a ZERO is a false alarm: "Open Critical 0" rendered a red
+  // glyph, so the strip read as five live problems on a healthy platform.
+  // Colour is earned by a non-zero count; everything else is neutral ink.
+  const live = typeof value === "number" ? value > 0 : Boolean(value);
+  const iconTone = (live && STATUS_ICON[color]) || "text-themed-dim";
+  return (
+    <Card className="flex flex-col gap-3 p-4">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-micro uppercase text-themed-muted">{label}</span>
+        <Icon className={`h-3.5 w-3.5 shrink-0 ${iconTone}`} aria-hidden />
+      </div>
+      <p className="nums text-heading-3 leading-none text-themed">
+        {value}
+        {suffix && (
+          <span className="text-caption ml-1.5 text-themed-muted">{suffix}</span>
+        )}
+      </p>
+    </Card>
+  );
+}
 
 // ─── Setting Field ──────────────────────────────────────────────────────────
 
@@ -298,7 +356,7 @@ export function SettingField({
 }) {
   return (
     <div>
-      <label className="block text-xs text-themed-muted mb-1.5">{label}</label>
+      <label className="text-label mb-1.5 block text-themed-muted">{label}</label>
       <input
         type="number"
         value={value}
@@ -306,7 +364,7 @@ export function SettingField({
           const n = parseInt(e.target.value, 10);
           if (!isNaN(n)) onChange(n);
         }}
-        className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] h-10 px-3 text-sm text-themed"
+        className="glass-input text-control h-9 w-full px-3 focus:outline-none"
         min={0}
       />
     </div>
@@ -330,13 +388,13 @@ export function SettingTextField({
 }) {
   return (
     <div>
-      <label className="block text-xs text-themed-muted mb-1.5">{label}</label>
+      <label className="text-label mb-1.5 block text-themed-muted">{label}</label>
       <input
         type="text"
         value={value}
         placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] h-10 px-3 text-sm text-themed"
+        className="glass-input text-control h-9 w-full px-3 focus:outline-none"
       />
     </div>
   );
@@ -346,9 +404,9 @@ export function SettingTextField({
 
 export function DebugContextPill({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-lg surface-secondary border border-themed px-2.5 py-1.5">
-      <span className="block text-[10px] text-themed-dim uppercase">{label}</span>
-      <span className="text-xs text-themed font-medium truncate block">{value}</span>
+    <div className="rounded-md border border-themed bg-[var(--surface-secondary)] px-2.5 py-1.5">
+      <span className="text-micro block uppercase text-themed-dim">{label}</span>
+      <span className="text-label block truncate text-themed">{value}</span>
     </div>
   );
 }
@@ -357,9 +415,10 @@ export function DebugContextPill({ label, value }: { label: string; value: strin
 
 // Flat editorial tooltip — solid surface + 1px border, no glass blur.
 export const chartTooltipStyle = {
-  background: "var(--surface)",
-  border: "1px solid var(--input-border)",
-  borderRadius: "0.5rem",
+  background: "var(--surface-secondary)",
+  border: "1px solid var(--glass-border)",
+  borderRadius: "var(--radius-control)",
+  boxShadow: "var(--shadow-overlay)",
   color: "var(--foreground)",
   fontSize: "12px",
 };

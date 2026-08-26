@@ -9,8 +9,10 @@ import {
   type ReferenceVideoType,
   initialReferenceFromPost,
 } from "@/lib/planner/reference-video";
-import { getPlatformPostUrl } from "@/lib/platform-display";
+import { getPlatformPostUrl, formatHandle } from "@/lib/platform-display";
+import { formatViewCount, formatCompactCount } from "@/lib/format-views";
 import { Badge } from "@/components/ui/Badge";
+import { MeaningIcon } from "@/components/ui/MeaningIcon";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { StatCard } from "@/components/ui/StatCard";
@@ -58,6 +60,18 @@ import {
   CAPTION_DRIVE_MATCH_HINT,
   MANUAL_FILL_HINT,
 } from "@/lib/planner/drive-fill";
+import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
+import { RawClipsArea } from "@/components/posts/RawClipsArea";
+import { BatchSendToEditorEntry } from "@/components/posts/composer/BatchSendToEditorPanel";
+import {
+  PostingPausedNote,
+  usePostingPaused,
+} from "@/components/PostingPausedGate";
+import { EditorDeliveryCard } from "@/components/posts/EditorDeliveryCard";
+import {
+  FINAL_VIDEO_AREA_TITLE,
+  FINAL_VIDEO_AREA_HINT,
+} from "@/lib/editor/send-clips-copy";
 import { formatContextFor } from "@/lib/planner/format-context";
 import { normalizeScriptSentences } from "@/lib/planner/script-sentences";
 import { useRouter } from "next/navigation";
@@ -169,9 +183,7 @@ function CaptionDriveHint() {
       aria-label={CAPTION_DRIVE_MATCH_HINT}
     >
       <Info className="w-3 h-3" />
-      {/* Tooltip rides the display fill — the same instrument panel in both
-          themes — with a hairline instead of a blurred shadow. */}
-      <span className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-64 p-2.5 bg-[var(--loud)] text-[var(--loud-text)] border border-[var(--loud-hairline)] text-body-sm leading-relaxed opacity-0 group-hover:opacity-100 group-focus:opacity-100 pointer-events-none transition-opacity duration-state ease-state z-30">
+      <span className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-64 p-2.5 rounded-md border border-themed bg-[var(--glass-bg)] text-themed-body text-[11px] leading-relaxed opacity-0 group-hover:opacity-100 group-focus:opacity-100 pointer-events-none transition-opacity z-30 overlay-shadow">
         {CAPTION_DRIVE_MATCH_HINT}
       </span>
     </span>
@@ -260,8 +272,14 @@ interface ExistingPost {
   createdAt: string;
   /** True only when warmup jobs were actually enqueued for this post. */
   warmupScheduled: boolean;
+  creativePhase?: string;
+  editorState?: string;
+  footageApprovedAt?: string | null;
   video: { id: string; filename: string; sizeBytes: string; mimeType: string } | null;
   videoUrl: string | null;
+  /** The editor's delivered cut (ScheduledPost.editedVideoId) — never `video`. */
+  editedVideo?: { id: string; filename: string } | null;
+  editedVideoUrl?: string | null;
   /**
    * `brandId` decides whether a BRAND owns approval on this post's campaign —
    * the same rule the compose form applies via the `campaigns` prop. Taken from
@@ -342,9 +360,10 @@ interface ExistingPost {
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
 function fmtNumber(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
+  if (n < 1_000) return n.toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 function fmtMoney(n: number): string {
@@ -368,10 +387,10 @@ const TikTokIcon = ({ className }: { className?: string }) => (
 function PlatformGlyph({ platform, className }: { platform: string; className?: string }) {
   const p = platform.toLowerCase();
   if (p === "instagram") {
-    return <Instagram className={`${className ?? ""} text-[var(--color-instagram)]`} />;
+    return <Instagram className={`${className ?? ""} text-[var(--link)]`} />;
   }
   if (p === "youtube") {
-    return <Youtube className={`${className ?? ""} text-[var(--chart-youtube)]`} />;
+    return <Youtube className={`${className ?? ""} text-[var(--color-danger)]`} />;
   }
   if (p === "facebook") {
     return <Facebook className={`${className ?? ""} text-[var(--chart-facebook)]`} />;
@@ -565,6 +584,17 @@ export function PlannerSlideout({
   /** In-flight guard for "Resubmit for review" on a denied post. */
   const [isResubmitting, setIsResubmitting] = useState(false);
   const [isSavingRequireApproval, setIsSavingRequireApproval] = useState(false);
+  /**
+   * The creator just accepted the editor's cut, so the share link is the next
+   * thing they want and should not have to go looking for. Reset when the
+   * slide-out reopens, because it describes a moment, not a state of the post.
+   */
+  const [justAcceptedEdit, setJustAcceptedEdit] = useState(false);
+  const reviewLinkRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!justAcceptedEdit) return;
+    reviewLinkRef.current?.scrollIntoView({ block: "center" });
+  }, [justAcceptedEdit]);
   const [isEditingCaption, setIsEditingCaption] = useState(false);
   const [editCaption, setEditCaption] = useState("");
   const [editHashtags, setEditHashtags] = useState("");
@@ -870,6 +900,9 @@ export function PlannerSlideout({
    * schedule copy and the Post Now lock-out must key off both.
    */
   const creatorHoldActive = effectiveRequireApproval && !brandApprovalManaged;
+  /** POSTING_PAUSED, read from the shell provider. Planning stays open; only
+   * the controls that actually publish are closed. */
+  const postingPausedNow = usePostingPaused();
   // (hidden: auto-warmup feature disabled in UI — Record Warmup confirm modal removed)
   // const [showRecordConfirm, setShowRecordConfirm] = useState(false);
 
@@ -1318,6 +1351,11 @@ export function PlannerSlideout({
       return;
 
     const eventSource = new EventSource(`/api/posts/${existingPost.id}/events`);
+    // The onerror fallback below arms a 5s refetch that calls setExistingPost.
+    // It is effect-scoped, so it must be cancelled alongside the stream —
+    // otherwise a slideout closed inside that window is written into after it
+    // is gone.
+    let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
 
     eventSource.onmessage = (event) => {
       try {
@@ -1342,7 +1380,7 @@ export function PlannerSlideout({
     eventSource.onerror = () => {
       // SSE connection lost — fall back to a single refetch after 5s
       eventSource.close();
-      setTimeout(() => {
+      fallbackTimer = setTimeout(() => {
         fetch(`/api/posts/${existingPost.id}`)
           .then((res) => (res.ok ? res.json() : null))
           .then((post) => {
@@ -1352,7 +1390,10 @@ export function PlannerSlideout({
       }, 5000);
     };
 
-    return () => eventSource.close();
+    return () => {
+      eventSource.close();
+      if (fallbackTimer !== undefined) clearTimeout(fallbackTimer);
+    };
   }, [existingPost?.id, existingPost?.status]);
 
   // Post-mutation refetch used by every save/reschedule/retry/replace handler
@@ -1447,7 +1488,7 @@ export function PlannerSlideout({
           (x) => x.connectedAccount.id === accountId,
         );
         toast.error(
-          `Finish the TikTok settings for @${t?.connectedAccount.username ?? "account"}: pick who can view, and if disclosure is on choose at least one content type.`,
+          `Finish the TikTok settings for ${formatHandle(t?.connectedAccount.username ?? "account")}: pick who can view, and if disclosure is on choose at least one content type.`,
         );
         return;
       }
@@ -2195,14 +2236,14 @@ export function PlannerSlideout({
       const acc = validAccounts.find((a) => a.id === id);
       if (!s || !isTikTokSettingsValid(s)) {
         return toast.error(
-          `TikTok @${acc?.username ?? id}: please pick a privacy level for this account.`,
+          `TikTok ${formatHandle(acc?.username ?? id)}: please pick a privacy level for this account.`,
         );
       }
       // CSG Point 1: a video longer than the creator's
       // max_video_post_duration_sec can't be posted to that TikTok account.
       if (tiktokTooLongByAccount[id]) {
         return toast.error(
-          `TikTok @${acc?.username ?? id}: this video is longer than the account allows. Trim it or deselect this account.`,
+          `TikTok ${formatHandle(acc?.username ?? id)}: this video is longer than the account allows. Trim it or deselect this account.`,
         );
       }
       // Capabilities could not be read, so any privacyLevelOptions still on
@@ -2211,7 +2252,7 @@ export function PlannerSlideout({
       // remedy: this is a reconnect, not a privacy choice.
       if (tiktokCapabilityUnavailable[id]) {
         return toast.error(
-          `TikTok @${acc?.username ?? id}: couldn't load this account's settings. Reconnect it, or deselect it for now.`,
+          `TikTok ${formatHandle(acc?.username ?? id)}: couldn't load this account's settings. Reconnect it, or deselect it for now.`,
         );
       }
     }
@@ -2241,11 +2282,11 @@ export function PlannerSlideout({
       if (!isYouTubeSettingsValid(s)) {
         if (s.madeForKids === null) {
           return toast.error(
-            `YouTube @${acc?.username ?? id}: pick "Made for kids?" before scheduling. Required by COPPA.`,
+            `YouTube ${formatHandle(acc?.username ?? id)}: pick "Made for kids?" before scheduling. Required by COPPA.`,
           );
         }
         return toast.error(
-          `YouTube @${acc?.username ?? id}: please fill in title + visibility before scheduling.`,
+          `YouTube ${formatHandle(acc?.username ?? id)}: please fill in title + visibility before scheduling.`,
         );
       }
     }
@@ -2515,12 +2556,7 @@ export function PlannerSlideout({
     const formatContext = formatContextFor(existingPost);
 
     return (
-      <div className="space-y-5">
-        {/* ⛳ THE BOOSTED RAIL, ANNOUNCED — same strip as the compose form, so
-            an already-scheduled boosted post opens looking like the different
-            kind of thing it is rather than a normal post wearing a tag. */}
-        {campaignBoosted && <BoostedRailNote />}
-
+      <div className="space-y-4">
         {/* Header: Campaign + Status + Actions */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -2557,12 +2593,12 @@ export function PlannerSlideout({
              plus a micro-caps mono label, on a raised card with a status-tinted
              border. No filled amber wash, no pill. */
           <div
-            className="bg-[var(--surface)] border border-[var(--color-warning)] p-4"
+            className="rounded-xl bg-[color-mix(in_srgb,var(--color-warning)_5%,transparent)] border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] p-4"
             data-testid="self-held-banner"
           >
             <div className="flex items-center gap-2 mb-1.5">
-              <div className="w-[7px] h-[7px] shrink-0 bg-[var(--color-warning)]" />
-              <span className="text-micro font-mono uppercase text-[var(--color-warning)]">
+              <div className="w-2 h-2 rounded-full bg-[var(--color-warning)]" />
+              <span className="text-xs font-semibold text-[var(--color-warning)]">
                 Waiting for approval
               </span>
             </div>
@@ -2619,14 +2655,10 @@ export function PlannerSlideout({
 
         {/* Publishing progress */}
         {isPublishing && (
-          <div className="bg-[var(--surface)] border border-[var(--color-warning)] p-4">
+          <div className="rounded-xl bg-[color-mix(in_srgb,var(--color-warning)_5%,transparent)] border border-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] p-4">
             <div className="flex items-center gap-2 mb-2">
-              {/* `animate-pulse` was an infinite decorative loop — motion is an
-                  event, never an ambience (and the design-language audit fails
-                  closed on it). The waiting signal is RippleLoader, which owns
-                  its own timeline and goes static under reduced-motion. */}
-              <RippleLoader variant="inline" hideLabel color="current" label="Publishing" size={14} />
-              <span className="text-micro font-mono uppercase text-themed">Publishing…</span>
+              <div className="w-2 h-2 rounded-full bg-[var(--color-warning)] animate-pulse" />
+              <span className="text-xs font-semibold text-themed">Publishing...</span>
             </div>
             {(() => {
               const total = existingPost.targets.length;
@@ -2634,8 +2666,8 @@ export function PlannerSlideout({
               const pct = total > 0 ? Math.round((done / total) * 100) : 0;
               return (
                 <div>
-                  <div className="w-full h-2 bg-[var(--surface-secondary)] overflow-hidden">
-                    <div className="h-full bg-[var(--color-warning)] transition-[width] duration-reveal ease-state" style={{ width: `${pct}%` }} />
+                  <div className="w-full h-2 bg-[var(--surface-secondary)] rounded-full overflow-hidden">
+                    <div className="h-full bg-[var(--color-warning)] transition-all duration-500" style={{ width: `${pct}%` }} />
                   </div>
                   <p className="text-micro font-mono nums text-themed-dim mt-1">{done}/{total} targets · {pct}%</p>
                 </div>
@@ -2644,9 +2676,89 @@ export function PlannerSlideout({
           </div>
         )}
 
+        {/* ── Raw clips FIRST, the final video second ──────────────────
+            Owner, 2026-08-19: *"the raw clips section to editor section should
+            be above the final vid section"*. The order is the creator's order:
+            on a planner row the footage exists before the cut does, so the box
+            you fill first is the box you meet first. */}
+        <RawClipsArea postId={existingPost.id}>
+          <SendClipsToEditorButton
+            postId={existingPost.id}
+            status={existingPost.status}
+            creativePhase={existingPost.creativePhase}
+            hasVideo={Boolean(existingPost.video)}
+            brandId={existingPost.campaign?.brandId ?? null}
+            size="panel"
+            onUpdated={(patch) => {
+              setExistingPost((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      creativePhase: patch.creativePhase,
+                      editorState: patch.editorState ?? prev.editorState,
+                      footageApprovedAt:
+                        patch.footageApprovedAt ?? prev.footageApprovedAt,
+                    }
+                  : prev,
+              );
+            }}
+          />
+        </RawClipsArea>
+
+        {/* ── The editor's cut IS the final video ────────────────────────
+            Owner, 2026-08-19: *"when the editor returns it back in that same
+            post planner row it should just attach it as final vid"*, and,
+            asked whether the creator still reviews it first: *"Yeah attach it
+            as the final video but then have the creator either accept it or
+            deny it and send feedback"*.
+
+            So the delivered cut sits at the TOP of the final-video slot, where
+            the finished file belongs, with accept / request changes / keep
+            mine right on it. What it does NOT do is write `videoId`: that
+            column is what the publish path posts, and lib/posts/editor-hold.ts
+            holds the row precisely while `videoId !== editedVideoId`. Silently
+            repointing it would publish an unreviewed cut on schedule, which is
+            the opposite of what the owner asked for. Acceptance is the press,
+            and the press is what releases the hold. */}
+        <EditorDeliveryCard
+          postId={existingPost.id}
+          editedVideo={existingPost.editedVideo}
+          editedVideoUrl={existingPost.editedVideoUrl}
+          currentVideoId={existingPost.video?.id ?? existingPost.videoId ?? null}
+          onRevisionRequested={() =>
+            setExistingPost((prev) =>
+              prev
+                ? { ...prev, creativePhase: "EDITING", editorState: "NOT_STARTED" }
+                : prev,
+            )
+          }
+          onUsed={(videoId) => {
+            setExistingPost((prev) => (prev ? { ...prev, videoId } : prev));
+            // PR #1371 mints the public review link automatically and ROTATES
+            // the token whenever `videoId` changes, so accepting the cut has
+            // already produced the right link server-side. Refetch to read it,
+            // then surface it: owner, 2026-08-19, *"If the creator accepts it
+            // then the public link pops up and generates so then the creator
+            // can send this link to whatever brand that they're working
+            // with"*. Nothing is minted here.
+            setJustAcceptedEdit(true);
+            void (async () => {
+              const updated = await refetchExistingPost(existingPost.id);
+              if (updated) setExistingPost(updated);
+            })();
+          }}
+          onDismissed={() =>
+            setExistingPost((prev) =>
+              prev
+                ? { ...prev, editedVideo: null, editedVideoUrl: null }
+                : prev,
+            )
+          }
+        />
+
         {/* Video preview */}
         {existingPost.video && (
-          <div className="overflow-hidden border border-[var(--hairline)] bg-[var(--loud)]">
+          <div className="rounded-xl overflow-hidden bg-[var(--surface-secondary)]">
             <div className="aspect-video relative">
               <video
                 src={`/api/videos/${existingPost.video.id}/stream`}
@@ -2661,7 +2773,7 @@ export function PlannerSlideout({
               {canReplaceVideo && (
                 <button
                   onClick={() => setShowReplace(!showReplace)}
-                  className="text-control text-[var(--link)] hover:text-[var(--color-primary-hover)] transition-colors duration-state ease-state"
+                  className="text-[10px] text-[var(--link)] hover:underline transition-colors"
                 >
                   Replace
                 </button>
@@ -2669,6 +2781,15 @@ export function PlannerSlideout({
             </div>
           </div>
         )}
+        {/* NOT gated on `existingPost.video` any more — that gate IS the
+            owner's bug (2026-08-18: *"in the plan flow I didnt see uploading
+            clips nor in the slideout"*). A row created by the PLAN path has
+            targets and NO video (the Plan flow has no video step by design —
+            lib/planner/composer-steps.ts), so it renders through THIS branch
+            with `video === null`, and the control disappeared for exactly the
+            creator who most needed it. It now renders disabled with a reason
+            ("Attach your clips to this post first…") directly above the
+            attach-video card that is the fix. */}
 
         {/* ── No video yet: the ATTACH affordance ─────────────────────────
             A SCHEDULED post that HAS targets but NO video renders through
@@ -2692,10 +2813,8 @@ export function PlannerSlideout({
             className="rounded-xl border border-dashed border-themed p-4 flex flex-col items-start gap-3 sm:flex-row sm:items-center"
           >
             <div className="flex items-start gap-3 min-w-0 flex-1 sm:items-center">
-              {/* `.bg-primary-tint` / `.text-primary` — the one on-palette
-                  replacement globals.css already ships for icon chips. */}
-              <div className="w-9 h-9 bg-primary-tint flex items-center justify-center shrink-0">
-                <VideoIcon className="w-4 h-4 text-primary" />
+              <div className="w-7 h-7 rounded-md bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] flex items-center justify-center shrink-0">
+                <VideoIcon className="w-4 h-4 text-[var(--link)]" />
               </div>
               <div className="min-w-0">
                 <p className="text-sm font-medium text-themed">
@@ -2726,6 +2845,20 @@ export function PlannerSlideout({
             attach, so for a row with a video this is normally a live URL the
             creator can click to preview and copy — not an empty affordance. */}
         {existingPost.reviewLink && (
+          <div ref={reviewLinkRef}>
+          {justAcceptedEdit ? (
+            <p
+              data-testid="edit-accepted-share-note"
+              className="mb-2 rounded-xl px-3 py-2 text-xs font-medium text-[var(--color-success)]"
+              style={{
+                backgroundColor:
+                  "color-mix(in srgb, var(--color-success, #10b981) 12%, transparent)",
+              }}
+            >
+              The edit is now this post's video. Here is the link to send to
+              whoever needs to approve it.
+            </p>
+          ) : null}
           <ReviewLinkShare
             link={existingPost.reviewLink}
             variant="detail"
@@ -2736,6 +2869,7 @@ export function PlannerSlideout({
             // creator-scoped mint route applies.
             postId={existingPost.id}
           />
+          </div>
         )}
 
         {/* Video replace panel */}
@@ -2745,7 +2879,7 @@ export function PlannerSlideout({
               <button
                 onClick={() => setReplaceMode("upload")}
                 className={`flex-1 px-2 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                  replaceMode === "upload" ? "bg-[var(--sel)] text-[var(--link)] border border-[var(--color-primary)]" : "border border-transparent text-themed-muted hover:bg-[var(--surface-hover)]"
+                  replaceMode === "upload" ? "bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] text-[var(--link)] border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]" : "text-themed-muted"
                 }`}
               >
                 File Upload
@@ -2753,14 +2887,14 @@ export function PlannerSlideout({
               <button
                 onClick={() => setReplaceMode("drive")}
                 className={`flex-1 px-2 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                  replaceMode === "drive" ? "bg-[var(--sel)] text-[var(--link)] border border-[var(--color-primary)]" : "border border-transparent text-themed-muted hover:bg-[var(--surface-hover)]"
+                  replaceMode === "drive" ? "bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] text-[var(--link)] border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]" : "text-themed-muted"
                 }`}
               >
                 Google Drive
               </button>
             </div>
             {replaceMode === "upload" ? (
-              <label className="flex flex-col items-center justify-center w-full h-24 border border-dashed border-[var(--border-strong)] cursor-pointer hover:border-[var(--color-primary)] transition-colors duration-state ease-state">
+              <label className="flex flex-col items-center justify-center w-full h-24 border-2 border-dashed border-themed rounded-xl cursor-pointer hover:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] transition-colors">
                 <UploadCloud className="w-6 h-6 text-themed-dim mb-1" />
                 <span className="text-xs text-themed-muted">Click to select video</span>
                 <input
@@ -2790,8 +2924,8 @@ export function PlannerSlideout({
               </div>
             )}
             {isReplacing && replaceProgress > 0 && (
-              <div className="w-full h-1.5 bg-[var(--surface-secondary)] overflow-hidden">
-                <div className="h-full bg-[var(--color-primary)] transition-[width] duration-reveal ease-state" style={{ width: `${replaceProgress}%` }} />
+              <div className="w-full h-1.5 bg-[var(--surface-secondary)] rounded-full overflow-hidden">
+                <div className="h-full bg-[var(--color-primary)] transition-all duration-300" style={{ width: `${replaceProgress}%` }} />
               </div>
             )}
           </div>
@@ -2802,18 +2936,30 @@ export function PlannerSlideout({
             tabular figure). Same three numbers, one primitive. */}
         {existingPost.totalViews > 0 && (
           <div className="grid grid-cols-3 gap-2">
-            <StatCard layout="row" label="Views" value={fmtNumber(existingPost.totalViews)} icon={Eye} />
-            <StatCard layout="row" label="Likes" value={fmtNumber(totalLikes)} icon={Heart} />
-            <StatCard layout="row" label="Comments" value={fmtNumber(totalComments)} icon={MessageCircle} />
+            <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
+              <MeaningIcon meaning="performance" icon={Eye} className="w-4 h-4 mx-auto mb-1" />
+              <p className="text-[15px] font-medium text-themed">{fmtNumber(existingPost.totalViews)}</p>
+              <p className="text-[10px] text-themed-dim">Views</p>
+            </div>
+            <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
+              <MeaningIcon meaning="performance" icon={Heart} className="w-4 h-4 mx-auto mb-1" />
+              <p className="text-[15px] font-medium text-themed">{fmtNumber(totalLikes)}</p>
+              <p className="text-[10px] text-themed-dim">Likes</p>
+            </div>
+            <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
+              <MeaningIcon meaning="performance" icon={MessageCircle} className="w-4 h-4 mx-auto mb-1" />
+              <p className="text-[15px] font-medium text-themed">{fmtNumber(totalComments)}</p>
+              <p className="text-[10px] text-themed-dim">Comments</p>
+            </div>
           </div>
         )}
 
         {/* Revenue */}
         {existingPost.revenue && existingPost.revenue.total > 0 && (
-          <div className="surface-card p-4">
+          <div className="rounded-xl bg-[color-mix(in_srgb,var(--color-success)_5%,transparent)] border border-[color-mix(in_srgb,var(--color-success)_20%,transparent)] p-4">
             <div className="flex items-center gap-2 mb-3">
-              <DollarSign className="w-4 h-4 text-[var(--color-success)]" />
-              <span className="text-micro font-mono uppercase text-themed">Revenue</span>
+              <MeaningIcon meaning="money" icon={DollarSign} className="w-4 h-4" />
+              <span className="text-xs font-semibold text-themed">Revenue</span>
             </div>
             {/* CPM column renders only when the deal has a CPM component, so
                 Base + Bonus (+ CPM) always sum to the Total shown. */}
@@ -2832,18 +2978,18 @@ export function PlannerSlideout({
                 <p className="text-mono-data font-mono nums font-semibold text-themed">{fmtMoney(existingPost.revenue.base)}</p>
               </div>
               <div>
-                <p className="text-micro font-mono uppercase text-themed-dim">Bonus</p>
-                <p className="text-mono-data font-mono nums font-semibold text-[var(--color-success)]">{fmtMoney(existingPost.revenue.bonus)}</p>
+                <p className="text-[10px] text-themed-dim">Bonus</p>
+                <p className="text-sm font-bold text-[var(--color-success)]">{fmtMoney(existingPost.revenue.bonus)}</p>
               </div>
               {(existingPost.revenue.cpm ?? 0) > 0 && (
                 <div>
-                  <p className="text-micro font-mono uppercase text-themed-dim">CPM</p>
-                  <p className="text-mono-data font-mono nums font-semibold text-[var(--color-success)]">{fmtMoney(existingPost.revenue.cpm ?? 0)}</p>
+                  <p className="text-[10px] text-themed-dim">CPM</p>
+                  <p className="text-sm font-bold text-[var(--color-success)]">{fmtMoney(existingPost.revenue.cpm ?? 0)}</p>
                 </div>
               )}
               <div>
-                <p className="text-micro font-mono uppercase text-themed-dim">Total</p>
-                <p className="text-mono-data font-mono nums font-semibold text-[var(--color-success)]">{fmtMoney(existingPost.revenue.total)}</p>
+                <p className="text-[10px] text-themed-dim">Total</p>
+                <p className="text-sm font-bold text-[var(--color-success)]">{fmtMoney(existingPost.revenue.total)}</p>
               </div>
             </div>
           </div>
@@ -2859,7 +3005,7 @@ export function PlannerSlideout({
             {canEdit && !isEditingCaption && (
               <button
                 onClick={startEditingCaption}
-                className="text-body-sm text-[var(--link)] hover:text-[var(--color-primary-hover)] transition-colors duration-state ease-state"
+                className="text-xs text-[var(--link)] hover:underline transition-colors"
               >
                 Edit
               </button>
@@ -2871,7 +3017,7 @@ export function PlannerSlideout({
                 value={editCaption}
                 onChange={(e) => setEditCaption(e.target.value)}
                 rows={3}
-                className="w-full glass-input px-4 py-2.5 text-body resize-none"
+                className="w-full surface-secondary border border-themed rounded-md px-3 py-2 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)] resize-none"
                 placeholder="Write your caption..."
               />
               <div>
@@ -2880,7 +3026,7 @@ export function PlannerSlideout({
                   type="text"
                   value={editHashtags}
                   onChange={(e) => setEditHashtags(e.target.value)}
-                  className="w-full glass-input px-4 py-2.5 text-body font-mono"
+                  className="w-full surface-secondary border border-themed rounded-md px-3 py-2 text-sm text-[var(--link)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
                   placeholder="#hashtags #here"
                 />
               </div>
@@ -2888,7 +3034,7 @@ export function PlannerSlideout({
                 <button
                   onClick={handleSaveCaption}
                   disabled={isSavingCaption}
-                  className="glass-button-primary px-4 h-9 text-body-sm font-medium"
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--color-primary)] text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)] transition-colors disabled:opacity-50"
                 >
                   {isSavingCaption ? "Saving..." : "Save"}
                 </button>
@@ -2915,7 +3061,7 @@ export function PlannerSlideout({
                   startEditingCaption();
                 }
               }}
-              className="surface-secondary border border-themed p-4 text-body text-themed whitespace-pre-wrap cursor-pointer hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] transition-colors duration-state ease-state"
+              className="surface-secondary border border-themed rounded-xl p-4 text-sm text-themed whitespace-pre-wrap cursor-pointer hover:border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] hover:bg-[var(--surface-hover)] transition-colors"
             >
               {existingPost.description || "No caption"}
             </div>
@@ -2958,12 +3104,12 @@ export function PlannerSlideout({
                     startEditingCaption();
                   }
                 }}
-                className="surface-secondary border border-themed p-4 text-body font-mono text-themed cursor-pointer hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] transition-colors duration-state ease-state"
+                className="surface-secondary border border-themed rounded-xl p-4 text-sm text-[var(--link)] cursor-pointer hover:border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] hover:bg-[var(--surface-hover)] transition-colors"
               >
                 {existingPost.hashtags}
               </div>
             ) : (
-              <div className="surface-secondary border border-themed p-4 text-body font-mono text-themed">
+              <div className="surface-secondary border border-themed rounded-xl p-4 text-sm text-[var(--link)]">
                 {existingPost.hashtags}
               </div>
             )}
@@ -2978,7 +3124,7 @@ export function PlannerSlideout({
             className="flex items-start gap-2 surface-secondary border border-themed p-3"
             data-testid="format-context-section"
           >
-            <Sparkles className="w-4 h-4 text-[var(--link)] shrink-0 mt-0.5" aria-hidden="true" />
+            <MeaningIcon meaning="idea" icon={Sparkles} className="w-4 h-4 shrink-0 mt-0.5" />
             <div className="min-w-0">
               <p className="text-xs font-medium text-themed">{formatContext.name}</p>
               {formatContext.whyThisWorks && (
@@ -3008,9 +3154,9 @@ export function PlannerSlideout({
               <button
                 type="button"
                 onClick={() => setReferenceViewerOpen(true)}
-                className="flex items-center gap-2 flex-1 min-w-0 surface-secondary border border-themed p-2.5 text-left hover:bg-[var(--surface-hover)] hover:border-[var(--border-strong)] transition-colors duration-state ease-state"
+                className="flex items-center gap-2 flex-1 min-w-0 rounded-xl surface-secondary border border-themed p-2.5 text-left hover:bg-[var(--surface-hover)] transition-colors"
               >
-                <span className="w-9 h-9 overflow-hidden bg-[var(--surface-secondary)] flex items-center justify-center shrink-0">
+                <span className="w-7 h-7 rounded-md overflow-hidden bg-[var(--surface-secondary)] flex items-center justify-center shrink-0">
                   {attachedReference.snapshot.thumbnailUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
@@ -3032,27 +3178,19 @@ export function PlannerSlideout({
                   </span>
                 </span>
               </button>
-              {softwareFeatures && (
-                <button
-                  type="button"
-                  onClick={() => setReferencePickerOpen(true)}
-                  className="text-body-sm text-[var(--link)] hover:text-[var(--color-primary-hover)] transition-colors duration-state ease-state shrink-0 px-2"
-                >
-                  Change
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setReferencePickerOpen(true)}
+                className="text-xs text-[var(--link)] hover:underline transition-colors shrink-0 px-2"
+              >
+                Change
+              </button>
             </div>
           ) : (
             <button
               type="button"
               onClick={() => setReferencePickerOpen(true)}
-              disabled={!softwareFeatures}
-              className={
-                "flex items-center gap-2 w-full surface-secondary border border-dashed border-themed p-2.5 text-body text-themed-muted transition-colors duration-state ease-state" +
-                (softwareFeatures
-                  ? " hover:text-themed hover:border-[var(--color-primary)]"
-                  : " pointer-events-none grayscale opacity-50")
-              }
+              className="flex items-center gap-2 w-full rounded-xl surface-secondary border border-dashed border-themed p-2.5 text-sm text-themed-muted hover:text-themed hover:border-[var(--color-primary)] transition-colors"
             >
               <Plus className="w-4 h-4 shrink-0" />
               Browse inspiration · add reference
@@ -3138,7 +3276,7 @@ export function PlannerSlideout({
         {/* Schedule info */}
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2 text-sm text-themed-muted">
-            <CalendarDays className="w-4 h-4 text-themed-dim" />
+            <MeaningIcon meaning="schedule" icon={CalendarDays} className="w-4 h-4" />
             <span>{format(new Date(existingPost.scheduledAt), "MMM d, yyyy · h:mm a")}</span>
           </div>
           {existingPost.createdAt && (
@@ -3153,7 +3291,7 @@ export function PlannerSlideout({
                 setRescheduleDate(format(new Date(existingPost.scheduledAt), "yyyy-MM-dd'T'HH:mm"));
                 setShowReschedule(!showReschedule);
               }}
-              className="text-body-sm text-[var(--link)] hover:text-[var(--color-primary-hover)] transition-colors duration-state ease-state ml-auto"
+              className="text-xs text-[var(--link)] hover:underline transition-colors ml-auto"
             >
               {existingPost.status === "FAILED" ? "Reschedule" : "Change Time"}
             </button>
@@ -3227,7 +3365,7 @@ export function PlannerSlideout({
                     setEditAccountIds(new Set(existingPost.targets.map((t) => t.connectedAccount.id)));
                     setIsEditingAccounts(true);
                   }}
-                  className="text-body-sm text-[var(--link)] hover:text-[var(--color-primary-hover)] transition-colors duration-state ease-state"
+                  className="text-xs text-[var(--link)] hover:underline transition-colors"
                 >
                   Edit
                 </button>
@@ -3240,8 +3378,8 @@ export function PlannerSlideout({
                     key={a.id}
                     className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-all ${
                       editAccountIds.has(a.id)
-                        ? "bg-[var(--sel)] border-[var(--color-primary)]"
-                        : "surface-secondary border-themed hover:bg-[var(--surface-hover)]"
+                        ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]"
+                        : "surface-secondary border-themed"
                     }`}
                   >
                     <input
@@ -3258,14 +3396,14 @@ export function PlannerSlideout({
                     <div className="w-7 h-7 rounded-full bg-[var(--surface-secondary)] flex items-center justify-center shrink-0">
                       <PlatformGlyph platform={a.platform} className="w-3.5 h-3.5" />
                     </div>
-                    <span className="text-sm font-medium text-themed truncate">@{a.username}</span>
+                    <span className="text-sm font-medium text-themed truncate">{formatHandle(a.username)}</span>
                   </label>
                 ))}
                 <div className="flex items-center gap-2 pt-1">
                   <button
                     onClick={handleSaveAccounts}
                     disabled={isSavingAccounts || editAccountIds.size === 0}
-                    className="glass-button-primary px-4 h-9 text-body-sm font-medium"
+                    className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--color-primary)] text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)] transition-colors disabled:opacity-50"
                   >
                     {isSavingAccounts ? "Saving..." : "Save"}
                   </button>
@@ -3308,20 +3446,20 @@ export function PlannerSlideout({
                             href={liveUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-body font-medium text-themed hover:text-[var(--link)] transition-colors duration-state ease-state truncate"
+                            className="inline-flex items-center gap-1 text-sm font-medium text-themed hover:text-[var(--link)] transition-colors truncate"
                           >
-                            @{t.connectedAccount.username}
+                            {formatHandle(t.connectedAccount.username)}
                             <ExternalLink className="w-3 h-3 opacity-70 shrink-0" />
                           </a>
                         ) : (
                           <p className="text-sm font-medium text-themed truncate">
-                            @{t.connectedAccount.username}
+                            {formatHandle(t.connectedAccount.username)}
                           </p>
                         );
                       })()}
                       {t.metrics && (
                         <p className="text-[10px] text-themed-dim mt-0.5">
-                          {fmtNumber(t.metrics.viewCount)} views · {fmtNumber(t.metrics.likeCount)} likes
+                          {formatViewCount(t.metrics.viewCount)} views · {fmtNumber(t.metrics.likeCount)} likes
                         </p>
                       )}
                       {t.status === "PUBLISHING" && (
@@ -3341,9 +3479,17 @@ export function PlannerSlideout({
                     {t.status === "FAILED" && (
                       <button
                         onClick={() => handleRetryTarget(t.id)}
-                        disabled={retryingTargetId === t.id}
-                        className="ml-1 p-1 text-[var(--color-warning)] hover:bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] transition-colors duration-state ease-state disabled:opacity-50 shrink-0"
-                        title="Retry publishing"
+                        // Retry IS a publish (the route 503s while paused), so
+                        // it closes with everything else that goes out.
+                        disabled={
+                          retryingTargetId === t.id || postingPausedNow
+                        }
+                        className="ml-1 p-1 rounded-md text-[var(--color-warning)] hover:bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
+                        title={
+                          postingPausedNow
+                            ? "Posting is paused for maintenance"
+                            : "Retry publishing"
+                        }
                       >
                         {retryingTargetId === t.id ? (
                           <RippleLoader variant="inline" hideLabel color="current" label="Retrying" size={14} />
@@ -3387,7 +3533,7 @@ export function PlannerSlideout({
                       setEditTiktokByAccount(seed);
                       setIsEditingTiktok(true);
                     }}
-                    className="text-body-sm text-[var(--link)] hover:text-[var(--color-primary-hover)] transition-colors duration-state ease-state"
+                    className="text-xs text-[var(--link)] hover:underline transition-colors"
                   >
                     Edit
                   </button>
@@ -3416,7 +3562,7 @@ export function PlannerSlideout({
                     <button
                       onClick={handleSaveTikTok}
                       disabled={isSavingTiktok}
-                      className="glass-button-primary px-4 h-9 text-body-sm font-medium"
+                      className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--color-primary)] text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)] transition-colors disabled:opacity-50"
                     >
                       {isSavingTiktok ? "Saving..." : "Save"}
                     </button>
@@ -3437,7 +3583,7 @@ export function PlannerSlideout({
                     >
                       <TikTokIcon className="w-3 h-3 shrink-0 text-themed-dim" />
                       <span className="truncate">
-                        @{t.connectedAccount.username}: {tiktokSummaryLine(t)}
+                        {formatHandle(t.connectedAccount.username)}: {tiktokSummaryLine(t)}
                       </span>
                     </div>
                   ))}
@@ -3483,7 +3629,7 @@ export function PlannerSlideout({
                       setEditInstagramByAccount(seed);
                       setIsEditingInstagram(true);
                     }}
-                    className="text-body-sm text-[var(--link)] hover:text-[var(--color-primary-hover)] transition-colors duration-state ease-state"
+                    className="text-xs text-[var(--link)] hover:underline transition-colors"
                     data-testid="instagram-settings-edit"
                   >
                     Edit
@@ -3514,7 +3660,7 @@ export function PlannerSlideout({
                     <button
                       onClick={handleSaveInstagram}
                       disabled={isSavingInstagram}
-                      className="glass-button-primary px-4 h-9 text-body-sm font-medium"
+                      className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--color-primary)] text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)] transition-colors disabled:opacity-50"
                       data-testid="instagram-settings-save"
                     >
                       {isSavingInstagram ? "Saving..." : "Save"}
@@ -3536,7 +3682,7 @@ export function PlannerSlideout({
                     >
                       <Instagram className="w-3 h-3 shrink-0 text-themed-dim" />
                       <span className="truncate">
-                        @{t.connectedAccount.username}:{" "}
+                        {formatHandle(t.connectedAccount.username)}:{" "}
                         {instagramSummaryLine(t)}
                       </span>
                     </div>
@@ -3578,7 +3724,7 @@ export function PlannerSlideout({
             {existingPost.logs.length > 5 && (
               <button
                 onClick={() => setShowAllLogs(!showAllLogs)}
-                className="text-control text-[var(--link)] hover:text-[var(--color-primary-hover)] mt-1.5 transition-colors duration-state ease-state"
+                className="text-[10px] text-[var(--link)] hover:underline mt-1.5 transition-colors"
               >
                 {showAllLogs ? "Show less" : `Show all ${existingPost.logs.length} entries`}
               </button>
@@ -3614,11 +3760,7 @@ export function PlannerSlideout({
                 setIsDeleting(false);
               }
             }}
-            /* Destructive, but not the page's primary — an outlined danger
-               control, not a crimson fill. `--color-danger` is the LIFTED
-               rose in Night (6.89:1) where the fill crimson would be 3.17:1
-               as bare text. */
-            className="flex items-center gap-1.5 px-4 h-9 text-body-sm font-medium text-[var(--color-danger)] border border-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] transition-colors duration-state ease-state active:translate-y-px ml-auto"
+            className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] rounded-lg transition-all ml-auto"
           >
             <Trash2 className="w-3 h-3" />
             {isDeleting ? "Deleting..." : "Delete"}
@@ -3689,14 +3831,7 @@ export function PlannerSlideout({
     // with no trendingFormatId.
     const formatContext = existingPost ? formatContextFor(existingPost) : null;
     return (
-      <form onSubmit={handleSubmit} className="space-y-5">
-        {/* ⛳ THE BOOSTED RAIL, ANNOUNCED (owner, 2026-08-14). First thing in
-            the form, above the deal picker, because it is the fact that
-            changes what everything below MEANS: who publishes this post, what
-            it costs, and why the rail control near the Schedule button is
-            live at all. Re-picking a deal below swaps it live. */}
-        {campaignBoosted && <BoostedRailNote />}
-
+      <form onSubmit={handleSubmit} className="space-y-4">
         {/* ─── Review outcome on a TARGET-LESS row ──────────────────────────
             THIS BRANCH IS THE OWNER'S BUG, and it is why the same panel is
             rendered twice rather than once.
@@ -3734,12 +3869,9 @@ export function PlannerSlideout({
         {showRestoredBanner && (
           <div
             role="status"
-            /* Informational, so it stays a plain raised card — V2.1 has no
-               "info" pigment and Klein is reserved for action/selection/focus/
-               links. The one Klein here is the Discard control. */
-            className="flex items-start gap-3 surface-card p-3"
+            className="flex items-start gap-3 rounded-xl border border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] p-3"
           >
-            <RotateCcw className="w-4 h-4 mt-0.5 text-themed-muted shrink-0" />
+            <RotateCcw className="w-4 h-4 mt-0.5 text-[var(--link)] shrink-0" />
             <div className="flex-1 text-sm">
               <p className="text-themed font-medium">
                 Restored from your last edit
@@ -3767,7 +3899,7 @@ export function PlannerSlideout({
                 setInstagramSettingsByAccount({});
                 setNeedsReattachVideo(false);
               }}
-              className="text-body-sm font-medium text-[var(--link)] hover:text-[var(--color-primary-hover)] transition-colors duration-state ease-state px-2 py-1"
+              className="text-xs font-medium text-[var(--link)] hover:underline transition-colors px-2 py-1"
             >
               Discard
             </button>
@@ -3781,9 +3913,7 @@ export function PlannerSlideout({
         {needsReattachVideo && !file && !persistedVideoId && (
           <div
             role="alert"
-            /* Warning: a raised card whose BORDER carries the status colour —
-               same treatment as the self-held banner above. No amber wash. */
-            className="flex items-start gap-3 bg-[var(--surface)] border border-[var(--color-warning)] p-3"
+            className="flex items-start gap-3 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] p-3"
           >
             <AlertTriangle className="w-4 h-4 mt-0.5 text-[var(--color-warning)] shrink-0" />
             <div className="flex-1 text-sm">
@@ -3798,7 +3928,7 @@ export function PlannerSlideout({
             <button
               type="button"
               onClick={() => setNeedsReattachVideo(false)}
-              className="text-body-sm font-medium text-[var(--link)] hover:text-[var(--color-primary-hover)] transition-colors duration-state ease-state px-2 py-1"
+              className="text-xs font-medium text-[var(--color-warning)] hover:underline transition-colors px-2 py-1"
               aria-label="Dismiss"
             >
               Dismiss
@@ -3845,7 +3975,7 @@ export function PlannerSlideout({
                       <span className="flex items-center gap-2 min-w-0">
                         <span
                           className="w-3 h-3 rounded-full shrink-0"
-                          style={{ backgroundColor: activeCampaign?.color ?? "#3b82f6" }}
+                          style={{ backgroundColor: campaignColor ?? "var(--color-primary)" }}
                         />
                         <span className="truncate">{campaignName}</span>
                         {/* The rail travels with the choice: picking a
@@ -3864,7 +3994,7 @@ export function PlannerSlideout({
                       <span className="flex items-center gap-2 min-w-0">
                         <span
                           className="w-3 h-3 rounded-full shrink-0"
-                          style={{ backgroundColor: c.color ?? "#3b82f6" }}
+                          style={{ backgroundColor: c.color ?? "var(--color-primary)" }}
                         />
                         <span className="truncate">{c.name}</span>
                         {c.fulfilment === "BOOSTED" && (
@@ -3876,7 +4006,7 @@ export function PlannerSlideout({
                 </SelectContent>
               </Select>
               {!selectedCampaignId && (
-                <p className="text-body-sm text-[var(--color-warning)] mt-2">Select a campaign to continue</p>
+                <p className="text-xs text-[var(--color-warning)] mt-2">Select a UGC deal to continue</p>
               )}
             </div>
           ) : campaignId ? (
@@ -3895,7 +4025,7 @@ export function PlannerSlideout({
                 {campaignBoosted && <BoostedMark className="shrink-0" />}
               </span>
               <p className="text-xs text-themed-dim mt-2">
-                No other campaigns available to switch to
+                No other UGC deals available to switch to
               </p>
             </div>
           ) : null}
@@ -3929,9 +4059,9 @@ export function PlannerSlideout({
                 <button
                   type="button"
                   onClick={() => setReferenceViewerOpen(true)}
-                  className="flex items-center gap-2 flex-1 min-w-0 surface-secondary border border-themed p-2.5 text-left hover:bg-[var(--surface-hover)] hover:border-[var(--border-strong)] transition-colors duration-state ease-state"
+                  className="flex items-center gap-2 flex-1 min-w-0 rounded-xl surface-secondary border border-themed p-2.5 text-left hover:bg-[var(--surface-hover)] transition-colors"
                 >
-                  <span className="w-9 h-9 overflow-hidden bg-[var(--surface-secondary)] flex items-center justify-center shrink-0">
+                  <span className="w-7 h-7 rounded-md overflow-hidden bg-[var(--surface-secondary)] flex items-center justify-center shrink-0">
                     {attachedReference.snapshot.thumbnailUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
@@ -3953,27 +4083,19 @@ export function PlannerSlideout({
                     </span>
                   </span>
                 </button>
-                {softwareFeatures && (
-                  <button
-                    type="button"
-                    onClick={() => setReferencePickerOpen(true)}
-                    className="text-body-sm text-[var(--link)] hover:text-[var(--color-primary-hover)] transition-colors duration-state ease-state shrink-0 px-2"
-                  >
-                    Change
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setReferencePickerOpen(true)}
+                  className="text-xs text-[var(--link)] hover:underline transition-colors shrink-0 px-2"
+                >
+                  Change
+                </button>
               </div>
             ) : (
               <button
                 type="button"
                 onClick={() => setReferencePickerOpen(true)}
-                disabled={!softwareFeatures}
-                className={
-                  "flex items-center gap-2 w-full surface-secondary border border-dashed border-themed p-2.5 text-body text-themed-muted transition-colors duration-state ease-state" +
-                  (softwareFeatures
-                    ? " hover:text-themed hover:border-[var(--color-primary)]"
-                    : " pointer-events-none grayscale opacity-50")
-                }
+                className="flex items-center gap-2 w-full rounded-xl surface-secondary border border-dashed border-themed p-2.5 text-sm text-themed-muted hover:text-themed hover:border-[var(--color-primary)] transition-colors"
               >
                 <Plus className="w-4 h-4 shrink-0" />
                 Browse inspiration · add reference
@@ -4189,7 +4311,7 @@ export function PlannerSlideout({
             className="flex items-start gap-2 surface-secondary border border-themed p-3"
             data-testid="format-context-section"
           >
-            <Sparkles className="w-4 h-4 text-[var(--link)] shrink-0 mt-0.5" aria-hidden="true" />
+            <MeaningIcon meaning="idea" icon={Sparkles} className="w-4 h-4 shrink-0 mt-0.5" />
             <div className="min-w-0">
               <p className="text-xs font-medium text-themed">{formatContext.name}</p>
               {formatContext.whyThisWorks && (
@@ -4199,12 +4321,46 @@ export function PlannerSlideout({
           </div>
         )}
 
+        {/* ── Raw clips FIRST, the final video second ──────────────────
+            Owner, 2026-08-19: *"the raw clips section to editor section should
+            be above the final vid section"*. It also stops being NESTED inside
+            the final-video box, which is what made two different things read
+            as one upload in the first place. */}
+        <RawClipsArea postId={existingPost?.id ?? existingPostId ?? null}>
+          <SendClipsToEditorButton
+            postId={existingPost?.id ?? existingPostId ?? null}
+            status={existingPost?.status ?? null}
+            creativePhase={existingPost?.creativePhase ?? "NOT_STARTED"}
+            hasVideo={Boolean(persistedVideoId)}
+            brandId={existingPost?.campaign?.brandId ?? null}
+            size="panel"
+          />
+        </RawClipsArea>
+
+        {/* ── "Many at once", the third surface of the batch send ───────────
+            Owner, 2026-08-20: the single-vs-batch choice must reach the
+            planner slide-out too, not only the editing page. This form fills
+            in ONE row, so the batch is offered as a way OUT of it rather than
+            a mode inside it: the panel mints its own rows and hands each one
+            over, and this row is left exactly as the creator left it.
+            It renders nothing for a creator with no assigned editor — the
+            guard lives inside the entry, beside every other one. */}
+        <BatchSendToEditorEntry
+          brandId={existingPost?.campaign?.brandId ?? null}
+          onSent={onPostCreated}
+        />
+
         {/* Video upload */}
         <div>
-          <label className="block text-sm font-medium text-themed-muted mb-2 flex items-center gap-2">
+          {/* Named, not just "Video" — this box and the Raw clips area below
+              it are two different things (owner 2026-08-18). */}
+          <label className="block text-sm font-medium text-themed-muted flex items-center gap-2">
             <VideoIcon className="w-4 h-4" />
-            Video
+            {FINAL_VIDEO_AREA_TITLE}
           </label>
+          <p className="mb-2 mt-0.5 text-xs text-themed-dim">
+            {FINAL_VIDEO_AREA_HINT}
+          </p>
 
           {/* Upload mode toggle */}
           <div className="flex gap-2 mb-3">
@@ -4213,7 +4369,7 @@ export function PlannerSlideout({
               onClick={() => setUploadMode("file")}
               className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
                 uploadMode === "file"
-                  ? "bg-[var(--sel)] border border-[var(--color-primary)] text-[var(--link)]"
+                  ? "bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] text-[var(--link)]"
                   : "surface-secondary border border-themed text-themed-muted hover:bg-[var(--surface-hover)]"
               }`}
             >
@@ -4225,7 +4381,7 @@ export function PlannerSlideout({
               onClick={() => setUploadMode("drive")}
               className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
                 uploadMode === "drive"
-                  ? "bg-[var(--sel)] border border-[var(--color-primary)] text-[var(--link)]"
+                  ? "bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] text-[var(--link)]"
                   : "surface-secondary border border-themed text-themed-muted hover:bg-[var(--surface-hover)]"
               }`}
             >
@@ -4242,8 +4398,8 @@ export function PlannerSlideout({
                   thumbnail (the binary isn't in localStorage) but the
                   schedule submit reuses the persisted videoId. */}
               {!file && persistedVideoId ? (
-                <div className="surface-secondary border border-themed p-3 flex items-center gap-3">
-                  <div className="w-8 h-8 flex justify-center items-center border border-[var(--color-success)] shrink-0">
+                <div className="rounded-xl bg-black/5 dark:bg-black/40 border border-themed p-3 flex items-center gap-3">
+                  <div className="w-8 h-8 rounded-lg bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] flex justify-center items-center border border-themed shrink-0">
                     <CheckCircle2 className="w-4 h-4 text-[var(--color-success)]" />
                   </div>
                   <div className="flex-1 min-w-0">
@@ -4268,12 +4424,12 @@ export function PlannerSlideout({
                 <div
                   className={`relative border border-dashed p-6 text-center transition-colors duration-state ease-state group ${
                     isUploading
-                      ? "cursor-not-allowed opacity-50 border-[var(--hairline)]"
+                      ? "cursor-not-allowed opacity-50 border-[var(--border-strong)]"
                       : "cursor-pointer"
                   } ${
                     isDragging
-                      ? "border-[var(--color-primary)] bg-[var(--sel)]"
-                      : "border-[var(--border-strong)] hover:bg-[var(--surface-hover)] hover:border-[var(--color-primary)]"
+                      ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] scale-[1.02]"
+                      : "border-[var(--border-strong)] hover:bg-[var(--surface-hover)] hover:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
                   }`}
                   onDragOver={(e) => {
                     e.preventDefault();
@@ -4336,8 +4492,8 @@ export function PlannerSlideout({
                     </div>
                   )}
 
-                  <div className="relative surface-secondary border border-themed p-3 flex items-center gap-3">
-                    <div className="w-8 h-8 bg-primary-tint flex justify-center items-center border border-primary-tint shrink-0">
+                  <div className="relative rounded-xl bg-black/5 dark:bg-black/40 border border-themed p-3 flex items-center gap-3">
+                    <div className="w-8 h-8 rounded-lg bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] flex justify-center items-center border border-themed shrink-0">
                       <VideoIcon className="w-4 h-4 text-themed-muted" />
                     </div>
                     <div className="flex-1 min-w-0">
@@ -4402,13 +4558,13 @@ export function PlannerSlideout({
           {/* Upload progress */}
           {isUploading && (
             <div className="space-y-1.5 mt-2">
-              <div className="h-1.5 w-full bg-[var(--surface-secondary)] overflow-hidden">
+              <div className="h-1.5 w-full bg-[var(--surface-secondary)] rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-[var(--color-primary)] transition-[width] duration-reveal ease-state"
+                  className="h-full bg-[var(--color-primary)] transition-[width] duration-500 ease-out"
                   style={{ width: `${uploadProgress}%` }}
                 />
               </div>
-              <p className="text-micro font-mono nums text-themed-muted text-right">
+              <p className="text-xs text-[var(--link)] font-medium text-right">
                 {uploadProgress}%
               </p>
             </div>
@@ -4425,6 +4581,60 @@ export function PlannerSlideout({
                 postId={existingPost.id}
               />
             </div>
+          )}
+          {/* `persistedVideoId` ONLY — not `|| file`. A picked-but-not-yet
+              uploaded file is not something the editor can be handed:
+              `handleBlankDraftFileUpload` sets `file` and CLEARS
+              `persistedVideoId` before the PUT, so `|| file` painted an
+              enabled control for the whole upload, and pressing it PATCHed
+              HAND_OFF against a draft with no video — a guaranteed server
+              rejection shown as an inline error. The video id is the only
+              state that means "there is footage to send". */}
+          {/* Renders ALWAYS; `hasVideo` decides enabled-vs-explained.
+              #1340 narrowed this from `persistedVideoId || file` to
+              `persistedVideoId` — that reasoning still holds and is preserved
+              in `hasVideo` below: a picked-but-not-yet-uploaded `file` is not
+              something the editor can be handed, because
+              `handleBlankDraftFileUpload` CLEARS `persistedVideoId` before the
+              PUT, so `|| file` painted an ENABLED control for the whole upload
+              and pressing it PATCHed HAND_OFF against a draft with no video.
+              What changed is only that the refusal is now VISIBLE instead of
+              blank — the control no longer vanishes while there is no video. */}
+          {/* The other end of the hand-off, on THIS branch too. A planner row
+              with no targets yet renders the create form (isBlankDraftMode),
+              not renderExistingPost — so a row whose editor had already
+              delivered showed the hand-off control and NO way to accept the
+              cut. Same component, same copy, so the surfaces cannot drift. */}
+          {existingPost && (
+            <EditorDeliveryCard
+              postId={existingPost.id}
+              editedVideo={existingPost.editedVideo}
+              editedVideoUrl={existingPost.editedVideoUrl}
+              currentVideoId={
+                existingPost.video?.id ?? existingPost.videoId ?? null
+              }
+              onUsed={(videoId) =>
+                setExistingPost((prev) => (prev ? { ...prev, videoId } : prev))
+              }
+              onDismissed={() =>
+                setExistingPost((prev) =>
+                  prev
+                    ? { ...prev, editedVideo: null, editedVideoUrl: null }
+                    : prev,
+                )
+              }
+              onRevisionRequested={() =>
+                setExistingPost((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        creativePhase: "EDITING",
+                        editorState: "NOT_STARTED",
+                      }
+                    : prev,
+                )
+              }
+            />
           )}
         </div>
 
@@ -4473,12 +4683,16 @@ export function PlannerSlideout({
                   : undefined
               }
             >
-              <Clock className="w-3 h-3 text-themed-dim" />
+              <Clock className="w-3 h-3 text-[var(--link)]" />
               <span>Post now</span>
               <Toggle
                 id="post-now-switch"
-                disabled={creatorHoldActive}
-                checked={postNowMode && !creatorHoldActive}
+                // POSTING_PAUSED closes publishing, and "Post now" IS publishing
+                // (the server 503s it). Off while paused, same as Schedule Post.
+                disabled={creatorHoldActive || postingPausedNow}
+                checked={
+                  postNowMode && !creatorHoldActive && !postingPausedNow
+                }
                 onChange={(on) => {
                   if (on) {
                     // Round up to the next minute mark at least 15 s
@@ -4598,7 +4812,7 @@ export function PlannerSlideout({
               </p>
               <a
                 href={`/campaigns/${campaignId}`}
-                className="text-body-sm text-[var(--link)] hover:text-[var(--color-primary-hover)] mt-1 inline-block transition-colors duration-state ease-state"
+                className="text-xs text-[var(--link)] hover:underline mt-1 inline-block"
               >
                 Connect accounts
               </a>
@@ -4615,7 +4829,7 @@ export function PlannerSlideout({
                       required ? "cursor-default" : "cursor-pointer"
                     } ${
                       selectedAccounts.has(acc.id)
-                        ? "bg-[var(--sel)] border-[var(--color-primary)]"
+                        ? "bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
                         : "surface-secondary border-themed hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)]"
                     }`}
                   >
@@ -4631,7 +4845,7 @@ export function PlannerSlideout({
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium text-themed truncate">
-                        @{acc.username}
+                        {formatHandle(acc.username)}
                       </p>
                       <p className="text-xs text-themed-dim capitalize">
                         {acc.platform}
@@ -4644,7 +4858,7 @@ export function PlannerSlideout({
                     {required ? (
                       <span
                         data-testid={`account-required-badge-${acc.id}`}
-                        className="shrink-0 rounded-sm border border-current px-2 py-0.5 text-micro font-mono uppercase text-[var(--color-warning)]"
+                        className="shrink-0 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-[var(--color-warning)]"
                       >
                         Required
                       </span>
@@ -4663,7 +4877,7 @@ export function PlannerSlideout({
           {validAccounts.some(
             (a) => selectedAccounts.has(a.id) && a.platform.toLowerCase() === "youtube",
           ) && (
-            <p className="mt-2 text-body-sm text-[var(--color-warning)] flex items-center gap-1.5">
+            <p className="mt-2 text-[11px] text-[color-mix(in_srgb,var(--color-danger)_90%,transparent)] flex items-center gap-1.5">
               <Youtube className="w-3 h-3" />
               YouTube Shorts only: video must be 60 seconds or less and vertical (9:16).
             </p>
@@ -4804,8 +5018,8 @@ export function PlannerSlideout({
 
         {showRecordConfirm && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-            <div className="surface-card rounded-xl p-6 max-w-sm mx-4 shadow-xl">
-              <h3 className="text-lg font-semibold text-themed mb-2">Enable Warmup Recording?</h3>
+            <div className="surface-card rounded-xl p-5 max-w-sm mx-4 overlay-shadow">
+              <h3 className="text-[15px] font-medium text-themed mb-2">Enable Warmup Recording?</h3>
               <p className="text-sm text-themed-muted mb-4">
                 This will record the warmup bot scrolling for this post. Recording is intended for testing purposes only and is not recommended for regular use as it increases server load and storage usage.
               </p>
@@ -4821,7 +5035,7 @@ export function PlannerSlideout({
                     setRecordWarmup(true);
                     setShowRecordConfirm(false);
                   }}
-                  className="px-4 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+                  className="px-4 py-2 text-sm bg-[var(--color-primary)] text-[var(--color-primary-foreground)] rounded-lg hover:bg-[var(--color-primary-hover)] transition-colors"
                 >
                   Enable Recording
                 </button>
@@ -4867,28 +5081,52 @@ export function PlannerSlideout({
           );
         })()}
 
-        {/* Submit — ALWAYS live. The old `!postingEnabled` fork rendered a
-            disabled "Schedule Post (Coming Soon)" button; its condition was
-            `!canPostForUser(...)`, and that shim's whole body was
-            `return true;`, so the disabled arm was unreachable dead code.
-            Deleted with the shim, 2026-08-08. */}
-        <Button
-          type="submit"
-          variant="primary"
-          size="lg"
-          className="w-full"
-          isLoading={isUploading || isSubmitting}
-          // Keep the button CLICKABLE — only block while a submit is already
-          // in flight. handleSubmit() is the single source of truth for
-          // validation and surfaces a specific toast for whatever's missing
-          // (video, accounts, schedule time, TikTok/YouTube settings, etc.).
-          // A silently-disabled button with no explanation was leaving users
-          // stuck "after entering all their info" — especially because it
-          // required a campaign, which the API treats as OPTIONAL.
-          disabled={isUploading || isSubmitting}
-        >
-          Schedule Post
-        </Button>
+        {/* Submit — gated by canPostForUser while we await Meta/TikTok app
+            review for content publishing scopes. Admin-role users (incl. the
+            seeded App Review reviewer account) keep full access so the
+            posting flow stays recordable for App Review. */}
+        {!postingEnabled ? (
+          <div className="space-y-2">
+            <Button
+              type="button"
+              variant="primary"
+              size="lg"
+              className="w-full"
+              disabled
+              aria-disabled="true"
+              title="Scheduling is coming soon"
+            >
+              Schedule Post (Coming Soon)
+            </Button>
+            <p className="text-center text-xs text-themed-dim">
+              We&apos;re polishing the scheduling pipeline. You can still draft posts, set hashtags, script, and pull inspiration. They&apos;ll save as drafts.
+            </p>
+          </div>
+        ) : (
+          <Button
+            type="submit"
+            variant="primary"
+            size="lg"
+            className="w-full"
+            isLoading={isUploading || isSubmitting}
+            // Keep the button CLICKABLE — only block while a submit is already
+            // in flight. handleSubmit() is the single source of truth for
+            // validation and surfaces a specific toast for whatever's missing
+            // (video, accounts, schedule time, TikTok/YouTube settings, etc.).
+            // A silently-disabled button with no explanation was leaving users
+            // stuck "after entering all their info" — especially because it
+            // required a campaign, which the API treats as OPTIONAL.
+            disabled={isUploading || isSubmitting}
+            // POSTING_PAUSED: scheduling is the one thing maintenance mode
+            // closes. The server already 503s this, so leaving the control live
+            // meant a creator filled the whole form and got an error at the very
+            // end. `requiresPosting` greys it with the reason beside it.
+            requiresPosting
+          >
+            Schedule Post
+          </Button>
+        )}
+        <PostingPausedNote />
       </form>
     );
   }

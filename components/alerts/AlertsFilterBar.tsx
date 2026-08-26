@@ -68,7 +68,12 @@ function Segmented<T extends string>({
           type="button"
           aria-pressed={value === o.value}
           onClick={() => onSelect(o.value)}
-          className={tabClass("segmented", value === o.value)}
+          className={cn(
+            "rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]",
+            value === o.value
+              ? "bg-[var(--surface-secondary)] text-themed"
+              : "text-themed-muted hover:text-themed",
+          )}
         >
           {o.label}
         </button>
@@ -113,7 +118,7 @@ export function AlertsFilterBar({
         aria-label="Filter by creator"
         value={filters.creatorId}
         onChange={(e) => onChange({ ...filters, creatorId: e.target.value })}
-        className="glass-input h-8 px-2.5 text-control"
+        className="rounded-lg border border-themed bg-transparent px-2.5 py-1.5 text-xs font-medium text-themed-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
       >
         <option value="all">All creators</option>
         {creators.map((c) => (
@@ -135,10 +140,7 @@ export function AlertsFilterBar({
   );
 
   return (
-    // `surface-card` is opaque, so the sticky bar no longer needs the
-    // backdrop-blur + translucent fill it used to stack on top of it (blur is
-    // on the V2 kill list, and the two fills were fighting each other).
-    <div className="surface-card sticky top-0 z-10 -mx-1 px-3 py-2">
+    <div className="sticky top-0 z-10 -mx-1 rounded-xl border border-themed px-3 py-2 surface-card">
       {/* ≥640px: inline controls */}
       <div className="hidden flex-wrap items-center gap-2 sm:flex">{controls}</div>
 

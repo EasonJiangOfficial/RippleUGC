@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Link as LinkIcon, Check } from "lucide-react";
 import { useToast } from "@/lib/toast-context";
+import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 
 /**
  * CopyLinkButton — small overlay button for an inspiration video tile that
@@ -28,6 +29,7 @@ export function CopyLinkButton({
 }) {
   const toast = useToast();
   const [copied, setCopied] = useState(false);
+  const armTimeout = useUnmountSafeTimeout();
 
   const platformName =
     platform === "TIKTOK"
@@ -50,7 +52,7 @@ export function CopyLinkButton({
       await navigator.clipboard.writeText(postUrl);
       setCopied(true);
       toast.success("Link copied");
-      setTimeout(() => setCopied(false), 2000);
+      armTimeout(() => setCopied(false), 2000);
     } catch {
       toast.error("Couldn't copy link");
     }
@@ -64,11 +66,11 @@ export function CopyLinkButton({
       title={`Copy ${platformName} link`}
       className={
         className ??
-        "inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-sm transition-colors hover:bg-black/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+        "inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-sm transition-colors hover:bg-black/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
       }
     >
       {copied ? (
-        <Check className="h-3.5 w-3.5 text-[var(--color-success)]" />
+        <Check className="h-3.5 w-3.5 text-white" />
       ) : (
         <LinkIcon className="h-3.5 w-3.5" />
       )}

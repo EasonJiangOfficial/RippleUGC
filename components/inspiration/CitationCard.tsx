@@ -26,6 +26,7 @@ import type {
   AskCreatorCitation,
   AskFormatCitation,
 } from "@/lib/inspiration/ask";
+import { formatHandle } from "@/lib/platform-display";
 
 interface CitationCardProps {
   citation: AskCitation;
@@ -40,9 +41,9 @@ interface CitationCardProps {
  */
 export function CitationCard({ citation, flash }: CitationCardProps) {
   const baseClasses =
-    "group relative flex flex-col gap-2.5 rounded-xl border border-themed surface-secondary p-3 text-left transition-colors hover:bg-themed-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]";
+    "group relative flex flex-col gap-2.5 rounded-xl border border-themed surface-secondary p-3 text-left transition-colors hover:bg-themed-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]";
   const flashClass = flash
-    ? " ring-2 ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] [transition:box-shadow_0.25s_ease-out]"
+    ? " ring-2 ring-[var(--color-primary)] [transition:box-shadow_0.25s_ease-out]"
     : "";
   const cls = baseClasses + flashClass;
 
@@ -137,7 +138,7 @@ function VideoCitationCard({
       target="_blank"
       rel="noopener noreferrer"
       className={baseClasses + " w-40 shrink-0"}
-      aria-label={`Open video by @${citation.creatorHandle} on ${citation.platform}`}
+      aria-label={`Open video by ${formatHandle(citation.creatorHandle)} on ${citation.platform}`}
     >
       <div className="relative aspect-[9/16] overflow-hidden rounded-lg surface-card">
         {proxied && !broken ? (
@@ -190,14 +191,14 @@ function VideoCitationCard({
         )}
         {/* Index pill */}
         <div className="absolute left-1.5 top-1.5">
-          <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-500 px-1 text-[10px] font-semibold text-white shadow">
+          <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--color-primary)] px-1 text-[10px] font-semibold text-[var(--color-primary-foreground)] shadow">
             {citation.index}
           </span>
         </div>
       </div>
       <div className="min-w-0">
         <p className="truncate text-xs font-medium text-themed">
-          @{citation.creatorHandle}
+          {formatHandle(citation.creatorHandle)}
         </p>
         {citation.hook && (
           <p className="line-clamp-2 text-[11px] leading-snug text-themed-muted">
@@ -228,7 +229,7 @@ function CreatorCitationCard({
       target="_blank"
       rel="noopener noreferrer"
       className={baseClasses + " w-56 shrink-0"}
-      aria-label={`Open @${citation.username} on ${citation.platform}`}
+      aria-label={`Open ${formatHandle(citation.username)} on ${citation.platform}`}
     >
       <div className="flex items-center gap-3">
         <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-full surface-card ring-1 ring-[var(--glass-border)]">
@@ -256,7 +257,7 @@ function CreatorCitationCard({
               />
             </div>
           )}
-          <span className="absolute -bottom-0.5 -right-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-500 px-1 text-[10px] font-semibold text-white shadow ring-2 ring-[var(--background)]">
+          <span className="absolute -bottom-0.5 -right-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--color-primary)] px-1 text-[10px] font-semibold text-[var(--color-primary-foreground)] shadow ring-2 ring-[var(--background)]">
             {citation.index}
           </span>
         </div>
@@ -267,7 +268,7 @@ function CreatorCitationCard({
               className="h-3 w-3 shrink-0 text-themed-muted"
             />
             <p className="truncate text-xs font-semibold text-themed">
-              @{citation.username}
+              {formatHandle(citation.username)}
             </p>
             <ExternalLink className="h-3 w-3 shrink-0 text-themed-dim opacity-0 transition-opacity group-hover:opacity-60" />
           </div>
@@ -323,8 +324,8 @@ function CreatorCitationCard({
             // 390px, light and dark.
             <Badge
               variant="default"
-              className="!px-2 !py-0 !text-[10px] max-w-full min-w-0 gap-1 border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--color-primary)]"
-              title={`Attached to the ${citation.campaignName} campaign`}
+              className="!px-2 !py-0 !text-[10px] max-w-full min-w-0 gap-1 border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] text-[var(--link)]"
+              title={`Attached to the ${citation.campaignName} UGC deal`}
             >
               <Megaphone className="h-2.5 w-2.5 shrink-0" />
               <span className="truncate">{citation.campaignName}</span>
@@ -365,7 +366,7 @@ function FormatCitationCard({
   return (
     <div id={`cite-${citation.index}`} className={baseClasses + " w-64 shrink-0"}>
       <div className="flex items-start gap-2">
-        <span className="mt-0.5 flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-blue-500 px-1 text-[10px] font-semibold text-white shadow">
+        <span className="mt-0.5 flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[var(--color-primary)] px-1 text-[10px] font-semibold text-[var(--color-primary-foreground)] shadow">
           {citation.index}
         </span>
         <div className="min-w-0 flex-1">
@@ -452,7 +453,7 @@ function FormatExampleThumb({
       href={video.postUrl}
       target="_blank"
       rel="noopener noreferrer"
-      className="group/thumb relative block aspect-[9/16] overflow-hidden rounded-md surface-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+      className="group/thumb relative block aspect-[9/16] overflow-hidden rounded-md surface-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
       aria-label={`Open example video with ${formatCompact(video.viewCount)} views`}
     >
       {proxied && !broken ? (

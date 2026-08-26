@@ -19,6 +19,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { timingSafeEqual } from "crypto";
 import { prisma } from "@/lib/prisma";
+import { retireSupersededAccounts } from "@/lib/accounts/retire-superseded";
 import { encrypt } from "@/lib/encrypt";
 import { matchQueue, matchJobId } from "@/lib/queue";
 import { postForMeProvider } from "@/lib/providers/post-for-me";
@@ -234,6 +235,48 @@ async function handleAccountEvent(
       disconnectedAt: null,
     },
   });
+
+  // RETIRE THE ROW THIS CONNECT SUPERSEDED — the missing third leg.
+  //
+  // `lib/providers/pfm-reconcile.ts` calls this after its upsert (so did the
+  // Outstand callback, before PR #1509 deleted that provider); THIS route,
+  // which its own comment above calls "the PRIMARY connect path", did not. That gap is why 247 duplicate
+  // Instagram PlatformPost rows accumulated: the upsert keys on
+  // `(userId, platform, platformUserId)`, which never matches across providers
+  // (Outstand hands back `2823…`, Post for Me `17841…` IGSIDs), so connecting
+  // one social account through a second provider mints a SECOND live account
+  // and a second full set of synced posts, and nothing collapsed them.
+  //
+  // Soft retirement only (`disconnectedAt`), never a delete: the retired row's
+  // published history and its campaign link stay attached to it, which is what
+  // keeps its already-published work in the pay cycle. Cross-provider only
+  // (`provider: { not: survivor.provider }` inside `findSupersededAccounts`),
+  // so two genuinely different Post-for-Me accounts can never merge.
+  //
+  // Placed BEFORE the campaign attach below, exactly as pfm-reconcile does, so
+  // a campaign link inherited from the retired row is in place before the
+  // pending-attach intent gets its say (an explicit pick still wins).
+  //
+  // Best-effort by the helper's contract: a failure leaves the creator with the
+  // duplicate they already had, never with a failed connect.
+  try {
+    const retired = await retireSupersededAccounts(account);
+    if (retired.retiredAccountIds.length) {
+      console.log("[pfm-webhook] retired superseded account(s)", {
+        userId,
+        platform,
+        survivorId: account.id,
+        retired: retired.retiredAccountIds.length,
+        repointed: retired.repointedTargetIds.length,
+        duplicates: retired.duplicateTargetIds.length,
+      });
+    }
+  } catch (err) {
+    console.warn(
+      "[pfm-webhook] retire superseded failed:",
+      err instanceof Error ? err.message : err,
+    );
+  }
 
   // Record the EXACT just-linked PFM account id so the Quickstart OAuth
   // callback (which receives NO accountIds) can scope its reconcile to this

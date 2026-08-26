@@ -96,7 +96,7 @@ interface ReviewRowProps {
 function ReviewRow({ icon, label, children }: ReviewRowProps) {
   return (
     <div className="flex items-start gap-3 py-3">
-      <div className="mt-0.5 text-[var(--color-primary)] shrink-0">{icon}</div>
+      <div className="mt-0.5 text-[var(--link)] shrink-0">{icon}</div>
       <div className="min-w-0 flex-1">
         <p className="text-xs uppercase tracking-wide text-themed-dim">{label}</p>
         <div className="mt-0.5 text-sm text-themed">{children}</div>
@@ -153,8 +153,8 @@ export function JoinStepReview({
         title="Review &amp; finish"
         sub={
           brandControlled
-            ? "Here's the campaign you're joining. The brand sets the hashtags, daily limit, and pay above. Add your own private notes below, then finish to start scheduling posts."
-            : "Here's your campaign. Everything is editable later from the campaign page. Add any notes, then finish to start scheduling posts."
+            ? "Here's the UGC deal you're joining. The brand sets the hashtags, daily limit, and pay above. Add your own private notes below, then finish to start scheduling posts."
+            : "Here's your UGC deal. Everything is editable later from the UGC deal page. Add any notes, then finish to start scheduling posts."
         }
       />
 
@@ -168,7 +168,7 @@ export function JoinStepReview({
                 aria-hidden
               />
             }
-            label="Campaign"
+            label="UGC Deal"
           >
             <span className="font-medium">{campaign.name}</span>
           </ReviewRow>
@@ -179,7 +179,7 @@ export function JoinStepReview({
                 {hashtags.map((t, i) => (
                   <span
                     key={`${t}-${i}`}
-                    className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] text-[var(--color-primary)]"
+                    className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] text-[var(--link)]"
                   >
                     {t}
                   </span>
@@ -203,8 +203,8 @@ export function JoinStepReview({
 
           <ReviewRow icon={<Share2 className="h-4 w-4" />} label="Accounts">
             <span className="text-themed-muted">
-              Accounts you connected are linked to this campaign. Add more anytime
-              from the campaign page.
+              Accounts you connected are linked to this UGC deal. Add more anytime
+              from the UGC deal page.
             </span>
           </ReviewRow>
 
@@ -219,7 +219,7 @@ export function JoinStepReview({
               }}
               rows={3}
               placeholder="Private notes for yourself: reminders, ideas, anything. Only you can see these."
-              className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] rounded-xl px-3 py-2 text-themed text-sm focus:outline-none transition-all resize-y"
+              className="w-full bg-[var(--surface-hover)] border border-themed focus:border-[var(--color-primary)] rounded-xl px-3 py-2 text-themed text-sm focus:outline-none transition-all resize-y"
             />
           </ReviewRow>
         </GlassCard>
@@ -228,7 +228,7 @@ export function JoinStepReview({
       <StepError message={error ?? finishError ?? boostError ?? null} />
 
       <StepActions
-        primaryLabel="Go to campaign"
+        primaryLabel="Go to UGC deal"
         onPrimary={() => void handleFinish()}
         primaryDisabled={fulfilment === null}
         loading={finishing || savingNotes}

@@ -16,15 +16,19 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireOrgLeader } from "@/lib/community/auth";
-import { routeHandler } from "@/lib/api/json-boundary";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 import {
   createOrgResourceUploadTarget,
   uploadUrlSchema,
 } from "@/lib/org/resources";
 
 async function postHandler(req: NextRequest) {
-  const { orgId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
   if (error) return error;
+
+  const disabled = await refuseHiddenNavFeature(orgId!, userId!, "resources");
+  if (disabled) return disabled;
 
   const parsed = uploadUrlSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {

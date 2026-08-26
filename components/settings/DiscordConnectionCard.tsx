@@ -2,48 +2,51 @@
 
 /**
  * components/settings/DiscordConnectionCard.tsx — THE ENTRY POINT THE DISCORD
- * FEATURE DID NOT HAVE.
+ * LINK DID NOT HAVE.
  *
  * ═══ THE PROBLEM ═══════════════════════════════════════════════════════════
- * The whole membership + provisioning backend shipped with NO UI. Nothing in
- * the tree linked to `/api/oauth/discord/link`, so no creator could ever link
- * a Discord account, so `assertAutoEditingAllowed` returned `not_linked` for
- * every user forever and auto-editing was unreachable for 100% of creators.
+ * The per-user identity link (`User.discordUserId`, migration
+ * 20260809140000_discord_user_link) shipped with its OAuth pair and NO UI.
+ * Nothing in the app linked to `/api/oauth/discord/link`, so the ONLY way in
+ * was the ephemeral reply a slash command sends to an unlinked Discord account
+ * (lib/discord/commands/handle.ts). A person who had never run a slash command
+ * could not discover the feature, and a person who linked the WRONG Discord
+ * account could not undo it, because `User.discordUserId` is @unique.
  *
- * (The three other "Connect Discord" strings in the tree — DiscordManualSetup,
- * MessagingSettingsCard, AlertsDigestCreatorList — are the BRAND BOT-INSTALL
- * flow, `scope=bot`, which never identifies a human. Different feature, and
- * this card must never be wired to it.)
+ * (The other "Connect Discord" strings in the tree — DiscordManualSetup,
+ * AlertsDiscordCard — are the BRAND BOT-INSTALL flow, `scope=bot`, which never
+ * identifies a human. Different feature, and this card must never be wired to
+ * it.)
  *
  * ═══ WHY /settings, AND WHY PAGE-LEVEL ═════════════════════════════════════
  * The destination was already decided by the backend: the OAuth callback ends
  * EVERY path with `redirect(/settings?discord=<status>)`. Putting the card
- * anywhere else would leave the nine statuses landing on a page that has
- * nothing to say about them.
+ * anywhere else would leave the nine statuses landing on a page with nothing to
+ * say about them.
  *
- * It is mounted ONCE, by `app/settings/page.tsx` itself, above the facet
- * groups — not inside the creator group — for three reasons:
+ * It is mounted ONCE by `app/settings/page.tsx` itself, above the facet tabs,
+ * for three reasons:
  *   1. The callback redirects EVERY authenticated session here, including a
  *      brand/community owner who has no creator facet. Mounting it inside a
- *      gated group would make some statuses invisible to the person who just
- *      triggered them.
+ *      gated facet group would make some statuses invisible to the very person
+ *      who just triggered them.
  *   2. Exactly one mount site means it can never render twice on a dual
  *      account (the duplicate-heading class of bug).
- *   3. As a post-redirect landing it has to be readable without scrolling past
- *      the profile, password and appearance cards.
+ *   3. As a post-redirect landing it has to be readable without first picking
+ *      the right tab.
  *
  * ═══ WHAT IT SHOWS ═════════════════════════════════════════════════════════
  * - The result of a just-finished flow, one distinct message per status, from
  *   `lib/discord/link-status.ts`. The param is then STRIPPED from the URL so a
  *   refresh does not re-announce a stale outcome.
- * - Connected / not connected, with the date, so a creator never re-links
- *   because the button still said "Connect".
- * - When connected, the auto-editing gate's OWN sentence — so a linked creator
- *   who is not in the guild is told that here, in the server's words, instead
- *   of discovering it in the composer.
- * - A disconnect path, behind a two-step confirmation, because
- *   `User.discordUserId` is @unique: linking the wrong account used to lock
- *   the right one out permanently.
+ * - Connected / not connected, with the Discord DISPLAY NAME (never the raw
+ *   snowflake) and the date, so nobody re-links because the button still said
+ *   "Connect".
+ * - A disconnect path behind a two-step confirmation that states the real
+ *   consequence, and only the real one: the Discord bot stops knowing who you
+ *   are, so `/remind` and `/note` stop working for you. It does NOT stop the
+ *   daily digest or alert pings, which post to a server channel and are not
+ *   keyed on any individual link, and saying otherwise would be a scare.
  */
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -60,23 +63,44 @@ import {
   type DiscordLinkNotice,
   type DiscordLinkNoticeTone,
 } from "@/lib/discord/link-status";
-import { AutoEditGateNoticeBody } from "@/components/discord/AutoEditGateNotice";
-import {
-  useAutoEditGate,
-  type AutoEditGatePayload,
-} from "@/components/discord/useAutoEditGate";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
+import { DISCORD_INVITE_URL } from "@/components/layout/JoinDiscordCard";
+
+/**
+ * Same invite JoinDiscordCard uses. That sidebar card is permanently
+ * dismissible, so a user who hid it still needs a route to the server from
+ * this settings card. Connecting does not create private channels; joining
+ * the guild does (lib/discord/provisioning.ts).
+ */
+function JoinRippleServerLink() {
+  return (
+    <a
+      href={DISCORD_INVITE_URL}
+      target="_blank"
+      rel="noopener noreferrer"
+      data-testid="discord-join-server-link"
+      className="font-medium text-[#5865F2] underline-offset-2 hover:underline"
+    >
+      join the Ripple server
+    </a>
+  );
+}
 
 /** Mirrors `DiscordLinkStatusPayload` from app/api/discord/link/route.ts. */
 export interface LinkStatus {
   linked: boolean;
   linkedAt: string | null;
-  discordUserId: string | null;
+  discordUsername: string | null;
   configured: boolean;
   missingConfig: string[];
   startPath: string;
 }
 
-/** Tone → the semantic status token for the notice's inset accent edge. */
+/**
+ * Tone → the semantic status token for the notice's inset accent edge.
+ * `bg-[var(--x)]/NN` compiles to zero CSS on Tailwind 3.4, so every translucent
+ * fill in this file is a literal color-mix().
+ */
 const TONE_EDGE: Record<DiscordLinkNoticeTone, string> = {
   success: "shadow-[inset_2px_0_0_var(--color-success)]",
   info: "shadow-[inset_2px_0_0_var(--link)]",
@@ -97,15 +121,15 @@ export function DiscordLinkCallbackNotice({
       data-status={notice.status}
       data-tone={notice.tone}
       role="status"
-      className={`border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3.5 ${TONE_EDGE[notice.tone]}`}
+      className={`rounded-lg border border-themed bg-[var(--surface-secondary)] p-3.5 ${TONE_EDGE[notice.tone]}`}
     >
-      <p className="text-body-sm font-medium text-themed">{notice.title}</p>
-      <p className="mt-1 text-body-sm text-themed-muted">{notice.message}</p>
+      <p className="text-sm font-medium text-themed">{notice.title}</p>
+      <p className="mt-1 text-sm text-themed-muted">{notice.message}</p>
       {notice.retryLabel !== null && (
         <button
           type="button"
           onClick={onRetry}
-          className="mt-2.5 inline-flex h-8 items-center gap-1.5 border border-[var(--border-strong)] px-2.5 text-control text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
+          className="mt-2.5 inline-flex min-h-9 items-center gap-1.5 rounded-md border border-themed px-2.5 text-sm text-themed transition-colors hover:bg-[var(--surface-hover)]"
         >
           <DiscordIcon className="h-3.5 w-3.5" />
           {notice.retryLabel}
@@ -116,10 +140,10 @@ export function DiscordLinkCallbackNotice({
 }
 
 /**
- * PURE PRESENTATIONAL HALF. Every state as props, no fetching, no router — so
- * the review harness (`/review/harness/discord-connection`) can render all
- * nine callback statuses and every panel side by side for a screenshot pass,
- * and so no state of this card is only reachable through a network sequence.
+ * PURE PRESENTATIONAL HALF. Every state arrives as a prop — no fetching, no
+ * router — so a test (and a screenshot pass) can render all nine callback
+ * statuses and every panel directly, and so no state of this card is reachable
+ * only through a network sequence.
  */
 export interface DiscordConnectionCardViewProps {
   /** The `?discord=` outcome, already parsed. */
@@ -130,14 +154,11 @@ export interface DiscordConnectionCardViewProps {
   loadFailed: boolean;
   confirmingDisconnect: boolean;
   isDisconnecting: boolean;
-  /** The auto-editing gate answer, when one has arrived for a LINKED account. */
-  gate: AutoEditGatePayload | null;
   onConnect: () => void;
   onReload: () => void;
   onStartDisconnect: () => void;
   onCancelDisconnect: () => void;
   onConfirmDisconnect: () => void;
-  onGateRetry: () => void;
 }
 
 export function DiscordConnectionCardView({
@@ -147,13 +168,11 @@ export function DiscordConnectionCardView({
   loadFailed,
   confirmingDisconnect,
   isDisconnecting,
-  gate,
   onConnect,
   onReload,
   onStartDisconnect,
   onCancelDisconnect,
   onConfirmDisconnect,
-  onGateRetry,
 }: DiscordConnectionCardViewProps) {
   const linked = status?.linked === true;
   const linkedAtLabel = (() => {
@@ -163,30 +182,34 @@ export function DiscordConnectionCardView({
   })();
 
   return (
-    <Card className="p-5" data-testid="discord-connection-card">
-      <div className="mb-5 flex items-center gap-3">
-        <div className="rounded-xl border border-themed bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] p-2.5 text-[var(--color-primary)]">
-          <DiscordIcon className="h-5 w-5" />
-        </div>
-        <div>
-          <h2 className="text-lg font-semibold text-themed">Discord</h2>
-          {/* Re-keyed 2026-08-14. It used to say only "Auto-editing needs it",
-              which framed the whole feature as a prerequisite for something
-              most creators have not tried yet. The reason a creator joins is
-              the two private channels they get; auto-editing is a consequence,
-              not the pitch. */}
-          <p className="text-xs text-themed-dim">
-            Connect your Discord account and join the Ripple server. You get your own
-            private channels, and auto-editing unlocks.
-          </p>
-        </div>
-      </div>
+    <Card className="p-4" data-testid="discord-connection-card">
+      {/* The tile used to be a --color-primary wash. Blue means ACTION, and a
+          card's own subject glyph is not one — the same rule that keeps a
+          coloured icon from looking pressable. Neutral well, like every other
+          settings card. */}
+      <SettingsCardHeader
+        icon={DiscordIcon}
+        title="Discord"
+        description={
+          <>
+            Connect your Discord account so the Ripple bot knows who you are
+            when you use /remind and /note. Connecting does not open your
+            private channels. Those are created after you{" "}
+            <JoinRippleServerLink />.
+          </>
+        }
+      />
 
       <div className="space-y-4">
-        {notice && <DiscordLinkCallbackNotice notice={notice} onRetry={onConnect} />}
+        {notice && (
+          <DiscordLinkCallbackNotice notice={notice} onRetry={onConnect} />
+        )}
 
         {isLoading ? (
-          <div className="flex items-center gap-2 text-body-sm text-themed-dim">
+          <div
+            data-testid="discord-loading"
+            className="flex items-center gap-2 text-sm text-themed-dim"
+          >
             <RippleLoader
               variant="inline"
               hideLabel
@@ -194,17 +217,20 @@ export function DiscordConnectionCardView({
               label="Loading"
               size={16}
             />
-            Checking your Discord connection…
+            Checking your Discord connection...
           </div>
         ) : loadFailed ? (
-          <div className="flex flex-wrap items-center gap-3">
-            <p className="text-body-sm text-themed-muted">
-              We couldn&apos;t read your Discord connection just now.
+          <div
+            data-testid="discord-load-failed"
+            className="flex flex-wrap items-center gap-3"
+          >
+            <p className="text-sm text-themed-muted">
+              We could not read your Discord connection just now.
             </p>
             <button
               type="button"
               onClick={onReload}
-              className="inline-flex h-8 items-center border border-[var(--border-strong)] px-2.5 text-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed"
+              className="inline-flex min-h-9 items-center rounded-md border border-themed px-2.5 text-sm text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed"
             >
               Try again
             </button>
@@ -213,31 +239,24 @@ export function DiscordConnectionCardView({
           <>
             <div
               data-testid="discord-linked-state"
-              className="flex flex-wrap items-center justify-between gap-3 border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3.5 shadow-[inset_2px_0_0_var(--color-success)]"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-themed bg-[var(--surface-secondary)] p-3.5 shadow-[inset_2px_0_0_var(--color-success)]"
             >
               <div className="min-w-0">
-                <p className="text-body-sm font-medium text-themed">
-                  Discord account connected
+                <p className="text-sm font-medium text-themed">
+                  {status?.discordUsername
+                    ? `Connected as ${status.discordUsername}`
+                    : "Discord account connected"}
                 </p>
-                <p className="mt-0.5 text-control text-themed-dim">
-                  {linkedAtLabel
-                    ? `Connected on ${linkedAtLabel}`
-                    : "Connected"}
-                  {status?.discordUserId ? (
-                    <>
-                      {" · "}
-                      <span className="font-mono text-mono-data">
-                        ID {status.discordUserId}
-                      </span>
-                    </>
-                  ) : null}
+                <p className="mt-0.5 text-xs text-themed-dim">
+                  {linkedAtLabel ? `Connected on ${linkedAtLabel}` : "Connected"}
                 </p>
               </div>
               {!confirmingDisconnect && (
                 <button
                   type="button"
+                  data-testid="discord-disconnect-button"
                   onClick={onStartDisconnect}
-                  className="inline-flex h-8 shrink-0 items-center border border-[var(--border-strong)] px-2.5 text-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed"
+                  className="inline-flex min-h-9 shrink-0 items-center rounded-md border border-themed px-2.5 text-sm text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed"
                 >
                   Disconnect
                 </button>
@@ -247,68 +266,83 @@ export function DiscordConnectionCardView({
             {confirmingDisconnect && (
               <div
                 data-testid="discord-disconnect-confirm"
-                className="border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] p-3.5"
+                className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] p-3.5"
               >
-                <p className="text-body-sm text-themed">
+                <p className="text-sm font-medium text-themed">
                   Disconnect this Discord account?
                 </p>
-                <p className="mt-1 text-body-sm text-themed-muted">
-                  Auto-editing will stop being available until you connect an account
-                  again. This frees the Discord account to be linked elsewhere.
+                {/* The HONEST consequence, and only the honest one. The Discord
+                    bot resolves a slash command to a Ripple account through
+                    User.discordUserId (lib/discord/commands/roster.ts), so
+                    clearing it is exactly what stops. The daily digest and
+                    alert pings post to a server channel and are NOT keyed on
+                    this link, so they keep arriving, and the copy says so
+                    rather than letting the user guess the worst. */}
+                <p className="mt-1 text-sm text-themed-muted">
+                  The Ripple bot in Discord will stop knowing who you are, so
+                  /remind and /note will not work for you until you connect an
+                  account again. Your daily digest and alert messages in Discord
+                  are not affected, because those go to a whole channel.
+                </p>
+                <p className="mt-1 text-sm text-themed-muted">
+                  Disconnecting also frees this Discord account, so you or
+                  someone else can connect it to a Ripple account again.
                 </p>
                 <div className="mt-2.5 flex flex-wrap items-center gap-2">
                   <button
                     type="button"
+                    data-testid="discord-disconnect-confirm-button"
                     onClick={onConfirmDisconnect}
                     disabled={isDisconnecting}
-                    className="inline-flex h-8 items-center border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] px-2.5 text-control text-[var(--color-danger)] transition-colors duration-state ease-state hover:bg-[color-mix(in_srgb,var(--color-danger)_25%,transparent)] disabled:opacity-50"
+                    className="inline-flex min-h-9 items-center rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] px-2.5 text-sm text-[var(--color-danger)] transition-colors hover:bg-[color-mix(in_srgb,var(--color-danger)_25%,transparent)] disabled:opacity-50"
                   >
-                    {isDisconnecting ? "Disconnecting…" : "Yes, disconnect"}
+                    {isDisconnecting ? "Disconnecting..." : "Yes, disconnect"}
                   </button>
                   <button
                     type="button"
                     onClick={onCancelDisconnect}
                     disabled={isDisconnecting}
-                    className="inline-flex h-8 items-center px-2.5 text-control text-themed-muted transition-colors duration-state ease-state hover:text-themed disabled:opacity-50"
+                    className="inline-flex min-h-9 items-center rounded-md px-2.5 text-sm text-themed-muted transition-colors hover:text-themed disabled:opacity-50"
                   >
                     Cancel
                   </button>
                 </div>
               </div>
             )}
-
-            {/* The server's own membership sentence, so a linked-but-not-joined
-                creator learns it HERE rather than in the composer. Renders
-                nothing when the gate is open. */}
-            {gate !== null && (
-              <AutoEditGateNoticeBody gate={gate} onRetry={onGateRetry} />
-            )}
           </>
         ) : status?.configured === false ? (
           <div
             data-testid="discord-not-configured"
-            className="border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3.5 shadow-[inset_2px_0_0_var(--color-danger)]"
+            /* Neutral left rule, not red. Nothing has failed here and the
+               copy says so in as many words ("You did nothing wrong") — this
+               is the site telling the creator a feature is not switched on
+               yet. Red for reassurance is backwards, and every false red
+               spends the credibility the real ones need. */
+            className="rounded-lg border border-themed bg-[var(--surface-secondary)] p-3.5 shadow-[inset_2px_0_0_var(--border-strong)]"
           >
-            <p className="text-body-sm font-medium text-themed">
-              Discord connecting isn&apos;t switched on yet
+            <p className="text-sm font-medium text-themed">
+              Discord connecting is not switched on yet
             </p>
-            <p className="mt-1 text-body-sm text-themed-muted">
-              This deployment has no Discord app credentials, so there is nothing to
-              connect to yet. Nothing you did. Auto-editing stays unavailable until
-              it&apos;s configured.
+            <p className="mt-1 text-sm text-themed-muted">
+              This site does not have its Discord app set up, so there is nothing
+              to connect to yet. You did nothing wrong.
             </p>
           </div>
         ) : (
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-body-sm text-themed-muted">
-              Not connected. We only read your Discord username: we never post as you,
-              and we don&apos;t keep a Discord token.
+          <div
+            data-testid="discord-not-connected"
+            className="flex flex-wrap items-center justify-between gap-3"
+          >
+            <p className="text-sm text-themed-muted">
+              Not connected. We only keep your Discord account id. We never post
+              as you, and we do not store a Discord token. Private channels are
+              created after you <JoinRippleServerLink />.
             </p>
             <button
               type="button"
               data-testid="discord-connect-button"
               onClick={onConnect}
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 border border-[var(--border-strong)] px-3.5 text-control font-medium text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
+              className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md border border-themed px-3.5 text-sm font-medium text-themed transition-colors hover:bg-[var(--surface-hover)]"
             >
               <DiscordIcon className="h-4 w-4" />
               Connect Discord
@@ -319,7 +353,6 @@ export function DiscordConnectionCardView({
     </Card>
   );
 }
-
 
 function DiscordConnectionCardInner() {
   const router = useRouter();
@@ -335,7 +368,7 @@ function DiscordConnectionCardInner() {
   // The `?discord=` outcome is read ONCE and held in state; the param is then
   // removed from the URL. Without that, a refresh (or a back-navigation) would
   // re-announce a link that happened minutes ago, or keep shouting a failure
-  // the creator has already dealt with.
+  // the user has already dealt with.
   const [notice, setNotice] = useState<DiscordLinkNotice | null>(null);
   const consumedParam = useRef(false);
 
@@ -380,14 +413,11 @@ function DiscordConnectionCardInner() {
     void load();
   }, [load]);
 
-  const linked = status?.linked === true;
-  const { status: gateStatus, gate, refresh: refreshGate } = useAutoEditGate({
-    enabled: linked,
-  });
-
   const startLink = () => {
     // A full navigation, not a fetch: the route answers with a 302 to
     // discord.com, which fetch() would follow into an opaque CORS failure.
+    // The route mints the signed, session-bound state — the client never holds
+    // or constructs it.
     window.location.href = status?.startPath ?? DISCORD_LINK_START_PATH;
   };
 
@@ -401,7 +431,9 @@ function DiscordConnectionCardInner() {
       });
       if (!res.ok) {
         const data = await safeJson<{ error?: string }>(res);
-        toast.error(data?.error ?? "Couldn't disconnect Discord. Please try again.");
+        toast.error(
+          data?.error ?? "Could not disconnect Discord. Please try again.",
+        );
         return;
       }
       const data = await safeJson<LinkStatus>(res);
@@ -410,7 +442,7 @@ function DiscordConnectionCardInner() {
       setNotice(null);
       toast.success("Discord disconnected");
     } catch {
-      toast.error("Couldn't disconnect Discord. Please try again.");
+      toast.error("Could not disconnect Discord. Please try again.");
     } finally {
       setIsDisconnecting(false);
     }
@@ -424,22 +456,19 @@ function DiscordConnectionCardInner() {
       loadFailed={loadFailed}
       confirmingDisconnect={confirmingDisconnect}
       isDisconnecting={isDisconnecting}
-      gate={gateStatus === "ready" ? gate : null}
       onConnect={startLink}
       onReload={() => void load()}
       onStartDisconnect={() => setConfirmingDisconnect(true)}
       onCancelDisconnect={() => setConfirmingDisconnect(false)}
       onConfirmDisconnect={() => void handleDisconnect()}
-      onGateRetry={refreshGate}
     />
   );
 }
 
 /**
  * `useSearchParams()` forces a client bailout at build time unless it sits
- * under a Suspense boundary — the same wrapper `app/posts/create/page.tsx`
- * uses. Keeping it INSIDE this module means the settings page mounts one tag
- * and cannot forget the boundary.
+ * under a Suspense boundary. Keeping the boundary INSIDE this module means the
+ * settings page mounts one tag and cannot forget it.
  */
 export function DiscordConnectionCard() {
   return (

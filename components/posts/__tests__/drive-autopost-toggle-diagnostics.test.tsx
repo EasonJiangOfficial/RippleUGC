@@ -175,23 +175,7 @@ function wireFetch(config: ReturnType<typeof watchConfig> | null) {
     const url = String(input);
     const method = (init?.method ?? "GET").toUpperCase();
     if (url === "/api/user/plan") {
-      // A genuinely paying Pro/Max account (never trialing) — real
-      // isProTierFeatureEligible would admit it. See DriveAutoPostSettings'
-      // 2026-08-14 move off `isPro || trial.isTrialing` to proFeaturesAvailable.
-      //
-      // 2026-08-15: and then a SECOND move, off `proFeaturesAvailable` onto
-      // `softwareFeaturesAvailable` — Drive auto-post became a feature LITE
-      // also gets (owner: "give LITE everything except boosted"), so the
-      // component's `isPro` local now reads the software-feature field.
-      // Without it here, the panel renders read-only and every Resume/Pause
-      // button this suite clicks would not exist to click.
-      return jsonRes(200, {
-        isPro: true,
-        isUltra: false,
-        trial: { isTrialing: false },
-        proFeaturesAvailable: true,
-        softwareFeaturesAvailable: true,
-      });
+      return jsonRes(200, { isPro: true, trial: { isTrialing: false } });
     }
     if (url === "/api/campaigns") return jsonRes(200, CAMPAIGNS);
     if (url.endsWith("/drive-watch") && method === "GET") {
@@ -407,7 +391,7 @@ describe("Resume is not offered when it cannot possibly succeed", () => {
 
     expect(button).toBeDisabled();
     expect(
-      screen.getByText(/no Drive folder is saved for this campaign/i),
+      screen.getByText(/no Drive folder is saved for this UGC deal/i),
     ).toBeInTheDocument();
   });
 
@@ -437,7 +421,7 @@ describe("Resume is not offered when it cannot possibly succeed", () => {
     const button = await openPanel(watchConfig({ isActive: false }));
     expect(button).not.toBeDisabled();
     expect(
-      screen.queryByText(/no Drive folder is saved for this campaign/i),
+      screen.queryByText(/no Drive folder is saved for this UGC deal/i),
     ).not.toBeInTheDocument();
   });
 });

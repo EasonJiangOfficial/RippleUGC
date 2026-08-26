@@ -3,14 +3,27 @@
 import { signOut } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { AuthShell, AUTH_ALT_LINK_CLASS, AUTH_LINK_CLASS } from "@/components/auth/AuthShell";
-import { LoginForm } from "@/components/auth/LoginForm";
+import {
+  AUTH_LINK,
+  AUTH_LINK_MUTED,
+  AuthCard,
+  AuthDivider,
+  AuthHeading,
+  AuthNotice,
+  AuthShell,
+  GoogleAuthButton,
+} from "@/components/auth/AuthShell";
+import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
+import { ShieldCheck } from "lucide-react";
+import { startTwoFactor, verifyTwoFactorCode } from "@/lib/auth/client";
 import { safeInternalPath } from "@/lib/safe-redirect";
 
 /**
- * Brand login. Shares the 2FA state machine with /login and /community/login
- * via `components/auth/LoginForm`; only the brand-role assertion and the
- * redirect target are this entry's own, and both are unchanged.
+ * Brand login — same AuthCard layout as the creator login (Google-first,
+ * "or continue with", labeled fields, footer strip). Auth behavior (2FA
+ * start / verify, brand-role assertion, redirect) is unchanged; the RIPPLE x
+ * LINEAR pass replaced the hardcoded blue/red literals with tokens.
  */
 export default function BrandLoginPage() {
   const router = useRouter();
@@ -47,16 +60,137 @@ export default function BrandLoginPage() {
 
   return (
     <AuthShell>
-      <LoginForm
-        eyebrow="Brand access"
-        description="Sign in to your brand dashboard"
-        googleCallbackUrl={callbackUrl}
-        onAuthenticated={handleAuthenticated}
-        footer={
-          <>
-            Don&apos;t have an account?{" "}
-            <Link href="/register/brand" className={AUTH_LINK_CLASS}>
-              Talk to Sales
+      {twoFactor ? (
+        <>
+          <AuthHeading icon={ShieldCheck} title="Enter your code">
+            We emailed a 6-digit code{emailHint ? ` to ${emailHint}` : ""}. It
+            expires in 10 minutes.
+          </AuthHeading>
+
+          <AuthCard>
+            <form onSubmit={handleVerifyCode} className="space-y-3">
+              {codeDelayed && (
+                <AuthNotice tone="warning">
+                  We&apos;re having trouble sending email right now, so your
+                  code may take a minute or two to arrive.
+                </AuthNotice>
+              )}
+              {error && <AuthNotice>{error}</AuthNotice>}
+
+              <Input
+                className="h-11"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                placeholder="6-digit code"
+                aria-label="6-digit code"
+                icon={ShieldCheck}
+                value={code}
+                onChange={(e) =>
+                  setCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+                }
+                required
+              />
+
+              <Button
+                type="submit"
+                variant="primary"
+                className="h-11 w-full text-sm"
+                isLoading={isLoading}
+                disabled={code.length !== 6}
+              >
+                Verify and sign in
+              </Button>
+            </form>
+          </AuthCard>
+
+          <button
+            type="button"
+            onClick={() => {
+              setTwoFactor(false);
+              setCode("");
+              setError("");
+            }}
+            className={`mt-4 text-[13px] ${AUTH_LINK_MUTED}`}
+          >
+            Use a different account
+          </button>
+        </>
+      ) : (
+        <>
+          <AuthHeading title="Welcome back">
+            Sign in to your brand dashboard
+          </AuthHeading>
+
+          <AuthCard
+            footer={
+              <>
+                Don&apos;t have an account?{" "}
+                <Link href="/register/brand" className={AUTH_LINK}>
+                  Talk to Sales
+                </Link>
+              </>
+            }
+          >
+            <GoogleAuthButton
+              onClick={handleGoogleSignIn}
+              loading={isGoogleLoading}
+              label="Sign in with Google"
+            />
+
+            <AuthDivider />
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {error && <AuthNotice>{error}</AuthNotice>}
+
+              <Input
+                label="Email address"
+                className="h-11"
+                type="email"
+                placeholder="you@example.com"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+              />
+
+              <div>
+                <Input
+                  label="Password"
+                  className="h-11"
+                  type="password"
+                  revealable
+                  placeholder="••••••••"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+                <div className="mt-2 flex justify-end">
+                  <Link
+                    href="/forgot-password"
+                    className={`text-[12px] ${AUTH_LINK_MUTED}`}
+                  >
+                    Forgot password?
+                  </Link>
+                </div>
+              </div>
+
+              <Button
+                type="submit"
+                variant="primary"
+                className="h-11 w-full text-sm"
+                isLoading={isLoading}
+              >
+                Sign In
+              </Button>
+            </form>
+          </AuthCard>
+
+          <div className="mt-4 text-[13px]">
+            <Link href="/login" className={AUTH_LINK_MUTED}>
+              Looking for Creator login?
             </Link>
           </>
         }

@@ -358,7 +358,7 @@ export function ConnectBankCard({ onFundingChanged }: ConnectBankCardProps = {})
   if (available === null || !source) {
     return (
       <GlassCard>
-        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+        <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
           <Landmark className="h-5 w-5 text-[var(--color-success)]" />
           <h2 className="text-base font-semibold text-themed">
             Funding source
@@ -377,7 +377,7 @@ export function ConnectBankCard({ onFundingChanged }: ConnectBankCardProps = {})
 
   return (
     <GlassCard>
-      <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+      <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
         <Landmark className="h-5 w-5 text-[var(--color-success)]" />
         <h2 className="text-base font-semibold text-themed">Funding source</h2>
         <Badge variant={p.variant} className="gap-1">
@@ -400,7 +400,7 @@ export function ConnectBankCard({ onFundingChanged }: ConnectBankCardProps = {})
           className="p-4 rounded-lg surface-card mb-4"
         >
           <div className="flex items-center gap-3">
-            <div className="p-2 rounded-lg bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] text-[var(--color-success)] shrink-0">
+            <div className="p-2 rounded-lg bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)] shrink-0">
               <Landmark className="h-5 w-5" />
             </div>
             <div className="min-w-0">
@@ -515,7 +515,7 @@ export function ConnectBankCard({ onFundingChanged }: ConnectBankCardProps = {})
                 setMandateAccepted(e.target.checked);
               }}
               aria-label="Authorize ACH debits"
-              className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-emerald-500"
+              className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--color-success)]"
             />
             <span className="text-xs text-themed-muted">{MANDATE_TEXT}</span>
           </label>

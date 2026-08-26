@@ -182,10 +182,9 @@ function scheduledTileValue(): string {
   const wrapper = document.querySelector('[data-tutorial="campaign-stats"]');
   expect(wrapper).toBeTruthy();
   const label = within(wrapper as HTMLElement).getByText("Scheduled");
-  // ui/StatCard (layout="row") markup, adopted by the V2.1 restyle:
-  //   <div.min-w-0><p>{label}</p><p.font-mono>{value}</p></div>
-  // The figure is the label's next sibling (it used to be the sibling of the
-  // label's wrapper, back when every tile hand-rolled a header row).
+  // Card markup since 9ccb3543f (the toggle left the label's line and the
+  // flex-wrap row it needed went with it):
+  //   <div.min-w-0.flex-1><p>{label}</p><p>{value}</p>…</div>
   const value = label.nextElementSibling as HTMLElement | null;
   expect(value).toBeTruthy();
   return value!.textContent ?? "";

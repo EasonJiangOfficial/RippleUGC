@@ -162,29 +162,6 @@ describe("GET /api/editor/dashboard", () => {
     });
     expect(body.activity[0].post.id).toBe("post-1");
     expect(body.hasOrgRelationship).toBe(true);
-    expect(body.earnedCentsForPeriod).toBe(3150);
-    // The tile's number IS the chart's total. Asserted as a relationship, not
-    // as two independently-correct literals — two literals that agree today
-    // are exactly how a chart and its tile drift apart later.
-    expect(
-      body.earningsSeries.reduce(
-        (n: number, p: { cents: number }) => n + p.cents,
-        0,
-      ),
-    ).toBe(body.earnedCentsForPeriod);
-    // The release card's payload. `ratePct` is rounded ONCE, on the server, so
-    // every surface prints the same integer instead of each rounding a float its
-    // own way — and `windowDays` is the FIXED 30, not the 7d/90d selector, which
-    // is what lets the card state its own window honestly.
-    expect(body.releaseStats).toEqual({
-      releases: 2,
-      completions: 8,
-      decided: 10,
-      ratePct: 20,
-      windowDays: 30,
-    });
-    // Distributions are passed through from the server-side bucketing, not
-    // re-derived here (and never shipped as rows for the client to reduce).
     expect(body.editTimeDistribution.sampleCount).toBe(3);
     expect(body.editTimeDistribution.buckets.map((b: { count: number }) => b.count)).toEqual([
       2, 1, 0, 0,

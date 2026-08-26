@@ -105,21 +105,26 @@ export default function VaStudentPlannerPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title={
-          <span className="flex min-w-0 items-center gap-3">
-            <Avatar name={creator.name} fallback={creator.email} size={40} />
-            <span className="min-w-0 truncate">
-              {creator.name ?? creator.email}
-            </span>
-          </span>
-        }
-        description={
-          <span className="block truncate font-mono text-mono-data text-themed-dim">
-            {creator.email}
-          </span>
-        }
-      />
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--surface-secondary)] text-sm font-semibold text-themed">
+            {initials(creator.name, creator.email)}
+          </div>
+          <div className="min-w-0">
+            <h1 className="truncate text-heading-3 text-themed">{label}</h1>
+            <p className="truncate text-xs text-[var(--glass-text-muted)]">
+              {creator.email}
+            </p>
+          </div>
+        </div>
+        <Link
+          href={`/va/${creatorId}/warmup`}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-themed px-3 py-2 text-sm font-medium text-themed-muted transition hover:bg-[var(--surface-hover)] hover:text-themed"
+        >
+          <Flame className="h-4 w-4 text-themed-dim" />
+          Warmup tasks
+        </Link>
+      </div>
 
       {creatorId ? (
         <WorkspacePersonStatsBand

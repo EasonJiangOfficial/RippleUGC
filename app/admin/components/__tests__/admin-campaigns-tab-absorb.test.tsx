@@ -229,7 +229,7 @@ describe("AdminCampaignsTab — absorb flow (brand-linked and standalone targets
     await waitFor(() => {
       expect(screen.getByText(/Absorbed:/)).toBeInTheDocument();
     });
-    expect(screen.getByText(/1 campaign re-pointed and renamed/)).toBeInTheDocument();
+    expect(screen.getByText(/1 UGC deal re-pointed and renamed/)).toBeInTheDocument();
     expect(screen.getByText(/1 empty duplicate archived/)).toBeInTheDocument();
   });
 
@@ -442,7 +442,7 @@ describe("AdminCampaignsTab — absorb picker with no eligible targets", () => {
     expect(screen.queryByRole("button", { name: "Absorb" })).toBeNull();
     expect(screen.getByText(/No eligible target/)).toBeInTheDocument();
     expect(
-      screen.getByText(/no other active master campaign to fold this one into/),
+      screen.getByText(/no other active master UGC deal to fold this one into/),
     ).toBeInTheDocument();
     // The copy promising a merge must NOT render when nothing can be merged.
     expect(screen.queryByText(/Fold this standalone master into another/)).toBeNull();

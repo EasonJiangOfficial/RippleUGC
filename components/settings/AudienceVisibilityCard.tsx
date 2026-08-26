@@ -16,6 +16,7 @@ import { Eye } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { withoutStaffNavItems } from "@/lib/org/hideable-nav-items";
 import type { HideableNavItem } from "@/lib/org/hideable-nav-items";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
 type AudienceTab = "creators" | "members";
 
@@ -34,19 +35,30 @@ export function AudienceVisibilityCard({
 
   return (
     <Card className="p-4" data-testid="audience-visibility-card">
-      <div className="mb-3 flex items-center gap-2.5 border-b border-themed pb-3">
-        <Eye className="h-5 w-5 text-[var(--color-primary)]" />
-        <h2 className="text-base font-semibold text-themed">What people see</h2>
-        {disabled && <OwnerOnlyBadge className="ml-auto" />}
-      </div>
-      <p
+      <SettingsCardHeader
+        icon={Eye}
+        title="What people see"
+        action={disabled ? <OwnerOnlyBadge /> : undefined}
+      />
+      {/* One line per tab, each naming WHO it changes. The old copy said
+          "Owner always sees everything", which is no longer true of the Team
+          members tab and was the reason an owner read the VAs switch as
+          broken. */}
+      <div
         data-testid="audience-visibility-note"
-        className="mb-3 text-xs text-themed-dim"
+        className="mb-3 space-y-1 text-xs text-themed-dim"
       >
-        Creators is the live creator sidebar. Team members lets you pick
-        Managers, Editors, or VAs. Owner always sees everything. There is
-        no separate Features card.
-      </p>
+        <p>
+          <span className="font-medium text-themed">Creators</span>{" "}
+          — the live creator sidebar. Changes what your creators see, not your
+          own nav.
+        </p>
+        <p>
+          <span className="font-medium text-themed">Team members</span>{" "}
+          — pick Owners &amp; Managers, Editors or VAs. Owners and managers are
+          one group, so that one changes your own nav too.
+        </p>
+      </div>
 
       <div
         role="tablist"

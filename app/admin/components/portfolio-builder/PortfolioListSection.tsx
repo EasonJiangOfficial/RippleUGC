@@ -57,7 +57,7 @@ export default function PortfolioListSection() {
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold text-themed">All portfolios</h2>
+        <h2 className="text-body-sm text-themed">All portfolios</h2>
         <button
           type="button"
           onClick={load}
@@ -75,7 +75,7 @@ export default function PortfolioListSection() {
             onClick={() => setFilter(s)}
             className={`rounded-full px-3 py-1 text-xs font-medium ${
               filter === s
-                ? "glass-button-primary"
+                ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
                 : "border border-themed text-themed-muted hover:text-themed"
             }`}
           >
@@ -98,7 +98,7 @@ export default function PortfolioListSection() {
             <div
               key={p.id}
               onClick={() => setSelectedId(p.id)}
-              className="cursor-pointer rounded-xl border border-themed bg-[var(--surface)] p-4 transition-colors hover:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
+              className="cursor-pointer rounded-xl border border-themed bg-[var(--surface)] p-4 transition-colors hover:border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]"
             >
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">

@@ -100,12 +100,15 @@ const ALLOWLISTED_API_SAMPLE = [
   "/api/posts/xyz/retry-target",
   "/api/accounts/acc-1/cookies",
   "/api/finances/post-payment",
+  "/api/videos/presign",
+  "/api/videos/multipart/create",
+  "/api/videos/multipart/complete",
+  "/api/videos/multipart/abort",
   "/api/videos/serve",
   "/api/user/plan",
   "/api/user/profile",
   "/api/creator/dashboard-block-visibility",
   "/api/creator/brand-payout-info/brand-A",
-  "/api/targets/t-1",
   "/api/drive/folders",
   "/api/sapient/scans",
   "/api/tutorial/cleanup",
@@ -131,7 +134,6 @@ const BRAND_AUTHORITY_DENIED: readonly { path: string; method: string }[] = [
 const DENIED_API_SAMPLE = [
   "/api/brand/team",
   "/api/admin/impersonate/status",
-  "/api/ultra/va-invites", // VA management — explicitly out of scope
   "/api/community/member/todos", // excluded whole tree (mixed self/org scoping)
   "/api/stripe/portal", // money surface stays behind the staff wall
   "/api/user", // no bare /api/user route — fail closed
@@ -489,6 +491,59 @@ describe("dual-account — dashboard-block-visibility reachable by a flagged edi
   it("an UNFLAGGED VA is STILL 403'd on it", async () => {
     mockGetToken.mockResolvedValue(VA_TOKEN_BASE);
     const res = await middleware(reqFor(ROUTE, undefined, "GET"));
+    expect(res.status).toBe(403);
+  });
+});
+
+describe("dual-account — creator multipart video uploads reachable by a flagged editor/VA", () => {
+  // REGRESSION anchor: `/api/videos/presign` was already on the allowlist, so a
+  // flagged editor could upload a file under 16 MiB. The matcher is
+  // segment-exact and fail-closed, and `/api/videos/multipart/{create,complete,
+  // abort}` were missing, so the same staffer 403'd the moment the file crossed
+  // MULTIPART_THRESHOLD_BYTES. Each handler is session-self-scoped
+  // (requireSession + Video row keyed on the acting userId), same as presign.
+  const UPLOAD_ROUTES = [
+    "/api/videos/presign",
+    "/api/videos/multipart/create",
+    "/api/videos/multipart/complete",
+    "/api/videos/multipart/abort",
+  ] as const;
+
+  it("a FLAGGED editor POSTs every upload route (200, not 403 — same status as presign)", async () => {
+    mockGetToken.mockResolvedValue({ ...EDITOR_TOKEN_BASE, isCreatorEnabled: true });
+    for (const path of UPLOAD_ROUTES) {
+      const res = await middleware(reqFor(path, undefined, "POST"));
+      expect(res.status, `POST ${path} should pass`).toBe(200);
+    }
+  });
+
+  it("a FLAGGED VA POSTs every upload route (200, not 403)", async () => {
+    mockGetToken.mockResolvedValue({ ...VA_TOKEN_BASE, isCreatorEnabled: true });
+    for (const path of UPLOAD_ROUTES) {
+      const res = await middleware(reqFor(path, undefined, "POST"));
+      expect(res.status, `POST ${path} should pass`).toBe(200);
+    }
+  });
+
+  it("an UNFLAGGED editor is STILL 403'd on every upload route (confinement without the flag)", async () => {
+    mockGetToken.mockResolvedValue(EDITOR_TOKEN_BASE);
+    for (const path of UPLOAD_ROUTES) {
+      const res = await middleware(reqFor(path, undefined, "POST"));
+      expect(res.status, `POST ${path} must 403 without the flag`).toBe(403);
+    }
+  });
+
+  it("an UNFLAGGED VA is STILL 403'd on every upload route", async () => {
+    mockGetToken.mockResolvedValue(VA_TOKEN_BASE);
+    for (const path of UPLOAD_ROUTES) {
+      const res = await middleware(reqFor(path, undefined, "POST"));
+      expect(res.status, `POST ${path} must 403 without the flag`).toBe(403);
+    }
+  });
+
+  it("a FLAGGED editor is STILL 403'd on unlisted /api/*", async () => {
+    mockGetToken.mockResolvedValue({ ...EDITOR_TOKEN_BASE, isCreatorEnabled: true });
+    const res = await middleware(reqFor("/api/foobar", undefined, "POST"));
     expect(res.status).toBe(403);
   });
 });

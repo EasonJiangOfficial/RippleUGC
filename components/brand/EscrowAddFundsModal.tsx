@@ -180,7 +180,7 @@ export function EscrowAddFundsModal({
                   className={cn(
                     "flex flex-col gap-1.5 rounded-xl border p-4 text-left transition-colors",
                     selected
-                      ? "border-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]"
+                      ? "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)]"
                       : "border-themed hover:bg-themed-hover",
                   )}
                 >
@@ -235,7 +235,7 @@ export function EscrowAddFundsModal({
         </div>
 
         {amountValid && (
-          <div className="rounded-xl bg-black/5 dark:bg-white/5 p-4 space-y-2">
+          <div className="rounded-xl bg-[var(--surface-hover)] p-4 space-y-2">
             {previewLoading || !preview ? (
               <p className="text-sm text-themed-muted">
                 {previewLoading ? "Calculating fee…" : "Enter an amount to see the fee."}

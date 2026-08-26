@@ -21,7 +21,12 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { enqueueRetryTarget } from "@/lib/queue";
-import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
+import {
+  isPostingPaused,
+  POSTING_PAUSED_STATUS,
+  postingPausedResponseBody,
+} from "@/lib/posting/maintenance";
+import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 
 const schema = z.object({
   targetId: z.string().min(1),
@@ -73,6 +78,16 @@ async function postHandler(
       },
       { status: 409 },
     );
+  }
+
+  // POSTING MAINTENANCE MODE: refuse before enqueueing. Without this the
+  // route returns 202 and the worker silently drops the job — the exact
+  // silent no-op this incident is about. The target is left FAILED, untouched
+  // and retryable, so the creator can simply click Retry again afterwards.
+  if (isPostingPaused()) {
+    return NextResponse.json(postingPausedResponseBody(), {
+      status: POSTING_PAUSED_STATUS,
+    });
   }
 
   // Enqueue to the worker and return immediately — no inline publish, no 300s

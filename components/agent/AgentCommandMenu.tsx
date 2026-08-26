@@ -3,37 +3,40 @@
 /**
  * AgentCommandMenu — the commands, in a menu next to the composer.
  *
- * ═══ WHY THIS REPLACED THE WALL ════════════════════════════════════════════
- * Owner, 2026-08-17, looking at the real screen: the empty state was a
- * SIXTEEN-CARD grid of commands plus four dials, a subtitle and three
- * capability bullets, stacked above the input. It filled the viewport before
- * the creator had typed anything, and it pushed the suggestion pills into a
- * one-per-row column. A menu is the same information at a tenth of the space:
- * closed it is one icon, open it is a list you scan in a second.
+ * Closed it is one icon; open it is a list you scan in a second. The rules it
+ * keeps from the picker it replaced:
  *
- * What survives from the old picker, deliberately:
  *  · The commands themselves, and their one-line descriptions in the
  *    creator's own words.
- *  · The FIND / MAKE / DO / LEARN grouping. Verbs, never feature names.
+ *  · The FIND / MAKE / LEARN grouping. Verbs, never feature names.
  *  · IT FILLS THE COMPOSER, IT DOES NOT SEND. The creator reads the sentence,
  *    edits it, then sends. That is how they learn to type their own, and it is
  *    why no item here has an "Ask" button.
- *  · TIERING IS VISIBLE, NEVER HIDDEN. A PRO-only command is greyed with the
- *    reason for everyone else, never removed — a creator who never learns a
- *    capability exists never buys it.
+ *  · GATING IS VISIBLE, NEVER HIDDEN. A command the creator's plan cannot run
+ *    is greyed WITH THE REASON and a way out, never removed — a creator who
+ *    never learns a capability exists never buys it.
  *
- * What did NOT survive: the four dials (count / type / scope / period). They
- * were a second way to express the same request and they are what made the
- * block a wall. The sentence each command writes carries sensible defaults
- * ("10", "in my niche", "this week") and lands in an editable composer, which
- * is the same dial with none of the chrome.
+ * There is deliberately NO slash-command menu and no hook for one.
  *
- * There is deliberately NO slash-command menu and no hook for one (owner:
- * *"no slash commands"*).
+ * ═══ WHAT DID NOT COME ACROSS FROM V2, AND WHY ═════════════════════════════
+ *  · The `pro: true` flag on four commands. It rode on `lib/plan-entitlement.ts`
+ *    and a PRO/LITE split that does not exist in this codebase (the plan enum
+ *    is FREE / PRO / MAX / ADMIN). Research access here is one line — see
+ *    `rippleAgentAccess` — so a second, narrower flag inside it could never
+ *    fire and would only be a lie waiting to be believed.
+ *  · The DO group used to be absent because "those sentences only mean anything
+ *    against V2's propose-and-confirm planner layer, which is not on this
+ *    branch". THAT STOPPED BEING TRUE. `AskProposalCard` over a proposal marker
+ *    shipped in #1431 (add + attach) and the removal card ships with this
+ *    change, so the DO group is restored — the sentences now reach a card the
+ *    creator can press. Its wording is deliberately CONCRETE about the one
+ *    thing removal can touch: empty rows the creator has not filmed.
+ *  · Every credit / balance / per-message cost mention. There is no such
+ *    concept here; the research path is metered by an hourly rate limit.
  */
 
 import { useEffect, useRef, useState } from "react";
-import { Search, Wand2, ListPlus, HelpCircle, Lock, Plus } from "lucide-react";
+import { Search, Wand2, HelpCircle, ListPlus, Lock, Plus } from "lucide-react";
 import type { RippleAgentAccess } from "@/lib/agent/ripple-agent-route";
 
 export interface AgentCommandMenuProps {
@@ -46,23 +49,18 @@ interface AgentCommand {
   id: string;
   label: string;
   description: string;
-  /** PRO / MAX only. Greyed with a reason for everyone else. */
-  pro?: boolean;
   sentence: string;
 }
 
 /**
- * The defaults the old dial row held. A creator who wants 20 instead of 10, or
- * last month instead of this week, edits the sentence in the composer — which
- * is where they were going to end up anyway.
+ * The defaults a dial row would have held. A creator who wants 20 instead of
+ * 10, or last month instead of this week, edits the sentence in the composer —
+ * which is where they were going to end up anyway.
  */
 const SCOPE = "in my niche";
 const TIME = "this week";
 
-/**
- * FIND — retrieval, TIER 1 in `ASK_SYSTEM_PROMPT` (lib/inspiration/ask.ts):
- * cited corpus evidence. These descriptions may promise evidence.
- */
+/** FIND — retrieval over the trend corpus, with citations. */
 const FIND_COMMANDS: readonly AgentCommand[] = [
   {
     id: "top-videos",
@@ -86,16 +84,11 @@ const FIND_COMMANDS: readonly AgentCommand[] = [
     id: "scripts",
     label: "Pull the scripts",
     description: "Full scripts, not just the hooks.",
-    pro: true,
     sentence: `Pull the full scripts from the top 10 videos ${SCOPE} from ${TIME}`,
   },
 ];
 
-/**
- * MAKE — TIER 2, creative. Each sentence reuses `ASK_SYSTEM_PROMPT`'s own
- * verbs so the agent recognises the request. Descriptions promise a rewrite or
- * a breakdown, never evidence: a TIER 2 answer must not wear a fake citation.
- */
+/** MAKE — creative. Descriptions promise a rewrite or a breakdown, never evidence. */
 const MAKE_COMMANDS: readonly AgentCommand[] = [
   {
     id: "script-ideas",
@@ -107,7 +100,6 @@ const MAKE_COMMANDS: readonly AgentCommand[] = [
     id: "adapt-script",
     label: "Adapt a script",
     description: "A winning format, rewritten for you.",
-    pro: true,
     sentence: `Take a format that is working ${SCOPE} and adapt it into a beat by beat script for my niche`,
   },
   {
@@ -125,25 +117,30 @@ const MAKE_COMMANDS: readonly AgentCommand[] = [
 ];
 
 /**
- * DO — actions, live through the confirm card
- * (components/inspiration/AskProposalCard.tsx). The wording is load-bearing:
- * "add them to my planner as rows" is what routes the question to the planner
- * tool. The agent answers with a PROPOSAL; a human presses confirm.
+ * DO — the two write-shaped things the agent can offer.
+ *
+ * ⛳ EVERY SENTENCE HERE MUST ROUTE TO RESEARCH. `classifyRippleAgentRoute`
+ * sends anything without a positive research signal to the fast HELP path,
+ * which has no tools and would answer a request to act with a description of
+ * how to act — the exact failure this whole feature exists to close. Each
+ * sentence therefore carries a corpus noun ("viral", "videos") on purpose.
+ * `lib/agent/__tests__/` pins the routing; do not reword these blind.
+ *
+ * Neither sentence promises the act. The agent proposes, the creator presses.
  */
 const DO_COMMANDS: readonly AgentCommand[] = [
   {
-    id: "fill-week",
+    id: "fill-my-week",
     label: "Fill my week",
-    description: "Videos, added as planner rows.",
-    pro: true,
-    sentence: `Find viral videos ${SCOPE} from ${TIME} and add them to my planner as rows`,
+    description: "Rows for the week, with references attached.",
+    sentence: `Fill my week with planner rows built on the videos going viral ${SCOPE} ${TIME}`,
   },
   {
-    id: "campaign-week",
-    label: "Plan a campaign week",
-    description: "A week of rows, ready to film.",
-    pro: true,
-    sentence: `Add a week of planner rows ${SCOPE}, ready to film`,
+    id: "clear-empty-rows",
+    label: "Clear the rows I will not film",
+    description: "Empty, unfilmed rows only.",
+    sentence:
+      "Clear the empty planner rows I have not filmed, and take the reference videos off the ones I want to keep",
   },
 ];
 
@@ -188,6 +185,13 @@ const GROUPS: readonly {
   },
 ];
 
+/**
+ * What a locked command says instead of its description. It has to name the
+ * plan AND the way out, in the width of one truncating line, because this is
+ * the only refusal a creator ever sees for these commands.
+ */
+export const AGENT_COMMAND_LOCKED_REASON = "Max plan. See pricing";
+
 export function AgentCommandMenu({ access, onUseTemplate }: AgentCommandMenuProps) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -215,14 +219,16 @@ export function AgentCommandMenu({ access, onUseTemplate }: AgentCommandMenuProp
     };
   }, [open]);
 
+  /**
+   * The gate. LEARN is the help path and is free on every plan; everything
+   * else is corpus research, which `app/api/inspiration/ask/route.ts` serves
+   * only to a MAX-tier account. A viewer without it sees every research
+   * command greyed for the plan reason rather than a menu that never says the
+   * agent can do more.
+   */
   function reasonFor(command: AgentCommand): string | null {
     if (command.id.startsWith("learn-")) return null;
-    if (command.pro && access !== "full") return "Pro and Max";
-    // The whole research path is a paid feature; a help-only viewer sees every
-    // FIND, MAKE and DO command greyed for the plan reason rather than a menu
-    // that never says the agent can do more.
-    if (access === "help") return "Paid plans";
-    return null;
+    return access === "help" ? AGENT_COMMAND_LOCKED_REASON : null;
   }
 
   return (
@@ -234,7 +240,7 @@ export function AgentCommandMenu({ access, onUseTemplate }: AgentCommandMenuProp
         aria-haspopup="menu"
         aria-label="Commands"
         data-testid="agent-command-menu-trigger"
-        className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-themed text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+        className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-themed text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
       >
         <Plus className="h-4 w-4" aria-hidden />
       </button>
@@ -251,7 +257,7 @@ export function AgentCommandMenu({ access, onUseTemplate }: AgentCommandMenuProp
         >
           {GROUPS.map((group) => (
             <div key={group.verb} className="px-1 py-0.5">
-              <p className="flex items-center gap-1.5 px-1.5 py-1 font-mono text-micro uppercase text-themed-dim">
+              <p className="flex items-center gap-1.5 px-1.5 py-1 font-mono text-[10px] uppercase tracking-wider text-themed-dim">
                 <span aria-hidden>{group.icon}</span>
                 {group.verb}
               </p>
@@ -277,7 +283,7 @@ export function AgentCommandMenu({ access, onUseTemplate }: AgentCommandMenuProp
                     className={
                       disabled
                         ? "flex w-full cursor-not-allowed items-baseline gap-2 rounded-lg px-1.5 py-1 text-left opacity-60"
-                        : "flex w-full items-baseline gap-2 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-themed-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+                        : "flex w-full items-baseline gap-2 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-themed-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
                     }
                   >
                     {disabled && (
@@ -297,10 +303,8 @@ export function AgentCommandMenu({ access, onUseTemplate }: AgentCommandMenuProp
               })}
             </div>
           ))}
-          {/* Says the confirm step OUT LOUD, before the click. A creator who
-              thinks "Fill my week" writes rows immediately will not press it. */}
           <p className="border-t border-themed px-2.5 py-2 text-xs text-themed-dim">
-            Commands fill the box. The agent never plans on its own.
+            Commands fill the box. Nothing is sent until you press send.
           </p>
         </div>
       )}

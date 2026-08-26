@@ -528,8 +528,8 @@ export async function notifyCampaignPayUpdated(params: {
   orgId?: string;
 }): Promise<void> {
   const day = Math.floor((params.now ?? new Date()).getTime() / DAY_MS);
-  const title = "Campaign pay terms updated";
-  const body = `The pay terms for "${params.campaignName}" were updated. Open the campaign to review your earnings terms.`;
+  const title = "UGC Deal pay terms updated";
+  const body = `The pay terms for "${params.campaignName}" were updated. Open the UGC deal to review your earnings terms.`;
   const linkUrl = "/campaigns";
   const type = "CAMPAIGN_PAY_UPDATED";
   for (const r of params.recipients) {
@@ -557,7 +557,7 @@ export async function notifyCampaignRetired(params: {
   /** The campaign's owning brand/community id — scopes the Discord auto-ping. */
   orgId?: string;
 }): Promise<void> {
-  const title = "Campaign retired";
+  const title = "UGC Deal retired";
   const body = `"${params.campaignName}" has been retired. Your existing posts, views and earnings stay intact, but it's no longer accepting new posts.`;
   const linkUrl = "/campaigns";
   const type = "CAMPAIGN_RETIRED";
@@ -593,9 +593,26 @@ export async function notifyEditorsVideoHandedOff(params: {
   creatorUserId: string;
   postId: string;
   videoLabel: string;
+  /**
+   * The editor the creator CHOSE for this hand-off.
+   *
+   * A creator can hold assignments in several orgs at once, so "tell every
+   * editor assigned to this creator" told Community B's editor about Brand A
+   * footage. When the send names an editor, only that editor is told. Omitted
+   * (an older client, or a post with no choice made) keeps the previous
+   * every-assigned-editor behaviour rather than notifying nobody.
+   *
+   * The caller has ALREADY verified the assignment row exists
+   * (`isEditorAssignedToCreator`); the `creatorUserId` term below keeps that
+   * true here too, so an unassigned id notifies no one.
+   */
+  editorUserId?: string | null;
 }): Promise<void> {
   const assignments = await prisma.editorAssignment.findMany({
-    where: { creatorUserId: params.creatorUserId },
+    where: {
+      creatorUserId: params.creatorUserId,
+      ...(params.editorUserId ? { editorUserId: params.editorUserId } : {}),
+    },
     select: { editorUserId: true },
   });
   if (assignments.length === 0) return;
@@ -676,6 +693,44 @@ export async function notifyEditorsRevisionRequested(params: {
           : `editor-revision:${params.postId}:${editorUserId}`,
     });
   }
+}
+
+/**
+ * The OTHER end of the hand-off: the editor delivered a cut, tell the CREATOR.
+ *
+ * `notifyEditorsVideoHandedOff` above fires creator -> editor. Nothing fired
+ * editor -> creator, so a creator learned their cut existed only by opening the
+ * planner slide-out on that exact row, or by noticing the post silently failed
+ * to publish (the delivery HOLDS the row — lib/posts/editor-hold.ts).
+ *
+ * Same shape as its sibling: one `createNotification` per recipient, so it
+ * inherits the identical inbox + email side-channel and the same per-type
+ * opt-out handling. Dedupe is folded on `revisionCount` so a SECOND delivery
+ * after a revision round reaches the creator instead of being suppressed as a
+ * duplicate of the first.
+ */
+export async function notifyCreatorEditDelivered(params: {
+  creatorUserId: string;
+  editorUserId: string;
+  postId: string;
+  videoLabel: string;
+  /** The post's editRevisionCount for this cycle — keeps re-deliveries distinct. */
+  revisionCount?: number;
+}): Promise<void> {
+  const editor = await prisma.user.findUnique({
+    where: { id: params.editorUserId },
+    select: { name: true },
+  });
+  const editorName = editor?.name?.trim() || "Your editor";
+  const label = normalizeVideoLabel(params.videoLabel);
+  await createNotification({
+    userId: params.creatorUserId,
+    type: "EDITOR_DELIVERY_READY",
+    title: "Your edited video is back",
+    body: `${editorName} sent back the finished cut of "${label}". Open the post and press "Use this video" to publish it, or keep the one you filmed.`,
+    linkUrl: `/posts/${params.postId}`,
+    dedupeKey: `editor-delivery:${params.postId}:${params.revisionCount ?? 0}`,
+  });
 }
 
 export async function notifyEditorThroughputStrong(params: {

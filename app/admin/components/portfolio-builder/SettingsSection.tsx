@@ -65,15 +65,15 @@ export default function SettingsSection() {
 
   return (
     <div className="max-w-2xl rounded-xl border border-themed bg-[var(--surface)] p-6">
-      <h2 className="mb-6 flex items-center gap-2 text-lg font-semibold text-themed">
-        <Settings className="h-5 w-5 text-themed-muted" />
+      <h2 className="mb-6 flex items-center gap-2 text-body-sm text-themed">
+        <Settings className="h-4 w-4 text-themed-muted" />
         Portfolio Maker settings
       </h2>
 
       <div className="space-y-6">
         {/* Pricing + trial */}
         <div className="space-y-3">
-          <h3 className="font-mono text-micro uppercase text-themed-muted">
+          <h3 className="text-caption uppercase tracking-wide text-themed-muted">
             Pricing &amp; trial
           </h3>
           <div className="grid grid-cols-2 gap-4">
@@ -96,7 +96,7 @@ export default function SettingsSection() {
 
         {/* Generation controls */}
         <div className="space-y-3">
-          <h3 className="font-mono text-micro uppercase text-themed-muted">
+          <h3 className="text-caption uppercase tracking-wide text-themed-muted">
             Generation
           </h3>
           <Toggle
@@ -128,7 +128,7 @@ export default function SettingsSection() {
 
         {/* Caps */}
         <div className="space-y-3">
-          <h3 className="font-mono text-micro uppercase text-themed-muted">
+          <h3 className="text-caption uppercase tracking-wide text-themed-muted">
             Per-run caps
           </h3>
           <div className="grid grid-cols-2 gap-4">
@@ -161,7 +161,7 @@ export default function SettingsSection() {
           type="button"
           onClick={save}
           disabled={saving}
-          className="flex items-center gap-2 rounded-xl glass-button-primary px-6 py-2.5 text-sm font-medium disabled:opacity-50"
+          className="flex items-center gap-2 rounded-md bg-[var(--color-primary)] px-6 py-2.5 text-sm font-medium text-[var(--color-primary-foreground)] transition-colors hover:bg-[var(--color-primary-hover)] disabled:opacity-50"
         >
           <Save className="h-4 w-4" />
           {saving ? "Saving..." : "Save settings"}

@@ -58,18 +58,7 @@ import { prisma } from "@/lib/prisma";
 import { createScheduledPostRows } from "@/lib/scheduling/create";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
-import {
-  effectivePlan,
-  type EffectivePlanUser,
-} from "@/lib/plan-entitlement";
-import {
-  PLANNER_RUNWAY_ROWS_BASE,
-  plannerRunwayRows,
-} from "@/lib/plan/max-benefits";
-import {
-  MANAGED_FULFILMENT_SELECT,
-  isVaManagedFulfilmentActive,
-} from "@/lib/va/managed-creator";
+import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
 
 /**
  * Cap on accumulated EMPTY unfilled drafts (videoId null AND no targets) per
@@ -200,11 +189,13 @@ interface DraftRowInput {
   readonly status: "SCHEDULED";
   readonly creativePhase: "NOT_STARTED";
   /**
-   * Approval is opt-out (owner, 2026-08-10). Typed as the literal `true`, not
-   * `boolean`, so this seam cannot quietly start emitting rows the slide-out
-   * would render OFF — see the note at the row literal below.
+   * Approval defaults ON for a brand-new row (owner directive). These rows
+   * carry no video and so can never publish as they stand, but the planner
+   * slide-out reads the PERSISTED column to draw its toggle — leaving it NULL
+   * is what made the control render OFF on an auto-filled day. Written
+   * explicitly; see NEW_POST_REQUIRE_APPROVAL for why never as a column default.
    */
-  readonly creatorRequireApproval: true;
+  readonly creatorRequireApproval: boolean;
   readonly sortOrder: number;
 }
 
@@ -234,32 +225,6 @@ export async function ensureDailyRows(
   args: EnsureDailyRowsArgs,
 ): Promise<EnsureDailyRowsResult> {
   const { userId, today, tzOffsetMinutes } = args;
-
-  // ROSTERED + STILL-ENTITLED creators receive script-filled rows from the daily
-  // script-drop cron (worker/ultra-script-drop.ts) — empty ensure-daily shells
-  // would collide, so suppress them. The script drop applies the SAME
-  // entitlement × membership gate, which is what keeps the two in agreement: a
-  // creator whose plan lapses stops receiving dropped scripts, so they must
-  // start receiving ordinary self-serve daily rows again in the same instant, or
-  // they would get NO rows at all. See lib/va/managed-creator.ts.
-  const owner = await prisma.user.findUnique({
-    where: { id: userId },
-    select: MANAGED_FULFILMENT_SELECT,
-  });
-  if (isVaManagedFulfilmentActive(owner)) {
-    return { created: 0 };
-  }
-
-  // The planner runway is per-plan (lib/plan/max-benefits.ts). NO EXTRA QUERY:
-  // `MANAGED_FULFILMENT_SELECT` already spreads `EFFECTIVE_PLAN_SELECT`, so the
-  // four columns `effectivePlan` needs were loaded above for the fulfilment
-  // gate. Resolve the EFFECTIVE plan, never the raw column — most stored MAX
-  // rows are trial-created and a lapsed trial must get the base runway.
-  // A missing/short row falls through to the base 30, i.e. fail-closed onto the
-  // value every tier had before this existed.
-  const runwayRows = owner
-    ? plannerRunwayRows(effectivePlan(owner as EffectivePlanUser))
-    : PLANNER_RUNWAY_ROWS_BASE;
 
   const window = localDayWindowUtc(today, tzOffsetMinutes);
   if (window === null) {
@@ -442,13 +407,7 @@ export async function ensureDailyRows(
           scheduledAt,
           status: "SCHEDULED",
           creativePhase: "NOT_STARTED",
-          // Approval is opt-out — same default, same reasoning, as
-          // POST /api/posts/draft. These placeholder rows open in the SAME
-          // slide-out, and its toggle reads the persisted column, so leaving
-          // this null would render the control OFF on every auto-created
-          // planner row while the "+"-created ones read ON. Inert until the row
-          // has targets (it has none here) and on brand-managed campaigns.
-          creatorRequireApproval: true,
+          creatorRequireApproval: NEW_POST_REQUIRE_APPROVAL,
           // Distinct sortOrder per row so they don't collide; mirrors the
           // POST /api/posts/draft offset convention (INITIAL_TOP + small offset).
           // `total` makes the offset unique across campaigns within this call.

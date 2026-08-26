@@ -19,6 +19,7 @@ import { Card } from "@/components/shadcn/card";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import { Bell } from "lucide-react";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
 export function CreatorAlertEmailCard() {
   const { data: session } = useSession();
@@ -81,14 +82,8 @@ export function CreatorAlertEmailCard() {
   };
 
   return (
-    // `shadow-none`: shadcn's Card hardcodes a drop shadow, and V2.1 depth is
-    // structural — a hairline, never a blur. Everything else the primitive
-    // renders already resolves to tokens (radius 0, --glass-border, --surface).
-    <Card className="p-5 shadow-none">
-      <div className="mb-6 flex items-center gap-3 border-b border-themed pb-4">
-        <Bell className="h-5 w-5 text-[var(--color-primary)]" />
-        <h2 className="text-heading-3 text-themed">Email notifications</h2>
-      </div>
+    <Card className="p-4">
+      <SettingsCardHeader icon={Bell} title="Email notifications" />
 
       <div className="flex items-center justify-between gap-4">
         <div>
@@ -107,7 +102,9 @@ export function CreatorAlertEmailCard() {
           checked={enabled ?? true}
           onChange={handleToggle}
           disabled={saving || enabled === null}
-          ariaLabel="Creator alert emails"
+          onChange={(e) => handleToggle(e.target.checked)}
+          aria-label="Creator alert emails"
+          className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--color-primary)] disabled:opacity-50"
         />
       </div>
     </Card>

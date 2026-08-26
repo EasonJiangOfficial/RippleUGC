@@ -70,8 +70,15 @@ import { generateHashes } from "@/lib/matching/hash";
 import { matchByCaption } from "@/lib/matching/caption-match";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { withCronLock } from "@/lib/cron-lock";
-import { getSiteSettings } from "@/lib/site-settings";
-import { shouldRunAutoRefresh } from "@/lib/auto-refresh-schedule";
+import {
+  getSiteSettings,
+  SITE_SETTINGS_JOB_RETRIES,
+  SITE_SETTINGS_JOB_RETRY_DELAY_MS,
+} from "@/lib/site-settings";
+import {
+  isAutoRefreshSettingsLoadFailure,
+  shouldRunAutoRefresh,
+} from "@/lib/auto-refresh-schedule";
 import {
   getEffectiveAutoRefreshHour,
   getEffectiveInspirationRefreshHour,
@@ -81,7 +88,7 @@ import {
   writeHeartbeat,
   type ServiceHeartbeat,
 } from "@/lib/worker-heartbeat";
-import { recordAlert } from "@/lib/alerts/record";
+import { recordAlert, resolveAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { POPULAR_OR_LINKED_SELECTION_WHERE } from "@/lib/popular-creator-sync";
 import { HANDLE_ALIVE_WHERE } from "@/lib/inspiration/handle-dead-state";
@@ -552,6 +559,16 @@ export async function runInspirationRefreshJob(
   // not covered" message. The alert must reflect reality: only fire when
   // there is a real backlog (`remaining > 0`), i.e. the count query strictly
   // exceeds what this tick already queued.
+  if (cap > 0 && creators.length < cap) {
+    // Under the cap ⇒ every stray was covered this tick ⇒ not saturated. The
+    // same paired CLOSE as the `remaining === 0` branch below; without it the
+    // row survives every subsequent healthy tick because the whole saturation
+    // block is skipped.
+    await resolveAlert({
+      source: ALERT_SOURCES.CRON_INSPIRATION_REFRESH,
+      code: ALERT_CODES.INSPIRATION_ROTATION_SATURATED,
+    });
+  }
   if (cap > 0 && creators.length === cap) {
     try {
       const totalStrays = await prisma.publicCreator.count({
@@ -571,6 +588,12 @@ export async function runInspirationRefreshJob(
             `SiteSettings.inspirationMaxScrapePerRun only if you want it ` +
             `drained faster and accept the extra metered scrape calls.`,
           context: { cap, totalStrays, remaining },
+        });
+      } else {
+        // The paired CLOSE: the count query just proved the backlog drained.
+        await resolveAlert({
+          source: ALERT_SOURCES.CRON_INSPIRATION_REFRESH,
+          code: ALERT_CODES.INSPIRATION_ROTATION_SATURATED,
         });
       }
     } catch (err) {
@@ -638,7 +661,10 @@ export async function runInspirationRotationTick(): Promise<void> {
       let umbrellaMessage = "rotation: no decision reached";
 
       try {
-        const settings = await getSiteSettings();
+        const settings = await getSiteSettings({
+          retries: SITE_SETTINGS_JOB_RETRIES,
+          retryDelayMs: SITE_SETTINGS_JOB_RETRY_DELAY_MS,
+        });
         const now = new Date();
 
         // The rotation's day gate reads the ROTATION's OWN heartbeat. Reading
@@ -827,9 +853,14 @@ export async function runAutoRefreshViewsTick(options?: {
     async () => {
       const start = Date.now();
       let result: AutoRefreshJobResult | null = null;
+      let settingsLoaded = false;
 
       try {
-        const settings = await getSiteSettings();
+        const settings = await getSiteSettings({
+          retries: SITE_SETTINGS_JOB_RETRIES,
+          retryDelayMs: SITE_SETTINGS_JOB_RETRY_DELAY_MS,
+        });
+        settingsLoaded = true;
         const now = new Date();
 
         let ownHb: ServiceHeartbeat | null = null;
@@ -849,7 +880,21 @@ export async function runAutoRefreshViewsTick(options?: {
           lastRunAt: ownHb ? new Date(ownHb.lastRunAt) : null,
         });
 
-        if (!decision.run) return;
+        // A settings-load failure never started the heavy sync, so a later
+        // hourly tick may retry it. Mid-sync errors still count as the day
+        // done (provider rate-limit rule in shouldRunAutoRefresh).
+        if (
+          !decision.run &&
+          decision.reason === "already-ran-today" &&
+          ownHb?.status === "error" &&
+          isAutoRefreshSettingsLoadFailure(ownHb.message)
+        ) {
+          console.log(
+            "[auto-refresh-views] Retrying — last run failed before settings loaded.",
+          );
+        } else if (!decision.run) {
+          return;
+        }
 
         if (decision.reason === "catchup") {
           console.log(
@@ -908,7 +953,9 @@ export async function runAutoRefreshViewsTick(options?: {
           lastDurationMs: Date.now() - start,
           message: result
             ? `failed after ${result.totalUsers} users, ${result.totalSynced} synced: ${detail}`
-            : detail,
+            : settingsLoaded
+              ? detail
+              : `settings-load-failed: ${detail}`,
         });
         await recordAlert({
           severity: "ERROR",

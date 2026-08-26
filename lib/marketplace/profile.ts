@@ -31,7 +31,28 @@ import {
   proxiedThumbUrl,
 } from "@/lib/inspiration/thumbnail-proxy";
 import { buildProfileUrlMap } from "@/lib/account-profile-url";
-import { getPublicUrlSafe } from "@/lib/media/safe-url";
+import { getPublicUrl } from "@/lib/storage";
+import { revalidatePath } from "next/cache";
+import { getOrCreateMarketplaceSlug } from "./slug";
+import { visibleText } from "./visible-text";
+import {
+  buildPublicAnalyticsForRange,
+  type PublicAnalyticsPost,
+  type PublicPortfolioCharts,
+} from "./public-analytics";
+import {
+  hasSavedMarketplaceOverlay,
+  normalizePortfolioDisplay,
+  openDealToBrand,
+  parseMarketplaceOverlay,
+  resolveShowcaseDeals,
+  type OpenUgcDeal,
+  type OverlayShowcaseBrand,
+  type PortfolioDisplay,
+} from "./profile-display";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { listNiches } from "@/lib/inspiration/niches";
+import { hasNoViewReading } from "@/lib/format-views";
 import type {
   CreatorProfileEditorData,
   CreatorProfileSettings,
@@ -138,7 +159,16 @@ interface PostRow {
 interface StatsRow {
   platform: string;
   viewCount: number;
+  likeCount: number;
+  commentCount: number;
+  viewsSyncedAt: Date | null;
+  /** Campaign membership lives on ConnectedAccount, not PlatformPost. */
+  connectedAccount: {
+    campaignId: string | null;
+    campaign: { name: string } | null;
+  } | null;
   unifiedVideoLink: { unifiedVideoId: string } | null;
+  postedAt: Date;
 }
 
 // ─── Queries ─────────────────────────────────────────────────────────────────
@@ -158,12 +188,18 @@ function loadAccounts(creatorId: string): Promise<AccountRow[]> {
   }) as unknown as Promise<AccountRow[]>;
 }
 
-/** The owned-content scope shared by every post query (the ownership boundary
- *  that makes curated ids safe — they can only ever reorder THIS set). */
+/** Owned posts the creator actually posted. Display tiles still require a
+ *  media URL (no thumbnail otherwise). Stats include synced posts without one. */
 function ownedPostWhere(creatorId: string) {
   return {
     connectedAccount: { userId: creatorId, disconnectedAt: null },
     markedIrrelevantAt: null,
+  } as const;
+}
+
+function displayPostWhere(creatorId: string) {
+  return {
+    ...ownedPostWhere(creatorId),
     mediaUrl: { not: null },
   } as const;
 }
@@ -181,23 +217,32 @@ const DISPLAY_POST_SELECT = {
   unifiedVideoLink: { select: { unifiedVideoId: true } },
 } as const;
 
-/** UNCAPPED light pass: every owned post's view + dedupe key, for exact
- *  totalViews + deduped videoCount (no display fields, so it stays cheap). */
+/** UNCAPPED light pass: every owned post's view + likes/comments + campaign
+ *  membership (via the connected account) + dedupe key, for exact totalViews,
+ *  campaignViews, engagementRate, and deduped videoCount. */
 function loadStatsRows(creatorId: string): Promise<StatsRow[]> {
   return prisma.platformPost.findMany({
     where: ownedPostWhere(creatorId),
     select: {
       platform: true,
       viewCount: true,
+      likeCount: true,
+      commentCount: true,
+      viewsSyncedAt: true,
+      connectedAccount: {
+        select: { campaignId: true, campaign: { select: { name: true } } },
+      },
       unifiedVideoLink: { select: { unifiedVideoId: true } },
+      postedAt: true,
     },
+    orderBy: [{ postedAt: "desc" }],
   }) as unknown as Promise<StatsRow[]>;
 }
 
 /** Top-N owned posts with full display fields (default ordering + editor pool). */
 function loadDisplayPosts(creatorId: string): Promise<PostRow[]> {
   return prisma.platformPost.findMany({
-    where: ownedPostWhere(creatorId),
+    where: displayPostWhere(creatorId),
     select: DISPLAY_POST_SELECT,
     orderBy: [{ viewCount: "desc" }, { postedAt: "desc" }, { id: "asc" }],
     take: POOL_VIDEOS,
@@ -213,7 +258,7 @@ function loadPostsByIds(
 ): Promise<PostRow[]> {
   if (ids.length === 0) return Promise.resolve([]);
   return prisma.platformPost.findMany({
-    where: { ...ownedPostWhere(creatorId), id: { in: [...ids] } },
+    where: { ...displayPostWhere(creatorId), id: { in: [...ids] } },
     select: DISPLAY_POST_SELECT,
   }) as unknown as Promise<PostRow[]>;
 }
@@ -230,7 +275,7 @@ function loadTrendingPosts(
 ): Promise<PostRow[]> {
   const since = new Date(now.getTime() - TRENDING_WINDOW_DAYS * 24 * 60 * 60 * 1000);
   return prisma.platformPost.findMany({
-    where: { ...ownedPostWhere(creatorId), postedAt: { gte: since } },
+    where: { ...displayPostWhere(creatorId), postedAt: { gte: since } },
     select: DISPLAY_POST_SELECT,
     orderBy: [{ viewCount: "desc" }, { postedAt: "desc" }, { id: "asc" }],
     take: TRENDING_VIDEOS,
@@ -242,25 +287,26 @@ interface BrandRow {
   id: string;
   brandName: string | null;
   brandLogo: string | null;
+  orgType: "BRAND" | "COMMUNITY" | string | null;
 }
 
 /**
- * The brands a creator has worked with, derived from CAMPAIGN linkage:
+ * UGC deals a creator has done, derived from LIVE campaign linkage:
  *   1. brand-sponsored campaigns the creator's connected accounts belong to
- *      (`ConnectedAccount.campaign.brand`), and
- *   2. explicit `BrandMembership` rows (the creator joined the brand).
- * Deduped by brand account id, sorted by name. Brands with no usable name are
- * dropped (a nameless badge can't render). PUBLIC-SAFE: selects ONLY the brand's
- * name + logo — never any payment/payout figure, deal terms, the brand's email,
- * or its internal id beyond the opaque dedupe key. Mirrors
- * `lib/portfolio/detected-brands.ts` (the editor's brand-detection source).
+ *   2. explicit BrandMembership rows
+ *   3. the creator's own active UGC deals (joined or created)
+ * Deduped by brand account id when a brand exists, else by master/deal id.
+ * Archived/left deals drop out because they are not in this query.
  */
-async function loadCampaignBrands(creatorId: string): Promise<MarketplaceBrand[]> {
+async function loadCampaignAffiliations(creatorId: string): Promise<{
+  brands: MarketplaceBrand[];
+  communities: MarketplaceBrand[];
+}> {
   const brandSelect = {
-    select: { id: true, brandName: true, brandLogo: true },
+    select: { id: true, brandName: true, brandLogo: true, orgType: true },
   } as const;
 
-  const [memberships, accounts] = await Promise.all([
+  const [memberships, accounts, myDeals] = await Promise.all([
     prisma.brandMembership.findMany({
       where: { creatorId },
       select: { brand: brandSelect },
@@ -273,52 +319,149 @@ async function loadCampaignBrands(creatorId: string): Promise<MarketplaceBrand[]
       },
       select: { campaign: { select: { brand: brandSelect } } },
     }) as unknown as Promise<{ campaign: { brand: BrandRow | null } | null }[]>,
+    prisma.campaign.findMany({
+      where: { userId: creatorId, archivedAt: null },
+      select: {
+        id: true,
+        name: true,
+        logo: true,
+        masterCampaignId: true,
+        brand: brandSelect,
+      },
+    }) as unknown as Promise<
+      {
+        id: string;
+        name: string;
+        logo: string | null;
+        masterCampaignId: string | null;
+        brand: BrandRow | null;
+      }[]
+    >,
   ]);
 
-  const seen = new Map<string, MarketplaceBrand>();
-  const candidates: (BrandRow | null)[] = [
-    ...memberships.map((m) => m.brand),
-    ...accounts.map((a) => a.campaign?.brand ?? null),
-  ];
-  for (const brand of candidates) {
-    if (!brand || seen.has(brand.id)) continue;
+  const brandSeen = new Map<string, MarketplaceBrand>();
+  const communitySeen = new Map<string, MarketplaceBrand>();
+  const addBrand = (brand: BrandRow | null): void => {
+    if (!brand) return;
     const name = brand.brandName?.trim();
-    if (!name) continue;
-    seen.set(brand.id, {
-      // Use the brand account id as the curation/dedupe key so a campaign brand
-      // merges cleanly with a portfolio brand that carries the same `brandId`.
+    if (!name) return;
+    const item: MarketplaceBrand = {
       key: brand.id,
       name,
       logoUrl: resolveBrandLogoUrl(brand.brandLogo),
       websiteUrl: null,
+    };
+    if (brand.orgType === "COMMUNITY") {
+      if (!communitySeen.has(brand.id)) communitySeen.set(brand.id, item);
+    } else if (!brandSeen.has(brand.id)) {
+      brandSeen.set(brand.id, item);
+    }
+  };
+  for (const m of memberships) addBrand(m.brand);
+  for (const a of accounts) addBrand(a.campaign?.brand ?? null);
+  for (const deal of myDeals) {
+    if (deal.brand) {
+      addBrand(deal.brand);
+      continue;
+    }
+    const name = deal.name.trim();
+    if (!name) continue;
+    const key = deal.masterCampaignId ?? deal.id;
+    if (brandSeen.has(key) || communitySeen.has(key)) continue;
+    brandSeen.set(key, {
+      key,
+      name,
+      logoUrl: resolveBrandLogoUrl(deal.logo),
+      websiteUrl: null,
     });
   }
-  return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
+  const byName = (a: MarketplaceBrand, b: MarketplaceBrand) =>
+    a.name.localeCompare(b.name);
+  return {
+    brands: [...brandSeen.values()].sort(byName),
+    communities: [...communitySeen.values()].sort(byName),
+  };
 }
 
 /**
- * Merge campaign-derived brands with the portfolio's curated brands, deduped.
- * Curated portfolio brands win on a key collision (the creator hand-set their
- * name/website there); a campaign brand only ADDS when its key isn't already
- * present. Curated order is preserved first, then the remaining campaign brands.
+ * Open UGC Deal catalog lookup. Unknown keys are dropped. Name/logo come
+ * from the joinable master, never from the client body.
  */
-function mergeBrands(
-  curated: readonly MarketplaceBrand[],
-  campaign: readonly MarketplaceBrand[],
-): MarketplaceBrand[] {
-  const byKey = new Map<string, MarketplaceBrand>();
-  const order: string[] = [];
-  for (const b of curated) {
-    if (!byKey.has(b.key)) order.push(b.key);
-    byKey.set(b.key, b);
-  }
-  for (const b of campaign) {
-    if (!byKey.has(b.key)) {
-      byKey.set(b.key, b);
-      order.push(b.key);
+async function verifiedShowcaseBrands(
+  submitted: readonly OverlayShowcaseBrand[],
+): Promise<Map<string, OverlayShowcaseBrand>> {
+  const out = new Map<string, OverlayShowcaseBrand>();
+  if (submitted.length === 0) return out;
+  const openIds: string[] = [];
+  const brandIds: string[] = [];
+  for (const b of submitted) {
+    if (b.key.startsWith("open:")) {
+      const id = b.key.slice("open:".length);
+      if (id) openIds.push(id);
+    } else {
+      brandIds.push(b.key);
     }
   }
-  return order.map((k) => byKey.get(k)!);
+  const or: Array<{ id?: { in: string[] }; brandId?: { in: string[] } }> = [];
+  if (openIds.length > 0) or.push({ id: { in: openIds } });
+  if (brandIds.length > 0) or.push({ brandId: { in: brandIds } });
+  if (or.length === 0) return out;
+
+  const rows = await prisma.campaign.findMany({
+    where: {
+      archivedAt: null,
+      isJoinable: true,
+      OR: or,
+    },
+    select: {
+      id: true,
+      name: true,
+      logo: true,
+      brandId: true,
+      isMaster: true,
+      userId: true,
+      brand: {
+        select: {
+          brandName: true,
+          brandLogo: true,
+          orgType: true,
+        },
+      },
+    },
+  });
+
+  for (const row of rows) {
+    const brandedMaster =
+      row.isMaster || (row.brandId !== null && row.userId === row.brandId);
+    if (!brandedMaster) continue;
+    if (row.brand?.orgType === COMMUNITY_ORG_TYPE) continue;
+    const deal: OpenUgcDeal = {
+      id: row.id,
+      name: row.name,
+      color: "#3b82f6",
+      logoUrl:
+        resolveBrandLogoUrl(row.logo) ??
+        resolveBrandLogoUrl(row.brand?.brandLogo ?? null),
+      brandLabel: row.brand?.brandName ?? "Ripple UGC Deal",
+      niche: null,
+      brandId: row.brandId,
+    };
+    const brand = openDealToBrand(deal);
+    out.set(brand.key, { ...brand, websiteUrl: null });
+  }
+  return out;
+}
+
+async function overlayWithVerifiedShowcase(
+  overlay: ReturnType<typeof parseMarketplaceOverlay>,
+): Promise<ReturnType<typeof parseMarketplaceOverlay>> {
+  const verified = await verifiedShowcaseBrands(overlay.showcaseBrands);
+  return {
+    ...overlay,
+    showcaseBrands: overlay.showcaseBrands
+      .map((b) => verified.get(b.key))
+      .filter((b): b is OverlayShowcaseBrand => Boolean(b)),
+  };
 }
 
 // ─── Mappers ─────────────────────────────────────────────────────────────────
@@ -378,23 +521,6 @@ function toAccount(
     profilePictureUrl: proxiedThumbUrl(a.profilePictureUrl),
     followers: a.followersCount ?? 0,
     profileUrl,
-  };
-}
-
-/** Stable curation key for a portfolio brand: admin brandId when present, else
- *  its (trimmed) name. Mirrors the curation key the editor sends. */
-function brandKey(b: PortfolioFormValues["brands"][number]): string {
-  return b.brandId ?? b.name.trim();
-}
-
-function toBrand(b: PortfolioFormValues["brands"][number]): MarketplaceBrand {
-  return {
-    key: brandKey(b),
-    name: b.name,
-    // Logo resolution (signed S3 / admin-library lookup) lands with the public
-    // page in Phase 2; the name + link are public-safe and sufficient here.
-    logoUrl: null,
-    websiteUrl: b.websiteUrl ?? null,
   };
 }
 
@@ -465,6 +591,8 @@ interface AssembleResult {
  */
 interface LiveProfileData {
   totalViews: number;
+  campaignViews: number;
+  engagementRate: number;
   videoCount: number;
   followers: number;
   followersByPlatform: MarketplacePlatformSplit;
@@ -475,27 +603,75 @@ interface LiveProfileData {
   displayVideos: MarketplaceVideo[];
   /** Recently-trending videos (window-bounded, views-desc, deduped, capped). */
   trendingVideos: MarketplaceVideo[];
-  /** Brands derived from the creator's campaign memberships. */
+  /** Real brands from open campaigns / memberships (orgType BRAND). */
   campaignBrands: MarketplaceBrand[];
+  /** Community orgs (orgType COMMUNITY). */
+  campaignCommunities: MarketplaceBrand[];
+  viewsSeries: { date: string; views: number }[];
+  charts: PublicPortfolioCharts;
+  analyticsPosts: PublicAnalyticsPost[];
 }
 
 async function buildLiveProfileData(
   creatorId: string,
   now: Date,
 ): Promise<LiveProfileData> {
-  const [accounts, statsRows, displayPosts, trendingPosts, campaignBrands] =
+  const [accounts, statsRows, displayPosts, trendingPosts, affiliations] =
     await Promise.all([
       loadAccounts(creatorId),
       loadStatsRows(creatorId),
       loadDisplayPosts(creatorId),
       loadTrendingPosts(creatorId, now),
-      loadCampaignBrands(creatorId),
+      loadCampaignAffiliations(creatorId),
     ]);
+  const campaignBrands = affiliations.brands;
+  const campaignCommunities = affiliations.communities;
+
+  // ── Analytics rows: EVERY stats row, with only the unknown field nulled.
+  //    `hasNoViewReading` asks a question about VIEWS, so it may null a view
+  //    count — it must never drop the whole row. `likeCount`/`commentCount`
+  //    are synced independently of `viewsSyncedAt` and are real readings on a
+  //    row whose views never landed. Built HERE, above the totals, because the
+  //    totals now read their engagement numbers back out of it.
+  const analyticsPosts: PublicAnalyticsPost[] = statsRows.map((r) => ({
+    platform: r.platform,
+    viewCount: hasNoViewReading(r) ? null : r.viewCount,
+    likeCount: r.likeCount,
+    commentCount: r.commentCount,
+    postedAt: r.postedAt ? r.postedAt.toISOString() : null,
+    unifiedVideoId: r.unifiedVideoLink?.unifiedVideoId ?? null,
+    dealId: r.connectedAccount?.campaignId ?? null,
+    dealName: r.connectedAccount?.campaign?.name ?? null,
+  }));
+  const allTime = buildPublicAnalyticsForRange(analyticsPosts, "all", { now });
 
   // ── Stats (exact — computed over the uncapped light pass, never the display
-  //    cap, so totalViews + deduped videoCount are not undercounts) ──
+  //    cap, so totalViews + campaignViews + engagementRate + deduped
+  //    videoCount are not undercounts) ──
+  //
+  // ONE SOURCE FOR ENGAGEMENT. The "Engagement" KPI tile (its rate) and the
+  // "Engagement" chart card (its "N likes · M comments" subtitle) render one
+  // above the other on /portfolio/[slug]. They used to be two independent sums
+  // over the SAME rows under two DIFFERENT inclusion rules: this loop dropped
+  // whole rows on `hasNoViewReading`, `buildPublicPortfolioCharts` dropped
+  // none. Measured on production 2026-08-25 that discarded 3968 likes and 705
+  // comments across 1927 rows, and put two disagreeing engagement totals on one
+  // public sales document (worst portfolio: subtitle "38384 likes · 2946
+  // comments", tile rate computed from 36769 interactions → 3.94% instead of
+  // 4.43%). The rate is now DERIVED from the chart totals, so the two numbers
+  // cannot diverge again.
+  //
+  // The view sums keep the skip: a never-measured row must not assert 0 views.
   let totalViews = 0;
-  for (const r of statsRows) totalViews += r.viewCount;
+  let campaignViews = 0;
+  for (const r of statsRows) {
+    if (hasNoViewReading(r)) continue;
+    totalViews += r.viewCount;
+    if (r.connectedAccount?.campaignId) campaignViews += r.viewCount;
+  }
+  const likes = allTime.charts.totalLikes;
+  const comments = allTime.charts.totalComments;
+  const engagementRate = totalViews === 0 ? 0 : (likes + comments) / totalViews;
 
   const { totalVideosDeduped: videoCount } = buildPlatformVideos(
     statsRows.map((r) => ({
@@ -536,6 +712,8 @@ async function buildLiveProfileData(
 
   return {
     totalViews,
+    campaignViews,
+    engagementRate,
     videoCount,
     followers,
     followersByPlatform,
@@ -544,7 +722,21 @@ async function buildLiveProfileData(
     displayVideos: displayPosts.map(toVideo),
     trendingVideos,
     campaignBrands,
+    campaignCommunities,
+    analyticsPosts,
+    viewsSeries: allTime.viewsSeries,
+    charts: allTime.charts,
   };
+}
+
+function overlayDisplay(
+  formDisplay: unknown,
+  rawOverlay: unknown,
+): PortfolioDisplay {
+  if (hasSavedMarketplaceOverlay(rawOverlay)) {
+    return parseMarketplaceOverlay(rawOverlay).display;
+  }
+  return normalizePortfolioDisplay(formDisplay);
 }
 
 /**
@@ -585,29 +777,36 @@ async function assemble(
     featuredPostIds,
   ).slice(0, TOP_VIDEOS);
 
-  // ── Brands ── curated portfolio brands, reordered by curation, then MERGED
-  // with the creator's campaign brands (campaign brands only ADD ones the
-  // portfolio doesn't already list). Curated brands win on a key collision.
-  const allBrands = portfolio.form.brands.map(toBrand);
-  const curatedBrands = applyCuration(
-    allBrands,
-    (b) => b.key,
-    curation?.featuredBrandIds ?? [],
+  // Live memberships are the source of truth. Form-saved brands do not keep
+  // a left/deleted deal on the public slider. Overlay hide + catalog extras
+  // are applied at the public/editor call sites via resolveShowcaseDeals.
+  const communityKeys = new Set(live.campaignCommunities.map((c) => c.key));
+  const communityNames = new Set(
+    live.campaignCommunities.map((c) => c.name.trim().toLowerCase()),
   );
-  const brands = mergeBrands(curatedBrands, live.campaignBrands);
+  const brands = live.campaignBrands.filter(
+    (b) =>
+      !communityKeys.has(b.key) &&
+      !communityNames.has(b.name.trim().toLowerCase()),
+  );
+  const niches = (portfolio.form.niches ?? [])
+    .map((n) => n.trim())
+    .filter(Boolean);
 
   const profile: CreatorPublicProfile = {
     slug: portfolio.slug,
     displayName: portfolio.form.displayName || creatorName || portfolio.slug,
-    headline: portfolio.headline ?? portfolio.form.tagline ?? null,
-    bio: portfolio.form.bio ?? null,
-    location: portfolio.form.location ?? null,
+    headline: visibleText(portfolio.headline ?? portfolio.form.tagline ?? null),
+    bio: visibleText(portfolio.form.bio ?? null),
+    location: visibleText(portfolio.form.location ?? null),
     avatarUrl: resolveAvatarUrl(creatorImage),
     tags:
       portfolio.marketplaceTags.length > 0
         ? portfolio.marketplaceTags
-        : portfolio.form.niches,
+        : niches,
     totalViews: live.totalViews,
+    campaignViews: live.campaignViews,
+    engagementRate: live.engagementRate,
     videoCount: live.videoCount,
     followers: live.followers,
     followersByPlatform: live.followersByPlatform,
@@ -615,13 +814,27 @@ async function assemble(
     trendingVideos: live.trendingVideos,
     topAccounts: topAccounts.slice(0, TOP_VIDEOS),
     brands,
+    communities: live.campaignCommunities,
+    niches,
+    viewsSeries: live.viewsSeries,
+    platformViews: live.charts.platformViews,
+    platformVideos: live.charts.platformVideos,
+    viewDistribution: live.charts.viewDistribution,
+    dealViews: live.charts.dealViews,
+    engagementSeries: live.charts.engagementSeries,
+    totalLikes: live.charts.totalLikes,
+    totalComments: live.charts.totalComments,
+    publicEmail: visibleText(portfolio.form.contactEmail ?? null),
+    display: normalizePortfolioDisplay(portfolio.form.profileDisplay),
+    analyticsPosts: live.analyticsPosts,
     generatedSiteUrl: generatedSiteUrl(portfolio),
+    acceptsInquiries: true,
   };
 
   const pool: CreatorProfileEditorData["pool"] = {
     videos: live.displayVideos,
     accounts: live.allAccounts,
-    brands: allBrands,
+    brands: live.campaignBrands,
   };
 
   return { profile, pool };
@@ -629,11 +842,9 @@ async function assemble(
 
 /**
  * Default builder for a creator with NO listed portfolio. The profile is pulled
- * ENTIRELY from live data: avatar + name from the User, headline/bio/tags
- * absent, viral = the all-time top display set (capped), trending = the recent
- * top set, brands = the campaign brands. Public-safe by construction — same
- * proxied media + name/logo-only brands as the portfolio path, just no curated
- * fields.
+ * from live data plus User.creatorHeadline / User.creatorBio when set. Viral =
+ * the all-time top display set (capped), trending = the recent top set, brands =
+ * the campaign brands. Public-safe by construction.
  */
 async function assembleDefault(
   creatorId: string,
@@ -641,17 +852,25 @@ async function assembleDefault(
   creatorName: string | null,
   creatorImage: string | null,
   now: Date = new Date(),
+  about: { headline: string | null; bio: string | null } = {
+    headline: null,
+    bio: null,
+  },
+  overlayRaw: unknown = null,
 ): Promise<CreatorPublicProfile> {
   const live = await buildLiveProfileData(creatorId, now);
+  const overlay = parseMarketplaceOverlay(overlayRaw);
   return {
     slug,
     displayName: creatorName?.trim() || slug,
-    headline: null,
-    bio: null,
+    headline: visibleText(about.headline),
+    bio: visibleText(about.bio),
     location: null,
     avatarUrl: resolveAvatarUrl(creatorImage),
     tags: [],
     totalViews: live.totalViews,
+    campaignViews: live.campaignViews,
+    engagementRate: live.engagementRate,
     videoCount: live.videoCount,
     followers: live.followers,
     followersByPlatform: live.followersByPlatform,
@@ -661,7 +880,21 @@ async function assembleDefault(
     trendingVideos: live.trendingVideos,
     topAccounts: live.allAccounts.slice(0, TOP_VIDEOS),
     brands: live.campaignBrands,
+    communities: live.campaignCommunities,
+    niches: overlay.niches,
+    viewsSeries: live.viewsSeries,
+    platformViews: live.charts.platformViews,
+    platformVideos: live.charts.platformVideos,
+    viewDistribution: live.charts.viewDistribution,
+    dealViews: live.charts.dealViews,
+    engagementSeries: live.charts.engagementSeries,
+    totalLikes: live.charts.totalLikes,
+    totalComments: live.charts.totalComments,
+    publicEmail: visibleText(overlay.publicEmail),
+    display: overlay.display,
+    analyticsPosts: live.analyticsPosts,
     generatedSiteUrl: null,
+    acceptsInquiries: false,
   };
 }
 
@@ -719,6 +952,12 @@ interface ResolvedCreator {
   /** The slug the public profile is keyed on (the creator's marketplaceSlug
    *  when resolved that way, else the matched listed portfolio slug). */
   slug: string;
+  /** Persisted User.marketplaceSlug, or null when the creator still lacks one. */
+  marketplaceSlug: string | null;
+  creatorHeadline: string | null;
+  creatorBio: string | null;
+  /** Overlay for niches / publicEmail / display when no Portfolio row. */
+  marketplaceProfile: unknown;
   /** The creator's LISTED (or most-recent non-deleted) portfolio, or null. */
   portfolio: AssembledPortfolio | null;
 }
@@ -728,8 +967,8 @@ async function loadCreatorPortfolio(
   userId: string,
 ): Promise<AssembledPortfolio | null> {
   const row = await prisma.portfolio.findFirst({
-    where: { userId, marketplaceListed: true, status: { not: "DELETED" } },
-    orderBy: [{ createdAt: "desc" }],
+    where: { userId, status: { not: "DELETED" } },
+    orderBy: [{ marketplaceListed: "desc" }, { createdAt: "desc" }],
     select: PORTFOLIO_SELECT,
   });
   if (!row) return null;
@@ -754,7 +993,15 @@ async function resolveCreatorBySlug(
   // (1) marketplaceSlug — every non-hidden creator, portfolio or not.
   const user = await prisma.user.findFirst({
     where: { marketplaceSlug: slug, role: "CREATOR", marketplaceHidden: false },
-    select: { id: true, name: true, image: true },
+    select: {
+      id: true,
+      name: true,
+      image: true,
+      marketplaceSlug: true,
+      creatorHeadline: true,
+      creatorBio: true,
+      marketplaceProfile: true,
+    },
   });
   if (user) {
     return {
@@ -762,6 +1009,10 @@ async function resolveCreatorBySlug(
       name: user.name,
       image: user.image,
       slug,
+      marketplaceSlug: user.marketplaceSlug,
+      creatorHeadline: user.creatorHeadline,
+      creatorBio: user.creatorBio,
+      marketplaceProfile: user.marketplaceProfile,
       portfolio: await loadCreatorPortfolio(user.id),
     };
   }
@@ -778,7 +1029,16 @@ async function resolveCreatorBySlug(
     select: {
       ...PORTFOLIO_SELECT,
       userId: true,
-      user: { select: { name: true, image: true } },
+      user: {
+        select: {
+          name: true,
+          image: true,
+          marketplaceSlug: true,
+          creatorHeadline: true,
+          creatorBio: true,
+          marketplaceProfile: true,
+        },
+      },
     },
   });
   if (!row || !row.userId) return null;
@@ -787,6 +1047,10 @@ async function resolveCreatorBySlug(
     name: row.user?.name ?? null,
     image: row.user?.image ?? null,
     slug: row.slug,
+    marketplaceSlug: row.user?.marketplaceSlug ?? null,
+    creatorHeadline: row.user?.creatorHeadline ?? null,
+    creatorBio: row.user?.creatorBio ?? null,
+    marketplaceProfile: row.user?.marketplaceProfile ?? null,
     portfolio: toAssembled(row),
   };
 }
@@ -799,13 +1063,19 @@ async function resolveCreatorBySlug(
  *  - WITHOUT one → a DEFAULT profile built entirely from live data (viral +
  *    trending + campaign brands; null headline/bio, empty tags).
  * Returns null when the slug doesn't resolve, the creator is hidden, or isn't a
- * creator. Powers /creators/[slug] + its generateMetadata. Public-safe.
+ * creator. Powers /portfolio/[slug] + its generateMetadata. Public-safe.
  */
 export async function getPublicCreatorProfile(
   slug: string,
 ): Promise<CreatorPublicProfile | null> {
   const resolved = await resolveCreatorBySlug(slug);
   if (!resolved) return null;
+
+  let publicSlug = resolved.marketplaceSlug ?? resolved.slug;
+  if (!resolved.marketplaceSlug) {
+    publicSlug =
+      (await getOrCreateMarketplaceSlug(resolved.userId)) ?? publicSlug;
+  }
 
   if (resolved.portfolio) {
     const { profile } = await assemble(
@@ -814,17 +1084,52 @@ export async function getPublicCreatorProfile(
       resolved.name,
       resolved.image,
     );
-    // Pin the public slug to the value the page was resolved by (the
-    // marketplaceSlug path), not always the portfolio's own slug.
-    return { ...profile, slug: resolved.slug };
+    // Pin the public slug to the marketplace slug (share link), minting one
+    // lazily when a legacy portfolio-slug resolution still lacks one.
+    // Settings overlay is the save target. Prefer it once the creator has
+    // saved, so a stale Portfolio form cannot wipe email or niches.
+    const overlay = await overlayWithVerifiedShowcase(
+      parseMarketplaceOverlay(resolved.marketplaceProfile),
+    );
+    const saved = hasSavedMarketplaceOverlay(resolved.marketplaceProfile);
+    return {
+      ...profile,
+      slug: publicSlug,
+      publicEmail: saved
+        ? overlay.publicEmail
+        : (profile.publicEmail ?? overlay.publicEmail),
+      niches: saved
+        ? overlay.niches
+        : (profile.niches.length > 0 ? profile.niches : overlay.niches),
+      brands: resolveShowcaseDeals(profile.brands, overlay),
+      display: overlayDisplay(
+        resolved.portfolio.form.profileDisplay,
+        resolved.marketplaceProfile,
+      ),
+    };
   }
 
-  return assembleDefault(
+  const assembledDefault = await assembleDefault(
     resolved.userId,
-    resolved.slug,
+    publicSlug,
     resolved.name,
     resolved.image,
+    new Date(),
+    {
+      headline: resolved.creatorHeadline,
+      bio: resolved.creatorBio,
+    },
+    resolved.marketplaceProfile,
   );
+  return {
+    ...assembledDefault,
+    brands: resolveShowcaseDeals(
+      assembledDefault.brands,
+      await overlayWithVerifiedShowcase(
+        parseMarketplaceOverlay(resolved.marketplaceProfile),
+      ),
+    ),
+  };
 }
 
 // ─── Settings ────────────────────────────────────────────────────────────────
@@ -832,8 +1137,13 @@ export async function getPublicCreatorProfile(
 function toSettings(
   p: AssembledPortfolio,
   hidden: boolean,
+  overlayRaw: unknown = null,
 ): CreatorProfileSettings {
   const c = p.form.profileCuration;
+  const overlay = parseMarketplaceOverlay(overlayRaw);
+  const formEmail = visibleText(p.form.contactEmail ?? null);
+  const formNiches = (p.form.niches ?? []).map((n) => n.trim()).filter(Boolean);
+  const saved = hasSavedMarketplaceOverlay(overlayRaw);
   return {
     hidden,
     listed: p.marketplaceListed,
@@ -842,11 +1152,15 @@ function toSettings(
     displayName: p.form.displayName,
     bio: p.form.bio ?? null,
     tagline: p.form.tagline ?? null,
-    niches: p.form.niches,
+    niches: saved ? overlay.niches : (formNiches.length > 0 ? formNiches : overlay.niches),
+    publicEmail: saved ? overlay.publicEmail : (formEmail ?? overlay.publicEmail),
+    display: overlayDisplay(p.form.profileDisplay, overlayRaw),
     curation: {
       featuredPostIds: c?.featuredPostIds ?? [],
       featuredAccountIds: c?.featuredAccountIds ?? [],
       featuredBrandIds: c?.featuredBrandIds ?? [],
+      hiddenBrandIds: overlay.hiddenBrandIds,
+      showcaseBrands: overlay.showcaseBrands,
     },
   };
 }
@@ -859,6 +1173,9 @@ const EDITOR_USER_SELECT = {
   image: true,
   marketplaceHidden: true,
   marketplaceSlug: true,
+  creatorHeadline: true,
+  creatorBio: true,
+  marketplaceProfile: true,
 } as const;
 
 /**
@@ -893,7 +1210,8 @@ export async function getCreatorProfileEditorData(
   const hidden = user?.marketplaceHidden ?? false;
   const name = user?.name ?? null;
   const image = user?.image ?? null;
-  const slug = user?.marketplaceSlug ?? null;
+  let slug = user?.marketplaceSlug ?? null;
+  if (!slug) slug = await getOrCreateMarketplaceSlug(creatorId);
 
   const assembled = row ? toAssembled(row) : null;
 
@@ -901,7 +1219,21 @@ export async function getCreatorProfileEditorData(
   // DEFAULT preview from live data so the Hide toggle + preview render; the
   // portfolio-only fields stay empty.
   if (!assembled) {
-    const preview = await assembleDefault(creatorId, slug ?? "", name, image);
+    const overlay = await overlayWithVerifiedShowcase(
+      parseMarketplaceOverlay(user?.marketplaceProfile),
+    );
+    const preview = await assembleDefault(
+      creatorId,
+      slug ?? "",
+      name,
+      image,
+      new Date(),
+      {
+        headline: user?.creatorHeadline ?? null,
+        bio: user?.creatorBio ?? null,
+      },
+      user?.marketplaceProfile,
+    );
     return {
       hasPortfolio: false,
       slug,
@@ -910,32 +1242,64 @@ export async function getCreatorProfileEditorData(
         hidden,
         listed: false,
         tags: [],
-        headline: null,
+        headline: user?.creatorHeadline ?? null,
         displayName: name ?? "",
-        bio: null,
+        bio: user?.creatorBio ?? null,
         tagline: null,
-        niches: [],
-        curation: { featuredPostIds: [], featuredAccountIds: [], featuredBrandIds: [] },
+        niches: overlay.niches,
+        publicEmail: overlay.publicEmail,
+        display: overlay.display,
+        curation: {
+          featuredPostIds: [],
+          featuredAccountIds: [],
+          featuredBrandIds: overlay.featuredBrandIds,
+          hiddenBrandIds: overlay.hiddenBrandIds,
+          showcaseBrands: overlay.showcaseBrands,
+        },
       },
-      preview,
-      pool: { videos: [], accounts: [], brands: [] },
+      preview: {
+        ...preview,
+        brands: resolveShowcaseDeals(preview.brands, overlay),
+      },
+      pool: { videos: [], accounts: [], brands: preview.brands },
+      suggestedNiches: await loadSuggestedNicheNames(),
     };
   }
 
   const { profile, pool } = await assemble(creatorId, assembled, name, image);
+  const overlay = await overlayWithVerifiedShowcase(
+    parseMarketplaceOverlay(user?.marketplaceProfile),
+  );
+  const settings = toSettings(assembled, hidden, user?.marketplaceProfile);
+  settings.curation.showcaseBrands = overlay.showcaseBrands;
   return {
     hasPortfolio: true,
-    slug: assembled.slug,
+    slug: slug ?? assembled.slug,
     status: assembled.status,
-    settings: toSettings(assembled, hidden),
-    preview: profile,
+    settings,
+    preview: {
+      ...profile,
+      brands: resolveShowcaseDeals(profile.brands, overlay),
+    },
     pool,
+    suggestedNiches: await loadSuggestedNicheNames(),
   };
+}
+
+async function loadSuggestedNicheNames(): Promise<string[]> {
+  try {
+    const rows = await listNiches();
+    return rows.map((n) => n.name).filter(Boolean);
+  } catch {
+    return [];
+  }
 }
 
 // ─── Save ────────────────────────────────────────────────────────────────────
 
 const TAG_MAX = 10;
+/** User.creatorBio is VarChar(1000). Reject over-limit; never silent-slice. */
+export const CREATOR_BIO_MAX = 1000;
 
 /** Input contract for PUT /api/portfolio/profile. */
 export const savePortfolioProfileSchema = z.object({
@@ -947,16 +1311,50 @@ export const savePortfolioProfileSchema = z.object({
   tags: z.array(z.string().trim().min(1).max(48)).max(TAG_MAX).default([]),
   headline: z.string().trim().max(160).nullable().default(null),
   displayName: z.string().trim().min(1, "Name is required").max(80),
-  bio: z.string().trim().max(1200).nullable().default(null),
+  bio: z.string().trim().max(CREATOR_BIO_MAX).nullable().default(null),
   tagline: z.string().trim().max(160).nullable().default(null),
-  niches: z.array(z.string().trim().min(1).max(48)).min(1).max(8),
+  niches: z.array(z.string().trim().min(1).max(48)).max(8).default([]),
+  publicEmail: z.preprocess(
+    (v) => (typeof v === "string" && !v.trim() ? null : v),
+    z.string().trim().email().max(254).nullable().optional().default(null),
+  ),
+  display: z
+    .object({
+      stats: z.record(z.boolean()).optional(),
+      charts: z.record(z.boolean()).optional(),
+    })
+    .optional(),
   curation: z
     .object({
       featuredPostIds: z.array(z.string().min(1).max(64)).max(12).default([]),
       featuredAccountIds: z.array(z.string().min(1).max(64)).max(8).default([]),
       featuredBrandIds: z.array(z.string().min(1).max(120)).max(30).default([]),
+      hiddenBrandIds: z.array(z.string().min(1).max(120)).max(30).default([]),
+      showcaseBrands: z
+        .array(
+          z.object({
+            key: z.string().trim().min(1).max(120),
+            name: z.string().trim().min(1).max(80),
+            logoUrl: z.preprocess(
+              (v) => (typeof v === "string" && v.trim() ? v.trim() : null),
+              z.string().max(2000).nullable(),
+            ),
+            websiteUrl: z.preprocess(
+              (v) => (typeof v === "string" && v.trim() ? v.trim() : null),
+              z.string().max(2000).nullable(),
+            ),
+          }),
+        )
+        .max(30)
+        .default([]),
     })
-    .default({ featuredPostIds: [], featuredAccountIds: [], featuredBrandIds: [] }),
+    .default({
+      featuredPostIds: [],
+      featuredAccountIds: [],
+      featuredBrandIds: [],
+      hiddenBrandIds: [],
+      showcaseBrands: [],
+    }),
 });
 export type SavePortfolioProfileInput = z.infer<typeof savePortfolioProfileSchema>;
 
@@ -982,12 +1380,10 @@ function normalizeTags(tags: readonly string[]): string[] {
  * Persist a creator's marketplace profile edits. Resolves everything from the
  * SESSION creatorId (no IDOR).
  *
- * The `hidden` opt-out is ALWAYS persisted to `User.marketplaceHidden` — it does
- * NOT require a portfolio, since every creator is in the all-creators
- * marketplace by default and hiding is the only visibility control. When the
- * creator HAS a portfolio, the editable basics/tags/headline/curation are also
- * saved (and the legacy `listed` flag, which now only ENRICHES the profile —
- * there is no eligibility gate). With no portfolio, only the hide flag is saved.
+ * The `hidden` opt-out, `User.name`, `User.creatorHeadline`, and
+ * `User.creatorBio` ALWAYS persist — they do not require a Portfolio row.
+ * When the creator HAS a portfolio, tags/headline/curation are also saved
+ * onto that row.
  *
  * Does NOT trigger a site regeneration — the public profile reads live; the
  * generated static site picks up the new curation on its next regen.
@@ -1009,25 +1405,46 @@ export async function savePortfolioProfile(
   if (row && !assembled)
     return { ok: false, status: 409, error: "Portfolio data is invalid." };
 
-  // Always persist the opt-out, scoped to the SESSION creatorId (no IDOR). This
-  // is the single source of marketplace visibility and never needs a portfolio.
-  await prisma.user.update({
-    where: { id: creatorId },
-    data: { marketplaceHidden: input.hidden },
-  });
+  const catalog = await verifiedShowcaseBrands(input.curation.showcaseBrands);
+  const submittedKeys = [
+    ...new Set(input.curation.showcaseBrands.map((b) => b.key)),
+  ];
+  if (submittedKeys.some((key) => !catalog.has(key))) {
+    return { ok: false, status: 400, error: "Unknown UGC Deal." };
+  }
+  const showcaseBrands = submittedKeys.map((key) => catalog.get(key)!);
 
-  // When a portfolio exists, save the enriching fields too (basics, tags,
-  // headline, curation, and the legacy listed flag). With no portfolio, there's
-  // nothing more to write — the hide flag above is the whole save.
+  // Always persist visibility, name, headline, bio, and the marketplace
+  // overlay (niches / publicEmail / display). Those fields must save even
+  // when the creator has no Portfolio row — otherwise Connect with me
+  // never appears on the public page.
+  const marketplaceProfile = {
+    niches: input.niches,
+    publicEmail: input.publicEmail,
+    display: normalizePortfolioDisplay(input.display),
+    featuredBrandIds: input.curation.featuredBrandIds,
+    hiddenBrandIds: input.curation.hiddenBrandIds,
+    showcaseBrands,
+  };
+  const userData = {
+    marketplaceHidden: input.hidden,
+    name: input.displayName,
+    creatorHeadline: input.headline,
+    creatorBio: input.bio,
+    marketplaceProfile: marketplaceProfile as object,
+  };
+
+  // When a portfolio exists, User + Portfolio must land in ONE transaction so
+  // a failed tags/listing write cannot leave visibility/name/bio/overlay saved.
   if (assembled) {
-    // Merge the editable subset into the validated formData (unknown keys are
-    // already stripped by the parse in toAssembled).
     const nextForm: PortfolioFormValues = {
       ...assembled.form,
       displayName: input.displayName,
       bio: input.bio ?? undefined,
       tagline: input.tagline ?? undefined,
       niches: input.niches,
+      contactEmail: input.publicEmail ?? undefined,
+      profileDisplay: marketplaceProfile.display,
       profileCuration: {
         featuredPostIds: input.curation.featuredPostIds,
         featuredAccountIds: input.curation.featuredAccountIds,
@@ -1036,9 +1453,11 @@ export async function savePortfolioProfile(
     };
 
     await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: creatorId },
+        data: userData,
+      });
       if (input.listed) {
-        // Keep at most one listed portfolio per creator (the partial-unique
-        // invariant — a listed portfolio enriches the single public profile).
         await tx.portfolio.updateMany({
           where: { userId: creatorId, id: { not: assembled.id }, marketplaceListed: true },
           data: { marketplaceListed: false },
@@ -1055,8 +1474,36 @@ export async function savePortfolioProfile(
         },
       });
     });
+  } else {
+    await prisma.user.update({
+      where: { id: creatorId },
+      data: userData,
+    });
   }
 
   const data = await getCreatorProfileEditorData(creatorId);
+  // Echo the write onto the editor payload. GET can still see a stale
+  // Portfolio form or a User row that has not re-read marketplaceProfile;
+  // hydrate must not wipe the fields the creator just saved.
+  const display = normalizePortfolioDisplay(input.display);
+  data.settings.niches = input.niches;
+  data.settings.publicEmail = input.publicEmail ?? null;
+  data.settings.display = display;
+  data.settings.curation = {
+    ...data.settings.curation,
+    featuredBrandIds: input.curation.featuredBrandIds,
+    hiddenBrandIds: input.curation.hiddenBrandIds,
+    showcaseBrands,
+  };
+  if (data.preview) {
+    data.preview.niches = input.niches;
+    data.preview.publicEmail = input.publicEmail ?? null;
+    data.preview.display = display;
+    data.preview.brands = resolveShowcaseDeals(data.pool.brands, {
+      ...input.curation,
+      showcaseBrands,
+    });
+  }
+  if (data.slug) revalidatePath(`/portfolio/${data.slug}`);
   return { ok: true, data };
 }

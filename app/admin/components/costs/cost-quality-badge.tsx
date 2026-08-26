@@ -49,37 +49,29 @@ const QUALITY_LABEL: Record<CostDataQuality, string> = {
   unavailable: "N/A",
 };
 
-// V2.1 has ONE accent plus three status hues, so the six qualities can no
-// longer each own a colour (the old scale spent green/teal/blue/amber/purple on
-// what is really a two-axis fact). The axes are now separated:
-//
-//   HUE  = how trustworthy the number is — success / accent / warning.
-//   FORM = exact vs estimate — a FILLED tint is a real measurement, a
-//          1px current-colour OUTLINE (the spec's tag variant) is an estimate.
-//
-// So "Metered" and "Metered est." stay unmistakably different without a second
-// green, and the distinction survives in both themes because it is structural.
-// Every text colour here is an opaque status token, AA-measured on --surface.
-const TAG_OUTLINE = "border border-current";
+/**
+ * RIPPLE x LINEAR redesign: this badge used five hues (green, teal, blue,
+ * amber, purple) for five labels, which spent the semantic green on "this
+ * number is exact" and the ACTION blue on "this number is derived". The
+ * contract the cost-dashboard doc actually asks for is a TRUST ladder, not a
+ * category legend, and there are three rungs on it:
+ *
+ *   exact      the provider metered it        neutral - this is the norm
+ *   estimated  a quantity or a share is a guess   --color-warning
+ *   none       no historical source exists       faint neutral
+ *
+ * The four estimate labels stay individually readable because the LABEL says
+ * which kind it is ("Metered est.", "Derived", "Snapshot est.", "Allocated
+ * est."); the colour only has to carry how much to trust the figure. Every
+ * value is a token, so both themes flip together.
+ */
 const QUALITY_CLASSES: Record<CostDataQuality, string> = {
-  metered: "bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] text-[var(--color-success)]",
-  "metered-estimate": `${TAG_OUTLINE} text-[var(--color-success)]`,
-  "derived-retained-data": "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]",
-  "snapshot-estimate": `${TAG_OUTLINE} text-[var(--color-warning)]`,
-  "allocated-estimate": `${TAG_OUTLINE} text-[var(--color-primary)]`,
-  // Same two axes as above: FILLED = a KNOWN amount, OUTLINE = an estimate.
-  // "List est." is the only revenue quality that is a guess, so it is the only
-  // OUTLINED one. "Legacy" shares its warning HUE (both say "this is not a
-  // per-row measurement") but is FILLED, because the legacy plan price is a
-  // known figure — that difference in FORM is the whole point.
-  "billed-exact": "bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] text-[var(--color-success)]",
-  "list-price": "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]",
-  // FILLED, because the legacy price is KNOWN — it must not read as an
-  // estimate. WARNING hue, because it is a cohort default that a Stripe
-  // backfill should eventually replace with a per-row billed amount.
-  "legacy-price": "bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-[var(--color-warning)]",
-  "list-price-estimate": `${TAG_OUTLINE} text-[var(--color-warning)]`,
-  unavailable: "bg-[var(--surface-secondary)] text-themed-dim",
+  metered: "bg-[var(--surface-hover)] text-themed",
+  "metered-estimate": "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]",
+  "derived-retained-data": "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]",
+  "snapshot-estimate": "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]",
+  "allocated-estimate": "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]",
+  unavailable: "bg-[var(--surface-hover)] text-themed-dim",
 };
 
 const QUALITY_TITLE: Record<CostDataQuality, string> = {
@@ -101,7 +93,7 @@ const QUALITY_TITLE: Record<CostDataQuality, string> = {
 export function CostQualityBadge({ quality }: { quality: CostDataQuality }) {
   return (
     <span
-      className={`inline-flex items-center rounded-sm px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase leading-none ${QUALITY_CLASSES[quality]}`}
+      className={`text-micro inline-flex items-center rounded-sm px-1.5 py-0.5 leading-none ${QUALITY_CLASSES[quality]}`}
       title={QUALITY_TITLE[quality]}
     >
       {QUALITY_LABEL[quality]}

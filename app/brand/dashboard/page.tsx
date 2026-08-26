@@ -58,6 +58,7 @@ import { BrandTopCreators } from "./BrandTopCreatorsSection";
 import type { FetchTopCreators } from "./BrandTopCreatorsSection";
 import { CostPerDownloadTile } from "./CostPerDownloadTile";
 import { LatestPostsSection } from "./LatestPostsSection";
+import { headingSuffix } from "@/lib/org/heading";
 
 /** Full brand dashboard payload (same shape as the community dashboard). */
 interface DashboardData {
@@ -323,13 +324,9 @@ export default function BrandDashboardPage() {
   if (error) {
     return (
       <div className="flex h-[50vh] items-center justify-center">
-        {/* Flat framed panel, not the shadcn Card — depth is structural. */}
-        <div className="chart-card max-w-md p-6 text-center">
-          <AlertOctagon
-            className="mx-auto mb-3 h-8 w-8 text-[var(--color-danger)]"
-            aria-hidden="true"
-          />
-          <h2 className="text-heading-3 text-themed">
+        <Card className="max-w-md p-6 text-center">
+          <AlertOctagon className="mx-auto h-10 w-10 text-themed-dim mb-3" />
+          <h2 className="text-body-sm mb-1 text-themed">
             Could not load dashboard
           </h2>
           <p className="mt-1 text-body-sm text-themed-muted">{error}</p>
@@ -357,52 +354,46 @@ export default function BrandDashboardPage() {
 
   return (
     <div className="space-y-10">
-      {/* Header — the shared ui/PageHeader primitive (heading-1, muted body,
-          right-aligned actions). The eyebrow sits above it rather than inside
-          the <h1>, so the heading stays one accessible name. */}
-      <div className="space-y-1.5">
-        <p className="font-mono text-micro uppercase text-[var(--color-primary)]">
-          Brand analytics
-        </p>
-        <PageHeader
-          title={
-            <>
-              {data.communityName}{" "}
-              <span className="text-[var(--color-primary)]">analytics</span>
-            </>
-          }
-          description={`${data.hero.totalMembers} creator${
-            data.hero.totalMembers !== 1 ? "s" : ""
-          } on your campaign`}
-          actions={
-            <>
-              <Link href="/brand/payments">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="border border-[var(--border-strong)]"
-                >
-                  <DollarSign className="h-4 w-4 mr-2" />
-                  Payouts
-                </Button>
-              </Link>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="border border-[var(--border-strong)]"
-                onClick={handleRefresh}
-                isLoading={isSyncing || isLoading}
-                disabled={isSyncing || isLoading}
-                title="Re-sync every creator's videos & view counts from the platforms (5/day)"
-              >
-                {!(isSyncing || isLoading) && (
-                  <RefreshCw className="h-4 w-4 mr-2" />
-                )}
-                {isSyncing ? "Syncing…" : isLoading ? "Refreshing…" : "Refresh"}
-              </Button>
-            </>
-          }
-        />
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+        <div>
+          <p className="mb-1 text-micro uppercase text-themed-dim">
+            Brand analytics
+          </p>
+          <h1 className="text-heading-2 text-themed">
+            {data.communityName}
+            {headingSuffix(data.communityName, "analytics") && (
+              <>
+                {" "}
+                <span className="text-themed-muted">analytics</span>
+              </>
+            )}
+          </h1>
+          <p className="mt-1.5 text-sm text-themed-muted">
+            {data.hero.totalMembers} creator
+            {data.hero.totalMembers !== 1 ? "s" : ""} on your UGC deal
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Link href="/brand/payments">
+            <Button variant="ghost" size="sm" className="border border-themed">
+              <DollarSign className="h-4 w-4 mr-2" />
+              Payouts
+            </Button>
+          </Link>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="border border-themed"
+            onClick={handleRefresh}
+            isLoading={isSyncing || isLoading}
+            disabled={isSyncing || isLoading}
+            title="Re-sync every creator's videos & view counts from the platforms (5/day)"
+          >
+            {!(isSyncing || isLoading) && <RefreshCw className="h-4 w-4 mr-2" />}
+            {isSyncing ? "Syncing…" : isLoading ? "Refreshing…" : "Refresh"}
+          </Button>
+        </div>
       </div>
 
       {/* Creator trend alerts — renders ONLY when unread alerts exist; fetch

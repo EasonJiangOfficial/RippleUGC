@@ -77,23 +77,26 @@ export function CommunityLeaderboard({
   }, [load, window]);
 
   return (
-    <div className="overflow-hidden border border-[var(--hairline)] bg-[var(--surface)]">
-      <div className="flex flex-wrap items-center gap-3 border-b border-[var(--border-strong)] px-5 py-3">
-        <Trophy className="h-4 w-4 shrink-0 text-[var(--color-warning)]" />
-        <h3 className="font-mono text-micro uppercase text-themed-muted">
-          {title}
-        </h3>
-        {/* The one segmented control (ui/Tabs). This used to be a fourth
-            hand-rolled `surface-secondary p-0.5` tray with a shadowed active
-            chip. The window scopes the FETCH, not the row markup. */}
-        <Tabs
-          className="ml-auto"
-          variant="segmented"
-          label="Leaderboard window"
-          items={WINDOWS}
-          value={window}
-          onChange={setWindow}
-        />
+    <GlassCard className="p-0 overflow-hidden">
+      <div className="px-5 py-4 border-b border-themed flex items-center gap-3">
+        <Trophy className="w-4 h-4 text-themed-dim" />
+        <h3 className="text-caption text-themed">{title}</h3>
+        <div className="ml-auto flex items-center gap-1 rounded-lg surface-secondary p-0.5">
+          {WINDOWS.map((w) => (
+            <button
+              key={w.value}
+              type="button"
+              onClick={() => setWindow(w.value)}
+              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                window === w.value
+                  ? "bg-[var(--surface)] text-themed shadow-sm"
+                  : "text-themed-muted hover:text-themed"
+              }`}
+            >
+              {w.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {isLoading ? (
@@ -101,11 +104,11 @@ export function CommunityLeaderboard({
         // V2.1 motion is an event, never an ambience.
         <div className="space-y-3 p-5" aria-busy="true" aria-label="Loading leaderboard">
           {Array.from({ length: 5 }).map((_, i) => (
-            <div key={i} className="flex items-center gap-3">
-              <div className="h-7 w-7 bg-[var(--surface-secondary)]" />
-              <div className="h-8 w-8 bg-[var(--surface-secondary)]" />
-              <div className="h-4 flex-1 bg-[var(--surface-secondary)]" />
-              <div className="h-4 w-16 bg-[var(--surface-secondary)]" />
+            <div key={i} className="flex items-center gap-3 animate-pulse">
+              <div className="w-7 h-7 rounded-full bg-[var(--surface-hover)]" />
+              <div className="w-8 h-8 rounded-full bg-[var(--surface-hover)]" />
+              <div className="flex-1 h-4 rounded bg-[var(--surface-hover)]" />
+              <div className="w-16 h-4 rounded bg-[var(--surface-hover)]" />
             </div>
           ))}
         </div>

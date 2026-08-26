@@ -250,11 +250,22 @@ export default function BrandCreatorsPage() {
   }, [pendingRemove, removingId, creators, toast, loadCreators]);
 
   return (
-    <div className="space-y-12">
-      <PageHeader
-        title="Your creators"
-        description="Manage the creators in your UGC program."
-      />
+    <div className="space-y-10">
+      {/* Header */}
+      <div>
+        <p className="mb-1 text-micro uppercase text-themed-dim">
+          Brand roster
+        </p>
+        <h1 className="text-heading-2 text-themed">
+          Your{" "}
+          <span className="text-themed-muted">
+            creators
+          </span>
+        </h1>
+        <p className="mt-1.5 text-sm text-themed-muted">
+          Manage the creators in your UGC program.
+        </p>
+      </div>
 
       {/* Hero KPI row — overall program health is the first thing a brand
           sees, and the SAME band /community/creators renders. The fourth
@@ -317,6 +328,12 @@ export default function BrandCreatorsPage() {
                 setPendingRemove(creators.find((c) => c.id === id) ?? null)
               }
               removingId={removingId}
+              // Phase — the org's own TrackerPhase rows, set by ORG STAFF. The
+              // picker is hidden for a read-only (view-as) session; the real
+              // gate is the server's `requireOrgSession` on
+              // PATCH /api/org/members/[creatorId]/tracker.
+              phaseOptions={phaseOptions}
+              canEditPhase={!readOnly}
             />
           ) : (
             <CreatorTracker
@@ -364,13 +381,16 @@ export default function BrandCreatorsPage() {
           ui/EmptyState's `action` is href-only, and this affordance is a
           clipboard write, so the button sits directly under the panel. */}
       {!loading && !loadError && creators.length === 0 && (
-        <div className="space-y-4">
-          <EmptyState
-            icon={Users}
-            title="No creators yet"
-            description="Share the invite code above or send an email invite to bring your first creator into the program."
-          />
-          <div className="flex justify-center">
+        <GlassCard>
+          <div className="flex flex-col items-center justify-center py-12 text-center">
+            <Users className="h-10 w-10 text-themed-dim mb-3" />
+            <h2 className="text-body-sm text-themed mb-1">
+              No creators yet
+            </h2>
+            <p className="text-sm text-themed-muted mb-4 max-w-md">
+              Share the invite code above or send an email invite to bring your
+              first creator into the program.
+            </p>
             <Button
               variant="secondary"
               onClick={() => {

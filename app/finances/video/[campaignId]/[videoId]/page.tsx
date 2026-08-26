@@ -23,11 +23,14 @@ import {
   selfHealingThumbUrl,
   loadedTerminalThumbPixel,
 } from "@/lib/inspiration/thumbnail-proxy";
-import { StatCard } from "@/components/ui/StatCard";
-// The TikTok glyph is the canonical one (map §3A #8) — this file used to
-// carry its own byte-identical copy. The canonical module exports icons, not
-// a platform→icon dispatcher, so the six-line switch below stays local.
-import { TikTokIcon } from "@/components/ui/PlatformIcon";
+import { formatHandle } from "@/lib/platform-display";
+import { formatViewCount, formatCompactCount } from "@/lib/format-views";
+
+const TikTokIcon = ({ className }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 448 512" fill="currentColor">
+    <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
+  </svg>
+);
 
 function PlatformIcon({ platform, className }: { platform: string; className?: string }) {
   if (platform === "INSTAGRAM") return <Instagram className={className} />;
@@ -35,11 +38,6 @@ function PlatformIcon({ platform, className }: { platform: string; className?: s
   return <TikTokIcon className={className} />;
 }
 
-function fmtCount(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
-}
 
 function fmtMoney(n: number): string {
   // Values originate from untrusted URL query params (parseFloat can yield
@@ -235,9 +233,21 @@ export default function VideoDetailPage() {
 
           {/* Stats overview */}
           <div className="grid grid-cols-3 gap-3">
-            <StatCard label="Views" value={fmtCount(video.totalViews)} icon={Eye} />
-            <StatCard label="Likes" value={fmtCount(video.totalLikes)} icon={Heart} />
-            <StatCard label="Comments" value={fmtCount(video.totalComments)} icon={MessageCircle} />
+            <Card className="p-4 text-center">
+              <Eye className="w-5 h-5 mx-auto mb-1.5 text-blue-500" />
+              <p className="text-2xl font-bold text-themed">{formatViewCount(video.totalViews)}</p>
+              <p className="text-xs text-themed-dim mt-0.5">Views</p>
+            </Card>
+            <Card className="p-4 text-center">
+              <Heart className="w-5 h-5 mx-auto mb-1.5 text-blue-400" />
+              <p className="text-2xl font-bold text-themed">{formatCompactCount(video.totalLikes)}</p>
+              <p className="text-xs text-themed-dim mt-0.5">Likes</p>
+            </Card>
+            <Card className="p-4 text-center">
+              <MessageCircle className="w-5 h-5 mx-auto mb-1.5 text-blue-400" />
+              <p className="text-2xl font-bold text-themed">{formatCompactCount(video.totalComments)}</p>
+              <p className="text-xs text-themed-dim mt-0.5">Comments</p>
+            </Card>
           </div>
         </div>
       </div>
@@ -294,26 +304,26 @@ export default function VideoDetailPage() {
                     <PlatformIcon platform={post.platform} className="h-4 w-4 text-themed-muted" />
                   </div>
                   <div>
-                    <p className="font-mono text-mono-data text-themed">@{post.username}</p>
-                    <p className="font-mono text-micro uppercase text-themed-dim">
+                    <p className="text-sm font-medium text-themed">{formatHandle(post.username)}</p>
+                    <p className="text-[10px] text-themed-dim capitalize">
                       {post.platform.toLowerCase()}
                     </p>
                   </div>
                 </div>
 
                 {/* Metrics */}
-                <div className="ml-auto flex items-center gap-5 font-mono text-mono-data tabular-nums text-themed-muted">
-                  <div className="flex items-center gap-1">
-                    <Eye className="h-3.5 w-3.5 text-themed-dim" />
-                    <span>{fmtCount(post.viewCount)}</span>
+                <div className="flex items-center gap-5 ml-auto">
+                  <div className="flex items-center gap-1 text-sm text-themed-muted">
+                    <Eye className="w-3.5 h-3.5 text-blue-500" />
+                    <span>{formatViewCount(post.viewCount)}</span>
                   </div>
-                  <div className="flex items-center gap-1">
-                    <Heart className="h-3.5 w-3.5 text-themed-dim" />
-                    <span>{fmtCount(post.likeCount)}</span>
+                  <div className="flex items-center gap-1 text-sm text-themed-muted">
+                    <Heart className="w-3.5 h-3.5 text-blue-400" />
+                    <span>{formatCompactCount(post.likeCount)}</span>
                   </div>
-                  <div className="flex items-center gap-1">
-                    <MessageCircle className="h-3.5 w-3.5 text-themed-dim" />
-                    <span>{fmtCount(post.commentCount)}</span>
+                  <div className="flex items-center gap-1 text-sm text-themed-muted">
+                    <MessageCircle className="w-3.5 h-3.5 text-blue-400" />
+                    <span>{formatCompactCount(post.commentCount)}</span>
                   </div>
                 </div>
 

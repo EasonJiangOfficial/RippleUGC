@@ -87,25 +87,24 @@ export interface ToggleProps {
 }
 
 /**
- * ⚠️ SOLID track fills, deliberately NOT converted to the semantic tokens
- * while Toast/Badge/AffiliationTag were.
- *
- * Those three colour TEXT and low-alpha tints, where a theme-flipping token is
- * strictly better. A toggle track is a solid fill carrying a WHITE KNOB, so the
- * contrast that matters is knob-against-track. `--color-success` is #077453 in
- * Day but #3FCFA4 in Night — a white knob on the Night value is a contrast
- * failure, so swapping the literal for the token would trade a palette
- * inconsistency for an accessibility regression in one theme.
- *
- * Converting these needs a knob colour that flips with the track (or a
- * dedicated on-fill token pair). That is a spec decision, not a rename — the
- * same reason the sweep left every other solid `bg-` fill alone.
+ * RIPPLE x LINEAR redesign: the four tones were fixed Tailwind colours, which
+ * by construction cannot flip with the theme — `bg-blue-600` is #2563eb in
+ * both, next to an accent that is #0a66ed. Each tone is now its own semantic
+ * token, so the "on" track is literally the same blue as every other action on
+ * the page and the status tones match every badge and notice in the app.
  */
 const TONE_BG: Record<ToggleTone, string> = {
-  emerald: "bg-emerald-500",
-  blue: "bg-blue-600",
-  danger: "bg-red-500",
-  amber: "bg-amber-500",
+  emerald: "bg-[var(--color-success)]",
+  // NOT the accent. A switch that is merely ON is a state, not the view's
+  // focal action, and a filled --color-primary track made every settings page
+  // louder at its toggles than at its Save buttons. The on-state is now the
+  // neutral high-contrast pair (foreground track / background thumb): still
+  // unmistakably on, but it never outranks the one filled accent on the view.
+  // The name stays `blue` because it is the DEFAULT tone key and every
+  // consumer relies on the default; the three semantic tones are unchanged.
+  blue: "bg-[var(--foreground)]",
+  danger: "bg-[var(--color-danger)]",
+  amber: "bg-[var(--color-warning)]",
 };
 
 export function Toggle({
@@ -146,7 +145,7 @@ export function Toggle({
       className={cn(
         "relative inline-flex items-center shrink-0 cursor-pointer rounded-full transition-colors duration-200",
         SIZE_TRACK[size],
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
         checked
           ? TONE_BG[tone]
           : "bg-black/15 dark:bg-white/15 ring-1 ring-[var(--glass-border)]",
@@ -157,8 +156,12 @@ export function Toggle({
       <span
         aria-hidden
         className={cn(
-          "pointer-events-none inline-block rounded-full bg-white shadow-sm ring-0 transition-transform duration-200",
+          "pointer-events-none inline-block rounded-full shadow-sm ring-0 transition-transform duration-200",
           SIZE_THUMB[size],
+          // The thumb must contrast with whatever track it sits on. The
+          // neutral on-track is --foreground, so the thumb flips to
+          // --background there; every coloured tone keeps the white thumb.
+          checked && tone === "blue" ? "bg-[var(--background)]" : "bg-white",
           checked ? SIZE_ON[size] : SIZE_OFF[size],
         )}
       />

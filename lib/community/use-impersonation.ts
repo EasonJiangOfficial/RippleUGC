@@ -19,6 +19,7 @@
  */
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
+import { isEditorStaffRole, type EditorStaffRole } from "@/lib/editor/session";
 
 const STATUS_PATH = "/api/community/impersonate/status";
 
@@ -31,6 +32,10 @@ export interface ImpersonationStatusState {
   name: string | null;
   /** Impersonated creator's avatar URL, or null. */
   image: string | null;
+  /** The ONE org the preview is bound to, or null. */
+  orgId: string | null;
+  /** The previewed member's editor seat in the bound org, or null. */
+  editorRole: EditorStaffRole | null;
   /** True until the first status fetch resolves (avoids guard flicker). */
   loading: boolean;
 }
@@ -40,13 +45,15 @@ const INITIAL: ImpersonationStatusState = {
   creatorId: null,
   name: null,
   image: null,
+  orgId: null,
+  editorRole: null,
   loading: true,
 };
 
 /**
  * Fetch the read-only impersonation status once on mount.
  *
- * Returns `{ impersonating, creatorId, name, image, loading }`. On network/parse
+ * Returns `{ impersonating, creatorId, name, image, orgId, editorRole, loading }`. On network/parse
  * failure it resolves to "not impersonating" (the backend still enforces
  * read-only regardless of this hook — failing open here only affects nav/UX,
  * never the security boundary).
@@ -77,6 +84,8 @@ export function useImpersonationStatus(): ImpersonationStatusState {
           creatorId?: unknown;
           name?: unknown;
           image?: unknown;
+          orgId?: unknown;
+          editorRole?: unknown;
         };
         if (cancelled) return;
         setState({
@@ -84,6 +93,12 @@ export function useImpersonationStatus(): ImpersonationStatusState {
           creatorId: typeof data.creatorId === "string" ? data.creatorId : null,
           name: typeof data.name === "string" ? data.name : null,
           image: typeof data.image === "string" ? data.image : null,
+          orgId: typeof data.orgId === "string" ? data.orgId : null,
+          editorRole:
+            typeof data.editorRole === "string" &&
+            isEditorStaffRole(data.editorRole)
+              ? data.editorRole
+              : null,
           loading: false,
         });
       } catch {

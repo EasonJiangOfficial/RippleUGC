@@ -46,23 +46,12 @@ vi.mock("@/components/settings/CommunitySettingsSections", () => ({
 vi.mock("@/components/settings/CreatorAccountCard", () => ({
   CreatorAccountCard: () => <div data-testid="creator-account-card" />,
 }));
-// The Discord identity-link card is mounted by the PAGE and is UNGATED — the
-// OAuth callback redirects every authenticated session to /settings?discord=…,
-// so it is deliberately not a facet. Stubbed to a marker like the groups; its
-// own behaviour lives in
-// components/settings/__tests__/DiscordConnectionCard.test.tsx.
+// Mounted unconditionally by the page and outside every facet gate, so it
+// renders in all of these cases. Mocked like the other children: it owns a
+// router + a fetch of its own (covered by DiscordConnectionCard.test.tsx), and
+// this suite is about WHICH facet groups appear, not about Discord.
 vi.mock("@/components/settings/DiscordConnectionCard", () => ({
   DiscordConnectionCard: () => <div data-testid="discord-connection-card" />,
-}));
-// The partner-call card (2026-08-08) is mounted by the PAGE beside the Discord
-// card and is UNGATED for the same reason: it is the destination of an
-// onboarding step, so it must not sit behind a facet the stepper cannot see.
-// Mocked here for the same reason as the Discord card — its own behaviour
-// (including that it SELF-HIDES for plans the gate does not apply to) is
-// covered in components/creator/__tests__/PartnerCallCard.test.tsx. Mocking it
-// also keeps this suite free of the toast provider and the fetch it fires.
-vi.mock("@/components/creator/PartnerCallCard", () => ({
-  PartnerCallCard: () => <div data-testid="partner-call-card" />,
 }));
 
 import SettingsPage from "@/app/settings/page";
@@ -101,8 +90,8 @@ const managesCommunity = {
   orgType: "COMMUNITY",
 };
 const card = () => !!screen.queryByTestId("creator-account-card");
-/** The Discord card is NOT a facet — it must render once for every session. */
-const discordCards = () => screen.queryAllByTestId("discord-connection-card").length;
+const isOwnerFlag = (testId: string): string | undefined =>
+  (screen.getByTestId(testId) as HTMLElement).dataset.isOwner;
 
 describe("/settings facet groups — visibility keys on ownership", () => {
   beforeEach(() => {
@@ -278,6 +267,26 @@ describe("/settings facet groups — visibility keys on ownership", () => {
     expect(g.brand).toBe(true);
     expect(g.community).toBe(false);
     expect(card()).toBe(false);
+  });
+
+  it("13b. OWNER + STUDENT of the SAME community (2026-08-18 report) → BOTH settings groups render", () => {
+    // "if im both sutdent and owner, I should see settings for both".
+    // The student half is a BrandMembership, which carries no session claim —
+    // it is the plain non-BRAND session that yields the account/creator group.
+    // The owner half is the OWNER seat. Both groups must be reachable at once,
+    // which is what this pins; the sidebar half of the same report (a Settings
+    // row on the community nav) is pinned in
+    // components/layout/__tests__/sidebar-owner-nav.test.tsx.
+    sessionState = authed({
+      role: "CREATOR",
+      teamMemberships: [ownsCommunity],
+    });
+    render(<SettingsPage />);
+    expect(tabLabels()).toEqual(["Creator", "Community"]);
+    expect(groups().creator).toBe(true);
+    clickTab("Community");
+    expect(groups().community).toBe(true);
+    expect(isOwnerFlag("group-community")).toBe("true");
   });
 
   it("13. MANAGER of a community who is ALSO assigned to a brand → BOTH org groups render", () => {

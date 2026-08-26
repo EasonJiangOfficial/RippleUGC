@@ -452,7 +452,7 @@ describe("InlineVideoPlayer — terminal unavailable states", () => {
 
     const unavailable = screen.getByTestId("inline-video-player-unavailable");
     expect(unavailable).toHaveTextContent(
-      /this tiktok couldn't be downloaded right now\. it may be temporary\. try again in a bit\./i,
+      /this tiktok couldn't be downloaded right now\. it may be temporary, so try again in a bit\./i,
     );
     // Retryable — a fresh mirror attempt might succeed even after a prior
     // failure (server-side cooldown is a server concern; the client still

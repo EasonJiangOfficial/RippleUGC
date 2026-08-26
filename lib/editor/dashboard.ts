@@ -97,19 +97,12 @@ export interface EditorDashboard {
 /**
  * Both distributions, from ONE pass over the finished-edit rows.
  *
- * ═══ THE "ONE SOURCE PER NUMBER" PROOF ═════════════════════════════════════
  * These rows carry the identical `where` clause `getEditorSelfPerformance`
  * uses for the overview tiles (DONE + this editor + these creators +
  * editDoneAt >= since), and each metric is derived by the same rule the tile
  * is derived by:
- *   - durations: `resolveEditDurationMs` — the exact function
- *     `computeEditorProductivity` averages into `overview.avgEditMs`, so every
- *     value the histogram bins is a value the mean was taken over. Rows it
- *     cannot resolve are skipped HERE too, which is why `sampleCount` may be
- *     below `videosEdited` rather than silently binning a zero.
- *   - revisions: `editRevisionCount ?? 0` over EVERY done row — the exact
- *     expression `computeAvgRevisionsPerVideo` sums, so `sampleCount` equals
- *     `videosEdited` and the bucket mean IS `avgRevisionsPerVideo`.
+ *   - durations: `resolveEditDurationMs`
+ *   - revisions: `editRevisionCount ?? 0`
  * Pinned by `lib/editor/__tests__/dashboard-distributions.test.ts`.
  */
 export function buildEditDistributions(rows: readonly EditedPostRow[]): {
@@ -222,8 +215,6 @@ export async function getEditorDashboard(
         editNetMs: true, // req F: student avg is net of breaks
         editBreakCount: true, // F5: disambiguates a genuine-zero net from legacy
         // Feeds the revision distribution behind the "Avg revisions" tile.
-        // Same rows, same field, same `?? 0` the tile's mean sums — see
-        // `buildEditDistributions`.
         editRevisionCount: true,
       },
     }),
@@ -317,8 +308,6 @@ export async function getEditorDashboard(
     byStudent,
     queueSnapshot,
     recentActivity,
-    // `doneForByStudent` IS the overview's row set (identical where clause) —
-    // bucketed here on the server, never shipped to the client to reduce there.
     ...buildEditDistributions(doneForByStudent),
   };
 }

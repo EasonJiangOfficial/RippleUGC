@@ -38,18 +38,13 @@ describe("requiresDriveForPlan — now false for EVERYONE (owner directive 2026-
   // app-level `PlanTier` union, so naming it here would not even compile.
   // A residual DB row narrows to MAX before it reaches this function.
   it.each([
-    ["FREE", false],
-    ["FREE", true],
-    ["LITE", false],
-    ["LITE", true],
-    ["PRO", false],
-    ["PRO", true],
-    ["MAX", false],
-    ["MAX", true],
-    ["ADMIN", false],
-    ["ADMIN", true],
-  ] as const)("plan=%s trialing=%s → false", (plan, trialing) => {
-    expect(requiresDriveForPlan(plan, trialing)).toBe(false);
+    ["FREE", false, false],
+    ["FREE", true, true],
+    ["PRO", false, true],
+    ["MAX", false, true],
+    ["ADMIN", false, true],
+  ] as const)("plan=%s trialing=%s → %s", (plan, trialing, expected) => {
+    expect(requiresDriveForPlan(plan, trialing)).toBe(expected);
   });
 });
 
@@ -348,7 +343,21 @@ describe("isNavUnlocked", () => {
     expect(isNavUnlocked(href, late)).toBe(true);
   });
 
-  it.each(["/dashboard/portfolio", "/referrals", "/dashboard"] as const)("locks %s until plan (not publish)", (href) => {
+  it.each(["/dashboard/portfolio"] as const)("locks %s until a UGC Deal (not plan)", (href) => {
+    expect(isNavUnlocked(href, early)).toBe(false);
+    const hasDeal = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: false,
+      accountCount: 0,
+      plannedPostCount: 0,
+      publishedPostCount: 0,
+      requiresDrive: true,
+    }).steps;
+    expect(isNavUnlocked(href, hasDeal)).toBe(true);
+  });
+
+  it.each(["/referrals", "/dashboard"] as const)("locks %s until plan (not publish)", (href) => {
     const mid = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
@@ -408,12 +417,12 @@ describe("navLockReason", () => {
   // second rule has its own coverage in
   // lib/creator/__tests__/onboarding-gates-fail-safe.test.ts.
   it.each([
-    [ACCOUNTS_SURFACE_PATH, "Set up your deal"],
+    [ACCOUNTS_SURFACE_PATH, "Set up your UGC deal"],
     ["/finances", "Connect your accounts"],
     ["/inspiration", "Open your planner"],
     ["/tools", "Open your planner"],
     ["/video-feedback", "Open your planner"],
-    ["/dashboard/portfolio", "Open your planner"],
+    ["/dashboard/portfolio", "Set up your UGC deal"],
     ["/referrals", "Open your planner"],
     ["/dashboard", "Open your planner"],
   ] as const)("%s → \"Locked — %s to unlock\" while incomplete", (href, stepTitle) => {
@@ -466,7 +475,7 @@ describe("navLockReason", () => {
     const steps: CreatorOnboardingStep[] = [
       {
         id: "campaign",
-        title: "Set up your deal",
+        title: "Set up your UGC deal",
         description: "d",
         href: "/campaigns",
         completed: false,
@@ -546,7 +555,7 @@ describe("first-post-gated tabs unlock at plan, not publish (owner directive 202
   // "/dashboard" (Analytics) joined this set later (owner directive: grey
   // out + lock Analytics in the sidebar in lockstep with the full-dashboard
   // roadmap gate — the exact condition that already locks Referrals here).
-  const PLAN_GATED_ROUTES = ["/tools", "/dashboard/portfolio", "/referrals", "/video-feedback", "/dashboard"] as const;
+  const PLAN_GATED_ROUTES = ["/tools", "/referrals", "/video-feedback", "/dashboard"] as const;
 
   it("planned-but-not-published creator: all four plan-gated routes are unlocked", () => {
     const steps = buildCreatorOnboardingRoadmap({

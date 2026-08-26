@@ -120,9 +120,11 @@ vi.mock("@/lib/payout/wise-spend-reservation", () => ({
 }));
 
 const mockRecordAlert = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => {}));
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
+  }),
+);
 
 // C1 (spec 3.1): the manual route now calls the launch gate (allowlist) BEFORE any read/
 // decrypt, and consults the wiseAllSendsEnabled emergency stop as a pre-send gate + a

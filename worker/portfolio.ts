@@ -74,29 +74,20 @@ import {
   createPortfolioProject,
   deployStaticSite,
   addProjectDomain,
-  removeProjectDomain,
   deleteProject,
   subdomainFor,
   type StaticFile,
 } from "@/lib/portfolio/vercel";
 import {
   markLiveTrial,
-  recordTakeDown,
   deletePortfolioRow,
-  shouldTakeDown,
   shouldPurge,
-  shouldSendReminder,
-  trialMsRemaining,
   markPortfolioPaidFree,
 } from "@/lib/portfolio/lifecycle";
-import {
-  isPortfolioFreeForEmail,
-  isPortfolioFreeForId,
-} from "@/lib/portfolio/entitlement";
+import { isPortfolioFreeForId } from "@/lib/portfolio/entitlement";
 import {
   reserveDailyGenerationSlot,
   releaseDailyGenerationSlot,
-  claimTrialReminder,
 } from "@/lib/portfolio/rate-limit";
 import { getPortfolioSettings } from "@/lib/portfolio/settings";
 import { buildClaudeChildEnv } from "@/lib/claude/child-env";
@@ -126,8 +117,6 @@ import {
   sendPortfolioLiveEmail,
   sendGenerationFailedEmail,
   sendAdminFailureAlert,
-  sendTrialReminderEmail,
-  sendTakenDownEmail,
 } from "@/lib/portfolio/email";
 import { createMagicLink, buildStatusUrl } from "@/lib/portfolio/magic-link";
 import { deleteStorageObject } from "@/lib/storage";
@@ -1778,6 +1767,9 @@ const portfolioWorker = new Worker<PortfolioJobData>(
       const portfolio = await prisma.portfolio.findUnique({
         where: { id: portfolioId },
       });
+      // Gated on the row existing, NOT on a trial window: a granted portfolio
+      // has no `trialEndsAt`, and gating on it would silently drop the "your
+      // portfolio is live" email for every creator.
       if (portfolio) {
         const displayName =
           (portfolio.formData as { displayName?: string } | null)
@@ -1992,123 +1984,39 @@ portfolioWorker.on("completed", (job) => {
 async function runLifecycleSweep(): Promise<void> {
   const now = new Date();
 
-  // 1. Take down expired trials.
-  const expiring = await prisma.portfolio.findMany({
-    where: { status: "LIVE_TRIAL", trialEndsAt: { lte: now } },
+  // 1. Make every remaining trial permanent, for free.
+  //
+  // The portfolio is included free on every plan since 2026-08-08 (owner:
+  // "For the free portfolio just include that in the plans. It shouldn't cost
+  // anything. Remove the $50 or payment thing."). A new build is marked
+  // permanent by the generate path above, so the only rows this finds are
+  // legacy trials created while the $50 charge still existed. Draining them
+  // here is what removes the take-down: there is no longer a non-payment for a
+  // site to be taken down for.
+  //
+  // `paidAt` is deliberately NOT written — see lib/portfolio/grant-free.ts.
+  // Rows that really were charged keep theirs, which is what lets the
+  // refund/dispute alerting tell a real payment from a grant.
+  const remainingTrials = await prisma.portfolio.findMany({
+    where: { status: "LIVE_TRIAL" },
+    select: { id: true },
     take: 100,
   });
-  for (const portfolio of expiring) {
-    if (!shouldTakeDown(portfolio, now)) continue;
-    // EVERY owner is entitled (2026-08-08) → keep the site live for free.
-    // Promote to PAID so this LIVE_TRIAL sweep stops re-selecting it. In
-    // practice this branch always wins, which is the point: the take-down path
-    // below is retained ONLY as the fail-safe for a portfolio the entitlement
-    // check could not answer for, and it must never fire for non-payment.
-    if (await isPortfolioFreeForEmail(portfolio.email)) {
-      await prisma.portfolio.update({
-        where: { id: portfolio.id },
-        data: { status: "PAID", takenDownAt: null, purgeAfter: null },
-      });
-      continue;
-    }
+  for (const portfolio of remainingTrials) {
     try {
-      // Record the take-down FIRST. `recordTakeDown` is the atomic,
-      // paid-guarded write (status=LIVE_TRIAL AND paidAt=null) that decides
-      // whether the take-down actually applied. If a Stripe payment landed in
-      // the race window between the `findMany` above and this write, it returns
-      // `false` (0 rows) and the portfolio is now PAID — in which case we must
-      // NOT tear down the domain and must NOT email "your site was taken down"
-      // to a paying customer. Previously the return was ignored and the domain
-      // removal ran first, so a paid race both pulled the live site's domain
-      // and sent a wrong take-down email.
-      const tookDown = await recordTakeDown(portfolio.id);
-      if (!tookDown) {
-        console.log(
-          `[portfolio-worker] take-down skipped ${portfolio.id} — paid in race window or already taken down`,
-        );
-        continue;
-      }
-      if (portfolio.vercelProjectId && portfolio.subdomain) {
-        await removeProjectDomain(
-          portfolio.vercelProjectId,
-          portfolio.subdomain,
-        ).catch((e) =>
-          console.warn("[portfolio-worker] removeProjectDomain:", e),
-        );
-      }
-      const displayName =
-        (portfolio.formData as { displayName?: string } | null)
-          ?.displayName ?? "there";
-      const link = await createMagicLink({
-        portfolioId: portfolio.id,
-        email: portfolio.email,
-        purpose: "MANAGE",
-      });
-      await sendTakenDownEmail({
-        to: portfolio.email,
-        displayName,
-        statusUrl: buildStatusUrl(link.rawToken),
-      });
-      console.log(`[portfolio-worker] took down ${portfolio.id}`);
-    } catch (e) {
-      console.error(`[portfolio-worker] take-down failed ${portfolio.id}:`, e);
-    }
-  }
-
-  // 2. 24h reminders for soon-to-expire trials.
-  const reminderWindow = await prisma.portfolio.findMany({
-    where: {
-      status: "LIVE_TRIAL",
-      trialEndsAt: {
-        gt: now,
-        lte: new Date(now.getTime() + 24 * 60 * 60 * 1000),
-      },
-    },
-    take: 100,
-  });
-  for (const portfolio of reminderWindow) {
-    if (!shouldSendReminder(portfolio, now)) continue;
-    // Entitled (i.e. everyone) → there is no deadline to remind them about.
-    // Promote to permanent instead of emailing; the reminder copy is retained
-    // for the unreachable case but the correct action here is to make the
-    // "expiring" row simply stop expiring.
-    if (await isPortfolioFreeForEmail(portfolio.email)) {
-      await prisma.portfolio.update({
-        where: { id: portfolio.id },
-        data: { status: "PAID", takenDownAt: null, purgeAfter: null },
-      });
-      continue;
-    }
-    // De-dup: `shouldSendReminder` is true for the WHOLE final-24h window, and
-    // this cron runs hourly — so without a guard the reminder would be re-sent
-    // ~24 times per trial. There is no `reminderSentAt` column (schema
-    // migration deferred), so claim a Redis "send-once" marker keyed by
-    // (portfolioId, trialEndsAt). Only the first claimer of each trial window
-    // sends; every later tick collapses onto the same key and skips. Fails
-    // CLOSED on a Redis error (no send), which is the safe direction here.
-    if (!portfolio.trialEndsAt) continue;
-    const firstClaim = await claimTrialReminder(
-      portfolio.id,
-      portfolio.trialEndsAt,
-    );
-    if (!firstClaim) continue;
-    try {
-      const displayName =
-        (portfolio.formData as { displayName?: string } | null)
-          ?.displayName ?? "there";
-      const link = await createMagicLink({
-        portfolioId: portfolio.id,
-        email: portfolio.email,
-        purpose: "MANAGE",
-      });
-      await sendTrialReminderEmail({
-        to: portfolio.email,
-        displayName,
-        statusUrl: buildStatusUrl(link.rawToken),
-        hoursLeft: trialMsRemaining(portfolio, now) / (60 * 60 * 1000),
+      // Guarded on status so a concurrent regeneration (which flips the row to
+      // GENERATING) is not dragged back to PAID mid-build.
+      await prisma.portfolio.updateMany({
+        where: { id: portfolio.id, status: "LIVE_TRIAL" },
+        data: {
+          status: "PAID",
+          trialEndsAt: null,
+          takenDownAt: null,
+          purgeAfter: null,
+        },
       });
     } catch (e) {
-      console.error(`[portfolio-worker] reminder failed ${portfolio.id}:`, e);
+      console.error(`[portfolio-worker] free grant failed ${portfolio.id}:`, e);
     }
   }
 

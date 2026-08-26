@@ -16,6 +16,7 @@
  *  - `ChartEmpty` — tasteful empty state inside a chart body
  *  - `Avatar` / `DeltaPill` / `RankedRow` — list-visual building blocks
  */
+import { isValidElement } from "react";
 import type { ReactNode, ComponentType } from "react";
 import { motion } from "framer-motion";
 import {
@@ -35,6 +36,7 @@ import { Avatar as UiAvatar } from "@/components/ui/Avatar";
 // The single compact-number implementation (pure module, no client boundary —
 // see the re-export below).
 import { fmtCompact } from "@/components/leaderboard/format";
+import { formatCompactCount } from "@/lib/format-views";
 
 // ───────────────────────────── palette ──────────────────────────────────
 //
@@ -133,8 +135,9 @@ export function fmtCurrency(n: number): string {
 export function fmtCurrencyCompact(n: number): string {
   const v = Number(n ?? 0);
   const abs = Math.abs(v);
-  if (abs >= 1_000_000) return `$${(v / 1_000_000).toFixed(1)}M`;
-  if (abs >= 1_000) return `$${(v / 1_000).toFixed(1)}K`;
+  // Sign stays INSIDE the `$` ("$-1.2K") — that is what this axis has always
+  // rendered. Ladder, carry rule and B tier: formatCompactCount.
+  if (abs >= 1_000) return `$${v < 0 ? "-" : ""}${formatCompactCount(abs)}`;
   return `$${Math.round(v)}`;
 }
 
@@ -178,7 +181,7 @@ export function axisInterval(len: number): number {
 export const chartTooltipStyle = {
   background: "var(--surface)",
   border: "1px solid var(--glass-border)",
-  borderRadius: 12,
+  borderRadius: "var(--radius-card)",
   padding: "8px 12px",
   fontSize: 12,
   color: "var(--glass-text)",
@@ -233,16 +236,21 @@ interface ChartCardProps {
 }
 
 /**
- * The titled card shell every visual sits in. A tinted icon chip (driven by the
- * shared `--chart-*` palette), title + subtitle, then a fixed- or auto-height
- * body. Uses the elevated `.chart-card` surface so the analytics grid reads as
- * deliberate. Staggered fade/slide-in on mount via `delay`.
+ * The titled card shell every visual sits in: a small neutral glyph, title +
+ * subtitle, then a fixed- or auto-height body on the `.chart-card` surface.
+ *
+ * RIPPLE x LINEAR redesign: the glyph used to sit on a 32px plate tinted with
+ * the card's own `--chart-*` accent, so a 16-card analytics grid opened with
+ * sixteen coloured squares before a single data point was read. Spec §8
+ * removes ornament that carries nothing; the glyph itself stays because it
+ * genuinely helps pick a card out of the grid. `accent` remains in the props
+ * (call sites pass it, and it still names the card's series) but no longer
+ * paints chrome.
  */
 export function ChartCard({
   title,
   subtitle,
   icon: Icon,
-  accent = "var(--chart-1)",
   action,
   height = 240,
   delay = 0,
@@ -250,40 +258,46 @@ export function ChartCard({
   cardKey,
   children,
 }: ChartCardProps) {
+  // A chart with nothing to plot must not reserve a screenful of scroll to say
+  // so (owner: a ~630px card holding one line of text). When the WHOLE body is
+  // a `ChartEmpty`, the card drops its minimum body height and stops stretching
+  // to its grid row, collapsing to a compact strip. It still renders: the
+  // creator needs to know the panel exists and why it has nothing.
+  //
+  // Detected from `children` synchronously, so there is no tall-then-short
+  // reflow, and no call site has to opt in — every one of the empty states in
+  // this family gets it. A body that only PARTLY empties (the cadence card,
+  // whose calendar keeps rendering) is correctly not detected and stays tall.
+  const collapsed = isValidElement(children) && children.type === ChartEmpty;
+  // Reuse the EXISTING `"auto"` branch rather than adding a third mode: the
+  // body wrapper's tree shape must never change between renders (see the long
+  // note below), and "auto" is already the no-minimum path.
+  const bodyHeight = collapsed ? "auto" : height;
   return (
     <motion.div
       initial={{ opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1], delay }}
-      className={className}
+      className={
+        collapsed
+          // `h-full` is how the share-card band equalises a row; on a collapsed
+          // card it would resolve against the (still stretched) grid area and
+          // undo the collapse, so it is dropped alongside adding `self-start`.
+          ? `self-start ${(className ?? "").replace(/\bh-full\b/g, "")}`
+              .replace(/\s+/g, " ")
+              .trim()
+          : className
+      }
       data-dashboard-card={cardKey}
+      data-chart-collapsed={collapsed ? "true" : undefined}
     >
-      <div className="chart-card h-full flex flex-col p-5 sm:p-6">
-        {/* `flex-wrap` + a title FLOOR (`basis-48`) + a SHRINKABLE action
-            group. Without all three the header was one non-wrapping row whose
-            only shrinkable item was the title block (`min-w-0`), so a wide
-            `action` (Top videos' Day/Week/Month/All/Custom tabs over a
-            Views/Newest toggle) ate the title down to ZERO width — the card
-            rendered with no name at 390 — and then still overflowed the card's
-            right border. Now the title keeps 12rem before anything gives, and
-            the action wraps to its own line instead of pushing past the edge. */}
-        <div className="mb-5 flex flex-wrap items-center gap-3 shrink-0">
-          <span
-            aria-hidden
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
-            style={{
-              background: `color-mix(in srgb, ${accent} 14%, transparent)`,
-              color: accent,
-            }}
-          >
-            <Icon className="h-[18px] w-[18px]" />
-          </span>
-          <div className="min-w-0 flex-1 basis-48">
-            <h3 className="truncate text-[15px] font-semibold tracking-tight text-themed">
-              {title}
-            </h3>
+      <div className="chart-card flex h-full flex-col p-4 sm:p-5">
+        <div className="mb-4 flex shrink-0 items-center gap-2">
+          <Icon className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
+          <div className="min-w-0">
+            <h3 className="text-body-sm truncate text-themed">{title}</h3>
             {subtitle && (
-              <p className="mt-0.5 line-clamp-2 text-xs text-themed-dim">
+              <p className="text-label mt-0.5 truncate text-themed-dim">
                 {subtitle}
               </p>
             )}
@@ -325,11 +339,15 @@ export function ChartCard({
           // class/style props differ between modes, never the tree shape.
           <div
             className={
-              height === "auto" ? undefined : "relative min-h-0 flex-1"
+              bodyHeight === "auto" ? undefined : "relative min-h-0 flex-1"
             }
-            style={height === "auto" ? undefined : { minHeight: height }}
+            style={
+              bodyHeight === "auto" ? undefined : { minHeight: bodyHeight }
+            }
           >
-            <div className={height === "auto" ? undefined : "absolute inset-0"}>
+            <div
+              className={bodyHeight === "auto" ? undefined : "absolute inset-0"}
+            >
               {children}
             </div>
           </div>
@@ -342,28 +360,44 @@ export function ChartCard({
 // ─────────────────────────────── empty state ────────────────────────────
 
 interface ChartEmptyProps {
-  icon: ComponentType<{ className?: string }>;
+  /**
+   * The card's own glyph. Accepted (every call site names it, and it documents
+   * which series the state belongs to) but NOT rendered: `ChartCard` already
+   * shows the identical icon two lines above, and spec §8 removes ornament
+   * that repeats the label beside it. Leaving it unrendered also keeps this
+   * component out of the way of the icon-colour system.
+   */
+  icon?: ComponentType<{ className?: string }>;
+  /** One short line. Say WHICH dates when the dates are the reason. */
   message: string;
+  /**
+   * One supporting line: the fact behind the blank, then the next move. Every
+   * call site should pass one. An empty state that does not explain itself
+   * reads as a broken feature, which is exactly how this component earned its
+   * rewrite (owner asked twice why a correct chart was blank).
+   */
   hint?: string;
 }
 
-/** Centered empty state used inside a chart body when there's no data yet. */
-export function ChartEmpty({ icon: Icon, message, hint }: ChartEmptyProps) {
+/**
+ * Empty state for a chart body: a compact LEFT-ALIGNED strip, not a centred
+ * poster.
+ *
+ * It used to be a 48px round glyph over centred text with a 160px floor, which
+ * with the card chrome reserved most of a viewport to say nothing. The strip
+ * carries the same two lines in roughly a tenth of the height, and `ChartCard`
+ * collapses its shell around it (see `collapsed` there).
+ *
+ * Every colour is a token, so both themes flip together, and the state carries
+ * no glyph of its own: the icon-colour system landing separately owns what
+ * colour a money glyph is, and a hardcoded one here would fight it.
+ */
+export function ChartEmpty({ message, hint }: ChartEmptyProps) {
   return (
-    <div className="flex h-full min-h-[160px] flex-col items-center justify-center px-6 text-center">
-      <span
-        aria-hidden
-        className="mb-3 inline-flex h-12 w-12 items-center justify-center rounded-full"
-        style={{
-          background: "var(--surface-secondary)",
-          border: "1px solid var(--glass-border)",
-        }}
-      >
-        <Icon className="h-5 w-5 text-themed-dim" />
-      </span>
-      <p className="text-sm font-medium text-themed-muted">{message}</p>
+    <div className="min-w-0 py-1 text-left" data-chart-empty="true">
+      <p className="text-body-sm text-themed-muted">{message}</p>
       {hint && (
-        <p className="mt-1 max-w-[26ch] text-xs leading-relaxed text-themed-dim">
+        <p className="text-label mt-1 max-w-[56ch] leading-relaxed text-themed-dim">
           {hint}
         </p>
       )}
@@ -410,7 +444,13 @@ export function DeltaPill({ direction, deltaPct, size = "sm" }: DeltaPillProps) 
   const base = `inline-flex items-center gap-1 rounded-sm border border-current bg-transparent font-mono uppercase tabular-nums ${pad}`;
 
   if (deltaPct === null) {
-    return <span className={`${base} text-[var(--link)]`}>New</span>;
+    return (
+      <span
+        className={`inline-flex items-center gap-1 rounded-full font-medium ${pad} bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]`}
+      >
+        New
+      </span>
+    );
   }
 
   const isUp = direction === "up";
@@ -418,10 +458,10 @@ export function DeltaPill({ direction, deltaPct, size = "sm" }: DeltaPillProps) 
   // --chart-positive / --chart-negative are the SEMANTIC trend tokens (green
   // up, red down) — deliberately not the Klein accent, which means action.
   const tone = isUp
-    ? "text-[var(--chart-positive)]"
+    ? "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]"
     : isDown
-      ? "text-[var(--chart-negative)]"
-      : "text-themed-muted";
+      ? "bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)]"
+      : "bg-[var(--surface-secondary)] text-themed-muted";
   const arrow = isUp ? "▲" : isDown ? "▼" : "-";
 
   return (
@@ -720,12 +760,28 @@ interface WindowToggleProps {
  */
 export function WindowToggle({ value, onChange, disabled }: WindowToggleProps) {
   return (
-    <SegmentedGroup
-      label="Trend range"
-      value={value}
-      onChange={onChange}
-      options={WINDOW_OPTIONS}
-      disabled={disabled}
-    />
+    <div
+      role="group"
+      aria-label="Trend range"
+      className={`flex items-center gap-1 rounded-lg surface-secondary p-0.5 transition-opacity ${
+        disabled ? "pointer-events-none opacity-60" : ""
+      }`}
+    >
+      {WINDOW_OPTIONS.map((w) => (
+        <button
+          key={w.value}
+          type="button"
+          aria-pressed={value === w.value}
+          onClick={() => onChange(w.value)}
+          className={`nums rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] ${
+            value === w.value
+              ? "bg-[var(--surface)] text-themed shadow-sm"
+              : "text-themed-muted hover:text-themed"
+          }`}
+        >
+          {w.label}
+        </button>
+      ))}
+    </div>
   );
 }

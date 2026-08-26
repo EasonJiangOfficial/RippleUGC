@@ -104,7 +104,7 @@ export async function postSharedRejectionFeedback(
       creatorName: post.user?.name || "A creator",
       caption: captionSnippet(post.description),
       reason,
-      campaignName: post.campaign?.name ?? "Campaign",
+      campaignName: post.campaign?.name ?? "UGC Deal",
       thumbnailUrl,
       isBrandSponsored: isBrandSponsoredCampaign(post.campaign),
     };

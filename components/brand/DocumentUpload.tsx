@@ -15,6 +15,7 @@ import {
   Download,
 } from "lucide-react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 
 interface DocumentItem {
   id: string;
@@ -45,23 +46,11 @@ function formatBytes(bytes: number): string {
 
 function getCategoryColor(cat: string): string {
   switch (cat) {
-    // `text-purple-300` and `text-gray-300` measured 1.25:1 and 1.04:1 on the
-    // white card in Day — both badges rendered blank. `components/brand/
-    // DocumentList.tsx:37,41` is the byte-identical twin that HAD been
-    // migrated; this file is the copy that was missed.
-    //
-    // One deliberate difference from that twin: it uses `text-purple-600`,
-    // which measures 3.81:1 on its own 20% plate — still under the 4.5:1 floor
-    // this 12px badge needs. purple-700 clears it at 5.00:1. ⚠️ DocumentList
-    // still carries the 600 and needs the same one-step change.
-    // (Purple has no token: the V2.1 palette is one pigment plus ok/warn/danger,
-    // so the hue itself is a separate design call — see this file's entry on
-    // the no-hardcoded-palette allowlist.)
-    case "BRAND_GUIDELINES": return "bg-purple-500/20 text-purple-700 dark:text-purple-300";
-    case "VIDEO_GUIDELINES": return "bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] text-[var(--color-primary)]";
-    case "WARMUP": return "bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] text-[var(--color-warning)]";
-    case "CONTACT": return "bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] text-[var(--color-success)]";
-    default: return "surface-secondary text-themed-muted";
+    case "BRAND_GUIDELINES": return "bg-[var(--surface-hover)] text-themed-muted";
+    case "VIDEO_GUIDELINES": return "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]";
+    case "WARMUP": return "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]";
+    case "CONTACT": return "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]";
+    default: return "bg-[var(--surface-hover)] text-themed";
   }
 }
 
@@ -87,6 +76,7 @@ export function DocumentUpload({ campaignId }: DocumentUploadProps) {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const toast = useToast();
+  const armTimeout = useUnmountSafeTimeout();
 
   const fetchDocuments = useCallback(async () => {
     const res = await fetch(`/api/brand/campaigns/${campaignId}/documents`);
@@ -137,7 +127,7 @@ export function DocumentUpload({ campaignId }: DocumentUploadProps) {
       toast.error("Failed to upload document");
     } finally {
       clearInterval(progressInterval);
-      setTimeout(() => {
+      armTimeout(() => {
         setUploading(false);
         setUploadProgress(0);
       }, 500);
@@ -188,7 +178,7 @@ export function DocumentUpload({ campaignId }: DocumentUploadProps) {
         <select
           value={category}
           onChange={(e) => setCategory(e.target.value)}
-          className="bg-black/10 dark:bg-white/5 border border-themed rounded-lg px-3 py-1.5 text-sm text-themed focus:outline-none focus:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
+          className="bg-[var(--surface-hover)] border border-themed rounded-lg px-3 py-1.5 text-sm text-themed focus:outline-none focus:border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]"
         >
           {CATEGORIES.map((c) => (
             <option key={c.value} value={c.value}>
@@ -209,8 +199,8 @@ export function DocumentUpload({ campaignId }: DocumentUploadProps) {
         onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") fileInputRef.current?.click(); }}
         className={`border-2 border-dashed rounded-xl p-8 text-center transition-colors cursor-pointer ${
           dragOver
-            ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]"
-            : "border-themed hover:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
+            ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)]"
+            : "border-themed hover:border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]"
         }`}
       >
         <Upload className="w-8 h-8 mx-auto mb-3 text-themed-dim" />
@@ -232,9 +222,9 @@ export function DocumentUpload({ campaignId }: DocumentUploadProps) {
       {/* Upload progress */}
       {uploading && (
         <div className="space-y-1">
-          <div className="h-2 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
+          <div className="h-2 bg-[var(--surface-hover)] rounded-full overflow-hidden">
             <motion.div
-              className="h-full bg-blue-500 rounded-full"
+              className="h-full bg-[var(--color-primary)] rounded-full"
               initial={{ width: 0 }}
               animate={{ width: `${uploadProgress}%` }}
               transition={{ duration: 0.3 }}
@@ -261,7 +251,7 @@ export function DocumentUpload({ campaignId }: DocumentUploadProps) {
                   initial={{ opacity: 0, y: -10 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, x: -20 }}
-                  className="flex items-center gap-3 p-3 rounded-lg bg-black/5 dark:bg-white/5"
+                  className="flex items-center gap-3 p-3 rounded-lg bg-[var(--surface-hover)]"
                 >
                   <Icon className="w-5 h-5 text-themed-dim shrink-0" />
                   <div className="flex-1 min-w-0">
@@ -279,7 +269,7 @@ export function DocumentUpload({ campaignId }: DocumentUploadProps) {
                     href={doc.downloadUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="p-1.5 rounded-lg hover:bg-white/10 transition-colors"
+                    className="p-1.5 rounded-lg hover:bg-[var(--surface-hover)] transition-colors"
                     onClick={(e) => e.stopPropagation()}
                   >
                     <Download className="w-4 h-4 text-themed-dim" />

@@ -75,7 +75,9 @@ const {
       async () => undefined,
     ),
   },
-  siteSettingsMock: { getSiteSettings: vi.fn<() => Promise<SiteSettings>>() },
+  siteSettingsMock: {
+    getSiteSettings: vi.fn<(opts?: unknown) => Promise<SiteSettings>>(),
+  },
   providersMock: {
     syncPostsForAccount: vi.fn<
       () => Promise<{ synced: number; errors: number }>
@@ -104,12 +106,17 @@ vi.mock("@/lib/worker-heartbeat", async (importOriginal) => {
 });
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/queue", () => queueMock);
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: (...a: Parameters<typeof alertMock.recordAlert>) =>
-    alertMock.recordAlert(...a),
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: (...a: Parameters<typeof alertMock.recordAlert>) =>
+      alertMock.recordAlert(...a),
+    resolveAlert: vi.fn().mockResolvedValue(0),
+  }),
+);
 vi.mock("@/lib/site-settings", () => ({
-  getSiteSettings: () => siteSettingsMock.getSiteSettings(),
+  getSiteSettings: (opts?: unknown) => siteSettingsMock.getSiteSettings(opts),
+  SITE_SETTINGS_JOB_RETRIES: 3,
+  SITE_SETTINGS_JOB_RETRY_DELAY_MS: 0,
 }));
 vi.mock("@/lib/providers", () => ({
   syncPostsForAccount: (...a: unknown[]) =>
@@ -695,5 +702,53 @@ describe("rotateForDay — a bounded pass must walk the pool, not restart at 0",
   it("is a no-op for 0- and 1-element pools", () => {
     expect(rotateForDay([], new Date())).toEqual([]);
     expect(rotateForDay(["only"], new Date())).toEqual(["only"]);
+  });
+});
+
+describe("view-sync lane — settings-load failure can retry the same day", () => {
+  const productionBanner =
+    "\nInvalid `prisma.siteSettings.findUnique()` invocation in\n" +
+    "/app/lib/site-settings.ts:128:41\n";
+
+  it("asks getSiteSettings to retry transient pooler errors", async () => {
+    vi.setSystemTime(new Date("2026-08-24T06:00:00.000Z"));
+    await runAutoRefreshViewsTick({ sleep: noopSleep });
+    expect(siteSettingsMock.getSiteSettings).toHaveBeenCalledWith({
+      retries: 3,
+      retryDelayMs: 0,
+    });
+  });
+
+  it("retries when today's heartbeat is the production findUnique banner", async () => {
+    vi.setSystemTime(new Date("2026-08-24T06:00:00.000Z"));
+    heartbeatMock.readHeartbeat.mockResolvedValue({
+      service: "auto-refresh-views",
+      status: "error",
+      lastRunAt: "2026-08-24T05:00:22.566Z",
+      lastDurationMs: 22560,
+      message: productionBanner,
+    });
+    prismaMock.user.findMany.mockResolvedValue([user("u1")]);
+
+    await runAutoRefreshViewsTick({ sleep: noopSleep });
+
+    expect(providersMock.syncPostsForAccount).toHaveBeenCalled();
+    expect(writesFor("auto-refresh-views")[0].status).toBe("ok");
+  });
+
+  it("does NOT retry a mid-sync error (rate-limit rule still holds)", async () => {
+    vi.setSystemTime(new Date("2026-08-24T07:00:00.000Z"));
+    heartbeatMock.readHeartbeat.mockResolvedValue({
+      service: "auto-refresh-views",
+      status: "error",
+      lastRunAt: "2026-08-24T06:10:00.000Z",
+      lastDurationMs: 600_000,
+      message: "failed after 12 users, 40 synced: provider down",
+    });
+
+    await runAutoRefreshViewsTick({ sleep: noopSleep });
+
+    expect(providersMock.syncPostsForAccount).not.toHaveBeenCalled();
+    expect(writesFor("auto-refresh-views")).toHaveLength(0);
   });
 });

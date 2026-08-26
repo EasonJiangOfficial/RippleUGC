@@ -322,7 +322,7 @@ export function CreatorWorkspaceHub() {
                 {/* Tag, not a pill: 1px current-colour border, 2px radius,
                     transparent fill, mono tabular numeral (spec § Status). */}
                 {badge > 0 && (
-                  <span className="rounded-sm border border-current px-1 font-mono text-[10px] tabular-nums text-[var(--color-primary)]">
+                  <span className="rounded-full bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[var(--color-primary)]">
                     {badge}
                   </span>
                 )}
@@ -346,7 +346,7 @@ export function CreatorWorkspaceHub() {
                   className="inline-flex items-center gap-1 p-0.5 text-control text-themed-muted transition-colors duration-state ease-state hover:text-themed"
                 >
                   <EyeOff className="h-3.5 w-3.5" />
-                  Hide from my dashboard
+                  Hide from my planner
                 </button>
               </div>
             )}
@@ -363,7 +363,7 @@ export function CreatorWorkspaceHub() {
                 className="inline-flex items-center gap-1 p-0.5 text-control text-themed-muted transition-colors duration-state ease-state hover:text-themed"
               >
                 <EyeOff className="h-3.5 w-3.5" />
-                Hide from my dashboard
+                Hide from my planner
               </button>
             </div>
             <CreatorTodoCard />
@@ -381,7 +381,7 @@ export function CreatorWorkspaceHub() {
                 className="inline-flex items-center gap-1 p-0.5 text-control text-themed-muted transition-colors duration-state ease-state hover:text-themed"
               >
                 <EyeOff className="h-3.5 w-3.5" />
-                Hide from my dashboard
+                Hide from my planner
               </button>
             </div>
             <AssignedWeeklyGoalsCard />

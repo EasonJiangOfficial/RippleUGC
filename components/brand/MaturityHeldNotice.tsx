@@ -49,7 +49,7 @@ export function MaturityHeldNotice({
         </span>{" "}
         HELD: <span className="font-medium text-themed">{held.label}</span>. {held.action}
         {held.requiresOperator && (
-          <span className="ml-1 inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] text-[var(--color-danger)] dark:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)]">
+          <span className="ml-1 inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)]">
             Needs Ripple
           </span>
         )}

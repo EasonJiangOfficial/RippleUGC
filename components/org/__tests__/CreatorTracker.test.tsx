@@ -42,6 +42,10 @@ import { CreatorTracker, daysSinceJoined } from "@/components/org/CreatorTracker
 import type { TrackerFieldsPayload, TrackerPhasePayload } from "@/lib/org/tracker";
 import type { MemberStatusOption } from "@/components/org/MemberStatusPicker";
 
+vi.mock("@/components/ui/DateField", async () =>
+  await import("@/__tests__/helpers/date-field-mock"),
+);
+
 const ONBOARDING: TrackerPhasePayload = { id: "p1", label: "Onboarding", sortOrder: 0 };
 const RAMPING: TrackerPhasePayload = { id: "p2", label: "Ramping", sortOrder: 1 };
 

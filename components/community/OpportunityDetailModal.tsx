@@ -12,6 +12,26 @@
  * `modal-panel` viewport cap (over-tall content scrolls INSIDE the panel
  * instead of overflowing a phone) for free.
  *
+ * HIERARCHY (owner, 2026-08: "theres not enough visual hierarchy … bonuses,
+ * componestaion, niches could be pills"). The old body was a wall of
+ * left-aligned text at one weight under grey uppercase labels. It now separates
+ * PROSE from DATA:
+ *
+ *   • the image (or its monogram stand-in) anchors the panel;
+ *   • COMPENSATION is the one number a creator decides on, so it leads the
+ *     facts in its own block at its own size;
+ *   • BONUSES are a payout ladder, so they are one pill per tier;
+ *   • VIDEO TYPE and NICHES are small closed sets, so they are pills too;
+ *   • the description is the only genuinely free prose, and stays prose.
+ *
+ * COLOUR: the bonus pills wear `--accent-marigold`, the ONE accent hue on this
+ * view (NOTION-LAYER.md: accent cast on surfaces and pills, never on actions).
+ * They are a `color-mix` WASH of the token, not a fill, so they cannot be
+ * mistaken for the filled Apply button — which stays the single obvious action.
+ * The accent cast is fixed, theme-aware and independent of the org's brand
+ * colour, so these pills look identical and correct under a purple org, a cream
+ * one, or a near-black one; only the monogram wash tracks the brand.
+ *
  * Pure presentation — it renders the `MemberOpp` it is handed and calls
  * `onApply`; MemberOpportunitiesView owns the fetching and the application
  * form.
@@ -24,32 +44,64 @@
 import { ExternalLink } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
-import { OpportunityAction } from "./MemberOpportunityCard";
+import { OpportunityAction, OpportunityImage } from "./MemberOpportunityCard";
 import {
   COMPENSATION_UNSPECIFIED,
   fmtCompensation,
   fmtDeadline,
   isHttpUrl,
   memberSlotsLabel,
+  parseBonusTiers,
+  splitVideoTypes,
   type MemberOpp,
 } from "./opportunities-shared";
 
-/** Field label voice — micro-caps mono in `muted` (V2.1 § Type). */
-const FIELD_LABEL = "font-mono text-micro uppercase text-themed-muted";
+/** The one section-label style, so every band on the panel starts the same. */
+function SectionLabel({ children }: { children: React.ReactNode }) {
+  return (
+    <p className="text-[11px] font-medium uppercase tracking-wide text-themed-dim">
+      {children}
+    </p>
+  );
+}
 
 /**
- * Tag chip — 1px current-colour border, 2px radius, transparent fill
- * (V2.1 § Status: never a filled pill). Not uppercased: a niche is data.
+ * A plain label/value fact (deadline, slots, and a bonuses blob that is prose
+ * rather than a ladder).
+ *
+ * ⚠️ `whitespace-pre-wrap` is THE newline fix, and it lives HERE — on the one
+ * shared field renderer — rather than on bonuses. The description directly
+ * below always pre-wrapped; this `<dd>` did not, which is why one field on this
+ * panel kept its paragraph breaks and its neighbour collapsed a stored
+ * "10.0K views → $60\n\n50.0K views → $100" into a run-on line. Every field
+ * that routes through here now behaves like the description.
  */
-const NICHE_CHIP =
-  "inline-flex items-center rounded-[2px] border border-current px-1.5 py-0.5 font-mono text-mono-data text-themed-muted";
-
 function Field({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <dt className={FIELD_LABEL}>{label}</dt>
-      <dd className="mt-1 break-words text-body-sm text-themed">{value}</dd>
+      <dt>
+        <SectionLabel>{label}</SectionLabel>
+      </dt>
+      <dd className="mt-0.5 whitespace-pre-wrap break-words text-sm text-themed">
+        {value}
+      </dd>
     </div>
+  );
+}
+
+/**
+ * A neutral pill for a closed-set value (a niche, a video type). Deliberately
+ * NOT accent-coloured: NOTION-LAYER.md allows one accent hue per view, and on
+ * this view that hue belongs to the bonus ladder.
+ */
+function Pill({ children, testId }: { children: React.ReactNode; testId?: string }) {
+  return (
+    <span
+      data-testid={testId}
+      className="inline-flex items-center rounded-full border border-themed bg-themed-hover px-2.5 py-0.5 text-xs text-themed-muted"
+    >
+      {children}
+    </span>
   );
 }
 
@@ -83,9 +135,17 @@ function DetailBody({ opp, onApply }: { opp: MemberOpp; onApply: (opp: MemberOpp
         ? "Not approved"
         : null;
   const niches = opp.niches ?? [];
+  const videoTypes = splitVideoTypes(opp.videoType);
+  const bonusTiers = parseBonusTiers(opp.bonuses);
 
   return (
     <div className="space-y-5 text-left">
+      <OpportunityImage
+        opp={opp}
+        className="h-36 w-full rounded-xl sm:h-44"
+        monogramClassName="text-4xl"
+      />
+
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant="glass">{opp.kind === "REFERRAL" ? "Referral" : "Opportunity"}</Badge>
         {ownModeration && <Badge variant="warning">{ownModeration}</Badge>}
@@ -94,30 +154,102 @@ function DetailBody({ opp, onApply }: { opp: MemberOpp; onApply: (opp: MemberOpp
         {opp.full && <Badge variant="warning">Full</Badge>}
       </div>
 
-      <p className="whitespace-pre-wrap break-words text-body leading-relaxed text-themed-muted">
-        {opp.description ?? "No description was added to this post."}
-      </p>
+      {/* THE headline fact. Deadline and slots ride alongside it as small
+          qualifiers rather than as three more equal-weight rows. */}
+      <div
+        data-testid="compensation-hero"
+        className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2 rounded-xl surface-card px-4 py-3"
+      >
+        <div className="min-w-0">
+          <SectionLabel>Compensation</SectionLabel>
+          <p
+            className={`mt-0.5 break-words text-xl font-semibold leading-tight ${
+              compensation ? "text-themed" : "text-base font-medium text-themed-dim"
+            }`}
+          >
+            {compensation ?? COMPENSATION_UNSPECIFIED}
+          </p>
+        </div>
+        {(deadline || slots) && (
+          <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs text-themed-muted">
+            {deadline && (
+              <span>
+                <span className="text-themed-dim">Deadline </span>
+                {deadline}
+              </span>
+            )}
+            {slots && (
+              <span>
+                <span className="text-themed-dim">Slots </span>
+                {slots}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
 
-      <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <Field label="Compensation" value={compensation ?? COMPENSATION_UNSPECIFIED} />
-        {opp.bonuses && <Field label="Bonuses" value={opp.bonuses} />}
-        {opp.videoType && <Field label="Video type" value={opp.videoType} />}
-        {deadline && <Field label="Deadline" value={deadline} />}
-        {slots && <Field label="Slots" value={slots} />}
-      </dl>
-
-      {niches.length > 0 && (
+      {bonusTiers ? (
         <div>
-          <p className={FIELD_LABEL}>Niches</p>
+          <SectionLabel>Bonuses</SectionLabel>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
-            {niches.map((n) => (
-              <span key={n} className={NICHE_CHIP}>
-                {n}
+            {bonusTiers.map((tier) => (
+              <span
+                key={`${tier.label}-${tier.value}`}
+                data-testid="bonus-tier"
+                className="inline-flex items-baseline gap-1.5 rounded-full px-2.5 py-1 text-xs"
+                style={{
+                  background:
+                    "color-mix(in srgb, var(--accent-marigold) 18%, var(--surface-2))",
+                  border:
+                    "1px solid color-mix(in srgb, var(--accent-marigold) 36%, transparent)",
+                }}
+              >
+                <span className="text-themed-muted">{tier.label}</span>
+                <span className="font-semibold text-themed">{tier.value}</span>
               </span>
             ))}
           </div>
         </div>
+      ) : (
+        opp.bonuses && (
+          <dl>
+            <Field label="Bonuses" value={opp.bonuses} />
+          </dl>
+        )
       )}
+
+      {videoTypes.length > 0 && (
+        <div>
+          <SectionLabel>Video type</SectionLabel>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {videoTypes.map((v) => (
+              <Pill key={v} testId={`video-type-pill-${v}`}>
+                {v}
+              </Pill>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {niches.length > 0 && (
+        <div>
+          <SectionLabel>Niches</SectionLabel>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {niches.map((n) => (
+              <Pill key={n} testId={`niche-pill-${n}`}>
+                {n}
+              </Pill>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div>
+        <SectionLabel>About</SectionLabel>
+        <p className="mt-1.5 whitespace-pre-wrap break-words text-sm leading-relaxed text-themed-muted">
+          {opp.description ?? "No description was added to this post."}
+        </p>
+      </div>
 
       {isHttpUrl(opp.externalLink) && (
         <a

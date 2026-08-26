@@ -32,6 +32,10 @@ import {
   orgResourceLinksInclude,
   projectAttachedOrgResources,
 } from "@/lib/org/resources";
+import {
+  skipLessonVideoFinishGate,
+  type CourseKind,
+} from "@/lib/community/course-kind";
 
 /** Lesson resource links ([{label, url}]) — shared by the lesson create/update routes. */
 export const resourceSchema = z
@@ -319,9 +323,12 @@ const LESSON_SELECT = {
  * derived hasVideo/hasPdf/hasText flags, so the builder can render one
  * independent slot per format instead of a mutually-exclusive type switch.
  */
-export async function getCoursesForLeader(brandId: string) {
+export async function getCoursesForLeader(
+  brandId: string,
+  kind: CourseKind = "COURSE",
+) {
   const courses = await prisma.course.findMany({
-    where: { brandId },
+    where: { brandId, kind },
     orderBy: { createdAt: "asc" },
     include: {
       modules: {
@@ -385,9 +392,13 @@ export async function getCoursesForLeader(brandId: string) {
  * falls back to an icon tile / the /play route). `viewerId` is optional so an
  * unauthenticated/anonymous preview still renders (no progress flags).
  */
-export async function getPublishedCoursesForMember(brandId: string, viewerId?: string) {
+export async function getPublishedCoursesForMember(
+  brandId: string,
+  viewerId?: string,
+  kind: CourseKind = "COURSE",
+) {
   const courses = await prisma.course.findMany({
-    where: { brandId, published: true },
+    where: { brandId, published: true, kind },
     orderBy: { createdAt: "asc" },
     include: {
       modules: {
@@ -488,16 +499,23 @@ export async function getPublishedCoursesForMember(brandId: string, viewerId?: s
             finished: progress.finished,
             lastPositionSec: progress.lastPositionSec,
             maxPositionSec: progress.maxPositionSec,
-            canFinish: canFinishLesson(
-              {
-                videoPath,
-                pdfPath,
-                textContent: l.textContent,
-                durationSec: l.durationSec,
-                hasOrgResources: orgLinks.length > 0,
-              },
-              progress,
-            ),
+            canFinish: skipLessonVideoFinishGate(c.kind)
+              ? lessonHasContent({
+                  videoPath,
+                  pdfPath,
+                  textContent: l.textContent,
+                  hasOrgResources: orgLinks.length > 0,
+                })
+              : canFinishLesson(
+                  {
+                    videoPath,
+                    pdfPath,
+                    textContent: l.textContent,
+                    durationSec: l.durationSec,
+                    hasOrgResources: orgLinks.length > 0,
+                  },
+                  progress,
+                ),
             orgResources: await projectAttachedOrgResources(orgLinks, { sign: true }),
           };
         }),
@@ -508,16 +526,27 @@ export async function getPublishedCoursesForMember(brandId: string, viewerId?: s
   );
 }
 
-/** Course owned by this community, or null. */
+/**
+ * Course owned by this community, or null.
+ *
+ * `kind` IS PART OF THE OWNERSHIP ANSWER, not an extra. Course and Recorded
+ * calls share these rows but gate on DIFFERENT nav keys, so every route that
+ * resolves a row by id has to know which twin it just resolved before it can
+ * pick the right key. Selecting it here is what stops each route guessing
+ * "course" — see navFeatureKeyForCourseKind.
+ */
 export function findOwnedCourse(brandId: string, courseId: string) {
-  return prisma.course.findFirst({ where: { id: courseId, brandId }, select: { id: true } });
+  return prisma.course.findFirst({
+    where: { id: courseId, brandId },
+    select: { id: true, kind: true },
+  });
 }
 
-/** Module whose course belongs to this community, or null. */
+/** Module whose course belongs to this community, or null. Carries the course `kind` (see findOwnedCourse). */
 export function findOwnedModule(brandId: string, moduleId: string) {
   return prisma.courseModule.findFirst({
     where: { id: moduleId, course: { brandId } },
-    select: { id: true, courseId: true },
+    select: { id: true, courseId: true, course: { select: { kind: true } } },
   });
 }
 
@@ -538,6 +567,9 @@ export function findOwnedLesson(brandId: string, lessonId: string) {
       pdfPath: true,
       textContent: true,
       _count: { select: { orgResources: true } },
+      // The course `kind` rides along for the same reason findOwnedCourse
+      // selects it: the caller cannot pick its nav-feature key without it.
+      module: { select: { course: { select: { kind: true } } } },
     },
   });
 }
@@ -580,7 +612,7 @@ export async function findLinkableLessons(
   const rows = await prisma.lesson.findMany({
     where: {
       id: { in: lessonIds },
-      module: { course: { brandId, published: true } },
+      module: { course: { brandId, published: true, kind: "COURSE" } },
     },
     select: {
       id: true,
@@ -624,7 +656,11 @@ export async function getLessonForPlayback(lessonId: string) {
       textContent: true,
       durationSec: true,
       _count: { select: { orgResources: true } },
-      module: { select: { course: { select: { brandId: true, published: true } } } },
+      module: {
+        select: {
+          course: { select: { brandId: true, published: true, kind: true } },
+        },
+      },
     },
   });
   if (!row) return null;

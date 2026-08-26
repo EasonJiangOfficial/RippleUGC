@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { DateField } from "@/components/ui/DateField";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/lib/toast-context";
 
@@ -135,7 +136,7 @@ export function AddPaymentModal({
       return;
     }
     if (!campaignId) {
-      toast.error("Select a campaign");
+      toast.error("Select a UGC deal");
       return;
     }
     if (!amount || Number.isNaN(parsedAmount) || parsedAmount <= 0) {
@@ -212,16 +213,16 @@ export function AddPaymentModal({
         </div>
 
         <div>
-          <label className={FIELD_LABEL_CLASS}>
-            Campaign
+          <label className="block text-xs font-medium text-themed-muted mb-1.5">
+            UGC Deal
           </label>
           <select
             value={campaignId}
             onChange={(e) => setCampaignId(e.target.value)}
-            className={SELECT_CLASS}
-            aria-label="Campaign"
+            className="glass-input w-full px-4 py-2.5 text-sm rounded-xl"
+            aria-label="UGC Deal"
           >
-            <option value="">Select campaign...</option>
+            <option value="">Select UGC deal...</option>
             {campaigns.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
@@ -268,11 +269,11 @@ export function AddPaymentModal({
           <label className={FIELD_LABEL_CLASS}>
             Payment date (optional)
           </label>
-          <Input
-            type="date"
+          <DateField
             value={date}
-            aria-label="Payment date"
-            onChange={(e) => setDate(e.target.value)}
+            onChange={setDate}
+            ariaLabel="Payment date"
+            placeholder="Today"
           />
           <p className="mt-1 text-body-sm text-themed-dim">
             Use this to backdate a payment you already made. Leave empty for

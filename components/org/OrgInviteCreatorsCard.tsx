@@ -56,25 +56,7 @@ import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
-import { cn } from "@/lib/utils";
-
-/**
- * The code/link field voice, inherited from the RETIRED
- * `components/org/InviteCodeBlock`.
- *
- * That component existed because TWO cards — the brand accordion and the
- * community always-open card — shared this exact block; both were replaced by
- * THIS one card, which left it with zero importers and a docblock naming two
- * files that no longer exist. A one-consumer "shared" extraction is an
- * invitation to build a third invite surface on it, so it was deleted here and
- * its treatment absorbed: micro-caps mono label, a hairline field plate at
- * radius 0, the identifier set in the mono data voice, and deliberately NO
- * accent — Klein is action, selection, focus and links, and a code you copy is
- * none of those (V2.1 § Color tokens).
- */
-const LABEL_CLASS = "mb-1.5 block font-mono text-micro uppercase text-themed-muted";
-const FIELD_CLASS =
-  "min-w-0 flex-1 truncate border border-themed bg-[var(--surface-secondary)] px-4 py-2.5 font-mono text-body-sm";
+import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 
 /** Which org's invite API this card talks to. */
 export type OrgInviteKind = "brand" | "community";
@@ -187,20 +169,20 @@ export function inviteStatusBadge(invite: OrgInvite): StatusBadge {
   if (invite.status === "ACCEPTED") {
     return {
       label: "Accepted",
-      className: "border-current text-[var(--color-success)]",
+      className: "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]",
       icon: CheckCircle2,
     };
   }
   if (invite.expired || invite.status === "EXPIRED") {
     return {
       label: "Expired",
-      className: "border-current text-themed-dim",
+      className: "bg-[var(--surface-hover)] text-themed-muted",
       icon: XCircle,
     };
   }
   return {
     label: "Pending",
-    className: "border-current text-[var(--color-warning)]",
+    className: "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]",
     icon: Clock,
   };
 }
@@ -238,6 +220,7 @@ export function OrgInviteCreatorsCard({
   const [inviting, setInviting] = useState(false);
   const [inviteError, setInviteError] = useState("");
   const [inviteSuccess, setInviteSuccess] = useState("");
+  const armTimeout = useUnmountSafeTimeout();
   const [codeCopied, setCodeCopied] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
 
@@ -311,7 +294,7 @@ export function OrgInviteCreatorsCard({
       setInviteEmail("");
       load();
       onInvited?.();
-      setTimeout(() => setInviteSuccess(""), 4000);
+      armTimeout(() => setInviteSuccess(""), 4000);
     } catch {
       setInviteError("Network error");
     } finally {
@@ -323,7 +306,7 @@ export function OrgInviteCreatorsCard({
     if (!inviteCode) return;
     await navigator.clipboard.writeText(inviteCode);
     setCodeCopied(true);
-    setTimeout(() => setCodeCopied(false), 1500);
+    armTimeout(() => setCodeCopied(false), 1500);
   };
 
   /** Server-mirroring gate for the rotate control (see the file header). */
@@ -354,16 +337,18 @@ export function OrgInviteCreatorsCard({
     <div className="space-y-6">
       {/* Invite creators — code + link + email */}
       <GlassCard>
-        <div className="mb-6 flex items-center gap-3 border-b border-themed pb-4">
-          <UserPlus className="h-5 w-5 text-[var(--color-primary)]" />
-          <h2 className="text-heading-3 text-themed">Invite creators</h2>
+        <div className="mb-6 flex items-start gap-2.5 border-b border-themed pb-4">
+          <UserPlus className="h-4 w-4 text-themed-dim" />
+          <h2 className="text-body-sm text-themed">
+            Invite creators
+          </h2>
         </div>
 
         {/* Invite code */}
         <div>
           <label className={LABEL_CLASS}>Invite Code</label>
           <div className="flex flex-wrap items-center gap-2">
-            <code className={cn(FIELD_CLASS, "text-themed")}>
+            <code className="min-w-0 flex-1 truncate rounded-lg border border-themed bg-[var(--surface-hover)] px-4 py-2.5 font-mono text-sm text-themed-muted">
               {inviteCode ?? "—"}
             </code>
             <Button
@@ -404,7 +389,7 @@ export function OrgInviteCreatorsCard({
           <div className="mt-4">
             <label className={LABEL_CLASS}>Invite Link</label>
             <div className="flex flex-wrap items-center gap-2">
-              <div className={cn(FIELD_CLASS, "text-themed-muted")}>
+              <div className="min-w-0 flex-1 truncate rounded-lg border border-themed bg-[var(--surface-hover)] px-4 py-2.5 font-mono text-sm text-themed-muted">
                 {inviteLink}
               </div>
               <Button
@@ -444,12 +429,12 @@ export function OrgInviteCreatorsCard({
             </Button>
           </form>
           {inviteError && (
-            <p className="mt-2 text-body-sm text-[var(--color-danger)]">
+            <p className="mt-2 text-sm text-[var(--color-danger)]">
               {inviteError}
             </p>
           )}
           {inviteSuccess && (
-            <p className="mt-2 text-body-sm text-[var(--color-success)]">
+            <p className="mt-2 text-sm text-[var(--color-success)]">
               {inviteSuccess}
             </p>
           )}
@@ -465,9 +450,9 @@ export function OrgInviteCreatorsCard({
 
       {/* Sent invites — the brand side had NO way to see a pending invite. */}
       <GlassCard>
-        <div className="mb-6 flex items-center gap-3 border-b border-themed pb-4">
-          <Users className="h-5 w-5 text-[var(--color-primary)]" />
-          <h2 className="text-heading-3 text-themed">Invites</h2>
+        <div className="mb-6 flex items-start gap-2.5 border-b border-themed pb-4">
+          <Users className="h-4 w-4 text-themed-dim" />
+          <h2 className="text-body-sm text-themed">Invites</h2>
         </div>
 
         {loading ? (
@@ -499,7 +484,7 @@ export function OrgInviteCreatorsCard({
                   key={invite.id}
                   className="flex flex-wrap items-center gap-4 border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3"
                 >
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center border border-[var(--accent-fill-border)] bg-[var(--accent-fill)] font-mono text-body-sm font-medium text-[var(--accent-fill-label)]">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-full border border-themed bg-[var(--surface-hover)] text-caption text-themed-muted">
                     {invite.email[0]?.toUpperCase()}
                   </div>
                   <div className="min-w-0 flex-1">

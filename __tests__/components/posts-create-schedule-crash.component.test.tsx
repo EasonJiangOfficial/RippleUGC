@@ -204,8 +204,12 @@ async function walkToScheduleStep(caption: string) {
   // SINGLE plan flow.
   fireEvent.click(screen.getByText("Just one"));
   await flush();
-  // reference (and, on the epic, assets) never block → caption
-  await advanceToStep("What does this post say?");
+  // The count screen (owner, 2026-08-20). These walks are the SINGLE flow.
+  fireEvent.click(screen.getByText("Just one"));
+  await flush();
+  // reference (optional, never blocks) → caption
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  await flush();
   if (caption) {
     fireEvent.change(screen.getByLabelText("Caption"), { target: { value: caption } });
     await flush();
@@ -242,12 +246,19 @@ async function walkToPlatformsStep(caption: string) {
   // SINGLE plan flow.
   fireEvent.click(screen.getByText("Just one"));
   await flush();
-  await advanceToStep("What does this post say?");
+  // The count screen (owner, 2026-08-20). These walks are the SINGLE flow.
+  fireEvent.click(screen.getByText("Just one"));
+  await flush();
+  // reference → caption. Optional, never blocks.
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  await flush();
   if (caption) {
     fireEvent.change(screen.getByLabelText("Caption"), { target: { value: caption } });
     await flush();
   }
-  await advanceToStep("Where should it post?");
+  // caption → platforms
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  await flush();
 }
 
 describe("/posts/create · scheduling to YouTube with no caption", () => {

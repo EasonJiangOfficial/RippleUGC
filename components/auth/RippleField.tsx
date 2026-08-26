@@ -46,35 +46,28 @@ const GAP = 1;
 const MAX_DROPS = 14;
 const POINTER_THROTTLE_MS = 160;
 /**
- * A <canvas> cannot take a `var()`, so the two display-surface colours are
- * READ OFF the document element once per mount and the literals below are only
- * the fallback for when they cannot be (SSR, jsdom, a stylesheet that has not
- * applied yet). They are `--loud` and `--loud-link`; before `--loud-link`
- * existed this file held the only copy of that value with no way to name it,
- * which is exactly how a copy drifts.
+ * The field ground. Was a hardcoded `#ffffff`, which painted a WHITE panel
+ * beside the dark auth column in the dark theme — the one surface in the app
+ * that did not flip. Read from the token instead, next to `--color-primary`,
+ * which this file already reads the same way.
+ *
+ * ponytail: read once per resize, not per frame (getComputedStyle in a
+ * requestAnimationFrame loop is a layout read every 16ms). Re-read is driven by
+ * a MutationObserver on the `<html>` class list instead. That is not a
+ * convenience for a theme toggle — it is the correctness fix for a MOUNT RACE:
+ * ThemeProvider adds the `dark` class in its own effect, which lands AFTER this
+ * canvas mounts, so a single read at mount returned the LIGHT `--surface`
+ * (#f8f9fa) and painted a white slab beside the dark auth form forever. Any
+ * later class change (theme flip) repaints through the same path.
  */
-const FIELD_BG_FALLBACK = "#0C1428";
-const RIPPLE_RGB_FALLBACK = "124, 150, 255";
+const FIELD_BG_FALLBACK = "#ffffff";
 
-/** Read a custom property off <html>; "" when unset or unavailable. */
-function readToken(name: string): string {
-  if (typeof window === "undefined" || !window.getComputedStyle) return "";
-  try {
-    return window
-      .getComputedStyle(document.documentElement)
-      .getPropertyValue(name)
-      .trim();
-  } catch {
-    return "";
-  }
-}
-
-/** `#7C96FF` → `"124, 150, 255"`, so the canvas can spend it at any alpha. */
-function hexToRgbTriplet(hex: string): string | null {
-  const m = /^#([0-9a-f]{6})$/i.exec(hex);
-  if (!m) return null;
-  const n = parseInt(m[1], 16);
-  return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`;
+function readFieldBg(): string {
+  return (
+    getComputedStyle(document.documentElement)
+      .getPropertyValue("--surface")
+      .trim() || FIELD_BG_FALLBACK
+  );
 }
 /** A crest below this height is invisible — the fade-out death threshold. */
 const MIN_VISIBLE = 0.012;
@@ -143,9 +136,13 @@ export function RippleField({ className }: { className?: string }) {
     let h = 0;
     let cols = 0;
     let rows = 0;
+    let rippleRgb = readRippleRgb();
+    let fieldBg = readFieldBg();
     let height: Float32Array = new Float32Array(0);
 
     const resize = () => {
+      rippleRgb = readRippleRgb();
+      fieldBg = readFieldBg();
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       w = canvas.clientWidth;
       h = canvas.clientHeight;
@@ -253,7 +250,15 @@ export function RippleField({ className }: { className?: string }) {
       };
       paintStatic();
       window.addEventListener("resize", paintStatic);
-      return () => window.removeEventListener("resize", paintStatic);
+      const themeObserver = new MutationObserver(paintStatic);
+      themeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["class"],
+      });
+      return () => {
+        themeObserver.disconnect();
+        window.removeEventListener("resize", paintStatic);
+      };
     }
 
     const drops: Drop[] = [];
@@ -351,8 +356,21 @@ export function RippleField({ className }: { className?: string }) {
 
     window.addEventListener("resize", resize);
 
+    // The theme class lands on <html> after this canvas mounts; re-read the
+    // tokens whenever it changes so the next frame paints the right ground.
+    const readTheme = () => {
+      rippleRgb = readRippleRgb();
+      fieldBg = readFieldBg();
+    };
+    const themeObserver = new MutationObserver(readTheme);
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+
     return () => {
       running = false;
+      themeObserver.disconnect();
       cancelAnimationFrame(raf);
       window.clearTimeout(spawnTimer);
       canvas.removeEventListener("pointermove", onPointerMove);
@@ -364,11 +382,7 @@ export function RippleField({ className }: { className?: string }) {
 
   return (
     <div
-      className="relative h-full w-full overflow-hidden"
-      // The DOM half needs no fallback — this is plain CSS and resolves the
-      // token directly, so the panel is the display fill even before (or
-      // without) a 2D context.
-      style={{ backgroundColor: "var(--loud)" }}
+      className="relative h-full w-full overflow-hidden bg-[var(--surface)]"
     >
       <canvas
         ref={canvasRef}

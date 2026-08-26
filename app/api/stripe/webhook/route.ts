@@ -4,9 +4,8 @@
  *
  * Events handled:
  *  - checkout.session.completed     → activate paid plan (subscription) OR
- *                                     reconcile a LEGACY Portfolio one-time
- *                                     payment (the portfolio is free now — no
- *                                     new such session can be created)
+ *                                     legacy Portfolio one-time payment (now
+ *                                     auto-refunded + granted free)
  *  - invoice.paid                   → renew PRO
  *  - customer.subscription.deleted  → downgrade to FREE
  *  - customer.subscription.updated  → handle plan changes / cancellations
@@ -72,15 +71,21 @@ import {
 import { handleEscrowConnectTransferReversed } from "@/lib/escrow/connect-webhook";
 
 /**
- * Reconcile a LEGACY one-time portfolio payment. Idempotent — `markPaid` no-ops
- * if `paidAt` is already set. If the portfolio was taken down, enqueue a
- * REGENERATION job so the worker redeploys it to restore the site.
+ * Handle a one-time portfolio payment.
  *
- * The portfolio has been free on every plan since 2026-08-08 and nothing in the
- * tree opens a portfolio Checkout session any more, so this handler only ever
- * sees a session created BEFORE that change (in-flight, delayed async payment,
- * or a Stripe redelivery). It is kept precisely so such a payment is recorded
- * against its row instead of being dropped on the floor.
+ * The $50 charge was removed on 2026-08-20 — no route creates a portfolio
+ * Checkout session any more. This handler is kept for exactly one cohort: a
+ * creator who was ALREADY on Stripe's hosted checkout page when that deploy
+ * landed. Their session is still live on Stripe's side, so they can still pay.
+ * `isPortfolioFreeForEmail` now answers true for everyone, so the entitled-owner
+ * branch below catches every such payment, refunds it automatically, and grants
+ * the portfolio for free with `paidAt` left null. Nobody is left charged and
+ * nobody is left with an unrestored site.
+ *
+ * Idempotent — `markPaid` no-ops if `paidAt` is already set. Historical rows
+ * that really were charged keep their `paidAt` + `stripePaymentIntentId`; we do
+ * not backfill or clear them, which is what keeps the refund/dispute matching
+ * below able to tell a real reversal from a free grant.
  */
 async function handlePortfolioPayment(
   session: Stripe.Checkout.Session,
@@ -126,9 +131,9 @@ async function handlePortfolioPayment(
 
   // A session-id mismatch with the stored `stripeCheckoutSessionId` is NOT a
   // reason to drop a genuinely-paid session: the /checkout route overwrites
-  // that column on every new Checkout attempt (checkout/route.ts:84-87), so a
-  // user who opens a second Checkout and then pays the FIRST one would have the
-  // first (paid) session rejected — silently losing a real $50 payment with no
+  // that column on every new Checkout attempt (the now-deleted checkout route), so a
+  // user who opened a second Checkout and then paid the FIRST one would have the
+  // first (paid) session rejected — silently losing a real payment with no
   // reconciliation cron. We trust the signature-verified event + paid status +
   // metadata.portfolioId binding (matched on the EVENT, not only the stored
   // session id). Log the mismatch for audit, but still honor the payment.
@@ -141,26 +146,44 @@ async function handlePortfolioPayment(
     );
   }
 
-  // ⚠️ THE AUTO-REFUND BRANCH THAT USED TO SIT HERE IS GONE, ON PURPOSE.
-  //
-  // It refunded any portfolio charge whose owner was entitled to a free
-  // portfolio, then granted the site free with `paidAt` left null. Since
-  // 2026-08-08 EVERY owner is entitled (lib/portfolio/entitlement.ts), so that
-  // branch would now refund 100% of portfolio charges — turning "we stopped
-  // selling this" into "our webhook silently refunds real money", which is an
-  // owner decision, not a code one. It would also leave the paid row with
-  // `paidAt: null`, i.e. indistinguishable from a never-charged free grant, and
-  // that is exactly the state `alertPlatformChargeReversal` reads to suppress
-  // reversal alerts — so a genuine later chargeback would have gone unnoticed.
-  //
-  // What reaches this function now is only an IN-FLIGHT or REPLAYED session
-  // from before the charge was removed (nothing in the tree opens a portfolio
-  // Checkout session any more — the $50 routes were deleted/repurposed).
-  // Honour it: `markPaid` records `paidAt` + `stripePaymentIntentId` so the
-  // payment is reconciled rather than orphaned, and the row still ends up
-  // PAID — the same permanent state a free grant produces, so a customer who
-  // paid is never left worse off than one who did not. Refunds for
-  // already-charged accounts are a deliberate operator action.
+  // EVERY owner is entitled now, so this branch is the one that runs for an
+  // in-flight session paid after the charge was removed. Don't keep the money —
+  // refund it and grant the portfolio free (PAID, paidAt null), never markPaid.
+  if (await isPortfolioFreeForEmail(existing.email)) {
+    const pi =
+      typeof session.payment_intent === "string"
+        ? session.payment_intent
+        : (session.payment_intent?.id ?? null);
+    if (pi) {
+      try {
+        await stripe.refunds.create({ payment_intent: pi });
+      } catch (e) {
+        console.error(
+          `[stripe/webhook] portfolio ${portfolioId} entitled-owner refund failed`,
+          e,
+        );
+      }
+      // B2: stamp the refunded PI on the row (paidAt stays null via
+      // markPortfolioPaidFree) so the subsequent `charge.refunded` webhook can
+      // match this portfolio and recognise it as the INTENTIONAL refund we just
+      // issued — suppressing a false-positive reversal alert. Best-effort: a
+      // failed stamp only costs a benign alert, never the webhook.
+      await prisma.portfolio
+        .update({
+          where: { id: portfolioId },
+          data: { stripePaymentIntentId: pi },
+        })
+        .catch((e) => {
+          console.error(
+            `[stripe/webhook] portfolio ${portfolioId} refund PI stamp failed`,
+            e,
+          );
+        });
+    }
+    await markPortfolioPaidFree(portfolioId);
+    return;
+  }
+
   const result = await markPaid({
     portfolioId,
     stripeCheckoutSessionId: session.id,
@@ -241,22 +264,6 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
     ? new Date(subscription.cancel_at * 1000)
     : null;
 
-  // `preserveUltra` USED TO LIVE HERE and is deliberately GONE (spec Q17 §2,
-  // which names it as dead code once the tier is deleted). It was
-  // `user.plan === "ULTRA" && plan !== "ULTRA"`, and it suppressed the `plan`
-  // write so a renewal event on a legacy PRO/MAX subscription could not clobber
-  // an operator-granted ULTRA back down to the tier they were leaving.
-  //
-  // Removing it is safe because there is nothing left for it to protect:
-  // production holds 0 ULTRA rows (verified read-only 2026-07-31), and
-  // 20260731140000_delete_ultra_plan_tier rewrites any that appear before deploy
-  // to MAX. `planForPriceId` no longer returns ULTRA either, so the second half
-  // of the old condition could never be false anyway.
-  // The REAL billed amount, straight off the price already on this payload —
-  // no extra Stripe call. `stripePriceId` says WHICH price; this says HOW MUCH,
-  // which is the only thing that can price a grandfathered subscriber correctly
-  // (spec P4 leaves them on retired prices forever). See lib/pricing-revenue.ts.
-  const billed = subscriptionBilledAmount(subscription);
   await prisma.user.update({
     where: { id: user.id },
     data: {
@@ -429,60 +436,53 @@ async function deactivatePro(customerId: string, subscriptionId: string) {
 /**
  * ═══ THE VA-WARMUP ADD-ON BRANCH USED TO LIVE HERE — DELETED 2026-08-08 ══════
  *
- * `handleWarmupSubscriptionEvent(customerId, subscription, intent, opts)`
- * intercepted every subscription event whose price was the warmup add-on
- * (`isWarmupPriceId`) and routed it to `WarmupEntitlement` instead of the plan:
- * activate on checkout/created/invoice.paid (gated by
- * `shouldActivateWarmupEntitlement`, which rejected an incomplete/unpaid sub and
- * an unsettled async checkout), deactivate on canceled/unpaid/deleted. It
- * returned `true` for ANY warmup price so the caller SKIPPED the plan path.
- *
- * The whole in-app warmup product was deleted with ZERO active add-on
- * subscriptions and ZERO `WarmupEntitlement` rows in production, so there is no
- * live subscription left for it to intercept.
- *
- * WHAT A STALE REDELIVERY DOES NOW — deliberately, and it is safe:
- *   · activate-shaped events fall through to `activatePro`, whose
- *     `planForPriceId(priceId)` returns null for a retired warmup price → it
- *     records a `STRIPE_UNMAPPED_PRICE_ID` ERROR alert and returns WITHOUT
- *     touching the org's plan. An alert is the correct, observable outcome.
- *   · deactivate-shaped events fall through to `deactivatePro`, which only acts
- *     when the event's subscription id MATCHES the user's stored
- *     `stripeSubscriptionId`. A warmup sub is never that id, so it logs and
- *     skips. No paying org can be downgraded by a dead add-on.
- *
- * Do NOT re-add a warmup branch here. "Warmup" is the partner's phone farm now —
- * external fulfilment on the premium credit rail, with no Stripe product of its
- * own. See the tombstone in lib/posts/warmup-gate.ts.
+ * `intent` selects activate (created/updated-active/invoice.paid) vs deactivate
+ * (updated-canceled/unpaid, deleted).
  */
+async function handleWarmupSubscriptionEvent(
+  customerId: string,
+  subscription: Stripe.Subscription,
+  intent: "activate" | "deactivate",
+  opts?: { fromCheckout?: { paymentStatus: Stripe.Checkout.Session["payment_status"] } },
+): Promise<boolean> {
+  const priceId = subscriptionPriceId(subscription);
+  if (!isWarmupPriceId(priceId)) return false;
 
-/**
- * ═══ THE ULTRA DOUBLE-BILLING GUARD USED TO LIVE HERE — DELETED (spec Q17) ══
- *
- * Removed as one unit: `ULTRA_DOUBLE_BILL_BILLABLE_STATUSES`,
- * `isAlreadyCanceledStripeError`, `isRetryableStripeCancelError`,
- * `neutralizeUltraLegacyCheckoutSub`, and the four call sites that ran it ahead
- * of `activatePro` (checkout.session.completed, checkout.session
- * .async_payment_succeeded, customer.subscription.created/updated, and
- * invoice.payment_succeeded).
- *
- * WHAT IT DID: a creator could open a self-serve PRO/MAX Checkout BEFORE their
- * Ultra application was approved and complete it AFTER. Approval had already
- * cancelled the subs that existed at approval time, so it never saw this new
- * one; `activatePro` would then keep plan=ULTRA (via `preserveUltra`) while
- * recording the new live PRO/MAX sub, leaving the creator paying for Ultra AND
- * a self-serve tier. The guard cancelled that sub at the source.
- *
- * WHY IT IS GONE: every premise it rested on is. Spec Q17 deleted the ULTRA
- * tier, so `user.plan !== "ULTRA"` — its entry condition — is now unsatisfiable;
- * `preserveUltra` is gone from `activatePro`; and approval no longer cancels
- * anything, because a PRO/MAX subscription is exactly what pays for the managed
- * service now (see app/api/admin/ultra/applications/[id]/route.ts). A PRO/MAX
- * sub on an approved creator is no longer a double-bill — it is the bill.
- *
- * ⛔ Do not reinstate this against roster membership. Cancelling a rostered
- * creator's subscription would cancel the subscription that entitles them.
- */
+  if (intent === "activate") {
+    // MONEY-SAFETY: only ACTIVATE the entitlement for a genuinely LIVE, settled
+    // subscription. The predicate (see shouldActivateWarmupEntitlement) rejects
+    // an incomplete/incomplete_expired/unpaid/past_due sub and an unsettled
+    // async checkout — flipping the entitlement ON for any of those would hand
+    // out unpaid warmup.
+    if (
+      shouldActivateWarmupEntitlement(
+        subscription.status,
+        opts?.fromCheckout?.paymentStatus,
+      )
+    ) {
+      await activateWarmupEntitlement(customerId, {
+        stripeSubscriptionId: subscription.id,
+        stripePriceId: priceId as string,
+        currentPeriodEnd: subscriptionPeriodEnd(subscription),
+        // FRESHNESS KEY for the out-of-order guard — the sub's `created` (Unix
+        // seconds, always present on Stripe.Subscription) is interval-safe where
+        // currentPeriodEnd is not (an older annual sub can outlast a newer monthly).
+        subscriptionCreatedAt: new Date(subscription.created * 1000),
+      });
+    } else {
+      console.warn(
+        `[stripe/webhook] warmup activate SKIPPED for customer ${customerId} sub ${subscription.id} — status=${subscription.status}, checkoutPaymentStatus=${opts?.fromCheckout?.paymentStatus ?? "n/a"} (not a live, settled subscription)`,
+      );
+    }
+  } else {
+    await deactivateWarmupEntitlement(customerId, subscription.id);
+  }
+  // ALWAYS true for a warmup price so the caller SKIPS the plan path — even when
+  // we intentionally did NOT activate. A warmup price must never fall through to
+  // activatePro (nor fire an "unmapped price id" alert).
+  return true;
+}
+
 
 /**
  * S3 — retrieve the LIVE subscription for a lane that must branch on the
@@ -877,8 +877,8 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
     case "checkout.session.completed": {
       const session = event.data.object as Stripe.Checkout.Session;
 
-      // Portfolio Maker — LEGACY one-time payment (mode: "payment"). No new
-      // session of this kind can be created; see handlePortfolioPayment.
+      // Portfolio Maker — legacy one-time payment (mode: "payment"). No route
+      // creates these any more; in-flight sessions are refunded + granted free.
       if (
         session.mode === "payment" &&
         session.metadata?.kind === "portfolio"
@@ -899,6 +899,19 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
       const subscription = await stripe.subscriptions.retrieve(
         session.subscription as string,
       );
+      // VA-warmup add-on checkout → entitlement, NOT a plan change. Pass the
+      // session payment_status so a not-yet-settled async checkout can't
+      // activate the entitlement before the money lands.
+      if (
+        await handleWarmupSubscriptionEvent(
+          session.customer as string,
+          subscription,
+          "activate",
+          { fromCheckout: { paymentStatus: session.payment_status } },
+        )
+      ) {
+        break;
+      }
       await activatePro(session.customer as string, subscription);
       break;
     }
@@ -933,6 +946,16 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
       const subscription = await stripe.subscriptions.retrieve(
         session.subscription as string,
       );
+      if (
+        await handleWarmupSubscriptionEvent(
+          session.customer as string,
+          subscription,
+          "activate",
+          { fromCheckout: { paymentStatus: session.payment_status } },
+        )
+      ) {
+        break;
+      }
       await activatePro(session.customer as string, subscription);
       break;
     }
@@ -955,6 +978,15 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
         subscription.status === "active" ||
         subscription.status === "trialing"
       ) {
+        if (
+          await handleWarmupSubscriptionEvent(
+            subscription.customer as string,
+            subscription,
+            "activate",
+          )
+        ) {
+          break;
+        }
         await activatePro(subscription.customer as string, subscription);
       }
       break;
@@ -997,6 +1029,16 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
         console.warn(
           `[stripe/webhook] invoice.paid for customer ${invoice.customer} on subscription ${subscription.id} status=${subscription.status} — not active/trialing, skipping re-activation`,
         );
+        break;
+      }
+      // Warmup add-on renewal → refresh the entitlement, not the plan.
+      if (
+        await handleWarmupSubscriptionEvent(
+          invoice.customer as string,
+          subscription,
+          "activate",
+        )
+      ) {
         break;
       }
       await activatePro(invoice.customer as string, subscription);

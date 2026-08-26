@@ -435,7 +435,7 @@ export function ReviewLinkShare({
             onClick={(e) => e.stopPropagation()}
             onKeyDown={stopKeys}
             data-testid="review-link-url"
-            className="inline-flex items-center gap-1 rounded text-[10px] font-medium text-[var(--color-primary)] hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+            className="inline-flex items-center gap-1 rounded text-[10px] font-medium text-[var(--link)] hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] dark:text-[var(--link)]"
           >
             <Link2 className="w-3 h-3 shrink-0" aria-hidden="true" />
             <span className="whitespace-nowrap">Review link</span>
@@ -466,7 +466,7 @@ export function ReviewLinkShare({
           //
           // Never removed from the DOM and never `pointer-events: none`, so it
           // keeps its place in the tab order whichever branch applies.
-          className={`inline-flex shrink-0 items-center gap-1 rounded p-1 text-[10px] font-medium text-themed-dim transition-opacity duration-150 hover:bg-black/5 hover:text-themed focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] dark:hover:bg-white/10 ${
+          className={`inline-flex shrink-0 items-center gap-1 rounded p-1 text-[10px] font-medium text-themed-dim transition-opacity duration-150 hover:bg-black/5 hover:text-themed focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] dark:hover:bg-white/10 ${
             hoverReveal
               ? "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
               : ""
@@ -542,16 +542,16 @@ export function ReviewLinkShare({
       disabled={minting}
       aria-busy={minting || undefined}
       data-testid="review-link-regenerate"
-      className="inline-flex w-fit items-center gap-1.5 rounded-md border border-themed bg-[var(--surface)] px-2 py-1 text-xs font-medium text-themed transition-colors hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] disabled:opacity-60 dark:hover:bg-white/10"
+      className="inline-flex w-fit items-center gap-1.5 rounded-md border border-themed bg-[var(--surface)] px-2 py-1 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:opacity-60"
     >
-      <Link2 className="h-3.5 w-3.5 shrink-0 text-[var(--color-primary)]" aria-hidden="true" />
+      <Link2 className="h-3.5 w-3.5 shrink-0 text-[var(--link)]" aria-hidden="true" />
       <span>{minting ? "Getting a link…" : "Get a new link"}</span>
     </button>
   ) : null;
 
   const mintError = mintFailed ? (
     <p className="text-xs text-[var(--color-warning)]">
-      Couldn&apos;t generate a link just now. Try again.
+      Couldn&apos;t generate a link just now — try again.
     </p>
   ) : null;
 
@@ -581,7 +581,7 @@ export function ReviewLinkShare({
                 it by design, so telling the creator to regenerate would be the
                 same dangling advice this repair removed everywhere else. */}
             {revoked
-              ? "This link was switched off and no longer opens. Only the brand can turn it back on."
+              ? "This link was switched off and no longer opens. Get a new one to share this video again."
               : "Links last 7 days. Get a new one to share this video again."}
           </p>
         )}
@@ -605,8 +605,8 @@ export function ReviewLinkShare({
         </span>
         {!compact && (
           <p className="text-xs text-themed-dim">
-            A reviewer link is created automatically when a video is attached to
-            this row. This one hasn&apos;t been given one yet.
+            A reviewer link is created automatically when a video is attached.
+            This one hasn&apos;t been given one yet.
           </p>
         )}
         {!compact && regenerate}
@@ -624,8 +624,12 @@ export function ReviewLinkShare({
     >
       {!compact && (
         <div className="flex items-center gap-1.5 text-xs font-medium text-themed">
-          <Link2 className="h-3.5 w-3.5 text-[var(--color-primary)]" aria-hidden="true" />
-          <span>Brand review link</span>
+          <Link2 className="h-3.5 w-3.5 text-[var(--link)]" aria-hidden="true" />
+          {/* NOT "Brand review link". Owner 2026-08-19: the link "is not tied
+              to the community or brand the editor is apart of it's on the
+              creator to send it to whoever". Naming it after the brand told
+              creators it was scoped to one, which it never was. */}
+          <span>Review link</span>
         </div>
       )}
 
@@ -640,12 +644,12 @@ export function ReviewLinkShare({
           copies. Capping it keeps the pair reading as one control. */}
       <div
         data-testid="review-link-field"
-        className={`group flex items-center gap-2 min-w-0 w-full rounded-md bg-black/5 pr-1 transition-colors focus-within:bg-black/[0.07] dark:bg-white/5 dark:focus-within:bg-white/10 ${
+        className={`group flex items-center gap-2 min-w-0 w-full rounded-md bg-[var(--surface-secondary)] pr-1 transition-colors focus-within:bg-[var(--surface-hover)] ${
           compact ? "max-w-xl" : ""
         }`}
       >
         <Link2
-          className="ml-2 h-3.5 w-3.5 shrink-0 text-[var(--color-primary)]"
+          className="ml-2 h-3.5 w-3.5 shrink-0 text-[var(--link)]"
           aria-hidden="true"
         />
         {/* THE URL IS A REAL LINK. The owner: "so a creator can just click on
@@ -673,7 +677,7 @@ export function ReviewLinkShare({
           // field reads as inert text, not as something to click. The dotted
           // rule is the cheapest honest signal that it is interactive without
           // turning a 60-character token into a loud blue banner.
-          className="flex-1 min-w-0 truncate rounded-md py-1 font-mono text-[11px] leading-5 text-themed-muted underline decoration-dotted decoration-1 underline-offset-2 transition-colors hover:text-[var(--color-primary)] hover:decoration-solid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+          className="flex-1 min-w-0 truncate rounded-md py-1 font-mono text-[11px] leading-5 text-themed-muted underline decoration-dotted decoration-1 underline-offset-2 transition-colors hover:text-[var(--link)] hover:decoration-solid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] dark:hover:text-[var(--link)]"
         >
           {url}
         </a>
@@ -692,7 +696,7 @@ export function ReviewLinkShare({
           // none`, so it stays in the tab order and keeps its accessible name
           // whichever branch applies — invisible is a paint state here, not an
           // existence state.
-          className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border border-themed bg-[var(--surface)] px-2 py-1 text-xs font-medium text-themed transition-opacity duration-150 hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] dark:hover:bg-white/10 ${
+          className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border border-themed bg-[var(--surface)] px-2 py-1 text-xs font-medium text-themed transition-opacity duration-150 hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] dark:hover:bg-white/10 ${
             hoverReveal
               ? "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
               : ""
@@ -722,15 +726,16 @@ export function ReviewLinkShare({
 
       {failed && (
         <p className="w-full text-xs text-[var(--color-warning)]">
-          Couldn&apos;t copy automatically: the link is selected, press
+          Couldn&apos;t copy automatically — the link is selected, press
           &#8984;C.
         </p>
       )}
 
       {!compact && effective!.expiresAt && (
         <p className="text-xs text-themed-dim">
-          {expiryLabel(effective!.expiresAt!, Date.now())}. Anyone with this
-          link can watch the video and leave feedback.
+          {expiryLabel(effective!.expiresAt!, Date.now())}. Send it to
+          anyone. Whoever has this link can watch the video, approve it or
+          deny it, and leave you feedback.
         </p>
       )}
     </div>

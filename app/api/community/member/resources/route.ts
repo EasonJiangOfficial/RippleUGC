@@ -6,6 +6,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireCommunityMember } from "@/lib/community/member-access";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 import { listFolderContents } from "@/lib/org/resources";
 
 export async function GET(req: NextRequest) {
@@ -18,10 +19,13 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const { error } = await requireCommunityMember(communityId, {
+  const { memberId, error } = await requireCommunityMember(communityId, {
     block: "resources",
   });
   if (error) return error;
+
+  const disabled = await refuseHiddenNavFeature(communityId, memberId!, "resources");
+  if (disabled) return disabled;
 
   const rawFolderId = url.searchParams.get("folderId");
   const folderId = rawFolderId && rawFolderId.length > 0 ? rawFolderId : null;

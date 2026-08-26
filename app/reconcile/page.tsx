@@ -82,7 +82,7 @@ export default function ReconcilePage() {
       setKeep(new Set(byActivity.slice(0, body.campaignLimit).map((c) => c.id)));
     } catch (err) {
       setLoadError(
-        err instanceof Error ? err.message : "Could not load your campaigns.",
+        err instanceof Error ? err.message : "Could not load your UGC deals.",
       );
     } finally {
       setLoading(false);
@@ -159,7 +159,7 @@ export default function ReconcilePage() {
     return (
       <div className="min-h-[70vh] flex flex-col items-center justify-center gap-4 text-center px-4">
         <p className="text-sm text-themed-muted">
-          We couldn&apos;t load your campaigns. {loadError}
+          We couldn&apos;t load your UGC deals. {loadError}
         </p>
         <button
           type="button"
@@ -188,16 +188,16 @@ export default function ReconcilePage() {
           <h1 className="text-3xl sm:text-4xl font-bold text-themed tracking-tight leading-tight">
             Keep up to{" "}
             <span className="text-shimmer font-display italic font-normal">
-              {limit} campaign{limit === 1 ? "" : "s"}
+              {limit} UGC deal{limit === 1 ? "" : "s"}
             </span>
           </h1>
           <p className="mt-3 text-base text-themed-muted max-w-xl mx-auto leading-relaxed">
             You&apos;re now on{" "}
             <span className="text-themed font-medium">{planLabel}</span>, which
-            includes {limit} active campaign{limit === 1 ? "" : "s"}. You have{" "}
+            includes {limit} active UGC deal{limit === 1 ? "" : "s"}. You have{" "}
             {data.activeCount}. Pick the {limit} to keep. The rest are{" "}
             <span className="text-themed font-medium">archived, not deleted</span>
-            . Nothing is lost: archived campaigns keep all their posts and data,
+            . Nothing is lost: archived UGC deals keep all their posts and data,
             and are restored automatically if you upgrade again.
           </p>
         </motion.div>

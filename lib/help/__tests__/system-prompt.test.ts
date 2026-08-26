@@ -24,17 +24,13 @@ describe("HELP_SYSTEM_PROMPT", () => {
     expect(HELP_SYSTEM_PROMPT).not.toContain("30 uploads/day");
   });
 
-  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "states the trial is full Max
-  // access for 7 days", asserting the prompt promised "7 days of full Max
-  // access". Owner ruling: the trial is 5 posted videos with no time limit,
-  // and the prompt copy was rewritten to say exactly that — so this now pins
-  // the NEW claim, and also proves a reintroduced "7 days" fails here rather
-  // than silently drifting back in.
-  it("states the trial is 5 free posted videos with no time limit, not a day-based window", () => {
-    expect(HELP_SYSTEM_PROMPT).toContain("5 free posted videos");
-    expect(HELP_SYSTEM_PROMPT).toContain("NO time limit");
+  it("states the trial is five free posts with NO time limit", () => {
+    // ⚠️ UPDATED FOR THE OWNER RULING (2026-08-15). The support bot was the
+    // worst of the contradictions: it told live users about a 7-day trial the
+    // product had retired, so its answers actively misinformed.
+    expect(HELP_SYSTEM_PROMPT).toContain("5 free posts on full Max access");
+    expect(HELP_SYSTEM_PROMPT).toContain("THERE IS NO TIME LIMIT");
     expect(HELP_SYSTEM_PROMPT).not.toContain("7 days of full Max access");
-    expect(HELP_SYSTEM_PROMPT).not.toContain("7 days");
   });
 
   it("names the current marquee features", () => {
@@ -59,6 +55,14 @@ describe("HELP_SYSTEM_PROMPT", () => {
   it("keeps the concise-answer instruction and Feedback-tab fallback", () => {
     expect(HELP_SYSTEM_PROMPT).toContain("2-3 sentences");
     expect(HELP_SYSTEM_PROMPT).toContain("Feedback tab");
+  });
+
+  it("says the research agent can remove and detach, not only add", () => {
+    expect(HELP_SYSTEM_PROMPT).toMatch(/clear EMPTY rows/i);
+    expect(HELP_SYSTEM_PROMPT).toMatch(/EXISTING rows/i);
+    expect(HELP_SYSTEM_PROMPT).toMatch(/Add is not the only planner write/i);
+    expect(HELP_SYSTEM_PROMPT).toMatch(/confirm card/i);
+    expect(HELP_SYSTEM_PROMPT).toMatch(/Never say the research agent can only propose new rows/i);
   });
 });
 

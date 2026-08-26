@@ -465,13 +465,124 @@ export default function JoinCampaignWizardPage() {
   useEffect(() => {
     if (startedRef.current) return;
     startedRef.current = true;
-    loadPreview();
-    return () => {
-      // Invalidate any in-flight response and stop the actual network request.
-      loadGenerationRef.current += 1;
-      previewControllerRef.current?.abort();
-    };
-  }, [loadPreview]);
+
+    // NO unmount-cancel flag here, deliberately. `startedRef` already makes
+    // this preview run exactly once, so React's dev double-invoke (mount ->
+    // cleanup -> mount) never starts a second attempt. A cancel flag set by
+    // that first cleanup would therefore silence the ONLY attempt, and the
+    // wizard would sit on "Loading the campaign..." forever with no terminal
+    // state. Settling state after unmount is a no-op in React 19; a page that
+    // never leaves `loading` is not.
+    void (async () => {
+      const search = new URLSearchParams(window.location.search);
+      const masterId = search.get("master");
+      if (!masterId) {
+        setErrorMessage("No UGC deal was specified to join.");
+        setPhase("error");
+        return;
+      }
+      masterIdRef.current = masterId;
+
+      // ENTRY = read-only preview (ZERO writes). Seed the wizard from it.
+      let outcome;
+      try {
+        const res = await fetch(
+          `/api/campaigns/joinable/${encodeURIComponent(masterId)}`,
+        );
+        const body: unknown = await res.json().catch(() => null);
+        outcome = interpretPreviewResponse(res.ok, res.status, body);
+      } catch {
+        outcome = {
+          kind: "error" as const,
+          message: "Couldn't reach the server. Check your connection and retry.",
+        };
+      }
+      if (outcome.kind === "notCreator") {
+        setErrorMessage(outcome.message);
+        setPhase("notCreator");
+        return;
+      }
+      if (outcome.kind === "error") {
+        setErrorMessage(outcome.message);
+        setPhase("error");
+        return;
+      }
+
+      // ready — seed client-held state from the previewed master config, THEN
+      // restore any persisted wizard state (an OAuth round-trip resumes here).
+      const saved = readWizardConnectState(masterId);
+      const justConnected = normalizeReturnedPlatform(search.get("success"));
+      // A same-tab connect FAILURE returns with ?error=<code> (no ?success) —
+      // surface it on the connect step so the creator can retry (P2-2). The
+      // callback also appends ?platform=<slug> (post_for_me_failed only) and
+      // ?detail=<slug> — carry both so JoinStepConnect can render the SAME
+      // platform-aware copy the desktop-popup path gets, instead of always
+      // falling back to the generic message on this same-tab path.
+      const errorParam = search.get("error");
+      const errorPlatformParam = search.get("platform");
+      const errorDetailParam = search.get("detail");
+      // A same-tab SUCCESS may also carry ?notice=<code> (a plan downgrade such
+      // as trial_recycled) — thread it to the connect step so the wizard shows
+      // the downgrade instead of silently dropping it (D2).
+      const noticeParam = search.get("notice");
+
+      const restoredEdits = saved?.edits ?? {};
+      editsRef.current = { ...restoredEdits };
+      const connected = new Set<string>(
+        (saved?.connectedPlatforms ?? []).map((p) => p.toLowerCase()),
+      );
+      if (justConnected) connected.add(justConnected);
+      connectedPlatformsRef.current = connected;
+
+      // Re-apply the joiner's edits over the freshly-previewed master so later
+      // steps prefill from the edited values (the preview is re-fetched every
+      // mount; the edits are the client-held layer on top).
+      const seededCampaign =
+        Object.keys(restoredEdits).length > 0
+          ? parseWizardCampaign({ ...outcome.campaign, ...restoredEdits }) ??
+            outcome.campaign
+          : outcome.campaign;
+
+      const floor = joinFirstStep(outcome.brandSponsored);
+      // A same-tab connect return (success OR failure) lands on the connect
+      // step; otherwise restore the saved step (or the campaign's first step on
+      // a fresh entry).
+      const targetStep =
+        justConnected || errorParam
+          ? CONNECT_ACCOUNTS_STEP
+          : saved?.step ?? floor;
+
+      setCampaign(seededCampaign);
+      setBrandSponsored(outcome.brandSponsored);
+      setStep(Math.max(floor, clampCreateStep(targetStep)));
+      setJustConnectedPlatform(justConnected);
+      setConnectError(errorParam);
+      setConnectErrorPlatform(errorPlatformParam);
+      setConnectErrorDetail(errorDetailParam);
+      setConnectNotice(noticeParam);
+      setPhase("ready");
+
+      // Scrub the one-shot ?success / ?error / ?platform / ?detail / ?notice
+      // params so a manual refresh doesn't re-run the post-connect reconcile,
+      // re-show the failure, or re-show the notice (master stays so the
+      // wizard still resolves).
+      if (
+        search.get("success") ||
+        search.get("error") ||
+        search.get("platform") ||
+        search.get("detail") ||
+        search.get("notice")
+      ) {
+        const url = new URL(window.location.href);
+        url.searchParams.delete("success");
+        url.searchParams.delete("error");
+        url.searchParams.delete("platform");
+        url.searchParams.delete("detail");
+        url.searchParams.delete("notice");
+        window.history.replaceState({}, "", url.pathname + url.search);
+      }
+    })();
+  }, []);
 
   const goToStep = useCallback(
     (next: number) => {
@@ -638,11 +749,11 @@ export default function JoinCampaignWizardPage() {
 
   if (phase === "loading") {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[var(--background)]">
+      <div className="min-h-screen flex items-center justify-center bg-[var(--background)]">
         <div className="text-center">
           <Spinner size="lg" />
           <p className="mt-4 text-themed-muted text-sm animate-pulse">
-            Loading the campaign…
+            Loading the UGC deal…
           </p>
         </div>
       </div>
@@ -651,12 +762,12 @@ export default function JoinCampaignWizardPage() {
 
   if (phase === "capped") {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[var(--background)] px-4">
+      <div className="min-h-screen flex items-center justify-center bg-[var(--background)] px-4">
         <GlassCard className="w-full max-w-md p-8 text-center space-y-4">
-          <h1 className="text-xl font-bold text-themed">Campaign limit reached</h1>
+          <h1 className="text-xl font-bold text-themed">UGC Deal limit reached</h1>
           <p className="text-sm text-themed-muted">
-            You&apos;ve used every campaign your current plan allows. Upgrade to
-            join more, or archive a campaign you no longer need.
+            You&apos;ve used every UGC deal your current plan allows. Upgrade to
+            join more, or archive a UGC deal you no longer need.
           </p>
           <div className="flex gap-3 pt-2">
             <Button
@@ -664,7 +775,7 @@ export default function JoinCampaignWizardPage() {
               className="flex-1"
               onClick={() => router.push("/campaigns")}
             >
-              Back to campaigns
+              Back to UGC deals
             </Button>
             <Button
               variant="primary"
@@ -682,33 +793,34 @@ export default function JoinCampaignWizardPage() {
   if (phase === "notCreator" || phase === "error") {
     const isNotCreator = phase === "notCreator";
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[var(--background)] px-4">
+      <div className="min-h-screen flex items-center justify-center bg-[var(--background)] px-4">
         <GlassCard className="w-full max-w-md p-8 text-center space-y-4">
           <h1 className="text-xl font-bold text-themed">
             {isNotCreator ? "Creator account required" : "Couldn't join"}
           </h1>
           <p className="text-sm text-themed-muted">
             {errorMessage ||
-              "Something went wrong joining this campaign. Please try again."}
+              "Something went wrong joining this UGC deal. Please try again."}
           </p>
           <div className="flex gap-3 pt-2">
             <Button
-              variant="ghost"
+              variant={isNotCreator ? "primary" : "ghost"}
               className="flex-1"
               onClick={() => router.push("/campaigns")}
             >
-              Back to campaigns
+              Back to UGC deals
             </Button>
-            {/* Retry only for "error" (unknown/transient — timeout, network,
-                5xx). "notCreator" is a DEFINITIVE server answer; retrying it
-                would just repeat the same 403, so it only offers the way out. */}
+            {/* A load failure is often transient (offline, a slow API). Give it
+                a retry so the terminal state is recoverable instead of a dead
+                end. A 403 "creator account required" is not retryable, so that
+                phase keeps the single back button. */}
             {!isNotCreator && (
               <Button
                 variant="primary"
                 className="flex-1"
-                onClick={retryLoadPreview}
+                onClick={() => window.location.reload()}
               >
-                Retry
+                Try again
               </Button>
             )}
           </div>

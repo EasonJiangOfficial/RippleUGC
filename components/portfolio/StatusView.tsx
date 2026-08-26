@@ -31,8 +31,9 @@ interface StatusResponse {
 
 /**
  * Public status page body. Reads the magic-link `token` from the URL, polls
- * the generation status, and exposes the keep (free), regenerate and
- * custom-domain actions.
+ * the generation status, and exposes the keep-forever, regenerate and
+ * custom-domain actions. The portfolio is included free on every plan, so
+ * "keep" is a grant, not a purchase — nothing here shows a price.
  */
 export function StatusView({ token }: { token: string | null }) {
   const [data, setData] = useState<StatusResponse | null>(null);
@@ -115,32 +116,30 @@ function StatusBody({
   const [feedback, setFeedback] = useState("");
   const [actionMsg, setActionMsg] = useState<string | null>(null);
 
-  /**
-   * "Keep it forever" — FREE. The portfolio is included on every plan since
-   * 2026-08-08, so this opens no Stripe Checkout and there is no amount to
-   * show; it just makes the site permanent (and redeploys it if it had been
-   * taken down during the paid era). Refresh afterwards so the status card
-   * reflects the new PAID state without a manual reload.
-   */
   const keepForever = async (): Promise<void> => {
     if (!token) return;
     setBusy("keep");
     setActionMsg(null);
     try {
       const res = await fetch(
-        `/api/portfolio/${portfolio.id}/keep?token=${encodeURIComponent(token)}`,
+        `/api/portfolio/${portfolio.id}/keep-forever?token=${encodeURIComponent(token)}`,
         { method: "POST" },
       );
       const d = (await res.json().catch(() => ({}))) as {
-        free?: boolean;
-        kept?: boolean;
-        message?: string;
+        granted?: boolean;
+        restored?: boolean;
         error?: string;
       };
-      setActionMsg(
-        d.message ?? d.error ?? "Could not update your portfolio. Try again.",
-      );
-      if (d.kept) await onRefresh();
+      if (res.ok && d.granted) {
+        setActionMsg(
+          d.restored
+            ? "Your portfolio is yours to keep. We are putting it back online now."
+            : "Your portfolio is yours to keep, permanently.",
+        );
+        await onRefresh();
+      } else {
+        setActionMsg(d.error ?? "Could not keep your portfolio. Please try again.");
+      }
     } finally {
       setBusy(null);
     }
@@ -219,9 +218,10 @@ function StatusBody({
             era whose hourly sweep has not promoted it yet — and it must NOT
             read as a deadline to pay, because there is nothing to pay. */}
         {portfolio.status === "LIVE_TRIAL" && (
-          <div className="mt-4 flex items-center gap-2 border-l-2 border-[var(--color-success)] bg-[var(--surface-secondary)] px-4 py-3 text-body-sm text-themed-muted">
-            <Clock className="h-4 w-4 shrink-0" />
-            <span>Included free: keep it online below, no payment needed.</span>
+          <div className="mt-4 flex items-center gap-2 rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-4 py-3 text-sm text-[var(--color-warning)]">
+            <Clock className="h-4 w-4" />
+            {formatTrialRemaining(portfolio.trialMsRemaining)} in your free
+            preview
           </div>
         )}
       </div>
@@ -238,7 +238,7 @@ function StatusBody({
         </div>
       )}
 
-      {/* Keep it forever — free on every plan, no charge, no subscription. */}
+      {/* Keep it forever — free on every plan, no payment. */}
       {canManage &&
         (portfolio.status === "LIVE_TRIAL" ||
           portfolio.status === "TAKEN_DOWN") && (
@@ -248,21 +248,21 @@ function StatusBody({
                 ? "Restore your portfolio"
                 : "Keep it forever"}
             </h2>
-            <p className="mt-1.5 text-body-sm text-themed-muted">
-              Your portfolio is included free on every plan. No payment, no
-              subscription. It stays online permanently.
+            <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
+              Your portfolio is included on your plan. It costs nothing and it
+              stays online permanently.
             </p>
             <Button
               type="button"
-              size="sm"
               onClick={keepForever}
-              isLoading={busy === "keep"}
-              className="mt-4 w-full"
+              disabled={busy === "keep"}
+              className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-[var(--color-primary-foreground)] disabled:opacity-60"
             >
-              {portfolio.status === "TAKEN_DOWN"
-                ? "Put my portfolio back online"
-                : "Keep my portfolio online"}
-            </Button>
+              {busy === "keep" && (
+                <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
+              )}
+              Keep my portfolio
+            </button>
           </div>
         )}
 
@@ -678,7 +678,47 @@ function StatusHeader({
 }: {
   status: PublicPortfolioView["status"];
 }) {
-  const s = STATUS_TONE[status];
+  const map: Record<
+    PublicPortfolioView["status"],
+    { icon: React.ReactNode; title: string; body: string }
+  > = {
+    PENDING: {
+      icon: <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-[var(--color-primary)]" />,
+      title: "Queued",
+      body: "Your portfolio is in the queue. Generation starts shortly.",
+    },
+    GENERATING: {
+      icon: <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-[var(--color-primary)]" />,
+      title: "Building your portfolio",
+      body: "Our AI designer is crafting your site. This can take a few minutes.",
+    },
+    LIVE_TRIAL: {
+      icon: <CheckCircle2 className="h-6 w-6 text-[var(--color-success)]" />,
+      title: "Your portfolio is live",
+      body: "Included on your plan. Press keep to make it permanent.",
+    },
+    PAID: {
+      icon: <CheckCircle2 className="h-6 w-6 text-[var(--color-success)]" />,
+      title: "Portfolio active",
+      body: "Your portfolio is permanently online, free on your plan.",
+    },
+    GENERATION_FAILED: {
+      icon: <AlertTriangle className="h-6 w-6 text-[var(--color-danger)]" />,
+      title: "Generation hit a snag",
+      body: "We're on it. Our team will retry your portfolio automatically.",
+    },
+    TAKEN_DOWN: {
+      icon: <AlertTriangle className="h-6 w-6 text-[var(--color-warning)]" />,
+      title: "Portfolio taken down",
+      body: "Your preview ended before we made portfolios free. Restore it within 30 days at no cost.",
+    },
+    DELETED: {
+      icon: <AlertTriangle className="h-6 w-6 text-[var(--glass-text-dim)]" />,
+      title: "Portfolio removed",
+      body: "This portfolio is no longer available.",
+    },
+  };
+  const s = map[status];
   return (
     <div>
       <p

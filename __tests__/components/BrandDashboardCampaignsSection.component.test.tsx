@@ -144,7 +144,7 @@ describe("CampaignsSection · brand variant", () => {
     render(<CampaignsSection campaigns={brandCampaigns()} variant="brand" />);
     // Community-only cards are gone.
     expect(screen.queryByText("Brand breakdown")).toBeNull();
-    expect(screen.queryByText("Campaign leaderboard")).toBeNull();
+    expect(screen.queryByText("UGC Deal leaderboard")).toBeNull();
     expect(screen.queryByText("Views by brand members work with")).toBeNull();
     expect(screen.queryByText("Ranked, re-sortable")).toBeNull();
   });
@@ -152,7 +152,7 @@ describe("CampaignsSection · brand variant", () => {
   it("REWORDS the kept cards for a single campaign (no 'across all members / top 8' language)", () => {
     render(<CampaignsSection campaigns={brandCampaigns()} variant="brand" />);
     // Kept + reworded.
-    expect(screen.getByText("Campaign performance")).toBeInTheDocument();
+    expect(screen.getByText("UGC Deal performance")).toBeInTheDocument();
     expect(screen.getByText("Your creators")).toBeInTheDocument();
     // The single-campaign name appears in the lead subtitle.
     expect(
@@ -160,10 +160,10 @@ describe("CampaignsSection · brand variant", () => {
     ).toBeInTheDocument();
     // The community framing must NOT appear.
     expect(
-      screen.queryByText("Views per campaign across all members (top 8)"),
+      screen.queryByText("Views per UGC deal across all members (top 8)"),
     ).toBeNull();
     expect(screen.queryByText("Distinct creators placed in each")).toBeNull();
-    expect(screen.queryByText("Creators per campaign")).toBeNull();
+    expect(screen.queryByText("Creators per UGC deal")).toBeNull();
   });
 
   it("POPULATES the kept cards from the PlatformPost-backed bundle (real creator names, not empty)", () => {
@@ -172,7 +172,7 @@ describe("CampaignsSection · brand variant", () => {
     expect(screen.getAllByText("Alice").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Bob").length).toBeGreaterThan(0);
     // The community empty-state copy is absent (it's not empty).
-    expect(screen.queryByText("No campaign activity yet")).toBeNull();
+    expect(screen.queryByText("No UGC deal activity yet")).toBeNull();
     expect(screen.queryByText("No creators yet")).toBeNull();
   });
 
@@ -190,11 +190,11 @@ describe("CampaignsSection · brand variant", () => {
       },
     };
     render(<CampaignsSection campaigns={empty} variant="brand" />);
-    expect(screen.getByText("No campaign activity yet")).toBeInTheDocument();
+    expect(screen.getByText("No UGC deal activity yet")).toBeInTheDocument();
     expect(screen.getByText("No creators yet")).toBeInTheDocument();
     // Still no community-only cards.
     expect(screen.queryByText("Brand breakdown")).toBeNull();
-    expect(screen.queryByText("Campaign leaderboard")).toBeNull();
+    expect(screen.queryByText("UGC Deal leaderboard")).toBeNull();
   });
 });
 
@@ -203,13 +203,13 @@ describe("CampaignsSection · community variant is UNCHANGED", () => {
     render(<CampaignsSection campaigns={communityCampaigns()} />);
     // Campaign performance, Creators per campaign + Campaign leaderboard remain
     // with their exact subtitles.
-    expect(screen.getByText("Campaign performance")).toBeInTheDocument();
+    expect(screen.getByText("UGC Deal performance")).toBeInTheDocument();
     expect(
-      screen.getByText("Views per campaign across all members (top 8)"),
+      screen.getByText("Views per UGC deal across all members (top 8)"),
     ).toBeInTheDocument();
-    expect(screen.getByText("Creators per campaign")).toBeInTheDocument();
+    expect(screen.getByText("Creators per UGC deal")).toBeInTheDocument();
     expect(screen.getByText("Distinct creators placed in each")).toBeInTheDocument();
-    expect(screen.getByText("Campaign leaderboard")).toBeInTheDocument();
+    expect(screen.getByText("UGC Deal leaderboard")).toBeInTheDocument();
     expect(screen.getByText("Ranked, re-sortable")).toBeInTheDocument();
     // The Brand-breakdown card was removed (its slot reflowed away) — gone from
     // the community variant too, not just the brand variant.
@@ -223,6 +223,7 @@ describe("CampaignsSection · community variant is UNCHANGED", () => {
 describe("ContentSection · videos-per-platform tile", () => {
   it("brand variant renders the videos-by-platform COUNT tile", () => {
     render(<ContentSection content={content()} variant="brand" />);
+    expect(screen.getByText("Views by platform")).toBeInTheDocument();
     expect(screen.getByText("Videos by platform")).toBeInTheDocument();
     expect(screen.getByText("Posts published per platform")).toBeInTheDocument();
   });

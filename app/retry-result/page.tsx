@@ -111,7 +111,7 @@ export default async function RetryResultPage({
           width: "100%",
           background: "#ffffff",
           border: "1px solid #e4e4e7",
-          borderRadius: 16,
+          borderRadius: "var(--radius-card)",
           padding: "40px 32px",
           textAlign: "center",
         }}
@@ -168,7 +168,7 @@ export default async function RetryResultPage({
             background: "#2563eb",
             color: "#ffffff",
             textDecoration: "none",
-            borderRadius: 10,
+            borderRadius: "var(--radius-control)",
             fontWeight: 600,
             fontSize: 14,
           }}

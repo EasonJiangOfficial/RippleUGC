@@ -24,10 +24,12 @@ vi.mock("@/lib/discord/provisioning", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/discord/provisioning")>()),
   runDiscordMemberProvisioning: runMock,
 }));
-vi.mock("@/lib/alerts/record", () => ({
-  recordAlert: recordAlertMock,
-  resolveAlert: resolveAlertMock,
-}));
+vi.mock("@/lib/alerts/record", async () =>
+  (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
+    recordAlert: recordAlertMock,
+    resolveAlert: resolveAlertMock,
+  }),
+);
 
 import { runDiscordMemberProvisioningSweep } from "@/worker/discord-member-provision";
 
@@ -134,6 +136,22 @@ describe("E-3: the sweep alerts instead of going silent when the bot is broken",
     expect(recordAlertMock).not.toHaveBeenCalled();
   });
 
+  // ── REGRESSION, 2026-08-24. Only `rate_limited` / `unauthorized` /
+  //    `forbidden` set `stoppedReason`. Every other per-member failure lets the
+  //    loop run to the end, so the sweep looked clean and RESOLVED the open
+  //    incident while members were still getting nothing. In production the 403
+  //    incident was resolved at 00:50 in the very tick where two members failed.
+  it("does not resolve the incident on a tick that finished with failures", async () => {
+    runMock.mockResolvedValue({ ...SUMMARY, seen: 3, failed: 2 });
+
+    await runDiscordMemberProvisioningSweep();
+
+    expect(resolveAlertMock).not.toHaveBeenCalled();
+    expect(recordAlertMock).toHaveBeenCalledTimes(1);
+    const input = recordAlertMock.mock.calls[0]![0] as { message: string };
+    expect(input.message).toContain("2 of 3");
+  });
+
   it("alerts when the sweep THROWS, not just when it returns a bad summary", async () => {
     runMock.mockRejectedValue(new Error("prisma exploded"));
 
@@ -183,7 +201,6 @@ describe("the app/worker boundary stays clean", () => {
       "lib/discord/rest.ts",
       "lib/discord/channel-plan.ts",
       "lib/discord/community-config.ts",
-      "lib/discord/auto-edit-gate.ts",
     ];
     for (const rel of files) {
       const src = stripComments(readFileSync(path.join(process.cwd(), rel), "utf8"));
@@ -198,7 +215,6 @@ describe("the app/worker boundary stays clean", () => {
       "lib/discord/rest.ts",
       "lib/discord/channel-plan.ts",
       "lib/discord/community-config.ts",
-      "lib/discord/auto-edit-gate.ts",
     ];
     for (const rel of files) {
       const src = stripComments(readFileSync(path.join(process.cwd(), rel), "utf8"));

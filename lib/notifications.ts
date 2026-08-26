@@ -3,7 +3,7 @@
  *
  * Post-mortem #12 (codex revision): the user-facing senders below
  * (`sendFailureEmail`, `sendPostSuccessEmail`, `sendTokenExpiryEmail`,
- * `sendTrialBudgetSpentEmail`) write to the EmailOutbox table — they do
+ * `sendTrialBudgetEmail`) write to the EmailOutbox table — they do
  * NOT call Resend / SES directly. A separate worker (`worker/email-outbox.ts`)
  * drains the outbox via the codex-revised provider chain. Each sender
  * computes a deterministic `messageKey` so a retry from the caller
@@ -21,6 +21,7 @@
  * swallows API errors when unchecked.
  */
 import { prisma } from "@/lib/prisma";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 import { enqueueEmail, normaliseEmail } from "@/lib/email/outbox";
 import { sendEmailNow } from "@/lib/email/direct-send";
 import {
@@ -32,11 +33,9 @@ import {
   emailFootnote,
 } from "@/lib/email/brand";
 import { signRetryToken } from "@/lib/posts/retry-token";
-import { appUrl } from "@/lib/email/app-url";
-// PURE and dependency-free (zero imports) — the same single exception
-// effective-plan.ts / cycle-driver.ts / plans.ts already take, so it carries
-// nothing across the Railway worker boundary __tests__/boundary.test.ts pins.
 import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
+import { appUrl } from "@/lib/email/app-url";
+import { formatHandle } from "@/lib/platform-display";
 
 // ─── Suppression helper ─────────────────────────────────────────────────────
 
@@ -132,13 +131,16 @@ function renderTokenExpiryHtml(accounts: ExpiringAccount[]): string {
       (a) =>
         `<tr>
           <td style="padding:10px 12px;border-bottom:1px solid ${EMAIL_BRAND.border};color:${EMAIL_BRAND.ink};">${a.platform}</td>
-          <td style="padding:10px 12px;border-bottom:1px solid ${EMAIL_BRAND.border};color:${EMAIL_BRAND.body};">@${a.username}</td>
+          <td style="padding:10px 12px;border-bottom:1px solid ${EMAIL_BRAND.border};color:${EMAIL_BRAND.body};">${formatHandle(a.username)}</td>
           <td style="padding:10px 12px;border-bottom:1px solid ${EMAIL_BRAND.border};color:${a.daysUntilExpiry <= 1 ? EMAIL_BRAND.danger : EMAIL_BRAND.warning};font-weight:600;">${a.daysUntilExpiry <= 0 ? "Expired" : `${a.daysUntilExpiry} day(s)`}</td>
         </tr>`,
     )
     .join("");
 
-  const url = `${appUrl()}/accounts`;
+  // The standalone /accounts route was deleted in the Auto Poster redesign
+  // (D5) — the surface is a modal now. A bare "/accounts" here is a 404 in a
+  // real outgoing email. See lib/accounts-surface.ts.
+  const url = `${appUrl()}${ACCOUNTS_SURFACE_PATH}`;
 
   return emailShell(
     `${emailEyebrow()}
@@ -197,14 +199,30 @@ export async function sendTokenExpiryEmail(
 // variant is DELETED rather than softened — with no clock there is nothing to
 // warn about in advance.
 
-function renderTrialBudgetSpentHtml(): { subject: string; html: string } {
+function renderTrialBudgetHtml(postsLeft: number): {
+  subject: string;
+  html: string;
+} {
   const url = `${appUrl()}/pricing`;
 
-  const subject = `You've used all ${TRIAL_FREE_POSTS} free videos in your RippleUGC trial`;
-  const headline = `Your ${TRIAL_FREE_POSTS} free videos are used`;
-  const body =
-    `Your free trial included ${TRIAL_FREE_POSTS} posted videos, and all ${TRIAL_FREE_POSTS} ` +
-    `have gone out. Choose a plan to keep scheduling and publishing posts.`;
+  // ⚠️ POSTS, NOT DAYS — owner ruling 2026-08-15: the trial is
+  // TRIAL_FREE_POSTS posted videos and has NO time limit. This email used to
+  // say "your trial expires in N days", which was the loudest of the surfaces
+  // that lied: it named a deadline the product no longer has.
+  const isSpent = postsLeft <= 0;
+  const videos = `${postsLeft} free video${postsLeft === 1 ? "" : "s"}`;
+
+  const subject = isSpent
+    ? "You have used all your free RippleUGC posts"
+    : `You have ${videos} left on RippleUGC`;
+
+  const headline = isSpent
+    ? `You have posted all ${TRIAL_FREE_POSTS} of your free videos`
+    : `${videos} left in your free trial`;
+
+  const body = isSpent
+    ? `Your free trial covered ${TRIAL_FREE_POSTS} posted videos and they are all out. Choose a plan to keep scheduling and publishing posts.`
+    : "Choose a plan now to keep full access to scheduling, UGC deals, and publishing without a break.";
 
   return {
     subject,
@@ -213,28 +231,32 @@ function renderTrialBudgetSpentHtml(): { subject: string; html: string } {
        ${emailHeading(headline)}
        <p style="color:${EMAIL_BRAND.body};margin:0 0 20px;line-height:1.55;font-size:15px;">${body}</p>
        ${emailButton(url, "Choose a plan")}
-       ${emailFootnote(`You're receiving this because you've posted all ${TRIAL_FREE_POSTS} free videos in your RippleUGC trial.`)}`,
+       ${emailFootnote("You're receiving this because your RippleUGC free trial is nearly used up.")}`,
       480,
     ),
   };
 }
 
 /**
- * Enqueue the "your free videos are used" email. Resolves on outbox enqueue,
- * NOT on actual delivery — the email-outbox worker drains every 60 s.
+ * Enqueue the trial-budget email. Resolves on outbox enqueue, NOT on actual
+ * delivery — the email-outbox worker drains every 60 s.
  *
- * ⚠️ IDEMPOTENCY IS `trial-budget-spent:<lowercased-email>` WITH NO DAY BUCKET,
- * AND THE MISSING BUCKET IS THE POINT. The old key ended in `:<YYYY-MM-DD>`,
- * which was safe only because the cron's ±24h date window could match a given
- * user on at most one or two days. The condition is now MONOTONE — once five
- * posts have settled the account is permanently over budget — so a daily bucket
- * would re-send this every single morning until the creator decided. `messageKey`
- * is `@unique` on EmailOutbox, so an unbucketed key sends exactly once, ever.
+ * ⚠️ IDEMPOTENCY IS KEYED ON THE REMAINING COUNT, NOT ON THE DAY, AND THAT IS
+ * THE POINT. The old key was `trial-expiry:<email>:<YYYY-MM-DD>`, which
+ * collapsed a second tick within one day — safe only because the cron that fed
+ * it selected a ±24h window around `trialEndsAt`, so it could fire on at most
+ * two days. With the clock deleted there is no such window: "the budget is
+ * spent" is a STANDING condition, and a daily key would mail the same creator
+ * every morning until they decided. Keying on `postsLeft` sends each threshold
+ * exactly once, ever.
  */
-export async function sendTrialBudgetSpentEmail(to: string): Promise<void> {
+export async function sendTrialBudgetEmail(
+  to: string,
+  postsLeft: number,
+): Promise<void> {
   if (await isSuppressed(to)) return;
-  const { subject, html } = renderTrialBudgetSpentHtml();
-  const messageKey = `trial-budget-spent:${normaliseEmail(to)}`;
+  const { subject, html } = renderTrialBudgetHtml(postsLeft);
+  const messageKey = `trial-posts:${normaliseEmail(to)}:${Math.max(0, postsLeft)}`;
   await enqueueEmail({ messageKey, to, subject, html });
 }
 
@@ -371,8 +393,8 @@ function renderTargetRow(t: TargetSummary, retryPostId?: string): string {
   const link = buildPostDeepLink(t);
   const status = statusVisual(t.status);
   const usernameCell = link
-    ? `<a href="${esc(link)}" style="color:${EMAIL_BRAND.accent};text-decoration:none;font-weight:500;">@${esc(t.username)}</a>`
-    : `<span style="color:${EMAIL_BRAND.body};">@${esc(t.username)}</span>`;
+    ? `<a href="${esc(link)}" style="color:${EMAIL_BRAND.accent};text-decoration:none;font-weight:500;">${esc(formatHandle(t.username))}</a>`
+    : `<span style="color:${EMAIL_BRAND.body};">${esc(formatHandle(t.username))}</span>`;
   const retryUrl = retryPostId ? buildRetryLink(retryPostId, t) : null;
   const retryHtml = retryUrl ? `<div>${retryPill(retryUrl)}</div>` : "";
   return `
@@ -498,7 +520,7 @@ function renderWarmupAccountsList(accounts: ReminderAccount[]): string {
         <span style="display:inline-flex;align-items:center;gap:8px;color:${EMAIL_BRAND.faint};">
           ${platformGlyph(a.platform)}
           <span style="color:${EMAIL_BRAND.ink};font-weight:500;">${platformLabel(a.platform)}</span>
-          <span style="color:${EMAIL_BRAND.body};">@${esc(a.username)}</span>
+          <span style="color:${EMAIL_BRAND.body};">${esc(formatHandle(a.username))}</span>
         </span>
       </td></tr>`,
     )
@@ -623,7 +645,7 @@ export async function sendPaymentFailedEmail(
   invoiceId?: string,
 ): Promise<void> {
   // Producer-side suppression for parity with every other sender
-  // (sendTokenExpiryEmail, sendTrialBudgetSpentEmail, sendPostSuccessEmail,
+  // (sendTokenExpiryEmail, sendTrialBudgetEmail, sendPostSuccessEmail,
   // sendFailureEmail, sendWarmupReminderEmail). Skip enqueueing for a
   // bounced/complained recipient rather than relying solely on the outbox
   // drain's suppression check.

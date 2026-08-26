@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { motion } from "framer-motion";
 import {
   Eye,
   Heart,
@@ -12,10 +13,9 @@ import {
   Youtube,
   AlertOctagon,
 } from "lucide-react";
-import { StatCard } from "@/components/ui/StatCard";
-import { BOOSTED_EMPTY_ACCOUNTS_COPY } from "@/lib/creator/partner-call";
-import { Avatar } from "@/components/ui/Avatar";
-import { Tabs } from "@/components/ui/Tabs";
+import { Card } from "@/components/shadcn/card";
+import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
+import { Skeleton } from "@/components/shadcn/skeleton";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import {
   CartesianGrid,
@@ -27,6 +27,8 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { formatHandle } from "@/lib/platform-display";
+import { formatCompactCount } from "@/lib/format-views";
 
 type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
 
@@ -62,10 +64,20 @@ interface CampaignStatsResponse {
   connectedAccounts: ConnectedAccountSummary[];
 }
 
-// One line per metric. The five hues are the audited categorical --chart-N
-// ramp (Klein-anchored, measured in both themes) — the old hand-picked
-// blue/red/green/amber/purple set was a second, unaudited palette that read as
-// a different product next to a restyled surface.
+// Each line in the engagement chart.
+//
+// RIPPLE x LINEAR redesign: this was five hardcoded hexes — blue, red,
+// green, amber, purple — a rainbow that (a) never flipped with the theme
+// and (b) spent the semantic red and green on "likes" and "comments",
+// which are not failure and not success. Red in particular read as an
+// error on a chart that was doing fine.
+//
+// The five series now take --chart-1..--chart-5, the measured categorical
+// ramp (spec §2, gauntlet round-4 ruling): blue, teal, violet, amber,
+// deep blue, interleaved so adjacent series stay far apart. Every step is
+// verified >= 3:1 against all three surfaces in BOTH themes, and no pair
+// is closer than 26.6 CIE76 dE, by __tests__/design/palette-contrast.test.ts.
+// Blue leads, because --chart-1 IS the accent.
 const METRIC_SERIES: ReadonlyArray<{
   key: keyof Omit<TimeseriesPoint, "date">;
   label: string;
@@ -74,8 +86,8 @@ const METRIC_SERIES: ReadonlyArray<{
   { key: "views", label: "Views", color: "var(--chart-1)" },
   { key: "likes", label: "Likes", color: "var(--chart-2)" },
   { key: "comments", label: "Comments", color: "var(--chart-3)" },
-  { key: "shares", label: "Shares", color: "var(--chart-5)" },
-  { key: "saved", label: "Saved", color: "var(--chart-6)" },
+  { key: "shares", label: "Shares", color: "var(--chart-4)" },
+  { key: "saved", label: "Saved", color: "var(--chart-5)" },
 ];
 
 const RANGE_TABS: readonly { id: "7" | "30" | "90"; label: string }[] = [
@@ -98,9 +110,10 @@ interface CampaignStatsCardProps {
 // Match the compact-number format used in dashboard + PlannerSlideout
 // (e.g. 12.4K, 1.2M) so this card visually agrees with the rest of the app.
 function fmtNumber(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
+  if (n < 1_000) return n.toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 // (removed: MetricTile — a sixth hand-rolled stat tile. ui/StatCard is the
@@ -114,13 +127,13 @@ function PlatformGlyph({
   platform: Platform;
   className?: string;
 }) {
-  // Ink, not brand colour: the platform is named in the text right beside
-  // this glyph, so a per-platform hue would be three competing accents in one
-  // list. (It also fixes TikTok, which was invisible in the Day theme.)
-  const cls = `${className ?? ""} text-themed-muted`;
-  if (platform === "INSTAGRAM") return <Instagram className={cls} />;
-  if (platform === "YOUTUBE") return <Youtube className={cls} />;
-  return <TikTokIcon className={`${cls} fill-current`} />;
+  if (platform === "INSTAGRAM") {
+    return <Instagram className={`${className ?? ""} text-[var(--link)]`} />;
+  }
+  if (platform === "YOUTUBE") {
+    return <Youtube className={`${className ?? ""} text-[var(--color-danger)]`} />;
+  }
+  return <TikTokIcon className={`${className ?? ""} fill-current text-themed`} />;
 }
 
 function platformLabel(platform: Platform): string {
@@ -143,16 +156,25 @@ function AccountRow({ account }: { account: ConnectedAccountSummary }) {
   }
 
   return (
-    <div className={`flex items-center gap-3 p-3 ${SUBPANEL}`}>
-      {/* ui/Avatar: the square identity plate, image or initials. */}
-      <Avatar src={account.profilePictureUrl} name={account.username} size={40} />
+    <div className="flex items-center gap-3 surface-secondary border border-themed rounded-xl p-3">
+      <div className="relative w-10 h-10 shrink-0 rounded-full overflow-hidden border border-themed bg-[var(--surface-hover)] flex items-center justify-center">
+        {/* Was an unoptimized next/image `fill`, which is a plain <img> with
+            extra ceremony — and a broken one painted its alt text outside the
+            circle. Same shared fallback as every other avatar frame. */}
+        <ImageWithFallback
+          src={account.profilePictureUrl}
+          alt={formatHandle(account.username)}
+          className="h-full w-full object-cover"
+          fallback={<UserIcon className="w-5 h-5 text-themed-dim" />}
+        />
+      </div>
 
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5 truncate text-body-sm text-themed">
-          <span className="truncate font-mono">@{account.username}</span>
-          <span className="shrink-0 text-themed-muted">·</span>
-          <PlatformGlyph platform={account.platform} className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate text-themed-muted">
+        <div className="flex items-center gap-1.5 text-sm text-themed truncate">
+          <span className="font-medium truncate">{formatHandle(account.username)}</span>
+          <span className="text-themed-dim shrink-0">·</span>
+          <PlatformGlyph platform={account.platform} className="w-3.5 h-3.5 shrink-0" />
+          <span className="text-themed-muted truncate">
             {platformLabel(account.platform)}
           </span>
         </div>
@@ -233,9 +255,15 @@ export function CampaignStatsCard({ campaignId, boosted = false }: CampaignStats
   }, [campaignId, range]);
 
   return (
-    <div className={`p-5 ${CARD}`}>
-      <div>
-        <h2 className="mb-4 text-heading-3 text-themed">Campaign performance</h2>
+    <Card className="p-5">
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.3 }}
+      >
+        <h2 className="text-sm font-semibold text-themed mb-4">
+          UGC Deal performance
+        </h2>
 
         {isLoading ? (
           <StatsSkeleton />
@@ -262,17 +290,27 @@ export function CampaignStatsCard({ campaignId, boosted = false }: CampaignStats
                 because the API zero-fills missing days — the chart shows
                 a continuous x-axis with flat lines instead of an empty
                 placeholder. */}
-            <div className={`mb-5 p-3 ${SUBPANEL}`}>
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <h3 className={MICRO}>Engagement over time</h3>
-                {/* ui/Tabs (segmented) — one control, one selected treatment. */}
-                <Tabs
-                  variant="segmented"
-                  label="Engagement range"
-                  value={String(range) as "7" | "30" | "90"}
-                  onChange={(id) => setRange(Number(id) as RangeDays)}
-                  items={RANGE_TABS}
-                />
+            <div className="surface-secondary border border-themed rounded-xl p-3 mb-5">
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-xs font-medium uppercase tracking-wider text-themed-dim">
+                  Engagement over time
+                </h3>
+                <div className="inline-flex items-center gap-0.5 surface-secondary border border-themed rounded-lg p-0.5">
+                  {RANGE_OPTIONS.map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setRange(r)}
+                      className={`px-2 py-0.5 text-xs rounded-md transition-colors ${
+                        range === r
+                          ? "bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] text-[var(--link)]"
+                          : "text-themed-dim hover:text-themed"
+                      }`}
+                    >
+                      {r}d
+                    </button>
+                  ))}
+                </div>
               </div>
               <ResponsiveContainer width="100%" height={200}>
                 <LineChart
@@ -307,10 +345,11 @@ export function CampaignStatsCard({ campaignId, boosted = false }: CampaignStats
                   <Tooltip
                     contentStyle={{
                       background: "var(--surface)",
-                      border: "1px solid var(--border-strong)",
-                      borderRadius: 0,
+                      border: "1px solid var(--glass-border)",
+                      borderRadius: "var(--radius-control)",
                       color: "var(--glass-text)",
                       fontSize: 12,
+                      boxShadow: "var(--shadow-overlay)",
                     }}
                     // Recharts' Formatter type is loose; cast around it
                     // rather than fight the generic.

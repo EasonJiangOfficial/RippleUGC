@@ -93,15 +93,20 @@ export default function CommunityLeaderboardPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        icon={Trophy}
-        title={
-          <>
-            Community <span className="text-[var(--link)]">leaderboard</span>
-          </>
-        }
-        description="Members ranked by total video views across all their campaigns."
-      />
+      <div className="flex items-center gap-3">
+        <Trophy className="mt-0.5 shrink-0 h-4 w-4 text-themed-dim" />
+        <div>
+          <h1 className="text-heading-3 text-themed">
+            Community{" "}
+            <span className="text-themed-muted">
+              leaderboard
+            </span>
+          </h1>
+          <p className="mt-1 text-sm text-themed-muted">
+            Members ranked by total video views across all their UGC deals.
+          </p>
+        </div>
+      </div>
 
       {/* Hero: the shared top-5 card leaderboard (all-time, re-sortable).
           Cards-only — no "All creators" toggle here, because the fuller

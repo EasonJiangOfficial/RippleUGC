@@ -31,7 +31,7 @@ export default function CheckEmailPage() {
 
   return (
     <main className="mx-auto flex max-w-md flex-col items-center px-6 py-24 text-center">
-      <div className="flex h-14 w-14 items-center justify-center border border-[var(--hairline)] bg-[var(--surface-secondary)] text-[var(--color-primary)]">
+      <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]">
         <Mail className="h-7 w-7" />
       </div>
       <h1 className="mt-6 text-heading-1 text-themed">Check your email</h1>

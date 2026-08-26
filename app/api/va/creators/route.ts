@@ -19,6 +19,8 @@ import { NextResponse } from "next/server";
 import { startOfDay } from "date-fns";
 import { prisma } from "@/lib/prisma";
 import { requireVa } from "@/lib/va/auth";
+import { resolveDisplayImage } from "@/lib/resolve-image";
+import { collapseLiveAccountCards } from "@/lib/accounts/collapse-live-cards";
 
 /** Post statuses that are still "upcoming" from a scheduling standpoint. */
 const UPCOMING_STATUSES = [
@@ -57,6 +59,14 @@ export async function GET() {
         platform: true,
         username: true,
         followersCount: true,
+        autoWarmup: true,
+        cookieLinkedAt: true,
+        cookieExpiresAt: true,
+        // Credential fields so collapseLiveAccountCards can keep the
+        // usable row when Outstand + Post for Me share a handle.
+        provider: true,
+        tokenExpiresAt: true,
+        needsReauthAt: true,
       },
       orderBy: { createdAt: "asc" },
     }),
@@ -78,40 +88,56 @@ export async function GET() {
     }),
   ]);
 
-  const accountsByCreator = groupBy(accounts, (a) => a.userId);
+  // Collapse duplicate live rows (same platform + handle) to the usable
+  // credential before painting chips.
+  const uniqueAccounts = collapseLiveAccountCards(accounts);
+  const accountsByCreator = groupBy(uniqueAccounts, (a) => a.userId);
   const postsByCreator = groupBy(upcomingPosts, (p) => p.userId);
 
   // Preserve the assignment order (createdAt asc from the guard) rather than
   // the arbitrary DB row order from findMany.
   const creatorById = new Map(creators.map((c) => [c.id, c]));
 
-  const payload = creatorIds
-    .map((id) => creatorById.get(id))
-    .filter((c): c is NonNullable<typeof c> => Boolean(c))
-    .map((creator) => {
-      const creatorAccounts = accountsByCreator.get(creator.id) ?? [];
-      const creatorPosts = postsByCreator.get(creator.id) ?? [];
-      return {
-        id: creator.id,
-        name: creator.name,
-        email: creator.email,
-        image: creator.image,
-        accounts: creatorAccounts.map((a) => ({
-          id: a.id,
-          platform: a.platform,
-          username: a.username,
-          followersCount: a.followersCount,
-        })),
-        upcomingPosts: creatorPosts.slice(0, UPCOMING_LIMIT).map((p) => ({
-          id: p.id,
-          description: p.description,
-          scheduledAt: p.scheduledAt,
-          status: p.status,
-          campaign: p.campaign,
-        })),
-        upcomingCount: creatorPosts.length,
-      };
-    });
+  const payload = await Promise.all(
+    creatorIds
+      .map((id) => creatorById.get(id))
+      .filter((c): c is NonNullable<typeof c> => Boolean(c))
+      .map(async (creator) => {
+        const creatorAccounts = accountsByCreator.get(creator.id) ?? [];
+        const creatorPosts = postsByCreator.get(creator.id) ?? [];
+        return {
+          id: creator.id,
+          name: creator.name,
+          email: creator.email,
+          // A bare `avatars/<id>/profile.jpg` storage key in an <img src>
+          // resolves against the current route and 404s to a broken-image glyph.
+          // These rows render as avatars in VaDashboardView.
+          image: await resolveDisplayImage(creator.image),
+          accounts: creatorAccounts.map((a) => ({
+            id: a.id,
+            platform: a.platform,
+            username: a.username,
+            followersCount: a.followersCount,
+            // Warmup readiness signals (existing schema): whether auto-warmup is
+            // on for this account, and whether its engagement-bot cookies are
+            // linked / near expiry.
+            autoWarmup: a.autoWarmup,
+            cookieLinked: Boolean(a.cookieLinkedAt),
+            cookieExpiresAt: a.cookieExpiresAt,
+          })),
+          upcomingPosts: creatorPosts.slice(0, UPCOMING_LIMIT).map((p) => ({
+            id: p.id,
+            description: p.description,
+            scheduledAt: p.scheduledAt,
+            status: p.status,
+            warmupScheduled: p.warmupScheduled,
+            recordWarmup: p.recordWarmup,
+            campaign: p.campaign,
+          })),
+          upcomingCount: creatorPosts.length,
+        };
+      }),
+  );
 
   return NextResponse.json({ creators: payload });
 }

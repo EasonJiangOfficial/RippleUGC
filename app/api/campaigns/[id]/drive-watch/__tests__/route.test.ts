@@ -104,10 +104,17 @@ describe("POST /api/campaigns/[id]/drive-watch — Pro gate + archived target", 
     const res = await POST(makeReq(validCreateBody), { params });
     expect(res.status).toBe(404);
     const body = await res.json();
-    expect(body.error).toMatch(/campaign not found/i);
-    // The ownership lookup must be scoped with archivedAt: null.
+    expect(body.error).toMatch(/UGC Deal not found/i);
+    // The ownership lookup reads plannableCampaignWhere — the SAME row set the
+    // creator's UGC Deal pickers are built from — so it is scoped with
+    // archivedAt: null AND isMaster: false, not a hand-written filter.
     expect(prismaMock.campaign.findFirst).toHaveBeenCalledWith({
-      where: { id: CAMPAIGN_ID, userId: USER_ID, archivedAt: null },
+      where: {
+        id: CAMPAIGN_ID,
+        userId: USER_ID,
+        isMaster: false,
+        archivedAt: null,
+      },
     });
     // No watch folder is created/updated for an archived campaign.
     expect(prismaMock.driveWatchFolder.create).not.toHaveBeenCalled();
@@ -174,7 +181,7 @@ describe("task #75 — org-root campaign rejected as a watch-folder target", () 
 
     expect(res.status).toBe(404);
     const body = await res.json();
-    expect(body.error).toMatch(/campaign not found/i);
+    expect(body.error).toMatch(/UGC Deal not found/i);
     // Guard fires before body parse / account ownership / folder write.
     expect(prismaMock.connectedAccount.findMany).not.toHaveBeenCalled();
     expect(prismaMock.driveWatchFolder.create).not.toHaveBeenCalled();

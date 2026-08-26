@@ -16,7 +16,7 @@
  *  - An allowed enable on a non-payer row writes plan=MAX + the dual-account
  *    sentinel + trialDecisionMade via a WHERE-guarded updateMany (never demotes).
  *  - A REAL sub_ payer is enabled but billing is left untouched (no plan write).
- *  - An operator-provisioned row (sentinel / ULTRA / ADMIN) is enabled without a
+ *  - An operator-provisioned row (sentinel / ADMIN) is enabled without a
  *    plan rewrite (never downgraded).
  *  - The optimistic-lock fallback (updateMany matched 0 rows) re-reads and still
  *    lands on the correct outcome — never a bare enable with no uplift.
@@ -306,53 +306,6 @@ describe("POST — operator-provisioned row: enabled without a plan rewrite (nev
     const call = mockUserUpdate.mock.calls[0][0] as { data: Record<string, unknown> };
     expect(Object.keys(call.data)).toEqual(["isCreatorEnabled"]);
   }
-
-  /**
-   * ⚠️ SPEC Q17 INVERTED THIS ONE, AND THE INVERSION IS THE SAFE DIRECTION.
-   *
-   * ULTRA used to sit beside ADMIN as an operator tier that already delivered
-   * MAX-or-better, so an enable left it alone. Q17 narrows ULTRA to MAX — and a
-   * MAX row with NO subscription anchor is not durable: `effectivePlan` demotes
-   * it to FREE at trial-end. Leaving such a row untouched would silently
-   * downgrade the creator later.
-   *
-   * So a residual ULTRA row with no anchor now takes the place-max path, which
-   * stamps the operator sentinel + trialDecisionMade — the SAME anchoring the
-   * migration's step 1 performs, arrived at from the other direction. A residual
-   * ULTRA row that DOES carry a sentinel is still left alone (pinned in
-   * lib/creator/__tests__/creator-account-gate.test.ts).
-   */
-  it("residual ULTRA (no sub) → place-max ANCHORS the row (sentinel + trialDecisionMade)", async () => {
-    mockUserFindUnique.mockResolvedValue(
-      dbUser({ plan: "ULTRA", role: "BRAND", stripeSubscriptionId: null }),
-    );
-    const res = await POST();
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({
-      success: true,
-      isCreatorEnabled: true,
-      maxGranted: true,
-    });
-    // Flag-only write NOT used; the guarded optimistic-lock write is.
-    expect(mockUserUpdate).not.toHaveBeenCalled();
-    expect(mockUserUpdateMany).toHaveBeenCalledTimes(1);
-    const call = mockUserUpdateMany.mock.calls[0][0] as {
-      where: Record<string, unknown>;
-      data: Record<string, unknown>;
-    };
-    // CAS-guarded on the READ SNAPSHOT so a concurrent webhook is never clobbered.
-    expect(call.where).toEqual({
-      id: USER_ID,
-      plan: "ULTRA",
-      stripeSubscriptionId: null,
-    });
-    expect(call.data).toEqual({
-      isCreatorEnabled: true,
-      plan: "MAX",
-      stripeSubscriptionId: DUAL_ACCOUNT_SUBSCRIPTION_ID,
-      trialDecisionMade: true,
-    });
-  });
 
   it("ADMIN (no sub) → flag only", async () => {
     mockUserFindUnique.mockResolvedValue(

@@ -75,17 +75,7 @@ export type CreatorOnboardingStepId =
   | "plan"
   | "publish";
 
-// Aliased to the ONE canonical union (lib/plan-tiers.ts) — this used to be a
-// third hand-written copy of the Prisma enum. `import type` only, so this module
-// stays client-safe with no Prisma/plan server deps.
-//
-// ⚠️ The comment this replaces claimed "LITE inherits the paid-tier path" in
-// `requiresDriveForPlan`. That was WRONG — LITE matched none of that function's
-// branches and fell through to `false`. The behaviour was nonetheless correct;
-// only the comment was. (Moot since 2026-08-08: `requiresDriveForPlan` has no
-// branches left — it returns `false` for every tier. Kept because it records
-// why the ONE canonical union exists, and what a hand-copied enum costs.)
-export type CreatorPlan = import("@/lib/plan-tiers").PlanTier;
+export type CreatorPlan = "FREE" | "PRO" | "MAX" | "ADMIN";
 
 export interface CreatorOnboardingStep {
   id: CreatorOnboardingStepId;
@@ -408,52 +398,14 @@ export interface CreatorOnboardingSignals {
   partnerCallSatisfied?: boolean;
 }
 
-/**
- * Does this creator's roadmap REQUIRE Google Drive? **No. Never. For anybody.**
- *
- * ── 2026-08-08, owner, verbatim ────────────────────────────────────────────
- *   "For the new onboarding flow don't require people to connect their Google
- *    Drive. I'm moving away from that onto just using Ripple."
- *
- * So this returns `false` unconditionally and the "drive" step no longer
- * exists (see the tombstone on `CreatorOnboardingStepId`). The function is
- * KEPT rather than deleted for three reasons:
- *
- *   1. It is the single named place a reader can grep to find out what
- *      happened to the Drive requirement.
- *   2. Its guard suite inverts cleanly — the plan × trialing table that used
- *      to assert `true` now asserts `false`, so re-introducing ANY true branch
- *      goes red instead of quietly nagging creators again.
- *   3. The reasoning below is still TRUE about the FEATURE, and is worth
- *      keeping as history rather than throwing away.
- *
- * ── PRESERVED HISTORY: why FREE and LITE were already false ────────────────
- * LITE resolved to FALSE, and that was DELIBERATE, not an oversight. The Drive
- * batch-import routes (`/api/videos/from-drive-batch`, `/from-drive-folder`,
- * `/api/drive/folders`, `POST /api/campaigns/[id]/drive-watch`) are all behind
- * `requireProUser()`, whose tier set was PRO|MAX|ADMIN — LITE was not in it.
- * ⚠️ THAT TIER FACT IS NO LONGER TRUE (2026-08-15): those routes now call
- * `requireSoftwareFeatureUser()` and LITE IS admitted (owner: "give LITE
- * everything except boosted"). It changes nothing here — this function is a
- * tombstone that returns `false` for every plan, because the owner separately
- * removed the Drive REQUIREMENT from onboarding for everybody. The paragraph is
- * corrected rather than deleted so the next reader is not left holding a stale
- * tier fact as their model of the gate.
- * Putting a Drive step on a LITE roadmap would send the creator to a feature
- * their plan cannot use and the API would 403. FREE (non-trialing) was false
- * for the same reason. That tier fact has NOT changed: Drive remains a PRO+
- * capability. What changed is that PRO/MAX/ADMIN/trialing creators are no
- * longer OBLIGED to use it — they are merely allowed to, from the Auto
- * Poster's "Your accounts" button → the Google Drive row
- * (`components/posts/DriveAutoPostSettings.tsx`), which is untouched.
- *
- * @deprecated Kept as the tombstone for the Drive onboarding requirement. It
- * cannot return `true`. Do not add new callers; if you need "can this plan use
- * Drive at all", ask `requireSoftwareFeatureUser()` / `SOFTWARE_FEATURE_PLANS`,
- * which is the authority that actually enforces it.
- */
-export function requiresDriveForPlan(_plan: CreatorPlan, _isTrialing: boolean): false {
-  return false;
+export function requiresDriveForPlan(plan: CreatorPlan, isTrialing: boolean): boolean {
+  if (plan === "FREE" && !isTrialing) return false;
+  return (
+    plan === "PRO" ||
+    plan === "MAX" ||
+    plan === "ADMIN" ||
+    isTrialing
+  );
 }
 
 export function buildCreatorOnboardingRoadmap(
@@ -523,8 +475,8 @@ export function buildCreatorOnboardingRoadmap(
     },
     {
       id: "campaign",
-      title: "Set up your deal",
-      description: "Create a deal or join your brand's program.",
+      title: "Set up your UGC deal",
+      description: "Create a UGC deal or join your brand's program.",
       href: "/campaigns",
       completed: signals.campaignCount > 0,
       skipped: false,
@@ -743,7 +695,7 @@ const NAV_RULES: Record<string, CreatorOnboardingStepId | readonly CreatorOnboar
   // That is why the rule can be added at all.
   [ACCOUNTS_SURFACE_PATH]: ["discord", "campaign", "partner-call"],
   "/inspiration": "plan",
-  "/dashboard/portfolio": "plan",
+  "/dashboard/portfolio": "campaign",
   "/referrals": "plan",
   // AI Video Feedback is fully disabled (UI cleanup batch 2 — see
   // app/video-feedback/page.tsx, which unconditionally redirects to

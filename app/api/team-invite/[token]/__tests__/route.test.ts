@@ -2,9 +2,16 @@
  * Tests — GET /api/team-invite/[token] (PUBLIC landing-page metadata).
  *
  * A shareable link is seen by people with no account, so the response must be
- * minimal and leak-free: {valid, reason, role, orgName, orgKind} ONLY — never
- * an email, member list, brandId, useCount, or maxUses. Dead tokens return a
- * coarse `reason` (revoked/expired/exhausted); unknown/short tokens 404.
+ * minimal and leak-free: {valid, reason, role, orgName, orgKind,
+ * editorsExclusiveNotice} ONLY — never an email, member list, brandId,
+ * useCount, or maxUses. Dead tokens return a coarse `reason`
+ * (revoked/expired/exhausted); unknown/short tokens 404.
+ *
+ * `editorsExclusiveNotice` is the JOIN-TIME DISCLOSURE (owner: "the editor
+ * should know that when joining the organization"). It must be present BEFORE
+ * acceptance, which is why it rides on this pre-accept metadata rather than on
+ * the accept response — and it is null for a non-editor role so an org setting
+ * is never disclosed to an unrelated invitee.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -31,7 +38,12 @@ function stubRow(overrides: Record<string, unknown> = {}) {
     expiresAt: null,
     maxUses: null,
     useCount: 0,
-    brand: { brandName: "Acme", name: null, orgType: "BRAND", editorsMayWorkOutside: true },
+    brand: {
+      brandName: "Acme",
+      name: null,
+      orgType: "BRAND",
+      editorsExclusive: false,
+    },
     ...overrides,
   });
 }
@@ -51,25 +63,73 @@ describe("GET /api/team-invite/[token] — validity", () => {
       role: "EDITOR",
       orgName: "Acme",
       orgKind: "BRAND",
-      editorsMayWorkOutside: true,
+      editorsExclusiveNotice: null,
     });
   });
 
-  it("returns editorsMayWorkOutside:false so the accept screen can warn", async () => {
+  it("DISCLOSES the restriction to an editor when the org is exclusive", async () => {
     stubRow({
+      role: "EDITOR",
       brand: {
-        brandName: "Acme",
+        brandName: "Strict Co",
         name: null,
         orgType: "BRAND",
-        editorsMayWorkOutside: false,
+        editorsExclusive: true,
       },
     });
     const body = await (await GET(greq(), params())).json();
-    expect(body.editorsMayWorkOutside).toBe(false);
+    // Stated BEFORE the Join button is ever rendered, and it names the org.
+    expect(body.editorsExclusiveNotice).toContain("Strict Co");
+    expect(body.editorsExclusiveNotice).toMatch(/only take on new editing work/i);
+  });
+
+  it("DISCLOSES it to a HEAD_EDITOR too", async () => {
+    stubRow({
+      role: "HEAD_EDITOR",
+      brand: {
+        brandName: "Strict Co",
+        name: null,
+        orgType: "BRAND",
+        editorsExclusive: true,
+      },
+    });
+    const body = await (await GET(greq(), params())).json();
+    expect(body.editorsExclusiveNotice).toBeTruthy();
+  });
+
+  it("stays SILENT for a non-editor invitee of the same exclusive org", async () => {
+    // A manager or VA is not governed by the editor setting, so surfacing it
+    // would leak an org setting to someone it does not apply to.
+    for (const role of ["MANAGER", "VA"]) {
+      stubRow({
+        role,
+        brand: {
+          brandName: "Strict Co",
+          name: null,
+          orgType: "BRAND",
+          editorsExclusive: true,
+        },
+      });
+      const body = await (await GET(greq(), params())).json();
+      expect(body.editorsExclusiveNotice).toBeNull();
+    }
+  });
+
+  it("stays SILENT for an editor when the org is NOT exclusive (the default)", async () => {
+    stubRow({ role: "EDITOR" }); // editorsExclusive: false from stubRow
+    const body = await (await GET(greq(), params())).json();
+    expect(body.editorsExclusiveNotice).toBeNull();
   });
 
   it("reports COMMUNITY orgKind and falls back name → brandName", async () => {
-    stubRow({ brand: { brandName: null, name: "Creators Club", orgType: "COMMUNITY", editorsMayWorkOutside: true } });
+    stubRow({
+      brand: {
+        brandName: null,
+        name: "Creators Club",
+        orgType: "COMMUNITY",
+        editorsExclusive: false,
+      },
+    });
     const body = await (await GET(greq(), params())).json();
     expect(body.orgKind).toBe("COMMUNITY");
     expect(body.orgName).toBe("Creators Club");
@@ -96,10 +156,17 @@ describe("GET /api/team-invite/[token] — validity", () => {
 });
 
 describe("GET /api/team-invite/[token] — no PII / not-found", () => {
-  it("leaks NOTHING beyond {valid,reason,role,orgName,orgKind}", async () => {
+  it("leaks NOTHING beyond {valid,reason,role,orgName,orgKind,editorsExclusiveNotice}", async () => {
     const body = await (await GET(greq(), params())).json();
     expect(Object.keys(body).sort()).toEqual(
-      ["editorsMayWorkOutside", "orgKind", "orgName", "reason", "role", "valid"].sort(),
+      [
+        "editorsExclusiveNotice",
+        "orgKind",
+        "orgName",
+        "reason",
+        "role",
+        "valid",
+      ].sort(),
     );
     const raw = JSON.stringify(body).toLowerCase();
     expect(raw).not.toContain("brandid");

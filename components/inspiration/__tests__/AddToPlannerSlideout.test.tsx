@@ -148,6 +148,27 @@ describe("AddToPlannerSlideout — 'Auto Poster' copy sweep", () => {
   });
 });
 
+describe("AddToPlannerSlideout — submit button width matches the UGC-deal select", () => {
+  it("stretches the primary CTA full width and does not pin items-start on its wrapper", async () => {
+    renderSlideout();
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith("/api/campaigns"),
+    );
+    const button = await screen.findByRole("button", {
+      name: "Add to Auto Poster",
+    });
+    expect(button.className).toMatch(/\bw-full\b/);
+    expect(button.className).toMatch(/\bjustify-center\b/);
+    const wrapper = button.parentElement;
+    expect(wrapper).not.toBeNull();
+    expect(wrapper!.className).not.toMatch(/\bitems-start\b/);
+    expect(wrapper!.className).toMatch(/\bflex-col\b/);
+    const select = document.getElementById("planner-campaign-select");
+    expect(select).not.toBeNull();
+    expect(select!.className).toMatch(/\bw-full\b/);
+  });
+});
+
 describe("AddToPlannerSlideout — metrics via VideoInsightsPanel, still no external link", () => {
   /**
    * This used to pin the OPPOSITE — "no metrics" — which was literally the
@@ -267,7 +288,7 @@ describe("AddToPlannerSlideout — degraded (playback-failed) state passes postU
       "inline-video-player-unavailable",
     );
     expect(fallback).toHaveTextContent(
-      "This TikTok couldn't be downloaded right now. It may be temporary. Try again in a bit.",
+      "This TikTok couldn't be downloaded right now. It may be temporary, so try again in a bit.",
     );
 
     // Retryable — TikTok mirroring failures are no longer permanently

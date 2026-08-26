@@ -34,9 +34,9 @@ function parsePlatform(raw: string): Platform | null {
 }
 
 /**
- * PRO+ gate for ENABLING the shared feedback channel. Auto-feedback via
- * Discord/Slack is marketed as a Pro-and-Max capability (lib/plan-features.ts),
- * so a below-PRO brand must not be able to turn it on. `requireBrandSession`
+ * MAX+ gate for ENABLING the shared feedback channel. Auto-feedback via
+ * Discord/Slack is marketed as a MAX capability (lib/plan-features.ts),
+ * so a below-MAX brand must not be able to turn it on. `requireBrandSession`
  * yields the OWNING brand user's id (brandId) — never a session plan — so the
  * plan is resolved from that user, not the (possibly team-member) caller. The
  * brand user is the master campaign's owner (userId == brandId). Returns a 403

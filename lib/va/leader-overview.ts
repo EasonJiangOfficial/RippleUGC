@@ -12,6 +12,7 @@
 import { prisma } from "@/lib/prisma";
 import { getVaCreatorStats } from "@/lib/va/creator-stats";
 import { VA_ROLE } from "@/lib/va/auth";
+import { resolveDisplayImage } from "@/lib/resolve-image";
 
 export interface LeaderVaOverviewRow {
   userId: string;
@@ -58,13 +59,26 @@ export async function getOrgVasOverview(
     creatorsByVa.set(row.vaUserId, list);
   }
 
-  const rows = vaMembers.map((member) => ({
-    userId: member.userId,
-    name: member.user.name,
-    email: member.user.email,
-    image: member.user.image,
-    assignedCreators: (creatorsByVa.get(member.userId) ?? []).length,
-  }));
+  const rows = await Promise.all(
+    vaMembers.map(async (member) => {
+      const creatorIds = creatorsByVa.get(member.userId) ?? [];
+      const perf = await getVaSelfPerformance(member.userId, creatorIds, opts);
+      return {
+        userId: member.userId,
+        name: member.user.name,
+        email: member.user.email,
+        // Resolved here: a bare `avatars/<id>/profile.jpg` storage key in an
+        // <img src> resolves against the current route and 404s to a
+        // broken-image glyph. These rows render as avatars in
+        // LeaderVaOverviewView -> AssignedPersonCard.
+        image: await resolveDisplayImage(member.user.image),
+        warmupCompleted: perf.warmupCompleted,
+        warmupTodayDone: perf.warmupTodayDone,
+        warmupTodayTotal: perf.warmupTodayTotal,
+        assignedCreators: perf.assignedCreators,
+      };
+    }),
+  );
 
   rows.sort((a, b) => (a.name ?? a.email).localeCompare(b.name ?? b.email));
 

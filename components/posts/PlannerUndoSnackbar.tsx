@@ -237,7 +237,7 @@ export function PlannerUndoSnackbar({
               data-state={item.phase}
               aria-hidden={item.phase === "leaving" ? true : undefined}
               className={cn(
-                "flex items-center gap-3 rounded-xl border border-themed bg-white dark:bg-white/[0.08] shadow-2xl px-3 py-2.5",
+                "flex items-center gap-2.5 rounded-md border border-themed bg-[var(--surface-secondary)] overlay-shadow px-3 py-2",
                 "transition-[transform,opacity] duration-200 ease-out motion-reduce:transition-none",
                 item.phase === "leaving" && "pointer-events-none",
                 item.phase === "visible" ? "translate-y-0 opacity-100" : "translate-y-6 opacity-0",
@@ -251,14 +251,7 @@ export function PlannerUndoSnackbar({
                 type="button"
                 aria-label={`Undo delete of ${item.title}`}
                 onClick={() => onUndo(item.id)}
-                /* Tokens, not raw Tailwind blues. This component was authored
-                   on production, which has no palette guard; V2 does, and it
-                   caught these on the forward-merge. The `dark:` variant is
-                   gone on purpose — one token answers both themes, which is
-                   the reason tokens exist. Ring mix matches the 60% form used
-                   in 48 other places here, so it is the convention, not a
-                   number picked to satisfy the guard. */
-                className="shrink-0 rounded-md p-1.5 text-themed-dim hover:bg-[var(--surface-hover)] hover:text-[var(--color-primary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] transition-colors"
+                className="shrink-0 rounded-md p-1.5 text-themed-dim hover:bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] hover:text-[var(--link)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] transition-colors"
               >
                 <Undo2 className="h-4 w-4" />
               </button>

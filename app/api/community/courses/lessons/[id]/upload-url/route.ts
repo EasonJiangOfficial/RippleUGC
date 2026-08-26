@@ -40,6 +40,8 @@ import {
   lessonUploadKey,
   lessonUploadLimit,
 } from "@/lib/community/lesson-upload-limits";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
+import { navFeatureKeyForCourseKind } from "@/lib/community/course-kind";
 
 const schema = z.object({
   contentType: z
@@ -61,13 +63,22 @@ async function postHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { orgId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
   if (error) return error;
   const { id } = await params;
 
-  if (!(await findOwnedLesson(orgId!, id))) {
+  const owned = await findOwnedLesson(orgId!, id);
+  if (!owned) {
     return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
   }
+
+  // The nav key FOLLOWS THE ROW'S KIND, and so this guard has to run AFTER
+  // the ownership lookup that tells us the kind. Recorded calls is a Course
+  // twin with its own nav row and its own toggle: hard-coding "course" here
+  // both left Recorded calls open when it was switched off, and locked
+  // Recorded calls out when Course was switched off.
+  const disabled = await refuseHiddenNavFeature(orgId!, userId!, navFeatureKeyForCourseKind(owned.module.course.kind));
+  if (disabled) return disabled;
 
   const parsed = schema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {

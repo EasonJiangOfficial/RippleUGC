@@ -10,8 +10,11 @@ import {
 
 describe("staffRoleFromSeat", () => {
   it("maps real BrandTeamMember seats and folds HEAD_EDITOR into editor", () => {
-    expect(staffRoleFromSeat("OWNER")).toBe("owner");
-    expect(staffRoleFromSeat("BRAND")).toBe("owner");
+    // INVERTED: OWNER / role=BRAND / MANAGER are ONE group now (owner:
+    // "include owners what they see with managers, they should be grouped"),
+    // so all three fold into "manager" and there is no ungated bucket left.
+    expect(staffRoleFromSeat("OWNER")).toBe("manager");
+    expect(staffRoleFromSeat("BRAND")).toBe("manager");
     expect(staffRoleFromSeat("MANAGER")).toBe("manager");
     expect(staffRoleFromSeat("EDITOR")).toBe("editor");
     expect(staffRoleFromSeat("HEAD_EDITOR")).toBe("editor");
@@ -21,10 +24,61 @@ describe("staffRoleFromSeat", () => {
 });
 
 describe("per-role navbar", () => {
-  it("owner is ungated", () => {
+  // INVERTED (was "owner is ungated"). The owner is now judged by the
+  // Owners & Managers group — that exemption is the reported bug: an owner
+  // switched VAs off and kept seeing VAs.
+  it("the owner group's own key hides the item for the owner", () => {
+    const ownerRole = staffRoleFromSeat("OWNER");
+    expect(staffNavHiddenForRole("vas", ["staff:manager:vas"], ownerRole)).toBe(
+      true,
+    );
+    // ...but another group's key never reaches them.
     expect(
-      staffNavHiddenForRole("roadmap", ["staff:va:roadmap"], "owner"),
+      staffNavHiddenForRole("roadmap", ["staff:va:roadmap"], ownerRole),
     ).toBe(false);
+  });
+
+  it("⛔ settings can NEVER be hidden from the owner-and-manager group", () => {
+    const ownerRole = staffRoleFromSeat("OWNER");
+    // Layer 3: even a hand-crafted row is inert.
+    expect(
+      staffNavHiddenForRole("settings", ["staff:manager:settings"], ownerRole),
+    ).toBe(false);
+    // Layer 1: the switch is never even offered.
+    for (const kind of ["brand", "community"] as const) {
+      expect(
+        staffNavbarItemsFor(kind, "manager").some((i) => i.key === "settings"),
+      ).toBe(false);
+      // Editors and VAs keep it — a locked-out editor still has a leader.
+      expect(
+        staffNavbarItemsFor(kind, "editor").some((i) => i.key === "settings"),
+      ).toBe(true);
+    }
+    // Layer 2: it is never persisted.
+    const encoded = encodeStaffVisibility(
+      [],
+      {
+        manager: new Set(["settings", "vas"]),
+        editor: new Set(),
+        va: new Set(),
+      },
+      { manager: new Set(), editor: new Set(), va: new Set() },
+    );
+    expect(encoded).toContain("staff:manager:vas");
+    expect(encoded).not.toContain("staff:manager:settings");
+  });
+
+  it("the owner group's switch does NOT touch editors or VAs", () => {
+    const hidden = ["staff:manager:vas"];
+    expect(staffNavHiddenForRole("vas", hidden, "editor")).toBe(false);
+    expect(staffNavHiddenForRole("vas", hidden, "va")).toBe(false);
+  });
+
+  it("editor and VA switches do NOT touch the owner group", () => {
+    const hidden = ["staff:editor:team", "staff:va:team"];
+    expect(staffNavHiddenForRole("team", hidden, "manager")).toBe(false);
+    expect(staffNavHiddenForRole("team", hidden, "editor")).toBe(true);
+    expect(staffNavHiddenForRole("team", hidden, "va")).toBe(true);
   });
 
   it("VA can lose Roadmap while a manager keeps it", () => {
@@ -75,9 +129,10 @@ describe("per-role navbar", () => {
       false,
     );
     expect(staffRoadmapHiddenForRole(["staff:va:roadmap"], "va")).toBe(true);
-    expect(staffRoadmapHiddenForRole([], "owner")).toBe(false);
-    expect(staffRoadmapHiddenForRole(["staff:manager:roadmap"], "owner")).toBe(
-      false,
-    );
+    // INVERTED: the owner reads the manager set now.
+    expect(staffRoadmapHiddenForRole([], "manager")).toBe(false);
+    expect(
+      staffRoadmapHiddenForRole(["staff:manager:roadmap"], "manager"),
+    ).toBe(true);
   });
 });

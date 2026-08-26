@@ -47,7 +47,6 @@ import { BrandSettingsSections } from "@/components/settings/BrandSettingsSectio
 import { CommunitySettingsSections } from "@/components/settings/CommunitySettingsSections";
 import { CreatorAccountCard } from "@/components/settings/CreatorAccountCard";
 import { DiscordConnectionCard } from "@/components/settings/DiscordConnectionCard";
-import { PartnerCallCard } from "@/components/creator/PartnerCallCard";
 import {
   sessionManagesBrandOrg,
   sessionManagesCommunityOrg,
@@ -130,32 +129,19 @@ export default function SettingsPage() {
       className="mx-auto w-full max-w-6xl space-y-5 animate-in fade-in slide-in-from-bottom-4 duration-500"
     >
       <div>
-        <h1 className="text-2xl font-bold text-themed">Settings</h1>
-        <p className="mt-2 text-themed-muted">
+        <h1 className="text-heading-3 text-themed">Settings</h1>
+        <p className="mt-1.5 text-body-sm text-themed-muted">
           Manage your account and workspace settings.
         </p>
       </div>
 
-      {/* ── Discord account link ────────────────────────────────────────────
-          UNGATED, and mounted here rather than inside a facet group, because
-          this page is the DESTINATION the Discord backend already chose:
+      {/* Mounted ONCE, above the facet tabs, and outside every facet gate.
           app/api/oauth/discord/link/callback redirects EVERY authenticated
-          session to /settings?discord=<status> on all nine of its outcomes.
-          A facet-gated mount would leave a brand/community owner who finished
-          (or failed) the flow staring at a page that says nothing about it.
-          One mount site also means it can never render twice on a dual
-          account. See the component docblock for the full argument. */}
+          session to /settings?discord=<status>, including a brand owner with no
+          creator facet, so a gated mount would hide the outcome from the person
+          who just caused it. One mount site also means it cannot render twice
+          on a dual account. */}
       <DiscordConnectionCard />
-
-      {/* ── Partner onboarding call ─────────────────────────────────────────
-          The second forced onboarding step from the same 2026-08-08 directive,
-          mounted beside the first for the same three reasons (one mount site,
-          above the fold, on a page that is not itself nav-locked). It is
-          SELF-HIDING: the component renders null unless the session's plan
-          actually hands off to a human AND a booking URL is configured, so a
-          LITE/FREE creator, a brand owner, and every deployment with the
-          setting blanked see nothing at all. */}
-      <PartnerCallCard />
 
       {facets.length > 1 && (
         <div
@@ -172,11 +158,17 @@ export default function SettingsPage() {
                 role="tab"
                 aria-selected={selected}
                 onClick={() => setFacet(f.id)}
+                /* Compact tab (spec §4: 8/12px), 13px label, and the accent
+                   left ONLY on the active underline — the tab itself never
+                   takes a fill (spec §6, the same rule the sidebar's active
+                   row follows). `min-h-11` keeps the 44px touch target. */
                 className={cn(
-                  "min-h-11 cursor-pointer px-4 py-2.5 text-sm font-medium transition-colors",
+                  "-mb-px min-h-11 cursor-pointer px-3 py-2 text-control font-medium",
+                  "border-b-2 transition-colors duration-state ease-state",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
                   selected
-                    ? "border-b-2 border-[var(--color-primary)] text-themed"
-                    : "border-b-2 border-transparent text-themed-muted hover:text-themed",
+                    ? "border-[var(--color-primary)] text-themed"
+                    : "border-transparent text-themed-muted hover:text-themed",
                 )}
               >
                 {f.label}

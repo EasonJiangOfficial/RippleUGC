@@ -13,7 +13,10 @@ import {
   connectedAccountScopeWhere,
 } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
-import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import {
+  isOrgRootBrandCampaign,
+  plannableCampaignWhere,
+} from "@/lib/campaigns/creator-scope";
 import {
   verifyDriveFolders,
   checkReadyFolderDistinct,
@@ -47,15 +50,20 @@ async function verifyCampaignOwnership(campaignId: string, userId: string) {
   return campaign;
 }
 
-// Ownership AND not-archived. POST (link a watch folder) must reject a
-// soft-archived campaign: linking a Drive folder configures automatic
-// scheduling, and an archived campaign is excluded from the plan count, so
-// auto-importing posts into it would bypass the plan limit. GET/PATCH/DELETE
-// keep using the plain ownership check so a downgraded user can still inspect
-// and tear down a watch folder on an archived campaign.
+// The POST door (link a watch folder) is an auto-import WRITE path, so it reads
+// the SAME row set the creator's UGC Deal pickers are built from —
+// `plannableCampaignWhere` (lib/campaigns/creator-scope.ts), paired with the
+// org-root guard at the call site. That gets two exclusions the hand-written
+// filter here used to miss:
+//   - archivedAt: null — an archived campaign is excluded from the plan count,
+//     so auto-importing into it would bypass the plan limit.
+//   - isMaster: false — an admin-owned group TEMPLATE is a row no creator
+//     surface ever offers, so no door may accept it either.
+// GET/PATCH/DELETE keep the plain ownership check so a downgraded user can
+// still inspect and tear down a watch folder on an archived campaign.
 async function verifyActiveCampaignOwnership(campaignId: string, userId: string) {
   const campaign = await prisma.campaign.findFirst({
-    where: { id: campaignId, userId, archivedAt: null },
+    where: { id: campaignId, ...plannableCampaignWhere(userId) },
   });
   return campaign;
 }
@@ -151,7 +159,7 @@ export async function GET(
 
   const campaign = await verifyCampaignOwnership(id, userId!);
   if (!campaign) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   // Impersonation scope (TENANT-BOUND): a leader "viewing as" member M must not
@@ -160,7 +168,7 @@ export async function GET(
   // owning org === the bound org (`scopeOrgId`) — same 404 as the ownership miss
   // (no enumeration oracle). No-op off-impersonation → self-access byte-identical.
   if (impersonating && !(await sessionControlsCampaign(scopeOrgId!, campaign))) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   const watchFolder = await prisma.driveWatchFolder.findUnique({
@@ -292,7 +300,7 @@ export async function POST(
 
   const campaign = await verifyActiveCampaignOwnership(id, userId!);
   if (!campaign) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   // Dual-account F1 (task #75 D5): linking a Drive watch folder wires RECURRING
@@ -302,7 +310,7 @@ export async function POST(
   // above still matches that row for an isCreatorEnabled brand owner, so guard
   // here and return the SAME neutral 404 (no enumeration oracle).
   if (isOrgRootBrandCampaign(campaign)) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   const body = await req.json();
@@ -657,7 +665,7 @@ export async function PATCH(
       status: 404,
       code: PATCH_REFUSAL_CODES.campaignNotFound,
       reason: "ownership_miss",
-      body: { error: "Campaign not found" },
+      body: { error: "UGC Deal not found" },
     });
   }
 
@@ -674,7 +682,7 @@ export async function PATCH(
       status: 404,
       code: PATCH_REFUSAL_CODES.campaignNotFound,
       reason: "org_root_campaign",
-      body: { error: "Campaign not found" },
+      body: { error: "UGC Deal not found" },
     });
   }
 
@@ -688,7 +696,7 @@ export async function PATCH(
       status: 404,
       code: PATCH_REFUSAL_CODES.watchFolderMissing,
       reason: "no_watch_folder_row",
-      body: { error: "No Drive watch folder configured for this campaign" },
+      body: { error: "No Drive watch folder configured for this UGC deal" },
     });
   }
 
@@ -774,7 +782,7 @@ export async function PATCH(
       reason: "activate_without_folder",
       body: {
         error:
-          "Cannot activate auto-import: no Drive folder has been selected for this campaign yet. Set folderId (or readyFolderId) before activating.",
+          "Cannot activate auto-import: no Drive folder has been selected for this UGC deal yet. Set folderId (or readyFolderId) before activating.",
       },
       fields: submittedFields,
       extra: `storedFolderId=${JSON.stringify(existing.folderId)} storedRaw=${existing.rawFolderId === null ? "null" : "set"} storedReady=${existing.readyFolderId === null ? "null" : "set"}`,
@@ -973,7 +981,7 @@ export async function DELETE(
 
   const campaign = await verifyCampaignOwnership(id, userId!);
   if (!campaign) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   const existing = await prisma.driveWatchFolder.findUnique({
@@ -981,7 +989,7 @@ export async function DELETE(
   });
   if (!existing) {
     return NextResponse.json(
-      { error: "No Drive watch folder configured for this campaign" },
+      { error: "No Drive watch folder configured for this UGC deal" },
       { status: 404 },
     );
   }

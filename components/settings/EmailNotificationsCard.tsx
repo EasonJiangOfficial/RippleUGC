@@ -19,6 +19,7 @@
  */
 import { Card } from "@/components/shadcn/card";
 import { Bell } from "lucide-react";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
 export type EmailPrefKey =
   | "emailOnPostSuccess"
@@ -39,12 +40,7 @@ export function EmailNotificationsCard({
 }: EmailNotificationsCardProps) {
   return (
     <Card className="p-4" data-tutorial="settings-email-notifications">
-      <div className="flex items-center gap-3 mb-4">
-        <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-500 dark:text-blue-400">
-          <Bell className="h-5 w-5" />
-        </div>
-        <h2 className="text-lg font-semibold text-themed">Email notifications</h2>
-      </div>
+      <SettingsCardHeader icon={Bell} title="Email notifications" />
 
       <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
         <div className="flex min-h-11 items-start justify-between gap-3 rounded-lg border border-themed px-2.5 py-2">
@@ -62,7 +58,7 @@ export function EmailNotificationsCard({
             disabled={savingPref === "emailOnPostSuccess"}
             onChange={(e) => onToggle("emailOnPostSuccess", e.target.checked)}
             aria-label="Email on post success"
-            className="h-5 w-5 shrink-0 cursor-pointer accent-blue-600 disabled:opacity-50"
+            className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--foreground)] disabled:opacity-50"
           />
         </div>
 
@@ -82,7 +78,7 @@ export function EmailNotificationsCard({
             disabled={savingPref === "emailOnPostFailure"}
             onChange={(e) => onToggle("emailOnPostFailure", e.target.checked)}
             aria-label="Email on post failure"
-            className="h-5 w-5 shrink-0 cursor-pointer accent-blue-600 disabled:opacity-50"
+            className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--foreground)] disabled:opacity-50"
           />
         </div>
 
@@ -102,7 +98,7 @@ export function EmailNotificationsCard({
             disabled={savingPref === "emailOnPostReminder"}
             onChange={(e) => onToggle("emailOnPostReminder", e.target.checked)}
             aria-label="Email warm-up reminder before a post goes live"
-            className="h-5 w-5 shrink-0 cursor-pointer accent-blue-600 disabled:opacity-50"
+            className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--foreground)] disabled:opacity-50"
           />
         </div>
 
@@ -122,7 +118,7 @@ export function EmailNotificationsCard({
             disabled={savingPref === "emailOnPerformance"}
             onChange={(e) => onToggle("emailOnPerformance", e.target.checked)}
             aria-label="Email performance check-ins and milestone celebrations"
-            className="h-5 w-5 shrink-0 cursor-pointer accent-blue-600 disabled:opacity-50"
+            className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--foreground)] disabled:opacity-50"
           />
         </div>
       </div>

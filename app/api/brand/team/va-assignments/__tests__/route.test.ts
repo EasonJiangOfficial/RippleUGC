@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
     vaProfile: { findUnique: vi.fn() },
     $transaction: vi.fn(),
   },
+  refuseHiddenNavFeature: vi.fn(),
 }));
 
 const requireTeamInviteManagerMock = vi.hoisted(() => vi.fn());
@@ -32,6 +33,9 @@ vi.mock("@/lib/admin/effective-user", () => ({
 vi.mock("@/lib/team/invite-link-http", () => ({
   requireTeamInviteManager: (...a: unknown[]) =>
     requireTeamInviteManagerMock(...a),
+}));
+vi.mock("@/lib/org/nav-feature-guard", () => ({
+  refuseHiddenNavFeature: (...a: unknown[]) => mocks.refuseHiddenNavFeature(...a),
 }));
 
 import { GET, POST } from "../route";
@@ -88,6 +92,7 @@ beforeEach(() => {
   mocks.prisma.vaAssignment.count.mockResolvedValue(0);
   mocks.prisma.vaAssignment.create.mockResolvedValue({ id: "va-a-1" });
   mocks.prisma.vaProfile.findUnique.mockResolvedValue(null); // default cap 3
+  mocks.refuseHiddenNavFeature.mockResolvedValue(null);
 });
 
 describe("GET /api/brand/team/va-assignments", () => {

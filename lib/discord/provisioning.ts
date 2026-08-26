@@ -56,6 +56,7 @@ import {
 import {
   buildChannelCreatePayload,
   buildPrivateChannelOverwrites,
+  staffRoleIdsForKind,
   buildWelcomeMessage,
   memberDisplayName,
   type ProvisionedChannelKind,
@@ -76,9 +77,83 @@ import {
  * rejecting (a deleted account, a name that trips a server rule, a guild at the
  * 500-channel ceiling) would otherwise consume the tick's whole rate-limit
  * budget every 10 minutes, forever, starving members who WOULD succeed.
- * Parking is reversible: any successful provision resets the counter to 0.
+ *
+ * ⚠️ PARKING IS ONE-WAY UNLESS THE ROW GETS ANOTHER ATTEMPT. The reset to 0
+ * lives in the SUCCESS path, which the park check returns before reaching, so
+ * a parked row can only be freed by not being parked in the first place. That
+ * is why `isGuildWideFailureKind` matters so much: it is the only thing
+ * standing between one operator mistake and a permanently parked guild.
  */
 export const MAX_PROVISION_ATTEMPTS = 5;
+
+/**
+ * ⛔ A GUILD-WIDE FAILURE IS NOT THE MEMBER'S FAULT, SO IT MUST NOT SPEND THE
+ * MEMBER'S RETRY BUDGET.
+ *
+ * `failedAttempts` exists for rejections that are ABOUT ONE MEMBER — a deleted
+ * account, a display name that trips a server rule, a guild at the 500-channel
+ * ceiling. Those genuinely will not fix themselves, so parking the row stops it
+ * burning the tick's rate-limit budget forever.
+ *
+ * A 401/403 is a different animal entirely: the bot token is wrong, or the bot
+ * is missing MANAGE_CHANNELS / MANAGE_ROLES in the guild. EVERY member fails
+ * it identically, and `runDiscordMemberProvisioning` already ends the whole
+ * tick on it ("bot is misconfigured"). Counting it against each member walked
+ * the entire guild into a permanent park five ticks at a time — and because
+ * `failedAttempts` is only ever reset inside the SUCCESS path, which the park
+ * check returns before reaching, fixing the bot's permissions in Discord would
+ * have changed nothing. The rows stay parked and there is no route, script or
+ * decay that unparks them. Observed 2026-08-23: 13 of 13 guild members parked
+ * at exactly 5 attempts, all with `forbidden`, and 65 ops alerts nobody could
+ * have acted on because acting on them would not have helped.
+ *
+ * So guild-wide kinds are recorded but NOT counted, and a row already parked on
+ * one is un-parked on sight — which self-heals the rows the old behaviour
+ * stranded, with no migration and no manual data fix.
+ *
+ * ⚠️ `unavailable` IS ON THIS LIST FOR THE SAME REASON, ADDED 2026-08-24 AFTER
+ * IT REPEATED THE TRAP IN A NEW COAT. `classifyDiscordError` folds THREE things
+ * into that one kind: a network throw whose fate is unknown, any 5xx, and any
+ * definite non-4xx status — which includes a guild that has hit a Discord
+ * channel ceiling. NONE of those is the member's own problem, and the ceiling
+ * case in particular fails EVERY member identically, exactly like a 403.
+ * Observed the same day the 403 was fixed: the last two members of the last
+ * tick, and only those two, parked at 5 attempts on `unavailable` while all 50
+ * before them succeeded — the signature of a guild-level limit, not a poison
+ * row. The poison-row guard that `failedAttempts` exists for is still real and
+ * still armed: `not_found` (a member Discord no longer has) still parks.
+ *
+ * The cost of NOT parking these is bounded and deliberate: one retry per member
+ * per tick, inside `MAX_PROVISIONS_PER_TICK`. The cost of parking them is a
+ * member who never gets channels and no way to notice — which is strictly
+ * worse, and is why `runDiscordMemberProvisioningSweep` now also refuses to
+ * resolve its alert while `failed > 0`.
+ */
+export function isGuildWideFailureKind(kind: string | null | undefined): boolean {
+  return kind === "unauthorized" || kind === "forbidden" || kind === "unavailable";
+}
+
+/**
+ * The single writer of `lastError`: `"<kind>: [HTTP <status>] <message>"`, with
+ * the bracket omitted when the failure carries no status (a network throw,
+ * whose fate is genuinely unknown). Kept as one function so the format
+ * `failureKindOf` parses has exactly one place it can drift from.
+ */
+export function formatLastError(failure: DiscordFailure): string {
+  const status = "status" in failure && typeof failure.status === "number" ? `[HTTP ${failure.status}] ` : "";
+  return `${failure.kind}: ${status}${failure.message}`.slice(0, 500);
+}
+
+/**
+ * The `kind` prefix `recordFailure` writes into `lastError` (`"<kind>: <msg>"`),
+ * or null when the column is empty or shaped unexpectedly.
+ */
+export function failureKindOf(lastError: string | null | undefined): string | null {
+  if (typeof lastError !== "string") return null;
+  const i = lastError.indexOf(":");
+  if (i <= 0) return null;
+  return lastError.slice(0, i).trim() || null;
+}
 
 /**
  * Cap on how many members one tick will provision. A first run against an
@@ -172,6 +247,7 @@ interface ProvisionRow {
   editingChannelId: string | null;
   provisionedAt: Date | null;
   failedAttempts: number;
+  lastError: string | null;
 }
 
 /**
@@ -261,58 +337,46 @@ export async function loadRippleEditorsByDiscordId(): Promise<Map<string, string
  * Owner, 2026-08-14: *"there should be an automation that assigns them an
  * editor role"*.
  *
- * ⚠️ RUN FOR EDITORS ON EVERY TICK, INCLUDING ONES WHOSE CHANNELS ALREADY
- * EXIST, and that is deliberate rather than sloppy. Somebody becomes an editor
- * LONG AFTER they join the Discord — that is the normal case, not the edge one
- * — and a role granted only during first provisioning would never reach them.
- * The call is idempotent at Discord (adding a role a member already has answers
- * 204), and the set it runs over is the editors, not the guild, so this is a
- * few dozen calls per tick and not tens of thousands.
- *
- * ⚠️ NEVER FAILS A PROVISION. A missing DISCORD_EDITOR_ROLE_ID means the owner
- * has not created the role yet; a 403 means the bot's own role sits below it in
- * the hierarchy. Both are operator problems, and neither is a reason to deny
- * somebody the support channel they came for.
- *
- * `ponytail: no "already granted" bookkeeping — that would need a column on
- * DiscordMemberProvision, and re-PUTting an idempotent role for a few dozen
- * people every 10 minutes is cheaper than a migration. Add one if the editor
- * roster ever reaches the thousands.`
- */
 /**
  * ⛳ WHAT ROLE SHOULD THIS MEMBER HAVE, AND WHAT DO THEY ACTUALLY HAVE?
  *
- * ═══ THE BUG THIS REPLACES (Codex review of 9d9ce810) ══════════════════════
- * `grantEditorRole` used to run ONLY for members in the editors map — a few
- * dozen people — and its docblock said so explicitly. Adding the creator role
- * turned it into an unconditional call for EVERY member, and the per-tick cap
- * does not catch it: `MAX_PROVISIONS_PER_TICK` only breaks the loop when
- * `provisioned` increments, and that only happens on `status === "created"`.
- * On an already-provisioned guild every member returns `"already"`, so the
- * loop ran to the end of the member list and issued one PUT per member, every
- * ten minutes, forever. Measured: 100 members ⇒ 100 role writes per tick where
- * the correct number is 0. It is linear, so 1,000 members ⇒ 1,000 per tick,
- * 144,000 a day.
+ * ═══ THIS RUNS FOR EVERY MEMBER ON EVERY TICK, DELIBERATELY ════════════════
+ * Somebody becomes an editor LONG AFTER they join the Discord — that is the
+ * normal case, not the edge one — so a role granted only at first provisioning
+ * would never reach them, and a role revoked in Ripple would never be taken
+ * back in Discord. The reconciler therefore considers everybody, every tick.
  *
- * "Idempotent at Discord" was doing the arguing, and it is the wrong argument:
- * it means the RESULT is the same, not that the CALL is free. A no-op PUT is
- * still a request against a bucket shared with `lib/discord/membership.ts` —
- * the check a creator's onboarding depends on. And because `rate_limited` is
- * an INDETERMINATE outcome in `discordJoinBlocks` (it deliberately does not
- * block anybody), a reconciler that drains the bucket degrades the join check
- * silently, for real people, at the exact moment they are signing up.
+ * ═══ READ BEFORE WRITE, USING A READ WE ALREADY PAID FOR ═══════════════════
+ * "Idempotent at Discord" is the WRONG argument for calling anyway: a no-op
+ * PUT returns 204 but still spends the rate-limit bucket that
+ * `lib/discord/membership.ts` — the user-facing check — shares. One PUT per
+ * member per tick is linear in guild size (1,000 members = 144,000 requests a
+ * day to change nothing) and would degrade the membership check for real
+ * people at the exact moment they are signing up.
  *
- * ═══ THE FIX: READ BEFORE WRITE, USING A READ WE ALREADY DID ═══════════════
- * `listGuildMembers` already returns each member's `roles` array. So the
+ * `listGuildMembers` already returns each member's `roles` array, so the
  * desired-vs-actual diff costs NOTHING extra: no per-member GET, no new
- * request. Steady state is now literally zero writes.
+ * request. STEADY STATE IS ZERO WRITES, and that is the property to protect.
  *
  * ═══ AND IT IS THE REVOCATION PATH, FOR FREE ══════════════════════════════
- * The same diff answers the second half of the review: the grant had no
- * revoker. A member holding a role the desired state says they should not have
- * gets it REMOVED. So an editor who is revoked loses the editor role, and a
- * member who becomes an editor loses the creator role, on the next tick,
- * without anything new having to notice the change.
+ * The same diff revokes. A member holding a role the desired state says they
+ * should not have gets it REMOVED: an editor who is revoked in Ripple loses
+ * the editor role, and a member who becomes an editor loses the creator role,
+ * on the next tick, without anything new having to notice the change.
+ *
+ * ⚠️ THE REVOKE PREDICATE IS DELIBERATELY NARROW. A role is removed ONLY when
+ * Discord's own member listing PROVES the member holds it and our own database
+ * says they should hold the other one. Absent/garbled `roles` is treated as
+ * UNKNOWN and nothing is written (see below); a member who is not in the
+ * listing at all is never reached by this function; and if the editors query
+ * fails, `loadRippleEditorsByDiscordId` returns an EMPTY map, so the worst case
+ * is "everybody looks like a creator" — which grants, never strips, the wider
+ * role. There is no path from an API error to a revocation.
+ *
+ * ⚠️ NEVER FAILS A PROVISION. A missing role id means the owner has not created
+ * the role yet; a 403 means the bot's own role sits below it in the hierarchy.
+ * Both are operator problems, and neither is a reason to deny somebody the
+ * support channel they came for.
  */
 interface RoleReconcileResult {
   /** Writes actually issued (0, 1 or 2). Counts against the per-tick budget. */
@@ -436,6 +500,28 @@ export async function provisionMemberChannels(
     return { status: "skipped", reason: "member has no user id" };
   }
 
+  // ── 0. BOTS ARE NOT PEOPLE. Every application in the guild is returned by
+  //       the member list exactly like a human, so without this the sweep
+  //       opened a private support channel AND a private editing channel for
+  //       each one, and granted it the creator role.
+  //
+  //       Not a security problem (the channels are private and correctly
+  //       scoped) but a CAPACITY one: Discord caps a category at 50 channels,
+  //       and on 2026-08-24 that ceiling is what parked the last two members
+  //       of the tick on `unavailable: [HTTP 400]` — one of them after its
+  //       support channel had already been created. Two wasted slots per bot
+  //       come straight out of the budget real creators need.
+  //
+  //       ⚠️ BEFORE THE UPSERT, deliberately. Skipping later would still mint
+  //       a DiscordMemberProvision row per bot; skipping here means a bot
+  //       leaves no trace at all. And `=== true` is the only safe read —
+  //       Discord OMITS the flag on humans rather than sending `false`, so a
+  //       truthiness test on a garbled payload must fall to "human", which is
+  //       the direction that can only cost a channel, never deny one.
+  if (member.user?.bot === true) {
+    return { status: "skipped", reason: "member is a bot" };
+  }
+
   // ── 1. Atomic claim. The unique index on (guildId, discordUserId) is what
   //       makes this safe against a duplicate event or a second replica.
   const row = (await prisma.discordMemberProvision.upsert({
@@ -454,6 +540,7 @@ export async function provisionMemberChannels(
       editingChannelId: true,
       provisionedAt: true,
       failedAttempts: true,
+      lastError: true,
     },
   })) as ProvisionRow;
 
@@ -466,12 +553,11 @@ export async function provisionMemberChannels(
   // labels for "which side of the marketplace are you on", and holding both
   // would make every roster and every @mention ambiguous.
   //
-  // ⚠️ RECONCILED, NOT GRANTED (Codex review of 9d9ce810). It still runs on
-  // EVERY tick including for members whose channels already exist — somebody's
-  // first Ripple campaign happens long after they join, and a role granted only
-  // at first provisioning would never reach them — but it now issues a write
-  // ONLY when Discord's own member listing says the state differs. See
-  // `reconcileMemberRole`.
+  // ⚠️ RECONCILED, NOT GRANTED. It runs on EVERY tick including for members
+  // whose channels already exist — somebody's first Ripple campaign happens
+  // long after they join, and a role granted only at first provisioning would
+  // never reach them — but it issues a write ONLY when Discord's own member
+  // listing says the state differs. See `reconcileMemberRole`.
   const isEditor = editors.has(discordUserId);
   const roleResult = await reconcileMemberRole(
     config,
@@ -485,15 +571,13 @@ export async function provisionMemberChannels(
   // BOTH directions and it took a red test to get it right:
   //
   //   · A 429 is guild-wide and about the BUCKET, which is shared with the
-  //     user-facing membership check. Swallowing it (the old `grantRole`
-  //     returned a bare `false`) meant the deadline was never set and the next
-  //     tick hit the same limited bucket immediately. It must propagate.
+  //     user-facing membership check. Swallowing it would mean the deadline is
+  //     never set and the next tick hits the same limited bucket immediately.
+  //     It must propagate.
   //   · Anything else — a 403 because the bot's role sits below the role it is
   //     managing, a deleted role, a network blip — is an OPERATOR problem, and
-  //     it must NOT deny this member the channels they came for. That was the
-  //     pre-existing guarantee ("a FAILED role grant does not cost the editor
-  //     their channels") and propagating every failure would have quietly
-  //     deleted it.
+  //     it must NOT deny this member the channels they came for. A FAILED role
+  //     write never costs anybody their channels.
   //
   // So: back off on 429, log and carry on otherwise.
   if (roleResult.failure?.kind === "rate_limited") {
@@ -516,7 +600,13 @@ export async function provisionMemberChannels(
     return { status: "already", editorRoleGranted, roleWrites: roleResult.writes };
   }
 
-  if (row.failedAttempts >= MAX_PROVISION_ATTEMPTS) {
+  // See `isGuildWideFailureKind`: a row parked on a 401/403 is un-parked the
+  // moment we look at it, so fixing the bot's guild permissions is all the
+  // operator has to do.
+  if (
+    row.failedAttempts >= MAX_PROVISION_ATTEMPTS &&
+    !isGuildWideFailureKind(failureKindOf(row.lastError))
+  ) {
     return {
       status: "skipped",
       reason: `parked after ${row.failedAttempts} failed attempts`,
@@ -547,8 +637,8 @@ export async function provisionMemberChannels(
   //
   // ⚠️ NOT A FAILURE. `failedAttempts` is untouched — nothing was attempted and
   // nothing is wrong with this member. The moment the id is set the next tick
-  // provisions them normally, and `resolveCreatorChannelState` reports
-  // "unavailable" meanwhile rather than a ten-minute promise nobody is keeping.
+  // provisions them normally, and nothing tells the
+  // creator a channel is coming that is not.
   const missingCategory = (["support", "editing"] as const).find(
     (kind) => resolveChannelCategoryId(config, kind, isEditor) === null,
   );
@@ -584,6 +674,12 @@ export async function provisionMemberChannels(
         discordUserId,
         displayName,
         staffRoleIds: config.staffRoleIds,
+        // Owner, 2026-08-24: the EDITOR role reads every CREATOR's editing
+        // channel. Scoped inside `staffRoleIdsForKind` — the support channel
+        // (account, billing, payouts) is untouched, and so is a Ripple
+        // editor's OWN editing channel, which is their room with the admins.
+        editorRoleId: discordEditorRoleId(),
+        isRippleEditor: isEditor,
         // PER KIND, not per member: a creator's support chat and their editor
         // chat go to DIFFERENT categories. Guaranteed non-null by the 2b guard
         // above, which refuses the whole member unless BOTH are configured.
@@ -635,8 +731,19 @@ async function recordFailure(rowId: string, failure: DiscordFailure): Promise<vo
     await prisma.discordMemberProvision.update({
       where: { id: rowId },
       data: {
-        failedAttempts: { increment: 1 },
-        lastError: `${failure.kind}: ${failure.message}`.slice(0, 500),
+        // Recorded either way — the operator needs to see WHY. Counted only
+        // when it is this member's own problem; see `isGuildWideFailureKind`.
+        ...(isGuildWideFailureKind(failure.kind)
+          ? {}
+          : { failedAttempts: { increment: 1 } }),
+        // ⚠️ THE STATUS IS PART OF THE RECORD, NOT DECORATION. `unavailable`
+        // is three different problems wearing one name (see
+        // `isGuildWideFailureKind`), and without the HTTP status nobody can
+        // tell a transient 502 from a definite 400 "you have hit a limit"
+        // without calling Discord — which is exactly the position two parked
+        // production rows left us in on 2026-08-24. The status goes AFTER the
+        // colon so `failureKindOf` still reads the kind unchanged.
+        lastError: formatLastError(failure),
       },
     });
   } catch {
@@ -711,8 +818,9 @@ async function attachRippleUser(rowId: string, discordUserId: string): Promise<v
 export const MAX_OVERWRITE_REPAIRS_PER_TICK = 5;
 
 /**
- * ⛔ E-2 FIX. The rotation cursor used to be `orderBy: { updatedAt: "asc" }`
- * (equivalently `lastSeenAt`, which drives it via `@updatedAt`) — and
+ * ⛔ THE ROTATION CURSOR MUST NOT BE `updatedAt`. The obvious choice
+ * (`orderBy: { updatedAt: "asc" }`)
+ * is BROKEN here, because
  * `provisionMemberChannels` upserts EVERY present member before this repair
  * step ever runs, bumping every row's `updatedAt` on every tick. The
  * ordering therefore collapsed to whatever tiebreak the DB uses among
@@ -728,8 +836,8 @@ export const MAX_OVERWRITE_REPAIRS_PER_TICK = 5;
  * on any row's own state.
  *
  * `REPAIR_ROTATION_TICK_MS` matches the provisioning cron's own cadence
- * (worker/index.ts, `cron.schedule("*\/10 * * * *", ...)` →
- * discord-member-provision), so a fresh window opens on every tick.
+ * (worker/index.ts registers this sweep on a ten-minute cron), so a fresh
+ * window opens on every tick.
  */
 export const REPAIR_ROTATION_TICK_MS = 10 * 60 * 1000;
 
@@ -737,6 +845,13 @@ export async function repairChannelOverwrites(
   config: DiscordProvisioningConfig,
   limit: number = MAX_OVERWRITE_REPAIRS_PER_TICK,
   now: Date = new Date(),
+  /**
+   * The tick's Ripple-editor set, from {@link loadRippleEditorsByDiscordId}.
+   * PASSED IN by the sweep, which already loaded it for the member loop —
+   * "ONE query for the whole tick" is a property this function must not break.
+   * Omitted (a direct call, or a test) means load it here.
+   */
+  rippleEditorsByDiscordId?: ReadonlyMap<string, string>,
 ): Promise<{ repaired: number; failure?: DiscordFailure }> {
   if (limit <= 0) return { repaired: 0 };
 
@@ -780,17 +895,48 @@ export async function repairChannelOverwrites(
     return { repaired: 0 };
   }
 
+  // Read ONCE per tick, not per channel: it is env, and a value that changed
+  // mid-loop would repair half the rotation window against a different rule.
+  const editorRoleId = discordEditorRoleId();
+
+  // ⚠️ THE REPAIR NEEDS TO KNOW WHO IS A RIPPLE EDITOR, because a creator's
+  // editing channel and an editor's own editing channel are the SAME `kind`
+  // and get DIFFERENT overwrites — see `staffRoleIdsForKind`. Repairing
+  // without this would re-assert the over-broad grant on every tick forever.
+  //
+  // One query per tick, not one per row, and it is the same tiny set the
+  // member loop already loads. On failure it returns an EMPTY map, whose
+  // effect here is that an editor's own channel is treated like a creator's;
+  // that is the pre-existing failure shape of every caller of this function
+  // and it self-heals on the next tick.
+  const rippleEditors = !editorRoleId
+    ? null
+    : (rippleEditorsByDiscordId ?? (await loadRippleEditorsByDiscordId()));
+
   let repaired = 0;
   for (const row of rows) {
-    const desired = buildPrivateChannelOverwrites({
-      guildId: config.guildId,
-      discordUserId: row.discordUserId,
-      staffRoleIds: config.staffRoleIds,
-      botUserId: config.botUserId,
-    });
+    // ⚠️ PER KIND, NOT PER ROW. The two channels no longer share one overwrite
+    // set: the editor role reads the EDITING channel and not the SUPPORT one.
+    // This is also the whole BACKFILL — the rotation re-asserts the desired set
+    // on channels that already exist, so the ~15 channels created before the
+    // editor role existed converge without a one-off script. Idempotent by
+    // construction: `replaceChannelOverwrites` PATCHes the full desired set
+    // built by the same pure builder the create path uses, so repairing an
+    // already-correct channel is a no-op in effect, and the tick is bounded by
+    // MAX_OVERWRITE_REPAIRS_PER_TICK exactly as before.
+    const isRippleEditor = rippleEditors?.has(row.discordUserId) ?? false;
 
-    for (const channelId of [row.supportChannelId, row.editingChannelId]) {
+    for (const [kind, channelId] of [
+      ["support", row.supportChannelId],
+      ["editing", row.editingChannelId],
+    ] as const) {
       if (!channelId) continue;
+      const desired = buildPrivateChannelOverwrites({
+        guildId: config.guildId,
+        discordUserId: row.discordUserId,
+        staffRoleIds: staffRoleIdsForKind(kind, config.staffRoleIds, editorRoleId, isRippleEditor),
+        botUserId: config.botUserId,
+      });
       const res = await replaceChannelOverwrites(config.botToken, channelId, desired);
       if (!res.ok) {
         // Stop the tick on a real failure (unchanged behavior) — but nothing
@@ -868,15 +1014,15 @@ export async function runDiscordMemberProvisioning(
   }
 
   const listing = await fetchAllGuildMembers(config.value.botToken, config.value.guildId);
-  // ⛳ A RATE LIMIT ENDS THE TICK — IT DOES NOT MERELY GET RECORDED (2026-08-13).
-  // This used to set the deadline and then fall through to the exit below,
-  // which only returns when the listing came back COMPLETELY EMPTY. A PARTIAL
-  // listing (page 1 returns 1000 members, page 2 takes the 429) therefore
-  // persisted "Discord told us to back off until T" and then immediately made
-  // up to `MAX_PROVISIONS_PER_TICK` channel-create calls against the very token
-  // that was told to stop — the per-member loop below breaks correctly on a
-  // 429, but nothing stopped the loop from STARTING under one. Partial members
-  // are not worth violating the interval; the next tick resumes from here.
+  // ⛳ A RATE LIMIT ENDS THE TICK — IT DOES NOT MERELY GET RECORDED. The
+  // tempting shape is "persist the deadline, then carry on with the members we
+  // did get". That is wrong: a PARTIAL listing (page 1 returns 1000 members,
+  // page 2 takes the 429) would persist "Discord told us to back off until T"
+  // and then immediately make up to `MAX_PROVISIONS_PER_TICK` channel-create
+  // calls against the very token that was told to stop. The per-member loop
+  // below breaks correctly ON a 429, but nothing would stop it STARTING under
+  // one. Partial members are not worth violating the interval; the next tick
+  // resumes from here.
   if (listing.failure?.kind === "rate_limited") {
     await setRetryDeadline(
       RATE_LIMIT_DEADLINE_NAME,
@@ -913,11 +1059,10 @@ export async function runDiscordMemberProvisioning(
     }
 
     // ⚠️ THE ROLE BUDGET IS SEPARATE FROM THE CHANNEL CAP, AND THAT SEPARATION
-    // IS THE FIX. The channel cap above only bites when `provisioned`
+    // IS LOAD-BEARING. The channel cap above only bites when `provisioned`
     // increments, which never happens on a guild that is already provisioned —
-    // so it bounded nothing for role writes, and one PUT per member per tick
-    // shipped. Role writes now have their own budget, spent across the whole
-    // tick rather than per member.
+    // so it bounds nothing for role writes. Role writes get their own budget,
+    // spent across the whole tick rather than per member.
     const result = await provisionMemberChannels(
       config.value,
       member,
@@ -959,6 +1104,8 @@ export async function runDiscordMemberProvisioning(
       config.value,
       MAX_OVERWRITE_REPAIRS_PER_TICK,
       now,
+      // Reuse the set the member loop already loaded — one query per tick.
+      editors,
     );
     overwriteRepairs = repair.repaired;
     if (repair.failure?.kind === "rate_limited") {

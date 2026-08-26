@@ -118,17 +118,23 @@ export function PostCommentThread({ scheduledPostId }: PostCommentThreadProps) {
         <div className="mb-4 space-y-3">
           {comments.map((comment) => (
             <div key={comment.id} className="flex items-start gap-3">
-              <Avatar
-                size={32}
-                src={comment.author.image}
-                name={comment.author.name}
-                fallback={comment.author.email}
-              />
-              {/* Message plate */}
-              <div className="min-w-0 flex-1">
-                <div className="surface-secondary border border-[var(--hairline)] px-3.5 py-2.5">
-                  <div className="mb-1 flex flex-wrap items-baseline gap-x-2">
-                    <span className="text-body-sm font-medium text-themed">
+              {/* Avatar */}
+              {comment.author.image ? (
+                <img
+                  src={comment.author.image}
+                  alt={comment.author.name ?? ""}
+                  className="w-8 h-8 rounded-full shrink-0 object-cover"
+                />
+              ) : (
+                <div className="w-8 h-8 rounded-full shrink-0 bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] text-[var(--link)] flex items-center justify-center text-xs font-semibold">
+                  {getInitials(comment.author)}
+                </div>
+              )}
+              {/* Message bubble */}
+              <div className="flex-1 min-w-0">
+                <div className="rounded-xl surface-secondary border border-themed px-3.5 py-2.5">
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className="text-xs font-medium text-themed">
                       {comment.author.name ?? comment.author.email}
                     </span>
                     <span className="font-mono text-micro uppercase text-themed-dim">
@@ -153,7 +159,7 @@ export function PostCommentThread({ scheduledPostId }: PostCommentThreadProps) {
           onKeyDown={handleKeyDown}
           placeholder="Write a comment..."
           rows={1}
-          className="glass-input flex-1 resize-none px-3.5 py-2.5 text-body focus:outline-none"
+          className="flex-1 px-3.5 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-themed text-themed text-sm placeholder:text-themed-dim focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)] resize-none"
           style={{ fieldSizing: "content" } as React.CSSProperties}
         />
         <Button

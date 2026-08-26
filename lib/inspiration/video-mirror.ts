@@ -146,6 +146,30 @@ export const MIRROR_FAILURE_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 export const TIKTOK_RESOLVE_ATTEMPTS = 5;
 
 /**
+ * Attempts the TRANSCRIPT path gets, deliberately fewer than playback's five.
+ *
+ * ## Why retries must consume budget, and why transcripts get fewer
+ *
+ * Every attempt is a real billed call: the provider decrements
+ * `x-ratelimit-download-endpoints-remaining` per REQUEST, not per resolved
+ * video. Exempting retries from the gate would be the gate lying to itself,
+ * so `resolveTikTokPlayableUrl` charges each attempt. That makes the loop
+ * length a direct multiplier on quota burn against a period budget of only
+ * 500 (see lib/scrape/tiktok-download-budget.ts).
+ *
+ * At five attempts one pasted TikTok is worth up to 1% of the whole period,
+ * so five links pasted into one Ask question can be 5%. Playback keeps five
+ * because a user is staring at a video that will not play and there is no
+ * second chance: the row locks out for {@link MIRROR_FAILURE_COOLDOWN_MS}
+ * after the job's own retries. A transcript has neither property — nobody is
+ * watching, and the link can simply be asked about again later at zero user
+ * cost. Two attempts take a single-call ~31% to ~52% for 0.4% of the period
+ * instead of 1%, which is the right trade for the tier that is refused first
+ * anyway.
+ */
+export const TIKTOK_TRANSCRIPT_RESOLVE_ATTEMPTS = 2;
+
+/**
  * Gap between in-process resolve attempts. See
  * {@link TIKTOK_RESOLVE_ATTEMPTS} — 250 ms was measured to correlate with the
  * previous failure, ~1.2–1.5 s was not.
@@ -525,10 +549,17 @@ const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
  * There used to be a yt-dlp-subprocess fallback rung here. It is GONE —
  * owner ruling 2026-07-25: "for tiktok scraping I dont need the backup with
  * the proxy get rid it if for all cases and just use rapidapi." No TikTok
- * code path anywhere in this codebase depends on yt-dlp or
+ * code path in THIS module depends on yt-dlp or
  * `SCRAPE_PROXY_URL`/`SCRAPE_PROXY_URLS` any more (see
  * lib/scrape/fetch-single-video.ts's module doc for the other half of that
- * cleanup). A RapidAPI failure is now a genuine, honest, terminal-for-this-
+ * cleanup).
+ *
+ * ⚠️ CORRECTION (2026-08-21): this used to claim NO TikTok code path anywhere
+ * still depended on yt-dlp. The purge missed
+ * `lib/transcription.ts#downloadViaYtDlp` and every TikTok transcript failed
+ * in production as a result. That file now resolves TikTok bytes through
+ * {@link resolveTikTokPlayableUrl} exactly like this module does, keeping
+ * yt-dlp only as a last rung for Instagram/YouTube. A RapidAPI failure is now a genuine, honest, terminal-for-this-
  * attempt failure — see {@link isTerminalMirrorFailure} and the play route's
  * `tiktok-mirror-failed` copy, which no longer implies a second engine is
  * about to be tried.

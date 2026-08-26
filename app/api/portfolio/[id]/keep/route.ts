@@ -2,12 +2,17 @@
  * POST /api/portfolio/[id]/keep            — email-confirmed
  * POST /api/portfolio/[id]/keep?token=<raw> — MANAGE magic-link authorized
  *
- * "Keep this portfolio online permanently." FREE, on every plan, and for a
- * creator with no Ripple account at all — the creator portfolio has been
- * included at no cost since 2026-08-08 (owner: "For the free portfolio just
- * include that in the plans. It shouldn't cost anything. Remove the $50 or
- * payment thing."). This route touches NO Stripe API, needs NO price id, and
- * cannot charge anybody.
+ * Public, no-auth — the public static portfolio at `<slug>.rippleugc.com`
+ * cannot carry a magic-link token safely (every visitor would see it), so the
+ * relay form on `/portfolio/[id]/keep` instead asks the creator to confirm
+ * the email the portfolio was registered with. This endpoint verifies the
+ * email matches server-side, then makes the portfolio permanent for free.
+ *
+ * The portfolio is included free on every plan since 2026-08-08, so there is no
+ * payment here and no Stripe env to read. The email check stays: it is the only
+ * ownership proof this public relay has, and without it any visitor to the
+ * static site could act on someone else's portfolio (including triggering the
+ * taken-down restore redeploy).
  *
  * TWO OWNERSHIP PROOFS, ONE OUTCOME:
  *   - `?token=` — a MANAGE magic-link, used by the signed status page
@@ -28,8 +33,13 @@
  *     generic 401.
  *   - Rate-limited per-IP AND per-portfolio (failClosed).
  *   - Email comparison is timing-safe.
- *   - Already-permanent portfolios get a friendly 200, not an error — the
- *     press is idempotent and there is nothing left to buy.
+ *   - Already-PAID portfolios get a distinct 409 (the page above also
+ *     short-circuits to an "already paid" view, but the API still handles
+ *     the race where the webhook lands between page render and submit).
+ *
+ * On success we ALSO mint a fresh MANAGE magic-link tied to the verified
+ * email and return its status URL, so the creator lands on a usable status
+ * page for the portfolio they just made permanent.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -84,22 +94,12 @@ export async function POST(
     );
   }
 
-  // ── Ownership proof #1: a MANAGE magic-link token ──────────────────────────
-  // Checked FIRST and independently of the body: the status page has no email
-  // to submit, and a valid token is a strictly stronger proof than an address
-  // an attacker could guess.
-  const token = req.nextUrl.searchParams.get("token");
-  let tokenAuthorized = false;
-  if (token) {
-    const verified = await verifyManageLink(token);
-    if (!verified || verified.portfolioId !== id) {
-      return NextResponse.json(
-        { error: "Invalid or expired link" },
-        { status: 401 },
-      );
-    }
-    tokenAuthorized = true;
+  const body = await req.json().catch(() => null);
+  const parsed = bodySchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(GENERIC_UNAUTHORIZED, { status: 401 });
   }
+  const submittedEmail = parsed.data.email.toLowerCase().trim();
 
   const portfolio = await prisma.portfolio.findUnique({
     where: { id },
@@ -111,50 +111,81 @@ export async function POST(
     return NextResponse.json(GENERIC_UNAUTHORIZED, { status: 401 });
   }
 
-  // ── Ownership proof #2: the confirmed email ────────────────────────────────
-  if (!tokenAuthorized) {
-    const body = await req.json().catch(() => null);
-    const parsed = bodySchema.safeParse(body);
-    if (!parsed.success) {
-      return NextResponse.json(GENERIC_UNAUTHORIZED, { status: 401 });
-    }
-    // Timing-safe email compare. The stored email is always lowercased on
-    // submit (lib/portfolio/schema), so case-fold the input and direct
-    // length-mismatched comparisons never reach timingSafeEqual.
-    const submittedEmail = parsed.data.email.toLowerCase().trim();
-    if (!emailsEqualConstantTime(submittedEmail, portfolio.email.toLowerCase())) {
-      return NextResponse.json(GENERIC_UNAUTHORIZED, { status: 401 });
-    }
+  // Already permanent: distinct 409 so the UI can show a friendly message.
+  // The page-level branch already covers the common case; this handles the
+  // race where the lifecycle sweep lands between page render and submit.
+  if (portfolio.status === "PAID") {
+    return NextResponse.json(
+      { error: "This portfolio is already yours to keep." },
+      { status: 409 },
+    );
   }
 
-  const outcome = await grantFreePortfolio(portfolio.id);
-
-  if (!outcome.granted) {
-    if (outcome.reason === "not-found") {
-      return NextResponse.json(GENERIC_UNAUTHORIZED, { status: 401 });
-    }
-    // "not-ready" — PENDING / GENERATING / GENERATION_FAILED. Not an error the
-    // creator has to act on: the worker grants it for free itself as soon as
-    // the build succeeds, so say that rather than dead-ending them.
+  // Status allowlist — a portfolio that has not successfully built must not be
+  // marked permanent, or the status page claims a live site that does not
+  // exist. The page-level guard rejects DELETED + PAID up front, but PENDING /
+  // GENERATING / GENERATION_FAILED reach this route through both the page form
+  // AND direct API calls. Nothing is lost by refusing them: the worker grants
+  // the portfolio for free itself the moment the build succeeds. LIVE_TRIAL is
+  // the happy path; TAKEN_DOWN goes through here so a creator can restore a
+  // site taken down during the paid era, within the 30-day purge window.
+  if (portfolio.status !== "LIVE_TRIAL" && portfolio.status !== "TAKEN_DOWN") {
     return NextResponse.json(
       {
-        free: true,
-        kept: false,
-        message:
-          "Your portfolio is still building. It's included free: nothing to pay, and it stays online once it's live.",
+        error:
+          "Your portfolio isn't ready yet. It becomes permanent on its own as soon as the build finishes.",
       },
       { status: 202 },
     );
   }
 
-  return NextResponse.json({
-    free: true,
-    kept: true,
-    restored: outcome.restored,
-    message: outcome.restored
-      ? "Your portfolio is included free. We're putting it back online now. This takes a few minutes."
-      : "Your portfolio is included free and stays online permanently. Nothing to pay.",
-  });
+  // Timing-safe email compare. The stored email is always lowercased on
+  // submit (lib/portfolio/schema), so case-fold the input and direct
+  // length-mismatched comparisons never reach timingSafeEqual.
+  const stored = portfolio.email.toLowerCase();
+  if (!emailsEqualConstantTime(submittedEmail, stored)) {
+    return NextResponse.json(GENERIC_UNAUTHORIZED, { status: 401 });
+  }
+
+  try {
+    const outcome = await grantFreePortfolio(portfolio.id);
+    if (!outcome.granted) {
+      // Lost a race with the lifecycle sweep or a delete between the read
+      // above and the write. Enumeration-safe generic 401 for "not-found";
+      // "not-ready" cannot happen here (the allowlist above already ran) but
+      // is handled rather than assumed away.
+      if (outcome.reason === "not-found") {
+        return NextResponse.json(GENERIC_UNAUTHORIZED, { status: 401 });
+      }
+      return NextResponse.json(
+        {
+          error:
+            "Your portfolio isn't ready yet. It becomes permanent on its own as soon as the build finishes.",
+        },
+        { status: 409 },
+      );
+    }
+
+    // Mint a FRESH MANAGE link so the creator lands on a working status page
+    // for the portfolio they just kept. The magic-link 30-day TTL applies.
+    const link = await createMagicLink({
+      portfolioId: portfolio.id,
+      email: stored,
+      purpose: "MANAGE",
+    });
+
+    return NextResponse.json({
+      granted: true,
+      restored: outcome.restored,
+      statusUrl: buildStatusUrl(link.rawToken),
+    });
+  } catch (err) {
+    console.error("[portfolio/keep] failed:", err);
+    return NextResponse.json(
+      { error: "Something went wrong. Please try again." },
+      { status: 500 },
+    );
+  }
 }
 
 /** Constant-time email comparison — see magic-link.ts for the same pattern. */

@@ -77,7 +77,18 @@ export function EscrowAutoTopupCard({ config, onSave }: EscrowAutoTopupCardProps
           onChange={handleToggle}
           ariaLabel="Auto top-up"
           disabled={saving}
-        />
+          className={cn(
+            "relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50",
+            enabled ? "bg-[var(--color-primary)]" : "bg-[var(--surface-hover)]",
+          )}
+        >
+          <span
+            className={cn(
+              "absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform",
+              enabled ? "translate-x-5" : "translate-x-0",
+            )}
+          />
+        </button>
       </div>
       <p className="text-xs text-themed-dim leading-relaxed">
         Off by default. When on, we automatically pull from your saved bank

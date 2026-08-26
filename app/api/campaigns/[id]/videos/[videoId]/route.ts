@@ -89,7 +89,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
   });
 
   if (!campaign) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   // Impersonation scope (TENANT-BOUND): a leader "viewing as" member M must not
@@ -97,7 +97,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
   // Admit iff the campaign's owning org === the bound org (`scopeOrgId`). 404
   // (this route's not-owned style). No-op off-impersonation → byte-identical self.
   if (impersonating && !(await sessionControlsCampaign(scopeOrgId!, campaign))) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   const accountIds = campaign.connectedAccounts.map((a) => a.id);

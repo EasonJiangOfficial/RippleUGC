@@ -90,7 +90,7 @@ export interface SortableCostRow {
 }
 
 /** Plan tiers ranked by value, so "Tier desc" means ADMIN→FREE, not Z→A. */
-const PLAN_RANK: Record<string, number> = { FREE: 0, LITE: 1, PRO: 2, MAX: 3, ADMIN: 4 };
+const PLAN_RANK: Record<string, number> = { FREE: 0, PRO: 1, MAX: 2, ADMIN: 3 };
 
 /**
  * The comparable value for one row on one axis. `null` means "no recorded

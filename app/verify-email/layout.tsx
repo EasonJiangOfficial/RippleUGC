@@ -7,6 +7,7 @@ export const metadata: Metadata = {
   alternates: {
     canonical: "https://rippleugc.com/verify-email",
   },
+  // A recovery surface, not a landing page: never index it.
   robots: {
     index: false,
     follow: true,

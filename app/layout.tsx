@@ -1,14 +1,24 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { Inter, Libre_Caslon_Display } from "next/font/google";
+import { Inter, JetBrains_Mono, Libre_Caslon_Display } from "next/font/google";
 import { AuthProvider } from "@/components/providers/AuthProvider";
 import { AppLayout } from "@/components/layout/AppLayout";
+import { isPostingPaused } from "@/lib/posting/maintenance";
+import { PostingPausedProvider } from "@/components/PostingPausedGate";
 import { ThemeProvider } from "@/lib/theme-context";
+import { MotionProvider } from "@/components/providers/MotionProvider";
 import { Analytics } from "@vercel/analytics/next";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import "./globals.css";
 
+// No `weight` on Inter on purpose: next/font then loads the VARIABLE face,
+// which is what makes the 510/538/590 weights the design language is built
+// on real weights rather than synthesised bold. See tailwind.config fontWeight.
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
+// Mono is for IDs, keyboard shortcuts, technical metadata and metric
+// readouts only (RIPPLE-LINEAR-SPEC §3). `font-mono` (128 call sites) and
+// the two workspace charts' `var(--font-geist-mono)` both resolve here.
+const jetbrainsMono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono" });
 const libreCaslon = Libre_Caslon_Display({ subsets: ["latin"], variable: "--font-display", weight: ["400"] });
 
 export const metadata: Metadata = {
@@ -17,7 +27,7 @@ export const metadata: Metadata = {
     template: "%s - RippleUGC",
   },
   description:
-    "RippleUGC is the all-in-one UGC creator tool. Schedule videos, auto-post to Instagram, TikTok, YouTube & Facebook, track views & earnings, and manage campaigns, all from one dashboard.",
+    "RippleUGC is the all-in-one UGC creator tool. Schedule videos, auto-post to Instagram, TikTok, YouTube & Facebook, track views & earnings, and manage UGC deals, all from one dashboard.",
   keywords:
     "UGC, user generated content, instagram scheduler, tiktok scheduler, social media scheduler, auto post, reels scheduler, content creator tool, UGC creator platform",
   metadataBase: new URL("https://rippleugc.com"),
@@ -31,7 +41,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: "RippleUGC: Schedule & Auto-Post Videos to Instagram, TikTok, YouTube & Facebook",
     description:
-      "RippleUGC is the all-in-one UGC creator tool. Schedule videos, auto-post to Instagram, TikTok, YouTube & Facebook, track views & earnings, and manage campaigns, all from one dashboard.",
+      "RippleUGC is the all-in-one UGC creator tool. Schedule videos, auto-post to Instagram, TikTok, YouTube & Facebook, track views & earnings, and manage UGC deals, all from one dashboard.",
     type: "website",
     url: "https://rippleugc.com",
     siteName: "RippleUGC",
@@ -48,7 +58,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "RippleUGC: Schedule & Auto-Post Videos to Instagram, TikTok, YouTube & Facebook",
     description:
-      "Schedule videos, auto-post to Instagram, TikTok, YouTube & Facebook, track views & earnings, and manage campaigns, all from one dashboard.",
+      "Schedule videos, auto-post to Instagram, TikTok, YouTube & Facebook, track views & earnings, and manage UGC deals, all from one dashboard.",
     images: ["/og-image-v2.png"],
   },
 };
@@ -64,8 +74,8 @@ export default async function RootLayout({
   const nonce = (await headers()).get("x-nonce") ?? undefined;
 
   return (
-    <html lang="en" className={`light ${inter.variable} ${libreCaslon.variable}`} suppressHydrationWarning>
-      <body className={`${inter.variable} ${libreCaslon.variable} antialiased`} suppressHydrationWarning>
+    <html lang="en" className={`light ${inter.variable} ${jetbrainsMono.variable} ${libreCaslon.variable}`} suppressHydrationWarning>
+      <body className={`${inter.variable} ${jetbrainsMono.variable} ${libreCaslon.variable} antialiased`} suppressHydrationWarning>
         <script
           type="application/ld+json"
           nonce={nonce}
@@ -81,7 +91,7 @@ export default async function RootLayout({
               operatingSystem: "Web",
               url: "https://rippleugc.com",
               description:
-                "Schedule videos, auto-post to Instagram, TikTok, YouTube & Facebook, track views & earnings, and manage UGC campaigns.",
+                "Schedule videos, auto-post to Instagram, TikTok, YouTube & Facebook, track views & earnings, and manage UGC deals.",
               offers: {
                 "@type": "Offer",
                 price: "0",
@@ -106,11 +116,21 @@ export default async function RootLayout({
           }}
         />
         <ThemeProvider>
-          <AuthProvider>
-            <AppLayout>{children}</AppLayout>
-            <Analytics />
-            <SpeedInsights />
-          </AuthProvider>
+          <MotionProvider>
+            <AuthProvider>
+              {/* Same server-read flag the shell banner uses, wrapped around the
+                  tree so any publish/schedule control can gate itself with
+                  `<Button requiresPosting>` instead of round-tripping to an API.
+                  See components/PostingPausedGate.tsx. */}
+              <PostingPausedProvider paused={isPostingPaused()}>
+                <AppLayout postingPaused={isPostingPaused()}>
+                  {children}
+                </AppLayout>
+              </PostingPausedProvider>
+              <Analytics />
+              <SpeedInsights />
+            </AuthProvider>
+          </MotionProvider>
         </ThemeProvider>
       </body>
     </html>

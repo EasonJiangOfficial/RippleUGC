@@ -18,6 +18,7 @@ import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
 import { OwnerOnlyBadge, OWNER_ONLY_TITLE } from "@/components/settings/OwnerOnlyBadge";
 import { Eye, Save } from "lucide-react";
+import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
 interface VisibilityShape {
   showDashboardAlerts?: boolean;
@@ -93,11 +94,11 @@ export function VisibilitySettingsCard({
 
   return (
     <Card className="p-4">
-      <div className="mb-3 flex items-center gap-2.5 border-b border-themed pb-3">
-        <Eye className="h-5 w-5 text-[var(--color-primary)]" />
-        <h2 className="text-base font-semibold text-themed">Visibility</h2>
-        {disabled && <OwnerOnlyBadge className="ml-auto" />}
-      </div>
+      <SettingsCardHeader
+        icon={Eye}
+        title="Visibility"
+        action={disabled ? <OwnerOnlyBadge /> : undefined}
+      />
 
       <div className="space-y-3">
         <div

@@ -1,100 +1,106 @@
 "use client";
 
 /**
- * AdminEditJobQueue — every marketplace EditRequest, newest first.
+ * AdminEditJobQueue — every post an in-house editor has, or has had, in hand.
  *
- * Mounted from the Editors tab (Jobs segment). Read-only: decisions live on
- * the Escalations segment. An open escalation count on a row is a pointer,
- * not a second inbox.
+ * Adapted from V2's marketplace job board. Main has no marketplace and no
+ * credits, so a "job" is a ScheduledPost in the editing lane and the columns
+ * are the ones main actually keeps: phase, editor state, revisions, net edit
+ * time, breaks. Money is never shown because none is tracked here.
+ *
+ * READ ONLY. Every decision that moves a job (hand off, start, finish, request
+ * a revision, accept the cut) already has a surface that owns it. This is a
+ * window on the lane, not a second inbox.
  */
 import { useCallback, useEffect, useState } from "react";
-import { Film } from "lucide-react";
-import { Card } from "@/components/shadcn/card";
+import { motion } from "framer-motion";
+import { Film, PauseCircle } from "lucide-react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { AdminSectionHeader } from "./AdminSectionHeader";
 import { AdminSegmented } from "./AdminPrimitives";
-import type { AdminEditJobDto } from "@/lib/editor/admin-queue";
+import { Badge } from "@/components/ui/Badge";
+import {
+  readAdminApiResponse,
+  describeAdminApiError,
+} from "@/lib/admin/api-fetch";
 
-type StatusFilter = "ALL" | "AVAILABLE" | "CLAIMED" | "DELIVERED" | "CANCELLED";
+/**
+ * The row shape GET /api/admin/edit-jobs returns. Declared here — the view
+ * owns its view model — and imported type-only by the route, because a Next
+ * route.ts may export nothing but its handlers.
+ */
+export interface AdminEditJobDto {
+  id: string;
+  title: string;
+  scheduledAt: string;
+  createdAt: string;
+  creativePhase: string;
+  editorState: string;
+  creator: { name: string | null; email: string } | null;
+  editor: { name: string | null; email: string } | null;
+  revisionCount: number;
+  editNetMs: number;
+  breakCount: number;
+  editStartedAt: string | null;
+  editDoneAt: string | null;
+  deliveredAt: string | null;
+  /** From lib/posts/editor-hold.ts — the single authority on "still held". */
+  heldReason: string | null;
+}
 
-const STATUS_OPTIONS: { value: StatusFilter; label: string }[] = [
+type StatusFilter = "ALL" | "UNCLAIMED" | "IN_PROGRESS" | "DELIVERED";
+
+const STATUS_OPTIONS: readonly { value: StatusFilter; label: string }[] = [
   { value: "ALL", label: "All" },
-  { value: "AVAILABLE", label: "Open" },
-  { value: "CLAIMED", label: "Claimed" },
+  { value: "UNCLAIMED", label: "Waiting" },
+  { value: "IN_PROGRESS", label: "Editing" },
   { value: "DELIVERED", label: "Delivered" },
-  { value: "CANCELLED", label: "Cancelled" },
 ];
 
 function personLabel(person: { name: string | null; email: string } | null): string {
-  if (!person) return "";
+  if (!person) return "—";
   return person.name || person.email;
 }
 
-function statusLabel(status: string): string {
-  switch (status) {
-    case "AVAILABLE":
-      return "Open";
-    case "CLAIMED":
-      return "Claimed";
-    case "DELIVERED":
-      return "Delivered";
-    case "CANCELLED":
-      return "Cancelled";
-    default:
-      return status;
-  }
+/** What the editor is doing with this row right now. */
+function stateLabel(job: AdminEditJobDto): string {
+  if (job.editorState === "IN_PROGRESS") return "Editing";
+  if (job.editorState === "DONE") return "Delivered";
+  if (job.creativePhase === "EDITING") return "Waiting for an editor";
+  return "Not started";
 }
 
+/** Minute precision. Seconds are noise on a queue an admin skims. */
 function formatWhen(iso: string | null): string {
-  if (!iso) return "";
-  return new Date(iso).toLocaleString();
+  if (!iso) return "—";
+  return new Date(iso).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
 }
 
-function JobTitle({ job }: { job: AdminEditJobDto }) {
-  return (
-    <>
-      <div className="font-medium text-themed">
-        {job.title || job.caption || "Untitled edit"}
-      </div>
-      <div className="text-xs text-themed-dim">
-        {job.creditsCharged} credits
-        {job.trialSubsidised ? " · trial subsidy" : ""}
-      </div>
-    </>
-  );
+/** Net editing time, breaks removed. Whole minutes — nothing here needs seconds. */
+function formatNetMs(ms: number): string {
+  if (ms <= 0) return "—";
+  const minutes = Math.round(ms / 60000);
+  if (minutes < 60) return `${minutes}m`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
-function StatusPill({ status }: { status: string }) {
+function StatePill({ job }: { job: AdminEditJobDto }) {
   return (
     <span className="whitespace-nowrap rounded-full border border-themed px-2.5 py-1 text-xs font-medium text-themed-muted">
-      {statusLabel(status)}
+      {stateLabel(job)}
     </span>
   );
 }
 
-function JobMetaGrid({ job }: { job: AdminEditJobDto }) {
+/** Present only while the editing round trip is unfinished. Copy comes from editor-hold. */
+function HeldNote({ reason }: { reason: string }) {
   return (
-    <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
-      <div className="min-w-0">
-        <dt className="text-xs text-themed-dim">Creator</dt>
-        <dd className="break-words text-themed-muted">{personLabel(job.creator)}</dd>
-      </div>
-      <div className="min-w-0">
-        <dt className="text-xs text-themed-dim">Editor</dt>
-        <dd className="break-words text-themed-muted">{personLabel(job.editor)}</dd>
-      </div>
-      <div>
-        <dt className="text-xs text-themed-dim">Revisions</dt>
-        <dd className="text-themed-muted">{job.revisionCount}</dd>
-      </div>
-      <div>
-        <dt className="text-xs text-themed-dim">Flags</dt>
-        <dd className="text-themed-muted">{job.escalationCount}</dd>
-      </div>
-      <div className="col-span-2 min-w-0">
-        <dt className="text-xs text-themed-dim">Created</dt>
-        <dd className="break-words text-themed-dim">{formatWhen(job.createdAt)}</dd>
-      </div>
-    </dl>
+    <p className="mt-1 text-xs text-[var(--color-warning)]" title={reason}>
+      On hold, not publishing yet
+    </p>
   );
 }
 
@@ -108,16 +114,16 @@ export default function AdminEditJobQueue() {
     setError(null);
     try {
       const qs = status === "ALL" ? "" : `?status=${status}`;
-      const res = await fetch(`/api/admin/edit-requests${qs}`);
-      if (!res.ok) {
-        setError("Could not load the job queue.");
-        return;
-      }
-      const data = (await res.json()) as { jobs?: AdminEditJobDto[]; total?: number };
-      setJobs(data.jobs ?? []);
-      setTotal(typeof data.total === "number" ? data.total : (data.jobs ?? []).length);
-    } catch {
-      setError("Could not load the job queue.");
+      const res = await fetch(`/api/admin/edit-jobs${qs}`);
+      const data = await readAdminApiResponse<{
+        jobs: AdminEditJobDto[];
+        total: number;
+      }>(res);
+      setJobs(data?.jobs ?? []);
+      setTotal(data?.total ?? 0);
+    } catch (err) {
+      setJobs([]);
+      setError(describeAdminApiError(err));
     }
   }, [status]);
 
@@ -126,34 +132,36 @@ export default function AdminEditJobQueue() {
   }, [load]);
 
   return (
-    <Card className="space-y-4 p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="flex items-center gap-2 text-lg font-semibold text-themed">
-            <Film className="h-5 w-5 text-[var(--color-primary)]" aria-hidden />
-            Edit jobs
+    <motion.div
+      key="edit-jobs"
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.2 }}
+      className="space-y-4 rounded-xl border border-themed bg-[var(--surface)] p-6"
+    >
+      <AdminSectionHeader
+        eyebrow="Editors"
+        title={<>Edit <em>jobs</em></>}
+        description="Every post an editor has, or has had, in hand. Read only: hand-offs, revisions and acceptance are decided on the post itself."
+        icon={Film}
+        accent="blue"
+        meta={
+          <div className="flex flex-wrap items-center gap-2">
             {jobs !== null && (
-              <span
-                data-testid="admin-edit-jobs-count"
-                className="rounded-full bg-[var(--surface-secondary)] px-2 py-0.5 text-xs font-semibold text-themed-muted"
-              >
-                {total}
-              </span>
+              <Badge variant="default" className="tabular-nums">
+                <span data-testid="admin-edit-jobs-count">{total}</span>
+              </Badge>
             )}
-          </h2>
-          <p className="mt-1 text-sm text-themed-muted">
-            Every paid edit request on the marketplace. Disputes are decided on
-            the Escalations segment.
-          </p>
-        </div>
-        <AdminSegmented
-          options={STATUS_OPTIONS}
-          value={status}
-          onChange={setStatus}
-          ariaLabel="Filter edit jobs by status"
-          size="sm"
-        />
-      </div>
+            <AdminSegmented
+              options={STATUS_OPTIONS}
+              value={status}
+              onChange={setStatus}
+              ariaLabel="Filter edit jobs by state"
+              size="sm"
+            />
+          </div>
+        }
+      />
 
       {error && (
         <p role="alert" className="text-sm text-[var(--color-danger)]">
@@ -173,74 +181,68 @@ export default function AdminEditJobQueue() {
           No edit jobs in this filter.
         </p>
       ) : (
-        <>
-          <ul
-            data-testid="admin-edit-jobs-cards"
-            className="space-y-3 lg:hidden"
-          >
-            {jobs.map((job) => (
-              <li
-                key={job.id}
-                data-testid={`admin-edit-job-card-${job.id}`}
-                className="border border-themed p-4"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <JobTitle job={job} />
-                  </div>
-                  <StatusPill status={job.status} />
-                </div>
-                <JobMetaGrid job={job} />
-              </li>
-            ))}
-          </ul>
-          <div
-            data-testid="admin-edit-jobs-table"
-            className="hidden overflow-x-auto lg:block"
-          >
-            <table className="w-full min-w-[860px] text-sm">
-              <thead>
-                <tr className="border-b border-themed text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
-                  <th className="py-2 pr-4">Job</th>
-                  <th className="w-px py-2 pr-4">Status</th>
-                  <th className="py-2 pr-4">Creator</th>
-                  <th className="py-2 pr-4">Editor</th>
-                  <th className="w-px py-2 pr-4">Revisions</th>
-                  <th className="w-px py-2 pr-4">Flags</th>
-                  <th className="w-px py-2 pr-4">Created</th>
+        <div data-testid="admin-edit-jobs-table" className="overflow-x-auto">
+          <table className="w-full min-w-[860px] text-sm">
+            <thead>
+              <tr className="whitespace-nowrap border-b border-themed text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
+                <th className="py-2 pr-4">Post</th>
+                <th className="w-px py-2 pr-4">State</th>
+                <th className="py-2 pr-4">Creator</th>
+                <th className="py-2 pr-4">Editor</th>
+                <th className="w-px py-2 pr-4">Revisions</th>
+                <th className="w-px py-2 pr-4">Edit time</th>
+                <th className="w-px py-2 pr-4">Delivered</th>
+              </tr>
+            </thead>
+            <tbody>
+              {jobs.map((job) => (
+                <tr
+                  key={job.id}
+                  data-testid={`admin-edit-job-row-${job.id}`}
+                  className="border-b border-themed last:border-0"
+                >
+                  <td className="py-2.5 pr-4">
+                    <div className="font-medium text-themed">
+                      {job.title || "Untitled post"}
+                    </div>
+                    <div className="text-xs text-themed-dim">
+                      Scheduled {formatWhen(job.scheduledAt)}
+                    </div>
+                    {job.heldReason && <HeldNote reason={job.heldReason} />}
+                  </td>
+                  <td className="w-px py-2.5 pr-4">
+                    <StatePill job={job} />
+                  </td>
+                  <td className="py-2.5 pr-4 text-themed-muted">
+                    {personLabel(job.creator)}
+                  </td>
+                  <td className="py-2.5 pr-4 text-themed-muted">
+                    {personLabel(job.editor)}
+                  </td>
+                  <td className="w-px py-2.5 pr-4 tabular-nums text-themed-muted">
+                    {job.revisionCount}
+                  </td>
+                  <td className="w-px whitespace-nowrap py-2.5 pr-4 tabular-nums text-themed-muted">
+                    {formatNetMs(job.editNetMs)}
+                    {job.breakCount > 0 && (
+                      <span
+                        className="ml-1 inline-flex items-center gap-0.5 text-xs text-themed-dim"
+                        title={`${job.breakCount} break${job.breakCount === 1 ? "" : "s"}`}
+                      >
+                        <PauseCircle className="h-3 w-3" aria-hidden />
+                        {job.breakCount}
+                      </span>
+                    )}
+                  </td>
+                  <td className="w-px whitespace-nowrap py-2.5 pr-4 text-themed-dim">
+                    {formatWhen(job.deliveredAt)}
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {jobs.map((job) => (
-                  <tr key={job.id} className="border-b border-themed last:border-0">
-                    <td className="py-2.5 pr-4">
-                      <JobTitle job={job} />
-                    </td>
-                    <td className="w-px py-2.5 pr-4">
-                      <StatusPill status={job.status} />
-                    </td>
-                    <td className="py-2.5 pr-4 text-themed-muted">
-                      {personLabel(job.creator)}
-                    </td>
-                    <td className="py-2.5 pr-4 text-themed-muted">
-                      {personLabel(job.editor)}
-                    </td>
-                    <td className="w-px py-2.5 pr-4 text-themed-muted">
-                      {job.revisionCount}
-                    </td>
-                    <td className="w-px py-2.5 pr-4 text-themed-muted">
-                      {job.escalationCount}
-                    </td>
-                    <td className="w-px py-2.5 pr-4 text-themed-dim">
-                      {formatWhen(job.createdAt)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
-    </Card>
+    </motion.div>
   );
 }

@@ -15,6 +15,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { teamInviteState } from "@/lib/team/invite-link";
+import { isEditorStaffRole } from "@/lib/editor/session";
+import { editorExclusivityNotice } from "@/lib/editor/exclusivity";
 
 export async function GET(
   _req: NextRequest,
@@ -39,7 +41,7 @@ export async function GET(
           brandName: true,
           name: true,
           orgType: true,
-          editorsMayWorkOutside: true,
+          editorsExclusive: true,
         },
       },
     },
@@ -54,12 +56,22 @@ export async function GET(
   const orgKind =
     invite.brand.orgType === COMMUNITY_ORG_TYPE ? "COMMUNITY" : "BRAND";
 
+  // DISCLOSURE AT JOIN (owner: "the editor should know that when joining the
+  // organization"). Told BEFORE acceptance, not after — so it ships in the
+  // pre-accept metadata this screen already fetches, not in the accept
+  // response. Only meaningful for an editor seat, so it is null for every
+  // other role rather than leaking an org setting to unrelated invitees.
+  const editorsExclusiveNotice =
+    isEditorStaffRole(invite.role) && invite.brand.editorsExclusive
+      ? editorExclusivityNotice(orgName)
+      : null;
+
   return NextResponse.json({
     valid: state === "valid",
     reason: state === "valid" ? null : state,
     role: invite.role,
     orgName,
     orgKind,
-    editorsMayWorkOutside: invite.brand.editorsMayWorkOutside,
+    editorsExclusiveNotice,
   });
 }

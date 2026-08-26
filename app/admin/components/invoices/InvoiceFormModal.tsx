@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { X, Plus, Trash2 } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
+import { DateField } from "@/components/ui/DateField";
+import { toDateInputValue } from "@/lib/date-only";
 import {
   ALL_PAYMENT_METHODS,
   PAYMENT_METHOD_LABEL,
@@ -19,11 +21,6 @@ interface InvoiceFormModalProps {
   initial: InvoiceUI | null;
   onClose: () => void;
   onSaved: (invoice: InvoiceUI) => void;
-}
-
-function toDateInputValue(iso: string | null): string {
-  if (!iso) return "";
-  return iso.slice(0, 10);
 }
 
 function blankLineItem(): InvoiceLineItemUI {
@@ -199,14 +196,14 @@ export default function InvoiceFormModal({ brands, initial, onClose, onSaved }: 
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
       <Card className="w-full max-w-3xl max-h-[90vh] overflow-y-auto p-6">
         <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-semibold text-themed">{isEdit ? "Edit invoice" : "New invoice"}</h3>
+          <h3 className="text-body-sm text-themed">{isEdit ? "Edit invoice" : "New invoice"}</h3>
           <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-[var(--surface-hover)] text-themed-muted">
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {error && (
-          <div className="mb-4 px-3 py-2 rounded-lg bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)] text-sm">{error}</div>
+          <div className="mb-4 px-3 py-2 rounded-lg bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)] text-sm">{error}</div>
         )}
 
         <div className="space-y-4">
@@ -234,14 +231,14 @@ export default function InvoiceFormModal({ brands, initial, onClose, onSaved }: 
               <button
                 type="button"
                 onClick={() => setStructure("SEAT_BASED")}
-                className={`px-3 py-1.5 text-sm ${structure === "SEAT_BASED" ? "glass-button-primary" : "text-themed-muted"}`}
+                className={`px-3 py-1.5 text-sm ${structure === "SEAT_BASED" ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]" : "text-themed-muted"}`}
               >
                 Seat-based
               </button>
               <button
                 type="button"
                 onClick={() => setStructure("FLAT_MONTHLY")}
-                className={`px-3 py-1.5 text-sm ${structure === "FLAT_MONTHLY" ? "glass-button-primary" : "text-themed-muted"}`}
+                className={`px-3 py-1.5 text-sm ${structure === "FLAT_MONTHLY" ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]" : "text-themed-muted"}`}
               >
                 Flat monthly
               </button>
@@ -289,20 +286,22 @@ export default function InvoiceFormModal({ brands, initial, onClose, onSaved }: 
           <div className="grid grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-medium text-themed-muted mb-1">Invoice date</label>
-              <input
-                type="date"
+              <DateField
                 value={invoiceDate}
-                onChange={(e) => setInvoiceDate(e.target.value)}
-                className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] h-9 px-2 text-sm text-themed"
+                onChange={setInvoiceDate}
+                size="sm"
+                ariaLabel="Invoice date"
+                placeholder="Pick a date"
               />
             </div>
             <div>
               <label className="block text-xs font-medium text-themed-muted mb-1">Due date</label>
-              <input
-                type="date"
+              <DateField
                 value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
-                className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] h-9 px-2 text-sm text-themed"
+                onChange={setDueDate}
+                size="sm"
+                ariaLabel="Due date"
+                placeholder="Pick a date"
               />
             </div>
             <div>
@@ -407,7 +406,7 @@ export default function InvoiceFormModal({ brands, initial, onClose, onSaved }: 
                       type="button"
                       onClick={() => removeLineItem(index)}
                       disabled={lineItems.length <= 1}
-                      className="p-1 rounded hover:bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)] disabled:opacity-30"
+                      className="p-1 rounded hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] text-[var(--color-danger)] disabled:opacity-30"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -494,7 +493,7 @@ export default function InvoiceFormModal({ brands, initial, onClose, onSaved }: 
             <button
               onClick={handleSubmit}
               disabled={saving}
-              className="px-4 py-2 rounded-lg glass-button-primary text-sm font-medium disabled:opacity-50"
+              className="px-4 py-2 rounded-lg bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-[var(--color-primary-foreground)] text-sm font-medium disabled:opacity-50"
             >
               {saving ? "Saving..." : isEdit ? "Save changes" : "Create invoice"}
             </button>

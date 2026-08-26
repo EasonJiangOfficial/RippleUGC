@@ -4,23 +4,25 @@ import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /**
- * AdminSectionHeader — admin-page equivalent of the Inspiration
- * `SectionHeader`. Gives each section a distinct identity via an
- * accent-colored eyebrow + tinted icon chip while keeping the
- * title / description rhythm consistent across every admin tab.
+ * AdminSectionHeader — the title block that opens every admin section.
  *
- * See docs/DESIGN_SYSTEM.md → "Section Header Pattern".
+ * RIPPLE x LINEAR redesign (docs/design/RIPPLE-LINEAR-SPEC.md).
+ *
+ * What it was: a 40px tinted colour plate holding a 20px glyph, a coloured
+ * eyebrow with a coloured dot in front of it, and a title whose <em> word
+ * switched to a serif display italic. Four decorative devices carrying one
+ * line of text. Spec §8 asks for the opposite (nothing decorative that does
+ * not carry information) and §6 reserves a chromatic fill for the one action
+ * on the view, which a heading is not.
+ *
+ * What it is: a 14px neutral glyph, a micro uppercase eyebrow, the title at
+ * the 24px heading role, the description at 13px muted. The section still
+ * reads as a section; it stops competing with the controls beside it. The
+ * `accent` prop stays in the signature because 13 call sites pass it, but
+ * only `red` still changes anything, and only the eyebrow ink — a genuine
+ * "this section is about failures" signal, not decoration.
  */
 
-/**
- * Palette consolidation (redesign finishing round item 3): every DECORATIVE
- * section identity is a shade of the brand blue. `amber`/`emerald` were only
- * ever used as decorative per-section labels ("Managed creators" cards picking
- * a different color for variety, never an actual warning/success message),
- * so both now remap to blue alongside the legacy `violet`/`cyan` values.
- * `red` stays reserved as the genuine semantic-danger slot. The legacy union
- * members are kept so existing callsites compile without a rename.
- */
 export type AdminSectionAccent =
   | "blue"
   | "amber"
@@ -29,25 +31,9 @@ export type AdminSectionAccent =
   | "violet"
   | "cyan";
 
-/**
- * V2.1: the whole identity is ONE ink. There is no icon chip and no tinted
- * plate any more — an eyebrow can be Klein (the section is ordinary) or crimson
- * (the section is genuinely dangerous), and that is the entire scale.
- */
-const ACCENT: Record<"blue" | "red", string> = {
-  blue: "text-[var(--color-primary)]",
-  red: "text-[var(--color-danger)]",
-};
-
-/** Remap any accent to its on-palette equivalent (only `red` stays distinct). */
-function resolveAccent(accent: AdminSectionAccent): "blue" | "red" {
-  if (accent === "red") return "red";
-  return "blue";
-}
-
 interface AdminSectionHeaderProps {
   eyebrow: string;
-  /** Section title. Wrap one word in <em> for the display-font emphasis. */
+  /** Section title. `<em>` inside it is emphasis, not a second typeface. */
   title: React.ReactNode;
   description?: string;
   icon: LucideIcon;
@@ -64,22 +50,24 @@ export function AdminSectionHeader({
   accent,
   meta,
 }: AdminSectionHeaderProps) {
-  const ink = ACCENT[resolveAccent(accent)];
+  const danger = accent === "red";
   return (
     <div className="flex flex-wrap items-start justify-between gap-4">
-      <div className="min-w-0">
-        <p className={cn("flex items-center gap-1.5 font-mono text-micro uppercase", ink)}>
+      <div className="min-w-0 space-y-1.5">
+        <p
+          className={cn(
+            "text-micro flex items-center gap-1.5 uppercase",
+            danger ? "text-[var(--color-danger)]" : "text-themed-dim",
+          )}
+        >
           <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
           {eyebrow}
         </p>
-        {/* <em> used to buy a serif-italic word. That face is on the V2 kill
-            list, so emphasis is neutralised here rather than at 40 call
-            sites — the title reads as one line of type. */}
-        <h2 className="mt-1.5 text-heading-3 text-themed [&_em]:font-normal [&_em]:not-italic">
+        <h2 className="text-heading-3 text-themed [&_em]:font-medium [&_em]:not-italic">
           {title}
         </h2>
         {description && (
-          <p className="mt-1 max-w-2xl text-body-sm text-themed-muted">
+          <p className="text-caption max-w-2xl leading-[1.5] text-themed-muted">
             {description}
           </p>
         )}

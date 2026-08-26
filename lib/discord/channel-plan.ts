@@ -10,29 +10,27 @@
  *
  * ═══ "PRIVATE" MEANS PRIVATE FROM THE SERVER, NOT FROM RIPPLE ══════════════
  * Every sentence this module writes into a channel is worded against what the
- * overwrites BELOW actually grant. The staff roles in
+ * overwrites BELOW actually grant, and nothing more. The roles listed in
  * DISCORD_COMMUNITY_STAFF_ROLE_IDS get a permanent read overwrite on every one
- * of these channels, and the owner's live configuration (2026-08-14) puts the
- * EDITOR role in that list — so a creator's editor can read their channels.
+ * of these channels, so the copy says "nobody else in the server can see it,
+ * only you and the Ripple team" — a promise the overwrites keep for any staff
+ * list that IS the Ripple team.
  *
- * ⚠️ THIS COPY HAS MOVED TWICE AND BOTH MOVES WERE THE SAME RULE: say exactly
- * what the overwrites grant, no more and no less.
+ * ⚠️ THIS COPY IS A STATEMENT ABOUT DISCORD_COMMUNITY_STAFF_ROLE_IDS, NOT
+ * DECORATION. The moment a role that is not "the Ripple team" is added to that
+ * list — an editor role, a moderator role, anyone a creator would not describe
+ * as Ripple — this wording becomes a lie to the customer and has to move with
+ * it. `overlappingDiscordStaffRoles()` in ./community-config.ts is what
+ * notices; this is what has to be re-read when it does.
  *
- *   1. It said "only you and the Ripple team can see this". True, but it
- *      invited a creator to picture a support desk — while the owner's staff
- *      list at the time included the EDITOR role, so a creator's editor could
- *      read their editing channel. The copy was widened to name editors.
- *   2. Owner, 2026-08-15: the editor role was REMOVED from
- *      DISCORD_COMMUNITY_STAFF_ROLE_IDS, which is now the Admin role alone.
- *      Editors can no longer read a creator's channels, so naming them became
- *      wrong in the OTHER direction — it would tell a creator their editor is
- *      reading a room the editor cannot open.
- *
- * So it now says "nobody else in the server can see it, only you and the Ripple
- * team", which is the promise the overwrites keep under the CURRENT list and
- * stays true for any narrow staff list. The moment a role that is not "the
- * Ripple team" is added back, this copy has to move again — it is a statement
- * about DISCORD_COMMUNITY_STAFF_ROLE_IDS, not decoration.
+ * ⚠️ A CREATOR'S EDITING CHANNEL ALSO GRANTS THE EDITOR ROLE
+ * (DISCORD_EDITOR_ROLE_ID), on top of the staff list — see
+ * `staffRoleIdsForKind()` below. Its copy says "only you and the Ripple team",
+ * which covers an editor; the SUPPORT copy says "only you and Ripple staff" and
+ * the editor role is deliberately NOT on that channel, so the two sentences stay
+ * true of two different overwrite sets. A RIPPLE EDITOR'S OWN editing channel
+ * does not get the role either — it is their room with the admins, and its copy
+ * ("the Ripple team") means the admins, not their colleagues.
  *
  * ═══ WHAT "PRIVATE" MEANS, AS A BITFIELD ═══════════════════════════════════
  * Discord has no `private: true`. A channel is private only because of its
@@ -117,6 +115,51 @@ const KIND_PREFIX: Record<ProvisionedChannelKind, string> = {
   support: "support",
   editing: "editing",
 };
+
+/**
+ * ⛳ WHICH STAFF ROLES READ THIS CHANNEL?
+ *
+ * Owner, 2026-08-24: *"for the editor chats add a role that can access all of
+ * them which is the editor role"*. An editor works across several creators, so
+ * one private editing channel per creator is unreadable to the person whose job
+ * it is to read them all.
+ *
+ * ═══ THERE ARE TWO DIFFERENT ROOMS AND THEY SHARE ONE `kind` ═══════════════
+ * Owner, same day, correcting the first attempt: *"theres 2 different types of
+ * editing channels the creator chanell editors can see and the chanel
+ * specifically for the editor and admins"*.
+ *
+ *   CREATOR's editing channel   creator ↔ editor.  EVERY editor may read it.
+ *   RIPPLE EDITOR's own channel editor  ↔ admins.  ONLY that editor + admins.
+ *
+ * `ProvisionedChannelKind` is `"support" | "editing"` and BOTH of those rooms
+ * are `"editing"`, so THE KIND ALONE CANNOT TELL THEM APART — the MEMBER is
+ * what differs. That is the same split `resolveChannelCategoryId()` in
+ * ./community-config.ts already makes with its own `isRippleEditor` flag, which
+ * is why this takes the same flag rather than inventing a third kind.
+ *
+ * Shipping on kind alone (PR #1459) meant every editor could read every other
+ * editor's private conversation with the admins. Hence the branch.
+ *
+ * ⚠️ NEVER THE SUPPORT CHANNEL. Each member also gets a private SUPPORT channel
+ * — account, billing and payout talk. `staffRoleIds` (the RIPPLE TEAM) is
+ * returned unchanged for `support`, for creators and editors alike.
+ *
+ * The editor role is only ADDED to the list; the @everyone deny and the
+ * guild-id de-duplication in {@link buildPrivateChannelOverwrites} still apply,
+ * so an editor role id that is (mis)configured as the guild id is dropped there
+ * exactly like any other staff role and can never turn the deny into an allow.
+ */
+export function staffRoleIdsForKind(
+  kind: ProvisionedChannelKind,
+  staffRoleIds: readonly string[],
+  editorRoleId?: string | null,
+  isRippleEditor = false,
+): readonly string[] {
+  if (kind !== "editing" || isRippleEditor || !editorRoleId) return staffRoleIds;
+  if (staffRoleIds.includes(editorRoleId)) return staffRoleIds;
+  return [...staffRoleIds, editorRoleId];
+}
 
 /**
  * Length of the snowflake slice appended for collision safety. The LAST digits
@@ -271,8 +314,18 @@ export function buildChannelCreatePayload(input: {
   readonly staffRoleIds: readonly string[];
   readonly categoryId?: string | null;
   readonly botUserId?: string | null;
+  /** Added to the staff list for a CREATOR's editing channel only — see
+   *  {@link staffRoleIdsForKind}. */
+  readonly editorRoleId?: string | null;
+  /** True when this channel belongs to a RIPPLE EDITOR rather than a creator:
+   *  their room with the admins, which their colleagues do not read. Same flag
+   *  `resolveChannelCategoryId` uses. */
+  readonly isRippleEditor?: boolean;
 }): CreateGuildChannelPayload {
-  const { kind, guildId, discordUserId, displayName, staffRoleIds, categoryId, botUserId } = input;
+  const {
+    kind, guildId, discordUserId, displayName, staffRoleIds, categoryId, botUserId,
+    editorRoleId, isRippleEditor,
+  } = input;
   const payload: CreateGuildChannelPayload = {
     name: buildChannelName(kind, displayName, discordUserId),
     type: CHANNEL_TYPE_GUILD_TEXT,
@@ -280,7 +333,7 @@ export function buildChannelCreatePayload(input: {
     permission_overwrites: buildPrivateChannelOverwrites({
       guildId,
       discordUserId,
-      staffRoleIds,
+      staffRoleIds: staffRoleIdsForKind(kind, staffRoleIds, editorRoleId, isRippleEditor),
       botUserId,
     }),
     ...(categoryId ? { parent_id: categoryId } : {}),

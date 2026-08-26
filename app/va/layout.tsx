@@ -24,12 +24,23 @@
 import { useEffect, useMemo } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { LayoutDashboard, CheckCircle } from "lucide-react";
+import {
+  Flame,
+  LayoutDashboard,
+  LayoutGrid,
+  CheckCircle,
+  FolderOpen,
+  Video,
+} from "lucide-react";
 import {
   AccessCheckFailedCard,
   VerifyingAccessScreen,
 } from "@/components/access/ImpersonationGuardStates";
 import { useAdminImpersonationStatus } from "@/lib/admin/use-admin-impersonation";
+import {
+  usePreviewRoleStatus,
+  isPreviewingRole,
+} from "@/lib/org/use-preview-role";
 import {
   WorkspaceShell,
   type WorkspaceAssigneeNavConfig,
@@ -48,6 +59,11 @@ const VA_HOME = "/va/approvals";
 const VA_NAV = [
   { name: "Approvals", href: VA_HOME, icon: CheckCircle },
   { name: "Dashboard", href: "/va/dashboard", icon: LayoutDashboard },
+  { name: "Overall", href: "/va/overall", icon: LayoutGrid },
+  // Org content the VA maintains for the org that employs them (owner
+  // directive 2026-08-19) — the SAME library and builder the leader uses.
+  { name: "Resources", href: "/va/resources", icon: FolderOpen },
+  { name: "Group calls", href: "/va/recorded-calls", icon: Video },
 ] as const;
 
 export default function VaLayout({ children }: { children: React.ReactNode }) {
@@ -57,6 +73,14 @@ export default function VaLayout({ children }: { children: React.ReactNode }) {
     useAdminImpersonationStatus();
   const isVa = sessionIsVa(session?.user as VaSessionUser | undefined);
   const confirmedImpersonating = adminActAs === "impersonating";
+  // An org owner previewing one of their VA seats carries no VA JWT claim and
+  // is not an admin acting-as, so without this they were bounced to /dashboard
+  // the instant middleware let them in. Same three-valued discipline as the
+  // act-as check: admit only on a CONFIRMED preview, never bounce on an
+  // unresolved one.
+  const previewRole = usePreviewRoleStatus();
+  const previewingVaSeat = isPreviewingRole(previewRole, ["VA"]);
+  const previewUndecided = previewRole.status === "loading";
   const navItems = useMemo(() => [...VA_NAV], []);
   const assigneeNav = useMemo<WorkspaceAssigneeNavConfig>(
     () => ({
@@ -78,16 +102,23 @@ export default function VaLayout({ children }: { children: React.ReactNode }) {
     // Session-carried access needs no act-as check.
     if (isVa) return;
 
+    // A confirmed seat preview is access. An undecided one is UNKNOWN — same
+    // rule as the act-as check below: never bounce on an unresolved answer.
+    if (previewingVaSeat || previewUndecided) return;
+
     // Redirect ONLY on a CONFIRMED not-impersonating result. "loading" and
     // terminal "error" leave the act-as state UNKNOWN — bouncing there is the
     // blank/bounce bug, so we wait / show a card instead.
     if (adminActAs !== "not-impersonating") return;
 
     router.replace("/dashboard");
-  }, [status, isVa, router, adminActAs]);
+  }, [status, isVa, router, adminActAs, previewingVaSeat, previewUndecided]);
 
   // Access confirmed — render the workspace.
-  if (status === "authenticated" && (isVa || confirmedImpersonating)) {
+  if (
+    status === "authenticated" &&
+    (isVa || confirmedImpersonating || previewingVaSeat)
+  ) {
     return (
       <WorkspaceShell
         roleLabel="VA"
@@ -102,7 +133,13 @@ export default function VaLayout({ children }: { children: React.ReactNode }) {
 
   // Terminal act-as error for a non-VA session mid-check (no session-carried
   // access): show a Retry card instead of blanking/bouncing. NO redirect.
-  if (status === "authenticated" && !isVa && adminActAs === "error") {
+  if (
+    status === "authenticated" &&
+    !isVa &&
+    !previewingVaSeat &&
+    !previewUndecided &&
+    adminActAs === "error"
+  ) {
     return <AccessCheckFailedCard onRetry={retryAdminActAs} />;
   }
 

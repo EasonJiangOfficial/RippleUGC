@@ -104,8 +104,8 @@ export function CreatorPayoutPrompt() {
           </p>
           <p className="mt-1 max-w-2xl text-body-sm text-themed-muted">
             {state.country === null
-              ? "This campaign pays out through Stripe. Pick the country where you live (or where your business is legally registered), not necessarily your bank's country, then connect. You're paid in USD, and this country can't be changed after setup."
-              : "This sponsored campaign pays out through Stripe. Continue to receive your earnings."}
+              ? "This UGC deal pays out through Stripe. Pick the country where you live (or where your business is legally registered) — not necessarily your bank's country — then connect. You're paid in USD, and this country can't be changed after setup."
+              : "This sponsored UGC deal pays out through Stripe. Continue to receive your earnings."}
           </p>
         </div>
       </div>

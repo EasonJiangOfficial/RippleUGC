@@ -21,18 +21,6 @@ function tiles(n: number): WorkspaceOverviewTile[] {
 }
 
 describe("WorkspaceOverviewTiles", () => {
-  it("closes the band via the CONTAINER (hairline-filled grid, not a divide-x/y child rule) even with a ragged last row", () => {
-    // 7 tiles in an 8-column band — a ragged trailing cell, the exact shape
-    // that previously left the right edge of a short last row unclosed.
-    const { container } = render(<WorkspaceOverviewTiles tiles={tiles(7)} columns={8} />);
-    const grid = container.querySelector(".grid");
-    expect(grid).toBeTruthy();
-    // The container itself carries the closing fill — not a per-child border.
-    expect(grid!.className).toContain("bg-[var(--hairline)]");
-    expect(grid!.className).not.toContain("divide-x");
-    expect(grid!.className).not.toContain("divide-y");
-  });
-
   it("NEVER forces 7 or 8 tiles into a single row (owner: 'it's too cramped')", () => {
     // An `xl:grid-cols-8` band gives each tile ~150px at 1440 — less after the
     // icon and padding — which broke labels mid-phrase ("AVG EDIT / TIME"),

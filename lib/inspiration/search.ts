@@ -57,32 +57,91 @@ export interface TrendVideoSearchResult {
    * rather than returning nothing.
    */
   similarity: number;
+  /**
+   * The ASR transcript, when the row has one — the SCRIPT of the video.
+   *
+   * Optional because the two fallback shapes that get converted into this type
+   * (./ask.ts#fallbackToSearchResult) predate it, and because most callers
+   * neither select it nor want it: it is long free text and every non-script
+   * consumer renders `hook` + a 300-char caption instead. Only
+   * ./ask.ts#formatVideoBlock reads it, and only for a script question.
+   */
+  transcript?: string | null;
 }
 
 export interface SearchFilters {
   nicheId?: string;
+  /**
+   * Multi-niche scope — `nicheId IN (...)`. Ignored when the single `nicheId`
+   * is set (an explicitly chosen niche always wins).
+   *
+   * Added for the Ask fallback ladder (./ask-fallback.ts): a UGC deal has no
+   * niche column of its own, so its niche scope is the DISTINCT set of niches
+   * its attached creators sit in (./ask.ts#deriveCampaignNicheScope), which is
+   * routinely more than one. Collapsing that set to its first element would
+   * pick a niche arbitrarily and call it the deal's.
+   */
+  nicheIds?: readonly string[];
+  /**
+   * Niches to EXCLUDE — `nicheId NOT IN (...)`. The `cross-niche` rung of the
+   * Ask fallback ladder, which is defined as popular videos from niches other
+   * than the creator's: without the exclusion that rung would re-return the
+   * niche rung's own rows and the "adapted from a different niche" label would
+   * be false.
+   */
+  excludeNicheIds?: readonly string[];
+  /**
+   * A pre-computed query embedding, so a caller running the SAME query many
+   * times pays for ONE embedding.
+   *
+   * The Ask fallback ladder probes up to {@link
+   * import("./ask-fallback").ASK_MAX_LADDER_PROBES} scopes for one question;
+   * re-embedding identical text per probe was the cost objection to having a
+   * ladder at all (the `ponytail:` note on ./ask.ts#retrieveVideosWithRelaxations
+   * predicted exactly this). Must be {@link EMBEDDING_DIMENSIONS} long; a
+   * wrong-length array is ignored and the query is embedded normally rather
+   * than silently searched against a malformed vector.
+   */
+  embedding?: readonly number[];
   platform?: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
   /** Only videos posted within the last N days. */
   recencyDays?: number;
   /**
-   * Lower bound (INCLUSIVE) on `postedAt` — the "from" half of an Ask-agent
-   * time window (see lib/inspiration/ask-time.ts).
+   * Absolute posted-at window, half-open `[postedAfter, postedBefore)` — the
+   * resolved form of a time phrase in the question ("this week", "past 3
+   * days"), parsed by ./ask-time.ts.
    *
-   * Separate from `recencyDays` on purpose: that filter is open-ended ("the
-   * last N days, up to now"), while a question like *"what was trending LAST
-   * week"* needs a bounded interval with a real upper edge. Both may be set;
-   * they simply AND together.
+   * Distinct from `recencyDays`, which is a rolling `now − N×24h` cutoff owned
+   * by callers that want "fresh-ish" and nothing more. A calendar claim needs
+   * BOTH edges: "last week" has an end, and expressing it as a rolling
+   * duration would silently include this week too. Half-open so two adjacent
+   * windows never both claim the same instant, matching the convention
+   * ./ask-time.ts resolves and lib/community/weekly-goals.ts#weekStartUtc uses.
    *
-   * `postedAt` — when the video went up — is the right column for a video
-   * time window: it is the only per-row instant that means "this content is
-   * from that period". `createdAt`/`discoveredAt` record when OUR scraper
-   * first saw the row, which moves with our ingestion schedule rather than
-   * with the content, and would call a 6-month-old video "this week" purely
-   * because we ingested it on Monday.
+   * Applied as a WHERE clause, never a post-filter — the same discipline as
+   * `popularCreatorsOnly` below, and for the same reason: a video outside the
+   * window must never reach a citation card or the RAG prompt. A time phrase
+   * that only reached the prompt TEXT while the query stayed unfiltered IS the
+   * defect this field was added to fix (owner report: "trending formats this
+   * week" answered with a two-month-old format).
    */
   postedAfter?: Date;
-  /** Upper bound (EXCLUSIVE) on `postedAt` — see {@link postedAfter}. */
+  /** Exclusive upper bound of the posted-at window. See `postedAfter`. */
   postedBefore?: Date;
+  /**
+   * Require a non-blank `transcript`. Set for a SCRIPT question
+   * (./ask-intent.ts#isScriptAsk) — a "give me the scripts" answer built from
+   * rows that have no script is the hook-instead-of-script defect.
+   *
+   * Tested non-null AND non-blank: a row whose ASR produced only whitespace
+   * has no script, and a null check alone cannot see that.
+   *
+   * Measured coverage 2026-08-22 against production: 59.7% of TrendVideo rows
+   * all-time carry a transcript, 69.2% of the last 30 days, 75.8% of the last
+   * 7. So this filter really can empty a scoped corpus — every caller must
+   * handle that by widening and LABELLING, never by assuming it holds.
+   */
+  requireTranscript?: boolean;
   limit?: number;
   /**
    * Restrict results to videos whose `creatorHandle` resolves to a CURRENTLY
@@ -181,7 +240,13 @@ export async function searchTrendVideos(
   const trimmed = query.trim();
   if (!trimmed) return [];
 
-  const embedding = await embedText(trimmed);
+  // A caller-supplied vector of the right length is used as-is; anything else
+  // (absent, or the wrong length) falls through to a real embed call.
+  const reused =
+    filters.embedding && filters.embedding.length === EMBEDDING_DIMENSIONS
+      ? [...filters.embedding]
+      : null;
+  const embedding = reused ?? (await embedText(trimmed));
   if (!embedding || embedding.length !== EMBEDDING_DIMENSIONS) {
     throw new Error("Failed to embed the search query.");
   }
@@ -198,6 +263,17 @@ export async function searchTrendVideos(
   ];
   if (filters.nicheId) {
     conditions.push(Prisma.sql`"nicheId" = ${filters.nicheId}`);
+  } else if (filters.nicheIds && filters.nicheIds.length > 0) {
+    conditions.push(
+      Prisma.sql`"nicheId" IN (${Prisma.join([...filters.nicheIds])})`,
+    );
+  }
+  // The cross-niche rung — see SearchFilters#excludeNicheIds. `TrendVideo.nicheId`
+  // is NOT NULL, so a plain NOT IN is safe here (no three-valued-logic hole).
+  if (filters.excludeNicheIds && filters.excludeNicheIds.length > 0) {
+    conditions.push(
+      Prisma.sql`"nicheId" NOT IN (${Prisma.join([...filters.excludeNicheIds])})`,
+    );
   }
   if (filters.platform) {
     conditions.push(
@@ -210,14 +286,17 @@ export async function searchTrendVideos(
     );
     conditions.push(Prisma.sql`"postedAt" >= ${since}`);
   }
-  // Explicit time window (Ask agent) — a half-open [start, end) interval on
-  // the CONTENT's own date. See SearchFilters#postedAfter for why postedAt and
-  // not an ingestion timestamp.
+  // Absolute window — see SearchFilters#postedAfter. Half-open: `>=` start,
+  // `<` end, so "this week" and "last week" can never both claim one row.
   if (filters.postedAfter) {
     conditions.push(Prisma.sql`"postedAt" >= ${filters.postedAfter}`);
   }
   if (filters.postedBefore) {
     conditions.push(Prisma.sql`"postedAt" < ${filters.postedBefore}`);
+  }
+  // Non-blank, not merely non-null — see SearchFilters#requireTranscript.
+  if (filters.requireTranscript) {
+    conditions.push(Prisma.sql`btrim("transcript") <> ''`);
   }
   // Popular-creator gate — see SearchFilters#popularCreatorsOnly. Must be a
   // WHERE condition (not a post-filter) so an off-corpus row never reaches the
@@ -267,13 +346,14 @@ export async function searchTrendVideos(
       likeCount: number;
       commentCount: number;
       postedAt: Date;
+      transcript: string | null;
       distance: number;
     }>
   >(Prisma.sql`
     SELECT
       "id", "nicheId", "platform", "creatorHandle", "caption", "hook",
       "format", "thumbnailUrl", "postUrl", "viewCount", "likeCount",
-      "commentCount", "postedAt",
+      "commentCount", "postedAt", "transcript",
       ("embedding" <=> ${vectorLiteral}::vector) AS "distance"
     FROM "TrendVideo"
     WHERE ${whereSql}
@@ -295,6 +375,7 @@ export async function searchTrendVideos(
     likeCount: Number(r.likeCount),
     commentCount: Number(r.commentCount),
     postedAt: r.postedAt,
+    transcript: r.transcript,
     // Clamp — cosine distance is [0, 2]; for normalised embeddings it's [0, 1].
     similarity: Math.max(0, Math.min(1, 1 - Number(r.distance))),
   }));

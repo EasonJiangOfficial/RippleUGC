@@ -261,7 +261,7 @@ export default function AdminCostsPerUserSection() {
   return (
     <div className="rounded-xl border border-themed bg-[var(--surface)] p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="font-mono text-micro uppercase text-themed">
+        <h3 className="text-caption text-themed uppercase tracking-wider">
           Per-User Usage &amp; Cost
         </h3>
         {/* Each label stays glued to its own control when the row wraps —
@@ -276,7 +276,7 @@ export default function AdminCostsPerUserSection() {
               id="cost-dashboard-community"
               value={community}
               onChange={(e) => handleCommunityChange(e.target.value)}
-              className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed max-w-[10rem] focus:outline-none focus:ring-2 focus:ring-[var(--focus)]"
+              className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed max-w-[10rem] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
             >
               <option value="">All communities</option>
               {data?.orgs.communities.map((name) => (
@@ -295,7 +295,7 @@ export default function AdminCostsPerUserSection() {
               id="cost-dashboard-brand"
               value={brand}
               onChange={(e) => handleBrandChange(e.target.value)}
-              className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed max-w-[10rem] focus:outline-none focus:ring-2 focus:ring-[var(--focus)]"
+              className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed max-w-[10rem] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
             >
               <option value="">All brands</option>
               {data?.orgs.brands.map((name) => (
@@ -362,7 +362,7 @@ export default function AdminCostsPerUserSection() {
       )}
 
       {showPartialCoverageNotice && (
-        <div className="flex items-start gap-2 rounded-lg border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-warning)]">
+        <div className="flex items-start gap-2 rounded-lg border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] px-3 py-2 text-xs text-[var(--color-warning)]">
           <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
           <span>
             Selected month is before metering coverage started: API usage figures below are
@@ -384,7 +384,7 @@ export default function AdminCostsPerUserSection() {
           <button
             type="button"
             onClick={() => fetchPage(query)}
-            className="mt-2 text-xs text-[var(--color-primary)] hover:text-[var(--color-primary-hover)]"
+            className="mt-2 text-xs text-[var(--color-primary)] hover:text-[color-mix(in_srgb,var(--color-primary)_78%,var(--foreground))]"
           >
             Retry
           </button>
@@ -570,7 +570,7 @@ function SortableHeader({
       <button
         type="button"
         onClick={() => onSort(sortKey)}
-        className={`flex w-full items-center gap-1 px-3 py-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus)] ${
+        className={`flex w-full items-center gap-1 px-3 py-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-primary)] ${
           active ? "text-themed" : "text-themed-dim hover:text-themed"
         } ${align === "left" ? "justify-start" : "justify-end"}`}
       >

@@ -22,6 +22,7 @@ import {
 import dynamic from "next/dynamic";
 import { ScanResults, type ScanResultsData } from "./ScanResults";
 import { loadedTerminalThumbPixel } from "@/lib/inspiration/thumbnail-proxy";
+import { formatViewCount } from "@/lib/format-views";
 
 // r3f can't SSR — the draggable 3D brain loads client-only.
 const Brain3D = dynamic(() => import("./Brain3D"), {
@@ -321,7 +322,7 @@ function InputPanel(props: {
                     </div>
                     <div className="p-1.5">
                       <p className="truncate text-[10px] text-[var(--glass-text-muted)]">{v.caption ?? v.platforms.join(" · ")}</p>
-                      <p className="text-[9px] text-[var(--glass-text-dim)]">{v.viewCount.toLocaleString()} views</p>
+                      <p className="text-[9px] text-[var(--glass-text-dim)]">{formatViewCount(v.viewCount)} views</p>
                     </div>
                   </button>
                 ))}

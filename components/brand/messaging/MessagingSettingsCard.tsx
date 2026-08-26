@@ -69,9 +69,11 @@ export function MessagingSettingsCard({
 }: MessagingSettingsCardProps = {}) {
   return (
     <GlassCard>
-      <div className="mb-6 flex items-center gap-3 border-b border-themed pb-4">
+      <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
         <Plug className="h-5 w-5 text-[var(--color-primary)]" />
-        <h2 className="text-heading-3 text-themed">Messaging Integrations</h2>
+        <h2 className="text-base font-semibold text-themed">
+          Messaging Integrations
+        </h2>
       </div>
 
       <p className="mb-4 text-body text-themed-muted">{INTRO_BY_LENS[lens]}</p>

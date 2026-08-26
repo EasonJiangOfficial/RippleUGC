@@ -65,6 +65,23 @@ export {
 } from "@/lib/upload/multipart-upload";
 
 /**
+ * Which mount point of the video uploader to call.
+ *
+ * `/api/videos` is the creator's. An assigned EDITOR delivering a cut CANNOT
+ * reach it — middleware.ts confines an editor session to /editor + /api/editor
+ * — so the editor side passes `/api/editor/videos`, which serves the identical
+ * handlers behind `requireEditor()`. Same wire shape either way, so the engine
+ * below neither knows nor cares which one it is talking to.
+ */
+export const VIDEO_UPLOAD_BASE = "/api/videos";
+export const EDITOR_VIDEO_UPLOAD_BASE = "/api/editor/videos";
+
+export type VideoUploadOptions = UploadOptions & {
+  /** Defaults to `VIDEO_UPLOAD_BASE`. */
+  endpointBase?: string;
+};
+
+/**
  * Upload a video and return its `videoId`.
  *
  * Routes to multipart or single PUT by size. Either way the returned id is a
@@ -72,28 +89,35 @@ export {
  */
 export async function uploadVideoFile(
   file: UploadableFile,
-  options: UploadOptions = {},
+  options: VideoUploadOptions = {},
   deps?: Partial<UploadDeps>,
 ): Promise<{ videoId: string }> {
+  const base = options.endpointBase ?? VIDEO_UPLOAD_BASE;
   return shouldUseMultipart(file.size)
-    ? uploadMultipart(file, options, resolveDeps(deps))
-    : uploadSinglePut(file, options, resolveDeps(deps));
+    ? uploadMultipart(file, base, options, resolveDeps(deps))
+    : uploadSinglePut(file, base, options, resolveDeps(deps));
 }
 
 /** Small files: the pre-existing presign + one PUT, now with real progress. */
 async function uploadSinglePut(
   file: UploadableFile,
+  base: string,
   { onProgress, signal }: UploadOptions,
   deps: UploadDeps,
 ): Promise<{ videoId: string }> {
   if (signal?.aborted) throw new UploadCancelledError();
 
-  const res = await deps.fetch("/api/videos/presign", {
+  const res = await deps.fetch(`${base}/presign`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ filename: file.name, contentType: file.type, sizeBytes: file.size }),
   });
-  if (!res.ok) throw new Error(await readError(res, "Failed to get upload URL"));
+  if (!res.ok) throw new Error(
+      await readError(
+        res,
+        "Ripple could not start this upload. Try again in a moment. If it keeps failing, take the file out and pick it again.",
+      ),
+    );
   const { videoId, uploadUrl } = (await res.json()) as { videoId: string; uploadUrl: string };
 
   await deps.put({
@@ -120,12 +144,13 @@ type CreateResponse = {
 /** Large files: concurrent multipart, with per-part retry and a real abort. */
 async function uploadMultipart(
   file: UploadableFile,
+  base: string,
   options: UploadOptions,
   deps: UploadDeps,
 ): Promise<{ videoId: string }> {
   if (options.signal?.aborted) throw new UploadCancelledError();
 
-  const createRes = await deps.fetch("/api/videos/multipart/create", {
+  const createRes = await deps.fetch(`${base}/multipart/create`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ filename: file.name, contentType: file.type, sizeBytes: file.size }),
@@ -138,7 +163,7 @@ async function uploadMultipart(
     signedParts: parts.map((p) => ({ partNumber: p.partNumber, url: p.url })),
     // No `signParts`: the 500 MB cap means create already signed every part.
     complete: async (completedParts: readonly UploadedPart[], signal?: AbortSignal) => {
-      const res = await deps.fetch("/api/videos/multipart/complete", {
+      const res = await deps.fetch(`${base}/multipart/complete`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ videoId, uploadId, parts: completedParts }),
@@ -149,7 +174,7 @@ async function uploadMultipart(
     // Sent WITHOUT the caller's signal, so cancelling the upload does not also
     // cancel its own cleanup request.
     abort: async () => {
-      await deps.fetch("/api/videos/multipart/abort", {
+      await deps.fetch(`${base}/multipart/abort`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ videoId, uploadId }),

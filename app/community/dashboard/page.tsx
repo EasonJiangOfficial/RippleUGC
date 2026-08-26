@@ -46,7 +46,7 @@ import { useRouter } from "next/navigation";
 import { RefreshCw, AlertOctagon } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
-import { PageHeader } from "@/components/ui/PageHeader";
+import { StudentViewLauncher } from "@/components/community/StudentViewLauncher";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
 import { WindowedCreatorLeaderboard } from "@/components/leaderboard/WindowedCreatorLeaderboard";
@@ -73,6 +73,7 @@ import { BrandTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
 import type { FetchTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
 import { LatestPostsSection } from "@/app/brand/dashboard/LatestPostsSection";
 import type { FetchLatestPosts } from "@/app/brand/dashboard/LatestPostsSection";
+import { headingSuffix } from "@/lib/org/heading";
 
 /** Full dashboard payload (the foundation shape; `hero` feeds the header). */
 interface DashboardData {
@@ -311,8 +312,8 @@ export default function CommunityDashboardPage() {
     return (
       <div className="flex h-[50vh] items-center justify-center">
         <Card className="max-w-md p-6 text-center">
-          <AlertOctagon className="mx-auto mb-3 h-10 w-10 text-[var(--color-danger)]" />
-          <h2 className="mb-1 text-heading-3 text-themed">
+          <AlertOctagon className="mx-auto h-10 w-10 text-themed-dim mb-3" />
+          <h2 className="text-body-sm mb-1 text-themed">
             Could not load dashboard
           </h2>
           <p className="text-body-sm text-themed-muted">{error}</p>
@@ -341,44 +342,48 @@ export default function CommunityDashboardPage() {
 
   return (
     <div className="space-y-10">
-      {/* Header. The eyebrow sits above PageHeader (which carries
-          title/description/icon/actions only — a kicker is the page's own
-          business, per its docblock). */}
-      <div>
-        <p className="mb-2 font-mono text-micro uppercase text-[var(--link)]">
-          Community analytics
-        </p>
-        <PageHeader
-          title={
-            <>
-              {data.communityName}{" "}
-              <span className="text-[var(--link)]">community</span>
-            </>
-          }
-          description={
-            <>
-              <span className="font-mono tabular-nums">
-                {data.hero.totalMembers}
-              </span>{" "}
-              member{data.hero.totalMembers !== 1 ? "s" : ""} across all their
-              brands and campaigns
-            </>
-          }
-          actions={
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={handleRefresh}
-              isLoading={isLoading || isRefreshing}
-              disabled={isLoading || isRefreshing}
-            >
-              {!(isLoading || isRefreshing) && (
-                <RefreshCw className="mr-2 h-4 w-4" />
-              )}
-              {isRefreshing ? "Syncing…" : isLoading ? "Refreshing…" : "Refresh"}
-            </Button>
-          }
-        />
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+        <div>
+          <p className="mb-1 text-micro uppercase text-themed-dim">
+            Community analytics
+          </p>
+          <h1 className="text-heading-2 text-themed">
+            {data.communityName}
+            {headingSuffix(data.communityName, "community") && (
+              <>
+                {" "}
+                <span className="text-themed-muted">community</span>
+              </>
+            )}
+          </h1>
+          <p className="mt-1.5 text-sm text-themed-muted">
+            {data.hero.totalMembers} member
+            {data.hero.totalMembers !== 1 ? "s" : ""} across all their brands and
+            UGC deals
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+        {/* Preview your own community exactly as a member sees it. This is the
+            ONLY entry point to a Student view since the sidebar's "Owner ·"
+            program group was removed as a duplicate of the workspace nav. */}
+        <StudentViewLauncher />
+        <Button
+          variant="ghost"
+          size="sm"
+          className="border border-themed"
+          onClick={handleRefresh}
+          isLoading={isLoading || isRefreshing}
+          disabled={isLoading || isRefreshing}
+        >
+          {!(isLoading || isRefreshing) && <RefreshCw className="h-4 w-4 mr-2" />}
+          {isRefreshing
+            ? "Syncing…"
+            : isLoading
+              ? "Refreshing…"
+              : "Refresh"}
+        </Button>
+        </div>
       </div>
 
       {/* Creator trend alerts — renders ONLY when unread alerts exist; fetch

@@ -3,69 +3,81 @@ import { loginAsBrand } from "../helpers/auth";
 
 // Smoke-test the Payment Integrations card on /brand/payments. We don't
 // submit real credentials — we just verify the UI wires up correctly.
+//
+// ⚠️ THE PAYPAL HALF OF THIS FILE WAS DELETED, NOT FIXED.
+// `components/brand/PaymentIntegrationsCard.tsx:427` reads
+// "PayPal connect hidden 2026-07-22 (owner request — provider not working);
+// uncomment to restore." The card renders Wise and Stripe and nothing else.
+// The old first test asserted a PayPal row, and the old second test opened
+// the PayPal connect modal — both were asserting a UI that is commented out
+// in the product, so no seeding and no selector could ever reach them.
+// `e2e/brand/paypal-oauth.spec.ts` was deleted whole for the same reason.
+// Restore both from git history if the PayPal row is ever uncommented.
 test.describe("Payment integrations card", () => {
   test.beforeEach(async ({ page }) => {
     await loginAsBrand(page);
   });
 
-  test("shows PayPal and Wise rows with Not connected status", async ({
+  test("shows the Wise row with its connection status, or the gated-off copy", async ({
     page,
   }) => {
     await page.goto("/brand/payments");
 
-    // Card heading
     await expect(
       page.getByRole("heading", { name: "Payment Integrations" }),
     ).toBeVisible({ timeout: 15_000 });
 
-    // Both provider names visible
-    await expect(page.getByText("PayPal", { exact: true }).first()).toBeVisible();
-    await expect(page.getByText("Wise", { exact: true }).first()).toBeVisible();
+    // Gate OFF (PaymentIntegrationsCard when `gate.wiseAllowed` is not true)
+    // renders "Automated payouts aren't enabled..." with no Wise row. The old
+    // assertion required the Wise row and then skipped Connect as
+    // "already connected" — a skip that blamed the fixture for a gated-off
+    // card. Assert whichever state the env actually renders.
+    const wiseRow = page.getByText("Wise", { exact: true }).first();
+    const gatedCopy = page.getByText(/Automated payouts aren't enabled/i);
+    await expect(wiseRow.or(gatedCopy).first()).toBeVisible({ timeout: 10_000 });
 
-    // In fresh test state both should be "Not connected". If a test run
-    // previously connected one, at least one row should still be visible
-    // — so we assert the badge text exists at least once.
-    const notConnected = page.getByText("Not connected");
-    await expect(notConnected.first()).toBeVisible({ timeout: 10_000 });
+    if ((await wiseRow.count()) > 0) {
+      await expect(
+        page
+          .getByText("Not connected")
+          .or(page.getByText("Connected"))
+          .first(),
+      ).toBeVisible({ timeout: 10_000 });
+    }
   });
 
-  test("clicking Connect on PayPal opens the modal with credential inputs", async ({
-    page,
-  }) => {
+  test("Connect Wise opens the credential modal", async ({ page }) => {
     await page.goto("/brand/payments");
     await expect(
       page.getByRole("heading", { name: "Payment Integrations" }),
     ).toBeVisible({ timeout: 15_000 });
 
-    // The "Connect" button appears on rows where the provider isn't already
-    // connected. Scope to the PayPal row via ancestor text match.
-    const paypalRow = page
-      .locator('div:has(> div:has-text("PayPal"))')
-      .filter({ hasText: "Not connected" })
-      .first();
+    const connectBtn = page.getByRole("button", { name: "Connect Wise" });
+    if ((await connectBtn.count()) > 0) {
+      await connectBtn.first().click();
 
-    // If PayPal is already connected in this test DB, the Connect button
-    // won't exist — skip instead of failing.
-    const connectBtn = paypalRow.getByRole("button", { name: /connect/i });
-    const hasConnect = await connectBtn.count();
-    test.skip(
-      hasConnect === 0,
-      "PayPal already connected in this test DB — skipping modal assertion",
-    );
+      await expect(
+        page.getByRole("heading", { name: /Connect Wise/i }),
+      ).toBeVisible({ timeout: 5_000 });
 
-    await connectBtn.click();
+      await page.getByRole("button", { name: "Cancel" }).click();
+      await expect(
+        page.getByRole("heading", { name: /Connect Wise/i }),
+      ).toBeHidden({ timeout: 5_000 });
+      return;
+    }
 
-    // Modal opens with title "Connect PayPal" and Client ID + Secret inputs
+    // No Connect button. Either the rail is gated off, or this DB already
+    // connected Wise. Both are real states — name them, don't blame the
+    // fixture for a missing button.
+    const disconnectBtn = page.getByRole("button", { name: "Disconnect" });
+    if ((await disconnectBtn.count()) > 0) {
+      test.skip(true, "Wise already connected in this test DB");
+      return;
+    }
+
     await expect(
-      page.getByRole("heading", { name: "Connect PayPal" }),
-    ).toBeVisible({ timeout: 5_000 });
-    await expect(page.getByPlaceholder(/AY/)).toBeVisible();
-    await expect(page.getByPlaceholder(/EN/)).toBeVisible();
-
-    // Close via Cancel — modal disappears
-    await page.getByRole("button", { name: "Cancel" }).click();
-    await expect(
-      page.getByRole("heading", { name: "Connect PayPal" }),
-    ).toBeHidden({ timeout: 5_000 });
+      page.getByText(/Automated payouts aren't enabled/i),
+    ).toBeVisible();
   });
 });

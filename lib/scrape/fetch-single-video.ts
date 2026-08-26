@@ -17,8 +17,19 @@
  *     with the proxy get rid it if for all cases and just use rapidapi." The
  *     TikTok byte-mirror path (`lib/inspiration/video-mirror.ts`) made the
  *     same change for the same reason; this is the single-video-metadata
- *     analog of that fix, so no TikTok code path anywhere still depends on
- *     yt-dlp or `SCRAPE_PROXY_URL`/`SCRAPE_PROXY_URLS`.
+ *     analog of that fix.
+ *
+ *     ⚠️ CORRECTION (2026-08-21): this comment used to end "so no TikTok code
+ *     path anywhere still depends on yt-dlp or `SCRAPE_PROXY_URL`". That was
+ *     WRONG, and it cost a production outage. The purge missed
+ *     `lib/transcription.ts#downloadViaYtDlp`, which was the ONLY byte source
+ *     a pasted TikTok link had for transcription (TikTok rows deliberately
+ *     carry no `mediaUrl`), so every TikTok transcript failed with "Could not
+ *     download the video for transcription" until 2026-08-21 put the RapidAPI
+ *     rung in front of it. yt-dlp SURVIVES there as a last rung for
+ *     Instagram/YouTube and for local runs on a residential IP — so if you
+ *     are purging TikTok/yt-dlp coupling again, that is the file to read, and
+ *     the rule is "RapidAPI first for TikTok", not "delete yt-dlp".
  *   - **YouTube**: oEmbed FIRST, then yt-dlp for the full picture (counts +
  *     postedAt) — same `canSpawnYtDlp()` gate as Instagram's last resort:
  *     never spawn it on Vercel (`spawn yt-dlp ENOENT`). The owner's ruling

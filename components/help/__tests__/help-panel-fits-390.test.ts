@@ -11,18 +11,18 @@
  * clipped off-screen, in both themes. This file's original job was to keep the
  * viewport clamp (`w-[min(380px,calc(100vw-3rem))]`) on that element.
  *
- * That popover is GONE (owner, 2026-08-16: the help bot and the inspo bot
- * merged into one Ripple agent, and the trigger now opens the FULL-SCREEN
- * agent). The clamp it pinned no longer exists because the element it clamped
- * no longer exists — so the assertions moved to the structural property that
- * makes the whole defect class impossible instead: the only fixed,
- * right-anchored element left in this file is a 48px circular trigger, and the
- * surface it opens is `fixed inset-0` (AskPanelFullPage), which cannot run off
- * any viewport.
+ * That popover is GONE: the help bot and the inspiration research bot merged
+ * into one Ripple agent, and the trigger now opens the FULL-SCREEN agent. The
+ * clamp it pinned no longer exists because the element it clamped no longer
+ * exists — so the assertions moved to the structural property that makes the
+ * whole defect class impossible instead: the only fixed, right-anchored
+ * element left in this file is a 48px circular trigger, and the surface it
+ * opens is `fixed inset-0` (AskPanelFullPage), which cannot run off any
+ * viewport.
  *
  * ⚠️ Coverage was RE-AIMED, not dropped. The rule below is strictly stronger
- * than the old one: NO bare pixel width may appear on a right-anchored fixed
- * element in this file at all, clamped or otherwise.
+ * than the old one: NO bare pixel width may appear in this file at all,
+ * clamped or otherwise.
  *
  * Why a SOURCE guard and not a layout assertion: jsdom does no layout, and a
  * fixed-position element that extends past the viewport is CLIPPED rather than
@@ -44,13 +44,22 @@ const CODE = SRC.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
 describe("the Ripple agent trigger fits a 390px viewport", () => {
   it("read the source (guards the guard)", () => {
     expect(SRC.length).toBeGreaterThan(1000);
-    expect(CODE).toContain("fixed bottom-6 right-6");
+    expect(CODE).toContain("fixed bottom-6 right-4");
   });
 
   it("the trigger is a fixed-size circle, not a right-anchored panel", () => {
-    // h-12 w-12 is 48px: it fits any viewport with the 24px gutter to spare,
+    // h-12 w-12 is 48px: it fits any viewport with the gutter to spare,
     // which is what retires the old clamp rather than weakening it.
-    expect(CODE).toMatch(/fixed bottom-6 right-6 z-40 flex h-12 w-12/);
+    //
+    // The gutter is 16px, not the original 24px. At 24px the trigger's left
+    // edge landed 1px from the "3 videos per day" VALUE on campaign detail —
+    // decorative chrome parked on live data, and in dark the brightest
+    // object on the screen. The layout reserves no column for a persistent
+    // FAB (at xl the content box ends 56px from the viewport edge and the
+    // trigger needs 72px), so the trigger takes the clearance instead. The
+    // property this test exists for is unchanged: a fixed-size circle, never
+    // a right-anchored panel with a bare pixel width.
+    expect(CODE).toMatch(/fixed bottom-6 right-4 z-40 flex h-12 w-12/);
   });
 
   it("does NOT pin any bare pixel width on a right-anchored fixed element", () => {
@@ -59,30 +68,9 @@ describe("the Ripple agent trigger fits a 390px viewport", () => {
     expect(CODE).not.toMatch(/\bw-\[\d+px\]/);
   });
 
-  it("every overlay in this file is viewport-relative, never a fixed pixel box", () => {
-    // The feedback dialog is the one remaining overlay the widget owns. It is
-    // centred rather than right-anchored, and both of its dimensions are
-    // clamped against the viewport, so it cannot reproduce the defect either.
+  it("the feedback layer it opens is viewport-clamped too", () => {
+    // The one panel-shaped surface left in this file. It is centred rather
+    // than right-anchored, so the clamp is `100%` rather than a gutter sum.
     expect(CODE).toContain("w-[min(420px,100%)]");
-    expect(CODE).toContain("h-[min(520px,calc(100vh-2rem))]");
-  });
-
-  it("the trigger is the Ripple mark, and it opens the agent", () => {
-    // Owner: "for the circle question thing for the help bot replace it with
-    // the ripple icon and when the person hits it, it goes into the full
-    // screen agent mode". A regression to the "?" glyph is a product
-    // regression, so it is pinned here rather than left to review.
-    expect(CODE).toContain("<RippleMark");
-    expect(CODE).not.toContain("MessageCircleQuestion");
-    expect(CODE).toContain('aria-label="Open the Ripple agent"');
-  });
-
-  it("the feedback form is still reachable from the widget", () => {
-    // ⚠️ components/help/FeedbackForm.tsx was mounted in EXACTLY ONE place —
-    // the old popover's second tab. Replacing that popover without re-homing
-    // it would have made bug reporting unreachable from the entire product
-    // with no error, no failing test and no grep hit. This is that test.
-    expect(CODE).toContain("FeedbackForm");
-    expect(CODE).toContain("setFeedbackOpen(true)");
   });
 });

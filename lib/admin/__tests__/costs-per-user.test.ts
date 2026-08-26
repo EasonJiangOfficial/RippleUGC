@@ -499,6 +499,11 @@ describe("getCostsPerUser", () => {
         email: "lapsed@x.com",
         plan: "MAX",
         trialEndsAt: past,
+        // ⚠️ The SPENT budget is what downgrades this row, not the past date
+        // (owner ruling 2026-08-15). `trialEndsAt` is only the trial's marker.
+        scheduledPosts: Array.from({ length: 5 }, (_, i) => ({
+          createdAt: new Date(2026, 0, i + 1),
+        })),
         stripeSubscriptionId: null,
         stripePriceId: null,
         trialDecisionMade: false,
@@ -531,6 +536,11 @@ describe("getCostsPerUser", () => {
         email: "lapsed-empty@x.com",
         plan: "MAX",
         trialEndsAt: past,
+        // ⚠️ The SPENT budget is what downgrades this row, not the past date
+        // (owner ruling 2026-08-15). `trialEndsAt` is only the trial's marker.
+        scheduledPosts: Array.from({ length: 5 }, (_, i) => ({
+          createdAt: new Date(2026, 0, i + 1),
+        })),
         stripeSubscriptionId: null,
         stripePriceId: null,
         trialDecisionMade: false,

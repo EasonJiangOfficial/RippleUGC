@@ -138,7 +138,7 @@ vi.mock("@/lib/prisma", () => {
 
 const route = await import("@/app/api/posts/route");
 
-function req(campaignId: string) {
+function req(campaignId: string, extra: Record<string, unknown> = {}) {
   return new NextRequest("https://t/api/posts", {
     method: "POST",
     body: JSON.stringify({
@@ -147,6 +147,7 @@ function req(campaignId: string) {
       scheduledAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
       accountIds: ["acc-1"],
       campaignId,
+      ...extra,
     }),
   });
 }
@@ -245,11 +246,45 @@ describe("create routing — EDGE-1/2 own + community never held", () => {
       approvalMode: "DISCORD",
     });
 
-    const res = await route.POST(req("camp-own"));
+    // ⚠️ `creatorRequireApproval: false` IS THE POINT OF THIS CALL, not a
+    // weakening of the assertion. This case is about STALE CAMPAIGN FLAGS
+    // (`requireApproval` / `approvalMode` left behind by a brand un-link) never
+    // holding a `brandId: null` campaign's post — a CAMPAIGN-state axis.
+    //
+    // Since the owner's "approval is opt-out" change, an absent
+    // `creatorRequireApproval` defaults to `true`
+    // (lib/posts/new-post-defaults.ts), which holds the post through the
+    // CREATOR branch. That would make this test pass or fail for a reason that
+    // has nothing to do with stale campaign flags. Opting the creator out
+    // explicitly isolates the axis under test: with the creator branch
+    // disarmed, ONLY the stale flags could hold this post — and they must not.
+    //
+    // The new default has its own coverage in
+    // app/api/posts/__tests__/new-post-approval-default.test.ts.
+    const res = await route.POST(req("camp-own", { creatorRequireApproval: false }));
     expect(res.status).toBe(201);
     expect(store.posts[0].status).toBe("SCHEDULED");
     expect(queueAdd).toHaveBeenCalledTimes(1);
     expect(notifySpy).not.toHaveBeenCalled();
+  });
+
+  it("EDGE-1b: the same own campaign HOLDS when the creator does not opt out", async () => {
+    // The other half of the axis, so the pair pins both directions: stale
+    // campaign flags are inert, the creator's own default is not.
+    store.campaigns.set("camp-own-2", {
+      id: "camp-own-2",
+      userId: "creator-1",
+      name: "Own",
+      brandId: null,
+      brand: null,
+      requireApproval: false,
+      approvalMode: "NONE",
+    });
+
+    const res = await route.POST(req("camp-own-2"));
+    expect(res.status).toBe(201);
+    expect(store.posts[0].status).toBe("PENDING_APPROVAL");
+    expect(store.posts[0].creatorRequireApproval).toBe(true);
   });
 
   it("EDGE-2: community org ⇒ SCHEDULED, never held", async () => {

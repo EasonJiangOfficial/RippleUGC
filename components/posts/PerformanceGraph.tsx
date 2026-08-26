@@ -12,6 +12,7 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { format, isSameDay, subDays } from "date-fns";
+import { formatCompactCount } from "@/lib/format-views";
 // ─── Types ──────────────────────────────────────────────────────────────────
 
 type TimeRange = "7d" | "30d" | "90d";
@@ -26,15 +27,16 @@ interface GraphEntry {
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
 function fmtViews(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
+  if (n < 1_000) return n.toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 export const CustomTooltip = ({ active, payload, label }: any) => {
   if (!active || !payload?.length) return null;
   return (
-    <div className="bg-[var(--surface)] border border-themed rounded-xl p-3 text-sm shadow-xl">
+    <div className="bg-[var(--surface)] border border-themed rounded-md p-2.5 text-[13px] overlay-shadow">
       <p className="text-themed-muted mb-2 text-xs">{label}</p>
       {payload.map((entry: any) => (
         <div key={entry.name} className="flex items-center gap-2">
@@ -105,13 +107,13 @@ export function PerformanceGraph() {
             <p className="text-2xl font-bold text-themed">{fmtViews(totalViews)}</p>
           </div>
         </div>
-        <div className="flex gap-1 p-1 bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-xl">
+        <div className="flex gap-1 p-1 bg-[var(--surface-secondary)] border border-[var(--glass-border)] rounded-xl">
           {(["7d", "30d", "90d"] as TimeRange[]).map((r) => (
             <button
               key={r}
               onClick={() => setTimeRange(r)}
               className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${timeRange === r
-                ? "bg-black/10 dark:bg-white/10 text-themed"
+                ? "bg-[var(--surface-secondary)] text-themed"
                 : "text-themed-dim bg-themed-hover"
                 }`}
             >

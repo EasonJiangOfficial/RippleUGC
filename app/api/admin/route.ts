@@ -7,14 +7,15 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import {
+  countTrialPostsPublished,
+  TRIAL_FREE_POSTS,
+  TRIAL_POSTS_SELECT,
+} from "@/lib/trial-gate";
 import { toNum } from "@/lib/money";
 import { startOfDay, subDays } from "date-fns";
 import { requireAdmin } from "@/lib/admin-auth";
-import {
-  ADMIN_OVERRIDE_SUBSCRIPTION_ID,
-  cancelStripeSubscription,
-  isRealStripeSubscriptionId,
-} from "@/lib/plan";
+import { ADMIN_OVERRIDE_SUBSCRIPTION_ID, cancelStripeSubscription } from "@/lib/plan";
 import { z } from "zod";
 import { monthlyRevenueDetail } from "@/lib/pricing-revenue";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
@@ -35,6 +36,8 @@ interface UserRowInput {
   onboardingCompleted: boolean;
   trialEndsAt: Date | null;
   stripeSubscriptionId: string | null;
+  creatorTrialGrantedAt: Date | null;
+  scheduledPosts: { createdAt: Date }[];
   _count: { scheduledPosts: number };
 }
 
@@ -52,22 +55,15 @@ function mapUserRow(
   u: UserRowInput,
   affiliations?: Map<string, UserAffiliations>,
 ) {
-  // ⚠️ NO DATE COMPARISON (owner ruling, 2026-08-15). This used to require
-  // `u.trialEndsAt.getTime() > Date.now()` and to report a `trialDaysLeft`
-  // countdown. The trial has no clock — it ends after 5 posted videos
-  // (`TRIAL_FREE_POSTS`, lib/trial-gate.ts) — so a day count is meaningless and
-  // "past trialEndsAt" no longer means the trial is over. `trialEndsAt` is only
-  // the marker that this account HAS a trial.
-  //
-  // ponytail: the admin LIST deliberately does NOT run a per-user
-  // `countTrialPostsPublished` to show videos-remaining — that is a query per
-  // row on a paged staff table. The badge answers "does this account have an
-  // unconverted trial", which is what the operator acts on. Add the count here
-  // if staff ever need the exact remaining figure.
+  // ⚠️ POSTS, NOT DAYS (owner ruling 2026-08-15). `trialEndsAt` is read for
+  // PRESENCE only — it marks that a trial exists and is never compared to now.
+  // The trial is live until TRIAL_FREE_POSTS videos have actually gone out.
+  const trialPostsUsed = countTrialPostsPublished(u);
   const isTrialUser =
     (u.plan === "PRO" || u.plan === "MAX") &&
     !u.stripeSubscriptionId &&
-    u.trialEndsAt !== null;
+    !!u.trialEndsAt &&
+    trialPostsUsed < TRIAL_FREE_POSTS;
   const aff = affiliations?.get(u.id);
   return {
     id: u.id,
@@ -78,7 +74,9 @@ function mapUserRow(
     emailOnOpsAlerts: u.emailOnOpsAlerts,
     onboardingCompleted: u.onboardingCompleted,
     postCount: u._count.scheduledPosts,
-    trialUser: !!isTrialUser,
+    trialUser: isTrialUser,
+    /** Free videos left in the trial, or null when this account has no live trial. */
+    trialPostsLeft: isTrialUser ? TRIAL_FREE_POSTS - trialPostsUsed : null,
     trialEndsAt: u.trialEndsAt?.toISOString() ?? null,
     communities: aff?.communities ?? [],
     brands: aff?.brands ?? [],
@@ -139,7 +137,7 @@ export async function GET(_req: NextRequest) {
     prisma.user.count(),
     prisma.user.count({ where: { plan: "FREE" } }),
     // "Pro Users" = genuinely COMMITTED Pro/Max — a real Stripe subscription OR
-    // the admin-override grant. Registration sets plan="MAX" for the 7-day
+    // the admin-override grant. Registration sets plan="MAX" for the
     // trial and it is never auto-downgraded, so a plain `plan IN (PRO,MAX)`
     // count folds in every active + lapsed-undecided trial (stripeSubscriptionId
     // = null) and badly inflates the "paying" number. Filtering on a non-null
@@ -194,6 +192,8 @@ export async function GET(_req: NextRequest) {
         onboardingCompleted: true,
         trialEndsAt: true,
         stripeSubscriptionId: true,
+        creatorTrialGrantedAt: true,
+        scheduledPosts: TRIAL_POSTS_SELECT,
         _count: { select: { scheduledPosts: true } },
       },
       orderBy: { scheduledPosts: { _count: "desc" } },
@@ -215,6 +215,8 @@ export async function GET(_req: NextRequest) {
         onboardingCompleted: true,
         trialEndsAt: true,
         stripeSubscriptionId: true,
+        creatorTrialGrantedAt: true,
+        scheduledPosts: TRIAL_POSTS_SELECT,
         _count: { select: { scheduledPosts: true } },
       },
       orderBy: { createdAt: "desc" },
@@ -235,6 +237,10 @@ export async function GET(_req: NextRequest) {
       where: {
         plan: { in: ["PRO", "MAX"] },
         stripeSubscriptionId: { startsWith: "sub_" },
+        // NOTE: this date test is about a STRIPE-NATIVE trialing subscription,
+        // not Ripple's own free trial — Ripple's trial has no clock and every
+        // `sub_` holder is already excluded from it by `isTrialFunded`. Left as
+        // is deliberately: it is admin revenue reporting, not the trial rule.
         OR: [{ trialEndsAt: null }, { trialEndsAt: { lte: now } }],
       },
       // stripePriceAmountCents/Interval = what Stripe ACTUALLY bills. Without
@@ -487,11 +493,7 @@ export async function GET(_req: NextRequest) {
 
 const updateUserSchema = z.object({
   userId: z.string().min(1),
-  // ULTRA is absent on purpose (spec Q17 deleted the tier). The value still
-  // exists in the Postgres enum as a tombstone, so this z.enum is what stops an
-  // operator writing a plan the app no longer models — a request carrying
-  // "ULTRA" now 400s instead of resurrecting the tier one row at a time.
-  plan: z.enum(["FREE", "LITE", "PRO", "MAX", "ADMIN"]).optional(),
+  plan: z.enum(["FREE", "PRO", "MAX", "ADMIN"]).optional(),
   // adminRole is a separate field from `plan`: it controls /admin access AND
   // (as REVIEWER) direct Meta/TikTok provider routing — NOT a posting gate;
   // the user-level `canPostForUser` gate no longer exists and posting is
@@ -596,7 +598,7 @@ async function patchHandler(req: NextRequest) {
       updateData.stripePriceAmountCents = null;
       updateData.stripePriceInterval = null;
       updateData.planExpiresAt = null;
-    } else if (plan === "LITE" || plan === "PRO" || plan === "MAX" || plan === "ADMIN") {
+    } else if (plan === "PRO" || plan === "MAX" || plan === "ADMIN") {
       // Mark as admin-override so syncPlanFromStripe doesn't downgrade.
       updateData.stripeSubscriptionId = ADMIN_OVERRIDE_SUBSCRIPTION_ID;
     }
@@ -616,7 +618,12 @@ async function patchHandler(req: NextRequest) {
 
   if (trialDays !== undefined) {
     if (trialDays === 0) {
-      updateData.trialEndsAt = new Date(0); // expired
+      // ⚠️ NULL, NOT `new Date(0)`. A past date USED to mean "expired"; with the
+      // clock deleted (owner ruling 2026-08-15) `trialEndsAt` is only the MARKER
+      // that a trial exists, so an epoch date would have left the trial LIVE
+      // with a full budget — the exact opposite of what this control does.
+      // Clearing the marker is what genuinely ends a trial now.
+      updateData.trialEndsAt = null;
       updateData.plan = "FREE";
       updateData.stripeSubscriptionId = null;
     } else {
@@ -626,22 +633,6 @@ async function patchHandler(req: NextRequest) {
       updateData.stripeSubscriptionId = null;
     }
   }
-
-  // ⚠️ THE RAW-FOOTAGE REMEDIATION MOVED — IT DID NOT GO AWAY (spec Q17).
-  //
-  // A `demotedFromUltra` trigger used to sit here: an ULTRA → non-ULTRA plan
-  // write backfilled the creator's legacy drive-watch folders in the SAME tx, so
-  // a `folderId` still pointing at the RAW inbox could never be auto-imported
-  // and published unedited once the worker's hold released.
-  //
-  // The plan no longer gates that hold — roster MEMBERSHIP does
-  // (lib/drive/va-working-hours.ts `isVaManagedDriveOwner`). So the moment of
-  // release is no longer a plan write at all, and this trigger would never fire.
-  // The remediation now runs where the release actually happens: the roster
-  // delete in DELETE /api/admin/ultra/va-assignments, atomically with it.
-  //
-  // Do NOT re-add a plan-keyed version here — it would be dead, and its presence
-  // would imply the hazard is covered on a path where it is not.
 
   await prisma.user.update({
     where: { id: userId },

@@ -19,11 +19,11 @@ import { Prisma } from "@prisma/client";
 const getServerSessionMock = vi.hoisted(() => vi.fn());
 const brandTeamFindManyMock = vi.hoisted(() => vi.fn());
 const brandTeamFindFirstMock = vi.hoisted(() => vi.fn());
-const vaAssignmentFindFirstMock = vi.hoisted(() => vi.fn());
 const userFindUniqueMock = vi.hoisted(() => vi.fn());
 const vaProfileFindUniqueMock = vi.hoisted(() => vi.fn());
 const vaProfileUpsertMock = vi.hoisted(() => vi.fn());
 const transactionMock = vi.hoisted(() => vi.fn());
+const refuseHiddenNavFeatureMock = vi.hoisted(() => vi.fn());
 
 vi.mock("next-auth", () => ({ getServerSession: getServerSessionMock }));
 vi.mock("@/lib/auth", () => ({ authOptions: { providers: [] } }));
@@ -36,9 +36,6 @@ vi.mock("@/lib/prisma", () => ({
       findMany: (...a: unknown[]) => brandTeamFindManyMock(...a),
       findFirst: (...a: unknown[]) => brandTeamFindFirstMock(...a),
     },
-    vaAssignment: {
-      findFirst: (...a: unknown[]) => vaAssignmentFindFirstMock(...a),
-    },
     user: { findUnique: (...a: unknown[]) => userFindUniqueMock(...a) },
     vaProfile: {
       findUnique: (...a: unknown[]) => vaProfileFindUniqueMock(...a),
@@ -47,9 +44,12 @@ vi.mock("@/lib/prisma", () => ({
     $transaction: (...a: unknown[]) => transactionMock(...a),
   },
 }));
+vi.mock("@/lib/org/nav-feature-guard", () => ({
+  refuseHiddenNavFeature: (...a: unknown[]) => refuseHiddenNavFeatureMock(...a),
+}));
 
 import { GET, PUT } from "../route";
-import { buildShiftProfile } from "@/lib/ultra/schedule-context";
+import { buildShiftProfile } from "@/lib/va/shift-profile";
 
 const BRAND_ID = "brand-1";
 const BRAND2_ID = "brand-2";
@@ -67,8 +67,6 @@ const USERS: Record<string, { orgType: string; brandName: string; isPlatformOrg:
 let seatRow: { brandId: string } | null;
 /** Result of the "ANY platform-org VA seat" scan (Ultra fence a) — set per test. */
 let platformSeatRow: { id: string } | null;
-/** Result of the "ANY plan=ULTRA creator assignment" scan (Ultra fence b). */
-let ultraAssignmentRow: { id: string } | null;
 /** Result canManageTeamInvites reads for a team-member caller (raw role). */
 let canManageRow: { role: string };
 
@@ -109,7 +107,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   seatRow = { brandId: BRAND_ID }; // default: VA seated in the acting brand
   platformSeatRow = null; // default: NOT Ultra staff (no platform seat)
-  ultraAssignmentRow = null; // default: manages NO Ultra creator
   canManageRow = { role: "MANAGER" }; // default: a team-member caller is allowed
 
   userFindUniqueMock.mockImplementation((args: { where: { id: string } }) =>
@@ -130,9 +127,6 @@ beforeEach(() => {
       return Promise.resolve(canManageRow);
     },
   );
-  vaAssignmentFindFirstMock.mockImplementation(() =>
-    Promise.resolve(ultraAssignmentRow),
-  );
   brandTeamFindManyMock.mockResolvedValue([]);
   vaProfileFindUniqueMock.mockResolvedValue(null);
   vaProfileUpsertMock.mockImplementation((a: { create: { timezone: string; workingHours: unknown } }) => {
@@ -145,6 +139,7 @@ beforeEach(() => {
   transactionMock.mockImplementation((fn: (tx: unknown) => unknown) =>
     fn({ vaProfile: { upsert: (...a: unknown[]) => vaProfileUpsertMock(...a) } }),
   );
+  refuseHiddenNavFeatureMock.mockResolvedValue(null);
   authBrandOwner();
 });
 
@@ -225,23 +220,11 @@ describe("PUT — fences", () => {
     expect(vaProfileUpsertMock).not.toHaveBeenCalled();
   });
 
-  it("404s a brand-org VA that MANAGES a plan=ULTRA creator (Ultra fence b — THE blocker)", async () => {
-    // Own-brand seat, isPlatformOrg false — but assigned to an Ultra creator whose
-    // dispatch is timed off this VA's VaProfile. Must NOT be editable here.
-    seatRow = { brandId: BRAND_ID };
-    platformSeatRow = null;
-    ultraAssignmentRow = { id: "assign-ultra" };
-    const res = await PUT(putReq({ timezone: "UTC", workingHours: VALID_WH }), params("va-a"));
-    expect(res.status).toBe(404);
-    expect(vaProfileUpsertMock).not.toHaveBeenCalled();
-  });
-
   it("404s a MIXED-SEAT VA (older brand seat + a platform seat) — Ultra fence a", async () => {
     // Oldest seat is the brand (so cross-brand alone would let it through), but the
     // VA ALSO holds a platform-org VA seat → Ultra staff → 404.
     seatRow = { brandId: BRAND_ID };
     platformSeatRow = { id: "platform-seat" };
-    ultraAssignmentRow = null;
     const res = await PUT(putReq({ timezone: "UTC", workingHours: VALID_WH }), params("va-a"));
     expect(res.status).toBe(404);
     expect(vaProfileUpsertMock).not.toHaveBeenCalled();
@@ -254,55 +237,18 @@ describe("PUT — fences", () => {
     expect(vaProfileUpsertMock).not.toHaveBeenCalled();
   });
 
-  /**
-   * ⚠️ SPEC Q17 WIDENED FENCE (b), AND THAT IS DELIBERATE.
-   *
-   * The scan used to be `{ vaUserId, creator: { plan: "ULTRA" } }` — a VA could
-   * hold VaAssignment rows and still be editable here so long as none of the
-   * creators were on the ULTRA plan. With the plan deleted, a VaAssignment row
-   * IS the roster membership the fence cares about, so the creator-plan term is
-   * dropped and the query is `{ vaUserId }` alone. The fence therefore gets
-   * STRICTLY WIDER: any assigned VA is now fenced, not just one assigned to an
-   * ULTRA creator.
-   *
-   * Fail-CLOSED is the correct direction here — the fence exists because managed
-   * dispatch is timed off this VA's global VaProfile.workingHours, and that is
-   * true of every assignment regardless of the creator's plan. The old narrower
-   * predicate was arguably a hole; the plan value was never what made the shift
-   * load-bearing.
-   */
-  it("404s a brand-org VA that holds ANY assignment (fence b, widened)", async () => {
-    seatRow = { brandId: BRAND_ID };
-    platformSeatRow = null;
-    ultraAssignmentRow = { id: "assign-any" };
-    const res = await PUT(putReq({ timezone: "UTC", workingHours: VALID_WH }), params("va-a"));
-    expect(res.status).toBe(404);
-    expect(vaProfileUpsertMock).not.toHaveBeenCalled();
-    // …and the scan carries NO creator-plan term any more.
-    expect(vaAssignmentFindFirstMock).toHaveBeenCalledWith({
-      where: { vaUserId: "va-a" },
-      select: { id: true },
-    });
-  });
-
-  it("EDITS (200) a brand-org VA that holds no assignment at all", async () => {
+  it("EDITS (200) a brand-org VA seated in the acting brand", async () => {
     // The owner's ALLOWED case must keep working.
     seatRow = { brandId: BRAND_ID };
     platformSeatRow = null;
-    ultraAssignmentRow = null; // the roster scan finds nothing
     const res = await PUT(putReq({ timezone: "UTC", workingHours: VALID_WH }), params("va-a"));
     expect(res.status).toBe(200);
     expect(vaProfileUpsertMock).toHaveBeenCalledTimes(1);
-    expect(vaAssignmentFindFirstMock).toHaveBeenCalledWith({
-      where: { vaUserId: "va-a" },
-      select: { id: true },
-    });
   });
 
   it("EDITS (200) a brand-org VA with ZERO assignments", async () => {
     seatRow = { brandId: BRAND_ID };
     platformSeatRow = null;
-    ultraAssignmentRow = null;
     const res = await PUT(putReq({ timezone: "UTC", workingHours: VALID_WH }), params("va-a"));
     expect(res.status).toBe(200);
     expect(vaProfileUpsertMock).toHaveBeenCalledTimes(1);
@@ -416,14 +362,6 @@ describe("GET — read the VA's shift (fenced)", () => {
   it("404s reading a platform-org (Ultra) VA (holds a platform seat)", async () => {
     seatRow = { brandId: PLATFORM_ID };
     platformSeatRow = { id: "platform-seat" };
-    const res = await GET(getReq(), params("va-a"));
-    expect(res.status).toBe(404);
-    expect(vaProfileFindUniqueMock).not.toHaveBeenCalled();
-  });
-
-  it("404s reading a brand-org VA that manages an Ultra creator", async () => {
-    seatRow = { brandId: BRAND_ID };
-    ultraAssignmentRow = { id: "assign-ultra" };
     const res = await GET(getReq(), params("va-a"));
     expect(res.status).toBe(404);
     expect(vaProfileFindUniqueMock).not.toHaveBeenCalled();

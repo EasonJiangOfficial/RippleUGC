@@ -13,10 +13,7 @@ import {
   emitRecomputedPostStatus,
   type RecomputeOutcome,
 } from "@/lib/posts/recompute-status";
-import {
-  refuseAdminControlledCampaignWrite,
-  adminControlledCampaignWriteResponse,
-} from "@/lib/connected-account/campaign-bind-guard";
+import { campaignPlatformTakenMessage } from "@/lib/accounts/campaign-slot-conflict";
 
 const patchSchema = z.object({
   /**
@@ -90,7 +87,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       where: { id: campaignId, userId: userId! },
     });
     if (!campaign) {
-      return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+      return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
     }
 
     // Enforce 1 account per platform per campaign
@@ -105,7 +102,12 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     });
     if (existingSamePlatform) {
       return NextResponse.json(
-        { error: `This campaign already has a ${account.platform.toLowerCase()} account (@${existingSamePlatform.username}). Remove it first.` },
+        {
+          error: campaignPlatformTakenMessage(
+            account.platform,
+            existingSamePlatform.username,
+          ),
+        },
         { status: 409 }
       );
     }

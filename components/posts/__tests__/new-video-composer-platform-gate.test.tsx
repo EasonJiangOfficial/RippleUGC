@@ -260,43 +260,24 @@ const advanceButton = () =>
   screen.getByRole("button", { name: /Continue|Schedule it/ });
 
 /**
- * Walk forward to the step whose <h2> reads `title`, pressing Continue.
+ * Plan path, single deal: reference → caption → platforms.
  *
- * ⚠️ DELIBERATELY NOT A FIXED NUMBER OF CLICKS — RE-POINTED, not weakened
- * (V2 epic catch-up, 2026-08-10). This file arrived from production, where the
- * Plan flow is reference → caption → platforms, and it walked it by clicking
- * Continue exactly twice. The epic inserts an `assets` step ("Hand the editor
- * your material") between reference and caption, so those two clicks landed on
- * the CAPTION step and all ten cases failed on the walk, never reaching the
- * platform gate they exist to pin. `stepsForPath`'s own docblock says it:
- * callers must never hard-code the flow length or assume index 0.
- *
- * Stops early if Continue is disabled, so a step that legitimately BLOCKS still
- * fails the assertion below rather than silently spinning — the blocked-step
- * cases in this file depend on that.
+ * ⚠️ ONE STEP LONGER SINCE 2026-08-23. The Plan path gained an optional
+ * finished-video step (owner: *"have two separate steps … Both of them should
+ * be there though and both of them should be optional"*). It never blocks, so
+ * the walk just passes through it.
  */
-async function advanceTo(
-  user: ReturnType<typeof userEvent.setup>,
-  title: string,
-) {
-  for (let i = 0; i < 8 && heading() !== title; i++) {
-    const btn = advanceButton();
-    if (btn.hasAttribute("disabled")) break;
-    await user.click(btn);
-  }
-  expect(heading()).toBe(title);
-}
-
-/** Plan path, single campaign, walked to the platforms step. */
 async function toPlatforms(
   user: ReturnType<typeof userEvent.setup>,
   campaign: ComposerCampaign,
 ) {
   renderComposer(campaign);
   await user.click(screen.getByRole("button", { name: /^Plan/ }));
-    // The bulk/single fork (owner, 2026-08): Plan now asks how many first.
-    await user.click(screen.getByRole("button", { name: /Just one/i }));
-  await advanceTo(user, "Where should it post?");
+  // The count screen: this walk is the SINGLE flow.
+  await user.click(screen.getByRole("button", { name: /^Just one/ }));
+  await user.click(advanceButton()); // reference → caption
+  await user.click(advanceButton()); // caption → platforms
+  expect(heading()).toBe("Where should it post?");
 }
 
 const patchCalls = () =>
@@ -432,9 +413,9 @@ describe("YouTube fails the same way, so it is gated the same way", () => {
     const user = userEvent.setup();
     renderComposer(WITH_YOUTUBE);
     await user.click(screen.getByRole("button", { name: /^Plan/ }));
-    // The bulk/single fork (owner, 2026-08): Plan now asks how many first.
-    await user.click(screen.getByRole("button", { name: /Just one/i }));
-    await advanceTo(user, "What does this post say?");
+    // The count screen: this walk is the SINGLE flow.
+    await user.click(screen.getByRole("button", { name: /^Just one/ }));
+    await user.click(advanceButton()); // reference → caption
     fireEvent.change(screen.getByLabelText("Caption"), {
       target: { value: "morning routine" },
     });
@@ -458,10 +439,11 @@ describe("the late guard in handleFinish no longer strands anyone", () => {
       />,
     );
     await user.click(screen.getByRole("button", { name: /^Plan/ }));
-    // The bulk/single fork (owner, 2026-08): Plan now asks how many first.
-    await user.click(screen.getByRole("button", { name: /Just one/i }));
-    await advanceTo(user, "Where should it post?");
-    // Already selected on arrival — no click needed.
+    // The count screen: this walk is the SINGLE flow.
+    await user.click(screen.getByRole("button", { name: /^Just one/ }));
+    await user.click(advanceButton()); // reference → caption
+    await user.click(advanceButton()); // caption → platforms
+    await user.click(screen.getByRole("button", { name: /@writingwitheason/ }));
     await user.click(screen.getByRole("button", { name: "options loaded" }));
     await user.click(advanceButton());
     expect(heading()).toBe("When should it go out?");

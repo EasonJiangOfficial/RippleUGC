@@ -21,7 +21,16 @@ export const stripe = new Proxy({} as Stripe, {
   },
 });
 
-/** Trial duration in milliseconds (7 days). */
+/**
+ * How far ahead registration stamps `trialEndsAt`.
+ *
+ * ⚠️ THIS IS NO LONGER A DEADLINE. Owner ruling 2026-08-15: the trial is
+ * `TRIAL_FREE_POSTS` posted videos and has no clock. `trialEndsAt` survives as
+ * the MARKER that an account HAS a trial (a team-provisioned seat never gets
+ * one, and the Stripe webhook NULLs it on cancellation), and nothing compares
+ * it to `now` any more. The value is kept only so the marker keeps getting a
+ * non-null date; changing the number changes nothing a user can see.
+ */
 export const TRIAL_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
@@ -64,25 +73,7 @@ export const PLANS = {
   },
 } as const;
 
-/**
- * ⚠️ THIS UNION HAD SILENTLY DRIFTED. Until the V2 tier restructure it was a
- * hand-written copy missing `LITE`, which had
- * already been added to schema.prisma and to the three OTHER hand-written
- * copies of this union. `tsc --noEmit` stayed green for one reason only: this
- * export has ZERO importers, so nothing ever tried to assign Prisma's `Plan` to
- * it. "Nobody uses it" is not a drift guard, and it is exactly why the union is
- * now defined once, in lib/plan-tiers.ts, with a compile-time equivalence
- * assertion against Prisma in both directions.
- *
- * Kept (rather than deleted) because it is a published export of a widely
- * imported module and removing it is a breaking change this unit does not need
- * to make. Do NOT re-inline the literals here.
- *
- * NOTE: this is the union of PLAN TIERS, which is a different thing from the
- * tiers Stripe can SELL. `planForPriceId` returns {@link SellablePlan} | null —
- * LITE, PRO and MAX. FREE and ADMIN are in the union but are never sellable.
- */
-export type Plan = import("@/lib/plan-tiers").PlanTier;
+export type Plan = "FREE" | "PRO" | "MAX" | "ADMIN";
 
 /**
  * The tiers Stripe can actually SELL — the possible non-null results of
@@ -123,40 +114,44 @@ const LEGACY_PRO_IDS = parseLegacyIds(process.env.STRIPE_PRICE_LEGACY_PRO);
 const LEGACY_MAX_IDS = parseLegacyIds(process.env.STRIPE_PRICE_LEGACY_MAX);
 
 /**
- * TOMBSTONE (2026-08-08) — THE VA-WARMUP ADD-ON PRICE LIVED HERE.
- *
- * `WARMUP_ADDON` (`STRIPE_WARMUP_PRICE_ID` / `STRIPE_WARMUP_YEARLY_PRICE_ID`),
- * `STRIPE_WARMUP_PRICE_LEGACY` and `isWarmupPriceId()` identified the separate
- * per-org Stripe subscription that sold the in-app warmup product, so the
- * webhook could route its events to `WarmupEntitlement` instead of the plan.
- * The product was deleted with ZERO active add-on subscriptions; the three env
- * vars are no longer read anywhere and can be removed from the environment.
- *
- * A stale event for one of those retired prices now falls through to
- * `activatePro`, where `planForPriceId` returns null → a `STRIPE_UNMAPPED_PRICE_ID`
- * alert and NO plan change. See the tombstone in app/api/stripe/webhook/route.ts.
+ * VA-warmup ADD-ON price ids (VA product, #172). The add-on is a SEPARATE
+ * Stripe subscription bought by an org, distinct from the plan subscription.
+ * Env-driven ONLY (no hardcoded ids):
+ *   STRIPE_WARMUP_PRICE_ID          (monthly — required to sell the add-on)
+ *   STRIPE_WARMUP_YEARLY_PRICE_ID   (yearly — optional)
+ *   STRIPE_WARMUP_PRICE_LEGACY      (comma-separated retired ids — optional)
+ * Empty-string fallbacks keep types string and never crash at import; a missing
+ * id surfaces a clear error in the warmup-checkout route.
  */
+export const WARMUP_ADDON = {
+  monthlyPriceId: process.env.STRIPE_WARMUP_PRICE_ID ?? "",
+  yearlyPriceId: process.env.STRIPE_WARMUP_YEARLY_PRICE_ID ?? "",
+} as const;
+
+const LEGACY_WARMUP_IDS = parseLegacyIds(process.env.STRIPE_WARMUP_PRICE_LEGACY);
 
 /**
- * Explicit allowlist: is this Stripe price id a self-serve LITE, PRO or MAX
- * PLAN price — current OR retired (see LEGACY_*_IDS)? This is the "legacy tier"
- * a managed-service approvee is leaving behind. It resolves through
+ * Is this Stripe price id the VA-warmup add-on's price? Used by the webhook to
+ * route warmup-subscription events to the entitlement handlers (NEVER to
+ * activatePro/deactivatePro, which map plan tiers). An empty env id can never
+ * match a real Stripe price ("" is never a live price id).
+ */
+export function isWarmupPriceId(priceId: string | null | undefined): boolean {
+  if (!priceId) return false;
+  return (
+    priceId === WARMUP_ADDON.monthlyPriceId ||
+    priceId === WARMUP_ADDON.yearlyPriceId ||
+    LEGACY_WARMUP_IDS.includes(priceId)
+  );
+}
+
+/**
+ * Explicit allowlist: is this Stripe price id a self-serve PRO or MAX PLAN
+ * price — current OR retired (see LEGACY_PRO_IDS / LEGACY_MAX_IDS)? This is the
  * `planForPriceId`, so it returns:
- *   - true  for any live/legacy LITE, PRO or MAX price id;
- *   - false for any unmapped id (which now includes the retired Ultra price ids
- *            and the retired VA-warmup add-on price ids — see planForPriceId),
- *            and an empty/unset env id.
- *
- * LITE was added to this allowlist with the tier (2026-07-31). It is a
- * self-serve PLAN subscription like the other two, so a managed-service
- * approvee arriving from LITE must have it cancelled for the same reason — the
- * alternative is double-billing them alongside their managed fulfilment.
- *
- * Used by the managed-service approve flow's legacy-sub cancel to build an
- * EXPLICIT price allowlist instead of defining "legacy" as "anything that isn't
- * the warmup add-on" — so it can never cancel an unrelated subscription that
- * happens to sit on the customer. (The warmup add-on itself was deleted
- * 2026-08-08; the allowlist is what makes that removal safe here.)
+ *   - true  for any live/legacy PRO or MAX price id;
+ *   - false for the VA-warmup ADD-ON price ids, any unmapped id, and an
+ *            empty/unset env id.
  */
 export function isLegacyPlanPriceId(
   priceId: string | null | undefined,
@@ -165,7 +160,7 @@ export function isLegacyPlanPriceId(
   return planForPriceId(priceId) !== null;
 }
 
-export function planForPriceId(priceId: string): SellablePlan | null {
+export function planForPriceId(priceId: string): "PRO" | "MAX" | null {
   // Empty env → empty id; never match a real Stripe price against "".
   if (!priceId) return null;
   // ⚠️ ORDER IS LOAD-BEARING: PRO and MAX are resolved BEFORE LITE.
@@ -189,18 +184,5 @@ export function planForPriceId(priceId: string): SellablePlan | null {
   ) {
     return "MAX";
   }
-  if (
-    priceId === PLANS.LITE.monthlyPriceId ||
-    priceId === PLANS.LITE.yearlyPriceId ||
-    LEGACY_LITE_IDS.includes(priceId)
-  ) {
-    return "LITE";
-  }
-  // The legacy Ultra price ids (STRIPE_ULTRA_PRICE_ID /
-  // STRIPE_ULTRA_YEARLY_PRICE_ID) used to map here. Spec Q17 deleted the tier,
-  // so an unrecognised price id now falls through to `null` — which every caller
-  // already handles as "not one of our plans". Those env vars are unset in every
-  // environment and their Stripe prices were never self-serve (Ultra was
-  // apply-approved), so nothing that could reach this function loses a mapping.
   return null;
 }

@@ -18,7 +18,7 @@ export function DriveUploaderInstructions() {
   return (
     <div className="space-y-2" data-testid="drive-uploader-instructions">
       <div className="flex items-start gap-2 p-3 rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-xs text-themed-dim leading-relaxed">
-        <Info className="w-3.5 h-3.5 mt-0.5 flex-shrink-0 text-[var(--color-primary)]" />
+        <Info className="w-3.5 h-3.5 mt-0.5 flex-shrink-0 text-[var(--link)]" />
         <p>{DRIVE_MATCH_RULE_COPY}</p>
       </div>
       <div className="flex items-start gap-2 p-3 rounded-xl bg-[color-mix(in_srgb,var(--color-warning)_5%,transparent)] border border-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-xs text-themed-dim leading-relaxed">

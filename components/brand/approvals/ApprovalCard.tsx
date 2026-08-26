@@ -20,7 +20,14 @@
 
 import { useState, type ComponentType, type ReactNode, type SVGProps } from "react";
 import { format, parseISO } from "date-fns";
-import { User as UserIcon, CalendarClock, Check, X, Film } from "lucide-react";
+import {
+  User as UserIcon,
+  CalendarClock,
+  Check,
+  X,
+  Film,
+} from "lucide-react";
+import { PostingPausedNote } from "@/components/PostingPausedGate";
 import { Button } from "@/components/ui/Button";
 import {
   TikTokIcon,
@@ -171,9 +178,9 @@ export function ApprovalCardShell({
             <UserIcon className="h-4 w-4 text-themed-dim" />
             {creator}
           </span>
-          {tag && (
-            <span className="inline-flex items-center rounded-sm border border-current px-2 py-0.5 font-mono text-micro uppercase text-themed-muted">
-              {tag}
+          {post.campaign && (
+            <span className="inline-flex items-center rounded-md bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)] px-2 py-0.5 text-xs font-medium">
+              {post.campaign.name}
             </span>
           )}
           <span className="inline-flex items-center gap-1.5 font-mono text-mono-data tabular-nums text-themed-muted">
@@ -213,13 +220,19 @@ export function ApprovalCardShell({
         ) : null}
 
         {!rejecting ? (
-          <div className="mt-auto flex items-center gap-2 pt-1">
+          <div className="flex flex-col gap-2 mt-auto pt-1">
+          <div className="flex items-center gap-2">
+            {/* Approve is a PUBLISH action: handleApprovalDecision flips
+                PENDING_APPROVAL to SCHEDULED and mints the publish job, and it
+                refuses while POSTING_PAUSED is on. Reject is unaffected and
+                stays enabled, so a brand can still clear its queue. */}
             <Button
               variant="primary"
               size="sm"
               onClick={() => void run("approve", onApprove)}
               isLoading={busy === "approve"}
               disabled={busy !== null}
+              requiresPosting
             >
               <Check className="mr-1.5 h-4 w-4" />
               Approve
@@ -233,6 +246,8 @@ export function ApprovalCardShell({
               <RejectIcon className="mr-1.5 h-4 w-4" />
               {reject.label}
             </Button>
+          </div>
+          <PostingPausedNote className="justify-start text-left" />
           </div>
         ) : (
           <div className="mt-auto flex flex-col gap-2 pt-1">

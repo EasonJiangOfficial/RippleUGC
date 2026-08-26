@@ -21,18 +21,12 @@ const { prismaMock } = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/session", () => ({ requireSession: vi.fn() }));
 vi.mock("@/lib/stripe", () => ({ stripe: {}, planForPriceId: vi.fn() }));
-// TRIAL_FREE_POSTS is the trial post budget getPlanStatus reports; a partial
-// mock would leave `trial.postsLimit` undefined here.
-// ⚠️ SPREAD THE REAL MODULE. A hand-written factory silently omits every export
-// added later: `getPlanStatus` gained a `needsFreePlanUpgrade` call when the
-// free plan was retired (owner ruling, 2026-08-11) and every explicit factory
-// here broke at once with "No <name> export is defined on the mock" — a failure
-// that names the mock, not the change that caused it. `importOriginal` keeps
-// unstubbed exports real, so the next addition cannot break these files.
+// Partial mock: lib/plan.ts also imports the trial BUDGET pieces
+// (TRIAL_POSTS_SELECT rides inside EFFECTIVE_PLAN_SELECT), so a mock that
+// returns only `needsTrialDecision` makes lib/plan.ts fail to load.
 vi.mock("@/lib/trial-gate", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/trial-gate")>()),
   needsTrialDecision: () => false,
-  TRIAL_FREE_POSTS: 5,
 }));
 
 import { canCreateCampaign, getCampaignLimit, getPlanStatus } from "@/lib/plan";

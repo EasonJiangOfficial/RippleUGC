@@ -34,13 +34,6 @@ import {
   notifyCampaignRetired,
 } from "@/lib/notification-service";
 import { syncDriveCustomTimesForCampaigns } from "@/lib/drive/custom-times";
-import {
-  checkVaCapacity,
-  capacityRejectionMessage,
-  MissingVaProfileError,
-} from "@/lib/ultra/va-capacity";
-import { DEFAULT_INTERVAL, type CapacityReport } from "@/lib/va/schedule";
-import { MANAGED_CREATOR_WHERE } from "@/lib/va/managed-creator";
 
 // Propagated fields whose change warrants alerting the creator (the pay lane
 // only — silent for name/color/hashtag edits).
@@ -141,7 +134,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
     },
   });
   if (!campaign) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   const isMaster =
@@ -247,7 +240,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     },
   });
   if (!campaign) {
-    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
   if (data.nicheId) {
@@ -359,97 +352,9 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     });
     if (dup) {
       return NextResponse.json(
-        { error: "A campaign with that name already exists" },
+        { error: "A UGC deal with that name already exists" },
         { status: 409 },
       );
-    }
-  }
-
-  // ── Capacity/phase guard (Inc 5, §2.2) ──────────────────────────────────
-  // A dailyVideos OR postIntervalMin change alters the VA grid load. If the
-  // affected creator(s) are VA-managed, verify every affected VA's shift still
-  // absorbs the resulting roster BEFORE committing. Account for master→replica
-  // propagation — guard the VA of EVERY affected creator, not just the master's.
-  // Do NOT reimplement the math (shared capacityGuard decides).
-  const dailyChanging = typeof updateData.dailyVideos === "number";
-  const intervalChanging = data.postIntervalMin !== undefined;
-  if (dailyChanging || intervalChanging) {
-    const editIsMaster =
-      campaign.isMaster ||
-      (campaign.brandId !== null && campaign.userId === campaign.brandId);
-    // Only DISPATCH-SCHEDULABLE campaigns occupy a VA grid: the SAME shared
-    // predicate loadVaRosterCampaignSlots (schedule-context.ts) uses — the
-    // campaign's OWNER is on the ULTRA plan (isUltraManagedPlan). Ultra is
-    // Ripple's own creator offer, so an Ultra creator's own / community / brand
-    // campaign ALL occupy the VA grid; a non-Ultra creator's campaign never does.
-    // Editing a non-Ultra creator's campaign can't affect any VA grid, so
-    // restricting `affected` to Ultra-owned rows both SKIPS the guard entirely
-    // for such an edit (affected empty) and keeps non-Ultra rows out of
-    // overrideCampaigns for a managed one. (The old brand-sponsored filter —
-    // brandId set + non-COMMUNITY brand — is retired; it undercounted an Ultra
-    // creator's own / community campaigns, which DO consume VA capacity.)
-    const affectedWhere =
-      editIsMaster && campaign.brandId
-        ? {
-            brandId: campaign.brandId,
-            archivedAt: null,
-            NOT: { userId: campaign.brandId },
-            OR: [
-              { masterCampaignId: campaign.id },
-              { masterCampaignId: null, name: campaign.name },
-            ],
-            user: MANAGED_CREATOR_WHERE,
-          }
-        : {
-            id: campaign.id,
-            user: MANAGED_CREATOR_WHERE,
-          };
-    const affected = await prisma.campaign.findMany({
-      where: affectedWhere,
-      select: { id: true, userId: true, dailyVideos: true, postIntervalMin: true },
-    });
-
-    if (affected.length > 0) {
-      // Build the post-edit CampaignSlot for each affected campaign.
-      const overrideCampaigns = affected.map((c) => ({
-        campaignId: c.id,
-        creatorId: c.userId,
-        dailyVideos: dailyChanging
-          ? (updateData.dailyVideos as number)
-          : c.dailyVideos,
-        intervalMin: intervalChanging
-          ? (data.postIntervalMin ?? DEFAULT_INTERVAL)
-          : (c.postIntervalMin ?? DEFAULT_INTERVAL),
-        accountKey: c.id,
-      }));
-      const affectedCreatorIds = [...new Set(affected.map((a) => a.userId))];
-      const vaRows = await prisma.vaAssignment.findMany({
-        where: { creatorUserId: { in: affectedCreatorIds } },
-        select: { vaUserId: true },
-      });
-      const vaIds = [...new Set(vaRows.map((v) => v.vaUserId))];
-      for (const vaUserId of vaIds) {
-        // `requireProfile` so a VA with no shift is SKIPPED rather than guarded
-        // against fabricated default hours — match dispatch, which throws + holds
-        // that VA's posts. The missing profile surfaces at dispatch time, not as
-        // a spurious accept/reject of an unrelated pay/cadence edit.
-        let report: CapacityReport;
-        try {
-          report = await checkVaCapacity(vaUserId, {
-            overrideCampaigns,
-            requireProfile: true,
-          });
-        } catch (e) {
-          if (e instanceof MissingVaProfileError) continue;
-          throw e;
-        }
-        if (!report.ok) {
-          return NextResponse.json(
-            { error: capacityRejectionMessage(report) },
-            { status: 409 },
-          );
-        }
-      }
     }
   }
 
@@ -629,7 +534,7 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   });
   if (!campaign) {
     return NextResponse.json(
-      { error: "Campaign not found (or already archived)" },
+      { error: "UGC Deal not found (or already archived)" },
       { status: 404 },
     );
   }

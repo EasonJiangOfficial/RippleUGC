@@ -513,7 +513,9 @@ function ActivationGrid({
             <div key={r.label} className="flex items-center gap-2">
               <span className="w-28 shrink-0 text-[10px] text-[var(--glass-text-dim)]">{r.label}</span>
               <div className="flex flex-1 gap-px">
-                {Array.from({ length: n }).map((_, i) => (
+                {/* borderRadius: 1 is a hairline on a ~2px-wide heat cell; any
+                  vocabulary value would round it into a dot. Allowlisted. */}
+              {Array.from({ length: n }).map((_, i) => (
                   <div key={i} className="h-3.5 flex-1" style={{ background: cell(r.get(i), r.tone), borderRadius: 1, minWidth: 2, opacity: ci != null && i !== ci ? 0.55 : 1 }} />
                 ))}
               </div>

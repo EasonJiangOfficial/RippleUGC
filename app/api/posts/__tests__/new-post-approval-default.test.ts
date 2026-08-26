@@ -1,0 +1,237 @@
+/**
+ * "REQUIRE APPROVAL BEFORE PUBLISHING" DEFAULTS **ON**, OPT-OUT.
+ *
+ * Owner, repeatedly: *"how many times do I have to tell you this? This should
+ * be enabled by default on the Post Planner Slide-out. It should be enabled by
+ * default and should be opt-out"*.
+ *
+ * ⛔ AND THE TRAP IT MUST NOT FALL INTO. `ScheduledPost.creatorRequireApproval`
+ * is `Boolean?` with NO `@default`, deliberately, and the schema says so in six
+ * places. Production at the time of writing:
+ *
+ *     NULL   6,144      false   355      true   43
+ *
+ * A column `@default(true)`, a backfill, or a read path that treats NULL as
+ * `true` would arm approval on 6,144 live posts at once and stop them
+ * publishing. THE DEFAULT LIVES AT THE POINT OF CREATION — every path that
+ * MINTS a row writes `true` explicitly, and NULL keeps meaning "never set" and
+ * keeps behaving exactly as it does today.
+ *
+ * This file holds both halves: the new-row default, and the NULL invariant that
+ * proves the 6,144 are untouched.
+ *
+ * The POST /api/posts harness is adapted from org-root-reject.test.ts.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const store = vi.hoisted(() => ({ posts: [] as Array<Record<string, unknown>>, seq: 0 }));
+
+const txStub = vi.hoisted(() => ({
+  scheduledPost: {
+    create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+      const id = `id-${++store.seq}`;
+      const rec = { id, ...data, targets: [], campaign: null, user: { name: "C", email: "c@x.com" } };
+      store.posts.push(rec);
+      return rec;
+    }),
+    update: vi.fn(async () => ({})),
+  },
+}));
+
+vi.mock("@/lib/session", () => ({
+  requireSession: vi.fn(async () => ({ userId: "creator-1", error: null })),
+}));
+vi.mock("@/lib/community", () => ({ resolveActingUserId: vi.fn() }));
+
+const snapMocks = vi.hoisted(() => ({
+  isVaGridManaged: vi.fn(() => false),
+  createManagedUltraPost: vi.fn(),
+}));
+vi.mock("@/lib/ultra/snap-schedule", () => snapMocks);
+vi.mock("@/lib/ultra/dispatch-effects", () => ({ mintWarmupTasks: vi.fn(async () => {}) }));
+vi.mock("@/lib/plan", () => ({
+  canCreatePost: vi.fn(async () => ({ allowed: true })),
+  incrementPostUsage: vi.fn(async () => {}),
+  EFFECTIVE_PLAN_SELECT: {},
+  effectivePlan: vi.fn(() => "FREE"),
+}));
+vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: async () => ({ allowed: true }) }));
+vi.mock("@/lib/storage", () => ({ getPublicUrl: (p: string) => `https://pub/${p}` }));
+const queueAdd = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => {}));
+vi.mock("@/lib/queue", () => ({
+  postQueue: { add: (...a: unknown[]) => queueAdd(...a) },
+  enqueuePostReminder: vi.fn(async () => {}),
+}));
+vi.mock("@/lib/messaging", () => ({
+  notifyApprovalRequest: vi.fn(async () => ({ sent: [], skipped: [], failed: [] })),
+}));
+vi.mock("@/lib/va/warmup-reminder", () => ({
+  scheduleVaWarmupRemindersForUltraPost: vi.fn(async () => {}),
+}));
+
+const dbState = vi.hoisted(() => ({ campaign: null as Record<string, unknown> | null }));
+const campaignFindFirst = vi.hoisted(() =>
+  vi.fn(async ({ select }: { select?: Record<string, unknown> }) => {
+    const c = dbState.campaign;
+    if (!c) return null;
+    if (!select) return c;
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(select)) out[k] = k === "brand" ? (c.brand ?? null) : (c[k] ?? null);
+    return out;
+  }),
+);
+
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    user: { findUnique: vi.fn(async () => ({ id: "creator-1", plan: "FREE" })) },
+    video: {
+      findFirst: vi.fn(async ({ where }: { where: { id: string; userId: string } }) =>
+        where.id === "vid-1" && where.userId === "creator-1"
+          ? { id: "vid-1", userId: "creator-1", storagePath: "p" }
+          : null,
+      ),
+    },
+    connectedAccount: {
+      findMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) =>
+        where.id.in.includes("acc-1")
+          ? [{ id: "acc-1", userId: "creator-1", platform: "INSTAGRAM", disconnectedAt: null }]
+          : [],
+      ),
+    },
+    campaign: { findFirst: campaignFindFirst },
+    scheduledPost: txStub.scheduledPost,
+  },
+}));
+
+import { POST } from "@/app/api/posts/route";
+import { postNeedsApproval } from "@/lib/approval/gate";
+import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
+
+function req(body: Record<string, unknown>): NextRequest {
+  return new NextRequest("http://localhost/api/posts", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      videoId: "vid-1",
+      description: "hi",
+      scheduledAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      accountIds: ["acc-1"],
+      campaignId: "camp-personal",
+      ...body,
+    }),
+  });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  store.posts = [];
+  store.seq = 0;
+  snapMocks.isVaGridManaged.mockReturnValue(false);
+  dbState.campaign = {
+    id: "camp-personal",
+    userId: "creator-1",
+    brandId: null, // no brand owns the gate → the creator's own flag decides
+    name: "Solo Content",
+    requireApproval: false,
+    approvalMode: "NONE",
+    brand: null,
+  };
+});
+
+// ─── The default, at the point of creation ──────────────────────────────────
+
+describe("POST /api/posts — a new post requires approval by default", () => {
+  it("writes creatorRequireApproval: true when the client sends nothing", async () => {
+    const res = await POST(req({}));
+    expect(res.status).toBe(201);
+    const data = txStub.scheduledPost.create.mock.calls[0][0].data as Record<string, unknown>;
+    expect(data.creatorRequireApproval).toBe(true);
+  });
+
+  it("holds that post at PENDING_APPROVAL instead of SCHEDULED", async () => {
+    // The operational consequence, asserted rather than assumed: with the
+    // default on, a new post does NOT go out unattended.
+    await POST(req({}));
+    const data = txStub.scheduledPost.create.mock.calls[0][0].data as Record<string, unknown>;
+    expect(data.status).toBe("PENDING_APPROVAL");
+  });
+
+  it("IS OPT-OUT — an explicit false is honoured and the post stays SCHEDULED", async () => {
+    const res = await POST(req({ creatorRequireApproval: false }));
+    expect(res.status).toBe(201);
+    const data = txStub.scheduledPost.create.mock.calls[0][0].data as Record<string, unknown>;
+    expect(data.creatorRequireApproval).toBe(false);
+    expect(data.status).toBe("SCHEDULED");
+  });
+
+  it("never writes NULL for a new row", async () => {
+    await POST(req({}));
+    const data = txStub.scheduledPost.create.mock.calls[0][0].data as Record<string, unknown>;
+    expect(data.creatorRequireApproval).not.toBeNull();
+    expect("creatorRequireApproval" in data).toBe(true);
+  });
+});
+
+// ─── The trap: existing NULL rows must be completely unaffected ─────────────
+
+describe("existing NULL rows keep behaving exactly as they do today", () => {
+  const openCampaign = { id: "c", brandId: null, requireApproval: false, approvalMode: "NONE", brand: null };
+
+  it("postNeedsApproval still requires an explicit === true", () => {
+    // These three are the 6,144 NULL + 355 false rows. None of them may hold.
+    expect(postNeedsApproval(openCampaign, { creatorRequireApproval: null })).toBe(false);
+    expect(postNeedsApproval(openCampaign, { creatorRequireApproval: undefined })).toBe(false);
+    expect(postNeedsApproval(openCampaign, { creatorRequireApproval: false })).toBe(false);
+    expect(postNeedsApproval(openCampaign, {})).toBe(false);
+    expect(postNeedsApproval(openCampaign, null)).toBe(false);
+    // ...and the 43 true rows still do.
+    expect(postNeedsApproval(openCampaign, { creatorRequireApproval: true })).toBe(true);
+  });
+
+  it("the column still has NO @default in the schema", () => {
+    const schema = readFileSync(join(process.cwd(), "prisma/schema.prisma"), "utf8");
+    expect(schema).toMatch(/^\s*creatorRequireApproval Boolean\?\s*$/m);
+    expect(schema).not.toMatch(/creatorRequireApproval\s+Boolean\?\s*@default/);
+  });
+
+  it("no migration backfills the column", () => {
+    // A backfill is the other way the 6,144 could be armed.
+    const { execSync } = require("node:child_process") as typeof import("node:child_process");
+    const hits = execSync(
+      "grep -rl creatorRequireApproval prisma/migrations || true",
+      { cwd: process.cwd(), encoding: "utf8" },
+    ).trim();
+    const files = hits ? hits.split("\n") : [];
+    for (const f of files) {
+      const sql = readFileSync(join(process.cwd(), f), "utf8");
+      expect(sql).not.toMatch(/UPDATE[\s\S]*creatorRequireApproval/i);
+      expect(sql).not.toMatch(/creatorRequireApproval[\s\S]{0,80}(SET )?DEFAULT/i);
+    }
+  });
+});
+
+// ─── Every OTHER creation path carries the same default ─────────────────────
+
+describe("the default applies on EVERY creation path, not one of five", () => {
+  const read = (p: string) => readFileSync(join(process.cwd(), p), "utf8");
+
+  it("the constant is the single authority and is true", () => {
+    expect(NEW_POST_REQUIRE_APPROVAL).toBe(true);
+  });
+
+  it.each([
+    ["POST /api/posts/draft (planner add-row + placeholder)", "app/api/posts/draft/route.ts"],
+    ["POST /api/posts/batch-plan (batch composer + agent propose-confirm)", "app/api/posts/batch-plan/route.ts"],
+    ["the daily planner fill", "lib/posts/ensure-daily-rows.ts"],
+    ["POST /api/posts (composer single + slide-out save)", "app/api/posts/route.ts"],
+  ])("%s writes the shared default", (_label, path) => {
+    const src = read(path);
+    expect(src).toContain('from "@/lib/posts/new-post-defaults"');
+    expect(src).toMatch(/creatorRequireApproval[:,][\s\S]{0,60}NEW_POST_REQUIRE_APPROVAL|NEW_POST_REQUIRE_APPROVAL[\s\S]{0,40}creatorRequireApproval|z\.boolean\(\)\.default\(NEW_POST_REQUIRE_APPROVAL\)/);
+    // Nobody restates the literal — that is how the paths drift apart.
+    expect(src).not.toMatch(/creatorRequireApproval: true,/);
+  });
+});

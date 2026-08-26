@@ -4,8 +4,8 @@
  * Leader-facing editor management: invite video-editor staff and assign org
  * students to them. Mirrors components/va/VaManager.tsx.
  *
- * Shared by the brand (/brand/team/editors) and community
- * (/community/team/editors) leader pages — only the invite endpoint differs
+ * Rendered on the Editors tab of the unified Team page for both org kinds
+ * (/brand/team and /community/team) — only the invite endpoint differs
  * (editor invites route through the org's own team-invite API, which
  * auto-provisions the coaching account). The editor↔student assignment API
  * (/api/brand/team/editor-assignments) is org-scoped server-side via
@@ -63,11 +63,17 @@ export function EditorManager({
   // the editor roster + student assignment UI stays intact. Defaults to false
   // so standalone callers are unchanged.
   hideInvite = false,
+  // True on the unified Team page's Editors tab, whose tab label and the
+  // overview above it already name the subject — this component's own <h1>
+  // would be the second one on the page. Drops the heading + blurb only; the
+  // roster and assignment UI are untouched. Defaults false for standalone use.
+  hideHeader = false,
   hidePreferences = false,
 }: {
   inviteEndpoint?: string;
   assignEndpoint?: string;
   hideInvite?: boolean;
+  hideHeader?: boolean;
   hidePreferences?: boolean;
 }) {
   const [data, setData] = useState<EditorData | null>(null);
@@ -175,27 +181,34 @@ export function EditorManager({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-heading-2 text-themed">Video editors</h2>
-        <p className="mt-2 max-w-2xl text-body text-themed-muted">
-          Invite an editor and assign the students whose editing videos they
-          work on. An editor only ever sees their assigned students&apos; videos
-          in the editing phase, never money.
-        </p>
-      </div>
+      {!hideHeader && (
+        <div>
+          <h1 className="text-heading-3 text-themed">Video editors</h1>
+          <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
+            Invite an editor and assign the students whose editing videos they
+            work on. An editor only ever sees their assigned students&apos;
+            videos in the editing phase, never money.
+          </p>
+        </div>
+      )}
+      {hideHeader && (
+        <h2 className="text-caption text-themed">
+          Student assignments
+        </h2>
+      )}
 
       {error && (
-        <div className="border border-[var(--color-danger)] px-4 py-2.5 text-body-sm text-[var(--color-danger)]">
+        <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-4 py-2 text-sm text-[var(--color-danger)]">
           {error}
         </div>
       )}
 
       {/* Invite — hidden when folded onto the unified team page. */}
       {!hideInvite && (
-        <div className="surface-card space-y-3 p-6">
-          <h3 className="flex items-center gap-1.5 text-heading-3 text-themed">
-            <UserPlus className="h-4 w-4" aria-hidden="true" /> Invite an editor
-          </h3>
+        <GlassCard className="space-y-3">
+          <h2 className="flex items-center gap-1.5 text-caption text-themed">
+            <UserPlus className="h-4 w-4" /> Invite an editor
+          </h2>
           <form onSubmit={inviteEditor} className="flex flex-col gap-2 sm:flex-row">
             {/* `glass-input` is the canonical flat input: raised fill, the
                 load-bearing 1px `--input-border` (3.47:1), radius 0, and a
@@ -207,16 +220,20 @@ export function EditorManager({
               placeholder="editor@email.com"
               value={inviteEmail}
               onChange={(e) => setInviteEmail(e.target.value)}
-              className="glass-input h-9 flex-1 px-3 text-body-sm outline-none"
+              className="flex-1 rounded-md border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed outline-none focus:border-[var(--color-primary)]"
             />
             <input
               type="text"
               placeholder="Name (optional)"
               value={inviteName}
               onChange={(e) => setInviteName(e.target.value)}
-              className="glass-input h-9 px-3 text-body-sm outline-none sm:w-48"
+              className="rounded-md border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed outline-none focus:border-[var(--color-primary)] sm:w-48"
             />
-            <Button type="submit" size="sm" isLoading={busy}>
+            <button
+              type="submit"
+              disabled={busy}
+              className="rounded-md bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition-opacity hover:bg-[var(--color-primary-hover)] disabled:opacity-50"
+            >
               Invite
             </Button>
           </form>
@@ -224,8 +241,8 @@ export function EditorManager({
       )}
 
       {!hidePreferences && studentsWithPreference.length > 0 ? (
-        <div className="surface-card space-y-3 p-6">
-          <h3 className="text-heading-3 text-themed">
+        <GlassCard className="space-y-3">
+          <h2 className="text-caption text-themed">
             Student editor preferences
           </h3>
           <p className="text-body-sm text-themed-muted">
@@ -244,8 +261,8 @@ export function EditorManager({
                   <span className="font-medium text-themed">
                     {student.name ?? student.email}
                   </span>
-                  <span className="inline-flex items-center gap-1.5 text-themed-muted">
-                    <Star className="h-3 w-3 text-[var(--color-primary)]" aria-hidden="true" />
+                  <span className="inline-flex items-center gap-1 text-themed-muted">
+                    <Star className="h-3 w-3 text-themed-muted" />
                     {pref?.name ?? pref?.email ?? "Unknown editor"}
                   </span>
                 </li>
@@ -260,15 +277,13 @@ export function EditorManager({
           "invite one above" is a lie on /editor/assignments, where the invite
           form is hidden and editors are invited from the team page. */}
       {(data?.editors ?? []).length === 0 ? (
-        <EmptyState
-          icon={UserPlus}
-          title="No editors yet"
-          description={
-            hideInvite
-              ? "Editors are invited from your team page. Once one accepts, assign students to them here."
-              : "Invite an editor above, then assign the students whose videos they cut."
-          }
-        />
+        <GlassCard className="py-8 text-center">
+          <p className="text-sm text-[var(--glass-text-muted)]">
+            {hideInvite
+              ? "No editors yet. Invite one on the Roster tab to get started."
+              : "No editors yet. Invite one above to get started."}
+          </p>
+        </GlassCard>
       ) : (
         <div className="space-y-4">
           {data!.editors.map((editor) => {
@@ -314,14 +329,14 @@ export function EditorManager({
                       return (
                         <span
                           key={sid}
-                          className={`flex items-center gap-1.5 rounded-sm border px-2 py-1 text-body-sm ${
-                            preferred
-                              ? "border-[var(--color-primary)] text-[var(--color-primary)]"
-                              : "border-[var(--hairline)] text-themed"
+                          className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-themed ${
+                            s?.preferredEditorUserId === editor.userId
+                              ? "bg-[var(--surface-secondary)] ring-1 ring-[var(--border-strong)]"
+                              : "bg-[var(--surface-secondary)]"
                           }`}
                         >
-                          {preferred ? (
-                            <Star className="h-3 w-3 fill-current" aria-hidden />
+                          {s?.preferredEditorUserId === editor.userId ? (
+                            <Star className="h-3 w-3 fill-current text-themed" aria-hidden />
                           ) : null}
                           {s?.name ?? s?.email ?? sid}
                           <button

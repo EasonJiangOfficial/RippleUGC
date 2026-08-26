@@ -86,11 +86,11 @@ export function resolveDriveAutoCaption(args: {
 }
 
 /**
- * Caption written on every Drive ingest path (new row, planned-slot fill,
- * Ultra READY attach). Always calls resolveDriveAutoCaption. Custom mode
- * overwrites an existing row caption so the saved folder setting applies.
- * Filename mode keeps a non-blank planned/script caption (prefix-match
- * hashtags and Ultra script text); empty rows get the helper, never "".
+ * Caption written on every Drive ingest path (new row, planned-slot fill).
+ * Always calls resolveDriveAutoCaption. Custom mode overwrites an existing
+ * row caption so the saved folder setting applies. Filename mode keeps a
+ * non-blank planned/script caption (prefix-match hashtags and script text);
+ * empty rows get the helper, never "".
  */
 export function resolveDriveIngestCaption(args: {
   mode?: string | null;

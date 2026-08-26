@@ -1,21 +1,21 @@
 /**
- * ⛳ THE ORGANISER'S RULES (owner, 2026-08-12): *"theres a organzing tool that
- * assigns clips to certain videos so the editors know what clips to use for the
- * video"*.
+ * The organiser's rules, asserted without a DOM.
  *
- * Two of them are structural and are asserted here rather than in the DOM,
- * because they are the two a drag-and-drop UI gets wrong silently:
+ * Four of them are structural, and they are the four a drag-and-drop UI gets
+ * wrong silently:
  *
- *   1. ONE MATERIAL BELONGS TO EXACTLY ONE VIDEO. Not a shared pool — the
- *      owner was asked directly and said one. A clip that appears under two
- *      videos would be uploaded to the editors twice and cut twice.
- *   2. UNASSIGNED IS DERIVED, NEVER STORED. A second list of "what is still in
- *      the pile" is a second source of truth, and the two drift the moment a
- *      file is removed from the tray.
+ *   1. One material belongs to exactly one video. The remove happens before the
+ *      add, so it is impossible rather than merely validated.
+ *   2. "Unassigned" is derived from the tray minus the board, never stored.
+ *   3. New video ids come from the highest id ever used, never from length.
+ *      Length re-issues an id after a delete and silently merges two groups.
+ *   4. A no-op returns the SAME array, so React does not re-render for nothing.
  */
 import { describe, expect, it } from "vitest";
 
+import { MAX_EDIT_ASSETS_PER_POST } from "@/lib/editing/edit-assets";
 import {
+  MAX_BATCH_HANDOFF_ITEMS,
   MAX_MATERIAL_PER_VIDEO,
   MAX_MATERIAL_VIDEOS,
   assignMaterial,
@@ -28,7 +28,7 @@ import {
 import type { MaterialVideo, StagedMaterial } from "@/lib/planner/material-groups";
 
 const file = (n: number): StagedMaterial => ({
-  storagePath: `edit-requests/u1/aaa${n}/clip-${n}.mp4`,
+  storagePath: `user-1/edit-assets/asset-${n}.mp4`,
   filename: `clip-${n}.mp4`,
   kind: "VIDEO",
   sizeBytes: 1024,
@@ -37,7 +37,7 @@ const file = (n: number): StagedMaterial => ({
 const MATERIAL = [file(1), file(2), file(3)];
 const P = (n: number) => file(n).storagePath;
 
-describe("⛳ everything starts unassigned", () => {
+describe("everything starts unassigned", () => {
   it("reports every staged file as unassigned with no videos yet", () => {
     expect(unassignedPaths(MATERIAL, [])).toEqual([P(1), P(2), P(3)]);
   });
@@ -48,7 +48,7 @@ describe("⛳ everything starts unassigned", () => {
   });
 });
 
-describe("⛳ assigning moves material OUT of unassigned", () => {
+describe("assigning moves material OUT of unassigned", () => {
   it("puts the file in the video and takes it out of the pile", () => {
     const videos = assignMaterial([newMaterialVideo([])], P(1), "video-1");
     expect(videos[0].materialPaths).toEqual([P(1)]);
@@ -69,7 +69,7 @@ describe("⛳ assigning moves material OUT of unassigned", () => {
   });
 });
 
-describe("⛳ a material can NEVER land in two videos", () => {
+describe("BEHAVIOUR 1 — a material can NEVER land in two videos", () => {
   it("re-assigning removes it from the video it was in", () => {
     let videos: readonly MaterialVideo[] = [newMaterialVideo([])];
     videos = [...videos, newMaterialVideo(videos)];
@@ -78,7 +78,6 @@ describe("⛳ a material can NEVER land in two videos", () => {
 
     expect(videos[0].materialPaths).toEqual([]);
     expect(videos[1].materialPaths).toEqual([P(1)]);
-    // The invariant, stated as a count over the whole board.
     const everywhere = videos.flatMap((v) => v.materialPaths);
     expect(everywhere.filter((p) => p === P(1))).toHaveLength(1);
   });
@@ -90,7 +89,22 @@ describe("⛳ a material can NEVER land in two videos", () => {
   });
 });
 
-describe("⛳ videos are built as you go, never asked for up front", () => {
+describe("BEHAVIOUR 2 — unassigned is derived, never stored", () => {
+  it("a file removed from the tray while still filed leaves the board alone", () => {
+    // Only the tray shrinks. Nothing stored says "unassigned", so the derived
+    // pile is simply the smaller tray minus the board, with no drift to repair.
+    const videos = assignMaterial([newMaterialVideo([])], P(1), "video-1");
+    expect(unassignedPaths([file(2), file(3)], videos)).toEqual([P(2), P(3)]);
+    expect(videos[0].materialPaths).toEqual([P(1)]);
+  });
+
+  it("never reports a path the tray does not hold", () => {
+    const videos = assignMaterial([newMaterialVideo([])], "user-1/edit-assets/ghost.mp4", "video-1");
+    expect(unassignedPaths(MATERIAL, videos)).toEqual([P(1), P(2), P(3)]);
+  });
+});
+
+describe("BEHAVIOUR 3 — new ids come from the highest id, never from length", () => {
   it("mints ids that do not collide with the ones already on the board", () => {
     const a = newMaterialVideo([]);
     const b = newMaterialVideo([a]);
@@ -98,11 +112,12 @@ describe("⛳ videos are built as you go, never asked for up front", () => {
     expect(new Set([a.id, b.id, c.id]).size).toBe(3);
   });
 
-  it("re-uses no id after a delete, so a stale drag cannot land in a new video", () => {
+  it("re-uses no id after a delete, so a stale drag cannot merge two groups", () => {
     const a = newMaterialVideo([]);
     const b = newMaterialVideo([a]);
     const left = removeMaterialVideo([a, b], a.id);
     const c = newMaterialVideo(left);
+    // Deriving from length would hand back "video-2" here and merge c into b.
     expect(c.id).not.toBe(a.id);
     expect(c.id).not.toBe(b.id);
   });
@@ -117,37 +132,63 @@ describe("⛳ videos are built as you go, never asked for up front", () => {
   });
 });
 
-describe("⛳ removing a file from the tray cannot leave a dangling reference", () => {
-  it("drops it from whichever video held it", () => {
+describe("BEHAVIOUR 4 — a no-op drop returns the same array reference", () => {
+  it("drops the path from whichever video held it", () => {
     let videos = assignMaterial([newMaterialVideo([])], P(1), "video-1");
     videos = assignMaterial(videos, P(2), "video-1");
     const after = dropMaterial(videos, P(1));
     expect(after[0].materialPaths).toEqual([P(2)]);
   });
 
-  it("is a no-op for a path nothing held", () => {
+  it("returns the SAME array for a path nothing held, so React skips the render", () => {
     const videos = assignMaterial([newMaterialVideo([])], P(1), "video-1");
     expect(dropMaterial(videos, P(3))).toBe(videos);
   });
 });
 
-describe("⛳ the caps are the EDITOR'S caps, not invented ones", () => {
-  it("one video holds at most MAX_INGREDIENTS_PER_REQUEST files", () => {
-    // The bound is the edit-request ingredient cap: a video IS one request.
-    expect(MAX_MATERIAL_PER_VIDEO).toBe(10);
+describe("identity is storagePath, never filename", () => {
+  it("two uploads sharing a display name stay separately assignable", () => {
+    // The server mints {userId}/edit-assets/{id}.{ext}, so the same picked
+    // filename yields two distinct keys. Keying on filename would file both
+    // clips into one video and lose the second.
+    const twinA: StagedMaterial = {
+      storagePath: "user-1/edit-assets/aaaa.mp4",
+      filename: "IMG_0001.mp4",
+      kind: "VIDEO",
+      sizeBytes: 10,
+    };
+    const twinB: StagedMaterial = { ...twinA, storagePath: "user-1/edit-assets/bbbb.mp4" };
+
+    let videos: readonly MaterialVideo[] = [newMaterialVideo([])];
+    videos = [...videos, newMaterialVideo(videos)];
+    videos = assignMaterial(videos, twinA.storagePath, "video-1");
+    videos = assignMaterial(videos, twinB.storagePath, "video-2");
+
+    expect(videos[0].materialPaths).toEqual([twinA.storagePath]);
+    expect(videos[1].materialPaths).toEqual([twinB.storagePath]);
+    expect(unassignedPaths([twinA, twinB], videos)).toEqual([]);
+  });
+});
+
+describe("the caps are the SERVER'S caps, not invented ones", () => {
+  it("one video holds at most MAX_EDIT_ASSETS_PER_POST files", () => {
+    expect(MAX_MATERIAL_PER_VIDEO).toBe(MAX_EDIT_ASSETS_PER_POST);
+    expect(MAX_MATERIAL_PER_VIDEO).toBe(20);
+
     let videos: readonly MaterialVideo[] = [newMaterialVideo([])];
     for (let i = 0; i < MAX_MATERIAL_PER_VIDEO; i += 1) {
-      videos = assignMaterial(videos, `p-${i}`, "video-1");
+      videos = assignMaterial(videos, `user-1/edit-assets/p-${i}.mp4`, "video-1");
     }
     expect(materialVideoIsFull(videos[0])).toBe(true);
-    // The eleventh is REFUSED, not silently appended: the server would reject
-    // the request at submit and the creator would learn about it after paying.
-    const overflowed = assignMaterial(videos, "p-extra", "video-1");
+    // The next one is REFUSED, not silently appended: the server would reject
+    // the post's assets at submit, after the creator had done the work.
+    const overflowed = assignMaterial(videos, "user-1/edit-assets/extra.mp4", "video-1");
     expect(overflowed[0].materialPaths).toHaveLength(MAX_MATERIAL_PER_VIDEO);
-    expect(overflowed[0].materialPaths).not.toContain("p-extra");
+    expect(overflowed[0].materialPaths).not.toContain("user-1/edit-assets/extra.mp4");
   });
 
-  it("a batch holds at most MAX_BATCH_EDIT_ITEMS videos", () => {
-    expect(MAX_MATERIAL_VIDEOS).toBe(10);
+  it("declares the batch cap here so the batch module imports it, not the reverse", () => {
+    expect(MAX_BATCH_HANDOFF_ITEMS).toBe(10);
+    expect(MAX_MATERIAL_VIDEOS).toBe(MAX_BATCH_HANDOFF_ITEMS);
   });
 });

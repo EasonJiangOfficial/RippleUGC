@@ -82,6 +82,7 @@ function makeOpp(overrides: Partial<MemberOpp> = {}): MemberOpp {
     deadline: null,
     slots: 3,
     externalLink: null,
+    imageUrl: null,
     kind: "OPPORTUNITY",
     status: "OPEN",
     createdAt: "2026-07-16T00:00:00.000Z",

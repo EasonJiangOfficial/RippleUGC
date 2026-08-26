@@ -19,7 +19,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireOrgLeader } from "@/lib/community/auth";
 import { findOwnedCourse, reorderCourseModules } from "@/lib/community/courses";
-import { routeHandler } from "@/lib/api/json-boundary";
+import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
+import { navFeatureKeyForCourseKind } from "@/lib/community/course-kind";
 
 const schema = z.object({
   courseId: z.string().min(1),
@@ -33,7 +35,7 @@ const schema = z.object({
 });
 
 async function putHandler(req: NextRequest) {
-  const { orgId, error } = await requireOrgLeader();
+  const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
   if (error) return error;
 
   const parsed = schema.safeParse(await req.json().catch(() => null));
@@ -46,9 +48,18 @@ async function putHandler(req: NextRequest) {
 
   // The SAME ownership guard every other module mutation uses. Without it a
   // leader of community A could renumber community B's course.
-  if (!(await findOwnedCourse(orgId!, parsed.data.courseId))) {
+  const course = await findOwnedCourse(orgId!, parsed.data.courseId);
+  if (!course) {
     return NextResponse.json({ error: "Course not found" }, { status: 404 });
   }
+
+  // The nav key FOLLOWS THE ROW'S KIND, and so this guard has to run AFTER
+  // the ownership lookup that tells us the kind. Recorded calls is a Course
+  // twin with its own nav row and its own toggle: hard-coding "course" here
+  // both left Recorded calls open when it was switched off, and locked
+  // Recorded calls out when Course was switched off.
+  const disabled = await refuseHiddenNavFeature(orgId!, userId!, navFeatureKeyForCourseKind(course.kind));
+  if (disabled) return disabled;
 
   const result = await reorderCourseModules(parsed.data.courseId, parsed.data.moduleIds);
   if (!result.ok) {

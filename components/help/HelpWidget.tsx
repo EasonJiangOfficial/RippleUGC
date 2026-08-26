@@ -6,13 +6,10 @@
  * ═══ WHAT THIS REPLACED, AND WHY IT IS STILL THIS FILE ═════════════════════
  * This used to be a circular "?" button (`MessageCircleQuestion`, aria-label
  * "Open help") that opened a 380px popover with two tabs, Help and Feedback.
- * The owner's direction (2026-08-16): *"theres a help bot and an inspo bot,
- * can you combine them into one ripple bot? for the circle question thing for
- * the help bot replace it with the ripple icon and when the person hits it, it
- * goes into the full screen agent mode"*.
+ * The help bot and the inspiration research bot are now ONE Ripple agent, so
+ * the trigger is the real Ripple mark and it opens the full-screen agent.
  *
- * So the trigger is now the real Ripple mark and it opens the full-screen
- * agent. The FILE PATH and the exported name are deliberately unchanged:
+ * The FILE PATH and the exported name are deliberately unchanged:
  * `components/layout/AppLayout.tsx` mounts it and
  * `AppLayout.onboarding-gate.test.tsx` mocks this exact module specifier.
  * Renaming both would have been churn for no reader.
@@ -27,10 +24,7 @@
  *    from the agent's sidebar. ⚠️ This component was mounted in EXACTLY ONE
  *    place (the old popover's second tab), so dropping it here would have made
  *    bug reporting unreachable from the entire product with no error, no
- *    failing test, and no grep hit. The owner's chosen long-term home is the
- *    support page; this keeps a door open in the meantime, and the moment
- *    someone wants to report something is the moment they are already talking
- *    to the agent anyway.
+ *    failing test, and no grep hit.
  *
  * ═══ COST ═════════════════════════════════════════════════════════════════
  * This mounts on EVERY authenticated page, so nothing loads until it is
@@ -113,9 +107,9 @@ export function HelpWidget() {
 
   return (
     <>
-      {/* The trigger. A neutral surface chip rather than the old solid accent
-          circle: the mark is itself blue, and a blue glyph on a blue fill is
-          unreadable in both themes. */}
+      {/* The trigger. A neutral surface chip rather than a solid accent circle:
+          the mark is itself blue, and a blue glyph on a blue fill is unreadable
+          in both themes. */}
       <AnimatePresence>
         {!open && (
           <motion.button
@@ -125,21 +119,19 @@ export function HelpWidget() {
             // ⚠️ NOT `surface-card`. That utility sets its own
             // `border-radius: var(--radius)` (app/globals.css), and because it
             // is declared after Tailwind's utilities it WINS over
-            // `rounded-full` — the trigger rendered as a rounded square, which
-            // is what the first capture showed. The tokens are applied
-            // directly instead so the shape is unambiguous.
-            className="fixed bottom-6 right-6 z-40 flex h-12 w-12 items-center justify-center overflow-hidden rounded-full border border-themed bg-[var(--surface)] shadow-lg transition-colors hover:bg-themed-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+            // `rounded-full` — the trigger would render as a rounded square.
+            // The tokens are applied directly so the shape is unambiguous.
+            className="fixed bottom-6 right-4 z-40 flex h-12 w-12 items-center justify-center overflow-hidden rounded-full border border-themed bg-[var(--surface)] shadow-lg transition-colors hover:bg-themed-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
             initial={{ scale: 0, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0, opacity: 0 }}
             transition={{ type: "spring", stiffness: 400, damping: 25 }}
             aria-label="Open the Ripple agent"
           >
-            {/* Fills the circle and is CLIPPED by it. The mark asset carries
-                an opaque square ground (black for light backgrounds, white for
+            {/* Fills the circle and is CLIPPED by it. The mark asset carries an
+                opaque square ground (black for light backgrounds, white for
                 dark), so an inset copy renders as a hard square inside a round
-                button — measured in the first capture, in both themes. Filling
-                turns that ground into the chip itself. */}
+                button. Filling turns that ground into the chip itself. */}
             <RippleMark className="h-full w-full" />
           </motion.button>
         )}
@@ -167,11 +159,7 @@ export function HelpWidget() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            // `--scrim` (app/globals.css), not `bg-black/50`: this file is not
-            // on the palette guard's frozen allowlist and must not become the
-            // reason to widen it. The token also carries its own per-theme
-            // value, which a raw black never does.
-            className="fixed inset-0 z-[120] flex items-center justify-center bg-[var(--scrim)] p-4"
+            className="fixed inset-0 z-[120] flex items-center justify-center bg-black/50 p-4"
             onClick={() => setFeedbackOpen(false)}
           >
             <div
@@ -185,7 +173,7 @@ export function HelpWidget() {
                 <button
                   type="button"
                   onClick={() => setFeedbackOpen(false)}
-                  className="rounded-lg p-1.5 text-themed-dim transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)]"
+                  className="rounded-lg p-1.5 text-themed-dim transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
                   aria-label="Close feedback"
                 >
                   <X className="h-4 w-4" />

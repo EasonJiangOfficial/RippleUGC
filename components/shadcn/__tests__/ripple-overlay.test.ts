@@ -536,3 +536,55 @@ describe("edge-reflection regression (the v5.1 bounce bug)", () => {
     }
   })
 })
+
+/* The regression this pins is a MOUNT RACE, not a palette choice: ThemeProvider
+ * (lib/theme-context.tsx) adds `dark` to <html> in an effect that lands AFTER
+ * the overlay mounts, so the single read in buildWaterColors() sampled the
+ * LIGHT --background and painted a white sheet of water over every dark page.
+ * Same defect and same fix as components/auth/RippleField.tsx (44e42f684).
+ * jsdom has no 2d context, so the sim path needs the smallest fake that gets
+ * initSim() through — the assertion is only about WHEN the palette is read. */
+describe("ripple-overlay — reads the theme after the class lands", () => {
+  function fakeCtx() {
+    return {
+      fillStyle: "#2563eb",
+      setTransform() {},
+      imageSmoothingEnabled: true,
+      imageSmoothingQuality: "high",
+      createImageData: (w: number, h: number) => ({
+        width: w,
+        height: h,
+        data: new Uint8ClampedArray(w * h * 4),
+      }),
+    } as unknown as CanvasRenderingContext2D
+  }
+
+  it("re-reads the palette when the theme class lands on <html>", async () => {
+    const getContext = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockImplementation(() => fakeCtx())
+    const realComputed = window.getComputedStyle.bind(window)
+    const computed = vi.fn(realComputed)
+    window.getComputedStyle = computed as unknown as typeof window.getComputedStyle
+
+    try {
+      const release = acquireRippleOverlay()
+      const veil = overlay()!.querySelector<HTMLElement>('[data-testid="rlo-veil"]')!
+      const readsAtMount = computed.mock.calls.filter((c) => c[0] === veil).length
+      expect(readsAtMount).toBeGreaterThan(0)
+
+      // ThemeProvider lands the class one tick too late for the mount read.
+      document.documentElement.classList.add("dark")
+      await Promise.resolve()
+      await Promise.resolve()
+
+      const readsAfterTheme = computed.mock.calls.filter((c) => c[0] === veil).length
+      expect(readsAfterTheme).toBeGreaterThan(readsAtMount)
+      release()
+    } finally {
+      document.documentElement.classList.remove("dark")
+      window.getComputedStyle = realComputed as typeof window.getComputedStyle
+      getContext.mockRestore()
+    }
+  })
+})

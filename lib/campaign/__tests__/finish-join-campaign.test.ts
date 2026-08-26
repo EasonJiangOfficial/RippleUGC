@@ -594,7 +594,7 @@ describe("finishJoinOpenCampaign — (d) master gone between entry and finish", 
     expect(r).toEqual({
       ok: false,
       code: "MASTER_NOT_FOUND",
-      message: "This campaign is not open for joining.",
+      message: "This UGC deal is not open for joining.",
     });
     expect(txCampaignCreateMock).not.toHaveBeenCalled();
     expect(txBrandMembershipUpsertMock).not.toHaveBeenCalled();
@@ -634,7 +634,7 @@ describe("finishJoinOpenCampaign — (e) foreign/hidden/nonexistent → identica
     expect(nonexistent).toEqual({
       ok: false,
       code: "MASTER_NOT_FOUND",
-      message: "This campaign is not open for joining.",
+      message: "This UGC deal is not open for joining.",
     });
   });
 });
@@ -644,7 +644,7 @@ describe("finishJoinOpenCampaign — (f1) own-campaigns at cap rejects", () => {
     txMasterFindFirstMock.mockResolvedValue(brandMaster());
     canCreateCampaignMock.mockResolvedValue({
       allowed: false,
-      reason: "Campaign limit reached (1 max). Delete a campaign to create a new one.",
+      reason: "UGC Deal limit reached (1 max). Delete a UGC deal to create a new one.",
     });
 
     const r = await finishJoinOpenCampaign({
@@ -656,7 +656,7 @@ describe("finishJoinOpenCampaign — (f1) own-campaigns at cap rejects", () => {
       ok: false,
       code: "PLAN_CAP",
       message:
-        "Campaign limit reached (1 max). Delete a campaign to create a new one.",
+        "UGC Deal limit reached (1 max). Delete a UGC deal to create a new one.",
     });
     expect(txCampaignCreateMock).not.toHaveBeenCalled();
     // The cap check ran against the TRANSACTION client (in-tx hardening).
@@ -823,7 +823,7 @@ describe("finishJoinOpenCampaign — self-join (owner joins their own open campa
     txExistingFindFirstMock.mockResolvedValue(null);
     canCreateCampaignMock.mockResolvedValue({
       allowed: false,
-      reason: "Campaign limit reached (1 max). Delete a campaign to create a new one.",
+      reason: "UGC Deal limit reached (1 max). Delete a UGC deal to create a new one.",
     });
 
     const r = await finishJoinOpenCampaign({
@@ -885,7 +885,7 @@ describe("finishJoinOpenCampaign — self-join (owner joins their own open campa
     expect(r.ok).toBe(false);
     if (!r.ok) {
       expect(r.code).toBe("NAME_CONFLICT");
-      expect(r.message).toMatch(/master campaign/i);
+      expect(r.message).toMatch(/master UGC deal/i);
     }
     expect(txCampaignCreateMock).not.toHaveBeenCalled();
     expect(txCampaignUpdateMock).not.toHaveBeenCalled();
@@ -1080,7 +1080,7 @@ describe("finishJoinOpenCampaign — HIGH fix: legacy name-collision semantics",
     expect(r.ok).toBe(false);
     if (!r.ok) {
       expect(r.code).toBe("NAME_CONFLICT");
-      expect(r.message).toContain("another campaign group");
+      expect(r.message).toContain("another UGC deal group");
     }
     // The cardinal HIGH bug: this must NEVER be reported as a successful join.
     if (r.ok) throw new Error("a different-master replica must not be a success");
@@ -1211,7 +1211,7 @@ describe("finishJoinOpenCampaign — R2 fixes", () => {
     expect(r.ok).toBe(false);
     if (!r.ok) {
       expect(r.code).toBe("NAME_CONFLICT");
-      expect(r.message).toMatch(/master campaign/i);
+      expect(r.message).toMatch(/master UGC deal/i);
     }
     expect(txCampaignCreateMock).not.toHaveBeenCalled();
     expect(txCampaignUpdateMock).not.toHaveBeenCalled();

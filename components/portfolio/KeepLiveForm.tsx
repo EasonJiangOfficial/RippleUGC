@@ -7,14 +7,9 @@
  * site live" button cannot carry a magic-link token in its URL without
  * leaking credentials. Instead, this lightweight client form asks the
  * creator to confirm the email the portfolio was registered with, then
- * POSTs to `/api/portfolio/[id]/keep`, which validates the email matches
- * the portfolio email server-side and makes the site permanent.
- *
- * NO PAYMENT. The creator portfolio is included free on every plan since
- * 2026-08-08, so there is no Stripe redirect and no amount on the button —
- * confirming the email IS the whole flow. The email check is still required:
- * without it anyone could make a stranger's abandoned site permanent, or probe
- * which addresses are on file.
+ * POSTs to `/api/portfolio/[id]/keep` which validates the email matches
+ * the portfolio email server-side and then makes the portfolio permanent for
+ * free — it is included on every plan, so there is no payment step.
  *
  * The API endpoint is intentionally enumeration-resistant: a wrong email
  * gets the same generic "we couldn't verify" copy as a non-existent
@@ -28,7 +23,7 @@ interface KeepLiveFormProps {
   portfolioId: string;
 }
 
-type FormState = "idle" | "submitting";
+type FormState = "idle" | "submitting" | "done";
 
 export function KeepLiveForm({ portfolioId }: KeepLiveFormProps) {
   const [email, setEmail] = useState("");
@@ -41,7 +36,7 @@ export function KeepLiveForm({ portfolioId }: KeepLiveFormProps) {
     e: React.FormEvent<HTMLFormElement>,
   ): Promise<void> => {
     e.preventDefault();
-    if (state === "submitting") return;
+    if (state !== "idle") return;
     const trimmed = email.trim();
     if (!trimmed) {
       setMessage("Please enter your email.");
@@ -59,28 +54,22 @@ export function KeepLiveForm({ portfolioId }: KeepLiveFormProps) {
         },
       );
       const data = (await res.json().catch(() => ({}))) as {
-        free?: boolean;
-        kept?: boolean;
-        message?: string;
+        granted?: boolean;
+        restored?: boolean;
+        statusUrl?: string;
         error?: string;
       };
 
-      if (res.ok && data.free) {
-        // Done — the site is permanent. There is nowhere to redirect to.
-        setDone(true);
+      if (res.ok && data.granted) {
+        // Ownership verified and the portfolio is permanent. Send the creator
+        // to the status page the server minted a fresh MANAGE link for.
+        setState("done");
         setMessage(
-          data.message ??
-            "Your portfolio is included free and stays online permanently.",
+          data.restored
+            ? "Your portfolio is yours to keep. We are putting it back online now."
+            : "Your portfolio is yours to keep, permanently.",
         );
-        return;
-      }
-
-      // 202 = still building; the worker keeps it for free when it lands.
-      if (res.status === 202) {
-        setMessage(
-          data.message ??
-            "Your portfolio is still building. It's included free: nothing to pay.",
-        );
+        if (data.statusUrl) window.location.href = data.statusUrl;
         return;
       }
 
@@ -88,6 +77,11 @@ export function KeepLiveForm({ portfolioId }: KeepLiveFormProps) {
       // (429 must point at retry-later, 401 stays enumeration-safe).
       if (res.status === 429) {
         setMessage("Too many attempts. Please try again in a few minutes.");
+      } else if (res.status === 409) {
+        // 409 covers BOTH "already permanent" and "not ready yet" (PENDING /
+        // GENERATING / GENERATION_FAILED) — prefer the server-provided
+        // message and only fall back when the API omits an error string.
+        setMessage(data.error ?? "This portfolio is already yours to keep.");
       } else {
         setMessage(
           data.error ??
@@ -97,36 +91,41 @@ export function KeepLiveForm({ portfolioId }: KeepLiveFormProps) {
     } catch {
       setMessage("Network error. Please try again.");
     } finally {
-      setState("idle");
+      // A granted portfolio is navigating away; leave the form disabled so a
+      // second submit cannot fire during the redirect.
+      setState((prev) => (prev === "done" ? "done" : "idle"));
     }
   };
 
   return (
     <form onSubmit={onSubmit} className="space-y-3 text-left">
-      {!done && (
-        <>
-          <Input
-            id="keep-live-email"
-            label="Email"
-            type="email"
-            autoComplete="email"
-            required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="you@example.com"
-            disabled={state === "submitting"}
-            className="disabled:opacity-60"
-          />
-          <Button
-            type="submit"
-            size="sm"
-            isLoading={state === "submitting"}
-            className="w-full"
-          >
-            Keep my portfolio online
-          </Button>
-        </>
-      )}
+      <label
+        htmlFor="keep-live-email"
+        className="block text-sm font-medium text-[var(--glass-text)]"
+      >
+        Email
+      </label>
+      <input
+        id="keep-live-email"
+        type="email"
+        autoComplete="email"
+        required
+        value={email}
+        onChange={(e) => setEmail(e.target.value)}
+        placeholder="you@example.com"
+        disabled={state !== "idle"}
+        className="w-full rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2.5 text-sm outline-none focus:border-[var(--color-primary)] disabled:opacity-60"
+      />
+      <button
+        type="submit"
+        disabled={state !== "idle"}
+        className="flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-[var(--color-primary-foreground)] disabled:opacity-60"
+      >
+        {state === "submitting" && (
+          <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
+        )}
+        Keep my portfolio
+      </button>
       {message && (
         <p
           role="status"

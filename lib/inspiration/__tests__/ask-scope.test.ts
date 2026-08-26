@@ -27,6 +27,7 @@ const { prismaMock } = vi.hoisted(() => ({
     publicCreatorVideo: { findMany: vi.fn() },
     trendingFormatExampleVideo: { findMany: vi.fn() },
     publicCreator: { findMany: vi.fn() },
+    campaign: { findMany: vi.fn() },
     trendingFormat: { findMany: vi.fn() },
   },
 }));
@@ -44,6 +45,7 @@ import {
   tokenizeAskQuestionForNames,
   tokenizeAskQuestion,
   matchAskCampaign,
+  matchAskNiche,
   isCorpusAnswerableAsk,
   ASK_STOP_WORDS,
 } from "@/lib/inspiration/ask-intent";
@@ -97,6 +99,7 @@ beforeEach(() => {
   prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
   prismaMock.trendingFormatExampleVideo.findMany.mockResolvedValue([]);
   prismaMock.publicCreator.findMany.mockResolvedValue([]);
+  prismaMock.campaign.findMany.mockResolvedValue([]);
   prismaMock.trendingFormat.findMany.mockResolvedValue([]);
 });
 
@@ -424,5 +427,60 @@ describe("defect 3: a corpus-answerable question must not get the web grant", ()
         expect(buildAskSystemPrompt(tier)).toMatch(/SCOPE DISCIPLINE/);
       },
     );
+  });
+});
+
+/**
+ * NICHE SCOPE FROM PROSE — the gap campaigns did not have.
+ *
+ * Niche scope reached retrieval ONLY as an explicit `nicheId` posted by the
+ * inspiration page's filter UI. The agent panel posts free text with no ids,
+ * so *"pull 5 trending hooks from my finance niche"* was retrieved with NO
+ * niche filter — silently, because nothing in the answer states which scope
+ * was applied. Campaigns have been recovered from prose since 2026-07-29.
+ */
+describe("matchAskNiche", () => {
+  const NICHES = [
+    { id: "n1", name: "Finance" },
+    { id: "n2", name: "Personal Finance" },
+    { id: "n3", name: "Skincare" },
+    { id: "n4", name: "AI" },
+  ];
+
+  it("recovers a niche the creator named in prose", () => {
+    expect(matchAskNiche("pull 5 trending hooks from my finance niche", NICHES))
+      .toMatchObject({ id: "n1", name: "Finance" });
+  });
+
+  it("prefers the MORE SPECIFIC name when both appear", () => {
+    // Same longest-first rule as campaigns: "Personal Finance" is what the
+    // creator meant, and "Finance" is a substring of it.
+    expect(
+      matchAskNiche("whats working in personal finance", NICHES),
+    ).toMatchObject({ id: "n2" });
+  });
+
+  it("matches whole tokens only", () => {
+    // "financed" is not "Finance", and a substring match would scope the whole
+    // retrieval to the wrong niche while looking perfectly plausible.
+    expect(matchAskNiche("how do i get this financed", NICHES)).toBeNull();
+  });
+
+  it("skips names too short to be safe", () => {
+    // "AI" is 2 characters. A wrong scope is worse than none — none still
+    // leaves the popular-creator gate intact.
+    expect(matchAskNiche("what did ai say about this", NICHES)).toBeNull();
+  });
+
+  it("returns the matched name's tokens so they never re-enter keyword search", () => {
+    // A token that resolved to a platform entity is a SCOPE, not a keyword.
+    // Leaving it in is what zeroed format retrieval on 2026-07-31.
+    expect(matchAskNiche("best skincare hooks", NICHES)?.nameTokens).toEqual([
+      "skincare",
+    ]);
+  });
+
+  it("is null when no niche is named", () => {
+    expect(matchAskNiche("what should i post tomorrow", NICHES)).toBeNull();
   });
 });

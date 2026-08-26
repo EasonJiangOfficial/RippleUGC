@@ -84,7 +84,7 @@ export async function joinBrandCampaign({
     return {
       ok: false,
       code: "NOT_CREATOR",
-      message: "Only creator accounts can join a brand campaign.",
+      message: "Only creator accounts can join a brand UGC deal.",
     };
   }
 
@@ -109,7 +109,7 @@ export async function joinBrandCampaign({
     return {
       ok: false,
       code: "MASTER_NOT_FOUND",
-      message: "This campaign is no longer active.",
+      message: "This UGC deal is no longer active.",
     };
   }
 
@@ -123,7 +123,7 @@ export async function joinBrandCampaign({
       ok: false,
       code: "OWN_CAMPAIGN",
       message:
-        "This is a campaign you created. It's already yours. To test joining, use a different creator account.",
+        "This is a UGC deal you created — it's already yours. To test joining, use a different creator account.",
     };
   }
 
@@ -188,7 +188,7 @@ export async function joinBrandCampaign({
         ok: false,
         code: "NAME_CONFLICT",
         message:
-          "You already have a campaign with this name that you own as a master campaign. Rename it first, then join.",
+          "You already have a UGC deal with this name that you own as a master UGC deal. Rename it first, then join.",
       };
     }
     if (existing.brandId && existing.brandId !== master.brandId) {
@@ -196,7 +196,7 @@ export async function joinBrandCampaign({
         ok: false,
         code: "NAME_CONFLICT",
         message:
-          "You already have a campaign with this name linked to another brand. Rename it first, then join.",
+          "You already have a UGC deal with this name linked to another brand. Rename it first, then join.",
       };
     }
     // Same brand, but the row is already grouped under a DIFFERENT master:
@@ -210,7 +210,7 @@ export async function joinBrandCampaign({
         ok: false,
         code: "NAME_CONFLICT",
         message:
-          "You already have a campaign with this name in another campaign group. Rename it first, then join.",
+          "You already have a UGC deal with this name in another UGC deal group. Rename it first, then join.",
       };
     }
     // Idempotent re-join (verification-sweep HIGH): a row ALREADY linked to
@@ -243,7 +243,7 @@ export async function joinBrandCampaign({
         return {
           ok: false,
           code: "PLAN_CAP",
-          message: planCheck.reason ?? "Campaign limit reached.",
+          message: planCheck.reason ?? "UGC Deal limit reached.",
         };
       }
     }
