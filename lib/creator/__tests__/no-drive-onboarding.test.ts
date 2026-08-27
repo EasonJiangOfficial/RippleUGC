@@ -26,6 +26,7 @@
  * every step id it names still exists in the real roadmap. That generalises
  * past this lane: it catches the next step removal too.
  */
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
@@ -177,7 +178,11 @@ describe("the roadmap still names a way to get a video IN (Drive's old job)", ()
     // planner — and `plannedPostCount` only moves when PostPlannerTable mounts
     // and POSTs /api/posts/ensure-daily. The step could not complete from its
     // own CTA, and it gates six routes.
-    expect(r.steps.find((s) => s.id === "plan")?.href).toBe("/posts/create?tab=planner");
+    // The "plan" step was removed 2026-08-27 (owner: *"open planner shouldnt
+    // even be a step"*). Inverted: it must stay gone, so a Drive-free rebuild
+    // cannot quietly resurrect it.
+    expect(r.steps.find((s) => s.id === "accounts")?.href).toBe(ACCOUNTS_SURFACE_PATH);
+    expect(r.steps.some((s) => (s.id as string) === "plan")).toBe(false);
   });
 
   it("every step href is an in-app path, never an external or API URL", () => {
@@ -231,7 +236,7 @@ describe("NAV_RULES cannot reference a step that does not exist", () => {
     // Sanity: the parse must see the prerequisites we know are there.
     expect(referencedStepIds).toContain("campaign");
     expect(referencedStepIds).toContain("accounts");
-    expect(referencedStepIds).toContain("plan");
+    expect(referencedStepIds).toContain("accounts");
     expect(referencedStepIds).toContain("partner-call");
   });
 

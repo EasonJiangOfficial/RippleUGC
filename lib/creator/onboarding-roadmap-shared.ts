@@ -115,7 +115,6 @@ export type CreatorOnboardingStepId =
   // broken forever. See `requiresDriveForPlan` below, which is KEPT (returning
   // false) so the tier reasoning that used to live here stays readable.
   | "accounts"
-  | "plan"
   | "publish";
 
 /**
@@ -572,28 +571,6 @@ export function buildCreatorOnboardingRoadmap(
       skipped: false,
     },
     {
-      id: "plan",
-      // This step completes the moment a planner row exists for you — not
-      // once you've actually added captions or scheduled anything (that's
-      // ensure-daily-rows.ts auto-filling empty shells the first time you
-      // open the planner). Copy describes THAT, not a promise about content.
-      title: "Open your planner",
-      description: "Visit the planner. Ripple lines up your first few days automatically.",
-      // ⚠️ `?tab=planner` is LOAD-BEARING, not decoration. /posts/create's
-      // tab resolver is `tabParam === "planner" || tabParam === "campaigns"
-      // ? tabParam : "new"`, so a bare "/posts/create" lands on the NEW VIDEO
-      // composer, not the planner. That mattered the moment Drive stopped
-      // being the step before this one: the planner rows this step waits on
-      // (`plannedPostCount > 0`) are written by `PostPlannerTable`'s
-      // `POST /api/posts/ensure-daily`, which only fires when the PLANNER
-      // renders. Sending "Open your planner" to a page that opens the composer
-      // meant the step could never complete from its own CTA — and it gates
-      // six routes via NAV_RULES.
-      href: PLANNING_SURFACE_PATH,  // === the NAV_RULES key; one literal, never two
-      completed: signals.plannedPostCount > 0,
-      skipped: false,
-    },
-    {
       id: "publish",
       title: "Publish your first video",
       // THIS STEP INHERITED THE DELETED "drive" STEP'S JOB: it is now the
@@ -644,11 +621,13 @@ export function buildCreatorOnboardingRoadmap(
   // Making the step harder to complete (membership, not a link) would have
   // made that permanent.
   const nextStep = steps.find((s) => !s.skipped && s.optional !== true && !s.completed) ?? null;
-  // Owner directive 2026-07-17: focus mode now clears at the same point the
-  // four plan-gated nav tabs unlock (#890/#891) — the PLAN step, not publish.
-  // Reuse the "plan" step's own completed flag (built above from
-  // `signals.plannedPostCount > 0`) rather than inventing a second predicate.
-  const planDone = steps.find((s) => s.id === "plan")?.completed ?? false;
+  // Owner directive 2026-07-17: focus mode clears at the same point the nav
+  // tabs it hides unlock. That WAS the "plan" step; that step was removed on
+  // 2026-08-27 (owner: *"open planner shouldnt even be a step"*), and the rules
+  // it carried moved to "accounts" — so focus mode follows them rather than
+  // inventing a second predicate. Keying it off a step that no longer exists
+  // would have pinned `focusMode` to true forever.
+  const planDone = steps.find((s) => s.id === "accounts")?.completed ?? false;
 
   return {
     steps,
@@ -694,7 +673,11 @@ export function buildCreatorOnboardingRoadmap(
  */
 const NAV_RULES: Record<string, CreatorOnboardingStepId | readonly CreatorOnboardingStepId[]> = {
   "/finances": "accounts",
-  "/tools": "plan",
+  // ⛳ WAS "plan". The "Open your planner" STEP was removed 2026-08-27
+  // (owner: *"open planner shouldnt even be a step"*), so the surviving
+  // prerequisite for these surfaces is a live connected account — which is
+  // also what the owner gated the other four surfaces on.
+  "/tools": "accounts",
   // ═══ POSTING AND PLANNING, BOTH ON "accounts" (owner, 2026-08-26) ══════════
   // *"maek the analytics page gated until the peron has connected the social
   // media accounts"* … *"same with posting"* … *"and planning"* … *"same for
@@ -784,7 +767,7 @@ const NAV_RULES: Record<string, CreatorOnboardingStepId | readonly CreatorOnboar
   // "accounts" PREPENDED 2026-08-26 (owner: *"same for inspiration page"*). The
   // "plan" rule is UNTOUCHED underneath it — see the /dashboard note below for
   // why both are kept rather than swapped.
-  "/inspiration": ["accounts", "plan"],
+  "/inspiration": "accounts",
   // ═══ EDITING, ON "campaign" (owner, 2026-08-26) ═══════════════════════════
   // *"in onboarding editing page should be gated"* … *"it should be gated till
   // someone creates their ugc account"*. A UGC deal IS a campaign here
@@ -802,8 +785,13 @@ const NAV_RULES: Record<string, CreatorOnboardingStepId | readonly CreatorOnboar
   // No cycle: this route is no step's `href`, so the campaign step stays
   // reachable from a brand-new account.
   "/editing": "campaign",
-  "/dashboard/portfolio": "campaign",
-  "/referrals": "plan",
+  // ⛳ "accounts", NOT "campaign" (owner, 2026-08-27: *"portoflio should be
+  // gated until connect accounts is done"*). A portfolio is built out of
+  // published work, so gating it one step earlier let a creator open an
+  // empty shell before anything could possibly be in it. Same step the
+  // other creator surfaces wait on.
+  "/dashboard/portfolio": "accounts",
+  "/referrals": "accounts",
   // AI Video Feedback is fully disabled (UI cleanup batch 2 — see
   // app/video-feedback/page.tsx, which unconditionally redirects to
   // /posts/create before any lock check runs). This entry currently governs
@@ -811,7 +799,7 @@ const NAV_RULES: Record<string, CreatorOnboardingStepId | readonly CreatorOnboar
   // (not deleted) so the plan-gate wiring doesn't need to be reinvented when
   // the feature — and its guard, currently commented out in page.tsx — comes
   // back.
-  "/video-feedback": "plan",
+  "/video-feedback": "accounts",
   // Owner directive 2026-07-22: the sidebar's "Analytics" item (href
   // /dashboard) greys out + locks in lockstep with the SAME "plan" step
   // that already gates Referrals — this is also exactly the condition
@@ -833,7 +821,7 @@ const NAV_RULES: Record<string, CreatorOnboardingStepId | readonly CreatorOnboar
   // account-less creator. The 2026-07-22 directive that put "plan" here
   // (analytics unlocks in lockstep with the page's own focusMode header) is
   // unchanged.
-  "/dashboard": ["accounts", "plan"],
+  "/dashboard": "accounts",
 };
 
 /** Route → the ordered step ids that must be satisfied before it opens. */
