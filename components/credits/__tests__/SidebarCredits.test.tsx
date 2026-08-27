@@ -128,11 +128,15 @@ describe("metered (PRO/MAX)", () => {
     // "credit(s)" via the same helper the component uses, so a rate table that
     // prices an action at exactly 1 cannot produce "1 credits".
     expect(costs.textContent).toContain(
-      `Post ${credits(METERED.postCostCredits)} · Edit ${credits(
+      `Costs: Post ${credits(METERED.postCostCredits)} · Edit ${credits(
         METERED.editCostCredits,
       )}`,
     );
     expect(costs.textContent).toMatch(/credits?/);
+    // ⛳ IT HAS TO SAY IT IS A COST. Owner, 2026-08-26: "mention cost". Two
+    // numbers beside a BALANCE readout are ambiguous — they read as another
+    // amount the creator has, not as what an action takes off them.
+    expect(costs.textContent).toMatch(/^Costs:/);
   });
 
   it("moves with the rate table instead of pinning today's prices", () => {
@@ -142,7 +146,7 @@ describe("metered (PRO/MAX)", () => {
       <SidebarCredits balance={{ ...METERED, postCostCredits: 7, editCostCredits: 9 }} />,
     );
     expect(screen.getByTestId("sidebar-credits-costs").textContent).toContain(
-      "Post 7 credits · Edit 9 credits",
+      "Costs: Post 7 credits · Edit 9 credits",
     );
   });
 

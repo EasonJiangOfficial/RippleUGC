@@ -205,7 +205,7 @@ export function SidebarCredits({
    * `credits()` rather than a hard-coded plural: a rate table can price an
    * action at exactly 1, and "1 credits" reads as a bug to the person seeing it.
    */
-  const costs = `Post ${credits(balance.postCostCredits)} · Edit ${credits(
+  const costs = `Costs: Post ${credits(balance.postCostCredits)} · Edit ${credits(
     balance.editCostCredits,
   )}`;
   const costsSpoken = `A premium post costs ${credits(
