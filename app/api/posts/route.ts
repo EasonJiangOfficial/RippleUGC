@@ -12,7 +12,6 @@ import {
   connectedAccountScopeWhere,
 } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
-import { enqueuePostReminder } from "@/lib/queue";
 import {
   isPostingPaused,
   POSTING_PAUSED_STATUS,
@@ -929,10 +928,12 @@ export async function POST(req: NextRequest) {
         },
       });
 
-      // Warm-up reminder ~5 min before go-live (no-ops if the post is sooner
-      // than that). Tells the user to warm up the accounts this post targets.
-      await enqueuePostReminder(post.id, scheduledDate);
-
+      // ⛔ NO `enqueuePostReminder` HERE — `enqueueScheduledPublish` ALREADY
+      // SENT IT. The merge restored the destination seam above but left
+      // production's own reminder call standing beside it, so every creator
+      // post enqueued TWO warm-up reminders and got the notification twice.
+      // The seam's docblock lists that exact call as one of the five steps it
+      // absorbed from this file; re-adding it here re-opens the duplicate.
     }
 
     // TOMBSTONE (2026-08-08): this route used to RECORD the per-post warmup
