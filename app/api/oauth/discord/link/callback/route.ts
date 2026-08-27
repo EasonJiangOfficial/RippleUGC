@@ -26,7 +26,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { httpRequest } from "@/lib/messaging/http";
-import { verifyDiscordLinkState } from "@/lib/discord/link-state";
+import { verifyDiscordLinkStatePayload } from "@/lib/discord/link-state";
 import { clearDiscordMembershipCache } from "@/lib/discord/membership";
 import { isSnowflake } from "@/lib/discord/community-config";
 import { DISCORD_REST_API } from "@/lib/discord/rest";
@@ -75,18 +75,31 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   // team-membership claim is already on the session), so the two can never
   // disagree about who is an editor and land somebody on a page they are
   // bounced off.
-  const landing = sessionIsEditor(session?.user as EditorSessionUser | undefined)
+  const roleLanding = sessionIsEditor(session?.user as EditorSessionUser | undefined)
     ? EDITOR_LANDING
     : CREATOR_LANDING;
+
+  // ⚠️ THE STATE IS VERIFIED BEFORE ITS `returnTo` IS USED, and the value was
+  // ALLOWLISTED by the start route before it was signed (see
+  // `DISCORD_LINK_RETURN_PATHS` there) — so this is not a redirect parameter,
+  // it is a signed field with a closed set of values. An editor who started
+  // the link from /editor/settings comes back to /editor/settings instead of
+  // being dumped on the onboarding roadmap they did not ask for.
+  //
+  // The EARLY exits below (`denied`) run before the state is verified, so they
+  // can only use the role default. That is correct: an unverified state is not
+  // a fact about where anybody started.
+  const state = verifyDiscordLinkStatePayload(searchParams.get("state"));
+  let landing = roleLanding;
   const settingsRedirect = (base: string, status: string) =>
     linkRedirect(base, landing, status);
 
   if (searchParams.get("error")) return settingsRedirect(baseUrl, "denied");
 
-  const stateUserId = verifyDiscordLinkState(searchParams.get("state"));
-  if (!stateUserId || stateUserId !== userId) {
+  if (!state || state.userId !== userId) {
     return settingsRedirect(baseUrl, "invalid_state");
   }
+  landing = state.returnTo ?? roleLanding;
 
   const code = searchParams.get("code");
   if (!code) return settingsRedirect(baseUrl, "no_code");

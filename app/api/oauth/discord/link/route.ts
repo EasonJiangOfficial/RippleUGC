@@ -24,13 +24,38 @@
  * redirect to, so this answers with a clear JSON error rather than sending the
  * creator to a Discord page that 400s.
  */
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { createDiscordLinkState } from "@/lib/discord/link-state";
 import { discordLinkClientId } from "@/lib/discord/community-config";
 import { appUrl } from "@/lib/email/app-url";
 
 export const runtime = "nodejs";
+
+/**
+ * WHERE A FINISHED LINK MAY LAND — AN ALLOWLIST, NOT A REDIRECT PARAM.
+ *
+ * Owner, 2026-08-27: *"joining the discord should be in their settings too"*.
+ * Once /editor/settings can ALSO start the link, the callback's hard-coded
+ * `EDITOR_LANDING = "/editor/onboarding"` bounces an editor who connected from
+ * Settings onto a page they did not ask for. So the origin rides along, signed.
+ *
+ * ⚠️ IT IS ALLOWLISTED **HERE**, BEFORE IT IS SIGNED. The callback reads the
+ * value verbatim and redirects to it, so the only thing standing between this
+ * and an open redirect is that nothing outside this list is ever signed. Adding
+ * a wildcard, a prefix match, or "any same-origin path" to this constant
+ * re-opens it. Anything not on the list is DROPPED (not refused) — the caller
+ * simply gets the role default.
+ */
+const DISCORD_LINK_RETURN_PATHS: readonly string[] = [
+  "/settings",
+  "/editor/settings",
+  "/editor/onboarding",
+];
+
+function allowedReturnTo(raw: string | null): string | null {
+  return raw !== null && DISCORD_LINK_RETURN_PATHS.includes(raw) ? raw : null;
+}
 
 /** The exact redirect URI registered in the Discord app's OAuth2 -> Redirects. */
 function discordLinkRedirectUri(): string {
@@ -41,7 +66,7 @@ function discordLinkRedirectUri(): string {
   return `${appUrl()}/api/oauth/discord/link/callback`;
 }
 
-export async function GET(): Promise<NextResponse> {
+export async function GET(req: NextRequest): Promise<NextResponse> {
   const { userId, error } = await requireSession();
   if (error) return error;
 
@@ -58,7 +83,10 @@ export async function GET(): Promise<NextResponse> {
 
   let state: string;
   try {
-    state = createDiscordLinkState(userId as string);
+    state = createDiscordLinkState(
+      userId as string,
+      allowedReturnTo(new URL(req.url).searchParams.get("returnTo")),
+    );
   } catch {
     // NEXTAUTH_SECRET missing — cannot sign, so cannot safely start the flow.
     return NextResponse.json(

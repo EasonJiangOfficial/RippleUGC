@@ -117,13 +117,13 @@ export function EditorOnboardingView() {
   if (status === "error" || !roadmap) {
     return (
       <Card className="p-6">
-        <p className="text-sm text-themed-muted">
+        <p className="text-body-sm text-themed-muted">
           Could not load your onboarding checklist. Refresh to try again.
         </p>
         <button
           type="button"
           onClick={refresh}
-          className="mt-3 inline-flex h-9 items-center rounded-lg border border-themed px-3 text-sm font-medium text-themed-muted hover:text-themed"
+          className="mt-3 inline-flex h-9 items-center rounded-lg border border-themed px-3 text-control font-medium text-themed-muted transition-colors duration-state ease-state hover:text-themed"
         >
           Try again
         </button>
@@ -136,7 +136,7 @@ export function EditorOnboardingView() {
       {banner && (
         <div
           role="alert"
-          className="rounded-xl bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] px-4 py-3 text-sm font-medium text-[var(--color-success)]"
+          className="surface-card px-4 py-3 text-body-sm font-medium text-[var(--color-success)] shadow-[inset_2px_0_0_var(--color-success)]"
         >
           {banner}
         </div>
@@ -146,13 +146,14 @@ export function EditorOnboardingView() {
         <div className="mb-4 flex items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2">
             <MapIcon className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
-            <h1 className="truncate text-lg font-semibold text-themed">
-              Get set up as a Ripple editor
-            </h1>
+            {/* h2: /editor/onboarding owns the page h1. */}
+            <h2 className="truncate text-heading-3 text-themed">
+              Your checklist
+            </h2>
           </div>
           <span
             data-testid="editor-onboarding-pct"
-            className="shrink-0 text-sm font-bold tabular-nums text-themed"
+            className="shrink-0 font-mono text-body-sm font-semibold tabular-nums text-themed"
           >
             {roadmap.pct}%
           </span>
@@ -161,11 +162,11 @@ export function EditorOnboardingView() {
         <RoadmapJourneyTrack trail={roadmap.trail} />
 
         {roadmap.complete ? (
-          <p className="mt-4 text-sm font-medium text-[var(--color-success)]">
+          <p className="mt-4 text-body-sm font-medium text-[var(--color-success)]">
             You&apos;re all set: you can claim jobs from the marketplace.
           </p>
         ) : (
-          <p className="mt-4 text-sm text-themed-muted">
+          <p className="mt-4 text-body-sm text-themed-muted">
             Finish everything below before you can claim a job from the marketplace.
           </p>
         )}
@@ -190,7 +191,7 @@ export function EditorOnboardingView() {
           <DiscordLinkOutcome />
         </Suspense>
         {roadmap.discord.allowed ? (
-          <p className="text-sm text-themed-muted">
+          <p className="text-body-sm text-themed-muted">
             You&apos;re in the Ripple Discord. Your editor role and private
             channel are set up.
           </p>
@@ -278,9 +279,9 @@ function StepHeading({ title, done }: { title: string; done: boolean }) {
       ) : (
         <span className="h-4 w-4 shrink-0 rounded-full border border-themed" />
       )}
-      <h2 className={`text-lg font-semibold ${done ? "text-themed-dim line-through" : "text-themed"}`}>
+      <h3 className={`text-heading-3 ${done ? "text-themed-dim line-through" : "text-themed"}`}>
         {title}
-      </h2>
+      </h3>
     </div>
   );
 }

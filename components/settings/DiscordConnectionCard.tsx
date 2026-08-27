@@ -354,7 +354,17 @@ export function DiscordConnectionCardView({
   );
 }
 
-function DiscordConnectionCardInner() {
+/**
+ * WHERE THIS CARD LIVES, so the link round-trip comes back to it.
+ *
+ * Owner, 2026-08-27: *"joining the discord should be in their settings too"*.
+ * An EDITOR mounting this card at /editor/settings is CONFINED by middleware:
+ * both the callback's editor default (/editor/onboarding) and this component's
+ * own `/settings` param-strip would move them off the page they were on. One
+ * prop fixes both — it is appended to the start route (which allowlists it and
+ * signs it into the state) and used as the base for the param strip.
+ */
+function DiscordConnectionCardInner({ returnTo }: { returnTo: string }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const toast = useToast();
@@ -382,8 +392,8 @@ function DiscordConnectionCardInner() {
     const next = new URLSearchParams(searchParams?.toString() ?? "");
     next.delete("discord");
     const qs = next.toString();
-    router.replace(qs ? `/settings?${qs}` : "/settings", { scroll: false });
-  }, [router, searchParams]);
+    router.replace(qs ? `${returnTo}?${qs}` : returnTo, { scroll: false });
+  }, [router, searchParams, returnTo]);
 
   const load = useCallback(async () => {
     setIsLoading(true);
@@ -418,7 +428,8 @@ function DiscordConnectionCardInner() {
     // discord.com, which fetch() would follow into an opaque CORS failure.
     // The route mints the signed, session-bound state — the client never holds
     // or constructs it.
-    window.location.href = status?.startPath ?? DISCORD_LINK_START_PATH;
+    const start = status?.startPath ?? DISCORD_LINK_START_PATH;
+    window.location.href = `${start}?returnTo=${encodeURIComponent(returnTo)}`;
   };
 
   const handleDisconnect = async () => {
@@ -470,10 +481,13 @@ function DiscordConnectionCardInner() {
  * under a Suspense boundary. Keeping the boundary INSIDE this module means the
  * settings page mounts one tag and cannot forget it.
  */
-export function DiscordConnectionCard() {
+export function DiscordConnectionCard({
+  /** Default keeps every existing caller (app/settings/page.tsx) byte-identical. */
+  returnTo = "/settings",
+}: { returnTo?: string } = {}) {
   return (
     <Suspense fallback={null}>
-      <DiscordConnectionCardInner />
+      <DiscordConnectionCardInner returnTo={returnTo} />
     </Suspense>
   );
 }

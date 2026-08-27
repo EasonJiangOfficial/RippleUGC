@@ -130,6 +130,11 @@ describe("snowflake validation has exactly one owner (merge guard)", () => {
     expect(Object.keys(mod).sort()).toEqual([
       "createDiscordLinkState",
       "verifyDiscordLinkState",
+      // Added 2026-08-27 for the signed `returnTo` (owner: *"joining the
+      // discord should be in their settings too"* — an editor who connects
+      // from /editor/settings must come back there). Still not a snowflake
+      // predicate, which is what this guard is about.
+      "verifyDiscordLinkStatePayload",
     ]);
   });
 

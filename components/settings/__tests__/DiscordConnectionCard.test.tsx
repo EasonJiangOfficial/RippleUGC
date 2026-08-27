@@ -236,8 +236,28 @@ describe("DiscordConnectionCard behaviour", () => {
     await userEvent.click(btn);
     // A client-built discord.com URL would carry no state at all, and a fetch()
     // would follow the 302 into an opaque CORS failure.
-    expect(window.location.href).toBe("/api/oauth/discord/link");
+    //
+    // ⚠️ RE-EXPRESSED, NOT WEAKENED (owner 2026-08-27: *"joining the discord
+    // should be in their settings too"*). The card now also tells the start
+    // route WHERE THE PERSON WAS, because an editor mounting it at
+    // /editor/settings would otherwise be returned to /editor/onboarding by the
+    // callback's role default. The route ALLOWLISTS the value before signing it
+    // (see DISCORD_LINK_RETURN_PATHS), so it is a signed field with a closed set
+    // of values, not a redirect parameter. The route itself is unchanged, which
+    // is what this test is about.
+    expect(window.location.href).toBe(
+      "/api/oauth/discord/link?returnTo=%2Fsettings",
+    );
     expect(window.location.href).not.toMatch(/discord\.com/);
+  });
+
+  it("an editor mount returns to ITS OWN page, not the creator default", async () => {
+    stubFetch(() => NOT_LINKED);
+    render(<DiscordConnectionCard returnTo="/editor/settings" />);
+    await userEvent.click(await screen.findByTestId("discord-connect-button"));
+    expect(window.location.href).toBe(
+      "/api/oauth/discord/link?returnTo=%2Feditor%2Fsettings",
+    );
   });
 
   it("shows the outcome from ?discord= once, then strips the param", async () => {

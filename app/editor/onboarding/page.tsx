@@ -1,52 +1,75 @@
 "use client";
 
 /**
- * /editor/onboarding — the one screen a newly approved self-serve editor sees
- * before their queue opens.
+ * /editor/onboarding — THE EDITOR ONBOARDING PAGE.
  *
- * `requireEditor` 403s an APPROVED editor whose `onboardingCompletedAt` is null,
- * so every other /api/editor/* call this account makes is refused until the
- * button below is pressed. This page reads and writes the ONE route that is
- * exempt (`/api/editor/onboarding`).
+ * Owner, 2026-08-27, verbatim: *"right now theres not really an editor
+ * onboaridng, when they sign up to ripple just make them join the discrod"*,
+ * *"as an onboaridng step"*, and *"there should be an onboaridng page for
+ * editors too"*.
  *
- * ⚠️ AN EDITOR WITH NO `EditorProfile` — everyone seated by TeamInvite before
- * the table existed — is already complete. They can still open this page (it is
- * a plain /editor route) and it simply says so and offers the way back.
+ * ═══ TWO THINGS LIVE HERE, AND THEY ARE NOT THE SAME THING ═════════════════
+ *
+ *  1. THE BRIEF (top). The four read-and-confirm cards from
+ *     `app/editor/onboarding/steps.ts` — how work arrives, the round trip,
+ *     revisions, the bar. Real editor education, kept verbatim, NOT deleted.
+ *     Its button is the ONE write that clears `requireEditor`'s gate: that gate
+ *     403s an APPROVED editor whose `onboardingCompletedAt` is null, so until
+ *     it is pressed EVERY other /api/editor route is refused — including the
+ *     two the roadmap's own PayPal and tax cards call. That is why the brief is
+ *     ABOVE the roadmap and why the button is still here.
+ *
+ *  2. THE ROADMAP (below) — `EditorOnboardingView`, which was written for this
+ *     page and then never mounted by one. Discord → PayPal → tax, each step
+ *     built from a LIVE PREDICATE (`buildEditorOnboardingRoadmap`), never a
+ *     stored flag. It is the fact `claimEditRequest` refuses on and the fact
+ *     `app/editor/layout.tsx` locks the workspace on.
+ *
+ * The brief is now NON-BLOCKING MATERIAL: it stops being the completion
+ * predicate (that is `roadmap.complete`) while remaining the acknowledgement
+ * `requireEditor` reads. Two different gates, honestly separated.
+ *
+ * ⚠️ Discord is step ONE of the roadmap and stays step one — owner: *"when they
+ * sign up to ripple just make them join the discrod"*.
+ *
+ * The Discord OAuth callback lands editors HERE with `?discord=<status>`;
+ * `EditorOnboardingView` consumes all nine statuses and strips the param.
  */
 import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { CheckCircle2, ArrowRight } from "lucide-react";
+import { CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import type { EditorOnboardingStep } from "@/app/editor/onboarding/steps";
-
-const EDITOR_HOME = "/editor/dashboard";
-
-interface OnboardingSnapshot {
-  steps: EditorOnboardingStep[];
-  complete: boolean;
-}
+import { EditorOnboardingView } from "@/components/editor/EditorOnboardingView";
+import {
+  EDITOR_ONBOARDING_STEPS,
+  type EditorOnboardingStep,
+} from "@/app/editor/onboarding/steps";
 
 export default function EditorOnboardingPage() {
-  const router = useRouter();
-  const [snapshot, setSnapshot] = useState<OnboardingSnapshot | null>(null);
+  /** `null` while unknown — never assume "already acknowledged". */
+  const [acknowledged, setAcknowledged] = useState<boolean | null>(null);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
+  /**
+   * Bumped on a successful acknowledgement so `EditorOnboardingView` REMOUNTS
+   * and re-fetches. Its PayPal and tax cards call `requireEditor()` routes that
+   * were 403ing until this very moment, so without the remount the editor sits
+   * on two permanently empty cards after clearing the gate.
+   */
+  const [roadmapKey, setRoadmapKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch("/api/editor/onboarding");
-        const body = (await res.json()) as Partial<OnboardingSnapshot>;
-        if (!cancelled) {
-          setSnapshot({
-            steps: body.steps ?? [],
-            complete: body.complete === true,
-          });
-        }
+        const res = await fetch("/api/editor/onboarding", { cache: "no-store" });
+        const body = (await res.json()) as { acknowledged?: boolean };
+        if (!cancelled) setAcknowledged(body.acknowledged === true);
       } catch {
-        if (!cancelled) setSnapshot({ steps: [], complete: false });
+        // Unknown resolves to "not acknowledged": showing the button to
+        // somebody who does not need it costs one wasted click; hiding it from
+        // somebody who does costs them every /api/editor route.
+        if (!cancelled) setAcknowledged(false);
       }
     })();
     return () => {
@@ -54,102 +77,93 @@ export default function EditorOnboardingPage() {
     };
   }, []);
 
-  const finish = useCallback(async () => {
+  const acknowledge = useCallback(async () => {
     if (working) return;
     setWorking(true);
     setError("");
     try {
       const res = await fetch("/api/editor/onboarding", { method: "POST" });
       if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as {
-          error?: string;
-        } | null;
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
         setError(body?.error ?? "Something went wrong. Try again.");
         setWorking(false);
         return;
       }
-      router.replace(EDITOR_HOME);
+      setAcknowledged(true);
+      setRoadmapKey((k) => k + 1);
     } catch {
       setError("Something went wrong. Try again.");
-      setWorking(false);
     }
-  }, [router, working]);
-
-  if (!snapshot) {
-    return (
-      <div className="flex min-h-[60vh] items-center justify-center">
-        <RippleLoader variant="drop" label="Loading" />
-      </div>
-    );
-  }
-
-  if (snapshot.complete) {
-    return (
-      <div className="mx-auto w-full max-w-2xl px-4 py-10">
-        <div className="surface-card p-6 text-center">
-          <CheckCircle2
-            className="mx-auto mb-3 h-8 w-8 text-[var(--color-success)]"
-            aria-hidden="true"
-          />
-          <h1 className="text-body-sm text-themed">
-            You are all set
-          </h1>
-          <p className="mt-2 text-sm text-themed-muted">
-            Your onboarding is finished. Your queue is open.
-          </p>
-          <Button className="mt-5" onClick={() => router.replace(EDITOR_HOME)}>
-            Go to your dashboard
-          </Button>
-        </div>
-      </div>
-    );
-  }
+    setWorking(false);
+  }, [working]);
 
   return (
-    <div className="mx-auto w-full max-w-2xl px-4 py-10">
-      <h1 className="text-body-sm text-themed">
-        Before your first job
-      </h1>
-      <p className="mt-2 text-sm text-themed-muted">
-        Four short things. Read them once and your queue opens.
-      </p>
-
-      <ol className="mt-6 space-y-3">
-        {snapshot.steps.map((step, index) => (
-          <li key={step.id} className="surface-card p-5">
-            <div className="flex items-start gap-3">
-              <span
-                aria-hidden="true"
-                className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--surface-secondary)] text-xs font-medium text-themed-muted"
-              >
-                {index + 1}
-              </span>
-              <div>
-                <h2 className="text-caption text-themed">{step.title}</h2>
-                <p className="mt-1 text-sm leading-relaxed text-themed-muted">
-                  {step.body}
-                </p>
-              </div>
-            </div>
-          </li>
-        ))}
-      </ol>
-
-      {error ? (
-        <p role="alert" className="mt-4 text-sm text-[var(--color-danger)]">
-          {error}
+    <div className="mx-auto w-full max-w-2xl space-y-6 px-4 py-10">
+      <div>
+        <h1 className="text-heading-2 text-themed">Get set up as a Ripple editor</h1>
+        <p className="mt-2 text-body-sm text-themed-muted">
+          Read the four cards below, then finish the checklist. You can claim
+          jobs once the checklist is done.
         </p>
-      ) : null}
+      </div>
 
-      <Button
-        className="mt-6 w-full sm:w-auto"
-        onClick={finish}
-        isLoading={working}
-        data-testid="editor-onboarding-finish"
-      >
-        I have read this, open my queue
-        <ArrowRight className="ml-2 h-4 w-4" aria-hidden="true" />
-      </Button>
+      <section aria-label="How editing works at Ripple" className="space-y-3">
+        <ol className="space-y-3">
+          {EDITOR_ONBOARDING_STEPS.map((step: EditorOnboardingStep, index) => (
+            <li key={step.id} className="surface-card p-5">
+              <div className="flex items-start gap-3">
+                <span
+                  aria-hidden="true"
+                  className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--surface-secondary)] font-mono text-micro tabular-nums text-themed-muted"
+                >
+                  {index + 1}
+                </span>
+                <div className="min-w-0">
+                  <h2 className="text-caption text-themed">{step.title}</h2>
+                  <p className="mt-1 text-body-sm leading-relaxed text-themed-muted">
+                    {step.body}
+                  </p>
+                </div>
+              </div>
+            </li>
+          ))}
+        </ol>
+
+        {acknowledged === null ? (
+          <div className="flex justify-center py-4">
+            <RippleLoader variant="inline" label="Loading" size={20} />
+          </div>
+        ) : acknowledged ? (
+          <p
+            data-testid="editor-onboarding-acknowledged"
+            className="flex items-center gap-2 text-body-sm text-themed-muted"
+          >
+            <CheckCircle2
+              className="h-4 w-4 shrink-0 text-[var(--color-success)]"
+              aria-hidden="true"
+            />
+            You have read this.
+          </p>
+        ) : (
+          <>
+            {error ? (
+              <p role="alert" className="text-body-sm text-[var(--color-danger)]">
+                {error}
+              </p>
+            ) : null}
+            <Button
+              className="w-full sm:w-auto"
+              onClick={acknowledge}
+              isLoading={working}
+              data-testid="editor-onboarding-finish"
+            >
+              I have read this
+            </Button>
+          </>
+        )}
+      </section>
+
+      <EditorOnboardingView key={roadmapKey} />
     </div>
   );
 }

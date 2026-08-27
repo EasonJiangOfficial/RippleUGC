@@ -53,12 +53,20 @@ function sign(payload: string): string {
  * Throws when NEXTAUTH_SECRET is unset — the caller turns that into a 503
  * rather than starting a flow it cannot finish.
  */
-export function createDiscordLinkState(userId: string): string {
+export function createDiscordLinkState(
+  userId: string,
+  returnTo?: string | null,
+): string {
   const payload = JSON.stringify({
     p: PURPOSE,
     u: userId,
     n: randomBytes(8).toString("hex"),
     t: Date.now(),
+    // ⚠️ SIGNED, so the callback can trust it. See `DISCORD_LINK_RETURN_PATHS`
+    // in app/api/oauth/discord/link/route.ts: the START route allowlists the
+    // value before it is ever signed, so an open redirect is impossible even
+    // though the callback reads it verbatim.
+    ...(returnTo ? { r: returnTo } : {}),
   });
   const body = Buffer.from(payload, "utf8").toString("base64url");
   return `${body}.${sign(body)}`;
@@ -71,9 +79,25 @@ export function createDiscordLinkState(userId: string): string {
  * Constant-time signature compare; never throws on attacker-controlled input
  * (the value arrives as a raw query param from a browser redirect).
  */
+/**
+ * The whole verified payload. `returnTo` is where the person started the link
+ * from, when the start route signed one in — see `createDiscordLinkState`.
+ */
+export interface DiscordLinkStatePayload {
+  readonly userId: string;
+  readonly returnTo: string | null;
+}
+
+/** Back-compat shim: the userId alone. */
 export function verifyDiscordLinkState(
   state: string | null | undefined,
 ): string | null {
+  return verifyDiscordLinkStatePayload(state)?.userId ?? null;
+}
+
+export function verifyDiscordLinkStatePayload(
+  state: string | null | undefined,
+): DiscordLinkStatePayload | null {
   if (!state || typeof state !== "string") return null;
   const dot = state.lastIndexOf(".");
   if (dot === -1) return null;
@@ -96,12 +120,22 @@ export function verifyDiscordLinkState(
       p?: string;
       u?: string;
       t?: number;
+      r?: unknown;
     };
     if (parsed.p !== PURPOSE) return null;
     if (!parsed.u || typeof parsed.u !== "string") return null;
     if (typeof parsed.t !== "number") return null;
     if (Date.now() - parsed.t > STATE_TTL_MS) return null;
-    return parsed.u;
+    // A leading "/" and nothing else is not an allowlist — the START route is
+    // where the allowlist lives. This only refuses a value that could not have
+    // come from us at all (a protocol-relative "//evil.example" included).
+    const returnTo =
+      typeof parsed.r === "string" &&
+      parsed.r.startsWith("/") &&
+      !parsed.r.startsWith("//")
+        ? parsed.r
+        : null;
+    return { userId: parsed.u, returnTo };
   } catch {
     return null;
   }

@@ -1,17 +1,105 @@
 "use client";
 
 /**
- * The editor's side of the editing jobs list.
+ * /editor/jobs — EVERYTHING THE EDITOR HAS IN FLIGHT, in one place.
  *
- * It is a FETCH plus a heading. Every decision about order, badges, tint and
+ * ⛔ THE P0 THIS FIXES (2026-08-27): `EditorClaimedJobsPanel` and
+ * `EditorDeliveredJobsPanel` were exported by EditorMarketplaceBoard and
+ * RENDERED BY NOTHING. The board's own comment pointed at `/editor/queue`, a
+ * route that does not exist. So an editor claimed a job on the marketplace,
+ * the row vanished from the pool, and no surface anywhere could deliver it.
+ * Both panels are mounted here, and this is the first time either has rendered
+ * in production.
+ *
+ * THREE SECTIONS, ONE PAGE, in the order work moves through them:
+ *   1. Assigned jobs      `EditTask` rows from /api/editor/jobs.
+ *   2. Marketplace jobs   `EditRequest` rows this editor CLAIMED. Deliver here.
+ *   3. Delivered by you   terminal, collapsed by default, last.
+ *
+ * ⚠️ TWO TRANSPORTS, ON PURPOSE, AND NEITHER IS NEW. `/api/editor/jobs` (below)
+ * and `useEditorRequests()` (EditorMarketplaceView.tsx) read two genuinely
+ * different models — see EditorClaimedJobsPanel's docblock for why they must
+ * not share a row renderer. `useEditorRequests` is REUSED, not re-written, so
+ * this page and the marketplace quote ONE payload; two independent reads of
+ * the same endpoint is exactly how the two surfaces reported different numbers
+ * for one fact before.
+ *
+ * ⚠️ THE CAPACITY NUMBER IS THE SERVER'S, NEVER `claimed.length`. The bucket is
+ * scope-filtered and page-capped; the cap counts every CLAIMED row with this
+ * editor's id on it, in scope or out. Deriving "N of 6" from the list would
+ * make this page MORE PERMISSIVE than the server. It is read-only here —
+ * `CapacityStrip` stays on the marketplace, because it is a constraint on
+ * CLAIMING and claiming happens there.
+ *
+ * The assigned half is a FETCH plus a heading. Every decision about order, badges, tint and
  * plain-time lines belongs to `EditingJobsList` and `lib/editing/jobs-list.ts`,
  * shared with the creator's `/editing`. If this file ever grows a rule about
  * what a state means, that rule is in the wrong place: the two surfaces drifting
  * apart is precisely what the shared component exists to prevent.
  */
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { EditingJobsList } from "@/components/editing/EditingJobsList";
+import { PageHeader } from "@/components/ui/PageHeader";
+import {
+  EditorClaimedJobsPanel,
+  EditorDeliveredJobsPanel,
+} from "@/components/editor/EditorMarketplaceBoard";
+import { useEditorRequests } from "@/components/editor/EditorMarketplaceView";
 import type { EditingJobRow } from "@/lib/editing/jobs-list";
+import { useEditorOnboardingRoadmap } from "@/components/editor/useEditorOnboardingRoadmap";
+import { AutoEditGateNoticeBody } from "@/components/discord/AutoEditGateNotice";
+
+/**
+ * THE DISCORD WARNING, ON THE PAGE THE EDITOR IS ON EVERY DAY.
+ *
+ * Owner, 2026-08-27, verbatim: *"also the editor should get a warning to
+ * connect to the ripple disocrd if they havent, it shoudl show a button to
+ * connect discord becuase requesting payment and talking about other stuff will
+ * happen through discord"*.
+ *
+ * ═══ NOTHING IS REBUILT ════════════════════════════════════════════════════
+ * The gate object is `roadmap.discord` — the SAME `EditorPayoutDiscordGate`
+ * the onboarding roadmap's step 1 and `/editor/settings` read — and it renders
+ * through the SAME `AutoEditGateNoticeBody`. One component and one gate means
+ * the three surfaces can never say different things about the same editor.
+ *
+ * ⚠️ SILENT ON `indeterminate` — `userActionable === false` means the answer is
+ * about OUR bot (misconfigured / rate limited / unreachable), not about this
+ * editor. A warning strip that appears because our Discord bot fell over is a
+ * support ticket, not a nudge, and the editor can do nothing about it. It is
+ * also silent while the roadmap is loading or errored: same fail-open rule as
+ * `app/editor/layout.tsx`'s lock.
+ */
+function EditorDiscordWarning() {
+  const { status, roadmap, refresh } = useEditorOnboardingRoadmap();
+  if (status !== "ready" || roadmap === null) return null;
+  const gate = roadmap.discord;
+  if (gate.allowed || !gate.userActionable) return null;
+
+  return (
+    <div
+      data-testid="editor-jobs-discord-warning"
+      className="surface-card p-4 shadow-[inset_2px_0_0_var(--color-warning)]"
+    >
+      {/* The gate's own sentence and its own CTA — never a second copy. The
+          CTA is a plain anchor inside the body: /api/oauth/discord/link answers
+          a 302 to discord.com, which fetch() would follow into an opaque CORS
+          failure. */}
+      <AutoEditGateNoticeBody gate={gate} onRetry={refresh} className="border-0 bg-transparent p-0 shadow-none" />
+      <p className="mt-3 text-control text-themed-dim">
+        Payment requests and everything else run through Discord.{" "}
+        <Link
+          href="/editor/onboarding"
+          className="font-medium text-[var(--link)] underline-offset-2 hover:underline"
+        >
+          Finish your setup
+        </Link>
+        .
+      </p>
+    </div>
+  );
+}
 
 /**
  * WHAT THIS EDITOR MAY DO TO THIS ROW, and nothing beyond it.
@@ -215,16 +303,45 @@ export function EditorJobsView() {
     };
   }, [load]);
 
-  return (
-    <div className="space-y-4" data-testid="editor-jobs-page">
-      <div>
-        <h1 className="text-heading-3 text-themed">Jobs</h1>
-        <p className="mt-1 max-w-prose text-body-sm text-themed-muted">
-          Every job your clients have sent you, with the ones waiting on you at
-          the top.
-        </p>
-      </div>
+  const {
+    queue,
+    loading: requestsLoading,
+    loadError: requestsError,
+    onDeliver,
+    onLoadAssets,
+    onLoadPerformance,
+    refresh: refreshRequests,
+  } = useEditorRequests();
 
+  const capacity = queue?.capacity;
+  const claimed = queue?.claimed ?? [];
+  const delivered = queue?.delivered ?? [];
+
+  return (
+    <div className="flex w-full flex-col gap-8" data-testid="editor-jobs-page">
+      <EditorDiscordWarning />
+      {/* ONE heading size across every editor page. This hand-rolled a
+          `text-heading-3` h1 while /editor/marketplace and /editor/orgs used
+          `PageHeader`'s `text-heading-1` — three sizes across five pages. */}
+      <PageHeader
+        title="Jobs"
+        description="Everything you have in flight. Assigned client work first, then the marketplace jobs you claimed, then what you have already handed back."
+        actions={
+          capacity ? (
+            <span
+              data-testid="editor-jobs-capacity"
+              className="font-mono text-label uppercase tabular-nums text-themed-muted"
+            >
+              {capacity.activeClaims} of {capacity.maxActiveClaims} active jobs
+            </span>
+          ) : undefined
+        }
+      />
+
+      <section className="flex flex-col gap-3">
+        <h2 className="font-mono text-label uppercase text-themed-muted">
+          Assigned jobs <span className="tabular-nums">({rows.length})</span>
+        </h2>
       <EditingJobsList
         viewer="EDITOR"
         rows={rows}
@@ -241,6 +358,28 @@ export function EditorJobsView() {
         renderRowActions={(row) => (
           <RowActions row={row} onDone={() => void load("refresh")} />
         )}
+      />
+      </section>
+
+      {/* The claimed marketplace jobs. This panel owns its own slide-out and
+          the whole three-hop delivery flow; it only needs the rows, the
+          server's capacity, and the transport callbacks. */}
+      <EditorClaimedJobsPanel
+        rows={claimed}
+        capacity={capacity}
+        loading={requestsLoading}
+        loadError={requestsError}
+        onDeliver={onDeliver}
+        onLoadAssets={onLoadAssets}
+        onRefresh={refreshRequests}
+      />
+
+      {/* Terminal, collapsed by default, LAST — its own docblock specifies
+          exactly this, and it renders nothing at all when empty. */}
+      <EditorDeliveredJobsPanel
+        rows={delivered}
+        onLoadPerformance={onLoadPerformance}
+        onRefresh={refreshRequests}
       />
     </div>
   );

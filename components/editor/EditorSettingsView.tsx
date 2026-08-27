@@ -18,6 +18,17 @@
  * docblock). This page is the confined surface's own settings home,
  * `/editor/settings`, inside the gate, not a bypass of it.
  *
+ * ═══ DISCORD LIVES HERE TOO (owner, 2026-08-27) ═════════════════════════
+ * Verbatim: *"joining the discord should be in their settings too"*. It is the
+ * SAME `DiscordConnectionCard` that has been mounted ungated at
+ * app/settings/page.tsx — connect / connected-with-name-and-date / two-step
+ * disconnect / all nine `?discord=` callback statuses — not a second editor
+ * copy of any of it. `returnTo` is what keeps the round-trip on this page:
+ * without it the callback's editor default lands them on /editor/onboarding
+ * and the card's own param strip walks them to /settings, which middleware
+ * bounces. It sits ABOVE Notifications because it gates claiming and getting
+ * paid, and a mail preference does not.
+ *
  * ═══ SCOPE IS DELIBERATELY TIGHT ════════════════════════════════════════
  * Only Notifications exists today (Task 2's `emailOnNewJobs` toggle). The
  * page is structured — one Card-shaped section per concern, stacked in a
@@ -33,7 +44,11 @@
  */
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Settings } from "lucide-react";
+import { DiscordConnectionCard } from "@/components/settings/DiscordConnectionCard";
 import { EditorNotificationsCard } from "@/components/settings/EditorNotificationsCard";
+
+/** This page's own path. See the docblock — the link round-trip returns here. */
+const EDITOR_SETTINGS_PATH = "/editor/settings";
 
 export function EditorSettingsView() {
   return (
@@ -41,8 +56,9 @@ export function EditorSettingsView() {
       <PageHeader
         icon={Settings}
         title="Settings"
-        description="Manage your editor notification preferences."
+        description="Your Discord connection and your notification preferences."
       />
+      <DiscordConnectionCard returnTo={EDITOR_SETTINGS_PATH} />
       <EditorNotificationsCard />
     </div>
   );

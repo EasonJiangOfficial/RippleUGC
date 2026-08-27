@@ -25,7 +25,7 @@ const prismaMock = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 
-import { GET as START } from "../route";
+import { GET as START_HANDLER } from "../route";
 import { GET as CALLBACK } from "../callback/route";
 import { createDiscordLinkState } from "@/lib/discord/link-state";
 import { createBrandOAuthState } from "@/lib/messaging/oauth-state";
@@ -71,7 +71,49 @@ afterEach(() => {
   }
 });
 
+/**
+ * The start route now reads `?returnTo=` off the request (owner 2026-08-27:
+ * *"joining the discord should be in their settings too"* — an editor who
+ * connects from /editor/settings must come back to /editor/settings, not to the
+ * callback's hard-coded editor default). So it takes the `NextRequest` Next has
+ * always passed it. Every pre-existing assertion is UNCHANGED; this shim only
+ * supplies the argument the signature now names.
+ */
+const START = (returnTo?: string) =>
+  START_HANDLER(
+    new NextRequest(
+      returnTo === undefined
+        ? "https://test.local/api/oauth/discord/link"
+        : `https://test.local/api/oauth/discord/link?returnTo=${encodeURIComponent(returnTo)}`,
+    ),
+  );
+
 describe("GET /api/oauth/discord/link — starting the flow", () => {
+  /**
+   * ⚠️ THE ALLOWLIST IS THE ONLY THING BETWEEN A SIGNED `returnTo` AND AN OPEN
+   * REDIRECT. The callback trusts the value BECAUSE it was allowlisted before
+   * it was signed. If these two ever go green with an arbitrary path, the
+   * callback is a redirector.
+   */
+  it("signs an ALLOWLISTED returnTo into the state", async () => {
+    const url = new URL(locationOf((await START("/editor/settings")) as NextResponse));
+    const { verifyDiscordLinkStatePayload } = await import("@/lib/discord/link-state");
+    expect(verifyDiscordLinkStatePayload(url.searchParams.get("state"))).toMatchObject({
+      userId: "user-1",
+      returnTo: "/editor/settings",
+    });
+  });
+
+  it("DROPS a returnTo that is not on the allowlist", async () => {
+    for (const evil of ["https://evil.example", "//evil.example", "/admin", "/editor/settings/../../x"]) {
+      const url = new URL(locationOf((await START(evil)) as NextResponse));
+      const { verifyDiscordLinkStatePayload } = await import("@/lib/discord/link-state");
+      expect(
+        verifyDiscordLinkStatePayload(url.searchParams.get("state"))?.returnTo,
+      ).toBeNull();
+    }
+  });
+
   it("requests ONLY the identify scope", async () => {
     const res = await START();
     const url = new URL(locationOf(res as NextResponse));
