@@ -338,7 +338,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
         <div className="space-y-4">
           {/* Community Name */}
           <div>
-            <label className="text-sm text-themed-muted mb-1.5 block">
+            <label className="text-body-sm text-themed-muted mb-1.5 block">
               Community Name
             </label>
             <Input
@@ -353,7 +353,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
 
           {/* Contact Name */}
           <div>
-            <label className="text-sm text-themed-muted mb-1.5 block">
+            <label className="text-body-sm text-themed-muted mb-1.5 block">
               Contact Name
             </label>
             <Input
@@ -368,7 +368,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
 
           {/* Website URL */}
           <div>
-            <label className="text-sm text-themed-muted mb-1.5 block">
+            <label className="text-body-sm text-themed-muted mb-1.5 block">
               Website URL
             </label>
             <Input
@@ -385,7 +385,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
               (requireBrandOwner) regardless of org kind, unlike the rest of
               this card's fields (leader-wide on the community route). */}
           <div>
-            <label className="flex items-center gap-2 text-sm text-themed-muted mb-1.5">
+            <label className="flex items-center gap-2 text-body-sm text-themed-muted mb-1.5">
               Community Logo
               {disabled && <OwnerOnlyBadge />}
             </label>
@@ -416,15 +416,15 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
                 </div>
               </label>
               <div className="flex-1">
-                <p className="text-sm text-themed-muted">
+                <p className="text-body-sm text-themed-muted">
                   JPEG, PNG, or WebP. Transparent PNG recommended.
                 </p>
-                <p className="text-xs text-themed-dim mt-1">
+                <p className="text-caption text-themed-muted mt-1">
                   Works with any shape: icon marks, wordmarks, or combination
                   logos. The sidebar scales your logo to fit 32px height with
                   unlimited width, so horizontal wordmarks display correctly.
                 </p>
-                <p className="text-xs text-themed-dim mt-1">
+                <p className="text-caption text-themed-muted mt-1">
                   Recommended: at least 256px on the longest side. Max 10 MB.
                 </p>
                 {settings.brandLogo && (
@@ -433,7 +433,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
                     onClick={handleLogoDelete}
                     disabled={disabled}
                     title={disabled ? OWNER_ONLY_TITLE : undefined}
-                    className="mt-2 text-xs text-[var(--color-danger)] hover:text-[color-mix(in_srgb,var(--color-danger)_80%,var(--foreground))] disabled:opacity-50 disabled:hover:text-[var(--color-danger)] disabled:cursor-not-allowed"
+                    className="mt-2 text-control text-[var(--color-danger)] hover:text-[color-mix(in_srgb,var(--color-danger)_80%,var(--foreground))] disabled:opacity-50 disabled:hover:text-[var(--color-danger)] disabled:cursor-not-allowed"
                   >
                     Remove logo
                   </button>
@@ -466,7 +466,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {/* Primary Color */}
             <div>
-              <label className="text-sm text-themed-muted mb-1.5 block">
+              <label className="text-body-sm text-themed-muted mb-1.5 block">
                 Primary Color
               </label>
               <div className="flex items-center gap-3">
@@ -486,14 +486,14 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
                     setColors({ ...colors, primary: e.target.value })
                   }
                   placeholder="#0a66ed"
-                  className="font-mono text-sm"
+                  className="font-mono text-mono-data"
                 />
               </div>
             </div>
 
             {/* Secondary Color */}
             <div>
-              <label className="text-sm text-themed-muted mb-1.5 block">
+              <label className="text-body-sm text-themed-muted mb-1.5 block">
                 Secondary Color
               </label>
               <div className="flex items-center gap-3">
@@ -513,7 +513,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
                     setColors({ ...colors, secondary: e.target.value })
                   }
                   placeholder="#06B6D4"
-                  className="font-mono text-sm"
+                  className="font-mono text-mono-data"
                 />
               </div>
             </div>
@@ -521,7 +521,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
 
           {/* Page Background */}
           <div>
-            <label className="text-sm text-themed-muted mb-1.5 block">
+            <label className="text-body-sm text-themed-muted mb-1.5 block">
               Page Background
             </label>
             {colors.background ? (
@@ -540,7 +540,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
                     setColors({ ...colors, background: e.target.value })
                   }
                   placeholder="#0B1020"
-                  className="font-mono text-sm"
+                  className="font-mono text-mono-data"
                 />
                 <Button
                   size="sm"
@@ -555,12 +555,12 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
               <button
                 type="button"
                 onClick={() => setColors({ ...colors, background: "#0B1020" })}
-                className="w-full rounded-xl border border-dashed border-themed px-4 py-3 text-sm text-themed-muted hover:text-themed hover:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] transition-colors"
+                className="w-full rounded-xl border border-dashed border-themed px-4 py-3 text-control text-themed-muted hover:text-themed hover:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] transition-colors"
               >
                 + Use a custom background
               </button>
             )}
-            <p className="mt-1.5 text-xs text-themed-dim">
+            <p className="mt-1.5 text-caption text-themed-muted">
               Applies to every community page. Text and cards automatically
               adjust for contrast so everything stays readable.
             </p>
@@ -568,7 +568,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
 
           {/* Live Preview */}
           <div>
-            <label className="text-sm text-themed-muted mb-2 block">
+            <label className="text-body-sm text-themed-muted mb-2 block">
               Preview
             </label>
             <div
@@ -599,7 +599,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
               </div>
               {colors.background && (
                 <p
-                  className="mt-3 text-sm font-medium"
+                  className="mt-3 text-body-sm font-medium"
                   style={{ color: readableText(colors.background) }}
                 >
                   Sample heading and body text on your background.

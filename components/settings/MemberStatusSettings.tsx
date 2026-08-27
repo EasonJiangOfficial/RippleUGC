@@ -292,7 +292,7 @@ export function MemberStatusSettings({
             ))}
           </div>
         ) : (
-          <p className="text-sm text-themed-dim">
+          <p className="text-body-sm text-themed-muted">
             No statuses yet. Add one below (e.g. &quot;Onboarding&quot;,
             &quot;Active&quot;, &quot;Paused&quot;).
           </p>

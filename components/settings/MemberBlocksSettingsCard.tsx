@@ -150,7 +150,7 @@ export function MemberBlocksSettingsCard({
 
   const body = (
       <div className="space-y-3">
-        <p className="-mt-2 text-xs text-themed-dim">
+        <p className="-mt-2 text-caption text-themed-muted">
           Choose which blocks your team members see on the community page. Everything
           you switch off is withheld on the server, so the data never reaches
           their browser. It is not just hidden from view. A member always keeps
@@ -160,7 +160,7 @@ export function MemberBlocksSettingsCard({
         {inert && (
           <p
             data-testid="member-blocks-inert-note"
-            className="rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-xs text-themed-muted"
+            className="surface-secondary border border-themed px-3 py-2 text-caption text-themed-muted"
           >
             Your creators reach you through a UGC deal, which has its own
             leaderboard — there is no member view into a brand yet. These
@@ -171,7 +171,7 @@ export function MemberBlocksSettingsCard({
         {analyticsMasterOff && (
           <p
             data-testid="member-blocks-master-off-note"
-            className="rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-xs text-themed-muted"
+            className="surface-secondary border border-themed px-3 py-2 text-caption text-themed-muted"
           >
             Community analytics are switched off for team members under Member
             dashboard, so the analytics blocks below stay hidden whatever you set

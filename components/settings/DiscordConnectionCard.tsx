@@ -121,15 +121,15 @@ export function DiscordLinkCallbackNotice({
       data-status={notice.status}
       data-tone={notice.tone}
       role="status"
-      className={`rounded-lg border border-themed bg-[var(--surface-secondary)] p-3.5 ${TONE_EDGE[notice.tone]}`}
+      className={`surface-secondary border border-themed p-3.5 ${TONE_EDGE[notice.tone]}`}
     >
-      <p className="text-sm font-medium text-themed">{notice.title}</p>
-      <p className="mt-1 text-sm text-themed-muted">{notice.message}</p>
+      <p className="text-body-sm font-medium text-themed">{notice.title}</p>
+      <p className="mt-1 text-body-sm text-themed-muted">{notice.message}</p>
       {notice.retryLabel !== null && (
         <button
           type="button"
           onClick={onRetry}
-          className="mt-2.5 inline-flex min-h-9 items-center gap-1.5 rounded-md border border-themed px-2.5 text-sm text-themed transition-colors hover:bg-[var(--surface-hover)]"
+          className="mt-2.5 inline-flex min-h-9 items-center gap-1.5 rounded-md border border-themed px-2.5 text-control text-themed transition-colors hover:bg-[var(--surface-hover)]"
         >
           <DiscordIcon className="h-3.5 w-3.5" />
           {notice.retryLabel}
@@ -208,7 +208,7 @@ export function DiscordConnectionCardView({
         {isLoading ? (
           <div
             data-testid="discord-loading"
-            className="flex items-center gap-2 text-sm text-themed-dim"
+            className="flex items-center gap-2 text-body-sm text-themed-muted"
           >
             <RippleLoader
               variant="inline"
@@ -224,13 +224,13 @@ export function DiscordConnectionCardView({
             data-testid="discord-load-failed"
             className="flex flex-wrap items-center gap-3"
           >
-            <p className="text-sm text-themed-muted">
+            <p className="text-body-sm text-themed-muted">
               We could not read your Discord connection just now.
             </p>
             <button
               type="button"
               onClick={onReload}
-              className="inline-flex min-h-9 items-center rounded-md border border-themed px-2.5 text-sm text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed"
+              className="inline-flex min-h-9 items-center rounded-md border border-themed px-2.5 text-control text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed"
             >
               Try again
             </button>
@@ -239,15 +239,15 @@ export function DiscordConnectionCardView({
           <>
             <div
               data-testid="discord-linked-state"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-themed bg-[var(--surface-secondary)] p-3.5 shadow-[inset_2px_0_0_var(--color-success)]"
+              className="flex flex-wrap items-center justify-between gap-3 surface-secondary border border-themed p-3.5 shadow-[inset_2px_0_0_var(--color-success)]"
             >
               <div className="min-w-0">
-                <p className="text-sm font-medium text-themed">
+                <p className="text-body-sm font-medium text-themed">
                   {status?.discordUsername
                     ? `Connected as ${status.discordUsername}`
                     : "Discord account connected"}
                 </p>
-                <p className="mt-0.5 text-xs text-themed-dim">
+                <p className="mt-0.5 text-caption text-themed-muted">
                   {linkedAtLabel ? `Connected on ${linkedAtLabel}` : "Connected"}
                 </p>
               </div>
@@ -256,7 +256,7 @@ export function DiscordConnectionCardView({
                   type="button"
                   data-testid="discord-disconnect-button"
                   onClick={onStartDisconnect}
-                  className="inline-flex min-h-9 shrink-0 items-center rounded-md border border-themed px-2.5 text-sm text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed"
+                  className="inline-flex min-h-9 shrink-0 items-center rounded-md border border-themed px-2.5 text-control text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed"
                 >
                   Disconnect
                 </button>
@@ -268,7 +268,7 @@ export function DiscordConnectionCardView({
                 data-testid="discord-disconnect-confirm"
                 className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] p-3.5"
               >
-                <p className="text-sm font-medium text-themed">
+                <p className="text-body-sm font-medium text-themed">
                   Disconnect this Discord account?
                 </p>
                 {/* The HONEST consequence, and only the honest one. The Discord
@@ -278,13 +278,13 @@ export function DiscordConnectionCardView({
                     alert pings post to a server channel and are NOT keyed on
                     this link, so they keep arriving, and the copy says so
                     rather than letting the user guess the worst. */}
-                <p className="mt-1 text-sm text-themed-muted">
+                <p className="mt-1 text-body-sm text-themed-muted">
                   The Ripple bot in Discord will stop knowing who you are, so
                   /remind and /note will not work for you until you connect an
                   account again. Your daily digest and alert messages in Discord
                   are not affected, because those go to a whole channel.
                 </p>
-                <p className="mt-1 text-sm text-themed-muted">
+                <p className="mt-1 text-body-sm text-themed-muted">
                   Disconnecting also frees this Discord account, so you or
                   someone else can connect it to a Ripple account again.
                 </p>
@@ -294,7 +294,7 @@ export function DiscordConnectionCardView({
                     data-testid="discord-disconnect-confirm-button"
                     onClick={onConfirmDisconnect}
                     disabled={isDisconnecting}
-                    className="inline-flex min-h-9 items-center rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] px-2.5 text-sm text-[var(--color-danger)] transition-colors hover:bg-[color-mix(in_srgb,var(--color-danger)_25%,transparent)] disabled:opacity-50"
+                    className="inline-flex min-h-9 items-center rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] px-2.5 text-control text-[var(--color-danger)] transition-colors hover:bg-[color-mix(in_srgb,var(--color-danger)_25%,transparent)] disabled:opacity-50"
                   >
                     {isDisconnecting ? "Disconnecting..." : "Yes, disconnect"}
                   </button>
@@ -302,7 +302,7 @@ export function DiscordConnectionCardView({
                     type="button"
                     onClick={onCancelDisconnect}
                     disabled={isDisconnecting}
-                    className="inline-flex min-h-9 items-center rounded-md px-2.5 text-sm text-themed-muted transition-colors hover:text-themed disabled:opacity-50"
+                    className="inline-flex min-h-9 items-center rounded-md px-2.5 text-control text-themed-muted transition-colors hover:text-themed disabled:opacity-50"
                   >
                     Cancel
                   </button>
@@ -318,12 +318,12 @@ export function DiscordConnectionCardView({
                is the site telling the creator a feature is not switched on
                yet. Red for reassurance is backwards, and every false red
                spends the credibility the real ones need. */
-            className="rounded-lg border border-themed bg-[var(--surface-secondary)] p-3.5 shadow-[inset_2px_0_0_var(--border-strong)]"
+            className="surface-secondary border border-themed p-3.5 shadow-[inset_2px_0_0_var(--border-strong)]"
           >
-            <p className="text-sm font-medium text-themed">
+            <p className="text-body-sm font-medium text-themed">
               Discord connecting is not switched on yet
             </p>
-            <p className="mt-1 text-sm text-themed-muted">
+            <p className="mt-1 text-body-sm text-themed-muted">
               This site does not have its Discord app set up, so there is nothing
               to connect to yet. You did nothing wrong.
             </p>
@@ -333,7 +333,7 @@ export function DiscordConnectionCardView({
             data-testid="discord-not-connected"
             className="flex flex-wrap items-center justify-between gap-3"
           >
-            <p className="text-sm text-themed-muted">
+            <p className="text-body-sm text-themed-muted">
               Not connected. We only keep your Discord account id. We never post
               as you, and we do not store a Discord token. Private channels are
               created after you <JoinRippleServerLink />.
@@ -342,7 +342,7 @@ export function DiscordConnectionCardView({
               type="button"
               data-testid="discord-connect-button"
               onClick={onConnect}
-              className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md border border-themed px-3.5 text-sm font-medium text-themed transition-colors hover:bg-[var(--surface-hover)]"
+              className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md border border-themed px-3.5 text-control font-medium text-themed transition-colors hover:bg-[var(--surface-hover)]"
             >
               <DiscordIcon className="h-4 w-4" />
               Connect Discord

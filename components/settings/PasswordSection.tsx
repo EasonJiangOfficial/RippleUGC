@@ -92,7 +92,7 @@ export function PasswordSection() {
         )}
 
         <div>
-          <label className="text-sm text-themed-muted mb-1.5 block">
+          <label className="text-body-sm text-themed-muted mb-1.5 block">
             Current password
           </label>
           <Input
@@ -106,7 +106,7 @@ export function PasswordSection() {
         </div>
 
         <div>
-          <label className="text-sm text-themed-muted mb-1.5 block">
+          <label className="text-body-sm text-themed-muted mb-1.5 block">
             New password
           </label>
           <Input
@@ -121,7 +121,7 @@ export function PasswordSection() {
         </div>
 
         <div>
-          <label className="text-sm text-themed-muted mb-1.5 block">
+          <label className="text-body-sm text-themed-muted mb-1.5 block">
             Confirm new password
           </label>
           <Input

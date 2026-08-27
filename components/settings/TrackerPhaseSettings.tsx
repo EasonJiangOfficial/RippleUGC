@@ -204,7 +204,7 @@ export function TrackerPhaseSettings({
             ))}
           </div>
         ) : (
-          <p className="text-sm text-themed-dim">
+          <p className="text-body-sm text-themed-muted">
             No phases yet. Add one below (e.g. &quot;Onboarding&quot;,
             &quot;Ramping&quot;, &quot;Scaling&quot;).
           </p>

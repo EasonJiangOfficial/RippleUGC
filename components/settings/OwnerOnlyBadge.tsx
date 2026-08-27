@@ -26,7 +26,7 @@ export function OwnerOnlyBadge({ className }: { className?: string }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-full border border-themed px-2 py-0.5 text-[11px] font-medium text-themed-dim",
+        "inline-flex items-center gap-1 rounded-full border border-themed px-2 py-0.5 text-micro font-medium text-themed-muted",
         className,
       )}
     >

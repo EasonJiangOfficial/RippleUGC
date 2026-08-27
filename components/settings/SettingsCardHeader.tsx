@@ -96,7 +96,7 @@ export function SettingsCardHeader({
           {title}
         </h2>
         {description && (
-          <p className="mt-0.5 text-xs text-themed-dim">{description}</p>
+          <p className="mt-0.5 text-caption text-themed-muted">{description}</p>
         )}
       </div>
 

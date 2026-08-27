@@ -439,7 +439,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
         <div className={cn("space-y-4", disabled && "opacity-60")}>
           {/* Brand Name */}
           <div>
-            <label className="text-sm text-themed-muted mb-1.5 block">
+            <label className="text-body-sm text-themed-muted mb-1.5 block">
               Brand Name
             </label>
             <Input
@@ -455,7 +455,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
 
           {/* Contact Name */}
           <div>
-            <label className="text-sm text-themed-muted mb-1.5 block">
+            <label className="text-body-sm text-themed-muted mb-1.5 block">
               Contact Name
             </label>
             <Input
@@ -471,7 +471,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
 
           {/* Website URL */}
           <div>
-            <label className="text-sm text-themed-muted mb-1.5 block">
+            <label className="text-body-sm text-themed-muted mb-1.5 block">
               Website URL
             </label>
             <Input
@@ -487,7 +487,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
 
           {/* Logo Upload */}
           <div>
-            <label className="block text-sm text-themed-muted mb-1.5">
+            <label className="block text-body-sm text-themed-muted mb-1.5">
               Brand Logo
             </label>
             <div className="flex items-center gap-4">
@@ -517,15 +517,15 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                 </div>
               </label>
               <div className="flex-1">
-                <p className="text-sm text-themed-muted">
+                <p className="text-body-sm text-themed-muted">
                   JPEG, PNG, or WebP. Transparent PNG recommended.
                 </p>
-                <p className="text-xs text-themed-dim mt-1">
+                <p className="text-caption text-themed-muted mt-1">
                   Works with any shape: icon marks, wordmarks, or combination
                   logos. The sidebar scales your logo to fit 32px height with
                   unlimited width, so horizontal wordmarks display correctly.
                 </p>
-                <p className="text-xs text-themed-dim mt-1">
+                <p className="text-caption text-themed-muted mt-1">
                   Recommended: at least 256px on the longest side. Max 10 MB.
                 </p>
                 {settings.brandLogo && (
@@ -533,7 +533,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                     type="button"
                     onClick={handleLogoDelete}
                     disabled={disabled}
-                    className="mt-2 text-xs text-[var(--color-danger)] hover:text-[color-mix(in_srgb,var(--color-danger)_80%,var(--foreground))] disabled:opacity-50 disabled:hover:text-[var(--color-danger)] disabled:cursor-not-allowed"
+                    className="mt-2 text-control text-[var(--color-danger)] hover:text-[color-mix(in_srgb,var(--color-danger)_80%,var(--foreground))] disabled:opacity-50 disabled:hover:text-[var(--color-danger)] disabled:cursor-not-allowed"
                   >
                     Remove logo
                   </button>
@@ -545,7 +545,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
 
           {/* Description */}
           <div>
-            <label className="text-sm text-themed-muted mb-1.5 block">
+            <label className="text-body-sm text-themed-muted mb-1.5 block">
               Description
             </label>
             <textarea
@@ -554,7 +554,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
               onChange={(e) =>
                 setSettings({ ...settings, programDescription: e.target.value })
               }
-              className="glass-input w-full resize-none rounded-xl px-4 py-3 text-sm"
+              className="glass-input w-full resize-none rounded-xl px-4 py-3 text-body-sm"
               placeholder="Describe your program, goals, creator expectations..."
               disabled={disabled}
             />
@@ -562,7 +562,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
 
           {/* Default Hashtags */}
           <div>
-            <label className="text-sm text-themed-muted mb-1.5 block">
+            <label className="text-body-sm text-themed-muted mb-1.5 block">
               Default Hashtags
             </label>
             <Input
@@ -581,8 +581,8 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
               const overLimit = tagCount > 5;
               return (
                 <p
-                  className={`mt-1 text-xs ${
-                    overLimit ? "text-[var(--color-danger)]" : "text-themed-dim"
+                  className={`mt-1 text-caption ${
+                    overLimit ? "text-[var(--color-danger)]" : "text-themed-muted"
                   }`}
                 >
                   {tagCount}/5 hashtags · used on every creator post in this program
@@ -593,7 +593,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
 
           {/* Daily Video Target */}
           <div>
-            <label className="text-sm text-themed-muted mb-1.5 block">
+            <label className="text-body-sm text-themed-muted mb-1.5 block">
               Daily Video Target
             </label>
             <Input
@@ -658,7 +658,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {/* Primary Color */}
             <div>
-              <label className="text-sm text-themed-muted mb-1.5 block">
+              <label className="text-body-sm text-themed-muted mb-1.5 block">
                 Primary Color
               </label>
               <div className="flex items-center gap-3">
@@ -679,7 +679,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                     setColors({ ...colors, primary: e.target.value })
                   }
                   placeholder="#0a66ed"
-                  className="font-mono text-sm"
+                  className="font-mono text-mono-data"
                   disabled={disabled}
                 />
               </div>
@@ -687,7 +687,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
 
             {/* Secondary Color */}
             <div>
-              <label className="text-sm text-themed-muted mb-1.5 block">
+              <label className="text-body-sm text-themed-muted mb-1.5 block">
                 Secondary Color
               </label>
               <div className="flex items-center gap-3">
@@ -708,7 +708,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                     setColors({ ...colors, secondary: e.target.value })
                   }
                   placeholder="#06B6D4"
-                  className="font-mono text-sm"
+                  className="font-mono text-mono-data"
                   disabled={disabled}
                 />
               </div>
@@ -717,7 +717,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
 
           {/* Page Background */}
           <div>
-            <label className="text-sm text-themed-muted mb-1.5 block">
+            <label className="text-body-sm text-themed-muted mb-1.5 block">
               Page Background
             </label>
             {colors.background ? (
@@ -737,7 +737,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                     setColors({ ...colors, background: e.target.value })
                   }
                   placeholder="#0B1020"
-                  className="font-mono text-sm"
+                  className="font-mono text-mono-data"
                   disabled={disabled}
                 />
                 <Button
@@ -755,12 +755,12 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                 type="button"
                 onClick={() => setColors({ ...colors, background: "#0B1020" })}
                 disabled={disabled}
-                className="w-full rounded-xl border border-dashed border-themed px-4 py-3 text-sm text-themed-muted hover:text-themed hover:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] transition-colors disabled:cursor-not-allowed disabled:hover:text-themed-muted disabled:hover:border-themed"
+                className="w-full rounded-xl border border-dashed border-themed px-4 py-3 text-control text-themed-muted hover:text-themed hover:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] transition-colors disabled:cursor-not-allowed disabled:hover:text-themed-muted disabled:hover:border-themed"
               >
                 + Use a custom background
               </button>
             )}
-            <p className="mt-1.5 text-xs text-themed-dim">
+            <p className="mt-1.5 text-caption text-themed-muted">
               Applies to every brand page. Text and cards automatically adjust
               for contrast so everything stays readable.
             </p>
@@ -768,7 +768,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
 
           {/* Live Preview */}
           <div>
-            <label className="text-sm text-themed-muted mb-2 block">
+            <label className="text-body-sm text-themed-muted mb-2 block">
               Preview
             </label>
             <div
@@ -799,7 +799,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
               </div>
               {colors.background && (
                 <p
-                  className="mt-3 text-sm font-medium"
+                  className="mt-3 text-body-sm font-medium"
                   style={{ color: readableText(colors.background) }}
                 >
                   Sample heading and body text on your background.
@@ -869,7 +869,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
           action={disabled ? <OwnerOnlyBadge /> : undefined}
         />
 
-        <p className="text-sm text-themed-muted mb-4">
+        <p className="text-body-sm text-themed-muted mb-4">
           Permanently delete your brand account and all associated data including
           UGC deals, payment history, and creator relationships. This action cannot
           be undone.

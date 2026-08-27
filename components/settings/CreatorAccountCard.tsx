@@ -93,7 +93,7 @@ export function CreatorAccountCard() {
           <p className="text-body-sm font-medium text-themed">
             Also use this login as a creator
           </p>
-          <p className="text-xs text-themed-muted mt-0.5">
+          <p className="text-caption text-themed-muted mt-0.5">
             Film, post, and join UGC deals under this same account. You keep full
             brand access — this only adds the creator dashboard. Turning it off
             re-locks the creator pages and never deletes anything.

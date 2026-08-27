@@ -46,7 +46,7 @@ export function AudienceVisibilityCard({
           broken. */}
       <div
         data-testid="audience-visibility-note"
-        className="mb-3 space-y-1 text-xs text-themed-dim"
+        className="mb-3 space-y-1 text-caption text-themed-muted"
       >
         <p>
           <span className="font-medium text-themed">Creators</span>{" "}
@@ -81,7 +81,7 @@ export function AudienceVisibilityCard({
               data-testid={`audience-tab-${item.id}`}
               onClick={() => setTab(item.id)}
               className={cn(
-                "min-h-11 cursor-pointer px-4 py-2.5 text-sm font-medium transition-colors",
+                "min-h-11 cursor-pointer px-4 py-2.5 text-body-sm font-medium transition-colors",
                 selected
                   ? "border-b-2 border-[var(--color-primary)] text-themed"
                   : "border-b-2 border-transparent text-themed-muted hover:text-themed",

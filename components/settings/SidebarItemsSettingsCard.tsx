@@ -217,7 +217,7 @@ export function SidebarItemsSettingsCard({
           <p
             data-testid="settings-load-error"
             role="alert"
-            className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-danger)]"
+            className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-3 py-2 text-caption text-[var(--color-danger)]"
           >
             We could not load these settings, so saving is off: a save now
             would overwrite what is stored. Reload the page to try again.
@@ -225,8 +225,8 @@ export function SidebarItemsSettingsCard({
         )}
         <section data-testid="creators-navbar-items" className="space-y-2">
           <div>
-            <h3 className="text-sm font-semibold text-themed">Navbar items</h3>
-            <p className="mt-0.5 text-xs text-themed-dim">
+            <h3 className="text-body-sm font-semibold text-themed">Navbar items</h3>
+            <p className="mt-0.5 text-caption text-themed-muted">
               {matchCreatorSidebar
                 ? "The creator sidebar. Off hides that tab and stops its jobs and pages. Alerts is leader-only: set it on Team members."
                 : embedded
@@ -363,8 +363,8 @@ export function SidebarItemsSettingsCard({
         {embedded && (
         <section data-testid="creators-dashboard-cards" className="space-y-2">
           <div>
-            <h3 className="text-sm font-semibold text-themed">Dashboard</h3>
-            <p className="mt-0.5 text-xs text-themed-dim">
+            <h3 className="text-body-sm font-semibold text-themed">Dashboard</h3>
+            <p className="mt-0.5 text-caption text-themed-muted">
               Cards on the creator/org dashboard page, not the sidebar.
             </p>
           </div>

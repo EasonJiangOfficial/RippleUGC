@@ -82,21 +82,21 @@ export function EditorNotificationsCard() {
         <div className="p-2.5 rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] border border-themed text-[var(--color-primary)]">
           <Bell className="h-5 w-5" />
         </div>
-        <h2 className="text-lg font-semibold text-themed">Notifications</h2>
+        <h2 className="text-heading-3 text-themed">Notifications</h2>
       </div>
 
       {loadFailed ? (
-        <p className="text-sm text-themed-muted">
+        <p className="text-body-sm text-themed-muted">
           Could not load your notification preferences. Reload the page to try
           again.
         </p>
       ) : (
         <div className="flex items-center justify-between gap-4">
           <div>
-            <p className="text-sm font-medium text-themed">
+            <p className="text-body-sm font-medium text-themed">
               Email me when a new job is posted
             </p>
-            <p className="text-xs text-themed-muted mt-0.5">
+            <p className="text-caption text-themed-muted mt-0.5">
               One email per job, sent to every editor who can claim it. Turn
               this off to stop the emails and keep everything else the same.
             </p>

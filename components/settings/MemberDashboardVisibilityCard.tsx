@@ -251,7 +251,7 @@ export function MemberDashboardVisibilityCard({
     <p
       data-testid="settings-load-error"
       role="alert"
-      className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-danger)]"
+      className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-3 py-2 text-caption text-[var(--color-danger)]"
     >
       We could not load these settings, so saving is off: a save now would
       overwrite what is stored. Reload the page to try again.
@@ -263,7 +263,7 @@ export function MemberDashboardVisibilityCard({
         {loadErrorNote}
         <p
           data-testid="staff-owner-ungated-note"
-          className="text-xs text-themed-dim"
+          className="text-caption text-themed-muted"
         >
           Owners and managers are one group — switching an item off there
           hides it from your own sidebar too, and its pages stop opening.
@@ -273,7 +273,7 @@ export function MemberDashboardVisibilityCard({
         {inert && (
           <p
             data-testid="member-blocks-inert-note"
-            className="rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-xs text-themed-muted"
+            className="surface-secondary border border-themed px-3 py-2 text-caption text-themed-muted"
           >
             Your creators reach you through a UGC deal, which has its own
             leaderboard — there is no member view into a brand yet. These
@@ -296,7 +296,7 @@ export function MemberDashboardVisibilityCard({
                 data-testid={`staff-role-tab-${item.id}`}
                 onClick={() => setPickedRole(item.id)}
                 className={cn(
-                  "min-h-11 cursor-pointer px-4 py-2.5 text-sm font-medium transition-colors",
+                  "min-h-11 cursor-pointer px-4 py-2.5 text-body-sm font-medium transition-colors",
                   selected
                     ? "border-b-2 border-[var(--color-primary)] text-themed"
                     : "border-b-2 border-transparent text-themed-muted hover:text-themed",
@@ -310,8 +310,8 @@ export function MemberDashboardVisibilityCard({
 
         <section data-testid="team-navbar-items" className="space-y-2">
           <div>
-            <h3 className="text-sm font-semibold text-themed">Navbar</h3>
-            <p className="mt-0.5 text-xs text-themed-dim">
+            <h3 className="text-body-sm font-semibold text-themed">Navbar</h3>
+            <p className="mt-0.5 text-caption text-themed-muted">
               Org sidebar for this role. A VA can have Roadmap off while an
               editor still has it on. Alerts is leader-only — one switch
               hides it and stops alert jobs.
@@ -350,8 +350,8 @@ export function MemberDashboardVisibilityCard({
 
         <section data-testid="team-dashboard-cards" className="space-y-2">
           <div>
-            <h3 className="text-sm font-semibold text-themed">Dashboard</h3>
-            <p className="mt-0.5 text-xs text-themed-dim">
+            <h3 className="text-body-sm font-semibold text-themed">Dashboard</h3>
+            <p className="mt-0.5 text-caption text-themed-muted">
               Org dashboard cards for this role. Separate from creator cards.
             </p>
           </div>

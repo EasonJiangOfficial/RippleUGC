@@ -474,7 +474,7 @@ export function CreatorSettingsSections() {
         <div className="space-y-4">
           {/* Avatar */}
           <div>
-            <label className="text-sm text-themed-muted mb-1.5 block">Profile Picture</label>
+            <label className="text-body-sm text-themed-muted mb-1.5 block">Profile Picture</label>
             <div className="flex items-center gap-4">
               <div className="relative group">
                 {/* A dead avatar URL used to paint its ALT TEXT ("Profile")
@@ -512,7 +512,7 @@ export function CreatorSettingsSections() {
                 </label>
               </div>
               <div className="space-y-1">
-                <p className="text-xs text-themed-dim">
+                <p className="text-caption text-themed-muted">
                   JPEG, PNG, or WebP. Max 10 MB.
                 </p>
                 {profile?.image && (
@@ -529,7 +529,7 @@ export function CreatorSettingsSections() {
           </div>
 
           <div>
-            <label className="text-sm text-themed-muted mb-1.5 block">Name</label>
+            <label className="text-body-sm text-themed-muted mb-1.5 block">Name</label>
             <div className="flex gap-3">
               <Input
                 value={editName}
@@ -550,20 +550,20 @@ export function CreatorSettingsSections() {
           </div>
 
           <div>
-            <label className="text-sm text-themed-muted mb-1.5 block">Email</label>
+            <label className="text-body-sm text-themed-muted mb-1.5 block">Email</label>
             <div className="flex items-center gap-3 h-12 px-4 glass-input rounded-xl">
               <Mail className="h-4 w-4 text-themed-dim" />
-              <span className="text-sm text-themed-muted">{profile?.email}</span>
+              <span className="text-body-sm text-themed-muted">{profile?.email}</span>
             </div>
           </div>
 
           <div>
-            <label className="text-sm text-themed-muted mb-1.5 block">
+            <label className="text-body-sm text-themed-muted mb-1.5 block">
               Member since
             </label>
             <div className="flex items-center gap-3 h-12 px-4 glass-input rounded-xl">
               <CalendarDays className="h-4 w-4 text-themed-dim" />
-              <span className="text-sm text-themed-muted">
+              <span className="text-body-sm text-themed-muted">
                 {profile?.createdAt
                   ? format(new Date(profile.createdAt), "MMMM d, yyyy")
                   : "--"}
@@ -631,7 +631,7 @@ export function CreatorSettingsSections() {
 
         <div className="space-y-4">
           <div>
-            <label className="mb-1.5 block text-sm text-themed-muted">
+            <label className="mb-1.5 block text-body-sm text-themed-muted">
               Headline
             </label>
             <Input
@@ -640,28 +640,28 @@ export function CreatorSettingsSections() {
               onChange={(e) => setAboutHeadline(e.target.value)}
               placeholder="e.g. UGC creator for beauty & wellness brands"
             />
-            <p className="mt-1 text-right text-xs text-themed-dim tabular-nums">
+            <p className="mt-1 text-right font-mono text-mono-data tabular-nums text-themed-muted">
               {aboutHeadline.length}/160
             </p>
           </div>
 
           <div>
-            <label className="mb-1.5 block text-sm text-themed-muted">Bio</label>
+            <label className="mb-1.5 block text-body-sm text-themed-muted">Bio</label>
             <textarea
               value={aboutBio}
               maxLength={1000}
               rows={4}
               onChange={(e) => setAboutBio(e.target.value)}
               placeholder="A short description of who you are and the content you make."
-              className="glass-input w-full resize-y rounded-xl px-4 py-3 text-sm text-themed"
+              className="glass-input w-full resize-y rounded-xl px-4 py-3 text-body-sm text-themed"
             />
-            <p className="mt-1 text-right text-xs text-themed-dim tabular-nums">
+            <p className="mt-1 text-right font-mono text-mono-data tabular-nums text-themed-muted">
               {aboutBio.length}/1000
             </p>
           </div>
 
           {!aboutHeadline.trim() && !aboutBio.trim() && (
-            <p className="text-xs italic text-themed-dim">
+            <p className="text-caption italic text-themed-muted">
               Add a headline and bio so leaders know who you are at a glance.
             </p>
           )}
@@ -726,8 +726,8 @@ export function CreatorSettingsSections() {
 
         <div className="flex items-center justify-between">
           <div>
-            <p className="text-sm font-medium text-themed">Theme</p>
-            <p className="text-xs text-themed-muted mt-0.5">
+            <p className="text-body-sm font-medium text-themed">Theme</p>
+            <p className="text-caption text-themed-muted mt-0.5">
               Switch between light and dark mode.
             </p>
           </div>
@@ -761,8 +761,8 @@ export function CreatorSettingsSections() {
         <SettingsCardHeader icon={RotateCcw} title="Setup Guide" />
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-sm font-medium text-themed">Replay Setup Guide</p>
-            <p className="text-xs text-themed-muted mt-0.5">
+            <p className="text-body-sm font-medium text-themed">Replay Setup Guide</p>
+            <p className="text-caption text-themed-muted mt-0.5">
               Walk through the guided UGC deal setup again.
             </p>
           </div>
@@ -844,7 +844,7 @@ export function CreatorSettingsSections() {
               />
               {shownPlan}
             </span>
-            <span className="text-sm text-themed-muted">
+            <span className="text-body-sm text-themed-muted">
               {planIsAdmin
                 ? "Admin: unlimited access to all features."
                 : planIsLite
@@ -890,23 +890,23 @@ export function CreatorSettingsSections() {
         </div>
 
         <div className="mt-4 grid grid-cols-3 gap-4">
-          <div className="glass-input rounded-xl p-4 text-center">
-            <p className="text-2xl font-bold text-themed">
+          <div className="surface-secondary border border-themed p-4 text-center">
+            <p className="font-mono text-heading-2 font-bold tabular-nums text-themed">
               {profile?._count.campaigns ?? 0}
             </p>
-            <p className="text-xs text-themed-dim mt-1">UGC Deals</p>
+            <p className="mt-1 font-mono text-micro uppercase text-themed-muted">UGC Deals</p>
           </div>
-          <div className="glass-input rounded-xl p-4 text-center">
-            <p className="text-2xl font-bold text-themed">
+          <div className="surface-secondary border border-themed p-4 text-center">
+            <p className="font-mono text-heading-2 font-bold tabular-nums text-themed">
               {profile?._count.scheduledPosts ?? 0}
             </p>
-            <p className="text-xs text-themed-dim mt-1">Posts</p>
+            <p className="mt-1 font-mono text-micro uppercase text-themed-muted">Posts</p>
           </div>
-          <div className="glass-input rounded-xl p-4 text-center">
-            <p className="text-2xl font-bold text-themed">
+          <div className="surface-secondary border border-themed p-4 text-center">
+            <p className="font-mono text-heading-2 font-bold tabular-nums text-themed">
               {profile?._count.connectedAccounts ?? 0}
             </p>
-            <p className="text-xs text-themed-dim mt-1">Accounts</p>
+            <p className="mt-1 font-mono text-micro uppercase text-themed-muted">Accounts</p>
           </div>
         </div>
       </Card>
@@ -926,7 +926,7 @@ export function CreatorSettingsSections() {
         <SettingsCardHeader icon={Share2} title="Connected Accounts" />
 
         {accounts.length === 0 ? (
-          <p className="text-sm text-themed-dim">
+          <p className="text-body-sm text-themed-muted">
             No accounts connected yet.{" "}
             <a href={ACCOUNTS_SURFACE_PATH} className="text-[var(--link)] hover:underline">
               Connect one
@@ -960,7 +960,7 @@ export function CreatorSettingsSections() {
                   <p className="truncate text-sm font-medium text-themed">
                     {formatHandle(account.username || account.platformUserId)}
                   </p>
-                  <p className="truncate text-xs text-themed-dim">
+                  <p className="truncate text-caption text-themed-muted">
                     {/* Was charAt(0)+slice(1).toLowerCase(), which printed
                         "Tiktok" and "Youtube" on the owner's own settings
                         page. Brand casing is not derivable from the enum, so

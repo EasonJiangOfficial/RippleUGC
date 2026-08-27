@@ -45,10 +45,10 @@ export function EmailNotificationsCard({
       <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
         <div className="flex min-h-11 items-start justify-between gap-3 rounded-lg border border-themed px-2.5 py-2">
           <div>
-            <p className="text-sm font-medium text-themed">
+            <p className="text-body-sm font-medium text-themed">
               Email me when a post is successfully published
             </p>
-            <p className="text-xs text-themed-muted mt-0.5">
+            <p className="text-caption text-themed-muted mt-0.5">
               Sent once every target in a scheduled post lands live.
             </p>
           </div>
@@ -64,10 +64,10 @@ export function EmailNotificationsCard({
 
         <div className="flex min-h-11 items-start justify-between gap-3 rounded-lg border border-themed px-2.5 py-2">
           <div>
-            <p className="text-sm font-medium text-themed">
+            <p className="text-body-sm font-medium text-themed">
               Email me when a post fails to publish
             </p>
-            <p className="text-xs text-themed-muted mt-0.5">
+            <p className="text-caption text-themed-muted mt-0.5">
               Sent when at least one target fails or the post is only partially
               published.
             </p>
@@ -84,10 +84,10 @@ export function EmailNotificationsCard({
 
         <div className="flex min-h-11 items-start justify-between gap-3 rounded-lg border border-themed px-2.5 py-2">
           <div>
-            <p className="text-sm font-medium text-themed">
+            <p className="text-body-sm font-medium text-themed">
               Remind me to warm up my accounts before a post goes live
             </p>
-            <p className="text-xs text-themed-muted mt-0.5">
+            <p className="text-caption text-themed-muted mt-0.5">
               Sent about 5 minutes before a scheduled post publishes, listing the
               accounts to open and warm up first.
             </p>
@@ -104,10 +104,10 @@ export function EmailNotificationsCard({
 
         <div className="flex min-h-11 items-start justify-between gap-3 rounded-lg border border-themed px-2.5 py-2">
           <div>
-            <p className="text-sm font-medium text-themed">
+            <p className="text-body-sm font-medium text-themed">
               Performance check-ins and milestone celebrations
             </p>
-            <p className="text-xs text-themed-muted mt-0.5">
+            <p className="text-caption text-themed-muted mt-0.5">
               A weekly coaching email when your numbers dip, plus a congrats email
               when a post crosses a big view milestone.
             </p>

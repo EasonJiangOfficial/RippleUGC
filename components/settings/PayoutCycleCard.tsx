@@ -107,7 +107,7 @@ export function PayoutCycleCard() {
 
       <div className="space-y-4">
         <div>
-          <label className="text-sm text-themed-muted mb-1.5 block">
+          <label className="text-body-sm text-themed-muted mb-1.5 block">
             How often creators are paid
           </label>
           <select
@@ -115,7 +115,7 @@ export function PayoutCycleCard() {
             onChange={(e) =>
               setPayoutCadence(e.target.value as PayoutCadenceLabel)
             }
-            className="glass-input w-full px-4 py-2.5 text-sm rounded-xl sm:max-w-xs"
+            className="glass-input w-full px-4 py-2.5 text-body-sm rounded-xl sm:max-w-xs"
           >
             {PAYOUT_CADENCE_LABELS.map((label) => (
               <option key={label} value={label}>
@@ -123,7 +123,7 @@ export function PayoutCycleCard() {
               </option>
             ))}
           </select>
-          <p className="mt-1.5 text-xs text-themed-dim">
+          <p className="mt-1.5 text-caption text-themed-muted">
             Pay cycles automatically aggregate each creator&apos;s earnings into a
             payout on this schedule.
           </p>

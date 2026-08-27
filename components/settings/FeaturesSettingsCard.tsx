@@ -138,7 +138,7 @@ export function FeaturesSettingsCard({
       />
       <p
         data-testid="features-org-kill-note"
-        className="mb-3 text-xs text-themed-dim"
+        className="mb-3 text-caption text-themed-muted"
       >
         Org-wide kill for the whole org, not the Creators / Team members
         tabs. Off removes the product for everyone: nav, pages, emails, and
