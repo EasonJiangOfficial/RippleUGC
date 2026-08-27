@@ -64,12 +64,31 @@ describe("landing workflow strip — 'Coming Soon' Automated steps", () => {
     );
   });
 
-  it("the render gates its 'Coming Soon' label on the comingSoon flag, never hardcoding it", () => {
-    // One guard + one label per list, so two of each.
-    const guards = source.match(/\{"comingSoon" in item && item\.comingSoon \? \(/g);
-    expect(guards).toHaveLength(2);
-    const labels = source.match(/>Coming Soon<\/p>/g);
-    expect(labels).toHaveLength(2);
+  it("neither list renders the label at all — flag, guard and label are all gone", () => {
+    /**
+     * ⚠️ THIS CASE WAS INVERTED, AND ON PURPOSE.
+     *
+     * It used to require the render guard and the 9px label to be PRESENT
+     * (two of each) while the case above required the `comingSoon` flag to be
+     * ABSENT from the data — i.e. it pinned a branch that could never be taken
+     * and a string that could never render. That is not a guard, it is dead
+     * markup held in place by a test, and it directly contradicts both this
+     * file's own title and the owner directive it was written for
+     * (2026-08-08, with a screenshot of this strip: "in v2 remove commign soon
+     * from everything").
+     *
+     * The repo-wide ban is `__tests__/design/no-coming-soon.test.ts`, derived
+     * from the tree, which the surviving markup made red. This case now pins
+     * the same fact locally, so a revert of app/page.tsx fails HERE — next to
+     * the counts it has to agree with — rather than only in the tree scan.
+     */
+    expect(source).not.toMatch(/\{"comingSoon" in item && item\.comingSoon \? \(/);
+    expect(source).not.toMatch(/>Coming Soon<\/p>/);
+    expect(source).not.toContain("comingSoon");
+
+    // Guard the guard: the strip itself is still rendered, so "no label" is a
+    // removal rather than the whole section having been deleted.
+    expect(source).toContain('{ step: "Editing", icon: LayoutGrid, automated: true }');
   });
 
   it("Filming stays the sole non-automated ('You') step — matches the '5 of 6' stat copy", () => {

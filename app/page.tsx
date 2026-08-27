@@ -830,16 +830,20 @@ function ParallaxLayer({ children, speed = 0.05, className = "" }: { children: R
 }
 
 /* ─── Scroll-driven timeline (line + node activation) ────────────── */
-// "Editing" and "Warming Up Account" ship as "Automated" (owner-approved
-// small-UI batch, 2026-07-24) but aren't live yet — `comingSoon` keeps them
-// distinguishable from the genuinely-shipped automated steps (Finding
-// Inspiration, Posting, Tracking Payment) via a small label, without
-// splitting the chip/node-color logic that already keys off `automated`.
+// "Editing" and "Warming Up Account" used to carry a `comingSoon: true` flag
+// rendered as a 9px "Coming Soon" label UNDER the green "Automated" check —
+// one row claiming both "included and automated" and "not available yet".
+// Owner, 2026-08-08, with a screenshot of this exact strip: "in v2 remove
+// commign soon from everything". The flag, its render guard and the label are
+// gone from BOTH copies of this list (the desktop const below and the mobile
+// compact timeline further down); they stay "Automated" like the other four.
+// Guarded by __tests__/design/no-coming-soon.test.ts, which is derived from
+// the tree so no new file can reintroduce the string either.
 const TIMELINE_STEPS = [
   { step: "Finding Inspiration", icon: Sparkles, automated: true },
   { step: "Filming", icon: Play, automated: false },
-  { step: "Editing", icon: LayoutGrid, automated: true, comingSoon: true },
-  { step: "Warming Up Account", icon: Zap, automated: true, comingSoon: true },
+  { step: "Editing", icon: LayoutGrid, automated: true },
+  { step: "Warming Up Account", icon: Zap, automated: true },
   { step: "Posting", icon: CloudUpload, automated: true, note: "Doesn't affect views" },
   { step: "Tracking Payment", icon: DollarSign, automated: true },
 ];
@@ -955,9 +959,6 @@ function ScrollTimeline() {
                     style={{ transform: "scale(0)", opacity: 0, transition: "transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.3s ease" }}
                   >You</span>
                 )}
-                {"comingSoon" in item && item.comingSoon ? (
-                  <p className="mt-1 text-[9px] font-medium text-gray-400">Coming Soon</p>
-                ) : null}
                 {"note" in item && item.note ? (
                   <p className="mt-1.5 text-[10px] text-gray-500">{item.note}</p>
                 ) : null}
@@ -1623,8 +1624,8 @@ export default function LandingPage() {
                 {[
                   { step: "Finding Inspiration", icon: Sparkles, automated: true },
                   { step: "Filming", icon: Play, automated: false },
-                  { step: "Editing", icon: LayoutGrid, automated: true, comingSoon: true },
-                  { step: "Warming Up Account", icon: Zap, automated: true, comingSoon: true },
+                  { step: "Editing", icon: LayoutGrid, automated: true },
+                  { step: "Warming Up Account", icon: Zap, automated: true },
                   { step: "Posting", icon: CloudUpload, automated: true, note: "Doesn't affect views" },
                   { step: "Tracking Payment", icon: DollarSign, automated: true },
                 ].map((item) => {
@@ -1642,9 +1643,6 @@ export default function LandingPage() {
                       </div>
                       <div className="flex flex-col min-w-0">
                         <p className={`text-sm font-medium ${item.automated ? "text-gray-900" : "text-gray-400"}`}>{item.step}</p>
-                        {"comingSoon" in item && item.comingSoon ? (
-                          <p className="text-[9px] font-medium text-gray-400 mt-0.5">Coming Soon</p>
-                        ) : null}
                         {"note" in item && item.note ? (
                           <p className="text-[10px] text-gray-500 mt-0.5">{item.note}</p>
                         ) : null}
