@@ -144,12 +144,20 @@ describe("the destination is a page, and it honours the link", () => {
   const read = (rel: string) =>
     readFileSync(path.join(process.cwd(), rel), "utf8");
 
-  it("/editing still resolves — it redirects instead of 404ing", () => {
+  it("/editing still resolves — it is never deleted", () => {
     // Old links are in inboxes and in pre-deploy Stripe success_urls; they
     // cannot be recalled, so the route may not simply be deleted.
+    //
+    // ⚠️ WHAT IT RESOLVES TO CHANGED. This used to assert a `redirect(` to
+    // /posts/create, from the 2026-08-08 ruling that retired the standalone
+    // board. Production has since RE-PORTED the board as a real page
+    // (app/editing/page.tsx, "everything this creator has sent to their
+    // editor"), gated server-side by `requireEditingAccess`. The property this
+    // case actually protects — the URL still resolves, and it is access-gated
+    // rather than open — is asserted against that page.
     const source = read("app/editing/page.tsx");
-    expect(source).toMatch(/redirect\(/);
-    expect(source).toMatch(/\/posts\/create/);
+    expect(source).toMatch(/export default async function \w+/);
+    expect(source).toMatch(/requireEditingAccess\(\)/);
   });
 
   it("Auto Poster reads the ?post= parameter the link sets", () => {

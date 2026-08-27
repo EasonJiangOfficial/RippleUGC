@@ -13,9 +13,14 @@
  * failure lib/team/seat-conflict.ts refuses to create, and this preference is
  * the other half of making its platform-org carve-out safe.
  *
- * The `brandTeamMember.findFirst` mock is WHERE-RESPECTING over a small
+ * The `brandTeamMember.findMany` mock is WHERE-RESPECTING over a small
  * in-memory table, so the preference is exercised as a query rather than
  * asserted as a call shape.
+ *
+ * ⚠️ `requireEditor` used to run TWO `findFirst` queries (platform-excluded,
+ * then unfenced). It now runs ONE `findMany` and picks the primary seat in
+ * memory — same contract, one round trip. The mock below moved with it; the
+ * assertions did not change.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -28,7 +33,7 @@ interface Seat {
 }
 
 const state = vi.hoisted(() => ({ seats: [] as Seat[] }));
-const seatFindFirst = vi.hoisted(() => vi.fn());
+const seatFindMany = vi.hoisted(() => vi.fn());
 
 vi.mock("next-auth", () => ({
   getServerSession: vi.fn(async () => ({ user: { id: "ed-1" } })),
@@ -39,7 +44,8 @@ vi.mock("@/lib/admin/effective-user", () => ({
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    brandTeamMember: { findFirst: seatFindFirst },
+    brandTeamMember: { findMany: seatFindMany },
+    editorProfile: { findUnique: vi.fn(async () => null) },
     // No assignments in these fixtures — the acting ORG is what is under test.
     editorAssignment: { findMany: vi.fn(async () => []) },
   },
@@ -53,28 +59,31 @@ const BRAND = "org-brand";
 beforeEach(() => {
   vi.clearAllMocks();
   state.seats = [];
-  seatFindFirst.mockImplementation(
+  seatFindMany.mockImplementation(
     async ({
       where,
     }: {
       where: {
         userId?: string;
         role?: { in?: string[] };
-        brand?: { isPlatformOrg?: boolean };
+        brandId?: string;
       };
-    }) => {
-      const hits = state.seats
+    }) =>
+      state.seats
         .filter(
           (s) =>
             (where.userId === undefined || s.userId === where.userId) &&
             (where.role?.in === undefined || where.role.in.includes(s.role)) &&
-            // The whole point of the first query — honoured, not ignored.
-            (where.brand?.isPlatformOrg === undefined ||
-              s.isPlatformOrg === where.brand.isPlatformOrg),
+            (where.brandId === undefined || s.brandId === where.brandId),
         )
-        .sort((a, b) => a.invitedAt.getTime() - b.invitedAt.getTime());
-      return hits[0] ? { brandId: hits[0].brandId, role: hits[0].role } : null;
-    },
+        // `orderBy: [{ invitedAt: "asc" }, { id: "asc" }]` — oldest first, which
+        // is what the OLDEST-seat case below relies on.
+        .sort((a, b) => a.invitedAt.getTime() - b.invitedAt.getTime())
+        .map((s) => ({
+          brandId: s.brandId,
+          role: s.role,
+          brand: { isPlatformOrg: s.isPlatformOrg },
+        })),
   );
 });
 
