@@ -332,7 +332,12 @@ describe("POST /api/posts/batch-plan — the trial's 5-post budget", () => {
       }),
     );
 
-    expect(res.status).toBe(201); // 201 Created — the route's settled contract
+    // 200, not 201: the route settled on the 200-family success shape during
+    // the 2026-08-26 catch-up reconciliation (57 V2 cases pin it, and the live
+    // caller reads `res.ok`). The PROPERTY here is untouched — a videoless
+    // shell is still planned for a used-up trial, because it has never metered
+    // on any create path.
+    expect(res.status).toBe(200);
     expect(store.rows).toHaveLength(2);
     expect(store.rows.every((r) => !r.videoId)).toBe(true);
   });

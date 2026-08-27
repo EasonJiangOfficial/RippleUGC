@@ -1524,6 +1524,62 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       );
     }
 
+    // ── AN OVERSIZED BATCH IS REFUSED WHOLE, NOT TRUNCATED ─────────────────
+    //
+    // ⛳ OWNER RULING, 2026-08-26 — asked truncate-vs-refuse, the answer was
+    // "Do A": refuse the whole batch. The restored V2 route truncated instead
+    // ("plan what fits, refuse extras per item"), which reads reasonable and is
+    // NOT safe here.
+    //
+    // Why truncating is the unsafe half, and it is not a style question: the
+    // rows this route mints ALREADY CARRY their `videoId`, and the PATCH that
+    // later promotes such a row to publishable gates on `if (videoId &&
+    // !post.videoId)` — structurally skipped by a row that arrived with its
+    // video attached. So every row admitted past the trial's five is a free
+    // post on Ripple's posting partnership that no later gate can catch.
+    //
+    // The QUANTITY is the point. A yes/no gate at 4/5 used would admit all
+    // fifty; `shortfallPosts` tells the creator exactly how far over they are.
+    //
+    // ⚠️ REPLAYS ARE EXCLUDED BEFORE MEASURING. A retry of a partly-committed
+    // batch must not be re-counted against the budget, or each attempt would
+    // get poorer than the last and a retry could never converge. This repeats
+    // the loop's own idempotency read for videoed items only; the duplicate
+    // read is deliberate, because the refusal has to happen BEFORE any write
+    // and the loop's copy happens after.
+    if (
+      videoedIndices.length > 0 &&
+      allowance.remaining > 0 &&
+      Number.isFinite(trialAllowance.limit) &&
+      trialAllowance.remaining > 0
+    ) {
+      let newVideoed = 0;
+      for (const index of videoedIndices) {
+        const item = items[index]!;
+        const prior =
+          (await readBatchOperation(
+            batchOperationKey("batch-plan", userId!, batchRunId, item.ref),
+          )) ??
+          (await findBatchOperation({
+            flow: "batch-plan",
+            userId: userId!,
+            batchRunId,
+            ref: item.ref,
+          }));
+        if (!prior) newVideoed += 1;
+      }
+      if (newVideoed > trialAllowance.remaining) {
+        return NextResponse.json(
+          {
+            error: trialPostBudgetExtraReason(trialAllowance.remaining),
+            shortfallPosts: newVideoed - trialAllowance.remaining,
+            upgradeRequired: true,
+          },
+          { status: 409 },
+        );
+      }
+    }
+
     // ── Create, one row at a time, each failure its own ────────────────────
     const outcomes: BatchOutcome[] = [];
     // Unique-per-row sortOrder offset, same convention as the draft route and
