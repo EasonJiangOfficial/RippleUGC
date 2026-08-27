@@ -13,6 +13,10 @@ const mocks = vi.hoisted(() => ({
   guardAdminImpersonation: vi.fn(),
   blockIfCommunityOrg: vi.fn(),
   prisma: {
+    // Read by `refuseHiddenNavFeature` (lib/org/nav-feature-guard.ts), which
+    // POST calls before the impersonation guard. Not part of what this file
+    // pins — stubbed to the visible/fail-open shape so the guard is a no-op.
+    user: { findUnique: vi.fn() },
     campaign: { findFirst: vi.fn() },
     brandMembership: { findFirst: vi.fn() },
     payment: { create: vi.fn(), findFirst: vi.fn() },
@@ -57,6 +61,7 @@ beforeEach(() => {
     teamRole: "OWNER",
     error: null,
   });
+  mocks.prisma.user.findUnique.mockResolvedValue({ hiddenNavItems: [] });
   mocks.guardAdminImpersonation.mockResolvedValue(null);
   mocks.blockIfCommunityOrg.mockResolvedValue(null);
   mocks.prisma.campaign.findFirst.mockResolvedValue({ id: "camp-1" });

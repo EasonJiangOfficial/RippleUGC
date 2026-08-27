@@ -125,7 +125,10 @@ describe("a BOOSTED campaign is admin-connected", () => {
     mocks.prisma.campaign.findFirst.mockResolvedValue(null); // not this user's
     const res = await call();
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: "Campaign not found" });
+    // "UGC Deal" is the user-facing term everywhere the UI speaks (c3c7ac552);
+    // the code still calls it a campaign. Still the exact, single-key neutral
+    // refusal — "not yours" must stay indistinguishable from "does not exist".
+    expect(await res.json()).toEqual({ error: "UGC Deal not found" });
   });
 
   it("an ARCHIVED boosted campaign still attaches — it is not admin-controlled", async () => {

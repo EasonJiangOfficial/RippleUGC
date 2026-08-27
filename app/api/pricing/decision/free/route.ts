@@ -51,9 +51,7 @@ import {
   isVaManagedCreator,
 } from "@/lib/va/managed-creator";
 import { needsTrialDecision } from "@/lib/trial-gate";
-import { EFFECTIVE_PLAN_SELECT } from "@/lib/plan";
-import { cancelStripeSubscription, isRealStripeSubscriptionId } from "@/lib/plan";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { EFFECTIVE_PLAN_SELECT, isRealStripeSubscriptionId } from "@/lib/plan";
 import { routeHandler } from "@/lib/api/json-boundary";
 
 async function postHandler() {
@@ -70,12 +68,34 @@ async function postHandler() {
     // EFFECTIVE_PLAN_SELECT, so the row carries the trial post budget the gate
     // reads. A hand-listed subset would drop it and read as "trial unspent",
     // turning every legitimate downgrade into a 409.
-    select: EFFECTIVE_PLAN_SELECT,
+    // …plus MANAGED_CREATOR_SELECT, which the managed-creator refusal below
+    // reads. `isVaManagedCreator` fails CLOSED on a row that omits it, so a
+    // missing field would silently let a rostered creator self-downgrade.
+    select: { ...EFFECTIVE_PLAN_SELECT, ...MANAGED_CREATOR_SELECT },
   });
   if (!user) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
 
+
+  // A MANAGED (rostered) creator is done-for-you — never self-serve. Owner
+  // directive (2026-07-10), originally phrased against the ULTRA tier: a managed
+  // creator may be downgraded ONLY from the admin side. Self-downgrading here
+  // would strand their in-production content. Refuse BEFORE any mutation, with a
+  // non-leaking message that routes the creator to their operator.
+  //
+  // Spec Q17 deleted the tier; MEMBERSHIP carries the directive, because "their
+  // content is in production with staff" is what it was ever really about. See
+  // lib/va/managed-creator.ts.
+  if (isVaManagedCreator(user)) {
+    return NextResponse.json(
+      {
+        error:
+          "Your plan is managed by your RippleUGC operator and can't be changed here. Please contact your operator to make changes to your plan.",
+      },
+      { status: 409 },
+    );
+  }
 
   // ⚠️ A REAL STRIPE SUBSCRIPTION IS REFUSED OUTRIGHT — BEFORE ANY MUTATION.
   //
@@ -113,10 +133,6 @@ async function postHandler() {
       { error: "No pending trial decision for this account." },
       { status: 409 },
     );
-  }
-
-  if (isRealStripeSubscriptionId(user.stripeSubscriptionId)) {
-    await cancelStripeSubscription(userId!);
   }
 
   await prisma.user.update({

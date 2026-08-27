@@ -117,7 +117,7 @@ describe("POST /api/campaigns/[id]/accounts (move between campaigns)", () => {
     expect(json.id).toBe("acct-1");
     expect(json.campaignId).toBe("camp-new");
     expect(json.warnings).toHaveLength(1);
-    expect(json.warnings[0]).toContain("Stale Same-Campaign Creators");
+    expect(json.warnings[0]).toContain("stale Same-Campaign Creators");
     expect(mocks.reconcileBrandInspiration).toHaveBeenCalledWith("brand-old");
   });
 

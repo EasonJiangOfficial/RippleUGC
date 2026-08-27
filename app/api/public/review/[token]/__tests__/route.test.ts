@@ -118,6 +118,10 @@ describe("GET — the public payload", () => {
         platforms: [],
         scheduledAt: null,
         reference: null,
+        // Added 2026-08-15. A BOOLEAN — "will Approve debit the creator" —
+        // never an amount or a plan. `premiumRail` on the row is read only to
+        // derive it and is never serialized. See PublicReviewView#approveSpendsCredits.
+        approveSpendsCredits: false,
       },
     });
   });

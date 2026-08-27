@@ -49,7 +49,21 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
 
-  if (user.plan === "MAX" && user.stripeSubscriptionId?.startsWith("sub_")) {
+  // ⚠️ THE PLAN NAME IS NOT PART OF THIS QUESTION. This read
+  // `user.plan === "MAX" && …startsWith("sub_")`, so a user already paying for
+  // PRO failed the first conjunct, passed the guard, and got a SECOND Stripe
+  // subscription — $149 + $349 a month, billed at the same time. Nothing could
+  // clean it up either: the cleanup paths key off the single
+  // `stripeSubscriptionId` on the row, so the orphan is invisible to every
+  // automated path.
+  //
+  // The only question a checkout route may ask is "does this user ALREADY hold
+  // a real Stripe subscription", and `isRealStripeSubscriptionId` (lib/plan.ts)
+  // is the one authority for it — the same helper /decision/free uses, and the
+  // same call in all three checkout routes. Its `sub_` prefix keeps the
+  // `admin-override` / `dual-account-max` sentinels out of the way, so a comped
+  // account can still buy a plan.
+  if (isRealStripeSubscriptionId(user.stripeSubscriptionId)) {
     if (!user.trialDecisionMade) {
       await prisma.user.update({
         where: { id: userId! },
