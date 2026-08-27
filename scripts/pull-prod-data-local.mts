@@ -192,8 +192,10 @@ for (const table of ordered) {
   }
   if (!rows.length) continue;
 
-  let copied = 0;
-  let skipped = 0;
+  // Sanitise once, up front, so the batch path and the per-row fallback can
+  // never disagree about what a row contains.
+  const prepared: Record<string, unknown>[] = [];
+  const seedHash = table === "User" ? await bcrypt.hash(LOCAL_PASSWORD, 10) : null;
   for (const raw of rows) {
     const row: Record<string, unknown> = { ...raw };
     for (const n of names) {
@@ -202,32 +204,67 @@ for (const table of ordered) {
         blanked.add(`${table}.${n}`);
       }
     }
-    if (table === "User" && !row.passwordHash) {
-      row.passwordHash = await bcrypt.hash(LOCAL_PASSWORD, 10);
-    }
+    if (table === "User" && !row.passwordHash) row.passwordHash = seedHash;
+    prepared.push(row);
+  }
 
-    const placeholders = names
-      .map((n, i) => {
-        const c = cols.find((x) => x.column_name === n)!;
-        return c.data_type === "USER-DEFINED" ? `$${i + 1}::"${c.udt_name}"` : `$${i + 1}`;
-      })
-      .join(", ");
+  const cast = (n: string, i: number) => {
+    const c = cols.find((x) => x.column_name === n)!;
+    return c.data_type === "USER-DEFINED" ? `$${i}::"${c.udt_name}"` : `$${i}`;
+  };
+
+  let copied = 0;
+  let skipped = 0;
+
+  // ⛳ BATCHED, WITH A PER-ROW FALLBACK.
+  //
+  // One INSERT per row across 149 tables did not finish inside two minutes.
+  // Batching is ~100x fewer round trips, but a batch is all-or-nothing: one row
+  // with a missing parent would drop the other 499. So a failed CHUNK is retried
+  // row-by-row, which is the only part that pays the old cost, and only for the
+  // chunks that actually contain a bad row.
+  const CHUNK = 500;
+  for (let start = 0; start < prepared.length; start += CHUNK) {
+    const chunk = prepared.slice(start, start + CHUNK);
+    const values: unknown[] = [];
+    const tuples = chunk.map((row) => {
+      const ph = names.map((n) => {
+        values.push(row[n]);
+        return cast(n, values.length);
+      });
+      return `(${ph.join(", ")})`;
+    });
     try {
       await local.$executeRawUnsafe(
-        `INSERT INTO "${table}" (${quoted}) VALUES (${placeholders})
+        `INSERT INTO "${table}" (${quoted}) VALUES ${tuples.join(", ")}
          ON CONFLICT DO NOTHING`,
-        ...names.map((n) => row[n]),
+        ...values,
       );
-      copied++;
+      copied += chunk.length;
     } catch {
-      // A missing parent, or a unique clash with a locally-seeded row. Neither
-      // is worth aborting a 167-table copy for.
-      skipped++;
+      for (const row of chunk) {
+        const ph = names.map((n, i) => cast(n, i + 1)).join(", ");
+        try {
+          await local.$executeRawUnsafe(
+            `INSERT INTO "${table}" (${quoted}) VALUES (${ph})
+             ON CONFLICT DO NOTHING`,
+            ...names.map((n) => row[n]),
+          );
+          copied++;
+        } catch {
+          // A missing parent, or a unique clash with a locally-seeded row.
+          // Neither is worth aborting a 149-table copy for.
+          skipped++;
+        }
+      }
     }
   }
   totalRows += copied;
   totalSkipped += skipped;
-  if (copied || skipped) perTable.push({ table, copied, skipped });
+  if (copied || skipped) {
+    perTable.push({ table, copied, skipped });
+    console.log(`  ${table}: ${copied} copied${skipped ? `, ${skipped} skipped` : ""}`);
+  }
 }
 
 perTable.sort((a, b) => b.copied - a.copied);
