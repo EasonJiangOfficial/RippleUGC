@@ -36,11 +36,17 @@ import { useEffect, useMemo } from "react";
 import { useSession } from "next-auth/react";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  Building2,
+  FolderOpen,
+  GraduationCap,
   LayoutDashboard,
   ListChecks,
+  Map as MapIcon,
+  Settings as SettingsIcon,
+  Store,
   UserCog,
-  FolderOpen,
   Video,
+  Wallet,
 } from "lucide-react";
 import {
   AccessCheckFailedCard,
@@ -86,15 +92,48 @@ function isOnboardingLockExempt(pathname: string | null): boolean {
 
 const EDITOR_HOME = "/editor/dashboard";
 
+/**
+ * ⚠️ MERGE REPAIR (v2/catchup). Production's nav (Dashboard / Jobs / Resources
+ * / Group calls) replaced V2's wholesale, which ORPHANED six routes that the
+ * merge kept on disk: /editor/marketplace, /editor/orgs, /editor/earnings,
+ * /editor/roadmap, /editor/course and /editor/settings. Withdrawal and
+ * marketplace EMAILS still deep-link to /editor/earnings and
+ * /editor/marketplace (lib/email/editor-*.ts), so an editor could be sent to a
+ * page they had no way to reach from inside the app. This is the UNION of both
+ * navs, minus the one entry that is genuinely gone:
+ *
+ * TOMBSTONE — "Queue" (`/editor/queue`, the ULTRA EditTask pool) is NOT here
+ * and must not come back. It was deleted with the Ultra plan in #1376
+ * ("Remove the ULTRA plan and the Ultra editor pool"); `lib/editor/pool.ts`
+ * went with it. Same for "Overall" (`/editor/overall` is a redirect only).
+ */
 const EDITOR_NAV = [
   { name: "Dashboard", href: EDITOR_HOME, icon: LayoutDashboard },
   // The editor's half of the shared editing jobs list (owner, 2026-08-23). It
   // sits second because it is the work, and the dashboard is the report.
   { name: "Jobs", href: "/editor/jobs", icon: ListChecks },
+  // The charged EditRequest pool an editor claims from.
+  { name: "Marketplace", href: "/editor/marketplace", icon: Store },
+  // Editor-initiated "join a brand or community" — the mirror of the
+  // org-initiated invite link. See app/editor/orgs/page.tsx.
+  { name: "Join a team", href: "/editor/orgs", icon: Building2 },
+  // Owner 2026-08-09 ("have them input their paypal email though"): the
+  // editor's own balance + payout destination + withdrawal ask.
+  { name: "Earnings", href: "/editor/earnings", icon: Wallet },
+  // Owner: "For the roadmap allow me to change the editor roadmap and admin
+  // ... this is for ripple editors obviously".
+  { name: "Roadmap", href: "/editor/roadmap", icon: MapIcon },
+  // Reference/onboarding material, not daily work — after every job-board and
+  // money entry, and after Roadmap (another reference entry).
+  { name: "Course", href: "/editor/course", icon: GraduationCap },
   // Org content the editor maintains for the org that employs them (owner
   // directive 2026-08-19) — the SAME library and builder the leader uses.
   { name: "Resources", href: "/editor/resources", icon: FolderOpen },
   { name: "Group calls", href: "/editor/recorded-calls", icon: Video },
+  // LAST page link, deliberately: settings is meta to the workspace, not
+  // reference material for it — but still before the clients block, which
+  // assigneeNavPosition="bottom" renders after ALL of EDITOR_NAV.
+  { name: "Settings", href: "/editor/settings", icon: SettingsIcon },
 ] as const;
 
 export default function EditorLayout({ children }: { children: React.ReactNode }) {

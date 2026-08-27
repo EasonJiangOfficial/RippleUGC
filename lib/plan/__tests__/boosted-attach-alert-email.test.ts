@@ -24,6 +24,10 @@ const { prismaMock, sendDigestMock, sendCriticalMock, sendWarnDigestMock } =
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
+// `sendPersistentWarnDigest` is the SEPARATE persistent-WARN escalation added
+// by #1416 — a different mail than the CRITICAL/ERROR health digest this file
+// is about. It is stubbed so the module loads; the assertions below still pin
+// that the CRITICAL/ERROR digest itself never carries a WARN row.
 vi.mock("@/lib/email/admin-alerts", () => ({
   sendHealthAlertDigest: sendDigestMock,
   sendCriticalAlert: sendCriticalMock,
@@ -86,7 +90,10 @@ function callSiteSeverity(): "ERROR" | "CRITICAL" {
 }
 
 beforeEach(() => {
-  prismaMock.systemAlert.findMany.mockReset();
+  // Default `[]` so the persistent-WARN pass (a THIRD findMany, after the
+  // CRITICAL and ERROR ones) has something to read in tests that only queue
+  // the first two.
+  prismaMock.systemAlert.findMany.mockReset().mockResolvedValue([]);
   prismaMock.systemAlert.count.mockReset().mockResolvedValue(0);
   prismaMock.systemAlert.updateMany.mockReset().mockResolvedValue({ count: 0 });
   sendDigestMock

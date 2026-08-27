@@ -55,6 +55,12 @@ vi.mock("@/lib/admin/use-admin-impersonation", () => ({
 vi.mock("@/lib/editor/session", () => ({
   sessionIsEditor: () => true,
   sessionIsHeadEditor: () => false,
+  // STALE-MOCK REPAIR (v2/catchup): the layout now gates the org-owner
+  // seat-preview admission on the canonical staff-role list
+  // (`isPreviewingRole(previewRole, EDITOR_STAFF_ROLES)`). A mock that omits
+  // it makes the module throw on import rather than fail a check — nothing
+  // about the lock under test changed.
+  EDITOR_STAFF_ROLES: ["EDITOR", "HEAD_EDITOR"],
 }));
 
 vi.mock("@/components/layout/WorkspaceShell", () => ({

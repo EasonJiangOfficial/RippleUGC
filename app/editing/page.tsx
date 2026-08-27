@@ -13,6 +13,7 @@
  */
 import type { Metadata } from "next";
 import { requireEditingAccess } from "@/app/editing/require-editing-access";
+import { redirectIfLiteEditingLocked } from "@/lib/editor/require-lite-editing";
 import { EditingQueueView } from "@/components/creator-editing/EditingQueueView";
 
 export const metadata: Metadata = {
@@ -21,6 +22,18 @@ export const metadata: Metadata = {
 };
 
 export default async function EditingPage() {
+  // TWO gates, and they answer different questions. MERGE REPAIR (v2/catchup):
+  // the plan gate was lost when this page was rebuilt on ScheduledPost, so a
+  // Lite/FREE creator with an assigned editor reached the surface their plan
+  // does not include.
+  //
+  //   1. PLAN — `redirectIfLiteEditingLocked` (the SAME guard /auto-edit runs):
+  //      PRO/MAX, or a live boosted campaign, unlock editing. Lite/FREE go to
+  //      billing. It has to run FIRST: "your plan does not include this" is a
+  //      different, more useful answer than being bounced to the planner.
+  //   2. RELATIONSHIP — `requireEditingAccess`: an assigned editor, or a job
+  //      already in flight, and the creator's own auto-editing switch.
+  await redirectIfLiteEditingLocked();
   await requireEditingAccess();
   return <EditingQueueView />;
 }

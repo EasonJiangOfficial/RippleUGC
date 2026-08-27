@@ -48,6 +48,11 @@ vi.mock("@/lib/prisma", () => ({
     editorProfile: { findUnique: vi.fn(async () => null) },
     // No assignments in these fixtures — the acting ORG is what is under test.
     editorAssignment: { findMany: vi.fn(async () => []) },
+    // The onboarding gate reads this. No profile row = "seated by TeamInvite
+    // before the table existed", which is every editor working today and is
+    // never blocked. See `editorOnboardingBlocks`.
+    editorProfile: { findUnique: vi.fn(async () => null) },
+    user: { findUnique: vi.fn(async () => null) },
   },
 }));
 

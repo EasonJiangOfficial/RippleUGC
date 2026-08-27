@@ -131,7 +131,12 @@ const SPINNER_RENDER_ALLOWLIST = [
     "app/brand/creators/[id]/page.tsx",
     "app/brand/payments/page.tsx",
     "app/campaigns/join/page.tsx",
-    "app/community-view/[communityId]/MemberLeaderboardClient.tsx",
+    // REMOVED 2026-08-26 (the list may only shrink, and this is it shrinking):
+    // app/community-view/[communityId]/MemberLeaderboardClient.tsx and
+    // components/editor/DriveFoldersCard.tsx both call RippleLoader directly
+    // now — `origin/main` had already migrated them — so neither renders
+    // <Spinner at all and an entry here would be the stale allowlist this
+    // guard's last test exists to catch.
     "app/community/creators/[id]/page.tsx",
     "app/community/view/[creatorId]/page.tsx",
     "app/community/view/[creatorId]/ViewAsCreatorClient.tsx",
@@ -167,7 +172,6 @@ const SPINNER_RENDER_ALLOWLIST = [
     "components/community/OpportunityApplicationsPanel.tsx",
     "components/creator/ConnectPayoutsCard.tsx",
     "components/creator/PayoutInfoCard.tsx",
-    "components/editor/DriveFoldersCard.tsx",
     "components/editor/EditorManager.tsx",
     "components/inspiration/AddToPlannerSlideout.tsx",
     "components/marketplace/InboxClient.tsx",

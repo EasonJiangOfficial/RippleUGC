@@ -308,7 +308,7 @@ export default function JoinCampaignWizardPage() {
         const masterId = search.get("master");
         if (!masterId) {
           if (!stale()) {
-            setErrorMessage("No campaign was specified to join.");
+            setErrorMessage("No UGC deal was specified to join.");
             setPhase("error");
           }
           return;
@@ -329,7 +329,7 @@ export default function JoinCampaignWizardPage() {
             kind: "error" as const,
             message:
               err instanceof DOMException && err.name === "AbortError"
-                ? "Timed out waiting for the campaign to load. Check your connection and retry."
+                ? "Timed out waiting for the UGC deal to load. Check your connection and retry."
                 : "Couldn't reach the server. Check your connection and retry.",
           };
         }
@@ -444,7 +444,7 @@ export default function JoinCampaignWizardPage() {
         // to the error card, never leave `phase` on "loading" forever.
         if (!stale()) {
           setErrorMessage(
-            "Couldn't load this campaign. Refresh and try again.",
+            "Couldn't load this UGC deal. Refresh and try again.",
           );
           setPhase("error");
         }
@@ -465,12 +465,16 @@ export default function JoinCampaignWizardPage() {
   useEffect(() => {
     if (startedRef.current) return;
     startedRef.current = true;
+    // NO unmount-cancel/abort here, deliberately. `startedRef` already makes
+    // this preview run exactly once, so React's dev double-invoke (mount ->
+    // cleanup -> mount) never starts a second attempt. A cleanup that bumped
+    // `loadGenerationRef` (or aborted the controller) would therefore silence
+    // the ONLY attempt: the in-flight response would see `stale()` and set no
+    // phase at all, leaving the page on the loader forever with no terminal
+    // state. Settling state after unmount is a no-op in React 19; a page that
+    // never leaves `loading` is not. The generation counter still guards the
+    // RETRY path, which is where a second concurrent load can actually happen.
     loadPreview();
-    return () => {
-      // Invalidate any in-flight response and stop the actual network request.
-      loadGenerationRef.current += 1;
-      previewControllerRef.current?.abort();
-    };
   }, [loadPreview]);
 
   const goToStep = useCallback(
@@ -707,7 +711,13 @@ export default function JoinCampaignWizardPage() {
               <Button
                 variant="primary"
                 className="flex-1"
-                onClick={() => window.location.reload()}
+                // `retryLoadPreview`, NOT `window.location.reload()`. The
+                // reload variant threw away the whole client (and any
+                // ?success/?error round-trip params it had not scrubbed yet)
+                // to re-run one GET, and left `retryLoadPreview` dead in this
+                // file. Re-running the preview in place is the recoverable
+                // terminal state this card exists for.
+                onClick={retryLoadPreview}
               >
                 Try again
               </Button>

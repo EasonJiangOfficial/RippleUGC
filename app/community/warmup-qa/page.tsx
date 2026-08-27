@@ -20,7 +20,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Check, Flame, ShieldCheck, X } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useToast } from "@/lib/toast-context";
 import { formatHandle } from "@/lib/platform-display";
 
@@ -134,7 +134,14 @@ export default function WarmupQaPage() {
   if (loading) {
     return (
       <div className="flex justify-center py-24">
-        <Spinner />
+        <RippleLoader
+          variant="inline"
+          hideLabel
+          color="current"
+          label="Loading warmup QA"
+          size={48}
+          className="text-themed-dim"
+        />
       </div>
     );
   }

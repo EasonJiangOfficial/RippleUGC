@@ -111,7 +111,16 @@ describe("S2.1 — the verify-email route exists and is returnable", () => {
     await user.type(screen.getByLabelText(/6-digit code/i), "000000");
     await user.click(screen.getByRole("button", { name: /verify email/i }));
 
-    expect(await screen.findByText("Incorrect code")).toBeInTheDocument();
+    // ⚠️ THE PAGE DELIBERATELY DOES NOT ECHO THE SERVER STRING (v2/catchup
+    // merge repair). This asserted the raw "Incorrect code" text. Production's
+    // page maps every failure through `humanError`, because the API returns
+    // ONE message for unknown-address / wrong-code / expired / already-verified
+    // — anti-enumeration, so nobody can probe which addresses are registered.
+    // The property this case exists for is unaffected: the failure is SURFACED,
+    // in words, and the user is not moved on.
+    const notice = await screen.findByTestId("verify-email-error");
+    expect(notice.textContent?.trim()).not.toBe("");
+    expect(notice).toBeInTheDocument();
     expect(mockPush).not.toHaveBeenCalled();
   });
 

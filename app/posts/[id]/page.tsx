@@ -1569,38 +1569,62 @@ export default function PostDetailPage() {
                   {target.status}
                 </Badge>
 
-                {/* A FAILED target with a scheduled cap auto-retry (TikTok's
-                    daily limit) shows the next attempt time INSTEAD of a manual
-                    Retry button — a manual retry inside the ~24h cap window
-                    always re-fails, which only confuses creators. The manual
-                    button returns once the auto-retry budget is spent (no
-                    pending autoRetryAt) or for any non-cap failure. */}
-                {target.status === "FAILED" &&
-                  (target.autoRetryAt &&
-                  new Date(target.autoRetryAt).getTime() > Date.now() ? (
-                    <span
-                      className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--color-warning)] shrink-0"
-                      title="TikTok hit its daily posting limit — we'll retry automatically when it resets. No action needed."
-                    >
-                      <Clock className="w-3.5 h-3.5" />
-                      Auto-retry {format(new Date(target.autoRetryAt), "MMM d, h:mm a")}
-                    </span>
-                  ) : (
-                    /* Retry a failed publish (same endpoint as the planner slideout) */
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      isLoading={retryingTargetId === target.id}
-                      disabled={retryingTargetId === target.id}
-                      onClick={() => handleRetryTarget(target.id)}
-                      className="shrink-0"
-                    >
-                      {retryingTargetId !== target.id && (
-                        <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+                {/* EVERY FAILED target gets a reachable manual Retry.
+                    A pending auto-retry shows ALONGSIDE the button, not
+                    instead of it.
+
+                    This block used to HIDE Retry whenever `autoRetryAt` was in
+                    the future, on the belief that a manual retry inside a "~24h
+                    cap window" could never succeed. That belief was wrong:
+                    `reached_active_user_cap` caps how many DISTINCT creators
+                    may post through Ripple's TikTok app in 24h — a shared pool
+                    whose slots free up continuously — so a retry now has the
+                    same real (if modest) chance as the scheduled one. The owner
+                    hit the cost of the old rule directly (2026-08-15): three
+                    days of failures and a row that offered nothing but a date.
+
+                    It is still NOT the "Retry button on a state that can never
+                    succeed" defect this repo shipped before, precisely because
+                    this state CAN succeed. What honesty requires here is the
+                    plain sentence below — never a promise that the window
+                    "resets", which is the false promise this copy replaced. */}
+                {target.status === "FAILED" && (
+                  <div className="flex shrink-0 flex-col items-start gap-1">
+                    <div className="flex items-center gap-2">
+                      {target.autoRetryAt &&
+                        new Date(target.autoRetryAt).getTime() > Date.now() && (
+                          <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-[var(--color-warning)]">
+                            <Clock className="w-3.5 h-3.5" />
+                            Auto-retry{" "}
+                            {format(new Date(target.autoRetryAt), "MMM d, h:mm a")}
+                          </span>
+                        )}
+                      {/* Retry a failed publish (same endpoint as the planner
+                          slideout) */}
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        isLoading={retryingTargetId === target.id}
+                        disabled={retryingTargetId === target.id}
+                        onClick={() => handleRetryTarget(target.id)}
+                        className="shrink-0"
+                      >
+                        {retryingTargetId !== target.id && (
+                          <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+                        )}
+                        {retryingTargetId === target.id ? "Retrying..." : "Retry"}
+                      </Button>
+                    </div>
+                    {target.autoRetryAt &&
+                      new Date(target.autoRetryAt).getTime() > Date.now() && (
+                        <p className="text-xs text-themed-dim">
+                          Ripple is retrying this automatically. The block is on
+                          the platform&apos;s side, not your account, so retrying
+                          now may not get through either.
+                        </p>
                       )}
-                      {retryingTargetId === target.id ? "Retrying..." : "Retry"}
-                    </Button>
-                  ))}
+                  </div>
+                )}
 
                 {/* Metrics — flex-wrap lets views/likes/comments break onto
                     their own line rather than overflow the card; ml-auto

@@ -745,7 +745,7 @@ export default function DashboardPage() {
         <div className="flex flex-col items-start gap-2 sm:items-end">
         {/* ONE control row (owner: "This is too cramped. Move the time
             selector to the same row as the button"): the page-level analytics
-            range selector and the Refresh Views button SHARE the row —
+            range selector and the Refresh views button SHARE the row —
             selector first, action button on the trailing edge. `flex-wrap`
             collapses the cluster gracefully on narrow widths. The range
             selector drives every windowed card on the page; All time is the
@@ -753,7 +753,7 @@ export default function DashboardPage() {
             while impersonating (the leader sees the creator's full
             dashboard). */}
         {(showRefreshControls || !gated) && (
-          <div className="flex flex-wrap items-center justify-start gap-3 sm:justify-end">
+          <div className="flex min-w-0 flex-wrap items-center justify-start gap-3 sm:justify-end">
             {!gated && (
               <SegmentedTabs
                 options={DASHBOARD_RANGE_TABS}
@@ -786,7 +786,7 @@ export default function DashboardPage() {
                         <RefreshCw className="h-4 w-4" />
                       </span>
                     )}
-                    Refresh Views
+                    Refresh views
                   </Button>
                   {showRefreshPulse && (
                     <motion.span
@@ -993,7 +993,7 @@ export default function DashboardPage() {
                absence. THIS is the dashboard's one filled accent (spec §6):
                a creator with no campaign data has exactly one thing to do
                here, and it was rendering as a grey plate while blue sat on a
-               section eyebrow and the heatmap legend. Refresh Views is a
+               section eyebrow and the heatmap legend. Refresh views is a
                maintenance control and steps down to the ghost variant.
 
                It does NOT reserve the chart's 220px. Screenshot-checked at

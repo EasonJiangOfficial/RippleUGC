@@ -27,7 +27,6 @@ import { useRouter } from "next/navigation";
 import {
   Flame,
   LayoutDashboard,
-  LayoutGrid,
   CheckCircle,
   FolderOpen,
   Video,
@@ -59,7 +58,13 @@ const VA_HOME = "/va/approvals";
 const VA_NAV = [
   { name: "Approvals", href: VA_HOME, icon: CheckCircle },
   { name: "Dashboard", href: "/va/dashboard", icon: LayoutDashboard },
-  { name: "Overall", href: "/va/overall", icon: LayoutGrid },
+  // ⚠️ NO "Overall" ROW. It went with the warmup product in the same
+  // 2026-08-08 deletion the tombstone above describes, and this file was left
+  // half-migrated by the v2/catchup merge — the tombstone and `VA_HOME`
+  // landed, this one row did not. It is not merely cosmetic: the merge already
+  // removed `app/api/va/today`, `app/api/va/warmup-task`, `app/api/va/warmup`
+  // and `app/api/va/calendar*`, so `/va/overall` is a page whose every fetch
+  // now 404s. A nav row to a surface that cannot load is worse than no row.
   // Org content the VA maintains for the org that employs them (owner
   // directive 2026-08-19) — the SAME library and builder the leader uses.
   { name: "Resources", href: "/va/resources", icon: FolderOpen },
