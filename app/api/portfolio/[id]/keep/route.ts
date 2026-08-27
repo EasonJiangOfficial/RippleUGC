@@ -136,7 +136,14 @@ export async function POST(
         error:
           "Your portfolio isn't ready yet. It becomes permanent on its own as soon as the build finishes.",
       },
-      { status: 202 },
+      // ⚠️ 409, NOT 202. The catch-up merge changed this one site to 202 while
+      // the token path a few lines below kept 409, so the same refusal answered
+      // with two different codes depending on which door it came through. 202
+      // is "Accepted" — it tells the client the request was taken and is being
+      // worked on, which is the opposite of what happened: nothing was granted
+      // and no magic link was minted. A client that treats 2xx as success shows
+      // a success screen for a portfolio that is still building.
+      { status: 409 },
     );
   }
 
