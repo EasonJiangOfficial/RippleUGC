@@ -56,6 +56,7 @@ import {
   plannableCampaignWhere,
 } from "@/lib/campaigns/creator-scope";
 import {
+  MAX_BATCH_ITEMS,
   evaluateBatchPlan,
   resolveRowDeal,
   type BatchOutcome,
@@ -90,7 +91,29 @@ const itemSchema = z.object({
    * skeleton, which is free and must stay free.
    */
   videoId: z.string().min(1).optional(),
-  description: z.string().max(2200).optional(),
+  /**
+   * The row's caption. Empty is fine; `lib/planner/post-title.ts` names it.
+   *
+   * ⛳ `[Tutorial] ` IS A SYSTEM-OWNED PREFIX AT THIS DOOR TOO. This route is
+   * FREE at creation by shape, so it cannot reproduce the "charged, no rail,
+   * no refund" money defect its siblings guard against. It could still MINT
+   * the prefix that `PATCH /api/posts/[id]`'s promotion guard and the
+   * tutorial-cleanup janitor both treat as a FACT about the row, permanently
+   * freezing a planner shell the creator can never finalize. Same rule and
+   * same sentence as `POST /api/posts` and `PATCH /api/posts/[id]` — the
+   * prefix is system-owned at EVERY door, not only the chargeable ones.
+   */
+  description: z
+    .string()
+    .max(2200)
+    .optional()
+    .refine(
+      (val) => val === undefined || !val.startsWith("[Tutorial] "),
+      {
+        message:
+          'Captions cannot start with "[Tutorial] " — that prefix is reserved for the onboarding demo.',
+      },
+    ),
   scheduledAt: z.string().datetime(),
   /**
    * ⛳ THIS ROW'S UGC DEAL, overriding the batch's.
@@ -104,7 +127,23 @@ const itemSchema = z.object({
    * from the creator's own hold. See `resolveRowDeal`.
    */
   campaignId: z.string().min(1).nullish(),
-});
+})
+  /**
+   * ⛳ STRICT, BECAUSE SILENCE WAS THE FAILURE MODE.
+   *
+   * V2's item carried `autoEdit`, `assetPaths`, `premiumRail` and a per-item
+   * `referenceVideoId`; this route deliberately does not (see the header). Zod
+   * objects are NON-strict by default, so a caller that still sends them got a
+   * 201 and a planner row while its material grouping, its editor hand-off and
+   * its rail mark were dropped ON THE FLOOR with no error anywhere — the
+   * creator is told "planned" and gets something else.
+   *
+   * `lib/planner/batch-plan-run.ts` still SENDS those fields, so this is not
+   * hypothetical. A loud 400 naming the unknown key is the honest answer to a
+   * feature this route does not have; a quiet 201 is a lie. This does NOT
+   * re-add the feature, it only stops the silence.
+   */
+  .strict();
 
 const schema = z.object({
   /**
@@ -124,7 +163,39 @@ const schema = z.object({
   /** The batch's default UGC deal. A row may override it — see `itemSchema`. */
   campaignId: z.string().min(1).optional(),
   items: z.array(itemSchema).min(1).max(HARD_ITEM_CEILING),
-});
+})
+  // Batch-level counterpart of the item-level `.strict()` above: V2's
+  // `referenceVideoId` / `notes` / `proposalId` are not accepted here, and a
+  // caller that sends one must be told so rather than have it dropped.
+  .strict();
+
+/**
+ * GET /api/posts/batch-plan — TODAY'S REMAINING ALLOWANCE, FOR THE CAP LINE.
+ *
+ * `components/posts/composer/BatchPostPanel.tsx` reads this on mount to render
+ * the "N left today" warning, and its `DayAllowance` docblock points AT this
+ * handler ("NOT zero — see the route's GET"). The catch-up merge kept only the
+ * POST, so that fetch has been answering 405 and the panel has silently
+ * rendered no cap line at all.
+ *
+ * ⚠️ `null` MEANS UNCAPPED, NEVER ZERO. `remainingPostsToday` answers
+ * `Infinity` for an uncapped plan and `Infinity` does not survive JSON, so it
+ * is mapped to `null` explicitly. Letting it serialise would send the client
+ * `null` anyway but by accident, and a future `?? 0` on either side would then
+ * block a creator who has no cap at all.
+ */
+export async function GET() {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const allowance = await remainingPostsToday(userId!);
+  return NextResponse.json({
+    maxItems: MAX_BATCH_ITEMS,
+    limit: Number.isFinite(allowance.limit) ? allowance.limit : null,
+    usedToday: allowance.usedToday,
+    remaining: Number.isFinite(allowance.remaining) ? allowance.remaining : null,
+  });
+}
 
 export async function POST(req: NextRequest) {
   try {

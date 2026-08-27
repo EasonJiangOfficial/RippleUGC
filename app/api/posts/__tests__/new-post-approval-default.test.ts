@@ -95,6 +95,11 @@ vi.mock("@/lib/prisma", () => ({
       ),
     },
     connectedAccount: {
+      // The accounts gate (lib/posts/require-linked-account-campaign.ts) runs
+      // before every other create precondition and counts the caller's linked
+      // accounts. One linked account, so the gate passes and this file keeps
+      // testing the approval default rather than the gate.
+      count: vi.fn(async () => 1),
       findMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) =>
         where.id.in.includes("acc-1")
           ? [{ id: "acc-1", userId: "creator-1", platform: "INSTAGRAM", disconnectedAt: null }]
@@ -206,7 +211,19 @@ describe("existing NULL rows keep behaving exactly as they do today", () => {
     ).trim();
     const files = hits ? hits.split("\n") : [];
     for (const f of files) {
-      const sql = readFileSync(join(process.cwd(), f), "utf8");
+      const raw = readFileSync(join(process.cwd(), f), "utf8");
+      // ⚠️ STATEMENTS ONLY — `--` COMMENT LINES ARE STRIPPED FIRST.
+      // The column is now cited by NAME in the prose of four LATER migrations,
+      // as the worked example of why a nullable column takes no default. Two of
+      // them say the word "default" within 80 characters of the citation
+      // ("a boolean-with-default only encodes two", "re-defaulted"), so
+      // matching the raw file flagged a migration that alters a DIFFERENT
+      // table and touches nothing. Stripping the comments narrows this to
+      // executable SQL, which is the only thing that can arm the 6,144 rows.
+      const sql = raw
+        .split("\n")
+        .filter((line) => !line.trimStart().startsWith("--"))
+        .join("\n");
       expect(sql).not.toMatch(/UPDATE[\s\S]*creatorRequireApproval/i);
       expect(sql).not.toMatch(/creatorRequireApproval[\s\S]{0,80}(SET )?DEFAULT/i);
     }

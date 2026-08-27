@@ -27,6 +27,12 @@ function req(description: string) {
   return new NextRequest("http://localhost/api/posts/batch-plan", {
     method: "POST",
     body: JSON.stringify({
+      // REQUIRED on this route: one identity, one retry semantic, no degraded
+      // mode (see the route's `batchRunId` docblock and route.test.ts's
+      // "requires a batchRunId"). Without it every case here 400s on the
+      // schema before the caption is ever looked at, which made the two
+      // non-vacuity cases pass for the wrong reason.
+      batchRunId: "run-1",
       items: [
         {
           ref: "item-1",
