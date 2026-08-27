@@ -64,10 +64,17 @@ export async function GET(
   // The SAME gate the Ask agent itself is behind (`requireSoftwareFeatureUser`),
   // re-asked NOW — a proposal lives an hour and a plan can lapse inside one.
   // Matches the sibling app/api/inspiration/ask/[id]/route.ts; the two must not
-  // drift, or a creator could hold a proposal they are no longer allowed to
-  // read. ⛔ NOT `requireMaxUser`: the research agent is a LITE feature and that
-  // guard is a tombstone (lib/plan.ts), pinned by
+  // drift, or a creator could hold a proposal they are no longer allowed to read.
+  //
+  // ⛔ NOT `requireMaxUser`: the research agent is a LITE feature and that guard
+  // is a tombstone (lib/plan.ts), pinned by
   // lib/__tests__/plan-pro-max-feature-parity.test.ts.
+  //
+  // ⚠️ THIS SAID `requireMaxUser()` AFTER THE V2 CATCH-UP MERGE, while both
+  // siblings had already widened to the software predicate. The drift this
+  // comment forbids was real: a PRO or LITE creator could get an Ask proposal
+  // and then 403 on the confirm card that reads it. Two independent agents
+  // found and fixed it in the same hour, which is why this note is long.
   const { userId, error } = await requireSoftwareFeatureUser();
   if (error) return error;
 

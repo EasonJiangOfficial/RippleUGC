@@ -207,7 +207,11 @@ describe("anti-drift: every edit-request door routes through the one gate", () =
         readFileSync(f, "utf8"),
       );
     });
-    expect(gates.sort()).toEqual(["lib/editor/pool.ts", "lib/editor/requests.ts"]);
+    // ⚠️ `lib/editor/pool.ts` (`acceptEditTask`) was the second gate until
+    // #1376 removed the Ultra editor pool along with that file. The anti-drift
+    // property is unchanged: this list is EXACT, so a third accept path that
+    // re-derives "onboarded" still turns this red.
+    expect(gates.sort()).toEqual(["lib/editor/requests.ts"]);
     for (const f of gates) {
       expect(
         readFileSync(f, "utf8"),

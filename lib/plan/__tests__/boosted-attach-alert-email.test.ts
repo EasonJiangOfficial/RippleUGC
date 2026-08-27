@@ -9,7 +9,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { prismaMock, sendDigestMock, sendCriticalMock } = vi.hoisted(() => ({
+const { prismaMock, sendDigestMock, sendCriticalMock, sendWarnDigestMock } =
+  vi.hoisted(() => ({
   prismaMock: {
     systemAlert: {
       findMany: vi.fn(),
@@ -19,12 +20,17 @@ const { prismaMock, sendDigestMock, sendCriticalMock } = vi.hoisted(() => ({
   },
   sendDigestMock: vi.fn(),
   sendCriticalMock: vi.fn(),
+  sendWarnDigestMock: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/email/admin-alerts", () => ({
   sendHealthAlertDigest: sendDigestMock,
   sendCriticalAlert: sendCriticalMock,
+  // The PERSISTENT-WARN channel (lib/alerts/persistent-warn.ts), added after
+  // this suite was written. It is mocked here so the WARN case below can prove
+  // the swallowed row reaches NO channel, not just the ERROR digest.
+  sendPersistentWarnDigest: sendWarnDigestMock,
 }));
 
 import { runHealthAlertDigest } from "@/lib/health/digest";
@@ -57,7 +63,9 @@ function mockRun(opts: {
   const total = opts.errorTotal ?? errors.length;
   prismaMock.systemAlert.findMany
     .mockResolvedValueOnce(criticals)
-    .mockResolvedValueOnce(errors);
+    .mockResolvedValueOnce(errors)
+    // Third read: the persistent-WARN sweep. Nothing persistent in these cases.
+    .mockResolvedValueOnce([]);
   prismaMock.systemAlert.count.mockResolvedValueOnce(total);
 }
 
@@ -85,6 +93,9 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue([{ to: "a@x.com", deduped: false }]);
   sendCriticalMock
+    .mockReset()
+    .mockResolvedValue([{ to: "a@x.com", deduped: false }]);
+  sendWarnDigestMock
     .mockReset()
     .mockResolvedValue([{ to: "a@x.com", deduped: false }]);
 });
@@ -124,20 +135,34 @@ describe("CAMPAIGN_BOOSTED_NEEDS_ACCOUNT_ATTACH is emailed, not swallowed as WAR
   });
 
   it("a WARN row of the same code is not mailed (digest stays CRITICAL + ERROR only)", async () => {
+    // A FRESH WARN: one occurrence, seen just now. It is not persistent by
+    // `persistentWarnWhere`'s rule either (open >= 72 h OR >= 50 occurrences),
+    // which is why the persistent-WARN channel below does not rescue it — this
+    // row reaches NOBODY, and that is the whole point of the call site raising
+    // severity.
     const warnRow = row({ id: "swallowed-warn", severity: "WARN", code: CODE });
+    const isPersistentWarnQuery = (where: Record<string, unknown>) =>
+      where.severity === "WARN" && "AND" in where;
     prismaMock.systemAlert.findMany.mockImplementation(
-      async (args: { where: { severity: string } }) =>
-        args.where.severity === "WARN" ? [warnRow] : [],
+      async (args: { where: Record<string, unknown> }) =>
+        // The ERROR/CRITICAL reads see nothing; the persistent-WARN sweep sees
+        // nothing either, because a 1-occurrence WARN opened now is transient.
+        args.where.severity === "WARN" && !isPersistentWarnQuery(args.where)
+          ? [warnRow]
+          : [],
     );
     prismaMock.systemAlert.count.mockImplementation(
-      async (args: { where: { severity: string } }) =>
-        args.where.severity === "WARN" ? 1 : 0,
+      async (args: { where: Record<string, unknown> }) =>
+        args.where.severity === "WARN" && !isPersistentWarnQuery(args.where)
+          ? 1
+          : 0,
     );
 
     const r = await runHealthAlertDigest();
 
     expect(sendDigestMock).not.toHaveBeenCalled();
     expect(sendCriticalMock).not.toHaveBeenCalled();
+    expect(sendWarnDigestMock).not.toHaveBeenCalled();
     expect(r.digestSent).toBe(false);
     expect(r.criticalSent).toBe(0);
     expect(r.errorAlerts).toBe(0);

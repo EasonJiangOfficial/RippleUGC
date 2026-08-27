@@ -7,7 +7,11 @@ import { Spinner } from "@/components/ui/Spinner";
 import { Toggle } from "@/components/ui/Toggle";
 import { Table, type TableColumn } from "@/components/ui/Table";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
-import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
+import {
+  PLAN_FEATURES,
+  PLAN_RAILS_SUMMARY,
+  type PlanFeature,
+} from "@/lib/plan-features";
 import {
   PLAN_CARD_HIGHLIGHTS,
   PLAN_CARD_TAGLINES,
@@ -192,6 +196,15 @@ export default function PricingDecidePage() {
           <span className="text-[var(--text-body)]">
             No charge until you pick a paid plan.
           </span>
+        </p>
+        {/* THE TWO RAILS. Without this line a buyer reads the credit numbers
+            in the table below as their posting budget and prices the whole
+            product wrong — API posting is free on every plan. Sourced from
+            lib/plan-features.ts so all three pricing surfaces say it
+            identically and none of them can drift. Lost in the V2 merge and
+            restored; pinned by lib/__tests__/pricing-two-rails-honesty.test.ts. */}
+        <p className="mt-3 max-w-[560px] text-[13px] leading-[1.6] text-[var(--text-faint)]">
+          {PLAN_RAILS_SUMMARY}
         </p>
       </div>
 

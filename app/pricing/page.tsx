@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import {
   PLAN_FEATURES,
   PLAN_LIMITS,
+  PLAN_RAILS_SUMMARY,
   type PlanFeature,
 } from "@/lib/plan-features";
 import {
@@ -193,6 +194,15 @@ function PricingPageInner() {
         </h1>
         <p className="mt-3 text-[15px] leading-[1.6] tracking-[-0.011em] text-[var(--text-muted)]">
           {TRIAL_INCLUDES_SENTENCE} {TRIAL_LIMIT_SENTENCE} Cancel anytime.
+        </p>
+        {/* THE TWO RAILS. Without this line a buyer reads the credit numbers
+            in the table below as their posting budget and prices the whole
+            product wrong — API posting is free on every plan. Sourced from
+            lib/plan-features.ts so all three pricing surfaces say it
+            identically and none of them can drift. Lost in the V2 merge and
+            restored; pinned by lib/__tests__/pricing-two-rails-honesty.test.ts. */}
+        <p className="mt-3 max-w-[560px] text-[13px] leading-[1.6] text-[var(--text-faint)]">
+          {PLAN_RAILS_SUMMARY}
         </p>
       </div>
 

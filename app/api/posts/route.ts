@@ -12,13 +12,12 @@ import {
   connectedAccountScopeWhere,
 } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
-import { postQueue, enqueuePostReminder } from "@/lib/queue";
+import { enqueuePostReminder } from "@/lib/queue";
 import {
   isPostingPaused,
   POSTING_PAUSED_STATUS,
   postingPausedResponseBody,
 } from "@/lib/posting/maintenance";
-import type { PublishJobData } from "@/lib/queue";
 import { canCreatePost, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getPublicUrlSafe } from "@/lib/media/safe-url";
@@ -894,17 +893,41 @@ export async function POST(req: NextRequest) {
         status: POSTING_PAUSED_STATUS,
       });
     } else {
-      const jobId = `post-${post.id}-${Date.now()}`;
-      await prisma.scheduledPost.update({
-        where: { id: post.id },
-        data: { publishJobId: jobId },
+      // ⛳ THE DESTINATION SEAM, NOT A RAW ENQUEUE (restored in the V2 merge).
+      // This block briefly minted the `publish-post` job inline again —
+      // `prisma.scheduledPost.update({ publishJobId })` + `postQueue.add(...)`
+      // — while the file kept importing `enqueueScheduledPublish`, describing
+      // it two comments above, and catching its `ExternalSheetHandoffError`
+      // below. That is defect D2 re-opened: a post spec Q4 routes to the staff
+      // Sheet auto-published to the platforms anyway, and the D3 catch branch
+      // was unreachable. `enqueueScheduledPublish` mints the versioned
+      // publishJobId, persists it, charges once and enqueues — see
+      // lib/scheduling/enqueue.ts.
+      await enqueueScheduledPublish({
+        postId: post.id,
+        scheduledAt: scheduledDate,
+        intent: {
+          origin: "CREATOR_API",
+          userId: userId!,
+          campaignId: campaignId ?? null,
+          hasVideo: true,
+          hasTargets: accounts.length > 0,
+          // Matches the creation charge's unit count — see the comment there.
+          // This call replay-acks the same idempotency key when already
+          // charged, but must still resolve to a positive integer.
+          targetCount: accounts.length,
+          willPublish: true,
+          premiumRail: stampedPremiumRail,
+          // ⛳ THE SAME CAMPAIGN DECISION THE CREATION CHARGE WAS POSTED
+          // AGAINST — see the comment on the `createScheduledPostRow` intent
+          // above.
+          campaignBoosted: postCampaignBoosted,
+          // ⛳ THE SAME DECISION THE CREATION CHARGE WAS POSTED AGAINST, so the
+          // promotion seam and `resolvePublishDestination` cannot each reload
+          // it and disagree with the debit above.
+          plan: requestEffectivePlan,
+        },
       });
-      const delayMs = Math.max(0, scheduledDate.getTime() - Date.now());
-      await postQueue.add(
-        "publish-post",
-        { scheduledPostId: post.id } satisfies PublishJobData,
-        { delay: delayMs, jobId }
-      );
 
       // Warm-up reminder ~5 min before go-live (no-ops if the post is sooner
       // than that). Tells the user to warm up the accounts this post targets.

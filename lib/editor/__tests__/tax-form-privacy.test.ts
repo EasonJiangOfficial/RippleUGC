@@ -241,11 +241,21 @@ describe("⛔ the ONE exit has exactly ONE caller, and it is admin-gated and log
   });
 
   it("⛔ no EDITOR-facing route can reach the reveal at all", () => {
-    const editorRoutes = walk(join(ROOT, "app/api/editor")).filter((f) =>
-      /revealEditorTaxFormForAdmin|createSignedDownloadUrl/.test(
-        stripComments(readFileSync(f, "utf8")),
-      ),
-    );
+    // ⚠️ NARROWED (merge repair), and only on the SECOND clause. The reveal
+    // itself is still an absolute ban anywhere under app/api/editor. The
+    // `createSignedDownloadUrl` clause used to be absolute too, which was only
+    // ever true by accident: it is the GENERIC storage signer, and production's
+    // editor edit-assets route signs a creator's FOOTAGE with it — nothing to do
+    // with tax forms. What the clause is actually guarding is an editor route
+    // signing a key inside the tax-form namespace directly, so the signer now
+    // only counts when the file also names that lane.
+    const TAX_FORM_LANE =
+      /revealEditorTaxFormForAdmin|EDITOR_TAX_FORM_PREFIX|editor-tax-forms|isOwnedEditorTaxFormPath|@\/lib\/editor\/tax-form/;
+    const editorRoutes = walk(join(ROOT, "app/api/editor")).filter((f) => {
+      const src = stripComments(readFileSync(f, "utf8"));
+      if (/revealEditorTaxFormForAdmin\s*\(/.test(src)) return true;
+      return /createSignedDownloadUrl/.test(src) && TAX_FORM_LANE.test(src);
+    });
     expect(editorRoutes.map(rel)).toEqual([]);
     // Non-vacuity: there ARE editor routes to scan.
     expect(walk(join(ROOT, "app/api/editor")).length).toBeGreaterThan(5);
