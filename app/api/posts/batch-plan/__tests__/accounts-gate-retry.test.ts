@@ -48,10 +48,22 @@ vi.mock("@/lib/rate-limit", () => ({
     },
   }),
 }));
-vi.mock("@/lib/plan", () => ({
-  EFFECTIVE_PLAN_SELECT: {},
-  effectivePlan: () => "PRO",
+/**
+ * ⛳ SPREAD THE REAL MODULE — A HAND-LISTED `@/lib/plan` GOES STALE SILENTLY.
+ *
+ * This was an exhaustive object literal, and the moment the route started
+ * reading `batchGateRemaining` / `trialPostBudgetSpentReason` (the trial's five
+ * as a second ceiling on the batch gate) every case here died 500 on "No
+ * `batchGateRemaining` export is defined on the mock" — a failure about the
+ * fixture, in a file that is about the ACCOUNTS gate and replays. Only the two
+ * database-touching allowances are overridden now; everything else stays real,
+ * so the next export the route reaches for is simply there.
+ */
+vi.mock("@/lib/plan", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/plan")>()),
   remainingPostsToday: async () => ({ limit: 100, usedToday: 0, remaining: 100 }),
+  // Nobody here is trialing — Infinity is what `remainingTrialPosts` really
+  // answers off-trial, so the trial ceiling is uncapped and the day cap binds.
   remainingTrialPosts: async () => ({ limit: Infinity, used: 0, remaining: Infinity }),
   canCreatePost: async () => ({ allowed: true }),
 }));

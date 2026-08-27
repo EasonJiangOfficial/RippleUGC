@@ -114,6 +114,30 @@ vi.mock("@/lib/prisma", () => ({
           ),
       ),
     },
+    /**
+     * ⛳ THE TRIAL CEILING READS THE USER ROW, SO THE FIXTURE MUST HAVE ONE.
+     *
+     * The gate's second ceiling (`remainingTrialPosts`, lib/plan.ts) is kept
+     * REAL here — only `remainingPostsToday` is mocked above — and it opens
+     * with `prisma.user.findUnique({ select: EFFECTIVE_PLAN_SELECT })`. With no
+     * `user` delegate at all that threw, and every case in this file came back
+     * 500 rather than exercising the day cap it exists to pin.
+     *
+     * ⚠️ NO `trialEndsAt`, ON PURPOSE. `isTrialFunded` (lib/trial-gate.ts) is
+     * false without it, so `remainingTrialPosts` answers `Infinity`, the trial
+     * ceiling maps to `null`, and the binding cap is the day cap alone — which
+     * is exactly what this file's cases were written against. Give this row a
+     * `trialEndsAt` and every case here silently starts measuring the trial's
+     * five instead.
+     */
+    user: {
+      findUnique: vi.fn(async () => ({
+        id: "u1",
+        plan: "PRO",
+        stripeSubscriptionId: "sub_test",
+        trialEndsAt: null,
+      })),
+    },
     batchOperation: {
       findMany: vi.fn(
         async ({
