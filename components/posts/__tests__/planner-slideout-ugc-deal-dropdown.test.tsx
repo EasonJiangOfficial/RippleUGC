@@ -96,7 +96,7 @@ describe("PlannerSlideout — UGC deal picker is a dropdown", () => {
     expect(screen.queryByRole("button", { name: "Fall Launch" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Holiday Push" })).not.toBeInTheDocument();
     // Unselected validation message still renders in its warning color.
-    const warning = screen.getByText("Select a campaign to continue");
+    const warning = screen.getByText("Select a UGC deal to continue");
     expect(warning).toHaveClass("text-[var(--color-warning)]");
   });
 
@@ -124,6 +124,6 @@ describe("PlannerSlideout — UGC deal picker is a dropdown", () => {
     expect(
       await within(trigger).findByText("Fall Launch"),
     ).toBeInTheDocument();
-    expect(screen.queryByText("Select a campaign to continue")).not.toBeInTheDocument();
+    expect(screen.queryByText("Select a UGC deal to continue")).not.toBeInTheDocument();
   });
 });

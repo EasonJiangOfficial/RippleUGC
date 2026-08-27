@@ -295,6 +295,19 @@ export function PostCard({
             <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
             <span className="truncate">{PENDING_APPROVAL_LABEL}</span>
           </span>
+        ) : handoffInProgress ? (
+          // Staff-sheet rail. The row stays `status: SCHEDULED` until
+          // writeback settles it, so this must win over the raw SCHEDULED
+          // badge AND over the targetless pill (staff already own the row).
+          // Same visual as PUBLISHING — Q10 forbids naming the human on the
+          // other side, so the label is only "In progress".
+          <Badge
+            variant="warning"
+            className="max-w-full gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium"
+          >
+            <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-warning)]" />
+            <span className="truncate">{STAFF_HANDOFF_IN_PROGRESS_LABEL}</span>
+          </Badge>
         ) : incomplete ? (
           // Task #129 — a targetless SCHEDULED post can never publish (the
           // worker throws on zero targets), so it must not read as a

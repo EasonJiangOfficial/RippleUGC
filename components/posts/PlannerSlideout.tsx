@@ -2557,6 +2557,11 @@ export function PlannerSlideout({
 
     return (
       <div className="space-y-4">
+        {/* ⛳ THE BOOSTED RAIL, ANNOUNCED — same strip as the compose form, so
+            an already-scheduled boosted post opens looking like the different
+            kind of thing it is rather than a normal post wearing a tag. */}
+        {campaignBoosted && <BoostedRailNote />}
+
         {/* Header: Campaign + Status + Actions */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -3832,6 +3837,12 @@ export function PlannerSlideout({
     const formatContext = existingPost ? formatContextFor(existingPost) : null;
     return (
       <form onSubmit={handleSubmit} className="space-y-4">
+        {/* ⛳ THE BOOSTED RAIL, ANNOUNCED (owner, 2026-08-14). First thing in
+            the form, above the deal picker, because it is the fact that
+            changes what everything below MEANS: who publishes this post, what
+            it costs, and why the rail control near the Schedule button is
+            live at all. Re-picking a deal below swaps it live. */}
+        {campaignBoosted && <BoostedRailNote />}
         {/* ─── Review outcome on a TARGET-LESS row ──────────────────────────
             THIS BRANCH IS THE OWNER'S BUG, and it is why the same panel is
             rendered twice rather than once.

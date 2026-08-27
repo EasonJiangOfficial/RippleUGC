@@ -4079,6 +4079,35 @@ export function NewVideoComposer({
                   min={localDatetimeIn(5)}
                 />
               </div>
+              {/*
+                Owner, verbatim: "for the scheduling section of the plan post
+                flow, if the person selected auto editing, mention how editing
+                might take up to 24 hours and to take that into account when
+                scheduling."
+
+                ⚠️ RE-ADDED 2026-08-26 — the V2/production merge kept
+                `autoEditNoticeVisible` and dropped the only place it was read,
+                so the flag went dead and the notice silently stopped
+                rendering. Pinned by
+                components/posts/composer/__tests__/auto-edit-schedule-notice.test.ts.
+
+                ONLY when auto-edit is genuinely on for THIS post, which needs
+                all three conditions — the Plan path (the Post path has no
+                editing request at all), at least one staged asset (with nothing
+                attached `sendToEditor` is never called, so the toggle is inert),
+                and the toggle itself. Those are the exact same three the
+                handoff in `handleFinish` runs on, so the notice appears if and
+                only if an auto-edit request will actually be raised.
+
+                The words live in lib/posts/edit-gates.ts next to the gates they
+                describe, so the promise made here and the hold enforced there
+                cannot drift apart.
+              */}
+              {autoEditNoticeVisible && (
+                <p className="text-control text-themed-muted">
+                  {AUTO_EDIT_SCHEDULE_NOTICE}
+                </p>
+              )}
               {/* ⛳ THE GAP IS A BULK FILL NOW, NOT THE RULE — 2026-08-23.
                   Owner: *"for this step there should be a block for each video
                   and a time and date selector for each one"*. It used to be

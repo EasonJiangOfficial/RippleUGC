@@ -128,7 +128,7 @@ describe("the wizard's boosted option", () => {
 
     // The reason still has to be on the page beside the control it explains.
     expect(screen.getByTestId("boosted-ineligible").textContent).toMatch(
-      /doesn't include boosted campaigns/i,
+      /doesn't include boosted UGC Deals/i,
     );
     await expectUpgradeLink("boosted-ineligible-upgrade");
   });

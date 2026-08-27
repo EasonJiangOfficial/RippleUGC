@@ -468,7 +468,9 @@ describe("the late guard in handleFinish no longer strands anyone", () => {
     await user.click(screen.getByRole("button", { name: /^Just one/ }));
     await user.click(advanceButton()); // reference → caption
     await user.click(advanceButton()); // caption → platforms
-    await user.click(screen.getByRole("button", { name: /@writingwitheason/ }));
+    // The account is ALREADY selected on arrival (opt-out default,
+    // 2026-08-10). Clicking it here would deselect it, unmount its settings
+    // panel and take "options loaded" off the screen with it.
     await user.click(screen.getByRole("button", { name: "options loaded" }));
     await user.click(advanceButton());
     expect(heading()).toBe("When should it go out?");

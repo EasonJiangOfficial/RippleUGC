@@ -200,12 +200,17 @@ export function AccountsModal({
         ) : (
           <div className="rounded-2xl surface-card p-8 text-center" data-testid="accounts-modal-locked">
             <Lock className="mx-auto mb-3 h-8 w-8 text-themed-dim" />
-            <h3 className="text-sm font-semibold text-themed">
-              Connect accounts after your UGC deal
+            {/* Both the heading and the CTA are derived from the step that is
+                ACTUALLY blocking, so this panel tells the truth for every rule
+                in NAV_RULES rather than only for the first one written. The
+                `nextStep` prop is kept as the fallback for the (fail-open)
+                case where the roadmap has no matching step. */}
+            <h3 className="text-sm font-semibold text-themed" data-blocked-by={lockedBy?.id}>
+              {lockedBy ? `${lockedBy.title} first` : "Finish setting up first"}
             </h3>
             <p className="mt-2 text-sm text-themed-muted">
-              Set up a UGC deal first, then link Instagram, TikTok, or YouTube
-              here.
+              {lockedBy?.description ??
+                "Finish the step above, then link Instagram, TikTok, or YouTube here."}
             </p>
             <Link
               href={accountsLockCtaHref(lockedBy, nextStep?.href, discordGate)}
