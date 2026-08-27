@@ -122,7 +122,17 @@ const RUNBOOK_PATH = fileURLToPath(
 // an empty database against the disposable Postgres on 5459 (deploy exit 0,
 // re-run exit 0, migrate diff clean beyond the known FK-name truncation) on
 // 2026-08-27.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 125;
+// 125 -> 126 on 2026-08-27: 20260827140000_user_inspiration_visited_at adds ONE
+// column, "User"."inspirationVisitedAt" TIMESTAMP(3) — the only signal behind
+// the new "Use the inspiration library" onboarding step (owner: *"use
+// inspiration library should be a step just checking out the inspriatoin
+// library"*). ADD COLUMN IF NOT EXISTS, nullable, no default and NO BACKFILL:
+// every existing row legitimately has not visited the library yet, and NULL is
+// the safe direction (step incomplete) rather than handing every creator a
+// step they never did. It cannot fail on apply and nothing else reads the
+// column. Replayed from an empty database (migrate deploy exit 0, re-run "No
+// pending migrations") on 2026-08-27.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 126;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [

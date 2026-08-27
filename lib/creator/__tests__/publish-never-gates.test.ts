@@ -9,11 +9,22 @@ import {
   navLockStep,
 } from "@/lib/creator/onboarding-roadmap-shared";
 
+// EVERY REQUIRED STEP DONE, PUBLISH ALONE OUTSTANDING. That is the whole
+// premise of this file, so the fixture has to keep meaning it as the required
+// set grows.
+// ⛳ `inspirationVisited: true` ADDED 2026-08-27 for the new "Use the
+// inspiration library" step (owner: *"use inspiration library should be a step
+// just checking out the inspriatoin library"*). Without it the fixture quietly
+// stopped meaning "every required step is done" and `nextStep` became
+// `inspiration` — which would have proven nothing about `publish`. The
+// property under test is unchanged: publish is `optional`, so even with every
+// OTHER step complete it never becomes `nextStep`.
 const noPublish = {
   campaignCount: 1,
   accountCount: 1,
   plannedPostCount: 1,
   publishedPostCount: 0,
+  inspirationVisited: true,
 };
 
 describe("first published video is a checklist item, never a lock", () => {

@@ -115,6 +115,11 @@ export type CreatorOnboardingStepId =
   // broken forever. See `requiresDriveForPlan` below, which is KEPT (returning
   // false) so the tier reasoning that used to live here stays readable.
   | "accounts"
+  // Owner, 2026-08-27: *"use inspiration library should be a step just
+  // checking out the inspriatoin library"*. Sits AFTER `accounts` because
+  // NAV_RULES gates /inspiration on that step — a creator cannot open the
+  // page, so cannot complete this, until their accounts are connected.
+  | "inspiration"
   | "publish";
 
 /**
@@ -334,6 +339,18 @@ export interface CreatorDiscordJoinGateView {
 
 export interface CreatorOnboardingSignals {
   campaignCount: number;
+  /**
+   * Has the creator OPENED the inspiration library at least once?
+   *
+   * Owner, 2026-08-27: *"use inspiration library should be a step just checking
+   * out the inspriatoin library"*. Derived from `User.inspirationVisitedAt`,
+   * stamped first-wins on page load — not from saves, searches or ask-queries,
+   * which would all be a stricter step than the one asked for.
+   *
+   * OPTIONAL, defaulting false: a hand-built fixture or a degraded settings
+   * read must leave the step INCOMPLETE rather than tick something unearned.
+   */
+  inspirationVisited?: boolean;
   /**
    * Has a Google Drive watch folder with live tokens. Passed straight through
    * to `CreatorOnboardingRoadmap.driveLinked`; it no longer completes, skips
@@ -568,6 +585,20 @@ export function buildCreatorOnboardingRoadmap(
       // the same string.
       href: ACCOUNTS_SURFACE_PATH,
       completed: signals.accountCount > 0,
+      skipped: false,
+    },
+    {
+      id: "inspiration",
+      title: "Use the inspiration library",
+      description: "Have a look around. See what is working for other creators.",
+      // ⛳ THE HREF IS A GATED ROUTE, AND THAT IS FINE. NAV_RULES gates
+      // "/inspiration" on `accounts`, NOT on this step, so there is no
+      // self-gate for `resolveCreatorNavRules` to refuse. It does mean the
+      // step is unreachable until accounts are connected, which is why it is
+      // ordered after that one rather than before it.
+      href: "/inspiration",
+      // "Just checking out" is the whole predicate — opening the page ticks it.
+      completed: signals.inspirationVisited === true,
       skipped: false,
     },
     {
@@ -1104,8 +1135,12 @@ function stepSatisfied(step: CreatorOnboardingStep): boolean {
  * a route lock added later protects its step automatically, with no second edit
  * and no list to forget.
  *
- * Today: discord, campaign, partner-call, accounts, plan. Only "publish" is
- * toggleable, and that is the honest count, not an oversight.
+ * Today: discord, campaign, partner-call, accounts. "plan" was in this list
+ * until the step was deleted (2026-08-27, owner: *"open planner shouldnt even
+ * be a step"*); "inspiration" (added the same day) is deliberately NOT in it,
+ * because no rule in `NAV_RULES` names it — the step is a nudge to look
+ * around, not a prerequisite for anything. So "publish" and "inspiration" are
+ * the toggleable ones, and that is the honest count, not an oversight.
  */
 export const CREATOR_ROADMAP_NAV_GATED_STEP_IDS: ReadonlySet<CreatorOnboardingStepId> = new Set(
   Object.values(NAV_RULES).flatMap((need) => (typeof need === "string" ? [need] : [...need])),

@@ -45,6 +45,23 @@ const newCreator: CreatorOnboardingSignals = {
 };
 
 /**
+ * The COUNTABLE step ids, in order — the exact filter the roadmap uses for
+ * `done`/`total`/`pct` (neither `skipped` nor `optional`).
+ *
+ * ⛳ ADDED 2026-08-27, when the new "Use the inspiration library" step (owner:
+ * *"use inspiration library should be a step just checking out the inspriatoin
+ * library"*) moved every hard-coded total in this file for the second time in
+ * one night. Every `expect(r.total).toBe(n)` below exists to prove the SAME
+ * thing — that a skipped or indeterminate step is excluded from, or a required
+ * one included in, the count — and naming the ids proves it more directly than
+ * an integer does: the failure says WHICH step appeared or vanished, and the
+ * expectation survives the next checklist edit without a hand recount.
+ */
+function countableIds(r: { steps: readonly { id: string; skipped: boolean; optional?: boolean }[] }) {
+  return r.steps.filter((s) => !s.skipped && s.optional !== true).map((s) => s.id);
+}
+
+/**
  * Every route NAV_RULES governs, derived by probing the module rather than
  * copied out of it — a hand-copied list silently stops covering a route the
  * moment one is added.
@@ -78,10 +95,15 @@ describe("UNCONFIGURED DISCORD MUST NOT BLOCK ANYTHING", () => {
     expect(step?.skipped).toBe(true);
     // Skipped steps are excluded from the countable total, so an unconfigured
     // deployment shows the SAME progress it did before this feature existed.
-    // ⛳ 3 → 2: the "plan" step was deleted 2026-08-27 (owner: *"open planner
-    // shouldnt even be a step"*). The property — a skipped discord step costs a
-    // creator nothing — is what the number is here to prove, and it is intact.
-    expect(r.total).toBe(2);
+    // ⛳ WAS `expect(r.total).toBe(2)`. The "plan" step was deleted 2026-08-27
+    // (owner: *"open planner shouldnt even be a step"*) and "inspiration" was
+    // added the same day (owner: *"use inspiration library should be a step
+    // just checking out the inspriatoin library"*). The property — a skipped
+    // discord step costs a creator nothing — is what this is here to prove,
+    // and it is intact: "discord" is absent from the countable list below
+    // while every OTHER required step is present.
+    expect(countableIds(r)).toEqual(["campaign", "accounts", "inspiration"]);
+    expect(r.total).toBe(countableIds(r).length);
     expect(r.steps.filter((s) => !s.skipped).some((s) => s.id === "discord")).toBe(false);
   });
 
@@ -160,9 +182,19 @@ describe("UNCONFIGURED DISCORD MUST NOT BLOCK ANYTHING", () => {
     expect(step?.completed).toBe(false);
     expect(step?.optional).toBe(false);
     // Countable, first in the checklist, and therefore the next thing to do.
-    // ⛳ 4 → 3 with the deletion of the "plan" step (owner 2026-08-27). What is
-    // asserted is that a REQUIRED discord step ADDS one to the total.
-    expect(r.total).toBe(3);
+    // ⛳ WAS `expect(r.total).toBe(3)`, after 4 → 3 with the deletion of the
+    // "plan" step (owner 2026-08-27) and 3 → 4 with the addition of
+    // "inspiration" the same day (owner: *"use inspiration library should be a
+    // step just checking out the inspriatoin library"*). What is asserted is
+    // unchanged and now reads directly: a REQUIRED discord step is IN the
+    // countable list, and it is FIRST.
+    expect(countableIds(r)).toEqual([
+      "discord",
+      "campaign",
+      "accounts",
+      "inspiration",
+    ]);
+    expect(r.total).toBe(countableIds(r).length);
     expect(r.nextStep?.id).toBe("discord");
     // And it really gates the route, rather than being a mandatory-in-name-only
     // step that locks nothing.
@@ -205,11 +237,22 @@ describe("UNCONFIGURED DISCORD MUST NOT BLOCK ANYTHING", () => {
         accountCount: 1,
         plannedPostCount: 1,
         publishedPostCount: 1,
+        // ⛳ ADDED 2026-08-27 with the new "Use the inspiration library" step
+        // (owner: *"use inspiration library should be a step just checking out
+        // the inspriatoin library"*). This fixture means "a creator who has
+        // done EVERY step the checklist can require" — that is the only way
+        // `pct === 100` can say anything about the indeterminate discord step.
+        // Left false, the case would still have gone red, but for the wrong
+        // reason: an unfinished inspiration step rather than a discord step
+        // wrongly counted.
+        inspirationVisited: true,
       });
-      // ⛳ 3 → 2 with the deletion of the "plan" step (owner 2026-08-27). The
-      // property is 100% REACHABLE while discord is indeterminate, not the
-      // number itself.
-      expect(r.total).toBe(2);
+      // ⛳ WAS `expect(r.total).toBe(2)`. The property is 100% REACHABLE while
+      // discord is indeterminate, not the number itself — so the countable
+      // list is named instead, which is what actually carries the claim:
+      // "discord" is not in it.
+      expect(countableIds(r)).toEqual(["campaign", "accounts", "inspiration"]);
+      expect(r.total).toBe(countableIds(r).length);
       expect(r.pct).toBe(100);
       expect(r.nextStep).toBeNull();
     });
@@ -286,9 +329,13 @@ describe("AN UNCONFIGURED / NOT-APPLICABLE PARTNER CALL MUST NOT BLOCK ANYTHING"
       partnerCallRequired: false,
     });
     expect(r.steps.find((s) => s.id === "partner-call")?.skipped).toBe(true);
-    // ⛳ 3 → 2 with the deletion of the "plan" step (owner 2026-08-27). Property
-    // intact: a skipped partner call is excluded from the count.
-    expect(r.total).toBe(2);
+    // ⛳ WAS `expect(r.total).toBe(2)`, after the deletion of "plan" and the
+    // addition of "inspiration", both 2026-08-27 (owner: *"use inspiration
+    // library should be a step just checking out the inspriatoin library"*).
+    // Property intact, and now stated by name: a skipped partner call is
+    // excluded from the count while every other required step is in it.
+    expect(countableIds(r)).toEqual(["campaign", "accounts", "inspiration"]);
+    expect(r.total).toBe(countableIds(r).length);
   });
 
   it("the accounts surface stays open on its ORIGINAL rule when the call is not required", () => {

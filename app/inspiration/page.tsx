@@ -1,4 +1,7 @@
 import type { Metadata } from "next";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/auth";
+import { markInspirationVisited } from "@/lib/creator/inspiration-visit";
 import { InspirationCreatorsPage } from "@/components/inspiration/InspirationCreatorsPage";
 
 export const metadata: Metadata = {
@@ -24,6 +27,18 @@ export const metadata: Metadata = {
  * moved from requireMaxUser to the Pro-tier guard and the client stopped reading
  * `isMax` in the same commit.
  */
-export default function Page() {
+export default async function Page() {
+  // ⛳ THE ONBOARDING STEP'S ONLY SIGNAL (owner, 2026-08-27: *"use inspiration
+  // library should be a step just checking out the inspriatoin library"*).
+  // Stamped here because OPENING the page is the predicate; see
+  // `markInspirationVisited` for why it is first-wins and never throws.
+  //
+  // Awaited rather than fired and forgotten: an un-awaited promise in a server
+  // component is not guaranteed to run to completion, and this is one indexed
+  // no-op update on every visit after the first.
+  const session = await getServerSession(authOptions);
+  const userId = (session?.user as { id?: string } | undefined)?.id;
+  if (userId) await markInspirationVisited(userId);
+
   return <InspirationCreatorsPage />;
 }

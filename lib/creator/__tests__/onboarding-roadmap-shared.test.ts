@@ -22,6 +22,22 @@ const base = {
 };
 
 /**
+ * The COUNTABLE step ids, in order — the same filter `buildCreatorOnboardingRoadmap`
+ * uses for `done`/`total`/`pct`/`trail` (neither `skipped` nor `optional`).
+ *
+ * ⛳ ADDED 2026-08-27, when the new "Use the inspiration library" step (owner:
+ * *"use inspiration library should be a step just checking out the inspriatoin
+ * library"*) moved every hard-coded `total` in this file by one for the third
+ * time. Asserting the ID LIST instead of the integer says the same thing with
+ * strictly more information: a step silently added, removed or de-counted
+ * fails by NAME rather than as "expected 3 to be 2", and the expectation no
+ * longer has to be re-derived by hand every time the checklist grows.
+ */
+function countableIds(r: { steps: readonly { id: string; skipped: boolean; optional?: boolean }[] }) {
+  return r.steps.filter((s) => !s.skipped && s.optional !== true).map((s) => s.id);
+}
+
+/**
  * INVERTED 2026-08-08. This block used to assert `true` for
  * PRO / MAX / ADMIN / any trialing creator. Owner, verbatim: "For the new
  * onboarding flow don't require people to connect their Google Drive. I'm
@@ -69,11 +85,16 @@ describe("buildCreatorOnboardingRoadmap", () => {
     );
     for (const r of [free, pro]) {
       expect(r.steps.map((s) => s.id)).not.toContain("drive");
-      // ⛳ 3 → 2. The countable list lost the "plan" step on 2026-08-27 (owner:
-      // *"open planner shouldnt even be a step"*). The PROPERTY here is
-      // unchanged and is the reason the number is pinned at all: FREE and PRO
-      // get the SAME checklist, and no plan tier makes it longer or shorter.
-      expect(r.total).toBe(2);
+      // ⛳ WAS `expect(r.total).toBe(2)`. The countable list lost the "plan"
+      // step on 2026-08-27 (owner: *"open planner shouldnt even be a step"*)
+      // and gained "inspiration" the same day (owner: *"use inspiration
+      // library should be a step just checking out the inspriatoin library"*).
+      // The PROPERTY here is unchanged and is the reason the length was pinned
+      // at all: FREE and PRO get the SAME checklist, and no plan tier makes it
+      // longer or shorter. Naming the ids instead of counting them keeps that
+      // property and stops the next step from costing a hand-recount.
+      expect(countableIds(r)).toEqual(["campaign", "accounts", "inspiration"]);
+      expect(r.total).toBe(countableIds(r).length);
       // INVERTED: "plan" is gone, so pin it gone. A resurrected step would
       // silently re-add a checklist obligation the owner deleted.
       expect(r.steps.some((st) => (st.id as string) === "plan")).toBe(false);
@@ -137,6 +158,16 @@ describe("buildCreatorOnboardingRoadmap", () => {
       plannedPostCount: 2,
       publishedPostCount: 0,
       requiresDrive: true,
+      // ⛳ ADDED 2026-08-27 for the new "Use the inspiration library" step
+      // (owner: *"use inspiration library should be a step just checking out
+      // the inspriatoin library"*). This fixture means "every REQUIRED step is
+      // done, and only the optional publish is outstanding" — that is what
+      // makes `nextStep === null` say something about publish. Leaving the new
+      // step incomplete would have made `nextStep` be `inspiration` and turned
+      // the assertion into a statement about the inspiration step instead. The
+      // property survives verbatim: focus mode clears at "accounts", and zero
+      // published posts do not hold a next step open.
+      inspirationVisited: true,
     });
     expect(r.focusMode).toBe(false);
     expect(r.nextStep).toBeNull();
@@ -151,6 +182,15 @@ describe("buildCreatorOnboardingRoadmap", () => {
       plannedPostCount: 1,
       publishedPostCount: 1,
       requiresDrive: true,
+      // ⛳ ADDED 2026-08-27, same reason as the case above: this is the "100%
+      // complete" fixture, so it must actually be 100% complete. Without the
+      // new "Use the inspiration library" step (owner: *"use inspiration
+      // library should be a step just checking out the inspriatoin library"*)
+      // it would have been 2/3 and both `nextStep === null` and `pct === 100`
+      // would have failed for a reason unrelated to focus mode. Property
+      // unchanged: once "accounts" is done, focus mode stays off whatever the
+      // publish state.
+      inspirationVisited: true,
     });
     expect(r.focusMode).toBe(false);
     expect(r.nextStep).toBeNull();
@@ -815,6 +855,15 @@ describe("the two 2026-08-08 onboarding steps (discord + partner call)", () => {
     // and "publish" until the owner deleted it (*"open planner shouldnt even be
     // a step"*). Both are removals from the middle of the list, not reshuffles —
     // the surviving order still reads discord-at-signup, partner-call-at-campaign.
+    // UPDATED 2026-08-27 (same day): "inspiration" ("Use the inspiration
+    // library") was ADDED between "accounts" and "publish" (owner: *"use
+    // inspiration library should be a step just checking out the inspriatoin
+    // library"*). Its position is itself the product decision this case exists
+    // to pin: NAV_RULES gates "/inspiration" on "accounts", so a creator
+    // cannot open the page — and so cannot complete the step — until their
+    // accounts are connected. Ordering it BEFORE "accounts" would advertise a
+    // step the creator is locked out of, which is why the order is asserted
+    // rather than left to the implementation.
     const r = buildCreatorOnboardingRoadmap(
       { ...configured, requiresDrive: true },
       "PRO",
@@ -824,6 +873,7 @@ describe("the two 2026-08-08 onboarding steps (discord + partner call)", () => {
       "campaign",
       "partner-call",
       "accounts",
+      "inspiration",
       "publish",
     ]);
     // INVERTED: pin the deleted step gone, so a resurrected "plan" fails here
@@ -832,10 +882,18 @@ describe("the two 2026-08-08 onboarding steps (discord + partner call)", () => {
   });
 
   it("both steps land in the countable total when they apply", () => {
-    // 7 → 6 → 5: two steps left the list, "drive" (2026-08-08) and "plan"
-    // (2026-08-27, owner: *"open planner shouldnt even be a step"*). The
-    // property is unchanged — when discord and the partner call APPLY, both are
-    // countable rather than quietly excluded.
+    // 7 → 6 → 5 → 4 → 5: two steps left the list, "drive" (2026-08-08) and
+    // "plan" (2026-08-27, owner: *"open planner shouldnt even be a step"*), and
+    // one joined it, "inspiration" (2026-08-27, owner: *"use inspiration
+    // library should be a step just checking out the inspriatoin library"*).
+    // The property is unchanged — when discord and the partner call APPLY,
+    // both are countable rather than quietly excluded.
+    //
+    // ⛳ The integer is now DERIVED from the countable id list rather than
+    // hand-maintained. Three checklist edits in one night each cost a manual
+    // recount of this line; naming the ids makes the next one self-evident and
+    // makes a failure say WHICH step moved.
+
     //
     // ⚠️ THE DISCORD STEP IS COUNTABLE, AND THAT IS A SEPARATE FACT FROM THE
     // NUMBER. For a few minutes it was a permanent product-level "optional" and
@@ -848,8 +906,15 @@ describe("the two 2026-08-08 onboarding steps (discord + partner call)", () => {
       { ...configured, requiresDrive: true },
       "PRO",
     );
-    expect(r.total).toBe(4);
-    expect(r.trail).toHaveLength(4);
+    expect(countableIds(r)).toEqual([
+      "discord",
+      "campaign",
+      "partner-call",
+      "accounts",
+      "inspiration",
+    ]);
+    expect(r.total).toBe(countableIds(r).length);
+    expect(r.trail).toHaveLength(countableIds(r).length);
     expect(r.steps.find((s) => s.id === "discord")?.optional).toBe(false);
   });
 

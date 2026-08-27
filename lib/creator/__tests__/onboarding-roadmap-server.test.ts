@@ -141,6 +141,18 @@ function seedGates(over: {
   discordChannels?: "ready" | "pending" | "failed" | "unavailable" | "unknown";
   discordUserId?: string | null;
   partnerCallBookedAt?: Date | null;
+  /**
+   * `User.inspirationVisitedAt` — the ONLY signal behind the "Use the
+   * inspiration library" step added 2026-08-27 (owner: *"use inspiration
+   * library should be a step just checking out the inspriatoin library"*).
+   *
+   * DEFAULTS TO null (step incomplete), which is the correct default twice
+   * over: it is the state of every existing row (the column is nullable with
+   * no backfill), and it is the safe direction — a fixture that forgets to
+   * think about this step must leave it UNTICKED rather than hand a creator a
+   * step they never did.
+   */
+  inspirationVisitedAt?: Date | null;
   bookingUrl?: string | null;
 } = {}) {
   const configured = over.discordConfigured ?? false;
@@ -159,6 +171,7 @@ function seedGates(over: {
   mocks.prisma.user.findUnique.mockResolvedValue({
     discordUserId: over.discordUserId ?? null,
     partnerCallBookedAt: over.partnerCallBookedAt ?? null,
+    inspirationVisitedAt: over.inspirationVisitedAt ?? null,
   });
   mocks.getPartnerCallBookingUrl.mockResolvedValue(
     over.bookingUrl === undefined ? "https://calendar.app.google/seeded" : over.bookingUrl,
@@ -289,6 +302,14 @@ describe("getCreatorOnboardingRoadmap", () => {
       plannedPosts: 2,
       publishedPosts: 0,
     });
+    // ⛳ ADDED 2026-08-27 with the new "Use the inspiration library" step
+    // (owner: *"use inspiration library should be a step just checking out the
+    // inspriatoin library"*). This fixture's counts were chosen to leave only
+    // the OPTIONAL publish step outstanding — that is what makes
+    // `nextStep === null` below a statement about the loader wiring rather
+    // than an accident. An unvisited inspiration library would have captured
+    // `nextStep` and said nothing about anything.
+    seedGates({ inspirationVisitedAt: new Date("2026-08-27T00:00:00Z") });
 
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
 
@@ -329,12 +350,19 @@ describe("getCreatorOnboardingRoadmap", () => {
     expect(pro.requiresDrive).toBe(false);
     expect(free.steps.map((s) => s.id)).not.toContain("drive");
     expect(pro.steps.map((s) => s.id)).toEqual(free.steps.map((s) => s.id));
-    // ⛳ 3 → 2. The "plan" step was deleted 2026-08-27 (owner: *"open planner
-    // shouldnt even be a step"*). The property is the EQUALITY, not the number:
+    // ⛳ WAS `expect(free.total).toBe(2)` / `expect(pro.total).toBe(2)`. The
+    // "plan" step was deleted and "inspiration" added, both 2026-08-27 (owner:
+    // *"use inspiration library should be a step just checking out the
+    // inspriatoin library"*). The property is the EQUALITY, not the number:
     // FREE and PRO get the same checklist, which is what "drive only on PRO"
-    // stopped being true of.
-    expect(free.total).toBe(2);
-    expect(pro.total).toBe(2);
+    // stopped being true of. Naming the countable ids says that directly and
+    // survives the next checklist edit without a hand recount.
+    const countable = (r: typeof free) =>
+      r.steps.filter((st) => !st.skipped && st.optional !== true).map((st) => st.id);
+    expect(countable(free)).toEqual(["campaign", "accounts", "inspiration"]);
+    expect(countable(pro)).toEqual(countable(free));
+    expect(free.total).toBe(countable(free).length);
+    expect(pro.total).toBe(countable(pro).length);
     expect(free.nextStep?.id).toBe("accounts");
     expect(pro.nextStep?.id).toBe("accounts");
   });
@@ -348,6 +376,13 @@ describe("getCreatorOnboardingRoadmap", () => {
       plannedPosts: 3,
       publishedPosts: 1,
     });
+    // ⛳ ADDED 2026-08-27. "ALL SIGNALS SATISFIED" is the entire premise of this
+    // case, so the new "Use the inspiration library" step (owner: *"use
+    // inspiration library should be a step just checking out the inspriatoin
+    // library"*) has to be satisfied too — otherwise `pct === 100` is asserting
+    // that an unfinished checklist reads as finished, which is the opposite of
+    // what this case is for.
+    seedGates({ inspirationVisitedAt: new Date("2026-08-27T00:00:00Z") });
 
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
 
@@ -635,8 +670,28 @@ describe("the 2026-08-08 gates, wired end to end through the loader", () => {
   );
 
   it("no longer reads User.partnerCallBookedAt — the gate is per campaign", async () => {
+    // ⛳ RE-EXPRESSED 2026-08-27, NOT WEAKENED. This read
+    // `expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled()`, which was
+    // only ever a PROXY for the real property: at the time, the User row was
+    // read for nothing else, so "no read at all" and "no read of
+    // partnerCallBookedAt" happened to coincide. The new "Use the inspiration
+    // library" step (owner: *"use inspiration library should be a step just
+    // checking out the inspriatoin library"*) reads `User.inspirationVisitedAt`,
+    // so the proxy broke while the property it stood for did not.
+    //
+    // The property is now asserted DIRECTLY, and is strictly harder to sneak
+    // past than the old one: every User read must be a narrow `select`, and no
+    // select may name `partnerCallBookedAt`. A bare `findUnique({ where })`
+    // returns the whole row — including that column — so it is refused too,
+    // which the old assertion could not have distinguished.
     await loadCreatorOnboardingSignals(USER_ID);
-    expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
+    const calls = mocks.prisma.user.findUnique.mock.calls;
+    for (const [arg] of calls) {
+      expect(arg?.select, JSON.stringify(arg)).toBeDefined();
+      expect(Object.keys(arg.select), JSON.stringify(arg)).not.toContain(
+        "partnerCallBookedAt",
+      );
+    }
   });
 
   it("a MISSING user row does not throw and does not block", async () => {
@@ -689,13 +744,18 @@ describe("admin roadmap overrides reach the creator", () => {
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     expect(roadmap.steps.find((s) => s.id === "campaign")?.title).toBe("Set up your UGC deal");
     // ⛳ "plan" LEFT THE LIST 2026-08-27 (owner: *"open planner shouldnt even be
-    // a step"*). What is asserted is that a failed settings read degrades to the
-    // CODE DEFAULT step list, whatever that list currently is.
+    // a step"*) and "inspiration" JOINED it the same day (owner: *"use
+    // inspiration library should be a step just checking out the inspriatoin
+    // library"*). What is asserted is unchanged: a failed settings read
+    // degrades to the CODE DEFAULT step list, whatever that list currently is
+    // — the list is spelled out precisely so that "degraded" cannot quietly
+    // come to mean "short a step".
     expect(roadmap.steps.map((s) => s.id)).toEqual([
       "discord",
       "campaign",
       "partner-call",
       "accounts",
+      "inspiration",
       "publish",
     ]);
   });
@@ -723,13 +783,18 @@ describe("admin roadmap overrides reach the creator", () => {
     );
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     // ⛳ "plan" LEFT THE LIST 2026-08-27 (owner: *"open planner shouldnt even be
-    // a step"*). What is asserted is that a failed settings read degrades to the
-    // CODE DEFAULT step list, whatever that list currently is.
+    // a step"*) and "inspiration" JOINED it the same day (owner: *"use
+    // inspiration library should be a step just checking out the inspriatoin
+    // library"*). What is asserted is unchanged: a failed settings read
+    // degrades to the CODE DEFAULT step list, whatever that list currently is
+    // — the list is spelled out precisely so that "degraded" cannot quietly
+    // come to mean "short a step".
     expect(roadmap.steps.map((s) => s.id)).toEqual([
       "discord",
       "campaign",
       "partner-call",
       "accounts",
+      "inspiration",
       "publish",
     ]);
     // No booking URL resolvable ⇒ the partner-call gate is ABSENT, which is the

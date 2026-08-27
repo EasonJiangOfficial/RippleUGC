@@ -161,11 +161,18 @@ const blankRoadmap = buildCreatorOnboardingRoadmap({
   plannedPostCount: 0,
   publishedPostCount: 0,
 });
+// "FINISHED" MUST KEEP MEANING FINISHED. This fixture is the whole basis of the
+// owner's *"after they finish onboarding the onboarding page will go away"* —
+// if it stops satisfying the checklist, the bounce case below asserts nothing.
+// ⛳ `inspirationVisited: true` ADDED 2026-08-27 for the new "Use the
+// inspiration library" step (owner: *"use inspiration library should be a step
+// just checking out the inspriatoin library"*).
 const finishedRoadmap = buildCreatorOnboardingRoadmap({
   campaignCount: 1,
   accountCount: 1,
   plannedPostCount: 1,
   publishedPostCount: 1,
+  inspirationVisited: true,
 });
 
 function mockCreatorSession() {
@@ -334,7 +341,7 @@ describe("AppLayout — onboarding-completion bounce", () => {
   it("a SKIPPED Discord step does not trap anyone", async () => {
     // `discordJoinConfigured: false` (no DISCORD_COMMUNITY_GUILD_ID — the state
     // of every environment today) makes the step `skipped`, which is excluded
-    // from `nextStep`. A creator who has done the other five is FINISHED, and a
+    // from `nextStep`. A creator who has done the other steps is FINISHED, and a
     // step nobody on this deployment can complete must never hold the page
     // open forever.
     const skippedDiscord = buildCreatorOnboardingRoadmap({
@@ -342,6 +349,12 @@ describe("AppLayout — onboarding-completion bounce", () => {
       accountCount: 1,
       plannedPostCount: 1,
       publishedPostCount: 1,
+      // ⛳ ADDED 2026-08-27 with the new "Use the inspiration library" step
+      // (owner: *"use inspiration library should be a step just checking out
+      // the inspriatoin library"*). The SKIPPED discord step has to be the only
+      // thing left, or the creator is held on /roadmap by an unrelated
+      // outstanding step and the case proves nothing about skipping.
+      inspirationVisited: true,
       discordJoinConfigured: false,
       discordJoined: false,
     });

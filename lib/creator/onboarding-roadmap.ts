@@ -49,6 +49,7 @@ export async function loadCreatorOnboardingSignals(userId: string) {
     publishedPostCount,
     partnerCallBookingUrl,
     discordJoin,
+    inspirationVisitedAt,
   ] =
     await Promise.all([
       prisma.campaign.count({ where: { userId, archivedAt: null } }),
@@ -218,6 +219,19 @@ export async function loadCreatorOnboardingSignals(userId: string) {
       // short-circuits with NO network call at all, so this adds nothing to
       // the hot path for the creators who have not started the flow.
       assertCreatorDiscordJoin(userId),
+      // ⛳ THE "USE THE INSPIRATION LIBRARY" STEP'S ONLY SIGNAL (owner,
+      // 2026-08-27). Stamped once, on the first OPEN of /inspiration, by
+      // `markInspirationVisited`. A count of saves or ask-queries would have
+      // been a stricter step than the one asked for: *"just checking out"*.
+      //
+      // Selects the one column rather than the row: this loader runs on every
+      // render of the roadmap card and the nav.
+      prisma.user
+        .findUnique({ where: { id: userId }, select: { inspirationVisitedAt: true } })
+        .then((u) => u?.inspirationVisitedAt ?? null)
+        // Fails OPEN to null ⇒ step incomplete. A read error must not tick a
+        // step the creator has not earned; the opposite direction would.
+        .catch(() => null),
     ]);
 
   const partnerCall = resolvePartnerCallState({
@@ -241,6 +255,7 @@ export async function loadCreatorOnboardingSignals(userId: string) {
     accountCount,
     plannedPostCount,
     publishedPostCount,
+    inspirationVisited: inspirationVisitedAt !== null,
     requiresDrive,
     // ⚠️ MEMBERSHIP CONFIG, reading process.env, NOT the database. Re-keyed
     // 2026-08-14 from `isDiscordLinkConfigured()` (DISCORD_CLIENT_ID +

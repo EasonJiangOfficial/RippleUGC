@@ -159,13 +159,21 @@ describe("editing copy and order changes what a creator sees", () => {
   // planner shouldnt even be a step"*), so "accounts" is second now. The
   // property is untouched: an admin's order reaches BOTH the rendered steps and
   // the trail, and `nextStep` follows it rather than the code order.
+  // ⛳ "inspiration" ADDED to the stored order 2026-08-27, with the new "Use
+  // the inspiration library" step (owner: *"use inspiration library should be a
+  // step just checking out the inspriatoin library"*). It is added to the
+  // ADMIN'S ORDER rather than appended to the expectation on purpose: this case
+  // is the COMPLETE-reorder case — every step named, every position honored —
+  // and letting one step fall through to the code-order tail would have turned
+  // it into a duplicate of the partial-order case directly below it.
   it("order is applied to the steps AND to the trail the card renders", () => {
     const r = buildCreatorOnboardingRoadmap(newCreator, "FREE", {
-      order: ["publish", "accounts", "partner-call", "campaign", "discord"],
+      order: ["publish", "accounts", "inspiration", "partner-call", "campaign", "discord"],
     });
     expect(r.steps.map((s) => s.id)).toEqual([
       "publish",
       "accounts",
+      "inspiration",
       "partner-call",
       "campaign",
       "discord",
@@ -188,12 +196,19 @@ describe("editing copy and order changes what a creator sees", () => {
     // ⛳ "plan" LEFT THE TAIL, and the property is stronger for it: a stale id
     // in the stored order is dropped, and every step that DOES exist survives in
     // code order behind the ones the admin named.
+    // ⛳ "inspiration" APPENDED 2026-08-27 with the new step (owner: *"use
+    // inspiration library should be a step just checking out the inspriatoin
+    // library"*). Appended, not inserted, and that IS the property: this
+    // stored order was written before the step existed, so a step the admin
+    // never named must still SURVIVE, in code order, behind the ones they did.
+    // A step going missing here is the exact failure this case guards.
     expect(r.steps.map((s) => s.id)).toEqual([
       "publish",
       "discord",
       "campaign",
       "partner-call",
       "accounts",
+      "inspiration",
     ]);
   });
 });

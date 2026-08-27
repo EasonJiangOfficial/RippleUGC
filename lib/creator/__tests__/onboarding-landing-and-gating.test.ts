@@ -48,11 +48,20 @@ const blank = buildCreatorOnboardingRoadmap({
   publishedPostCount: 0,
 });
 
+// "FINISHED" HAS TO KEEP MEANING FINISHED. Every case below that uses this
+// fixture is asserting what happens AFTER the checklist is done — the roadmap
+// stops intercepting, the page "goes away". The moment a new required step is
+// added and this fixture does not satisfy it, those cases keep passing or
+// failing for a reason that has nothing to do with the property they name.
+// ⛳ `inspirationVisited: true` ADDED 2026-08-27 for the new "Use the
+// inspiration library" step (owner: *"use inspiration library should be a step
+// just checking out the inspriatoin library"*).
 const finished = buildCreatorOnboardingRoadmap({
   campaignCount: 1,
   accountCount: 1,
   plannedPostCount: 1,
   publishedPostCount: 1,
+  inspirationVisited: true,
 });
 
 describe("the four surfaces the owner named are gated on a connected account", () => {
@@ -178,6 +187,13 @@ describe("creatorOnboardingUnfinished reads the predicates, never a flag", () =>
       accountCount: 1,
       plannedPostCount: 1,
       publishedPostCount: 1,
+      // ⛳ ADDED 2026-08-27 (new "Use the inspiration library" step; owner:
+      // *"use inspiration library should be a step just checking out the
+      // inspriatoin library"*). The fixture means "done with everything EXCEPT
+      // the Discord step under test"; without this it would be unfinished for
+      // a second, unrelated reason and the case would no longer prove that a
+      // SKIPPED discord step cannot hold the roadmap open.
+      inspirationVisited: true,
       discordJoinConfigured: false,
       discordJoined: false,
     });
@@ -191,6 +207,10 @@ describe("creatorOnboardingUnfinished reads the predicates, never a flag", () =>
       accountCount: 1,
       plannedPostCount: 1,
       publishedPostCount: 1,
+      // ⛳ ADDED 2026-08-27, same reason as the SKIPPED case above: the
+      // indeterminate discord step must be the ONLY thing outstanding, or
+      // `creatorOnboardingUnfinished` being false proves nothing about it.
+      inspirationVisited: true,
       discordJoinConfigured: true,
       discordJoined: false,
       discordIndeterminate: true,
@@ -205,6 +225,11 @@ describe("creatorOnboardingUnfinished reads the predicates, never a flag", () =>
       accountCount: 1,
       plannedPostCount: 1,
       publishedPostCount: 0,
+      // ⛳ ADDED 2026-08-27 (new "Use the inspiration library" step). `publish`
+      // has to be the ONE incomplete step for "publish never holds the page
+      // open" to mean anything — an unfinished inspiration step would have
+      // held it open by itself and hidden whether publish does.
+      inspirationVisited: true,
     });
     expect(r.steps.find((s) => s.id === "publish")!.completed).toBe(false);
     expect(creatorOnboardingUnfinished(r)).toBe(false);
@@ -294,9 +319,27 @@ describe("creatorOnboardingBounce cannot trap anyone", () => {
       buildCreatorOnboardingRoadmap({ campaignCount: 0, accountCount: 0, plannedPostCount: 0, publishedPostCount: 0 }),
       // next = accounts → /posts/create?accounts=1
       buildCreatorOnboardingRoadmap({ campaignCount: 1, accountCount: 0, plannedPostCount: 0, publishedPostCount: 0 }),
+      // ⛳ ADDED 2026-08-27. next = inspiration → /inspiration. The new "Use
+      // the inspiration library" step (owner: *"use inspiration library should
+      // be a step just checking out the inspriatoin library"*) added an id
+      // that can be `nextStep`, and this sweep's whole claim is that EVERY
+      // such id is covered — it had silently stopped being true, which would
+      // have left the sweep passing while covering less than it says.
+      //
+      // This step needs the escape more than any other, not less: "/inspiration"
+      // is itself a GATED route (NAV_RULES → "accounts"), so the bounce and the
+      // nav lock both point at the same page. With accounts connected the lock
+      // is open, and escape 2 in `creatorOnboardingBounce` is what stops the
+      // bounce from making the step impossible to complete from its own CTA.
+      buildCreatorOnboardingRoadmap({ campaignCount: 1, accountCount: 1, plannedPostCount: 0, publishedPostCount: 0 }),
     ];
     // Every id that can be nextStep is covered — pinned, not assumed.
-    expect(cases.map((r) => r.nextStep?.id)).toEqual(["discord", "campaign", "accounts"]);
+    expect(cases.map((r) => r.nextStep?.id)).toEqual([
+      "discord",
+      "campaign",
+      "accounts",
+      "inspiration",
+    ]);
     for (const roadmap of cases) {
       const next = roadmap.nextStep!;
       const pathname = next.href.split(/[?#]/)[0];

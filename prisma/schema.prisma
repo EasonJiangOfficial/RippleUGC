@@ -632,6 +632,23 @@ model User {
   /// legible in support.
   discordLinkedAt DateTime?
 
+  /// ─── THE ONBOARDING "USE THE INSPIRATION LIBRARY" STEP ──────────────────
+  /// Owner, 2026-08-27: *"use inspiration library should be a step just
+  /// checking out the inspriatoin library"*.
+  ///
+  /// "Just checking out" is the whole predicate: stamped the first time the
+  /// creator OPENS `/inspiration`, not when they save, search or ask the
+  /// research agent. A stricter signal was easy to reach for and would have
+  /// made the step mean something the owner did not ask for.
+  ///
+  /// FIRST-WINS, never refreshed. It answers "have they been?", so rewriting
+  /// it on every visit would destroy the only fact it carries and add a write
+  /// to every page load. Same shape as `discordLinkedAt` directly above.
+  ///
+  /// Nullable, no default: NULL means "not yet", and a backfill would tick the
+  /// step for every existing creator who has never opened the page.
+  inspirationVisitedAt DateTime?
+
   /// ⚠️⚠️ TOMBSTONE (2026-08-15) — NO LONGER READ BY THE PARTNER-CALL GATE.
   /// Superseded by `Campaign.partnerCallBookedAt`, which is the same
   /// self-attested marker keyed to the CAMPAIGN instead of the USER. Owner,

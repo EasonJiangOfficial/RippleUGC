@@ -143,6 +143,15 @@ describe("the two cohorts the owner asked about", () => {
         driveLinked: false,
         plannedPostCount: 1,
         publishedPostCount: 1,
+        // ⛳ ADDED 2026-08-27 with the new "Use the inspiration library" step
+        // (owner: *"use inspiration library should be a step just checking out
+        // the inspriatoin library"*). This fixture's job is "a creator who has
+        // done EVERYTHING except link Drive", so it has to gain each new
+        // required step or it stops testing Drive at all — `nextStep` would
+        // have been `inspiration`, not `null`, for a reason having nothing to
+        // do with Drive. The property survives verbatim: a PRO creator who
+        // never linked Drive still reaches 100% with nothing left to do.
+        inspirationVisited: true,
       }),
       "PRO",
     );

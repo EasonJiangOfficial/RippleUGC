@@ -383,7 +383,7 @@ those objects and will fail with "already exists". This MUST be resolved (idempo
 or a squash/baseline) before this branch is deployed. Pinned by
 `prisma/__tests__/migration-apply-order.adversarial.test.ts`.
 
-`prisma/migrations/` on this branch has **125** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **126** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
@@ -399,6 +399,21 @@ re-verification). `membership_personal_brand`'s timestamp lexically precedes sev
 already-listed entries, so despite landing LAST it sorts into the MIDDLE of the pending
 list below — that list is disk/lexical order (what `prisma migrate deploy` actually uses),
 not landing order.
+
+⚠️ **2026-08-27, later still — a sixteenth directory (125 → 126):
+`20260827140000_user_inspiration_visited_at`. This one IS pending.** The only signal
+behind the new "Use the inspiration library" onboarding step (owner: *"use inspiration
+library should be a step just checking out the inspriatoin library"*). ONE statement:
+`ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "inspirationVisitedAt" TIMESTAMP(3)`.
+
+⛳ **NO PRE-FLIGHT QUERY.** Nullable, no default, no index, no constraint, no FK and no
+backfill, so it cannot fail on apply and it cannot change a single existing row's
+behaviour. NULL is also the SAFE direction: an un-stamped row reads as "has not opened
+the library", leaving the step incomplete, rather than ticking a step nobody did. The
+column is stamped first-wins on the first load of `/inspiration`
+(`lib/creator/inspiration-visit.ts`), and the roadmap loader's read fails OPEN to null —
+so the app deployed AHEAD of this migration shows every creator an incomplete step
+instead of throwing P2022.
 
 ⚠️ **2026-08-27, later — a fifteenth directory (124 → 125):
 `20260827120000_campaign_boost_requested_at`. This one IS pending.** The PENDING-BOOST
