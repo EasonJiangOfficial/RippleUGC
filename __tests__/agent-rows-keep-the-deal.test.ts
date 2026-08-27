@@ -68,7 +68,17 @@ vi.mock("@/lib/session", () => ({
 }));
 vi.mock("@/lib/plan", () => ({
   requireMaxUser: vi.fn(async () => ({ userId: OWNER, error: null })),
-  remainingPostsToday: vi.fn(async () => null),
+  // UNCAPPED — the day cap is not this file's subject. The route now reads the
+  // allowance through `batchGateRemaining`, which maps an infinite allowance to
+  // the `null` the gate treats as uncapped; the mock keeps that one-line shape
+  // rather than pretending `remainingPostsToday` itself returns null.
+  remainingPostsToday: vi.fn(async () => ({
+    limit: Infinity,
+    usedToday: 0,
+    remaining: Infinity,
+  })),
+  batchGateRemaining: (a: { remaining: number }) =>
+    Number.isFinite(a.remaining) ? a.remaining : null,
 }));
 vi.mock("@/lib/admin/impersonation", () => ({
   guardAdminImpersonation: vi.fn(async () => null),

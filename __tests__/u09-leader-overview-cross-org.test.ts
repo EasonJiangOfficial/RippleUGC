@@ -83,6 +83,15 @@ const txMock = vi.hoisted(() => ({
   connectedAccount: { updateMany: vi.fn(async () => ({ count: 0 })) },
   creatorPayoutInfo: { deleteMany: vi.fn(async () => ({ count: 0 })) },
   editorAssignment: { deleteMany: vi.fn(async () => ({ count: 1 })) },
+  // `removeCreatorFromOrg` also hands this org's VA warmup off
+  // (lib/va/warmup-transfer.ts). Not this file's subject, but the fake tx has
+  // to model the delegates the real code touches or it throws before reaching
+  // the EditorAssignment assertion below.
+  vaWarmupTask: {
+    updateMany: vi.fn(async () => ({ count: 0 })),
+    deleteMany: vi.fn(async () => ({ count: 0 })),
+  },
+  warmupTask: { deleteMany: vi.fn(async () => ({ count: 0 })) },
 }));
 
 const mockPrisma = vi.hoisted(() => ({

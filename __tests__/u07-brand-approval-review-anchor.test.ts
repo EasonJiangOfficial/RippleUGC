@@ -104,8 +104,12 @@ vi.mock("@/lib/email/outbox", () => ({
   enqueueEmail: async () => ({ outboxId: "ob-1", deduped: false }),
   normaliseEmail: (e: string) => e.trim().toLowerCase(),
 }));
-// The managed-creator dispatch choke point: a THIRD arm of the handler, which
-// owns its own claim in lib/ultra/dispatch.ts (not editable in this unit).
+// ⛔ TOMBSTONE (2026-08-26). This USED to be a THIRD arm of the handler: a
+// VA-managed creator's approval routed through `lib/ultra/dispatch.ts`, which
+// owned its own claim. `lib/ultra/**` is GONE — owner ruling, "the Ultra tier
+// shouldn't exist anywhere" — and every approval now takes the ONE path.
+// The mock stays so the spy below can prove the arm did NOT come back; the
+// factory means it does not need the deleted module to exist.
 vi.mock("@/lib/ultra/dispatch", () => ({
   dispatchUltraPost: (a: any) => dispatchUltra(a),
 }));
@@ -185,18 +189,18 @@ describe("U07 — an authenticated brand APPROVAL anchors the decision to the cu
     ).toBe(EDIT_GATE.BRAND_APPROVAL);
   });
 
-  it("stamps the anchor on the VA-managed dispatch arm too", async () => {
+  it("stamps the anchor for a VA-managed creator, on the ONE path", async () => {
+    // Was "…on the VA-managed dispatch arm too". There is no second arm any
+    // more (see the tombstone above): the assertion that the anchor is written
+    // for a managed creator is the half that survives, and the dispatch spy is
+    // now the proof the deleted arm has NOT come back.
     seedHeldPost("post-ultra", { user: MANAGED_USER, campaignId: "camp-1" });
-    // Dispatch owns the claim on this arm; stand in for it exactly.
-    dispatchUltra.mockImplementation(async ({ postId }: any) => {
-      Object.assign(store.posts.get(postId), { status: "SCHEDULED", publishJobId: "job-ultra" });
-      return { ok: true };
-    });
 
     const res = await handleApprovalDecision("post-ultra", null, "APPROVED", "brand-1", "Acme");
 
     expect(res.success).toBe(true);
-    expect(dispatchUltra).toHaveBeenCalled();
+    expect(dispatchUltra).not.toHaveBeenCalled();
+    expect(store.posts.get("post-ultra").status).toBe("SCHEDULED");
     expect(store.posts.get("post-ultra").reviewDecidedVideoId).toBe(APPROVED_CUT);
   });
 
