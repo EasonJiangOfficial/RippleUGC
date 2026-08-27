@@ -275,7 +275,12 @@ describe("required/optional toggling cannot open a gated route", () => {
       expect(step.skipped).toBe(false);
     }
     expect(navLockStep("/finances", r.steps)?.id).toBe("accounts");
-    expect(navLockStep("/dashboard", r.steps)?.id).toBe("plan");
+    // ⬅️ "plan" → "accounts": /dashboard gained "accounts" ahead of "plan"
+    // (owner 2026-08-26). The assertion still says what it always said — an
+    // admin marking a gating step optional/hidden does NOT open its routes —
+    // and "accounts" is one of the three steps this test forces optional, so
+    // it tests the refusal at least as directly as before.
+    expect(navLockStep("/dashboard", r.steps)?.id).toBe("accounts");
   });
 
   it("the one ungated step CAN be relaxed, and that is all the toggle changes", () => {

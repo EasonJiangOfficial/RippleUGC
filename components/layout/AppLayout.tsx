@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Sidebar, SidebarContent, RippleWordmark } from "./Sidebar";
 import { TrialGate } from "./TrialGate";
 import { ReconcileGate } from "./ReconcileGate";
@@ -37,7 +37,11 @@ import {
   resolveHomeWorkspace,
   workspaceDashboard,
 } from "@/lib/team/workspace";
-import { CREATOR_HOME } from "@/lib/onboarding/home";
+import {
+  creatorOnboardingBounce,
+  creatorOnboardingUnfinished,
+  type CreatorOnboardingRoadmap,
+} from "@/lib/creator/onboarding-roadmap-shared";
 import { V1MigrationNotice } from "@/components/plan/V1MigrationNotice";
 
 export const AppLayout = ({
@@ -60,6 +64,14 @@ export const AppLayout = ({
   // hook consults the status endpoint. Fails open to "not impersonating".
   const { impersonating, loading: impersonationLoading } =
     useImpersonationStatus();
+
+  /**
+   * Latched the first time this session sees a FINISHED creator roadmap, which
+   * stops the onboarding gate re-fetching `/api/creator/onboarding-roadmap` on
+   * every navigation. Safe because the roadmap only ever moves toward done —
+   * see the settle site below. Only the FINISHED answer latches.
+   */
+  const onboardingSettledRef = useRef(false);
 
   // Admin "Log in as" status — same problem as View-as, opposite direction:
   // while acting as a creator, the NextAuth JWT still belongs to the REAL
@@ -178,22 +190,26 @@ export const AppLayout = ({
       // of the only workspace they have. Classifiers already live in
       // lib/route-classification.ts — do not invent a third predicate.
       //
-      // Creator model (2026-07-28): do NOT force the first-campaign wizard.
-      // New creators auto-complete the legacy `onboardingCompleted` flag and
-      // land on Auto Poster (`CREATOR_HOME`), where the Ripple setup roadmap
-      // already unlocks nav as they connect campaign / drive / accounts.
-      // `/onboarding` remains available for Settings "Replay Setup Guide"
-      // (isOnboarding exempts this gate). Brand/community tours stay intact.
+      // Creator model (REVISED 2026-08-26): a creator whose SIX ROADMAP
+      // PREDICATES are not all satisfied is sent to the roadmap page
+      // (`CREATOR_ROADMAP_PATH`). The 2026-07-28 "do NOT force the
+      // first-campaign wizard" rule still holds for the thing it was about —
+      // the six-screen wizard at `/onboarding` is still not forced on anyone,
+      // and `isOnboarding` still exempts it so Settings → "Replay Setup Guide"
+      // works. Brand/community tours stay intact.
       //
       // Suppress while PendingInviteResolver is auto-accepting an invite:
       // joining an org completes onboarding server-side, but a stale profile
       // fetch can still read onboardingCompleted=false. The resolver (child
       // effect) sets this flag before this (parent) effect runs.
       if (isResolvingPendingInvite()) return;
+      // Nothing left to decide: this session already saw a FINISHED roadmap.
+      // See `settleOnboarding` below for why one answer is enough.
+      if (onboardingSettledRef.current) return;
       fetch("/api/user/profile")
         .then((r) => (r.ok ? r.json() : null))
         .then((profile) => {
-          if (!profile || profile.onboardingCompleted) return;
+          if (!profile) return;
           // Re-check: the invite may have started resolving after the fetch began.
           if (isResolvingPendingInvite()) return;
           // Admins are never forced through onboarding. An operator granting
@@ -225,6 +241,12 @@ export const AppLayout = ({
           // permanently-skipped account behind.
           if (profile.adminRole === "ADMIN") return;
           if (profile.role === "BRAND") {
+            // The brand tour is still driven by the STORED flag, deliberately.
+            // It is a driver.js walkthrough with no live predicate behind it —
+            // "has this org owner been shown the tour" genuinely is a flag, and
+            // there is no six-step org roadmap for it to drift from. Only the
+            // CREATOR half moved to live data below.
+            if (profile.onboardingCompleted) return;
             // SAY WHY. An org row with `onboardingCompleted = false` ejects
             // EVERY workspace route to /onboarding/brand, silently — and the
             // route it ejects from is often mid-render, so the symptom that
@@ -248,13 +270,54 @@ export const AppLayout = ({
             router.push("/onboarding/brand");
             return;
           }
-          // Creators: mark the legacy flag done (idempotent) and land on Auto Poster.
-          void fetch("/api/user/onboarding-complete", { method: "PATCH" }).catch(
-            () => {},
-          );
-          if (pathname !== CREATOR_HOME) {
-            router.push(CREATOR_HOME);
+          // ═══ CREATORS: THE LANDING RULE, FROM LIVE DATA ═════════════════
+          //
+          // Owner, 2026-08-26: *"when the user whos not onboarded yet or hasnt
+          // completed it yet logs in they should land on onboarding page"*.
+          //
+          // ⛔ THIS REPLACES `router.push(CREATOR_HOME)` — the 2026-07-28
+          // "creators are never forced into onboarding" rule. That decision is
+          // the one the owner has now reversed. What it got RIGHT is kept: the
+          // thing creators are no longer forced into is the six-screen
+          // first-campaign WIZARD at `/onboarding`, which still is not forced
+          // on anyone. They are sent to the roadmap PAGE instead.
+          //
+          // ⚠️ THE FLAG IS WRITTEN BUT NEVER READ FOR THIS DECISION, and that
+          // separation is the entire fix. `onboardingCompleted` is PATCHed
+          // below exactly as before (other surfaces still read it, and leaving
+          // it false ejects some of them), but the redirect is decided by
+          // `creatorOnboardingBounce` over the SIX LIVE PREDICATES. Keying the
+          // redirect off the flag would re-create the bug the owner hit: an
+          // account flagged complete with no campaign and no account, waved
+          // straight past the checklist it had not started.
+          if (!profile.onboardingCompleted) {
+            void fetch("/api/user/onboarding-complete", {
+              method: "PATCH",
+            }).catch(() => {});
           }
+          void fetch("/api/creator/onboarding-roadmap")
+            .then((r) => (r.ok ? r.json() : null))
+            .then((roadmap: CreatorOnboardingRoadmap | null) => {
+              // FAIL OPEN. A failed/403 roadmap fetch must never bounce
+              // somebody — the same direction `navLockStep` fails, and the
+              // reason a slow request cannot flash a wall.
+              if (!roadmap) return;
+              if (!creatorOnboardingUnfinished(roadmap)) {
+                // Settled for this session: the roadmap is a monotonic
+                // checklist, so "finished" cannot become "unfinished" while
+                // they browse. Latching it stops a per-navigation refetch of a
+                // query that runs a dozen counts. An UNFINISHED answer is NOT
+                // latched — that one changes the moment they connect
+                // something, and it must be seen on the next navigation.
+                onboardingSettledRef.current = true;
+                return;
+              }
+              const dest = creatorOnboardingBounce(pathname, roadmap);
+              // `replace`, not `push`: an un-onboarded creator must not be able
+              // to hit Back into the surface they were just bounced off.
+              if (dest !== null) router.replace(dest);
+            })
+            .catch(() => {});
         })
         .catch(() => {});
     }

@@ -7,7 +7,10 @@ import { redirect } from "next/navigation";
 import { authOptions } from "@/lib/auth";
 import { resolveActingUserId } from "@/lib/community/acting-user";
 import { getCreatorOnboardingRoadmap } from "@/lib/creator/onboarding-roadmap";
-import { isNavUnlocked } from "@/lib/creator/onboarding-roadmap-shared";
+import {
+  CREATOR_ROADMAP_PATH,
+  isNavUnlocked,
+} from "@/lib/creator/onboarding-roadmap-shared";
 import { prisma } from "@/lib/prisma";
 
 export async function redirectIfCreatorNavLocked(href: string): Promise<void> {
@@ -45,26 +48,28 @@ export async function redirectIfCreatorNavLocked(href: string): Promise<void> {
   // direct hit while looking open in the nav.
   if (isNavUnlocked(href, roadmap.steps, roadmap.navRules)) return;
 
-  // DELIBERATELY the roadmap's global nextStep, NOT the step that blocks this
-  // particular route.
+  // ═══ THE ROADMAP PAGE, NOT A STEP HREF (2026-08-26) ═══════════════════════
   //
-  // Redirecting to the BLOCKING step was tried (2026-08-08) and reverted, and
-  // the reason is worth keeping: the step gating /finances is "accounts", whose
-  // href is the accounts MODAL — which is itself gated on the campaign step. A
-  // creator with no campaign who direct-hit /finances would have been sent to a
-  // second locked surface. `nextStep` is the earliest thing they can actually
-  // DO, which is the only destination guaranteed not to be locked as well.
+  // Was `roadmap.nextStep?.href`. That already existed to dodge a trap: the
+  // step gating /finances is "accounts", whose href is the accounts MODAL,
+  // which is itself gated on "campaign" — so redirecting to the BLOCKING step
+  // could land a creator on a SECOND locked surface. `nextStep` avoided it by
+  // always naming the earliest actionable thing.
   //
-  // ⛔ CORRECTED 2026-08-14. This used to say that on a deployment where
-  // Discord IS configured, an early direct hit on a locked route lands on
-  // /settings (Discord) rather than /campaigns, "because that genuinely is the
-  // first outstanding step". It no longer can: the Discord step is now
-  // `optional: true`, and `buildCreatorOnboardingRoadmap` excludes optional
-  // steps from `nextStep` by construction. So the destination here is again the
-  // first outstanding REQUIRED step, which is what this redirect always wanted
-  // — sending a creator who direct-hit /finances to a third-party signup was
-  // never the right answer.
-  redirect(roadmap.nextStep?.href ?? "/dashboard");
+  // `CREATOR_ROADMAP_PATH` retires the dodge instead of tuning it. It is in
+  // `CREATOR_UNGATEABLE_PATHS`, so it is the one destination that CANNOT be
+  // locked — by the code table or by an admin's configuration — which makes
+  // "redirect somewhere open" true by construction rather than by an argument
+  // about step ordering that has to be re-checked every time a rule is added.
+  // It is also now the onboarding page the owner asked for, so a creator who
+  // direct-hits a locked route sees the whole checklist and where they are in
+  // it, not just the single next thing.
+  //
+  // ⚠️ STILL THE SECURITY BOUNDARY. This runs on the SERVER, per page. The
+  // sidebar padlock is chrome and a direct URL bypasses it; this is what a
+  // direct URL cannot bypass. It stays even though `creatorOnboardingBounce`
+  // now also redirects client-side, because that one is chrome too.
+  redirect(CREATOR_ROADMAP_PATH);
 }
 
 

@@ -18,7 +18,12 @@ vi.mock("@/lib/creator/onboarding-roadmap", () => ({
 }));
 
 import { redirectIfCreatorNavLocked } from "@/lib/creator/require-onboarding-nav";
-import { buildCreatorOnboardingRoadmap } from "@/lib/creator/onboarding-roadmap-shared";
+import {
+  buildCreatorOnboardingRoadmap,
+  navLockStep,
+  CREATOR_ROADMAP_PATH,
+  CREATOR_UNGATEABLE_PATHS,
+} from "@/lib/creator/onboarding-roadmap-shared";
 
 describe("redirectIfCreatorNavLocked", () => {
   beforeEach(() => {
@@ -63,7 +68,14 @@ describe("redirectIfCreatorNavLocked", () => {
     expect(mockGetCreatorOnboardingRoadmap).not.toHaveBeenCalled();
   });
 
-  it("redirects to next step when nav is locked", async () => {
+  it("redirects a locked route to the ROADMAP PAGE, not to a step href", async () => {
+    // ⛔ RE-EXPRESSED 2026-08-26. Was `NEXT_REDIRECT:/campaigns` — the
+    // `nextStep.href` rule. SURVIVING PROPERTY, and it is the one that
+    // mattered: a creator bounced off a locked route lands somewhere they can
+    // actually OPEN. `nextStep.href` achieved that by argument (the earliest
+    // actionable step happens not to be gated); `CREATOR_ROADMAP_PATH` achieves
+    // it by construction (it is in `CREATOR_UNGATEABLE_PATHS`). The old
+    // destination is still reachable — from the roadmap page's own CTA.
     const roadmap = buildCreatorOnboardingRoadmap({
       campaignCount: 0,
       driveLinked: false,
@@ -73,7 +85,10 @@ describe("redirectIfCreatorNavLocked", () => {
       requiresDrive: false,
     });
     mockGetCreatorOnboardingRoadmap.mockResolvedValue(roadmap);
-    await expect(redirectIfCreatorNavLocked("/finances")).rejects.toThrow("NEXT_REDIRECT:/campaigns");
+    await expect(redirectIfCreatorNavLocked("/finances")).rejects.toThrow(
+      `NEXT_REDIRECT:${CREATOR_ROADMAP_PATH}`,
+    );
+    expect(CREATOR_UNGATEABLE_PATHS).toContain(CREATOR_ROADMAP_PATH);
   });
 
   it("allows unlocked nav", async () => {
@@ -90,7 +105,11 @@ describe("redirectIfCreatorNavLocked", () => {
     expect(mockRedirect).not.toHaveBeenCalled();
   });
 
-  it("redirects to /dashboard when nav is locked and nextStep is null", async () => {
+  it("still redirects to the roadmap when nav is locked and nextStep is null", async () => {
+    // Was `/dashboard` — the old `?? "/dashboard"` fallback for a roadmap with
+    // nothing outstanding. SURVIVING PROPERTY: a locked route with no next step
+    // still redirects somewhere, and never throws or falls through. The
+    // destination no longer needs a fallback at all, because it is a constant.
     mockGetCreatorOnboardingRoadmap.mockResolvedValue({
       ...buildCreatorOnboardingRoadmap({
         campaignCount: 1,
@@ -103,7 +122,7 @@ describe("redirectIfCreatorNavLocked", () => {
       nextStep: null,
     });
     await expect(redirectIfCreatorNavLocked("/referrals")).rejects.toThrow(
-      "NEXT_REDIRECT:/dashboard",
+      `NEXT_REDIRECT:${CREATOR_ROADMAP_PATH}`,
     );
   });
 
@@ -127,12 +146,15 @@ describe("redirectIfCreatorNavLocked", () => {
     // Keyed on the accounts MODAL path — the /accounts route is gone (D5).
     [ACCOUNTS_SURFACE_PATH, "campaign"],
     ["/finances", "accounts"],
-    ["/inspiration", "plan"],
+    ["/inspiration", "accounts"],
     ["/tools", "plan"],
     ["/dashboard/portfolio", "campaign"],
     ["/referrals", "plan"],
     ["/video-feedback", "plan"],
-  ] as const)("redirects locked $href to the next onboarding step", async (href, blockedStep) => {
+    // ⬅️ /inspiration and /dashboard moved from "plan" to "accounts" FIRST
+    // (owner 2026-08-26). The table now names the step that actually blocks.
+    ["/dashboard", "accounts"],
+  ] as const)("redirects locked $href to the roadmap page", async (href, blockedStep) => {
     const signals = {
       campaignCount: blockedStep === "campaign" ? 0 : 1,
       driveLinked: true,
@@ -146,8 +168,13 @@ describe("redirectIfCreatorNavLocked", () => {
     };
     const roadmap = buildCreatorOnboardingRoadmap(signals);
     mockGetCreatorOnboardingRoadmap.mockResolvedValue(roadmap);
+    // The route really IS locked by `blockedStep` …
+    expect(navLockStep(href, roadmap.steps, roadmap.navRules)?.id).toBe(blockedStep);
+    // … and every one of them funnels to the SAME ungateable page. That single
+    // destination is the point: it cannot itself be locked, whichever step is
+    // blocking. (Was `roadmap.nextStep?.href`, which varied per row.)
     await expect(redirectIfCreatorNavLocked(href)).rejects.toThrow(
-      `NEXT_REDIRECT:${roadmap.nextStep?.href}`,
+      `NEXT_REDIRECT:${CREATOR_ROADMAP_PATH}`,
     );
   });
 });

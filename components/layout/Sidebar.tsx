@@ -72,6 +72,7 @@ import { useUnreadAlerts } from "@/components/alerts/useUnreadAlerts";
 import { JoinDiscordCard } from "@/components/layout/JoinDiscordCard";
 import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
 import {
+  CREATOR_ROADMAP_PATH,
   navLockReason,
   type CreatorNavRules,
   type CreatorOnboardingStep,
@@ -145,6 +146,18 @@ const creatorCoreNavigation: CreatorNavItem[] = [
   // Campaigns nav item is gone (/campaigns redirects into the tab), and the
   // Tools item is retired (/tools redirects to the Accounts tab).
   { name: "Auto Poster", href: "/posts/create", icon: ListVideo },
+  // ═══ THE ONBOARDING PAGE'S PERMANENT ENTRY POINT (owner, 2026-08-26) ═══════
+  // *"then move the onboarding component onto the page instead having it be
+  // everywhere in auto poster page"*. The checklist came OFF the Auto Poster,
+  // so without a row here the page it moved to would be reachable only by a
+  // redirect — a creator who dismissed the bounce could not find their own
+  // roadmap, and a FINISHED creator (the owner) never could.
+  //
+  // ⚠️ It can never carry a padlock: `CREATOR_ROADMAP_PATH` is in
+  // `CREATOR_UNGATEABLE_PATHS`, so `resolveCreatorNavRules` refuses any rule
+  // naming it and `applyOnboardingLock` finds none. Telling a creator to finish
+  // a checklist they are not allowed to open is exactly what that list prevents.
+  { name: "Roadmap", href: CREATOR_ROADMAP_PATH, icon: Map },
   // Owner directive 2026-08-01: Inspiration moved directly under Auto Poster
   // (was third, after Analytics) — order-only swap, route/icon/proOnly gate
   // and the onboarding-lock condition below are unchanged for both items.

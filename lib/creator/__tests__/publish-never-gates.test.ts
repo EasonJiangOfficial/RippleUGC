@@ -1,3 +1,4 @@
+import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -40,17 +41,48 @@ describe("first published video is a checklist item, never a lock", () => {
   });
 });
 
-describe("Auto Poster is the only Ripple onboarding home", () => {
-  it("/roadmap redirects to Auto Poster", () => {
+/**
+ * ⛔ RE-EXPRESSED 2026-08-26. This block used to be titled "Auto Poster is the
+ * only Ripple onboarding home" and pinned the OPPOSITE arrangement: /roadmap
+ * was `redirect("/posts/create")` and the checklist mounted on the Auto Poster.
+ *
+ * The owner reversed that: *"make onboarding into a page… then move the
+ * onboarding component onto the page instead having it be everywhere in auto
+ * poster page"*.
+ *
+ * ═══ WHAT SURVIVED, AND IT IS MOST OF WHAT THESE TESTS WERE FOR ═════════════
+ * The 2026-08-17 bug was TWO stacked onboarding lists on one screen. The
+ * invariant that fixed it — there is EXACTLY ONE onboarding list, and
+ * `FirstRunChecklist` is never the thing rendering it — is unchanged and is
+ * still asserted below. Only its ADDRESS moved, from the Auto Poster to
+ * /roadmap. The assertions are inverted rather than deleted so that re-mounting
+ * a second list on the Auto Poster is still a red test, which was the whole
+ * point of scanning the source.
+ */
+describe("/roadmap is the only Ripple onboarding home", () => {
+  it("/roadmap RENDERS the roadmap instead of redirecting away", () => {
     const src = readFileSync(resolve("app/roadmap/page.tsx"), "utf8");
-    expect(src).toContain('redirect("/posts/create")');
-    expect(src).not.toContain("CreatorRoadmapPageBody");
+    expect(src).toContain("CreatorRoadmapPageBody");
+    expect(src).not.toContain('redirect("/posts/create")');
   });
 
-  it("mounts Getting started on both New video and Planner, and never FirstRunChecklist", () => {
+  it("Auto Poster mounts NEITHER onboarding list — not the card, not FirstRunChecklist", () => {
     const src = readFileSync(resolve("app/posts/create/page.tsx"), "utf8");
-    expect(src).toContain("CreatorOnboardingRoadmapCard");
-    expect(src).toContain('activeTab === "new" || activeTab === "planner"');
+    // Both names are absent, so a second list cannot come back by either route.
+    expect(src).not.toContain("CreatorOnboardingRoadmapCard");
     expect(src).not.toContain("FirstRunChecklist");
+  });
+
+  it("exactly ONE non-test source file renders the card", () => {
+    // The generalisation of the original "one list" rule: proven by counting
+    // render sites across the tree rather than by scanning one known file, so a
+    // third surface mounting it is caught wherever it appears.
+    const sites = execSync(
+      "grep -rl '<CreatorOnboardingRoadmapCard' app components || true",
+      { cwd: resolve("."), encoding: "utf8" },
+    )
+      .split("\n")
+      .filter((f) => f.length > 0 && !f.includes("__tests__"));
+    expect(sites).toEqual(["components/creator/CreatorRoadmapPageBody.tsx"]);
   });
 });

@@ -83,7 +83,11 @@ describe("a gate saved in admin actually blocks, and removing it unblocks", () =
     });
     expect(navLockStep("/finances", r.steps, r.navRules)).toBeNull();
     // ...and only that route. The rest of the code table is untouched.
-    expect(navLockStep("/dashboard", r.steps, r.navRules)?.id).toBe("plan");
+    // ⬅️ "plan" → "accounts" (owner 2026-08-26 added "accounts" ahead of it on
+    // /dashboard). The PROPERTY under test is unchanged and is the whole point
+    // of the line: emptying /finances leaves /dashboard gated by whatever the
+    // code table says. Only the name of that step moved.
+    expect(navLockStep("/dashboard", r.steps, r.navRules)?.id).toBe("accounts");
   });
 
   it("replaces a rule rather than merging into it", () => {
