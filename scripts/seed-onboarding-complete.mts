@@ -183,20 +183,20 @@ for (const email of targets) {
         username,
         // ⚠️ The two fields that make this row unable to reach a platform.
         accessToken: "",
-        provider: "PARTNER",
+        provider: SEED_PROVIDER,
       },
     });
     wrote.push("account");
   } else if (
     existingAccount.disconnectedAt !== null ||
-    existingAccount.provider !== "PARTNER" ||
+    existingAccount.provider !== SEED_PROVIDER ||
     existingAccount.campaignId !== campaign.id
   ) {
     await prisma.connectedAccount.update({
       where: { id: existingAccount.id },
       data: {
         disconnectedAt: null,
-        provider: "PARTNER",
+        provider: SEED_PROVIDER,
         campaignId: campaign.id,
         accessToken: "",
       },
