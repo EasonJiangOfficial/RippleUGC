@@ -615,15 +615,18 @@ export function createFakePrisma() {
         const t = clause.trialEndsAt as { gt: Date };
         return row.trialEndsAt !== null && row.trialEndsAt.getTime() > t.gt.getTime();
       }
-      // ⬅️ `creditAccounts`, PLURAL. `User.creditAccounts` is declared as a
-      // LIST in the schema (even though `CreditAccount.userId` is `@unique`),
-      // so the driver's clause is `{ some: {} }` and not `{ isNot: null }`.
-      // Same question either way: does this user hold an account at all?
-      if ("creditAccounts" in clause) {
-        const c = clause.creditAccounts as { some?: Record<string, unknown> };
-        if (!c.some || Object.keys(c.some).length > 0) {
+      // `creditAccount`, SINGULAR — `CreditAccount.userId` is `@unique`, so the
+      // User side is a to-one and the driver's clause is `{ isNot: null }`.
+      // This fake is the ONLY thing standing between a wrong relation name and
+      // a runtime "Unknown argument" on the credit-cycle job: `candidateWhere`
+      // is built untyped, so the compiler checks nothing. Keep this modelling
+      // the clause the driver ACTUALLY sends, and let it throw loudly when it
+      // stops matching, rather than quietly accepting both spellings.
+      if ("creditAccount" in clause) {
+        const c = clause.creditAccount as { isNot?: null };
+        if (!("isNot" in c) || c.isNot !== null) {
           throw new Error(
-            "fake user.findMany: only `creditAccounts: { some: {} }` is modelled",
+            "fake user.findMany: only `creditAccount: { isNot: null }` is modelled",
           );
         }
         return accountsByUser.has(row.id);

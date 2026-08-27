@@ -989,7 +989,12 @@ model User {
 
   @@index([brandId])
   warmupEntitlement WarmupEntitlement? @relation("WarmupEntitlementOrg")
-  creditAccounts CreditAccount[]
+  /// ONE credit account per user — `CreditAccount.userId` is `@unique`, so this
+  /// side must be a nullable single, never a list. It was briefly declared
+  /// `CreditAccount[]` during the 2026-08-26 catch-up merge (the back-relation
+  /// was synthesized without checking the other side's @unique), which typed a
+  /// one-to-one as one-to-many and pushed `[0]` indexing into every reader.
+  creditAccount CreditAccount? @relation
   warmupTasksAsVa      WarmupTask[] @relation("WarmupTaskVa")
   warmupTasksAsCreator WarmupTask[] @relation("WarmupTaskCreator")
   editTasksAsCreator  EditTask[]         @relation("EditTaskCreator")

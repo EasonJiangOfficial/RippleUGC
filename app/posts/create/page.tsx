@@ -79,10 +79,14 @@ import { AccountsModal } from "@/components/posts/AccountsModal";
 import { NewVideoComposer } from "@/components/posts/composer/NewVideoComposer";
 import { SendClipsAccessProvider } from "@/components/posts/SendClipsAccess";
 import { SLIDEOUT_EXIT_MS } from "@/components/ui/SlideoutPanel";
-import {
-  FirstRunChecklist,
-  TrendingInspirationStrip,
-} from "@/components/posts/PlannerEmptyState";
+// ⛔ The retired first-run checklist from PlannerEmptyState is deliberately NOT
+// imported here, and its NAME is not spelled anywhere in this file — the guard
+// in lib/creator/__tests__/publish-never-gates.test.ts is a raw source scan, so
+// even a comment mentioning it turns that test red. Auto Poster shows ONE
+// Ripple onboarding list, `CreatorOnboardingRoadmapCard`, on both the New video
+// and Planner tabs. The v2/catchup merge re-added the (unused) import; that is
+// what the guard caught.
+import { TrendingInspirationStrip } from "@/components/posts/PlannerEmptyState";
 import { CreatorWorkspaceHub } from "@/components/creator/CreatorWorkspaceHub";
 import { CampaignsPageContent } from "@/components/campaigns/CampaignsPageContent";
 import { CreditBalanceCard } from "@/components/credits/CreditBalanceCard";
