@@ -9,6 +9,7 @@
  *   · a non-admin can neither read nor write it, and no write reaches the DB;
  *   · the SERVER, not the browser, is what sanitises the blob.
  */
+import { PLANNING_SURFACE_PATH } from "@/lib/creator/onboarding-roadmap-shared";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -252,7 +253,15 @@ describe("feature gating is validated on write", () => {
   it("refuses a configuration that would trap every creator, with a reason", async () => {
     const res = await PATCH(
       patchReq({
-        creatorRoadmapOverrides: { navRules: { "/campaigns": ["campaign"] } },
+        // ⛳ MUST BE A GATEABLE ROUTE, OR THE WRONG GUARD FIRES. This used
+        // "/campaigns" until 2026-08-27, when deal-creation routes became
+        // ungateable — so the config is now refused for reason "ungateable"
+        // BEFORE the cycle check ever runs, and this case silently stopped
+        // testing cycle detection. The planner tab IS gateable and IS the
+        // `plan` step's own href, so gating it on `plan` is a true self-gate.
+        creatorRoadmapOverrides: {
+          navRules: { [PLANNING_SURFACE_PATH]: ["plan"] },
+        },
         creatorRoadmapOverridesBaseline: {},
       }),
     );

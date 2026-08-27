@@ -24,6 +24,7 @@ import { AccountsModal } from "@/components/posts/AccountsModal";
 import {
   buildCreatorOnboardingRoadmap,
   type CreatorDiscordJoinGateView,
+  DEALS_SURFACE_PATH,
 } from "@/lib/creator/onboarding-roadmap-shared";
 import { DISCORD_LINK_START_PATH } from "@/lib/discord/link-status";
 
@@ -104,9 +105,13 @@ describe("the locked panel names the step that is ACTUALLY blocking", () => {
     expect(
       panel.querySelector("[data-blocked-by='campaign']"),
     ).not.toBeNull();
+    // The CTA points at the campaign STEP's own href, which moved to the Auto
+    // Poster's deals tab on 2026-08-27 (owner: Auto Poster must not bounce to
+    // the roadmap). Read from the shared constant so the link and the step can
+    // never drift into pointing at different pages.
     expect(screen.getByRole("link", { name: /Set up your UGC deal/ })).toHaveAttribute(
       "href",
-      "/campaigns",
+      DEALS_SURFACE_PATH,
     );
   });
 
