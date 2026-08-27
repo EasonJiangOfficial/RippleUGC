@@ -15,7 +15,7 @@ export function CreatorRoadmapPageBody({
       <PageHeader
         className="mb-8"
         icon={MapIcon}
-        title="Your roadmap"
+        title="Onboarding"
         description="Everything to set up on Ripple, in order. This page stays here once you're done."
       />
       <CreatorOnboardingRoadmapCard alwaysShow initialRoadmap={roadmap} />

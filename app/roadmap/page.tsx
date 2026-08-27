@@ -7,7 +7,7 @@ import { resolveActingUserId } from "@/lib/community/acting-user";
 import { getCreatorOnboardingRoadmap } from "@/lib/creator/onboarding-roadmap";
 
 export const metadata: Metadata = {
-  title: "Your roadmap",
+  title: "Onboarding",
   description: "Everything to set up on Ripple, in order.",
 };
 

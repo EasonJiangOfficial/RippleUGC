@@ -238,12 +238,12 @@ describe("Sidebar · Referrals lives in the account dropdown, not the nav", () =
     const nav = screen.getByTestId("sidebar-nav");
     const links = Array.from(nav.querySelectorAll("a")).map((a) => a.textContent);
     const autoPosterIdx = links.findIndex((t) => t?.includes("Auto Poster"));
-    const roadmapIdx = links.findIndex((t) => t?.includes("Roadmap"));
+    const roadmapIdx = links.findIndex((t) => t?.includes("Onboarding"));
     const inspirationIdx = links.findIndex((t) => t?.includes("Inspiration"));
     const analyticsIdx = links.findIndex((t) => t?.includes("Analytics"));
 
     expect(autoPosterIdx).toBeGreaterThanOrEqual(0);
-    // ⬅️ "Roadmap" was inserted between Auto Poster and Inspiration
+    // ⬅️ "Onboarding" was inserted between Auto Poster and Inspiration
     // (2026-08-26) — the onboarding page's permanent entry point, added when
     // the checklist came off the Auto Poster. The 2026-08-01 directive this
     // test pins is *relative* ("Inspiration sits directly under Auto Poster;

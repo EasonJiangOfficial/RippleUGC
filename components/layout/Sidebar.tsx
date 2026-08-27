@@ -157,7 +157,7 @@ const creatorCoreNavigation: CreatorNavItem[] = [
   // `CREATOR_UNGATEABLE_PATHS`, so `resolveCreatorNavRules` refuses any rule
   // naming it and `applyOnboardingLock` finds none. Telling a creator to finish
   // a checklist they are not allowed to open is exactly what that list prevents.
-  { name: "Roadmap", href: CREATOR_ROADMAP_PATH, icon: Map },
+  { name: "Onboarding", href: CREATOR_ROADMAP_PATH, icon: Map },
   // Owner directive 2026-08-01: Inspiration moved directly under Auto Poster
   // (was third, after Analytics) — order-only swap, route/icon/proOnly gate
   // and the onboarding-lock condition below are unchanged for both items.
