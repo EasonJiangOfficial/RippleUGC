@@ -28,6 +28,24 @@ export const DISCORD_SETTINGS_PATH = "/settings";
  */
 export const CREATOR_ROADMAP_PATH = "/roadmap";
 
+// ═══ THE POSTING AND PLANNING SURFACE KEYS ══════════════════════════════════
+// `NAV_RULES` lookup is EXACT-STRING, so the Auto Poster's two feature tabs are
+// separate keys from the page that hosts them. That split is the whole reason
+// the gate can bite without locking anyone out: `ACCOUNTS_SURFACE_PATHNAME`
+// ("/posts/create") is in `CREATOR_UNGATEABLE_PATHS` — it is the doorway every
+// creator lands on and the only place they can CONNECT an account — while
+// these two keys are the FEATURES behind it. Same mechanism, same file, as
+// `ACCOUNTS_SURFACE_PATH` ("/posts/create?accounts=1").
+//
+// Built from `ACCOUNTS_SURFACE_PATHNAME` rather than typed out so a future
+// repoint of the Auto Poster moves all three together.
+
+/** The composer tab — "posting". Also the `publish` step's own href. */
+export const POSTING_SURFACE_PATH = `${ACCOUNTS_SURFACE_PATHNAME}?tab=new`;
+
+/** The planner tab — "planning". Also the `plan` step's own href. */
+export const PLANNING_SURFACE_PATH = `${ACCOUNTS_SURFACE_PATHNAME}?tab=planner`;
+
 export type CreatorOnboardingStepId =
   // Owner directive 2026-08-08: "when they create a new account, force them to
   // join the discord". FIRST because that is when they said it happens. It is
@@ -542,7 +560,7 @@ export function buildCreatorOnboardingRoadmap(
       // renders. Sending "Open your planner" to a page that opens the composer
       // meant the step could never complete from its own CTA — and it gates
       // six routes via NAV_RULES.
-      href: "/posts/create?tab=planner",
+      href: PLANNING_SURFACE_PATH,  // === the NAV_RULES key; one literal, never two
       completed: signals.plannedPostCount > 0,
       skipped: false,
     },
@@ -557,7 +575,7 @@ export function buildCreatorOnboardingRoadmap(
       // (Drive is still available for creators who prefer it: Auto Poster →
       // "Your accounts" → Google Drive.)
       description: "Upload a video right here in Ripple. Your first post goes live.",
-      href: "/posts/create?tab=new",
+      href: POSTING_SURFACE_PATH,  // === the NAV_RULES key; one literal, never two
       completed: signals.publishedPostCount > 0,
       skipped: false,
       // Checklist only. Never a nav lock, never nextStep, never a wall.
@@ -648,6 +666,33 @@ export function buildCreatorOnboardingRoadmap(
 const NAV_RULES: Record<string, CreatorOnboardingStepId | readonly CreatorOnboardingStepId[]> = {
   "/finances": "accounts",
   "/tools": "plan",
+  // ═══ POSTING AND PLANNING, BOTH ON "accounts" (owner, 2026-08-26) ══════════
+  // *"maek the analytics page gated until the peron has connected the social
+  // media accounts"* … *"same with posting"* … *"and planning"* … *"same for
+  // inspiration page"*. Four surfaces, one prerequisite: a live
+  // `ConnectedAccount` (`signals.accountCount > 0`).
+  //
+  // "campaign" is stacked FIRST because it is genuinely earlier — you cannot
+  // connect an account without a UGC deal to bind it to (the accounts modal is
+  // itself gated on "campaign"), so a creator held here with no deal must be
+  // told about the deal, not about the account they cannot yet connect.
+  // `navLockStep` returns the FIRST unmet step, which is exactly that.
+  //
+  // ⚠️ THE DOORWAY IS NOT GATED, AND THAT IS WHAT MAKES THIS SAFE. These are
+  // the Auto Poster's two feature TABS; the page hosting them
+  // (`ACCOUNTS_SURFACE_PATHNAME`, "/posts/create") is in
+  // `CREATOR_UNGATEABLE_PATHS` and stays open, because it is the ONLY place a
+  // creator can connect an account ("Your accounts" → the modal) and the third
+  // tab (UGC Deals) is ungated. So a locked composer always has a visible,
+  // reachable way to unlock itself on the same screen. Gating "/posts/create"
+  // instead would padlock the landing page with the remedy behind the padlock.
+  //
+  // No cycle: "plan"'s href IS the planner key and "publish"'s IS the composer
+  // key, so both steps gain edges to "campaign" and "accounts" — whose own
+  // destinations (/campaigns, the accounts modal) do not wait on either.
+  // `findNavRuleCycle` proves this rather than trusting the sentence.
+  [POSTING_SURFACE_PATH]: ["campaign", "accounts"],
+  [PLANNING_SURFACE_PATH]: ["campaign", "accounts"],
   // The accounts surface is gated on the "campaign" step exactly as the old
   // /accounts route was. The key is the FULL ACCOUNTS_SURFACE_PATH
   // ("/posts/create?accounts=1"), never the bare pathname: `isNavUnlocked`
@@ -707,7 +752,10 @@ const NAV_RULES: Record<string, CreatorOnboardingStepId | readonly CreatorOnboar
   // misconfigured bot or an unconfigured deployment can NEVER lock this route.
   // That is why the rule can be added at all.
   [ACCOUNTS_SURFACE_PATH]: ["discord", "campaign", "partner-call"],
-  "/inspiration": "plan",
+  // "accounts" PREPENDED 2026-08-26 (owner: *"same for inspiration page"*). The
+  // "plan" rule is UNTOUCHED underneath it — see the /dashboard note below for
+  // why both are kept rather than swapped.
+  "/inspiration": ["accounts", "plan"],
   // ═══ THE TWO EDITING SURFACES, BOTH ON "campaign" (owner, 2026-08-26) ══════
   // *"in onboarding editing page should be gated"* … *"it should be gated till
   // someone creates their ugc account"*. A UGC deal IS a campaign here
@@ -740,7 +788,22 @@ const NAV_RULES: Record<string, CreatorOnboardingStepId | readonly CreatorOnboar
   // `focusMode`/`gated` uses to show the /dashboard page's own "Complete
   // your roadmap … to unlock your full dashboard" header, so the nav item
   // and the page it points to now unlock at the same moment.
-  "/dashboard": "plan",
+  // ⚠️ "accounts" PREPENDED 2026-08-26, THE "plan" RULE KEPT (owner: *"maek the
+  // analytics page gated until the peron has connected the social media
+  // accounts"*).
+  //
+  // NOT A SWAP, and the distinction is worth the two lines. With the planner
+  // now gated on "accounts" above, "plan" (a planner row exists) can only ever
+  // be true for a creator who already has an account — so `["plan"]` alone
+  // would ALREADY deliver what the owner asked for, transitively. Naming
+  // "accounts" explicitly does two things that implication does not: the lock
+  // copy reads "Connect your accounts to unlock" (the step the owner named)
+  // instead of "Open your planner", and the gate survives someone later
+  // ungating the planner, which would otherwise silently reopen analytics to an
+  // account-less creator. The 2026-07-22 directive that put "plan" here
+  // (analytics unlocks in lockstep with the page's own focusMode header) is
+  // unchanged.
+  "/dashboard": ["accounts", "plan"],
 };
 
 /** Route → the ordered step ids that must be satisfied before it opens. */
@@ -809,6 +872,8 @@ export const CREATOR_UNGATEABLE_PATHS: readonly string[] = [
  */
 export const CREATOR_GATEABLE_ROUTES: ReadonlyArray<{ href: string; label: string }> = [
   { href: ACCOUNTS_SURFACE_PATH, label: "Connect accounts panel" },
+  { href: POSTING_SURFACE_PATH, label: "Posting (New video)" },
+  { href: PLANNING_SURFACE_PATH, label: "Planning (Planner)" },
   { href: "/inspiration", label: "Inspiration" },
   { href: "/auto-edit", label: "Editing" },
   // The human-editor queue, a different surface from "Editing" above. The
@@ -1177,4 +1242,86 @@ export function navLockReason(
 export function isStepComplete(steps: CreatorOnboardingStep[], id: CreatorOnboardingStepId): boolean {
   const step = steps.find((s) => s.id === id);
   return step ? step.completed || step.skipped : false;
+}
+
+/**
+ * Pathnames an un-onboarded creator is NEVER bounced off by
+ * {@link creatorOnboardingBounce}, derived from `CREATOR_UNGATEABLE_PATHS`.
+ *
+ * `ACCOUNTS_SURFACE_PATHNAME` is REMOVED from that set here, and the asymmetry
+ * is deliberate. It is ungateable because gating it padlocks the creator's
+ * landing page — a total lockout. It is NOT bounce-exempt because bouncing
+ * lands them on `/roadmap`, which is itself ungateable, so there is no lockout
+ * to prevent: it is a redirect to a page that always works. The two questions
+ * have the same answer for every other entry and opposite answers for this one.
+ *
+ * Nothing is bounce-exempt because a creator "needs" it mid-onboarding — the
+ * `nextStep` rule in `creatorOnboardingBounce` covers that, from live data.
+ * These are the escape hatches: settings (log out, change email, and the home
+ * of the Discord + partner-call steps) and pricing (buy your way out).
+ */
+export const CREATOR_ONBOARDING_BOUNCE_EXEMPT: readonly string[] =
+  CREATOR_UNGATEABLE_PATHS.filter((p) => p !== ACCOUNTS_SURFACE_PATHNAME);
+
+/**
+ * Is this creator's onboarding still outstanding?
+ *
+ * ⚠️ A PREDICATE OVER LIVE DATA, NEVER A STORED FLAG. `User.onboardingCompleted`
+ * is NOT an input and must never become one: it is flipped by
+ * `PATCH /api/user/onboarding-complete` the first time a creator loads the app,
+ * so it says "we showed them the product", not "they finished the six steps".
+ * The owner hit exactly that drift — a flagged-complete account with nothing
+ * connected. `nextStep` is the first non-skipped, non-optional, incomplete step
+ * (see `buildCreatorOnboardingRoadmap`), so this re-reads the six predicates
+ * every time and cannot go stale.
+ *
+ * A `skipped` step (no Discord configured on this deployment) and an `optional`
+ * one (Discord could not be checked; `publish`) are both excluded from
+ * `nextStep` by construction, so neither can trap anybody here.
+ */
+export function creatorOnboardingUnfinished(
+  roadmap: Pick<CreatorOnboardingRoadmap, "nextStep">,
+): boolean {
+  return roadmap.nextStep !== null;
+}
+
+/**
+ * Where an authenticated CREATOR on `pathname` should be sent, or null to leave
+ * them where they are.
+ *
+ * Owner, 2026-08-26: *"when the user whos not onboarded yet or hasnt completed
+ * it yet logs in they should land on onboarding page, after they finish
+ * onboarding the onboarding page will go away"*. `null` once
+ * `creatorOnboardingUnfinished` is false IS the page going away — there is no
+ * second flag to clear and nothing to un-set.
+ *
+ * ⚠️ THIS IS CHROME, NOT A SECURITY BOUNDARY. It runs in `AppLayout` on the
+ * client. Every gated page keeps its own server-side `redirectIfCreatorNavLocked`
+ * check, which a direct URL cannot bypass. Do not delete one because this
+ * exists.
+ *
+ * ═══ WHY IT CANNOT TRAP ANYONE ══════════════════════════════════════════════
+ * Three escapes, in order, and each closes a specific dead end:
+ *
+ *   1. ALREADY THERE — `/roadmap` never bounces to itself (a redirect loop).
+ *   2. THE NEXT STEP'S OWN PAGE — a creator is never bounced off the page
+ *      their outstanding step sends them to. This is what makes it safe to
+ *      bounce them off `/posts/create` at all: that pathname is the
+ *      destination of BOTH the `accounts` step (the modal) and the `plan` step
+ *      (the planner), so a blanket bounce would make those two steps
+ *      impossible to complete — a permanent wall, from their own CTA. Compared
+ *      on PATHNAME because a step href carries a query (`?accounts=1`,
+ *      `?tab=planner`) and `usePathname` does not.
+ *   3. THE ESCAPE HATCHES — {@link CREATOR_ONBOARDING_BOUNCE_EXEMPT}.
+ */
+export function creatorOnboardingBounce(
+  pathname: string,
+  roadmap: Pick<CreatorOnboardingRoadmap, "nextStep">,
+): string | null {
+  if (!creatorOnboardingUnfinished(roadmap)) return null;
+  if (pathname === CREATOR_ROADMAP_PATH) return null;
+  const nextStepPathname = (roadmap.nextStep?.href ?? "").split(/[?#]/)[0];
+  if (pathname === nextStepPathname) return null;
+  if (CREATOR_ONBOARDING_BOUNCE_EXEMPT.includes(pathname)) return null;
+  return CREATOR_ROADMAP_PATH;
 }

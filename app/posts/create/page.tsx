@@ -66,11 +66,12 @@
  * here with its `?success=` toast instead of on a 404.
  */
 
-import { useState, useEffect, useCallback, useRef, Suspense } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, Suspense } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import Link from "next/link";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import { Folders, ListVideo, Plus, Share2 } from "lucide-react";
+import { Folders, ListVideo, Lock, Plus, Share2 } from "lucide-react";
 import { PostPlannerTable } from "@/components/posts/PostPlannerTable";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
 import { PostCalendar } from "@/components/posts/PostCalendar";
@@ -82,10 +83,13 @@ import { SLIDEOUT_EXIT_MS } from "@/components/ui/SlideoutPanel";
 // ⛔ The retired first-run checklist from PlannerEmptyState is deliberately NOT
 // imported here, and its NAME is not spelled anywhere in this file — the guard
 // in lib/creator/__tests__/publish-never-gates.test.ts is a raw source scan, so
-// even a comment mentioning it turns that test red. Auto Poster shows ONE
-// Ripple onboarding list, `CreatorOnboardingRoadmapCard`, on both the New video
-// and Planner tabs. The v2/catchup merge re-added the (unused) import; that is
-// what the guard caught.
+// even a comment mentioning it turns that test red.
+//
+// ⛔ NEITHER IS THE ROADMAP CARD, SINCE 2026-08-26. Owner: *"then move the
+// onboarding component onto the page instead having it be everywhere in auto
+// poster page"*. It renders on `/roadmap` and nowhere else. Auto Poster is a
+// working surface again; what it shows an un-onboarded creator is a LOCK on the
+// two feature tabs (below) plus the sidebar Roadmap row, not a checklist.
 import { TrendingInspirationStrip } from "@/components/posts/PlannerEmptyState";
 import { CreatorWorkspaceHub } from "@/components/creator/CreatorWorkspaceHub";
 import { CampaignsPageContent } from "@/components/campaigns/CampaignsPageContent";
@@ -94,11 +98,17 @@ import { startCreditTopup } from "@/components/credits/start-topup";
 import { SectionErrorBoundary } from "@/components/ui/SectionErrorBoundary";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { ACCOUNTS_SURFACE_PARAM } from "@/lib/accounts-surface";
+import {
+  CREATOR_ROADMAP_PATH,
+  navLockStep,
+  PLANNING_SURFACE_PATH,
+  POSTING_SURFACE_PATH,
+  type CreatorOnboardingStep,
+} from "@/lib/creator/onboarding-roadmap-shared";
 import type { PlannerView } from "@/lib/planner/view-control";
 import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
 import { useSpotlightTarget } from "@/lib/spotlight";
 import { useToast } from "@/lib/toast-context";
-import { CreatorOnboardingRoadmapCard } from "@/components/creator/CreatorOnboardingRoadmapCard";
 import { deriveCounterView, type UploadLimit } from "@/lib/planner/upload-counter";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -228,6 +238,32 @@ function AutoPosterPageInner() {
   }, [postParam]);
 
   const { roadmap } = useCreatorOnboardingRoadmap();
+
+  // ═══ POSTING AND PLANNING ARE GATED ON A CONNECTED ACCOUNT ════════════════
+  // Owner, 2026-08-26: *"same with posting"* … *"and planning"*, both gated on
+  // *"connected the social media accounts"*. The rule table is NAV_RULES (see
+  // POSTING_SURFACE_PATH / PLANNING_SURFACE_PATH); `navLockStep` is its ONE
+  // reader, so this padlock and the sidebar's can never disagree about whether
+  // a surface is locked or about which step to name.
+  //
+  // ⚠️ THE TABS, NOT THE PAGE. `/posts/create` itself is ungateable — it is
+  // where the accounts modal lives, so locking it would put the remedy behind
+  // the padlock. The third tab (UGC Deals) and the "Your accounts" button are
+  // both ungated, which is what a locked creator uses to get out.
+  //
+  // ⚠️ FAILS OPEN while the roadmap loads (`steps` empty ⇒ `navLockStep` finds
+  // no unmet prerequisite), so a slow fetch never flashes a false padlock —
+  // the same direction the sidebar's `applyOnboardingLock` fails.
+  const roadmapSteps = useMemo(() => roadmap?.steps ?? [], [roadmap?.steps]);
+  const tabLocks = useMemo(
+    () => ({
+      new: navLockStep(POSTING_SURFACE_PATH, roadmapSteps, roadmap?.navRules),
+      planner: navLockStep(PLANNING_SURFACE_PATH, roadmapSteps, roadmap?.navRules),
+      campaigns: null as CreatorOnboardingStep | null,
+    }),
+    [roadmapSteps, roadmap?.navRules],
+  );
+  const activeLock = tabLocks[activeTab];
 
   // The onboarding checklist's "Connect posting source" CTA lands here and
   // flashes this control. The posting source now lives INSIDE the accounts
@@ -651,12 +687,23 @@ function AutoPosterPageInner() {
             { key: "campaigns" as const, label: "UGC Deals", icon: Folders },
           ]).map(({ key, label, icon: Icon }) => {
             const isActive = activeTab === key;
+            const lock = tabLocks[key];
             return (
               <button
                 key={key}
                 role="tab"
                 type="button"
-                onClick={() => setActiveTab(key)}
+                /* GREYED AND BLOCKED, NEVER HIDDEN — the standing owner rule
+                   for onboarding gates ("grey it out and explain what to do").
+                   `aria-disabled` rather than `disabled` so the tab keeps its
+                   place in the tab ring and a screen reader reads the reason;
+                   the click is refused in the handler instead. */
+                onClick={() => {
+                  if (lock) return;
+                  setActiveTab(key);
+                }}
+                aria-disabled={lock ? true : undefined}
+                title={lock ? `Locked: ${lock.title} to unlock` : undefined}
                 /* Active tab = the `/editing` tab idiom: a raised neutral
                    plate with an inset hairline, accent on the LABEL only.
                    Blue may mark an active nav state; it may not be the
@@ -664,14 +711,20 @@ function AutoPosterPageInner() {
                    --color-primary tab was while the real row actions below
                    it were quiet green and amber tints. */
                 className={`flex min-h-11 sm:min-h-0 items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] ${
-                  isActive
-                    ? "bg-[var(--surface-secondary)] text-[var(--color-primary)] shadow-[inset_0_0_0_1px_var(--glass-border)]"
-                    : "text-themed-muted hover:text-themed hover:bg-[var(--surface-hover)]"
+                  lock
+                    ? "text-themed-muted opacity-50 cursor-not-allowed"
+                    : isActive
+                      ? "bg-[var(--surface-secondary)] text-[var(--color-primary)] shadow-[inset_0_0_0_1px_var(--glass-border)]"
+                      : "text-themed-muted hover:text-themed hover:bg-[var(--surface-hover)]"
                 }`}
                 aria-selected={isActive}
                 aria-pressed={isActive}
               >
-                <Icon className="w-3.5 h-3.5" />
+                {lock ? (
+                  <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <Icon className="w-3.5 h-3.5" />
+                )}
                 {label}
               </button>
             );
@@ -734,7 +787,57 @@ function AutoPosterPageInner() {
           loss. The boundaries also name the failing section in telemetry
           (components/ui/SectionErrorBoundary.tsx). They are a floor, not a
           licence: an unguarded payload is still a bug to fix at the source. */}
-      {activeTab === "campaigns" ? (
+      {/* ═══ THE LOCKED TAB BODY ═════════════════════════════════════════════
+          Rendered INSTEAD of the composer/planner when their prerequisite is
+          unmet, so a creator who arrives with `?tab=new` in the URL (a
+          bookmark, an OAuth return, the default tab) gets the explanation
+          rather than the feature. The tab padlock above only stops CLICKS.
+
+          ⚠️ CHROME, NOT ENFORCEMENT. Everything real behind these tabs is
+          re-checked server-side: `POST /api/posts/*` and the planner's
+          ensure-daily already refuse a creator with no live account, and
+          `redirectIfCreatorNavLocked` guards the routes. This panel is the
+          honest explanation of a refusal that happens anyway. */}
+      {activeLock ? (
+        <div
+          data-testid="auto-poster-tab-locked"
+          role="status"
+          className="flex flex-col items-start gap-3 rounded-lg border border-themed bg-[var(--surface-secondary)] px-4 py-6"
+        >
+          <div className="flex items-center gap-2 text-themed">
+            <Lock className="w-4 h-4" aria-hidden="true" />
+            <h2 className="text-sm font-semibold">
+              {activeTab === "new" ? "Posting" : "Planning"} is locked
+            </h2>
+          </div>
+          <p className="text-[13px] text-themed-muted">
+            {activeLock.title} to unlock. {activeLock.description}
+          </p>
+          {/* The accounts step's destination is a MODAL on this very page, so
+              it opens rather than navigates — a <Link> to `?accounts=1` would
+              work too, but this keeps the creator's tab state. Every other
+              step is a real route. */}
+          {activeLock.id === "accounts" ? (
+            <Button type="button" size="sm" onClick={openAccounts}>
+              Connect an account
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => router.push(activeLock.href)}
+            >
+              Go to {activeLock.title}
+            </Button>
+          )}
+          <Link
+            href={CREATOR_ROADMAP_PATH}
+            className="text-[13px] underline text-themed-muted hover:text-themed"
+          >
+            See your full roadmap
+          </Link>
+        </div>
+      ) : activeTab === "campaigns" ? (
         /* Owner 2026-08-02: "add campaigns tab back". The SAME component
            `/campaigns` renders — mounted, not copied — so the standalone route
            keeps working and there is one campaigns UI to maintain, not two.
@@ -818,12 +921,6 @@ function AutoPosterPageInner() {
           grid and no row to add. */}
       {activeTab === "planner" && showTrendingStrip && plannerView !== "calendar" && (
         <TrendingInspirationStrip />
-      )}
-
-      {/* ONE Ripple onboarding list, on both Auto Poster tabs. The thin
-          first-run card is gone. Community to-dos stay planner-only below. */}
-      {(activeTab === "new" || activeTab === "planner") && (
-        <CreatorOnboardingRoadmapCard />
       )}
 
       {activeTab === "planner" && <CreatorWorkspaceHub />}

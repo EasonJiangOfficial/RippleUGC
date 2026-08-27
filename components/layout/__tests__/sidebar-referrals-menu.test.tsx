@@ -238,11 +238,20 @@ describe("Sidebar · Referrals lives in the account dropdown, not the nav", () =
     const nav = screen.getByTestId("sidebar-nav");
     const links = Array.from(nav.querySelectorAll("a")).map((a) => a.textContent);
     const autoPosterIdx = links.findIndex((t) => t?.includes("Auto Poster"));
+    const roadmapIdx = links.findIndex((t) => t?.includes("Roadmap"));
     const inspirationIdx = links.findIndex((t) => t?.includes("Inspiration"));
     const analyticsIdx = links.findIndex((t) => t?.includes("Analytics"));
 
     expect(autoPosterIdx).toBeGreaterThanOrEqual(0);
-    expect(inspirationIdx).toBe(autoPosterIdx + 1);
+    // ⬅️ "Roadmap" was inserted between Auto Poster and Inspiration
+    // (2026-08-26) — the onboarding page's permanent entry point, added when
+    // the checklist came off the Auto Poster. The 2026-08-01 directive this
+    // test pins is *relative* ("Inspiration sits directly under Auto Poster;
+    // Analytics moved down"), and BOTH halves still hold: Inspiration is still
+    // above Analytics and still at the top of the feature rows. Asserting a
+    // literal `autoPosterIdx + 1` made a pure ADDITION look like a reordering.
+    expect(roadmapIdx).toBe(autoPosterIdx + 1);
+    expect(inspirationIdx).toBe(roadmapIdx + 1);
     expect(analyticsIdx).toBeGreaterThan(inspirationIdx);
   });
 });

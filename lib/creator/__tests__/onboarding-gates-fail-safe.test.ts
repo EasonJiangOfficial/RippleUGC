@@ -337,8 +337,16 @@ describe("the accounts surface is the ONLY thing the partner call gates", () => 
       expect(navLockStep(href, held)?.id, href).not.toBe("partner-call");
     }
     // Spot-check the routes a creator would actually notice losing.
-    expect(isNavUnlocked("/dashboard", held)).toBe(true);
-    expect(isNavUnlocked("/inspiration", held)).toBe(true);
+    //
+    // ⬅️ /dashboard and /inspiration moved from `isNavUnlocked(...) === true`
+    // to "not blocked BY THE PARTNER CALL" (owner 2026-08-26 gated both on
+    // "accounts", and this fixture has `accountCount: 0`). THE PROPERTY THIS
+    // TEST EXISTS FOR IS UNCHANGED and is now stated directly instead of via a
+    // proxy: the partner call gates the accounts surface and nothing else. The
+    // old `=== true` form silently conflated "not held by the call" with
+    // "ungated", which was only ever true by coincidence.
+    expect(navLockStep("/dashboard", held)?.id).not.toBe("partner-call");
+    expect(navLockStep("/inspiration", held)?.id).not.toBe("partner-call");
     expect(isNavUnlocked("/tools", held)).toBe(true);
     expect(isNavUnlocked("/referrals", held)).toBe(true);
     // The Auto Poster itself (the creator's landing page) carries no rule at

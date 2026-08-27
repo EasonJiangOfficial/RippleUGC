@@ -423,12 +423,19 @@ describe("navLockReason", () => {
   it.each([
     [ACCOUNTS_SURFACE_PATH, "Set up your UGC deal"],
     ["/finances", "Connect your accounts"],
-    ["/inspiration", "Open your planner"],
+    // ⬅️ /inspiration and /dashboard now name "Connect your accounts" (owner
+    // 2026-08-26). Their "plan" rule is untouched — "accounts" was PREPENDED,
+    // and `navLockStep` reports the FIRST unmet step, which `early` fails
+    // earlier. /tools, /video-feedback and /referrals were NOT part of that
+    // directive and still read "Open your planner", which is what makes this
+    // table worth keeping: it shows the change landed on four surfaces, not on
+    // every plan-gated one.
+    ["/inspiration", "Connect your accounts"],
     ["/tools", "Open your planner"],
     ["/video-feedback", "Open your planner"],
     ["/dashboard/portfolio", "Set up your UGC deal"],
     ["/referrals", "Open your planner"],
-    ["/dashboard", "Open your planner"],
+    ["/dashboard", "Connect your accounts"],
   ] as const)("%s → \"Locked — %s to unlock\" while incomplete", (href, stepTitle) => {
     expect(navLockReason(href, early)).toBe(`Locked: ${stepTitle} to unlock`);
   });
@@ -605,15 +612,24 @@ describe("first-post-gated tabs unlock at plan, not publish (owner directive 202
     expect(navLockReason("/inspiration", steps)).toBe("Locked: Open your planner to unlock");
   });
 
-  it("PINS the current (owner-endorsed) non-transitivity: /inspiration unlocks on plannedPostCount alone, even with accountCount: 0 — the plan gate is NOT tightened to also require a working account", () => {
-    // Owner directive: plannedPostCount > 0 is the ENTIRE predicate for the
-    // "plan" step (lib/creator/onboarding-roadmap.ts counts SCHEDULED /
-    // PENDING_APPROVAL / PUBLISHING / PUBLISHED / PARTIALLY_PUBLISHED / FAILED
-    // rows with no accountCount / videoId / targets requirement). A creator
-    // with zero connected accounts and no linked Drive can still satisfy it
-    // and reach /inspiration. This is intentionally NOT locked further — a
-    // future change that makes the gate transitive (e.g. requiring accounts
-    // too) must fail this test loudly rather than silently locking people out.
+  it("REVERSED 2026-08-26: /inspiration now ALSO requires an account, and the plan STEP itself is still untightened", () => {
+    // ⛔ THIS PIN WAS DELIBERATELY INVERTED, BY THE OWNER, IN THE SENTENCE IT
+    // WARNED ABOUT. It used to read "PINS the current (owner-endorsed)
+    // non-transitivity: /inspiration unlocks on plannedPostCount alone, even
+    // with accountCount: 0", and said that a future change making the gate
+    // transitive "must fail this test loudly rather than silently locking
+    // people out". It did fail loudly, which is exactly what it was for — and
+    // then: *"same for inspiration page"*, gated on *"connected the social
+    // media accounts"*. The gate is now transitive ON PURPOSE.
+    //
+    // ═══ THE PART THAT SURVIVED, AND IT IS THE SUBTLE HALF ═════════════════
+    // The *step* "plan" is STILL `plannedPostCount > 0` and nothing else — no
+    // accountCount, no videoId, no targets (lib/creator/onboarding-roadmap.ts).
+    // What changed is the ROUTE rule, not the predicate. That distinction is
+    // asserted below, because collapsing the two — "the planner needs an
+    // account, so make the plan STEP require one" — would mean a creator who
+    // planned before connecting could never tick a completed step, and the
+    // roadmap would show 4/5 forever.
     const steps = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
@@ -624,8 +640,25 @@ describe("first-post-gated tabs unlock at plan, not publish (owner directive 202
       requiresDrive: false,
     }).steps;
 
-    expect(isNavUnlocked("/inspiration", steps)).toBe(true);
-    expect(navLockReason("/inspiration", steps)).toBeNull();
+    // The ROUTE is now locked, and it names the account, not the planner.
+    expect(isNavUnlocked("/inspiration", steps)).toBe(false);
+    expect(navLockReason("/inspiration", steps)).toBe(
+      "Locked: Connect your accounts to unlock",
+    );
+    // The STEP is untouched: planning alone still ticks it, with zero accounts.
+    expect(steps.find((s) => s.id === "plan")!.completed).toBe(true);
+    // And with an account, the route opens — the plan half was never the
+    // blocker here, so nothing about the 2026-07-17 plan gate regressed.
+    const connected = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: false,
+      accountCount: 1,
+      plannedPostCount: 1,
+      publishedPostCount: 0,
+      requiresDrive: false,
+    }).steps;
+    expect(isNavUnlocked("/inspiration", connected)).toBe(true);
   });
 
   it("/finances still needs accounts specifically (unaffected by the plan-gate move)", () => {
