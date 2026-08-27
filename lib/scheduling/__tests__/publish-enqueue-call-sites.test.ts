@@ -108,51 +108,14 @@ function consultsSeam(rel: string): boolean {
  * cannot outlive the fact that justified it.
  */
 const EXEMPT: Record<string, { why: string; verify: () => boolean }> = {
-  "lib/ultra/dispatch.ts": {
-    why:
-      "DELIBERATE, owner-facing. Reachable only via isVaManagedFulfilmentActive, " +
-      "which REQUIRES effectivePlan ∈ PRO-tier, and the post is not unattended " +
-      "(a named VA, a grid slot, and PRE/POST VaWarmupTask rows keyed on THIS " +
-      "publish time), so diverting it would be a redesign of the managed product " +
-      "rather than a bug fix. ⛳ WHAT MAKES IT SAFE AND NOT MERELY LOUD: nothing " +
-      "on this path is CHARGED for the premium rail, so no creator can pay for a " +
-      "rail this auto-publish then fails to deliver. A managed post is created " +
-      "HELD (not chargeable since `isChargeableScheduleIntent` requires " +
-      "willPublish), and the only approval path that charges is " +
-      "handleApprovalDecision's legacy branch, which managed posts never take. " +
-      "The divergence is also made LOUD the moment the Sheet is configured.",
-    verify: () => {
-      const src = stripComments(
-        fs.readFileSync(path.join(ROOT, "lib/ultra/dispatch.ts"), "utf8"),
-      );
-      // (1) OBSERVABLE. A silent exemption is the defect this whole file exists
-      //     for: the file must still ask whether the Sheet is configured and say
-      //     something when it is.
-      const observable =
-        /\bisHandoffSheetConfigured\s*\(/.test(src) && /console\.warn/.test(src);
-
-      // (2) ⛳ FREE — the invariant the `why` actually rests on, re-derived from
-      //     source rather than asserted in prose. Two halves, because either one
-      //     alone would let the money back in:
-      //
-      //     (a) THIS path must not charge. A `recordScheduledPost*` call or a
-      //         raw `debitCredits` here would mean the creator paid for the
-      //         partner rail and then got auto-published over the API.
-      const dispatchNeverCharges =
-        !/\brecordScheduledPost\w*\s*\(/.test(src) && !/\bdebitCredits\w*\s*\(/.test(src);
-      //     (b) the row that got here must not have been charged EARLIER. A
-      //         managed post is held at creation, and the creation charge is
-      //         gated on `willPublish` — so if that conjunct is ever dropped,
-      //         every managed post starts paying for a rail it never receives.
-      const heldRowsAreFree = /intent\.willPublish/.test(
-        stripComments(fs.readFileSync(path.join(ROOT, "lib/scheduling/hooks.ts"), "utf8"))
-          .split("export function isChargeableScheduleIntent")[1]
-          ?.slice(0, 300) ?? "",
-      );
-
-      return observable && dispatchNeverCharges && heldRowsAreFree;
-    },
-  },
+  // TOMBSTONE (V2 merge). `lib/ultra/dispatch.ts` was the fourth D2 site and the
+  // one verified exemption: managed dispatch enqueued a `publish-post` job
+  // without consulting the seam, and its entry re-derived from source that the
+  // divergence stayed observable and unbilled. PR #1376 ("Remove the ULTRA plan
+  // and the Ultra editor pool") deleted the file and the whole managed-dispatch
+  // path with it, and the owner's ruling is that no ULTRA surface returns — so
+  // the entry could only ever ENOENT. Nothing is exempted in its place: the
+  // remaining sites either consult the seam or are the retry entry below.
   "lib/queue.ts": {
     why:
       "enqueueRetryTarget enqueues a SINGLE-TARGET RETRY (`retryTargetId` set), " +
@@ -173,14 +136,17 @@ describe("every publish-post enqueue site is accounted for against the V2 seam",
   it("finds the real set of enqueue sites (a zero-site sweep would prove nothing)", () => {
     // Five production enqueue paths existed when D2 was found. If this drops to
     // near-zero the extractor has broken and every assertion below is worthless.
-    expect(SITES.length, `found: ${SITES.join(", ")}`).toBeGreaterThanOrEqual(5);
+    //
+    // ⚠️ FOUR, NOT FIVE, SINCE THE V2 MERGE, AND BOTH LOSSES ARE ACCOUNTED FOR:
+    // `lib/ultra/dispatch.ts` was deleted by #1376 (see the tombstone in
+    // EXEMPT), and `lib/messaging/index.ts` no longer mints the job itself — it
+    // goes through the seam, which the D2-sites case below still pins directly.
+    expect(SITES.length, `found: ${SITES.join(", ")}`).toBeGreaterThanOrEqual(4);
     expect(SITES).toEqual(
       expect.arrayContaining([
         "app/api/posts/[id]/route.ts",
-        "lib/messaging/index.ts",
         "lib/posts/recover-scheduled.ts",
         "lib/scheduling/enqueue.ts",
-        "lib/ultra/dispatch.ts",
       ]),
     );
   });
@@ -222,7 +188,10 @@ describe("every publish-post enqueue site is accounted for against the V2 seam",
     // The four the audit named, pinned individually so a regression says WHICH.
     expect(consultsSeam("app/api/posts/[id]/route.ts")).toBe(true);
     expect(consultsSeam("lib/messaging/index.ts")).toBe(true);
-    expect("lib/ultra/dispatch.ts" in EXEMPT).toBe(true);
+    // The fourth (lib/ultra/dispatch.ts, managed dispatch) was deleted whole by
+    // #1376 — see the tombstone in EXEMPT. A path that cannot exist cannot
+    // bypass the seam, so it is asserted GONE rather than exempt.
+    expect(fs.existsSync(path.join(ROOT, "lib/ultra/dispatch.ts"))).toBe(false);
     // ...and the two `app/api/posts/[id]/route.ts` sites are BOTH wired: the
     // file-level check above cannot tell one enqueue block from the other, so
     // count the resolver calls.
@@ -250,12 +219,12 @@ describe("GUARDS THE GUARD", () => {
     expect(/resolvePublishDestination/.test(stripComments(prose))).toBe(false);
   });
 
-  it("the exempt file's justification is a COMMENT and is not mistaken for a call", () => {
-    // The concrete instance of the trap above, on the real file.
-    const raw = fs.readFileSync(path.join(ROOT, "lib/ultra/dispatch.ts"), "utf8");
-    expect(raw).toContain("resolvePublishDestination");
-    expect(consultsSeam("lib/ultra/dispatch.ts")).toBe(false);
-  });
+  // TOMBSTONE (V2 merge): "the exempt file's justification is a COMMENT and is
+  // not mistaken for a call" ran the trap above against the real
+  // lib/ultra/dispatch.ts, whose block comment discussed the resolver at length
+  // without calling it. #1376 deleted that file and there is no other
+  // prose-only mention left in the tree to pin, so the synthetic case above is
+  // the surviving proof that stripComments actually removes the evidence.
 
   it("the site extractor really can fail to find a site", () => {
     const src = stripComments(`postQueue.add("engagement", {});`);

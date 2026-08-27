@@ -51,9 +51,19 @@ const ALL_ORIGINS: readonly ScheduleOrigin[] = [
   // as leftover dead code once BatchDriveModal (its only frontend caller)
   // was retired. Same rule: the ScheduleOrigin value stays in
   // lib/scheduling/types.ts for persisted rows; this list drops it.
+  //
+  // TOMBSTONE (V2 merge): "BATCH_PLAN" had a live creation site on the V2
+  // branch, inside V2's 1,751-line app/api/posts/batch-plan/route.ts. That
+  // route was RE-PORTED for production without the credit rail, and its
+  // docblock states the decision plainly: "`lib/scheduling/*` is NOT imported
+  // and is NOT ported: it existed to route a credit charge across eight
+  // row-creators so the charge could not drift. There is no charge here, so the
+  // rows are written directly." BATCH_PLAN is not chargeable (see the
+  // "every chargeable origin is now live" case below), so no charge is skipped.
+  // Same rule as the two tombstones above: the ScheduleOrigin value stays in
+  // lib/scheduling/types.ts for persisted rows; this list drops it.
   "PLANNER_DAILY_ROWS",
   "EDIT_REQUEST_DELIVERY",
-  "BATCH_PLAN",
 ];
 
 function sourceFiles(): string[] {

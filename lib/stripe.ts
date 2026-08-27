@@ -160,7 +160,7 @@ export function isLegacyPlanPriceId(
   return planForPriceId(priceId) !== null;
 }
 
-export function planForPriceId(priceId: string): "PRO" | "MAX" | null {
+export function planForPriceId(priceId: string): SellablePlan | null {
   // Empty env → empty id; never match a real Stripe price against "".
   if (!priceId) return null;
   // ⚠️ ORDER IS LOAD-BEARING: PRO and MAX are resolved BEFORE LITE.
@@ -184,5 +184,18 @@ export function planForPriceId(priceId: string): "PRO" | "MAX" | null {
   ) {
     return "MAX";
   }
+  if (
+    priceId === PLANS.LITE.monthlyPriceId ||
+    priceId === PLANS.LITE.yearlyPriceId ||
+    LEGACY_LITE_IDS.includes(priceId)
+  ) {
+    return "LITE";
+  }
+  // The legacy Ultra price ids (STRIPE_ULTRA_PRICE_ID /
+  // STRIPE_ULTRA_YEARLY_PRICE_ID) used to map here. Spec Q17 deleted the tier,
+  // so an unrecognised price id now falls through to `null` — which every caller
+  // already handles as "not one of our plans". Those env vars are unset in every
+  // environment and their Stripe prices were never self-serve (Ultra was
+  // apply-approved), so nothing that could reach this function loses a mapping.
   return null;
 }
