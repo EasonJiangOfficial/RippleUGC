@@ -125,8 +125,13 @@ const CASES = {
   },
   /** ~200 activity rows. The density claim in the redesign is testable here:
    *  the feed must scroll IN PLACE and never push the page to a mile long. */
+  // ⚠️ 30d, NOT 90d. `EditorDashboardView` owns `period` in its OWN state and
+  // starts it at "30d" — it does not read `initialData.period` — so a 90-day
+  // fixture rendered an axis spanning May→Aug under a "(30d)" heading and a
+  // selected "30 days" tab. That is a harness lie about a label the product
+  // gets right, and it is exactly the kind of thing a reviewer reports as a bug.
   heavy: {
-    period: "90d" as const,
+    period: "30d" as const,
     overview: {
       videosEdited: 318,
       avgEditMs: 74 * 60_000,
@@ -136,7 +141,7 @@ const CASES = {
       queueTotal: 61,
       completedThisWeek: 27,
     },
-    trend: trend(90, 9),
+    trend: trend(30, 9),
     byStudent: people(8),
     queue: [
       { label: "Awaiting editor", count: 22 },
