@@ -634,7 +634,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     ...(showEditingNav ? [editingNavItem] : []),
   ]
     .filter((item) => !item.proOnly || hasProAccess)
-    .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps, undefined));
+    .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps, creatorRoadmap?.navRules));
 
   // Referrals (account-dropdown item, see referralsNavItem above): same
   // onboarding-roadmap gate ("plan" step, NAV_RULES["/referrals"]) the old nav
