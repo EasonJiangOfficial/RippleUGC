@@ -448,7 +448,10 @@ describe("V2.1 palette adoption — the fallback surfaces stay converted", () =>
     "components/posts/PlannerEmptyState.tsx",
     "app/reconcile/page.tsx",
     "app/enable-creator/page.tsx",
-    "app/preview/layout.tsx",
+    // app/preview/layout.tsx was here until 2026-08-26. The whole app/preview/
+    // route was deleted upstream (2eece0aba, "the screenshot-preview index
+    // whose every card 404'd"), so the entry named a file that does not exist
+    // and the case could only ever be red.
   ] as const;
 
   it.each(FALLBACK_SURFACES)("%s uses no raw palette class", (rel) => {
@@ -485,6 +488,14 @@ describe("V2.1 palette adoption — the fallback surfaces stay converted", () =>
 });
 
 describe("--loud-link is the only place product UI may name the lifted Klein", () => {
+  /**
+   * ⚠️ THIS WENT RED IN THE 2026-08-26 CATCH-UP MERGE AND IT WAS RIGHT TO.
+   * The tailwind wiring (`'loud-link': 'var(--loud-link)'`) survived the merge
+   * and all five consumers survived it; only the DECLARATION in globals.css was
+   * lost, because the merge took production's :root block wholesale. The token
+   * is restored in the display-surface bridge there, derived from production's
+   * own --accent-midnight plate. Unchanged assertions.
+   */
   it("is declared in globals.css and wired through tailwind", () => {
     const css = readFileSync(path.join(REPO_ROOT, "app/globals.css"), "utf8");
     expect(css).toMatch(/--loud-link:\s*#7C96FF/i);

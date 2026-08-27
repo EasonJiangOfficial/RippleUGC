@@ -171,8 +171,8 @@ export function AdminNav({ items, activeTab, onSelect }: AdminNavProps) {
                     item.badgeTone === "muted"
                       ? "bg-[var(--surface-hover)] text-themed-muted"
                       : item.badgeTone === "warning"
-                        ? "bg-[var(--color-warning)] text-white"
-                        : "bg-[var(--color-danger)] text-white",
+                        ? "bg-[var(--warning-fill)] text-[var(--warning-fill-label)]"
+                        : "bg-[var(--danger-fill)] text-[var(--danger-fill-label)]",
                   )}
                   aria-label={
                     item.badgeTone === "warning"

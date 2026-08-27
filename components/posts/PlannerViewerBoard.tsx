@@ -387,7 +387,7 @@ function ViewerRow({
                   }}
                   disabled={pending}
                   data-testid="viewer-deliver-edit"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-success)] px-2.5 py-1.5 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--success-fill)] px-2.5 py-1.5 text-xs font-medium text-[var(--success-fill-label)] transition hover:opacity-90 disabled:opacity-60"
                 >
                   <UploadCloud className="h-3.5 w-3.5" />
                   {pending ? "Sending…" : "Send finished video"}

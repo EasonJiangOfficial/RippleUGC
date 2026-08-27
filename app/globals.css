@@ -517,6 +517,90 @@
     --input-focus-border: var(--color-primary);
     --input-text: var(--foreground);
     --input-placeholder: var(--glass-text-dim);
+
+    /* ══ THE DISPLAY-SURFACE AND SOLID-FILL BRIDGE ═══════════════════════
+       RESTORED 2026-08-26 BY THE CATCH-UP MERGE. Every token below was
+       declared on the V2 branch, is still WIRED (`loud-link` is in
+       tailwind.config.ts § colors), and is still NAMED by ~55 live files —
+       app/editors, brand onboarding's progress rail, the admin escrow
+       panels, the reconcile picker, the design-language harness. The merge
+       took production's :root block, which does not declare them, so every
+       one of those `var(--…)` references resolved to nothing: unpainted
+       plates, invisible selected rows, buttons with no fill.
+
+       They are re-declared HERE, derived from production's palette rather
+       than copied from V2's. That is the whole point — production's colours
+       driving the components V2 built.
+
+       ── theme-STABLE on purpose ─────────────────────────────────────────
+       `--loud` is a dark display PLATE inside the app, not a rung of the
+       surface ladder, so it must read the same in Day and Night; flipping it
+       would make every label on it need two values. It is pinned to
+       production's own Day `--accent-midnight`. Everything measured against
+       it is measured once and holds in both themes:
+
+         --loud-text     #FFFFFF                   19.04:1 on --loud
+         --loud-muted    white 72%                  9.88:1
+         --loud-link     #7C96FF                    6.95:1
+         --loud-border   lifted Klein 75%           4.37:1  (>= 3:1 non-text)
+         --loud-hairline white 16%                  decorative, not a gate
+
+       #7C96FF is written ONCE, here. `__tests__/design/no-hardcoded-palette.
+       test.ts` bans that hex everywhere in app/ and components/ precisely so
+       this stays its only home. */
+    --loud: #02093a;
+    --loud-text: #ffffff;
+    --loud-muted: rgba(255, 255, 255, 0.72);
+    --loud-link: #7C96FF;
+    --loud-border: color-mix(in srgb, var(--loud-link) 75%, transparent);
+    --loud-hairline: rgba(255, 255, 255, 0.16);
+
+    /* The primary button, spelled as a fill/label pair. Both sides already
+       exist and are already theme-stable in production (#0a66ed / #ffffff,
+       5.08:1), so this is an alias, not a new colour. The border is
+       transparent by design — the fill IS the edge. */
+    --accent-fill: var(--color-primary);
+    --accent-fill-label: var(--color-primary-foreground);
+    --accent-fill-border: transparent;
+
+    /* ── The three SOLID status fills ────────────────────────────────────
+       ⛔ NOT `--color-success` / `--color-warning` / `--color-danger`, and
+       that is the entire reason these exist. Those three flip to LIGHT hues
+       in Night (#27a644 / #d99e2b / #eb5757), so a solid button painted with
+       one and labelled white measures 3.17:1 / 2.37:1 / 3.48:1 there — all
+       under AA, on buttons like "Approve", "Confirm & post" and
+       "Confirm freeze" whose actions are irreversible.
+
+       These are the DAY hues pinned in BOTH themes, so the white label holds
+       at 6.52:1 / 6.53:1 / 6.73:1 either way. Use the semantic token for
+       TEXT and a dot; use the fill pair for a SOLID button.
+       Guarded by lib/__tests__/themed-text-contrast.guard.test.ts. */
+    --success-fill: #136c33;
+    --success-fill-label: #ffffff;
+    --warning-fill: #984608;
+    --warning-fill-label: #ffffff;
+    --danger-fill: #b31e1e;
+    --danger-fill-label: #ffffff;
+
+    /* ── Per-theme by indirection ────────────────────────────────────────
+       Declared once: a custom property's `var()` is substituted where it is
+       USED, so each of these resolves against the theme block in force on
+       the element rather than against this one. */
+    /* Rung 2 — modals, popovers, the panel a row lifts onto. */
+    --elevated: var(--surface-secondary);
+    /* The selected-row tint. Translucent so it composites on whichever rung
+       it lands on, exactly like --surface-hover. */
+    --sel: color-mix(in srgb, var(--color-primary) 12%, transparent);
+    /* The focus colour. The RULES that spend it live at the bottom of this
+       file (a two-ring box-shadow halo, text fields excluded); this is only
+       the value, kept as an alias so a component can name it directly. */
+    --focus: var(--ring);
+    --scrim: rgba(0, 0, 0, 0.55);
+    --surface-tertiary: var(--surface-hover);
+    --text-dim: var(--text-faint);
+    /* The graticule's rule colour — same weight as any other structural
+       hairline, which is what makes the grid read as structure, not chrome. */
+    --gridline: var(--hairline);
   }
 
   /* ── Dark mode (must come after :root so it overrides) ────
