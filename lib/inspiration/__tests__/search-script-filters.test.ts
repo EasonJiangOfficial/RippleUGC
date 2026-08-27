@@ -86,20 +86,39 @@ describe("hasTranscript", () => {
     expect(sql).toContain(`btrim("transcript") <> ''`);
   });
 
-  it("adds nothing when not asked — the default corpus is unchanged", async () => {
+  it("adds no predicate when not asked — the default corpus is unchanged", async () => {
     await searchTrendVideos("hooks", {});
-    expect(lastQuery().sql).not.toContain(`"transcript"`);
+    const { sql } = lastQuery();
+    // The WHERE clause only. See the note below for why the SELECT list is no
+    // longer this file's business.
+    expect(sql.slice(sql.indexOf("FROM"))).not.toContain(`"transcript"`);
   });
 
-  it("is a corpus filter only — the transcript itself comes from findScripts", async () => {
-    // Deliberately NOT widening `TrendVideoSearchResult` with a transcript
-    // field: that type feeds `formatVideoBlock` and every existing Ask
-    // citation path, and putting a script into it would leak spoken words
-    // into prompts that never asked for them. Script text has exactly one
-    // door — lib/inspiration/ask-scripts.ts.
+  /**
+   * ⚠️ THE GUARANTEE MOVED — IT DID NOT GO AWAY. READ THIS BEFORE WIDENING IT.
+   *
+   * These two assertions used to also require that the SELECT list never
+   * mention `transcript`. The projection WAS the guarantee that spoken words
+   * could not reach a prompt that never asked for them.
+   *
+   * `formatVideoBlock` has since grown an `includeTranscript` option, set ONLY
+   * for a script question (`isScriptAsk`), and `TrendVideoSearchResult` gained
+   * an optional `transcript` to feed it. So the column is now always selected
+   * and the gate is enforced one step later, at RENDER.
+   *
+   * That is a deliberate design change, not drift — but it means the old
+   * assertion pinned the mechanism instead of the property. The property is
+   * still pinned, in the file that now owns it:
+   * `lib/inspiration/__tests__/ask-time-and-scripts.test.ts` asserts a
+   * non-script ask's video block does NOT contain the transcript, and that a
+   * script ask's does. Do not re-add a SELECT-list assertion here; assert
+   * against the rendered block there, where a real leak would actually show.
+   */
+  it("is a corpus filter — it constrains WHICH rows come back, not what is read", async () => {
     await searchTrendVideos("hooks", { hasTranscript: true });
     const { sql } = lastQuery();
-    const selectList = sql.slice(0, sql.indexOf("FROM"));
-    expect(selectList).not.toContain(`"transcript"`);
+    const where = sql.slice(sql.indexOf("FROM"));
+    expect(where).toContain(`"transcript" IS NOT NULL`);
+    expect(where).toContain(`btrim("transcript") <> ''`);
   });
 });
