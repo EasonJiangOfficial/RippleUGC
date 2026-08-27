@@ -756,21 +756,22 @@ const NAV_RULES: Record<string, CreatorOnboardingStepId | readonly CreatorOnboar
   // "plan" rule is UNTOUCHED underneath it — see the /dashboard note below for
   // why both are kept rather than swapped.
   "/inspiration": ["accounts", "plan"],
-  // ═══ THE TWO EDITING SURFACES, BOTH ON "campaign" (owner, 2026-08-26) ══════
+  // ═══ EDITING, ON "campaign" (owner, 2026-08-26) ═══════════════════════════
   // *"in onboarding editing page should be gated"* … *"it should be gated till
   // someone creates their ugc account"*. A UGC deal IS a campaign here
   // (`Campaign` in Prisma, "UGC Deal" in the UI), so the prerequisite is the
   // "campaign" step and not a new one.
   //
-  // BOTH rows, because both are "the editing page" to the creator who
-  // complained: `/auto-edit` is the auto-editing deliveries library and
-  // `/editing` is the human-editor queue. Gating only one would leave the
-  // other open for an account that has completed nothing, which is the exact
-  // report.
+  // ⚠️ ONE ENTRY, NOT TWO, SINCE 2026-08-27. This block used to carry
+  // `"/auto-edit": "campaign"` beside it, because V2 shipped a SECOND editing
+  // surface and gating only one left the other open — the exact report. Owner
+  // then ruled *"the editing page on v2 should be fully replaced by the one on
+  // production"*: `/auto-edit` is deleted and now redirects here, so `/editing`
+  // is the whole surface and one rule covers it. A rule on the redirect stub
+  // would gate nothing (it renders no UI) while looking like it did.
   //
-  // No cycle: neither route is any step's `href`, so the campaign step stays
+  // No cycle: this route is no step's `href`, so the campaign step stays
   // reachable from a brand-new account.
-  "/auto-edit": "campaign",
   "/editing": "campaign",
   "/dashboard/portfolio": "campaign",
   "/referrals": "plan",
@@ -875,11 +876,11 @@ export const CREATOR_GATEABLE_ROUTES: ReadonlyArray<{ href: string; label: strin
   { href: POSTING_SURFACE_PATH, label: "Posting (New video)" },
   { href: PLANNING_SURFACE_PATH, label: "Planning (Planner)" },
   { href: "/inspiration", label: "Inspiration" },
-  { href: "/auto-edit", label: "Editing" },
-  // The human-editor queue, a different surface from "Editing" above. The
-  // sidebar labels it the same way, because two rows both reading "Editing"
-  // is what shipped the bug this entry exists to fix.
-  { href: "/editing", label: "Editor Queue" },
+  // ONE editing entry since 2026-08-27 (owner: *"the editing page on v2 should
+  // be fully replaced by the one on production"*). `/auto-edit` was the other
+  // one; it is deleted and redirects here, and the sidebar row that used to
+  // read "Editor Queue" is gone with it, so the label is plain "Editing" again.
+  { href: "/editing", label: "Editing" },
   { href: "/dashboard", label: "Analytics" },
   { href: "/dashboard/portfolio", label: "Portfolio" },
   { href: "/finances", label: "Finances" },

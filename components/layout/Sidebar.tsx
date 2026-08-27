@@ -171,26 +171,32 @@ const creatorCoreNavigation: CreatorNavItem[] = [
   // (was third, after Analytics) — order-only swap, route/icon/proOnly gate
   // and the onboarding-lock condition below are unchanged for both items.
   { name: "Inspiration", href: "/inspiration", icon: Sparkles, proOnly: true },
-  // ═══ AUTO-EDITING's "Editing" row — the /auto-edit deliveries library ═════
-  // Owner, 2026-08-08: editing has no page of its own; requests are RAISED from
-  // the composer's Plan path and the planner row slideout. That STILL STANDS —
-  // nothing here adds a second raise surface. Owner, 2026-08-14 asked for what
-  // a per-row slideout can never be: *"add a editing page too showing all
-  // things editing in que… for the creator side, all the jobs htey sent out,
-  // the finished ones, ect"*. So this is an ADDITIVE list view over the same
-  // rows, including standalone jobs that sit on no planner row at all.
+  // ═══ THE "Editing" row — one surface, `/editing` ═════════════════════════
+  // Owner, 2026-08-27: *"the editing page on v2 should be fully replaced by
+  // the one on production"*. This row pointed at `/auto-edit`, V2's
+  // auto-editing deliveries library, which never existed on main. That view is
+  // deleted and `/auto-edit` now redirects here, so there is ONE editing
+  // destination again: production's `EditingQueueView`.
   //
-  // ⚠️ POINTS AT `/auto-edit`, THE REAL PAGE. This is the AUTO-editing
-  // deliveries library — a different surface from the human-editor queue row
-  // (`editingNavItem` below), which is server-gated on having an assigned
-  // editor.
+  // ⚠️ THE ARGUMENT THAT USED TO SIT HERE IS RETIRED, NOT MISLAID. It read:
+  // "points at /auto-edit, THE REAL PAGE … a different surface from the
+  // human-editor queue row below". Both halves are gone — there is no second
+  // surface and no second row (the old `editingNavItem`, labelled "Editor
+  // Queue", was removed in the same change because it pointed at this same
+  // href and rendered as a duplicate).
   //
-  // ⚠️ DELIBERATELY NOT `proOnly`. `proOnly` HIDES the item and is filtered by
+  // ⚠️ STILL DELIBERATELY NOT `proOnly`, and still in the ALWAYS-VISIBLE core
+  // list. `proOnly` HIDES the item and is filtered by
   // `hasSoftwareFeatureAccess`, which EXCLUDES a trial-funded account —
-  // auto-editing is one of the trial's promised capabilities. LITE still SEES
-  // the row (owner 2026-08-17: grey it, do not hide) via `applyLiteEditingLock`
-  // once the plan loads.
-  { name: "Editing", href: "/auto-edit", icon: Scissors },
+  // editing is one of the trial's promised capabilities. LITE SEES the row
+  // (owner 2026-08-17: grey it, do not hide) via `applyLiteEditingLock` once
+  // the plan loads. That is why this is not the old server-gated row, which
+  // was hidden outright for anyone without an assigned editor.
+  //
+  // Authorization is never this row: app/editing/page.tsx re-decides both
+  // rules server-side (`redirectIfLiteEditingLocked`, then
+  // `requireEditingAccess`).
+  { name: "Editing", href: "/editing", icon: Scissors },
   // Owner 2026-08-24: *"rename dashboard to analytics"*. The label read
   // "Analytics" once before and was changed to "Dashboard" because /analytics
   // 404'd; that half is now fixed too — app/analytics/page.tsx redirects here,
@@ -202,31 +208,6 @@ const creatorCoreNavigation: CreatorNavItem[] = [
   { name: "Finances", href: "/finances", icon: DollarSign },
 ];
 
-/**
- * The `/editing` row. NOT in `creatorCoreNavigation` because it is the only
- * creator row whose visibility depends on a SERVER answer (does this creator
- * belong to an org that employs editors, and is their auto-editing switch on)
- * rather than on the session or a plan tier.
- *
- * ⚠️ The row appearing is VISIBILITY, never authorization. `/editing` itself
- * re-decides the same rule server-side in app/editing/require-editing-access.ts,
- * so a creator who types the URL with no editor is redirected either way. Both
- * sides read `resolveEditingPageAccess`, so a dead row is impossible.
- *
- * ⚠️ LABELLED "Editor Queue", NOT "Editing" (2026-08-26). It used to read
- * "Editing" — the SAME words as the `/auto-edit` row above — so a creator with
- * both saw two identical rows going to two different places, and neither the
- * owner nor a test could say which one a screenshot was pointing at. The two
- * are genuinely different surfaces: `/auto-edit` is the AUTO-editing
- * deliveries library, this is the queue of jobs sent to a HUMAN editor. The
- * `/auto-edit` row keeps the short name because it is the one every creator
- * has; this one is the conditional extra, so it carries the qualifier.
- */
-const editingNavItem: CreatorNavItem = {
-  name: "Editor Queue",
-  href: "/editing",
-  icon: Film,
-};
 
 // Referrals lives in the account dropdown (bottom of the sidebar), not the
 // nav list — owner directive: "move the referrals item from the nav bar into
@@ -517,18 +498,6 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
       .catch(() => { });
   }, []);
 
-  // Does this session see the Editing row? One cheap read of the SAME endpoint
-  // the page itself uses, so the row and the page can never disagree. BRAND
-  // sessions with no creator account never ask (the route 403s them), and a
-  // failed/pending fetch leaves the row hidden — never a row that 404s on click.
-  const [showEditingNav, setShowEditingNav] = useState(false);
-  useEffect(() => {
-    if (sessionRole === "BRAND") return;
-    fetch("/api/creator/editing-queue")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => { if (data?.visible === true) setShowEditingNav(true); })
-      .catch(() => { });
-  }, [sessionRole]);
 
   const userRole =
     actingTarget?.role ??
@@ -710,10 +679,6 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // items out entirely (unchanged, out of scope for the onboarding-lock work).
   const creatorCoreItems: CreatorNavItem[] = [
     ...creatorCoreNavigation,
-    // Appended, not spliced into the module-level array: the array identity of
-    // `creatorNavigation`/`creatorCoreNavigation` is compared elsewhere, and a
-    // per-session item must not mutate a module-level constant.
-    ...(showEditingNav ? [editingNavItem] : []),
   ]
     .filter((item) => !item.proOnly || hasSoftwareFeatureAccess)
     .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps, creatorRoadmap?.navRules))

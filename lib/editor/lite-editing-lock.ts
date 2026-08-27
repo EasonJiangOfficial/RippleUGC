@@ -21,8 +21,17 @@ import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
 /** Native `title` / aria copy. Matches the Boosted-card upgrade tone. */
 export const LITE_EDITING_UPGRADE_TOOLTIP = "Upgrade to Pro or Max";
 
-/** The real Editing destination. `/editing` is a load-bearing 307 elsewhere. */
-export const LITE_EDITING_NAV_HREF = "/auto-edit";
+/**
+ * The real Editing destination.
+ *
+ * ⚠️ WAS `/auto-edit` UNTIL 2026-08-27. Owner: *"the editing page on v2 should
+ * be fully replaced by the one on production"* — V2's auto-editing deliveries
+ * library is deleted and `/auto-edit` is now a redirect to `/editing`. This
+ * constant must name the href the SIDEBAR ROW carries, because
+ * `applyLiteEditingLock` matches on it; leaving it on the old path would grey
+ * a row that no longer exists and silently unlock the one that does.
+ */
+export const LITE_EDITING_NAV_HREF = "/editing";
 
 /**
  * Locked when the creator cannot reach Boosted and has no live boosted deal.

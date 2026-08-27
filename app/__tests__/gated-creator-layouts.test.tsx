@@ -97,11 +97,16 @@ describe("gated creator layouts call redirectIfCreatorNavLocked", () => {
     expect(redirectIfCreatorNavLocked).toHaveBeenCalledWith("/referrals");
   });
 
-  it("/auto-edit layout blocks Lite via redirectIfLiteEditingLocked", async () => {
-    const { default: Layout } = await import("@/app/auto-edit/layout");
-    await Layout({ children: <div>child</div> });
-    expect(redirectIfLiteEditingLocked).toHaveBeenCalledTimes(1);
-  });
+  /**
+   * DELETED WITH ITS SUBJECT, 2026-08-27. There used to be an
+   * "/auto-edit layout blocks Lite via redirectIfLiteEditingLocked" case here.
+   * `app/auto-edit/layout.tsx` no longer exists: owner ruled *"the editing page
+   * on v2 should be fully replaced by the one on production"*, so V2's
+   * auto-editing view is gone and `/auto-edit` is a bare redirect to
+   * `/editing`. The Lite plan gate it enforced is NOT lost - it is the first of
+   * the two gates asserted by the `/editing` case immediately below, which is
+   * where the guard now runs for every door into editing.
+   */
 
   /**
    * ⚠️ SUPERSEDED DESTINATION, SAME GATE (v2/catchup merge repair). This used

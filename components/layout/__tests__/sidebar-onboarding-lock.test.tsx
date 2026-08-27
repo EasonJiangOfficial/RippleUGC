@@ -207,8 +207,13 @@ describe("Sidebar · Editing is gated on the UGC-deal (campaign) step", () => {
    * Portfolio already waits on, through the same NAV_RULES path.
    *
    * MAX, not the FREE default: `applyLiteEditingLock` runs AFTER
-   * `applyOnboardingLock` and overwrites `/auto-edit`'s lockReason with the
+   * `applyOnboardingLock` and overwrites the Editing row's lockReason with the
    * plan upsell, so a FREE fixture would prove the plan gate, not this one.
+   *
+   * DESTINATION RE-EXPRESSED 2026-08-27 (the old path -> `/editing`, owner:
+   * *"the editing page on v2 should be fully replaced by the one on
+   * production"*). The property is unchanged: the Editing row waits on the
+   * campaign step. Only the href it carries when unlocked moved.
    */
   it("locks Editing with the roadmap's own copy when no campaign exists", async () => {
     stubPlan("MAX");
@@ -233,7 +238,7 @@ describe("Sidebar · Editing is gated on the UGC-deal (campaign) step", () => {
     render(<SidebarContent />);
 
     const link = await screen.findByRole("link", { name: "Editing" });
-    expect(link.getAttribute("href")).toBe("/auto-edit");
+    expect(link.getAttribute("href")).toBe("/editing");
     expect(link.getAttribute("aria-disabled")).toBeNull();
     expect(link.getAttribute("title")).toBeNull();
   });

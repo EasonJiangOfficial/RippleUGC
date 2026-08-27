@@ -1,43 +1,44 @@
 // @vitest-environment jsdom
 /**
- * Sidebar · the "Editing" nav item EXISTS, points at `/auto-edit`, and is not
+ * Sidebar * the "Editing" nav item EXISTS, points at `/editing`, and is not
  * plan-gated in the nav.
  *
- * ═══ THIS FILE HAS NOW BEEN INVERTED TWICE, AND NEVER DELETED ══════════════
+ * === THIS FILE HAS NOW BEEN INVERTED THREE TIMES, AND NEVER DELETED =========
  * v1 (owner spec Q12.5) pinned a `proOnly` item pointing at `/editing`.
  *
  * v2 (owner, 2026-08-08) pinned its ABSENCE: *"editing shouldnt be it's own
  * page. this should be built into the plan post flow and also the auto poster
  * slideout when I click on a row."*
  *
- * v3 (owner, 2026-08-14) — THIS FILE: *"add a editing page too showing all
- * things editing in que"*, clarified as *"for the creator side, all the jobs
- * htey sent out, the finished ones, ect"*.
+ * v3 (owner, 2026-08-14): *"add a editing page too showing all things editing
+ * in que"* - a nav row again, pointing at V2's `/auto-edit` deliveries library.
  *
- * ⚠️ v2 IS NOT REVERSED, IT IS SCOPED. Where a request is RAISED is still the
- * composer's Plan path and the planner row slideout — nothing here adds a
- * second raise surface. What v2 could not provide is a view of ALL the
- * creator's jobs at once, and a standalone job (`scheduledPostId` null) has no
- * planner row to hold a slideout at all. So the nav item is additive.
+ * v4 (owner, 2026-08-27) - THIS FILE: *"the editing page on v2 should be fully
+ * replaced by the one on production"*. V2 had TWO editing surfaces and
+ * production has one. `components/auto-edit/**` is deleted, `/auto-edit` is a
+ * redirect stub, and the row points at `/editing` - production's
+ * `EditingQueueView`. The second row that used to sit beside it (labelled
+ * "Editor Queue", server-gated on having an assigned editor) is gone too,
+ * because it pointed at this same href and rendered as a duplicate.
  *
- * ⚠️ TWO THINGS THIS FILE STILL PINS FROM v2, BECAUSE THEY DID NOT CHANGE:
+ * === TWO THINGS THIS FILE STILL PINS, BECAUSE THEY DID NOT CHANGE ==========
  *
- *   1. THE ROW READING "Editing" GOES TO `/auto-edit`. ⚠️ UPDATED 2026-08-26:
- *      this clause used to say `/editing` is not a nav href at all, because it
- *      was a 307 redirect. It is now a real server page (the V2 editing port)
- *      and it DOES have a row — labelled "Editor Queue", precisely so the two
- *      surfaces are tellable apart. The source walk below was re-expressed to
- *      the surviving rule; see its docblock for what changed and why.
+ *   1. THERE IS EXACTLY ONE CREATOR ROW READING "Editing", AND IT REACHES THE
+ *      REAL EDITING PAGE. Only the page moved. The source walk below now
+ *      asserts the nav carries NO `/auto-edit` href at all, which is strictly
+ *      stronger than the old "the Editing row goes to /auto-edit": a nav row
+ *      pointing at a redirect stub is a bug in either direction.
  *
- *   2. THE ITEM IS STILL NOT `proOnly`. `proOnly` HIDES the item and also
- *      excludes a trial-funded account. Auto-editing is a trial capability.
- *      Owner 2026-08-17: LITE still SEES Editing (upsell), but the item is
- *      greyed, not clickable, and the hover title is "Upgrade to Pro or Max".
- *      `applyLiteEditingLock` + `redirectIfLiteEditingLocked` are the two
- *      halves. FREE stays a normal link (page-level honesty); LITE is locked.
+ *   2. THE ITEM IS STILL NOT `proOnly`, and still in the ALWAYS-VISIBLE core
+ *      list. `proOnly` HIDES the item and also excludes a trial-funded
+ *      account. Editing is a trial capability. Owner 2026-08-17: LITE still
+ *      SEES Editing (upsell), but the item is greyed, not clickable, and the
+ *      hover title is "Upgrade to Pro or Max". `applyLiteEditingLock` +
+ *      `redirectIfLiteEditingLocked` are the two halves. FREE stays a normal
+ *      link (page-level honesty); LITE is locked.
  *
  * framer-motion is mocked with a CACHED per-tag proxy (uncached proxies
- * remount subtrees per render — a known flake source, matches the other
+ * remount subtrees per render - a known flake source, matches the other
  * Sidebar test files in this directory).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -154,7 +155,7 @@ describe("Sidebar · the Editing destination exists (owner 2026-08-14)", () => {
       );
 
       const link = await screen.findByRole("link", { name: "Editing" });
-      expect(link.getAttribute("href")).toBe("/auto-edit");
+      expect(link.getAttribute("href")).toBe("/editing");
       expect(link.getAttribute("aria-disabled")).toBeNull();
       expect(link.getAttribute("title")).toBeNull();
     },
@@ -182,22 +183,31 @@ describe("Sidebar · the Editing destination exists (owner 2026-08-14)", () => {
   );
 
   it.each(["PRO", "MAX"])(
-    "lets a %s creator click through to /auto-edit",
+    "lets a %s creator click through to /editing",
     async (plan) => {
       stubPlan(plan);
       const onNavigate = vi.fn();
       render(<SidebarContent onNavigate={onNavigate} />);
 
       const link = await screen.findByRole("link", { name: "Editing" });
-      expect(link.getAttribute("href")).toBe("/auto-edit");
+      expect(link.getAttribute("href")).toBe("/editing");
       link.addEventListener("click", (e) => e.preventDefault());
       fireEvent.click(link);
       expect(onNavigate).toHaveBeenCalledTimes(1);
     },
   );
 
+  /**
+   * RE-EXPRESSED 2026-08-27, DIRECTION FLIPPED, SUBJECT IDENTICAL. This case
+   * used to say "never points the nav at the /editing redirect" - back when
+   * `/editing` was the stub and `/auto-edit` was the page. Owner then replaced
+   * V2's editing page with production's, so the two swapped roles: `/editing`
+   * is the page and `/auto-edit` is the redirect. The property being pinned is
+   * unchanged - THE NAV MUST NOT POINT AT A REDIRECT STUB - so the assertion
+   * is the same shape with the two paths exchanged.
+   */
   it.each(["PRO", "MAX"])(
-    "never points the nav at the /editing redirect for a %s creator",
+    "never points the nav at the /auto-edit redirect for a %s creator",
     async (plan) => {
       stubPlan(plan);
       const { container } = render(<SidebarContent />);
@@ -213,15 +223,14 @@ describe("Sidebar · the Editing destination exists (owner 2026-08-14)", () => {
       const hrefs = Array.from(container.querySelectorAll("a")).map((a) =>
         a.getAttribute("href"),
       );
-      // The auto-editing library is the destination of the "Editing" row.
-      // `/editing` is a DIFFERENT surface (the human-editor queue, labelled
-      // "Editor Queue") whose row is server-gated and hidden here, so it must
-      // not appear under this name or in this fixture.
+      // `/editing` is the one editing destination. `/auto-edit` is a redirect
+      // stub kept only for bookmarks and the contextual link in
+      // PostEditRequestPanel.tsx, so it must never appear in this fixture.
       expect(screen.getByRole("link", { name: "Editing" }).getAttribute("href")).toBe(
-        "/auto-edit",
+        "/editing",
       );
-      expect(hrefs).not.toContain("/editing");
-      expect(hrefs).toContain("/auto-edit");
+      expect(hrefs).not.toContain("/auto-edit");
+      expect(hrefs).toContain("/editing");
     },
   );
 
@@ -236,7 +245,7 @@ describe("Sidebar · the Editing destination exists (owner 2026-08-14)", () => {
     const all = Array.from(container.querySelectorAll("a"))
       .map((a) => a.getAttribute("href"))
       .filter((h): h is string =>
-        ["/posts/create", "/inspiration", "/auto-edit", "/dashboard", "/finances"].includes(
+        ["/posts/create", "/inspiration", "/editing", "/dashboard", "/finances"].includes(
           h ?? "",
         ),
       );
@@ -250,24 +259,24 @@ describe("Sidebar · the Editing destination exists (owner 2026-08-14)", () => {
     expect(creatorHrefs).toEqual([
       "/posts/create",
       "/inspiration",
-      "/auto-edit",
+      "/editing",
       "/dashboard",
       "/finances",
     ]);
   });
 });
 
-describe("Sidebar source · the nav table names /auto-edit, never /editing", () => {
+describe("Sidebar source: the nav table names /editing, never /auto-edit", () => {
   /**
    * The rendered assertions above can only see what the CURRENT plan stub
-   * makes visible. This reads the nav table itself, so a re-added `/editing`
+   * makes visible. This reads the nav table itself, so a re-added `/auto-edit`
    * href behind some other condition (an admin branch, a feature flag) still
    * trips.
    *
    * COMMENTS ARE STRIPPED FIRST: Sidebar.tsx explains at length WHY the item
-   * points where it does, and names `/editing` while doing so. Punishing a file
-   * for documenting the rule it obeys is the failure mode this repo has shipped
-   * four times.
+   * points where it does, and names the retired path while doing so. Punishing
+   * a file for documenting the rule it obeys is the failure mode this repo has
+   * shipped four times.
    */
   const source = readFileSync(
     path.join(process.cwd(), "components/layout/Sidebar.tsx"),
@@ -278,46 +287,35 @@ describe("Sidebar source · the nav table names /auto-edit, never /editing", () 
     .replace(/(^|[^:])\/\/.*$/gm, "$1");
 
   /**
-   * ⚠️ RE-EXPRESSED 2026-08-26, NOT DELETED OR WEAKENED.
+   * RE-EXPRESSED 2026-08-27, NOT DELETED OR WEAKENED.
    *
-   * This used to read `expect(codeOnly).not.toMatch(/"\/editing"/)` — "the
-   * sidebar must contain no `/editing` href at all" — on the v2 premise that
-   * `/editing` was only a 307 redirect kept alive for links already sitting in
-   * inboxes. That premise is gone: app/editing/page.tsx is now a real server
-   * page (the granted V2 editing port) that renders `EditingQueueView` behind
-   * `redirectIfLiteEditingLocked` + `requireEditingAccess`. A row pointing
-   * there no longer lands on a redirect.
+   * The three cases here used to read: the `/editing` href must belong to a row
+   * NOT named "Editing"; the "Editing" name belongs to the `/auto-edit` row and
+   * to nothing else; the file carries an `/auto-edit` href. All three encoded
+   * the V2 arrangement of TWO editing rows going to two surfaces, which the
+   * owner retired: *"the editing page on v2 should be fully replaced by the one
+   * on production"*.
    *
-   * THE PROPERTY THAT SURVIVES, and the only one the old assertion was ever
-   * really protecting, is that **the row a creator reads as "Editing" reaches
-   * `/auto-edit`** — the auto-editing deliveries library. What made the old
-   * form necessary was that both rows were LABELLED "Editing", so "no
-   * `/editing` anywhere" was the only way to state it. Now that the human-editor
-   * row is labelled "Editor Queue", the rule can be stated directly, and it
-   * catches strictly more: the old form said nothing about which row a
-   * `/editing` href belonged to.
+   * THE PROPERTY THAT SURVIVES, and the only one those forms were ever really
+   * protecting, is that a creator sees ONE row reading "Editing" and it reaches
+   * the page that renders the editing board. Stating it against `/editing`
+   * catches strictly more than the old pair did, because it also fails if the
+   * deleted surface is reintroduced as a nav destination.
    */
-  it("pairs the /editing href with a row that is NOT labelled 'Editing'", () => {
-    const item = codeOnly.match(/\{[^{}]*["'`]\/editing["'`][^{}]*\}/);
-    expect(item).not.toBeNull();
-    expect(item![0]).toMatch(/name:\s*["'`]Editor Queue["'`]/);
-    expect(item![0]).not.toMatch(/name:\s*["'`]Editing["'`]/);
-  });
-
-  it("gives the 'Editing' name to the /auto-edit row and to nothing else", () => {
+  it("gives the 'Editing' name to exactly one creator row, pointing at /editing", () => {
     const editingRows = Array.from(
       codeOnly.matchAll(/\{[^{}]*name:\s*["'`]Editing["'`][^{}]*\}/g),
     ).map((m) => m[0]);
-    // The impersonation-preview row (`/editor`) is a THIRD "Editing" row, but
+    // The impersonation-preview row (`/editor`) is a SECOND "Editing" row, but
     // it is an editor-seat surface rendered only during a leader's view-as, and
-    // a creator never sees it beside the other two.
+    // a creator never sees it beside their own.
     const creatorRows = editingRows.filter((r) => !r.includes("/editor"));
     expect(creatorRows).toHaveLength(1);
-    expect(creatorRows[0]).toMatch(/["'`]\/auto-edit["'`]/);
+    expect(creatorRows[0]).toMatch(/["'`]\/editing["'`]/);
   });
 
-  it("carries the /auto-edit href", () => {
-    expect(codeOnly).toMatch(/["'`]\/auto-edit["'`]/);
+  it("carries no /auto-edit href at all (it is a redirect stub, not a destination)", () => {
+    expect(codeOnly).not.toMatch(/["'`]\/auto-edit["'`]/);
   });
 
   it("still carries the Inspiration item (the walker is not vacuously passing)", () => {
@@ -327,7 +325,7 @@ describe("Sidebar source · the nav table names /auto-edit, never /editing", () 
   it("does not mark the Editing item proOnly (the trial keeps its editing)", () => {
     // The nav entry and any `proOnly` flag sit in ONE object literal, so a flag
     // added later lands between the href and the closing brace.
-    const item = codeOnly.match(/\{[^{}]*["'`]\/auto-edit["'`][^{}]*\}/);
+    const item = codeOnly.match(/\{[^{}]*["'`]\/editing["'`][^{}]*\}/);
     expect(item).not.toBeNull();
     expect(item![0]).not.toMatch(/proOnly/);
   });

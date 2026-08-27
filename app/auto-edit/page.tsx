@@ -1,26 +1,24 @@
-"use client";
-
 /**
- * `/auto-edit` — the deliveries library. See
- * components/auto-edit/AutoEditPageView.tsx for the full design rationale
- * (route choice, why LITE sees nothing, why this is not `/editing`).
+ * /auto-edit → /editing.
  *
- * ⚠️ THIS PAGE IS NOW THE CREATOR NAV'S "Editing" DESTINATION (owner,
- * 2026-08-14: *"add a editing page too showing all things editing in que"*).
- * It used to be deliberately unlinked, because `components/layout/Sidebar.tsx`
- * pinned the owner's 2026-08-08 ruling that editing had no nav destination of
- * its own. That ruling covered where a request is RAISED — still the composer's
- * Plan path and the planner row slideout, unchanged — and the 2026-08-14 ask is
- * for something neither can be: one list of ALL the creator's jobs, including
- * standalone ones that sit on no planner row. See the nav item's own comment in
- * Sidebar.tsx, and `components/layout/__tests__/sidebar-editing-nav.test.tsx`,
- * which was inverted rather than deleted.
+ * Owner, 2026-08-27: *"the editing page on v2 should be fully replaced by the
+ * one on production"*. V2 carried TWO editing surfaces — this one (the
+ * auto-editing deliveries library, `components/auto-edit/**`, which never
+ * existed on main) and `/editing` (production's `EditingQueueView`). The nav
+ * pointed here, so "the editing page on v2" WAS this page. It is gone; the
+ * view, its harness and its fixtures were deleted with it.
  *
- * The contextual link from PostEditRequestPanel.tsx still works and still
- * points here; it is now one of two doors rather than the only one.
+ * A redirect rather than a delete because the route is still linked
+ * contextually from `components/editing/PostEditRequestPanel.tsx` and sits in
+ * bookmarks. Same shape as app/analytics/page.tsx → /dashboard.
+ *
+ * ⚠️ NO GUARD HERE, ON PURPOSE. `app/auto-edit/layout.tsx` used to run
+ * `redirectIfLiteEditingLocked`; /editing runs that SAME gate plus
+ * `requireEditingAccess`, so bouncing there loses nothing and keeps one place
+ * where the editing access rules live.
  */
-import { AutoEditPageView } from "@/components/auto-edit/AutoEditPageView";
+import { redirect } from "next/navigation";
 
 export default function AutoEditPage() {
-  return <AutoEditPageView />;
+  redirect("/editing");
 }

@@ -239,13 +239,13 @@ describe("feature gating is validated on write", () => {
   it("accepts a safe gate", async () => {
     const res = await PATCH(
       patchReq({
-        creatorRoadmapOverrides: { navRules: { "/auto-edit": ["campaign"] } },
+        creatorRoadmapOverrides: { navRules: { "/editing": ["campaign"] } },
         creatorRoadmapOverridesBaseline: {},
       }),
     );
     expect(res.status).toBe(200);
     expect(upsert.mock.calls[0][0].update.creatorRoadmapOverrides).toEqual({
-      navRules: { "/auto-edit": ["campaign"] },
+      navRules: { "/editing": ["campaign"] },
     });
   });
 
@@ -307,7 +307,7 @@ describe("feature gating is validated on write", () => {
     siteSettingsMock.getSiteSettings.mockRejectedValue(new Error("P2022"));
     const res = await PATCH(
       patchReq({
-        creatorRoadmapOverrides: { navRules: { "/auto-edit": ["campaign"] } },
+        creatorRoadmapOverrides: { navRules: { "/editing": ["campaign"] } },
         creatorRoadmapOverridesBaseline: {},
       }),
     );
@@ -321,7 +321,7 @@ describe("feature gating is validated on write", () => {
     });
     const res = await PATCH(
       patchReq({
-        creatorRoadmapOverrides: { navRules: { "/auto-edit": ["campaign"] } },
+        creatorRoadmapOverrides: { navRules: { "/editing": ["campaign"] } },
         creatorRoadmapOverridesBaseline: {},
       }),
     );
