@@ -298,9 +298,9 @@ export default function BoostedSlotPickerPage() {
       <DeadEnd testId="picker-inclusion-spent">
         You&apos;ve already used all {totalIncluded}{" "}
         of your plan&apos;s included boosted{" "}
-        {totalIncluded === 1 ? "campaign" : "campaigns"}. Boost another for{" "}
+        {totalIncluded === 1 ? "UGC Deal" : "UGC Deals"}. Boost another for{" "}
         {BOOSTED_CAMPAIGN_CREDITS_PER_MONTH}{" "}
-        credits a month from that campaign&apos;s own page.
+        credits a month from that UGC Deal&apos;s own page.
       </DeadEnd>
     );
   }
@@ -313,7 +313,7 @@ export default function BoostedSlotPickerPage() {
         <p className={MICRO}>Included with your plan</p>
         <h1 className="mt-1 flex items-center gap-2 text-heading-2 text-themed">
           <Zap className="h-5 w-5 text-[var(--color-primary)]" aria-hidden="true" />
-          {limit} free boosted {limit === 1 ? "campaign" : "campaigns"}
+          {limit} free boosted {limit === 1 ? "UGC Deal" : "UGC Deals"}
         </h1>
         <p className="mt-2 text-body-sm text-themed">{BOOSTED_BENEFIT_HEADLINE}</p>
         <ul className="mt-1 list-disc space-y-0.5 pl-5 text-body-sm text-themed-muted">
@@ -323,8 +323,8 @@ export default function BoostedSlotPickerPage() {
         </ul>
         <p className="mt-2 text-body-sm text-themed-muted">
           At no extra cost up to your plan&apos;s included count. Pick up to{" "}
-          {limit} of your campaigns below, or skip this and decide later from
-          any campaign&apos;s own page.
+          {limit} of your UGC Deals below, or skip this and decide later from
+          any UGC Deal&apos;s own page.
         </p>
       </div>
 
