@@ -151,12 +151,37 @@ vi.mock("@/lib/prisma", async () => {
   // duplicate must take the post insert down with it. A fake that committed the
   // post anyway would let a test see two rows where Postgres produces one, and
   // would have made the whole constraint look broken.
+  //
+  // ⚠️ AND IT ROLLS BACK ITS OWN WRITES ONLY. This used to truncate
+  // `store.posts` back to a length captured on entry, which is correct for one
+  // transaction at a time and WRONG the moment two overlap: the concurrent
+  // case below starts both with the same mark, so the loser's rollback deleted
+  // the WINNER's committed row as well and the suite saw zero posts where
+  // Postgres produces one. Tracking the ids this call inserted is what a real
+  // rollback does — it unwinds this transaction, not everyone else's.
   prismaStub.$transaction = async (fn: (tx: unknown) => unknown) => {
-    const mark = store.posts.length;
+    const mine: string[] = [];
+    const scheduledPost = prismaStub.scheduledPost as {
+      create: (args: unknown) => Promise<{ id: string }>;
+    };
+    const txClient = {
+      ...prismaStub,
+      scheduledPost: {
+        ...scheduledPost,
+        create: async (args: unknown) => {
+          const rec = await scheduledPost.create(args);
+          mine.push(rec.id);
+          return rec;
+        },
+      },
+    };
     try {
-      return await fn(prismaStub);
+      return await fn(txClient);
     } catch (err) {
-      store.posts.length = mark;
+      for (const id of mine) {
+        const i = store.posts.findIndex((p) => p.id === id);
+        if (i >= 0) store.posts.splice(i, 1);
+      }
       throw err;
     }
   };

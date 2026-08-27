@@ -84,8 +84,13 @@ const campaignFindFirst = vi.hoisted(() =>
   }),
 );
 
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+vi.mock("@/lib/prisma", () => {
+  // The route commits the row, its debit and its batch claim in ONE
+  // transaction, so the stub has to hand a client to the callback. Pass-through
+  // (the same client), which is all this file needs: nothing here throws, so
+  // there is no rollback to model — the rollback itself is pinned in
+  // __tests__/api/posts-route-batch-idempotency.test.ts.
+  const prismaStub: Record<string, unknown> = {
     user: { findUnique: vi.fn(async () => ({ id: "creator-1", plan: "FREE" })) },
     video: {
       findFirst: vi.fn(async ({ where }: { where: { id: string; userId: string } }) =>
@@ -108,8 +113,11 @@ vi.mock("@/lib/prisma", () => ({
     },
     campaign: { findFirst: campaignFindFirst },
     scheduledPost: txStub.scheduledPost,
-  },
-}));
+  };
+  prismaStub.$transaction = async (fn: (tx: unknown) => unknown) =>
+    fn(prismaStub);
+  return { prisma: prismaStub };
+});
 
 import { POST } from "@/app/api/posts/route";
 import { postNeedsApproval } from "@/lib/approval/gate";

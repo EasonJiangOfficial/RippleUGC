@@ -730,7 +730,110 @@ export async function POST(req: NextRequest) {
       },
     );
 
-  const post = await createScheduledPost(prisma, scheduledDate);
+  /**
+   * ⛳ TAKE THE OPERATION KEY, IMMEDIATELY BEFORE THE FIRST WRITE — RESTORED.
+   *
+   * ⚠️ The merge dropped this and left `beginBatchOperation` imported and dead.
+   * The replay read at the top of the handler CANNOT separate two concurrent
+   * submits of the same `(batchRunId, ref)` — neither has written yet, so both
+   * pass it — and without the `SET NX` the loser's answer then depended on
+   * whether the winner's transaction had committed at the instant it looked.
+   * Pinned by `__tests__/api/posts-route-batch-idempotency.test.ts`, whose
+   * Redis double honours `NX` precisely so this cannot be faked open.
+   *
+   * Not at the top of the handler: every refusal above this line (a 400 on the
+   * schedule time, a 403 plan cap, a 404 video or account) is a PRE-COMMIT
+   * refusal and must leave the key free so the creator can fix the cause and
+   * retry. Not after the commit either — that was the original defect.
+   */
+  const opClaim = batchOpKey ? await beginBatchOperation(batchOpKey) : null;
+  if (opClaim?.state === "replay") {
+    return NextResponse.json(
+      { id: opClaim.result.postId, idempotentReplay: true },
+      { status: 200 },
+    );
+  }
+  if (opClaim?.state === "in-flight") {
+    // Another attempt is mid-write and may already have committed. 409 rather
+    // than a fabricated success: there is no id to hand back, and retrying is
+    // safe — it resolves to the replay above once the other attempt finishes.
+    return NextResponse.json(
+      {
+        error:
+          "This post is already being created. Give it a moment, then retry.",
+        reason: "in-flight",
+      },
+      { status: 409 },
+    );
+  }
+
+  /**
+   * ⛳ THE DURABLE CONSTRAINT FIRED: THIS ITEM ALREADY COMMITTED.
+   *
+   * ⚠️ RESTORED — the catch around this create was lost in the catch-up merge,
+   * which left `isDuplicateBatchOperation` imported and never called. Without
+   * it the P2002 from `recordBatchOperation` above escaped as a bare 500, so
+   * two concurrent submits of the SAME `(userId, flow, batchRunId, ref)` — a
+   * double press, or a retry racing the original — minted TWO posts and
+   * answered the loser with a server error. Both then publish, to a real
+   * audience. Pinned by `__tests__/api/posts-route-batch-idempotency.test.ts`.
+   *
+   * This throw is the one that proves the OPPOSITE of a failure: the unique
+   * index rejected the insert, so the whole transaction (row AND debit) rolled
+   * back and the ORIGINAL post is still there. Answer with it, exactly as the
+   * pre-read replay above would have.
+   *
+   * Every other error is rethrown untouched — an unknown throw is NOT proof
+   * that the transaction unwound, and treating it as a replay would hide a
+   * genuine failure behind a fabricated success.
+   */
+  let post: Awaited<ReturnType<typeof createScheduledPost>>;
+  try {
+    /**
+     * ⚠️ ONE TRANSACTION FOR THE ROW, ITS DEBIT AND ITS CLAIM — RESTORED.
+     *
+     * The merge dropped this wrapper and passed the plain client straight in,
+     * which left `CREDIT_TX_OPTIONS` imported and dead and made the comment on
+     * `createScheduledPost` above ("the charge commits with the row instead of
+     * beside it") FALSE. Two things followed: the debit no longer shared the
+     * insert's transaction, and — the one with a failing test — the P2002 from
+     * `recordBatchOperation` could no longer unwind the post, so a concurrent
+     * double submit COMMITTED the second row and merely failed to claim it.
+     * The catch below then had a duplicate row to apologise for rather than
+     * nothing at all.
+     *
+     * Explicit non-default timings (maxWait 5s / timeout 10s) because this
+     * transaction takes the per-account advisory lock and can genuinely queue
+     * behind another writer on the same balance; Prisma's 2s/5s defaults are
+     * not sized for that.
+     */
+    post = await prisma.$transaction(
+      (tx) => createScheduledPost(tx, scheduledDate),
+      CREDIT_TX_OPTIONS,
+    );
+  } catch (err) {
+    if (batchOpId && isDuplicateBatchOperation(err)) {
+      const prior = await findBatchOperation(batchOpId);
+      if (prior) {
+        // 200, not 201: nothing was created by THIS request.
+        return NextResponse.json(
+          { id: prior.postId, idempotentReplay: true },
+          { status: 200 },
+        );
+      }
+      // The index fired but the row is unreadable — do not fabricate a
+      // success. 409 keeps it retryable, and the retry resolves to the replay.
+      return NextResponse.json(
+        {
+          error:
+            "This post was already created. Refresh, then retry if it is missing.",
+          reason: "in-flight",
+        },
+        { status: 409 },
+      );
+    }
+    throw err;
+  }
 
   // ⛳ CLAIM THE OPERATION — the row and its debit are committed, so from here
   // on a replay must be answered with THIS post rather than a second one. Done
