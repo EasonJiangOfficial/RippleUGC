@@ -1168,7 +1168,7 @@ export function AccountsContent({
                 aria-label="Campaign the next connected account joins"
                 value={connectCampaignId ?? ""}
                 onChange={(e) => setConnectCampaignId(e.target.value)}
-                className="h-9 max-w-[12rem] rounded-none border border-themed bg-transparent px-2 text-sm text-themed focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
+                className="h-9 max-w-[12rem] rounded-none border border-themed bg-transparent px-2 text-sm text-themed focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
               >
                 {campaigns.map((c) => (
                   <option key={c.id} value={c.id}>
