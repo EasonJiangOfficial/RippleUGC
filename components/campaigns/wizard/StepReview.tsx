@@ -36,6 +36,7 @@ import {
   PENDING_BOOST_NOTE,
 } from "@/lib/creator/partner-call";
 import { BoostedMark } from "@/components/posts/BoostedMark";
+import { BoostedDealCostSummary } from "@/components/campaigns/BoostedDealCostSummary";
 
 export interface StepReviewProps {
   readonly campaign: WizardCampaign;
@@ -151,6 +152,26 @@ export function StepReview({
               <span className="flex flex-col gap-1.5">
                 <BoostedMark className="self-start" />
                 <span className="text-themed-muted">{PENDING_BOOST_NOTE}</span>
+                {/* ⛳ THE COST, ON THE SCREEN THAT CONFIRMS IT (owner
+                    2026-08-26: *"I dont see a credit cost for anythign right
+                    now in the ui"*, scoped to *"posting with boosted campaigns
+                    becuase of autowarmup and posting cost"*). Same component,
+                    same numbers, same test ids as Step 1's choice card.
+
+                    ⚠️ THE TIMING SENTENCE IS READ OUT OF THE CHARGE PATH, not
+                    guessed. Finishing here only stamps `boostRequestedAt` and
+                    charges NOTHING: `boostCampaign` refuses with
+                    PARTNER_CALL_REQUIRED before any debit while the call is
+                    unbooked (lib/plan/boosted-campaign-billing.ts:473-503).
+                    The deal-level monthly charge is taken when a partner marks
+                    the call done and `activatePendingBoost` routes back into
+                    `boostCampaign`'s debit (same file, :703 and :534), then on
+                    every billing-period renewal at the full price with no
+                    proration (that module's header, "(1) WHEN DOES IT
+                    CHARGE?"). */}
+                <BoostedDealCostSummary
+                  footnote="Nothing is charged today. The monthly cost for this UGC Deal starts when a Ripple partner marks your call as done and boosting turns on, and it renews every billing period after that. The per post cost applies only when a post goes out."
+                />
               </span>
             </ReviewRow>
           )}

@@ -49,6 +49,17 @@ const PREDICATE_READERS: ReadonlyArray<readonly [string, string]> = [
   ["components/campaigns/CampaignsPageContent.tsx", "the live UGC deals grid"],
   ["components/campaigns/CampaignCard.tsx", "the standalone deal card"],
   ["components/posts/composer/NewVideoComposer.tsx", "the composer deal picker"],
+  /**
+   * ⛳ ADDED 2026-08-27, NOT SUBSTITUTED. Owner: *"the dropdown needs to be
+   * custom with the deal name, logo, and boosted status with the deal color
+   * aswell, match it to similar to the single video plan flow"* — so the row
+   * the single flow drew was EXTRACTED here and the batch step's dropdown now
+   * mounts the same one. `NewVideoComposer.tsx` stays on this list (it still
+   * reads the predicate for the premium-cost note beside "Schedule it"); this
+   * is the file that now paints the mark, so it has to be pinned too. Removing
+   * either entry is how the pending case silently stops showing.
+   */
+  ["components/posts/composer/DealOptionRow.tsx", "the shared deal row, both flows"],
   ["components/posts/PostPlannerTable.tsx", "the planner rows"],
   ["components/posts/PlannerSlideout.tsx", "the planner slideout"],
   ["app/campaigns/[id]/page.tsx", "the deal detail page"],

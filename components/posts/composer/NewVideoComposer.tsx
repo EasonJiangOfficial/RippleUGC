@@ -188,8 +188,6 @@ import { uploadEditAssetFile } from "@/lib/upload/edit-asset-upload";
 import { safeJson } from "@/lib/safe-json";
 import { MAX_INGREDIENTS_PER_REQUEST } from "@/lib/editor/ingredients";
 import { startCreditTopup } from "@/components/credits/start-topup";
-import { campaignEdgeColors } from "@/lib/campaign-edge-color";
-import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { formatHandle } from "@/lib/platform-display";
 import {
   COMPOSER_STEP_HINTS,
@@ -220,8 +218,13 @@ import {
   PlatformGlyph,
   PlatformsStep,
 } from "@/components/posts/composer/ComposerPlatformsStep";
-import { BoostedMark } from "@/components/posts/BoostedMark";
 import { isPartnerRailCampaign } from "@/lib/plan/boosted-campaigns";
+import { PremiumPostCostNote } from "@/components/credits/ActionCostNote";
+import {
+  DealEdge,
+  DealOptionRow,
+  dealEdgeStyle,
+} from "@/components/posts/composer/DealOptionRow";
 import { planRefusalAction, type PlanRefusalAction } from "@/lib/plan/refusal-action";
 import type {
   EditRequestGateDto,
@@ -799,6 +802,32 @@ export function NewVideoComposer({
   // different questions.
   const composerCampaignBoosted = campaign?.fulfilment === "BOOSTED";
   const premiumRail = composerCampaignBoosted;
+
+  /**
+   * ⛳ THE PRICE OF PRESSING "Schedule it" (owner, 2026-08-27: *"you need to
+   * mention the cost … posting flow … posting with boosted campaigns becuase
+   * of autowarmup and posting cost"*).
+   *
+   * ONE node, mounted twice — under the account list, where the number is set,
+   * and above the schedule button, where it is committed to. Both must move
+   * together as platforms are toggled, and two copies of the sentence would be
+   * two chances to disagree.
+   *
+   * The two predicates are deliberately different, and `ActionCostNote` says
+   * why at length: `isPartnerRailCampaign` decides whether a price is RELEVANT
+   * (a pending boost is on the rail and wears the mark), while
+   * `composerCampaignBoosted` decides whether one is CHARGED, because it is
+   * the same `fulfilment === BOOSTED` test the server stamps the rail with
+   * (app/api/posts/route.ts:453). A pending deal therefore gets the note and
+   * the note tells it that nothing is charged yet.
+   */
+  const postCostNote = (
+    <PremiumPostCostNote
+      partnerRail={campaign ? isPartnerRailCampaign(campaign) : false}
+      boostLive={composerCampaignBoosted}
+      platformCount={accountIds.length}
+    />
+  );
 
   const campaignById = useMemo(
     () => new Map(campaigns.map((c) => [c.id, c])),
@@ -3641,14 +3670,24 @@ export function NewVideoComposer({
                   ⚠️ ABSENT, NOT DISABLED, for a creator with nobody assigned —
                   and for them this whole STEP is absent too, so there is no
                   editor language anywhere on their flow. */}
+              {/* ⛳ ONE DECISION, ONE CARD. Owner, 2026-08-27: *"this ui in
+                  the planning video flow is broken"* — part of what made it
+                  read as rubble was that "who edits these" arrived as TWO
+                  stacked bordered boxes above a third bordered dropzone above
+                  a stack of bordered video cards: five frames of equal weight
+                  and no hierarchy anywhere. The editor question is one
+                  question, so it is one frame, with the editor row hung under
+                  its own toggle on a hairline rather than floated beside it.
+                  The organiser then follows as the second and only other
+                  thing on the step. */}
               {batchCanHandOff && (
-                <div className="space-y-2">
+                <div className="rounded-xl border border-themed">
                   <Toggle
                     checked={autoEditing}
                     onChange={setAutoEditing}
                     tone="blue"
                     size="sm"
-                    className="rounded-xl border border-themed px-3 py-2.5 !mx-0"
+                    className="px-3 py-2.5 !mx-0"
                     testId="composer-batch-auto-editing"
                     label={
                       editorName
@@ -3670,7 +3709,7 @@ export function NewVideoComposer({
                       that are not being sent is noise. With exactly one editor
                       it still SAYS who, rather than making them guess. */}
                   {autoEditing && (
-                    <div className="flex items-center gap-2 rounded-xl border border-themed px-3 py-2">
+                    <div className="flex items-center gap-2 border-t border-themed px-3 py-2">
                       <span className="text-xs font-medium text-themed-muted">
                         Editor
                       </span>
@@ -3731,6 +3770,17 @@ export function NewVideoComposer({
               videos={board}
               campaigns={campaigns}
               campaignFor={campaignForRef}
+              /* THE SAME liveness predicate the platforms step selects with, so
+                 the count in this dropdown can never promise accounts the next
+                 screen refuses to offer. Identical to `CampaignStep`'s. */
+              accountCountFor={(id) => {
+                const c = campaignById.get(id);
+                return c
+                  ? c.connectedAccounts.filter(
+                      (a) => !composerAccountIsStale(a),
+                    ).length
+                  : null;
+              }}
               onCampaign={(id, campaignId) =>
                 setCampaignByRef((prev) => ({ ...prev, [id]: campaignId }))
               }
@@ -3913,7 +3963,29 @@ export function NewVideoComposer({
               lib/planner/composer-steps.ts. It blocks ONLY when the toggle and
               the tray disagree; with the toggle off (the default) a creator
               still walks straight past, exactly as before. */}
-          {step === "clips" && !clipsEditing.awaiting && (
+          {/* ⛔ SINGLE VIDEO ONLY, AND THE `!batch` IS THE 2026-08-27 FIX.
+              Owner, with a screenshot of the batch clips step: *"this ui in
+              the planning video flow is broken"*.
+
+              It was rendering UNDER the batch organiser, and in a batch every
+              one of its three parts was dead weight:
+                • `hasReferenceVideo={reference !== null}` is the SINGLE
+                  video's reference. A batch keeps its references in
+                  `referenceByRef` (one per row, set on the `reference` step),
+                  so `reference` is ALWAYS null here and the step ALWAYS
+                  refused — a permanent "ONE STEP BACK / Pick a reference
+                  first" plate wedged between the video list and the "New
+                  video" button it looked like it was about.
+                • the refusal disables the uploader, so the second dropzone
+                  under it could never accept a file. Two dropzones, one of
+                  them permanently dead.
+                • the "Have an editor edit this for me" checkbox duplicated
+                  the batch's OWN "Send these clips to …" toggle six inches
+                  above it, with the opposite default and no effect.
+              `canAdvance("clips", …)` is unaffected: its pairing rule is
+              `autoEdit === assetCount > 0`, and in a batch both stay at their
+              defaults (false, 0), so it reads true exactly as before. */}
+          {step === "clips" && !batch && !clipsEditing.awaiting && (
             <ComposerAssetsStep
               gate={editGate}
               hasReferenceVideo={reference !== null}
@@ -4105,6 +4177,7 @@ export function NewVideoComposer({
               }
               staleAccounts={staleAccounts}
               accountIds={accountIds}
+              costNote={postCostNote}
               onToggleAccount={(id) =>
                 setAccountIds((prev) =>
                   prev.includes(id)
@@ -4343,6 +4416,13 @@ export function NewVideoComposer({
           </>
           )}
         </div>
+
+        {/* THE COST, AT THE MOMENT OF COMMITMENT. The platforms step shows it
+            while the selection is being made; this shows it on the last step,
+            where the button that spends the credits actually is. */}
+        {!outcomes && isLastStep && (
+          <div className="mt-4">{postCostNote}</div>
+        )}
 
         {!outcomes && (
         <div className="mt-6 flex flex-wrap items-center justify-end gap-3 border-t border-themed pt-5">
@@ -4745,14 +4825,11 @@ function CampaignStep({
     >
       {campaigns.map((c) => {
         const selected = c.id === campaignId;
-        // ⚠️ THROUGH THE HELPER, NEVER `c.color` RAW — see `ComposerCampaign`.
-        const edge = campaignEdgeColors(c.color);
         // The SAME predicate the platforms step selects with, so this count
         // can never promise accounts the next screen refuses to offer.
         const live = c.connectedAccounts.filter(
           (a) => !composerAccountIsStale(a),
         ).length;
-        const defaults = c.defaultHashtags?.trim();
         return (
           <button
             key={c.id}
@@ -4760,81 +4837,29 @@ function CampaignStep({
             role="radio"
             aria-checked={selected}
             onClick={() => onCampaignChange(c.id)}
-            style={
-              {
-                "--campaign-edge": edge.light,
-                "--campaign-edge-dark": edge.dark,
-              } as React.CSSProperties
-            }
+            /* ⛳ THE DEAL'S OWN COLOUR, ITS LOGO, ITS ACCOUNT COUNT AND ITS
+               BOOSTED MARK ALL COME FROM `DealOptionRow` NOW. Owner,
+               2026-08-27: *"I like the single plan flow step of choosign the
+               campagin I like the component you have for that … the dropdown
+               needs to be custom with the deal name, logo, and boosted status
+               with the deal color aswell, match it to similar to the single
+               video plan flow"*. This screen is the one they liked, so it is
+               the one that was EXTRACTED — the batch step's dropdown now
+               mounts the identical row rather than a second copy of it. The
+               rendered result here is unchanged. */
+            style={dealEdgeStyle(c.color)}
             className={`relative flex w-full items-center gap-3 overflow-hidden rounded-xl border py-3 pl-4 pr-4 text-left transition-all ${
               selected
                 ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]"
                 : "border-themed bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)]"
             }`}
           >
-            {/* ⛳ THE CAMPAIGN'S OWN COLOUR, AS DATA. Owner, 2026-08-23: *"this
-                is kinda bland, show the camapign lgoo and the color somewhere
-                on each component"*.
-
-                A 3px bled edge, the SAME treatment and the same clamped tokens
-                the campaigns list already uses on its cards
-                (CampaignsPageContent) — turned to the left because these are
-                rows rather than cards. Not a third way of showing a campaign's
-                colour, and not the blue accent: colour here says WHICH
-                campaign, which is the documented exemption (NOTION-LAYER
-                conflict 2). */}
-            <span
-              aria-hidden
-              className="absolute inset-y-0 left-0 w-[3px] bg-[var(--campaign-edge)] dark:bg-[var(--campaign-edge-dark)]"
+            <DealEdge />
+            <DealOptionRow
+              campaign={c}
+              accountCount={live}
+              meta={c.defaultHashtags?.trim() || null}
             />
-            {/* The logo, 28px, inside the row's existing height so this adds
-                identity and not height. NO LOGO IS A REAL STATE, not a
-                failure: the tile keeps the campaign's own colour and shows its
-                initial, so it reads as this campaign rather than as a broken
-                image. `ImageWithFallback` covers the dead-URL case too, where
-                a raw <img> paints its alt text and ignores border-radius. */}
-            <span
-              className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-md bg-[var(--surface-hover)]"
-              style={{ color: "var(--campaign-edge)" }}
-            >
-              <ImageWithFallback
-                src={c.logoUrl}
-                alt=""
-                className="h-full w-full object-cover"
-                fallback={
-                  <span className="text-[11px] font-semibold uppercase text-[var(--campaign-edge)] dark:text-[var(--campaign-edge-dark)]">
-                    {c.name.trim().charAt(0) || "?"}
-                  </span>
-                }
-              />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="flex min-w-0 items-center gap-1.5">
-                <span className="truncate text-sm font-medium text-themed">
-                  {c.name}
-                </span>
-                {/* ⛳ THE BOOSTED MARK (owner, 2026-08-14): both the Post and
-                    Plan paths share this exact step, so marking it here
-                    covers the planning flow AND the posting flow at once —
-                    see BoostedMark's docblock for why this treatment and not
-                    a literal star. `c.fulfilment` is read straight through
-                    ⛳ AND IT READS `isPartnerRailCampaign`, NOT `fulfilment`
-                    (owner, 2026-08-27: *"rows with boosted campaigns ... need
-                    the boosted tag too"*). A deal picked as Boosted is PENDING
-                    until the partner call is marked — `boostRequestedAt` set,
-                    `fulfilment` still NORMAL — and it belongs on the partner
-                    rail visually from the moment it is picked. This decides
-                    what the row SAYS only; the premium-rail flag the submit
-                    path posts still reads `fulfilment` raw, on purpose. */}
-                {isPartnerRailCampaign(c) && (
-                  <BoostedMark className="shrink-0" />
-                )}
-              </span>
-              <span className="block truncate text-xs text-themed-dim">
-                {live === 1 ? "1 account" : `${live} accounts`}
-                {defaults ? ` · ${defaults}` : ""}
-              </span>
-            </span>
             {selected && (
               <Check className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
             )}

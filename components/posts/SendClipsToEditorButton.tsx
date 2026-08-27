@@ -21,6 +21,11 @@ import { EDITOR_DELIVERY_PROMISE } from "@/lib/editor/windows";
 import { useHasEditAssets } from "@/components/posts/ClipsHandoffPanel";
 import { canSendClipsToEditor } from "@/lib/posts/editor-hold";
 
+import {
+  credits,
+  useCreditBalance,
+} from "@/components/credits/use-credit-balance";
+import { EditCostNote } from "@/components/credits/ActionCostNote";
 export function SendClipsToEditorButton({
   postId,
   videoIdToAttach,
@@ -57,6 +62,14 @@ export function SendClipsToEditorButton({
   }) => void;
 }) {
   const access = useSendClipsAccess(brandId);
+  // ⚠️ UNCONDITIONAL, AND UP HERE WITH THE OTHER HOOKS. This component has
+  // several early `return null` guards below (no editor assigned, auto editing
+  // off, the post already out at an editor), so a `useCreditBalance()` placed
+  // next to the value it feeds renders a different NUMBER OF HOOKS on
+  // different passes — React throws "Rendered more hooks than during the
+  // previous render" and the whole tree dies. Q8 and the price both come off
+  // this one read; see `cost` further down.
+  const { balance } = useCreditBalance();
   // Inside a ClipsHandoffPanel the FILES are footage too, not just `videoId`.
   // EITHER counts: a legacy post whose raw footage is the attached video hands
   // off exactly as it did, and a post whose footage is six dropped files hands
@@ -284,13 +297,42 @@ export function SendClipsToEditorButton({
     hasVideo: hasVideo || panelHasAssets === true,
   });
   const disabled = pending || reason !== null;
-  const label = pending
+  /**
+   * ⛳ THE PRICE, ON THE CONTROL THAT SPENDS IT (owner, 2026-08-27: *"you need
+   * to mention the cost of editing in all these surfaces involvign sendign
+   * clips to be edited into a vieo, I dont see a credit cost for anythign
+   * right now in the ui"*, naming the *"post planner slideout when sending to
+   * editor"* among them).
+   *
+   * This is the SAME `EditRequest` charge `PostEditRequestPanel` has always
+   * put on its own button ("Send to editors · 4 credits"), and this rail is
+   * the one that carried no figure at all. So it is deliberately the same
+   * shape and the same separator rather than a second idiom, and it is on the
+   * LABEL rather than beside it so the row size gets it too: a planner table
+   * cell has no room for a sentence, and a cost that only exists on the wide
+   * surface is a cost half the presses never see.
+   *
+   * ⛔ READ, NEVER RESTATED. `editCostCredits` is `priceCredits("EDIT", 1)`
+   * resolved server-side from the versioned rate table
+   * (app/api/credits/balance/route.ts), and `credits()` is the shared
+   * pluraliser — a rate table may price an action at exactly 1, and
+   * "1 credits" reads as a bug to whoever sees it.
+   *
+   * Spec Q8 falls out of the `metered` narrowing: a creator outside the credit
+   * system, an ADMIN, an in-flight fetch and a failed one all leave `cost`
+   * null and the label exactly as it was.
+   */
+  const cost = balance?.metered ? credits(balance.editCostCredits) : null;
+  const base = pending
     ? "Sending…"
     : toPool
       ? sendClipsToEditorLabel(RIPPLE_POOL_LABEL)
       : selected
         ? sendClipsToEditorLabel(selected.name)
         : access.label;
+  // Never on the in-flight label: "Sending… · 4 credits" reads as a second
+  // charge about to happen.
+  const label = cost && !pending ? `${base} · ${cost}` : base;
 
   // ONE destination is not a choice, it is friction: the button already
   // carries its name ("Send clips to Dana", "Send clips to Ripple editors").
@@ -333,6 +375,13 @@ export function SendClipsToEditorButton({
           <Send className="mr-1.5 h-3.5 w-3.5" aria-hidden />
           {label}
         </Button>
+        {/* WHAT THE CHARGE ACTUALLY IS, in a sentence, where there is room for
+            one. The label carries the figure on both sizes; this adds the two
+            things a bare number cannot say: WHEN it is taken, and that it
+            comes back if nobody picks the job up. That refund promise is real
+            and server-side, and it was traced before it was repeated here —
+            see components/credits/ActionCostNote.tsx. */}
+        <EditCostNote testId="send-clips-cost" />
         {/* The reason is VISIBLE text, not only a `title`. A greyed control
             with a tooltip is invisible on touch and to a screen reader that
             never focuses a disabled button. */}

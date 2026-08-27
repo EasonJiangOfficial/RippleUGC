@@ -69,6 +69,24 @@ function installFetchStub(autoEditing: boolean) {
         autoEditing: { enabled: autoEditing },
       });
     }
+    // ⛳ A METERED BALANCE, so the 2026-08-27 cost notes actually render.
+    // Every figure on those surfaces is READ from this payload
+    // (`postCostCredits` = priceCredits("PREMIUM_POST", 1), `editCostCredits`
+    // = priceCredits("EDIT", 1)), which is exactly the point: a harness that
+    // stubs `{}` here renders no price and proves nothing about the copy.
+    if (url.includes("/api/credits/balance")) {
+      return jsonResponse({
+        metered: true,
+        plan: "PRO",
+        balanceCredits: 38,
+        monthlyAllotmentCredits: 60,
+        postCostCredits: 0.5,
+        editCostCredits: 4,
+        accountStatus: "ACTIVE",
+        currentCycleKey: "2026-08",
+        lowBalance: false,
+      });
+    }
     if (url.includes("/api/brand/settings")) {
       return jsonResponse({
         hiddenNavItems: [],
@@ -84,16 +102,70 @@ function installFetchStub(autoEditing: boolean) {
 
 import type { ComposerCampaign } from "@/components/posts/composer/NewVideoComposer";
 
+/**
+ * THREE deals, because one deal proves nothing about the picker.
+ *
+ * The single flow's deal step and (since 2026-08-27) the batch flow's deal
+ * dropdown both render `DealOptionRow`, whose whole job is to separate these
+ * three by sight: a plain deal, a LIVE boost, and a PENDING one. The pending
+ * row is the load-bearing fixture — `isPartnerRailCampaign` must mark it even
+ * though `fulfilment` is still NORMAL, and a harness with no pending deal is
+ * exactly how that regression ships unseen.
+ */
 const CAMPAIGNS: ReadonlyArray<ComposerCampaign> = [
   {
     id: "camp-1",
     name: "Summer drops",
     defaultHashtags: "#grwm #fyp",
+    color: "#6366f1",
+    fulfilment: "NORMAL",
+    boostRequestedAt: null,
     connectedAccounts: [
       {
         id: "acc-1",
         platform: "TIKTOK",
         username: "ripple.demo",
+        tokenExpiresAt: null,
+      },
+    ],
+  },
+  {
+    id: "camp-2",
+    name: "Autumn capsule",
+    defaultHashtags: "#autumn",
+    color: "#0f9d58",
+    // LIVE boost: the partner call is done, so posts here are premium and are
+    // charged per platform.
+    fulfilment: "BOOSTED",
+    boostRequestedAt: "2026-08-01T00:00:00.000Z",
+    connectedAccounts: [
+      {
+        id: "acc-2",
+        platform: "TIKTOK",
+        username: "autumn.demo",
+        tokenExpiresAt: null,
+      },
+      {
+        id: "acc-3",
+        platform: "INSTAGRAM",
+        username: "autumn.ig",
+        tokenExpiresAt: null,
+      },
+    ],
+  },
+  {
+    id: "camp-3",
+    name: "Winter teaser",
+    color: "#d93025",
+    // PENDING: picked as Boosted, partner call not marked. Wears the mark,
+    // charges nothing.
+    fulfilment: "NORMAL",
+    boostRequestedAt: "2026-08-26T00:00:00.000Z",
+    connectedAccounts: [
+      {
+        id: "acc-4",
+        platform: "YOUTUBE",
+        username: "winter.demo",
         tokenExpiresAt: null,
       },
     ],

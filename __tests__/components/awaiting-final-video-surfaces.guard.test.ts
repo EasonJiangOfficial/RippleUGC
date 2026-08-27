@@ -55,7 +55,39 @@ describe("the Plan flow's clips step transforms too", () => {
     // leaving any one of them would keep an entry point to a job already out.
     expect(src).toContain('{step === "clips" && !batch && !clipsEditing.awaiting &&');
     expect(src).toContain('{step === "clips" && batch && !clipsEditing.awaiting &&');
-    expect(src).toContain('{step === "clips" && !clipsEditing.awaiting && (');
+    /**
+     * ⛳ RE-EXPRESSED 2026-08-27, AND STRICTER THAN WHAT IT REPLACED.
+     *
+     * This used to name a THIRD literal, `{step === "clips" && !clipsEditing
+     * .awaiting && (` — the `ComposerAssetsStep` mount. That mount is now
+     * `!batch`-gated: owner, with a screenshot of the batch clips step, *"this
+     * ui in the planning video flow is broken"*. In a batch its reference
+     * check reads the SINGLE video's `reference` (a batch keeps its references
+     * in `referenceByRef`), so it always refused, wedging a permanent "Pick a
+     * reference first" plate and a second, permanently-dead dropzone into the
+     * organiser. It is single-flow only now, and its literal collapsed onto
+     * the one already asserted two lines up — leaving one of the three
+     * assertions vacuous.
+     *
+     * So rather than re-pin a third string that a refactor can shuffle again,
+     * assert the RULE the three literals were only ever standing in for: NO
+     * `step === "clips"` render guard anywhere in this file may omit
+     * `!clipsEditing.awaiting`. A new clips block that forgets it fails here
+     * even though nobody thought to add a literal for it — which the old form
+     * could not do.
+     */
+    const clipsGuards = src.match(/\{step === "clips"[^(]*&& \(/g) ?? [];
+    // Three offers plus the one block that REPLACES them.
+    expect(clipsGuards.length).toBeGreaterThanOrEqual(4);
+    const offers = clipsGuards.filter(
+      (g) => !/&&\s*clipsEditing\.awaiting/.test(g),
+    );
+    expect(offers.length).toBe(clipsGuards.length - 1);
+    for (const guard of offers) {
+      expect(guard).toContain("!clipsEditing.awaiting");
+    }
+    // …and the awaiting card itself is the one positive guard, by design.
+    expect(src).toContain('{step === "clips" && clipsEditing.awaiting && (');
   });
 });
 

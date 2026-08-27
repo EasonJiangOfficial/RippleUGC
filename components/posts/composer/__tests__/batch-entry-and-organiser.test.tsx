@@ -293,6 +293,34 @@ const videoFile = (name: string) =>
 
 const heading = () =>
   screen.getByRole("heading", { level: 2 }).textContent?.trim();
+/**
+ * ⛳ RE-EXPRESSED 2026-08-27, NOT WEAKENED. Owner, verbatim: *"I like the
+ * single plan flow step of choosign the campagin I like the component you have
+ * for that I dont like the batch plan step where you select the deal from a
+ * dropdown, the dropdown needs to be custom with the deal name, logo, and
+ * boosted status with the deal color aswell, match it to similar to the single
+ * video plan flow"*.
+ *
+ * `composer-videos-deal-<id>` was a native `<select>`, so these tests drove it
+ * with `fireEvent.change` and read `.value`. It is a Radix `Select` now — the
+ * testid is on a `<button role="combobox">` and the options only mount once it
+ * is open. Every assertion below still asserts the SAME FACT (which deal this
+ * row is on, and that an unanswered row is on none); only the way the control
+ * is operated and read has changed, because the control changed.
+ *
+ * Driving it exactly the way `planner-slideout-ugc-deal-dropdown.test.tsx`
+ * already drives the same primitive: click the trigger, find the option by its
+ * accessible name, click it.
+ */
+async function pickDeal(videoId: string, dealName: string | RegExp) {
+  fireEvent.click(screen.getByTestId(`composer-videos-deal-${videoId}`));
+  fireEvent.click(await screen.findByRole("option", { name: dealName }));
+}
+
+/** What the row's closed picker SAYS it is on. The identity, as a reader sees it. */
+const dealOn = (videoId: string) =>
+  screen.getByTestId(`composer-videos-deal-${videoId}`).textContent ?? "";
+
 const advance = () =>
   screen.getByRole("button", { name: /Continue|Schedule|Send/ });
 
@@ -551,26 +579,22 @@ describe("the videos step", () => {
     await user.click(screen.getByRole("button", { name: /^Many at once/ }));
     await user.click(screen.getByTestId("composer-videos-add"));
 
-    const one = screen.getByTestId("composer-videos-deal-video-1") as HTMLSelectElement;
-    const two = screen.getByTestId("composer-videos-deal-video-2") as HTMLSelectElement;
-    expect(one.value).toBe("");
-    expect(two.value).toBe("");
-    expect(one.textContent).toContain("No UGC deal");
+    // Both rows start on the real "no deal" ANSWER, which the control names
+    // rather than leaving blank.
+    expect(dealOn("video-1")).toContain("No UGC deal");
+    expect(dealOn("video-2")).toContain("No UGC deal");
 
-    fireEvent.change(one, { target: { value: "camp-glow" } });
-    fireEvent.change(two, { target: { value: "camp-north" } });
-    expect(one.value).toBe("camp-glow");
-    expect(two.value).toBe("camp-north");
+    await pickDeal("video-1", /Glow Skincare/);
+    await pickDeal("video-2", /Northbound Coffee/);
+    expect(dealOn("video-1")).toContain("Glow Skincare");
+    expect(dealOn("video-2")).toContain("Northbound Coffee");
   });
 
   /** One deal is not a choice, so it is applied rather than asked for. */
   it("applies the only deal there is, per video, without asking", async () => {
     const user = userEvent.setup();
     await enter(user, "Plan", "Many at once");
-    expect(
-      (screen.getByTestId("composer-videos-deal-video-1") as HTMLSelectElement)
-        .value,
-    ).toBe("camp-glow");
+    expect(dealOn("video-1")).toContain("Glow Skincare");
   });
 });
 
@@ -588,9 +612,7 @@ describe("removing a video leaves nothing orphaned", () => {
 
     // Give the middle one a deal and, further on, a reference and a time — the
     // three things that could survive it.
-    fireEvent.change(screen.getByTestId("composer-videos-deal-video-2"), {
-      target: { value: "camp-glow" },
-    });
+    await pickDeal("video-2", /Glow Skincare/);
     await user.click(advance()); // -> reference
     await pickReferenceFor(user, "video-2");
     await user.click(screen.getByRole("button", { name: /Back/ })); // -> videos
@@ -934,12 +956,8 @@ describe("per-video UGC deal, end to end", () => {
     await user.click(screen.getByRole("button", { name: /^Plan/ }));
     await user.click(screen.getByRole("button", { name: /^Many at once/ }));
     await user.click(screen.getByTestId("composer-videos-add"));
-    fireEvent.change(screen.getByTestId("composer-videos-deal-video-1"), {
-      target: { value: "camp-glow" },
-    });
-    fireEvent.change(screen.getByTestId("composer-videos-deal-video-2"), {
-      target: { value: "camp-north" },
-    });
+    await pickDeal("video-1", /Glow Skincare/);
+    await pickDeal("video-2", /Northbound Coffee/);
     await user.click(advance()); // -> reference
   }
 

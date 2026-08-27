@@ -61,14 +61,43 @@ import { Plus, Trash2 } from "lucide-react";
 
 import { videoLabel } from "@/lib/planner/material-groups";
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+import {
+  DealEdge,
+  DealOptionRow,
+  NO_DEAL_LABEL,
+  dealEdgeStyle,
+  type DealOptionCampaign,
+} from "@/components/posts/composer/DealOptionRow";
 /** Longest name a row will hold — the planner clamps titles at 80 too. */
 export const MAX_VIDEO_NAME_LENGTH = 80;
 
 export interface VideosStepProps {
   /** The planned videos, in order. */
   readonly videos: ReadonlyArray<{ readonly id: string }>;
-  /** Every UGC deal this creator can put a video on. */
-  readonly campaigns: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+  /**
+   * Every UGC deal this creator can put a video on.
+   *
+   * ⛳ WIDENED FROM `{id, name}` ON 2026-08-27. Owner: *"the dropdown needs to
+   * be custom with the deal name, logo, and boosted status with the deal color
+   * aswell"* — none of which a two-field narrowing could carry. The caller
+   * (`NewVideoComposer`) already passed the full `ComposerCampaign` array; this
+   * type was simply throwing the rest of it away.
+   */
+  readonly campaigns: ReadonlyArray<DealOptionCampaign>;
+  /**
+   * Live, postable accounts on a deal. OPTIONAL, and its absence drops the
+   * figure rather than printing a zero: "what counts as still postable" is the
+   * caller's rule (`composerAccountIsStale`), not this step's, and a step that
+   * guessed would promise accounts the platforms screen then refuses.
+   */
+  readonly accountCountFor?: (campaignId: string) => number | null;
   /** This video's deal, or "" for none chosen. */
   readonly campaignFor: (videoId: string) => string;
   readonly onCampaign: (videoId: string, campaignId: string) => void;
@@ -82,10 +111,19 @@ export interface VideosStepProps {
   readonly max: number;
 }
 
+/**
+ * Radix `Select` reserves `""` for "nothing is selected", so the real "No UGC
+ * deal" ANSWER needs a value of its own. It never leaves this file: the
+ * `onValueChange` above maps it straight back to `""`, which is what the
+ * composer stores and what every downstream reader already expects.
+ */
+const NO_DEAL_VALUE = "__no_deal__";
+
 export function VideosStep({
   videos,
   campaigns,
   campaignFor,
+  accountCountFor,
   onCampaign,
   nameFor,
   onName,
@@ -133,21 +171,79 @@ export function VideosStep({
                   keeps it lands with no deal, which is recoverable on the video
                   later; guessing a deal is not, because the deal decides which
                   accounts the video may reach. */}
+              {/* ⛳ A CUSTOM DROPDOWN, NOT A NATIVE `<select>`. Owner,
+                  2026-08-27: *"I like the single plan flow step of choosign
+                  the campagin I like the component you have for that I dont
+                  like the batch plan step where you select the deal from a
+                  dropdown, the dropdown needs to be custom with the deal
+                  name, logo, and boosted status with the deal color aswell,
+                  match it to similar to the single video plan flow"*.
+
+                  A native option list can hold TEXT and nothing else, which
+                  is why this rendered "No UGC deal ▾" and a column of bare
+                  names while the single flow's step showed logos, live
+                  account counts, the boosted mark and each deal's own colour.
+                  `SelectItem` takes real children, so the rows here are
+                  literally `DealOptionRow` — the SAME component the single
+                  flow renders, extracted rather than copied, so the two
+                  cannot drift apart again.
+
+                  ⚠️ THE TRIGGER CARRIES THE MARK TOO. Picking a different
+                  deal in this dropdown can move a video onto the partner
+                  rail, so the boosted state has to be readable on the CLOSED
+                  control, not only in the list it came from. Same argument
+                  `PlannerSlideout` makes about its own deal Select.
+
+                  ⛳ "No UGC deal" STAYS A REAL, SELECTABLE ANSWER. Planning
+                  without a deal is legitimate and is a real planner state, so
+                  it is the first row rather than a blank the reader has to
+                  interpret. `Select` cannot carry `""` as a value (Radix
+                  treats the empty string as "no selection"), so it rides a
+                  sentinel that is mapped back to `""` on the way out — the
+                  wire shape the caller already stores is unchanged. */}
               {campaigns.length > 0 && (
-                <select
-                  value={campaignFor(video.id)}
-                  onChange={(e) => onCampaign(video.id, e.target.value)}
-                  aria-label={`UGC deal for ${label}`}
-                  data-testid={`composer-videos-deal-${video.id}`}
-                  className="min-h-8 max-w-[12rem] shrink-0 rounded-md border border-themed bg-transparent px-2 py-1 text-xs text-themed"
+                <Select
+                  value={campaignFor(video.id) || NO_DEAL_VALUE}
+                  onValueChange={(next) =>
+                    onCampaign(video.id, next === NO_DEAL_VALUE ? "" : next)
+                  }
                 >
-                  <option value="">No UGC deal</option>
-                  {campaigns.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger
+                    aria-label={`UGC deal for ${label}`}
+                    data-testid={`composer-videos-deal-${video.id}`}
+                    className="relative h-8 min-h-8 w-[13rem] shrink-0 overflow-hidden pl-3 text-xs"
+                    style={dealEdgeStyle(
+                      campaigns.find((c) => c.id === campaignFor(video.id))
+                        ?.color,
+                    )}
+                  >
+                    {campaignFor(video.id) ? <DealEdge /> : null}
+                    <SelectValue placeholder={NO_DEAL_LABEL}>
+                      <DealOptionRow
+                        compact
+                        campaign={
+                          campaigns.find(
+                            (c) => c.id === campaignFor(video.id),
+                          ) ?? null
+                        }
+                      />
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NO_DEAL_VALUE}>
+                      <DealOptionRow compact campaign={null} />
+                    </SelectItem>
+                    {campaigns.map((c) => (
+                      <SelectItem key={c.id} value={c.id}>
+                        <DealOptionRow
+                          compact
+                          campaign={c}
+                          accountCount={accountCountFor?.(c.id) ?? null}
+                        />
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               )}
               {/* Never down to zero: an empty list is a batch of nothing, which
                   is the state this step exists to make impossible. */}

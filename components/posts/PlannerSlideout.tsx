@@ -87,7 +87,11 @@ import {
 import { TikTokPreviewCard } from "@/components/posts/TikTokPreviewCard";
 import { ReviewLinkShare } from "@/components/posts/ReviewLinkShare";
 import { BoostedMark, BoostedRailNote } from "@/components/posts/BoostedMark";
-import { isPartnerRailCampaign } from "@/lib/plan/boosted-campaigns";
+import {
+  CAMPAIGN_FULFILMENT,
+  isPartnerRailCampaign,
+} from "@/lib/plan/boosted-campaigns";
+import { PremiumPostCostNote } from "@/components/credits/ActionCostNote";
 // Editing moved INTO this slideout on 2026-08-08 (owner). Everything about it
 // — transport, state, pixels — is behind this one component.
 import { PostEditRequestSection } from "@/components/posts/PostEditRequestSection";
@@ -5116,6 +5120,39 @@ export function PlannerSlideout({
             Deleted with the shim, 2026-08-08 (see the session block above and
             lib/feature-flags.ts's HISTORY note). POSTING_PAUSED maintenance
             mode is a different thing and still greys it — `requiresPosting`. */}
+        {/* ⛳ WHAT PRESSING THIS COSTS. Owner, 2026-08-27, verbatim: *"for
+            boosted campaigns on the post planner slideout button for
+            shceudlign post make sure the cost is there for if theyre
+            posting"*.
+
+            ⚠️ TWO PREDICATES, AND COLLAPSING THEM MISPRICES THE BUTTON.
+            `campaignBoosted` here is `isPartnerRailCampaign(activeCampaign)` —
+            the DISPLAY predicate, true from the moment a boost is requested —
+            so the note is rendered for a PENDING deal too. Whether a CHARGE
+            happens is a different test: `POST /api/posts` stamps the rail from
+            `postCampaign?.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED`
+            (app/api/posts/route.ts:453-456), so a pending deal posts on the
+            free API rail and is charged NOTHING. `boostLive` carries that
+            distinction into the copy rather than letting the note quote a
+            price the server will not take.
+
+            A normal deal renders nothing at all: API posting is free on every
+            plan, and a price on that button would be both wrong and alarming.
+
+            `selectedAccounts.size` is exactly the `PostTarget` count this
+            submit sends (`postToAccountIds: Array.from(selectedAccounts)`),
+            which is what `PREMIUM_POST` multiplies by since rate table v3. A
+            flat per-post figure would be wrong for anyone posting to two or
+            three, which is most of them. */}
+        <PremiumPostCostNote
+          partnerRail={campaignBoosted}
+          boostLive={
+            activeCampaign?.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED
+          }
+          platformCount={selectedAccounts.size}
+          className="text-center"
+          testId="schedule-post-cost"
+        />
         <Button
           type="submit"
           variant="primary"

@@ -14,15 +14,13 @@
  * null}`) — a silent default would pick BOOSTED or NORMAL for someone who
  * never chose, and one of those silently charges money the other doesn't.
  *
- * ⚠️ EVERY NUMBER HERE IS READ, NEVER RE-TYPED. `BOOSTED_CAMPAIGN_CREDITS_PER_MONTH`
- * (lib/plan/boosted-campaigns.ts, itself `priceCredits("BOOSTED_CAMPAIGN")`) and
- * `PREMIUM_POST_CREDITS` (lib/plan/max-benefits.ts, `priceCredits("PREMIUM_POST")`)
- * are the SAME constants the boost route and the composer's premium-rail control
- * read — so this screen can never quote a different price than what actually
- * gets charged. The included-count is `includedBoostedCampaigns(plan)`
- * (PRO 1 / MAX 3 today), so a plan-tier change updates this copy automatically —
- * see that module for why a fixed number must never be hand-typed here (a
- * separate unit is concurrently changing what TRIAL includes).
+ * ⚠️ THE PRICES ARE NOT WRITTEN HERE ANY MORE. They live in ONE component,
+ * `BoostedDealCostSummary` (components/campaigns/BoostedDealCostSummary.tsx),
+ * which this screen and the wizard's final confirm step (`StepReview`) both
+ * render. Owner, 2026-08-26: *"I dont see a credit cost for anythign right now
+ * in the ui"* — the cost was on this screen and missing from the screen where
+ * the deal is actually confirmed. Do not re-inline it here: two copies of a
+ * price drift, and one of them is then a lie.
  *
  * The two-rail explanation reuses `PLAN_RAILS_SUMMARY` (lib/plan-features.ts)
  * verbatim — the exact sentence already vetted for every other pricing surface —
@@ -36,7 +34,6 @@
  * toggle, AFTER creation) — the "free, unlimited" and ineligible-plan copy below
  * is deliberately the same wording as that panel's.
  */
-import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Rocket, Zap } from "lucide-react";
 import type { Plan as PrismaPlan } from "@prisma/client";
@@ -46,19 +43,12 @@ import { PLAN_UPGRADE_ACTION } from "@/lib/plan/refusal-action";
 import {
   BOOSTED_BENEFIT_HEADLINE,
   BOOSTED_BENEFIT_POINTS,
-  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
-  includedBoostedCampaigns,
 } from "@/lib/plan/boosted-campaigns";
 import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
-import { PREMIUM_POST_CREDITS } from "@/lib/plan/max-benefits";
+import { BoostedDealCostSummary } from "@/components/campaigns/BoostedDealCostSummary";
 import { PLAN_RAILS_SUMMARY } from "@/lib/plan-features";
 
 export type FulfilmentValue = "NORMAL" | "BOOSTED";
-
-/** `0.5 -> "$0.50"`. 1 credit is exactly $1.00 (lib/credits/cash-value.ts). */
-function dollars(credits: number): string {
-  return `$${credits.toFixed(2)}`;
-}
 
 export interface FulfilmentChoiceProps {
   readonly value: FulfilmentValue | null;
@@ -85,32 +75,6 @@ export function FulfilmentChoice({
   // still-loading plan (that would flash "upgrade to boost" at a MAX creator).
   const planKnown = plan !== null && !loading;
   const eligible = planKnown && isExternalHandoffPlan(plan);
-  const included = planKnown ? includedBoostedCampaigns(plan) : 0;
-
-  // How many included slots are already spent. Server-measured with the ONE
-  // counting predicate (BOOSTED_CAMPAIGN_WHERE) so the badge can never
-  // disagree with what the charge path prices against. `null` until it lands;
-  // the badge falls back to the plain entitlement rather than showing a wrong
-  // figure. A failure is silent on purpose: this is a label, not a gate.
-  const [usedIncluded, setUsedIncluded] = useState<number | null>(null);
-  useEffect(() => {
-    let live = true;
-    void (async () => {
-      try {
-        const res = await fetch("/api/campaigns/boosted-picker", { cache: "no-store" });
-        if (!res.ok) return;
-        const body = (await res.json()) as { usedIncluded?: unknown };
-        if (live && typeof body.usedIncluded === "number") {
-          setUsedIncluded(body.usedIncluded);
-        }
-      } catch {
-        /* label only */
-      }
-    })();
-    return () => {
-      live = false;
-    };
-  }, []);
 
   return (
     <div className="space-y-3" data-testid="fulfilment-choice">
@@ -216,53 +180,11 @@ export function FulfilmentChoice({
             </p>
           )}
 
-          {/* ⛳ PRICING AS UI, NOT PROSE (owner 2026-08-26: *"for boosted I
-              dont like the paragrpah just expresss that in the ui on the card
-              maybe a lable or something"*, and earlier *"it should reflect
-              that in the ui insteadd, '2/3 included' or something like
-              that"*).
-              THREE facts, three labels, all still present: what the plan
-              includes (a LIVE count, not a static "3 a month"), what an extra
-              one costs, and the per-post per-platform charge. Every number is
-              read from the shared source or the server; nothing here restates
-              a pricing rule. */}
-          {planKnown && eligible && (
-            <div
-              data-testid="boosted-price"
-              className="flex flex-wrap items-center gap-1.5"
-            >
-              {included > 0 && (
-                <span
-                  data-testid="boosted-included-count"
-                  className="border border-themed px-2 py-0.5 text-[11px] text-themed"
-                >
-                  {/* Says LEFT explicitly. "2 of 3 included" reads both ways,
-                      and BoostCampaignPanel's own "Included used" stat counts
-                      the other direction; an unlabelled figure here would put
-                      two contradictory readings on one product. */}
-                  <span className="font-mono tabular-nums">
-                    {usedIncluded === null ? included : Math.max(0, included - usedIncluded)}
-                  </span>{" "}
-                  left of <span className="font-mono tabular-nums">{included}</span>{" "}
-                  included
-                </span>
-              )}
-              <span className="border border-themed px-2 py-0.5 text-[11px] text-themed-muted">
-                Extra:{" "}
-                <span className="font-mono tabular-nums">
-                  {BOOSTED_CAMPAIGN_CREDITS_PER_MONTH}
-                </span>{" "}
-                credits ({dollars(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH)}) a month
-                per UGC Deal
-              </span>
-              <span className="border border-themed px-2 py-0.5 text-[11px] text-themed-muted">
-                <span className="font-mono tabular-nums">
-                  +{PREMIUM_POST_CREDITS}
-                </span>{" "}
-                credits ({dollars(PREMIUM_POST_CREDITS)}) per platform, per post
-              </span>
-            </div>
-          )}
+          {/* ⛳ ONE implementation of this copy, shared with StepReview
+              (components/campaigns/BoostedDealCostSummary.tsx). It reads the
+              plan and the included-slot count itself and renders NOTHING for a
+              plan outside the credit system. */}
+          <BoostedDealCostSummary />
 
           {planKnown && !eligible && (
             <>

@@ -99,7 +99,7 @@
  */
 
 import { useRef } from "react";
-import { Coins, Film, Image as ImageIcon, Music, Scissors, UploadCloud, X } from "lucide-react";
+import { Coins, Film, Image as ImageIcon, Lock, Music, Scissors, UploadCloud, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { PlanRefusalNotice } from "@/components/plan/PlanRefusalNotice";
@@ -433,9 +433,35 @@ export function ComposerAssetsStep({
           THE PRICE AND THE PROMISE ARE ON THE CONTROL ITSELF, because this is
           the moment the creator decides whether credits are spent at all — and
           a cost disclosed after the decision is not a disclosure. */}
+      {/* ⛳ LOCKED IS A LOOK, NOT ONLY A SENTENCE. Owner, 2026-08-27: *"have
+          an eidtor do this for me is unable to be checked on for some
+          reason"*. The precondition was already CORRECT and stays
+          (`EditRequest.referenceVideoId` is NOT NULL — a request without a
+          reference cannot be persisted, so a tickable box here would collect
+          consent for a job the database refuses). What was wrong is that the
+          refusal was legible only to somebody who read four lines of muted
+          body copy: a faintly greyed checkbox reads as a broken control long
+          before it reads as a locked one.
+
+          So the whole block now carries the warning tone while it is locked,
+          the reason sits IMMEDIATELY under the title instead of below the
+          price, and the control announces it (`aria-describedby`). Nothing
+          about WHEN the box may be ticked changed. */}
       <div
         data-testid="composer-auto-edit-block"
-        className="rounded-xl border border-themed px-4 py-3"
+        className={`rounded-xl border px-4 py-3 ${
+          refusal === null
+            ? "border-themed"
+            : "border-[color-mix(in_srgb,var(--color-warning)_45%,transparent)]"
+        }`}
+        style={
+          refusal === null
+            ? undefined
+            : {
+                backgroundColor:
+                  "color-mix(in srgb, var(--color-warning) 8%, transparent)",
+              }
+        }
       >
         <label
           className={`flex items-start gap-3 ${
@@ -446,6 +472,11 @@ export function ComposerAssetsStep({
             type="checkbox"
             data-testid="composer-auto-edit-toggle"
             disabled={refusal !== null}
+            // A disabled input is still reachable by a screen reader's browse
+            // mode, so the reason must be ON it — not only next to it.
+            aria-describedby={
+              refusal === null ? undefined : "composer-auto-edit-locked-reason"
+            }
             // Unchecked whenever it is refusing: a ticked-but-dead box reads
             // as "this is on" for a job that can never be sent.
             checked={refusal === null && autoEdit}
@@ -453,10 +484,37 @@ export function ComposerAssetsStep({
             className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-50"
           />
           <span className="min-w-0">
-            <span className="flex items-center gap-1.5 text-body-sm font-medium text-themed">
+            <span className="flex flex-wrap items-center gap-1.5 text-body-sm font-medium text-themed">
               <Scissors className="h-3.5 w-3.5" aria-hidden />
               Have an editor edit this for me
+              {refusal !== null && (
+                <span
+                  data-testid="assets-auto-edit-lock-badge"
+                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-micro uppercase tracking-wide text-[var(--color-warning)]"
+                  style={{
+                    backgroundColor:
+                      "color-mix(in srgb, var(--color-warning) 16%, transparent)",
+                  }}
+                >
+                  <Lock className="h-3 w-3" aria-hidden />
+                  Locked
+                </span>
+              )}
             </span>
+            {/* ⛳ THE REASON, FIRST — not fourth. It used to render below the
+                description, the delivery promise AND the price, which is
+                where the owner stopped reading. */}
+            {refusal !== null && (
+              <span
+                id="composer-auto-edit-locked-reason"
+                data-testid="assets-auto-edit-locked"
+                className="mt-1.5 block text-control font-medium text-themed"
+              >
+                {refusal.reason === "NO_REFERENCE_VIDEO"
+                  ? "Pick a reference video first, then you can turn this on. You can also carry on without an editor."
+                  : "Not included in your plan yet, so this stays off. You can still finish this post without an editor — just press Continue."}
+              </span>
+            )}
             <span className="mt-1 block text-control text-themed-muted">
               Turn this on to hand your raw clips, photos and sound to
               Ripple&apos;s editors. They cut it and the finished video comes
@@ -483,29 +541,15 @@ export function ComposerAssetsStep({
                 the post itself is free. {EDITOR_CLAIM_WINDOW_NOTE}
               </span>
             )}
-            {/* WHY IT IS GREYED OUT, AT THE CONTROL THAT IS GREYED OUT, and
-                  in the same breath the way past it. The refusal panel above
-                  carries the full reason and the upgrade button; this line
-                  exists so the disabled box is never unexplained and so the
-                  creator knows the step is skippable. Never a tooltip — a
-                  hover-only explanation does not exist on a phone. */}
-            {refusal !== null ? (
-              <span
-                data-testid="assets-auto-edit-locked"
-                className="mt-1 block text-control text-themed-muted"
-              >
-                {refusal.reason === "NO_REFERENCE_VIDEO"
-                  ? "Pick a reference video first, then you can turn this on. You can also carry on without an editor."
-                  : "Not included in your plan yet, so this stays off. You can still finish this post without an editor — just press Continue."}
+            {/* A toggle whose OFF state is unexplained reads as broken. The
+                LOCKED explanation moved up to sit under the title — see the
+                block header. Never a tooltip: a hover-only explanation does
+                not exist on a phone. */}
+            {refusal === null && !autoEdit && (
+              <span className="mt-1 block text-control text-themed-dim">
+                Leave it off and no editor is involved: you post the video
+                yourself, and there is nothing to upload here.
               </span>
-            ) : (
-              /* A toggle whose OFF state is unexplained reads as broken. */
-              !autoEdit && (
-                <span className="mt-1 block text-control text-themed-dim">
-                  Leave it off and no editor is involved: you post the video
-                  yourself, and there is nothing to upload here.
-                </span>
-              )
             )}
           </span>
         </label>

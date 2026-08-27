@@ -388,7 +388,33 @@ export function BatchOrganiseScreen({
         </div>
       )}
 
-      {/* ── THE VIDEOS ─────────────────────────────────────────────────── */}
+      {/* ── THE VIDEOS ───────────────────────────────────────────────────
+          ⛳ THE HEADER IS THE HIERARCHY. Owner, 2026-08-27: *"this ui in the
+          planning video flow is broken"* — with three empty groups the screen
+          was an undifferentiated column of same-weight bordered boxes, and
+          nothing said where the drop area stopped and the list began. One
+          label with a count does that, and it is also where "New video" now
+          lives: an add control at the TOP of the thing it adds to reads as
+          part of the list instead of as a sixth stray box under it. */}
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm font-medium text-themed">
+          Videos
+          <span className="ml-1.5 text-xs tabular-nums text-themed-dim">
+            {videos.length}
+          </span>
+        </span>
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={onNewVideo}
+          disabled={videos.length >= MAX_MATERIAL_VIDEOS}
+          data-testid="batch-organise-new-video"
+        >
+          <Plus className="mr-1.5 h-4 w-4" aria-hidden />
+          New video
+        </Button>
+      </div>
       {videos.length === 0 ? (
         <p
           data-testid="batch-organise-empty"
@@ -411,7 +437,9 @@ export function BatchOrganiseScreen({
                   ? { backgroundColor: tint("--color-primary", 6) }
                   : undefined
               }
-              className={`rounded-xl border p-3 transition-colors ${
+              className={`rounded-xl border px-3 transition-colors ${
+                video.materialPaths.length === 0 ? "py-2" : "py-3"
+              } ${
                 dragOver === video.id
                   ? "border-[var(--color-primary)]"
                   : "border-themed"
@@ -441,7 +469,7 @@ export function BatchOrganiseScreen({
                 </span>
               </div>
               {video.materialPaths.length === 0 ? (
-                <p className="mt-2 text-xs text-themed-muted">
+                <p className="mt-0.5 text-xs text-themed-muted">
                   Nothing in this one yet.
                 </p>
               ) : (
@@ -454,25 +482,14 @@ export function BatchOrganiseScreen({
         </ul>
       )}
 
-      {/* ⛳ BUILT AS YOU GO — no count is ever asked for up front. */}
-      <div className="space-y-2">
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          onClick={onNewVideo}
-          disabled={videos.length >= MAX_MATERIAL_VIDEOS}
-          data-testid="batch-organise-new-video"
-        >
-          <Plus className="mr-1.5 h-4 w-4" aria-hidden />
-          New video
-        </Button>
-        {videos.length >= MAX_MATERIAL_VIDEOS && (
-          <p className="text-xs text-themed-dim">
-            One batch carries at most {MAX_MATERIAL_VIDEOS} videos.
-          </p>
-        )}
-      </div>
+      {/* ⛳ BUILT AS YOU GO — no count is ever asked for up front. The control
+          moved into the list header above; only its ceiling note is left, and
+          it is only ever rendered when the control is actually dead. */}
+      {videos.length >= MAX_MATERIAL_VIDEOS && (
+        <p className="text-xs text-themed-dim">
+          One batch carries at most {MAX_MATERIAL_VIDEOS} videos.
+        </p>
+      )}
 
       {unassigned.length > 0 && videos.length > 0 && (
         <p

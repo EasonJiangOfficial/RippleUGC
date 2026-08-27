@@ -71,6 +71,7 @@ export function PlatformsStep({
   emptyNote,
   staleAccounts = EMPTY_ACCOUNTS,
   accountIds,
+  costNote,
   onToggleAccount,
   onConnectAccounts,
   advancedOpen,
@@ -108,6 +109,19 @@ export function PlatformsStep({
    */
   readonly staleAccounts?: ReadonlyArray<ComposerAccount>;
   readonly accountIds: ReadonlyArray<string>;
+  /**
+   * ⛳ WHAT THE SELECTION IS ABOUT TO COST (owner, 2026-08-27: *"you need to
+   * mention the cost … posting flow … posting with boosted campaigns becuase
+   * of autowarmup and posting cost"*).
+   *
+   * A NODE, not a number: `PREMIUM_POST` is priced PER PLATFORM TARGET, so the
+   * figure moves with every press of a row on THIS screen, and the only place
+   * that knows both the selected UGC Deal's rail and the live count is the
+   * caller. Passing the rendered note down keeps this component free of the
+   * credit system entirely, which is what lets `BatchPostPanel` go on sharing
+   * it without acquiring a balance fetch it has no use for.
+   */
+  readonly costNote?: React.ReactNode;
   readonly onToggleAccount: (id: string) => void;
   readonly onConnectAccounts: () => void;
   readonly advancedOpen: boolean;
@@ -261,6 +275,11 @@ export function PlatformsStep({
           </Button>
         </div>
       )}
+
+      {/* THE PRICE, UNDER THE THING THAT SETS IT. Rendered by the caller and
+          only ever non-null on a partner-rail UGC Deal for a credit-metered
+          plan; see components/credits/ActionCostNote.tsx. */}
+      {costNote}
 
       {/* ── Advanced settings (§9 Q32) ──────────────────────────────────
           Per-platform controls are moved BEHIND the fold, not cut. TikTok's
