@@ -41,7 +41,11 @@
  */
 import { NextResponse } from "next/server";
 
-import { batchGateRemaining, requireMaxUser, remainingPostsToday } from "@/lib/plan";
+import {
+  batchGateRemaining,
+  requireSoftwareFeatureUser,
+  remainingPostsToday,
+} from "@/lib/plan";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import {
   readAskProposal,
@@ -56,11 +60,17 @@ export async function GET(
   _req: Request,
   { params }: Params,
 ): Promise<NextResponse> {
-  // The SAME gate the Ask agent itself is behind (`requireMaxUser`), re-asked
-  // NOW — a proposal lives an hour and a plan can lapse inside one. Matches the
-  // sibling app/api/inspiration/ask/[id]/route.ts; the two must not drift, or a
-  // creator could hold a proposal they are no longer allowed to read.
-  const { userId, error } = await requireMaxUser();
+  // The SAME gate the Ask agent itself is behind
+  // (`requireSoftwareFeatureUser`), re-asked NOW — a proposal lives an hour and
+  // a plan can lapse inside one. Matches the sibling
+  // app/api/inspiration/ask/[id]/route.ts; the two must not drift, or a creator
+  // could hold a proposal they are no longer allowed to read.
+  //
+  // ⚠️ THIS SAID `requireMaxUser()` AFTER THE V2 MERGE, while both siblings
+  // (ask/route.ts and ask/[id]/route.ts) had already widened to the software
+  // predicate. The drift the comment forbids was real: a PRO or LITE creator
+  // could get an Ask proposal and then 403 on the confirm card that reads it.
+  const { userId, error } = await requireSoftwareFeatureUser();
   if (error) return error;
 
   /**

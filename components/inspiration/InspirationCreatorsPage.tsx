@@ -293,65 +293,6 @@ function ProContent({
  * console") went with it, which is why this file came OFF the
  * `NOT_YET_CONVERTED` allowlist in __tests__/design/no-hardcoded-palette.ts.
  */
-function ResearchAgentMaxGate() {
-  return (
-    <section aria-labelledby="ask-heading-locked">
-      <div className="relative overflow-hidden rounded-2xl border border-themed surface-card">
-        <div className="relative p-6 sm:p-7">
-          <div className="flex items-start gap-3.5">
-            <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-themed bg-[var(--surface-hover)]">
-              <Lock
-                className="h-4 w-4 text-[var(--text-muted)]"
-                aria-hidden
-              />
-            </span>
-            <div className="space-y-1">
-              <p className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--text-faint)]">
-                <span
-                  className="h-1 w-1 rounded-full bg-[var(--text-faint)]"
-                  aria-hidden
-                />
-                Research console
-              </p>
-              <h2
-                id="ask-heading-locked"
-                className="text-lg font-medium leading-tight tracking-[-0.012em] text-themed"
-              >
-                Research agent is a Max feature
-              </h2>
-              <p className="max-w-xl text-sm leading-relaxed text-themed-muted">
-                Ask the AI research agent anything. It answers grounded in
-                real trending videos, creators, and formats with cited sources.
-                Available on the Max plan.
-              </p>
-            </div>
-          </div>
-
-          {/* Greyed-out composer mock */}
-          <div
-            aria-hidden
-            className="pointer-events-none mt-5 select-none opacity-40"
-          >
-            <div className="flex items-center gap-2 rounded-xl border border-themed surface-secondary px-2.5 py-2">
-              <div className="ml-1 h-4 w-4 rounded-full bg-themed-dim" />
-              <div className="flex-1 h-5 rounded bg-themed-dim/30" />
-              <div className="h-9 w-9 rounded-lg bg-themed-dim/30" />
-            </div>
-          </div>
-
-          <div className="mt-5">
-            <Link
-              href="/pricing"
-              className="inline-flex items-center justify-center rounded-xl bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-[var(--color-primary-foreground)] transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
-            >
-              Upgrade to Max
-            </Link>
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
 
 /** Greyed-out preview + upgrade CTA shown to free users. */
 function ProUpgradeGate() {
