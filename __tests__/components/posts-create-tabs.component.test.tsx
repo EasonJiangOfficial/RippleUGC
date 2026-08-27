@@ -611,7 +611,7 @@ describe("Auto Poster · situational empty states", () => {
     expect(screen.queryByTestId("first-run-checklist")).toBeNull();
     // …but now warns, because this account is connected, not LINKED.
     expect(screen.getByRole("alert").textContent).toContain(
-      "No campaign has a connected account",
+      "can't publish until you reconnect",
     );
   });
 
@@ -682,7 +682,7 @@ describe("Auto Poster · situational empty states", () => {
     expect(screen.queryByTestId("first-run-checklist")).toBeNull();
     // …and they ARE told why nothing will publish, above their work.
     expect(screen.getByRole("alert").textContent).toContain(
-      "No campaign has a connected account",
+      "can't publish until you reconnect",
     );
   });
 

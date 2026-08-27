@@ -200,11 +200,10 @@ async function walkToScheduleStep(caption: string) {
   await flush();
 
   fireEvent.click(screen.getByText("Plan"));
-  // Plan asks one-or-batch first (owner, 2026-08). These walks are the
-  // SINGLE plan flow.
-  fireEvent.click(screen.getByText("Just one"));
   await flush();
-  // The count screen (owner, 2026-08-20). These walks are the SINGLE flow.
+  // The count screen (owner, 2026-08-20) — ONE screen, not two. The epic's
+  // separate one-or-batch question and production's count screen merged into
+  // this single card, so the walk answers it once.
   fireEvent.click(screen.getByText("Just one"));
   await flush();
   // reference (optional, never blocks) → caption
@@ -242,11 +241,10 @@ async function walkToPlatformsStep(caption: string) {
   await flush();
 
   fireEvent.click(screen.getByText("Plan"));
-  // Plan asks one-or-batch first (owner, 2026-08). These walks are the
-  // SINGLE plan flow.
-  fireEvent.click(screen.getByText("Just one"));
   await flush();
-  // The count screen (owner, 2026-08-20). These walks are the SINGLE flow.
+  // The count screen (owner, 2026-08-20) — ONE screen, not two. The epic's
+  // separate one-or-batch question and production's count screen merged into
+  // this single card, so the walk answers it once.
   fireEvent.click(screen.getByText("Just one"));
   await flush();
   // reference → caption. Optional, never blocks.
