@@ -24,14 +24,34 @@ export interface UseEditorOnboardingRoadmapResult {
 
 export const EDITOR_ONBOARDING_ENDPOINT = "/api/editor/onboarding";
 
-/** Minimal shape check — a proxy/HTML error page must not render as a roadmap. */
+/**
+ * Shape check — a proxy/HTML error page must not render as a roadmap, and
+ * NEITHER MAY THE FOUR-STEP BRIEF.
+ *
+ * ⚠️ `{complete, steps}` ALONE IS NOT ENOUGH, AND THAT WAS A REAL BUG. Until
+ * 2026-08-27 this checked exactly those two fields, and
+ * `/api/editor/onboarding` answered with the read-and-confirm brief
+ * (`app/editor/onboarding/steps.ts`), which SATISFIES both. So the hook
+ * reported `status: "ready"` with `roadmap.discord === undefined`, and
+ * `app/editor/layout.tsx`'s workspace lock gated on "did the editor press a
+ * button" instead of Discord / PayPal / tax — silently, with no error anywhere.
+ *
+ * The three fields added below are ones only `buildEditorOnboardingRoadmap`
+ * emits, so the NEXT shape drift fails loudly (status "error" → the layout
+ * fails open) rather than passing as a different object. Do not relax this back
+ * to a two-field check.
+ */
 function isRoadmapPayload(value: unknown): value is EditorOnboardingRoadmap {
   const v = value as Partial<EditorOnboardingRoadmap> | null;
   return (
     !!v &&
     typeof v === "object" &&
     typeof v.complete === "boolean" &&
-    Array.isArray(v.steps)
+    Array.isArray(v.steps) &&
+    typeof v.pct === "number" &&
+    Array.isArray(v.trail) &&
+    typeof v.discord === "object" &&
+    v.discord !== null
   );
 }
 

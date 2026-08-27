@@ -37,21 +37,40 @@ vi.mock("@/components/layout/WorkspaceShell", () => ({
 import EditorLayout from "@/app/editor/layout";
 
 /**
- * STALE-FIXTURE REPAIR (v2/catchup). The nudge used to read `{ complete }`
- * straight off the fetch; it now goes through
- * `useEditorOnboardingRoadmap`, which VALIDATES the payload shape
- * (`typeof complete === "boolean" && Array.isArray(steps)`) so a proxy/HTML
- * error page cannot render as a roadmap. `/api/editor/onboarding` really does
- * return `{ steps, complete, completedAt }`, so the contract is unchanged —
- * only this hand-written stub was thinner than the real response.
+ * STALE-FIXTURE REPAIR (v2/catchup), WIDENED 2026-08-27.
  *
- * `steps` is added by DEFAULT, and a caller may still omit it deliberately to
- * exercise the malformed-payload path.
+ * The nudge used to read `{ complete }` straight off the fetch; it now goes
+ * through `useEditorOnboardingRoadmap`, which VALIDATES the payload shape so a
+ * proxy/HTML error page cannot render as a roadmap.
+ *
+ * ⚠️ THAT GUARD WAS TIGHTENED (owner 2026-08-27: *"there should be an
+ * onboaridng page for editors too"*). `{complete, steps}` alone is no longer
+ * enough, because the FOUR-STEP BRIEF satisfied exactly that — and
+ * `/api/editor/onboarding` was serving the brief, so this layout's lock was
+ * silently gating on "did the editor press a button" instead of on Discord /
+ * PayPal / tax. The route now serves `getEditorOnboardingRoadmap`, so the
+ * fixture's default carries the roadmap's own markers (`pct`, `trail`,
+ * `discord`). NOT A WEAKENING: every assertion below is unchanged, and the
+ * malformed-payload path is still reachable by passing them explicitly.
  */
+const ROADMAP_MARKERS = {
+  steps: [],
+  trail: [],
+  pct: 0,
+  discord: {
+    allowed: false,
+    reason: "not_linked",
+    message: "Connect your Discord account.",
+    joinUrl: "https://discord.gg/test",
+    actionLabel: "Connect Discord",
+    userActionable: true,
+  },
+};
+
 function mockOnboarding(body: unknown, ok = true) {
   const payload =
     body && typeof body === "object" && !("steps" in body)
-      ? { steps: [], ...body }
+      ? { ...ROADMAP_MARKERS, ...body }
       : body;
   vi.stubGlobal(
     "fetch",
