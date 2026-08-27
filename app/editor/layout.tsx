@@ -37,6 +37,7 @@ import { useSession } from "next-auth/react";
 import { usePathname, useRouter } from "next/navigation";
 import {
   Building2,
+  FolderOpen,
   LayoutDashboard,
   ListChecks,
   Store,
@@ -105,27 +106,33 @@ const EDITOR_HOME = "/editor/dashboard";
  *    obviously"*. REVERSED 2026-08-27.
  *  · "Course" (`/editor/course`) — reference/onboarding material for a new
  *    editor. REVERSED 2026-08-27.
- *  · "Resources" (`/editor/resources`) — added on the owner directive of
+ *  · "Resources" (`/editor/resources`) — REMOVED then PUT BACK, and the row
+ *    below is the live one. It was added on the owner directive of
  *    2026-08-19, *"org content the editor maintains for the org that employs
- *    them"*, the SAME library and builder the leader uses. REVERSED
- *    2026-08-27. ⚠️ THIS ONE IS A WORKING SURFACE, NOT CHROME — see the note
- *    below.
- *  · "Group calls" (`/editor/recorded-calls`) — sat with Course as reference
- *    material. REVERSED 2026-08-27.
+ *    them"*, the SAME library and builder the leader uses; the 2026-08-27 nav
+ *    cut swept it up with the chrome; the owner then reversed that same day,
+ *    verbatim: *"editor resoruces keep, recorded calls get rid of"*. So the
+ *    "all these things are org side" ruling above does NOT cover Resources —
+ *    do not cut this row citing it. It is a working surface, and the
+ *    middleware confinement makes this row the only door to it.
+ *  · "Group calls" (`/editor/recorded-calls`) — RETIRED, not just hidden.
+ *    Owner, 2026-08-27: *"recorded calls get rid of"*. `app/editor/
+ *    recorded-calls/page.tsx` is DELETED; the route 404s now. The shared
+ *    builder it wrapped (`app/community/course/page.tsx`, kind=RECORDED_CALLS)
+ *    is untouched — /va, /brand and /community still use it — and no recorded
+ *    call DATA was dropped. Do not recreate this page.
  *  · "Settings" (`/editor/settings`) — NOT removed, MOVED. Owner, same day:
  *    *"editor settings shoudl be in the [account] popup"*. It is now the first
  *    entry of the account menu (`settingsHref` on `WorkspaceShell`), beside
  *    Dark Mode and Sign out, matching how the creator sidebar presents it.
  *
- * ⚠️ THE FOUR ROUTES ARE STILL ON DISK AND STILL SERVE. This change is
- * VISIBILITY ONLY — no page was deleted, and `requireEditor` still admits an
- * editor who types the URL. Two of them have no other way in, because the
- * middleware confinement (middleware.ts) bounces an editor off every page
- * outside this route group: `/editor/resources` and `/editor/recorded-calls`
- * are the ONLY doors to the org Resources library and the org recorded calls
- * for a confined editor. If an editor is genuinely expected to MAINTAIN org
- * resources, that workflow now has no entry point in the UI. Flagged to the
- * owner rather than decided here.
+ * ⚠️ `/editor/roadmap` and `/editor/course` ARE STILL ON DISK AND STILL SERVE.
+ * For those two the change is VISIBILITY ONLY — `requireEditor` still admits
+ * an editor who types the URL. They have no other way in, because the
+ * middleware confinement (middleware.ts:553) bounces an editor off every page
+ * outside this route group. That was also true of Resources, which is exactly
+ * why the owner put its row back rather than leaving a maintained surface with
+ * no door.
  *
  * TOMBSTONE — "Queue" (`/editor/queue`, the ULTRA EditTask pool) is NOT here
  * and must not come back. It was deleted with the Ultra plan in #1376
@@ -145,6 +152,11 @@ const EDITOR_NAV = [
   // Owner 2026-08-09 ("have them input their paypal email though"): the
   // editor's own balance + payout destination + withdrawal ask.
   { name: "Earnings", href: "/editor/earnings", icon: Wallet },
+  // Org content the editor maintains for the org that employs them — the SAME
+  // library and builder the leader uses. Owner, 2026-08-27: *"editor resoruces
+  // keep"*. Last, like the VA seat's own Resources row (app/va/layout.tsx), so
+  // the daily editing work stays at the top.
+  { name: "Resources", href: "/editor/resources", icon: FolderOpen },
 ] as const;
 
 export default function EditorLayout({ children }: { children: React.ReactNode }) {

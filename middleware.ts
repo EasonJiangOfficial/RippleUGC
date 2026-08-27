@@ -588,8 +588,9 @@ export async function middleware(req: NextRequest) {
         isCreatorBootstrapApi ||
         ((isCreatorPage || isCreatorApi) && token?.isCreatorEnabled === true);
       // Org-CONTENT APIs (Resources + Courses/Recorded calls). The editor's own
-      // /editor/resources + /editor/recorded-calls pages call these; the pages
-      // themselves are inside /editor so they need no exemption. Scoping to the
+      // /editor/resources page calls these; it is inside /editor so it needs no
+      // exemption. (/editor/recorded-calls was retired on 2026-08-27 — owner:
+      // *"recorded calls get rid of"* — but /va and /brand still call these.) Scoping to the
       // editor's own org is done server-side by requireOrgLeader — this only
       // opens the edge. See lib/org/staff-content-access.ts.
       // isTeamInviteAcceptSurface: an existing editor accepting a SECOND org's

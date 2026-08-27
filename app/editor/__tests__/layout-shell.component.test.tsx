@@ -123,18 +123,24 @@ describe("EditorLayout", () => {
   });
 
   /**
-   * ⚠️ RE-EXPRESSED, NOT DELETED (owner, 2026-08-27). These two tests used to
+   * ⚠️ RE-EXPRESSED, NOT DELETED (owner, 2026-08-27). These tests used to
    * assert that Course and Roadmap were PRESENT, each on its own earlier owner
-   * directive. The owner overruled both, verbatim: *"why si the editor seeing
+   * directive. The owner overruled them, verbatim: *"why si the editor seeing
    * roadmap, course, resources, group calls, and settings, all these things
    * are org side"*. The contract inverted, so the assertions invert with it —
    * the rows must now be ABSENT, and this file is what stops them drifting
    * back in when someone reads the original directive in git history.
    *
-   * The ROUTES are untouched and still serve; only the nav rows are gone. See
-   * the tombstone block above EDITOR_NAV in app/editor/layout.tsx.
+   * ⚠️ "Resources" IS NO LONGER IN THIS LIST. Later the same day the owner
+   * reversed that one route specifically: *"editor resoruces keep, recorded
+   * calls get rid of"*. Its presence is pinned by the test below. "Group
+   * calls" stays absent for the stronger reason that its page is now DELETED.
+   *
+   * The Course and Roadmap ROUTES are untouched and still serve; only their
+   * nav rows are gone. See the tombstone block above EDITOR_NAV in
+   * app/editor/layout.tsx.
    */
-  it.each(["Course", "Roadmap", "Resources", "Group calls"])(
+  it.each(["Course", "Roadmap", "Group calls"])(
     "does NOT show a %s nav row (owner 2026-08-27: these are org side)",
     (name) => {
       render(
@@ -146,6 +152,28 @@ describe("EditorLayout", () => {
       expect(screen.queryByRole("link", { name })).toBeNull();
     },
   );
+
+  /**
+   * Owner, 2026-08-27: *"editor resoruces keep, recorded calls get rid of"* —
+   * a reversal of the nav cut for this ONE route. It is not chrome: it is the
+   * same org Resources library and builder the leader uses, and the middleware
+   * confinement (middleware.ts:553) bounces a confined editor off every page
+   * outside /editor, so this nav row is the ONLY door to it. Deleting this
+   * test would let the row be swept up again by the "all these things are org
+   * side" ruling it is exempt from.
+   */
+  it("DOES show the Resources nav row (owner 2026-08-27 kept this one)", () => {
+    render(
+      <EditorLayout>
+        <div>child</div>
+      </EditorLayout>,
+    );
+
+    expect(screen.getByRole("link", { name: "Resources" })).toHaveAttribute(
+      "href",
+      "/editor/resources",
+    );
+  });
 
   /**
    * Owner, same day: *"editor settings shoudl be in the [account] popup"*.
