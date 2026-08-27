@@ -37,15 +37,10 @@ import { useSession } from "next-auth/react";
 import { usePathname, useRouter } from "next/navigation";
 import {
   Building2,
-  FolderOpen,
-  GraduationCap,
   LayoutDashboard,
   ListChecks,
-  Map as MapIcon,
-  Settings as SettingsIcon,
   Store,
   UserCog,
-  Video,
   Wallet,
 } from "lucide-react";
 import {
@@ -95,12 +90,42 @@ const EDITOR_HOME = "/editor/dashboard";
 /**
  * ⚠️ MERGE REPAIR (v2/catchup). Production's nav (Dashboard / Jobs / Resources
  * / Group calls) replaced V2's wholesale, which ORPHANED six routes that the
- * merge kept on disk: /editor/marketplace, /editor/orgs, /editor/earnings,
- * /editor/roadmap, /editor/course and /editor/settings. Withdrawal and
- * marketplace EMAILS still deep-link to /editor/earnings and
- * /editor/marketplace (lib/email/editor-*.ts), so an editor could be sent to a
- * page they had no way to reach from inside the app. This is the UNION of both
- * navs, minus the one entry that is genuinely gone:
+ * merge kept on disk. This was the UNION of both navs. It is no longer: the
+ * owner cut it back on 2026-08-27 (see the tombstones below).
+ *
+ * ═══ TOMBSTONES — REMOVED ROWS, AND THE DIRECTIVES THEY REVERSE ════════════
+ * Every entry below was added on an explicit owner directive, and every one of
+ * those directives was OVERRULED on 2026-08-27, verbatim: *"why si the editor
+ * seeing roadmap, course, resources, group calls, and settings, all these
+ * things are org side"*. They are listed here so that reading the ORIGINAL
+ * directive in git history does not read as a reason to put the row back.
+ *
+ *  · "Roadmap" (`/editor/roadmap`) — added on *"For the roadmap allow me to
+ *    change the editor roadmap and admin ... this is for ripple editors
+ *    obviously"*. REVERSED 2026-08-27.
+ *  · "Course" (`/editor/course`) — reference/onboarding material for a new
+ *    editor. REVERSED 2026-08-27.
+ *  · "Resources" (`/editor/resources`) — added on the owner directive of
+ *    2026-08-19, *"org content the editor maintains for the org that employs
+ *    them"*, the SAME library and builder the leader uses. REVERSED
+ *    2026-08-27. ⚠️ THIS ONE IS A WORKING SURFACE, NOT CHROME — see the note
+ *    below.
+ *  · "Group calls" (`/editor/recorded-calls`) — sat with Course as reference
+ *    material. REVERSED 2026-08-27.
+ *  · "Settings" (`/editor/settings`) — NOT removed, MOVED. Owner, same day:
+ *    *"editor settings shoudl be in the [account] popup"*. It is now the first
+ *    entry of the account menu (`settingsHref` on `WorkspaceShell`), beside
+ *    Dark Mode and Sign out, matching how the creator sidebar presents it.
+ *
+ * ⚠️ THE FOUR ROUTES ARE STILL ON DISK AND STILL SERVE. This change is
+ * VISIBILITY ONLY — no page was deleted, and `requireEditor` still admits an
+ * editor who types the URL. Two of them have no other way in, because the
+ * middleware confinement (middleware.ts) bounces an editor off every page
+ * outside this route group: `/editor/resources` and `/editor/recorded-calls`
+ * are the ONLY doors to the org Resources library and the org recorded calls
+ * for a confined editor. If an editor is genuinely expected to MAINTAIN org
+ * resources, that workflow now has no entry point in the UI. Flagged to the
+ * owner rather than decided here.
  *
  * TOMBSTONE — "Queue" (`/editor/queue`, the ULTRA EditTask pool) is NOT here
  * and must not come back. It was deleted with the Ultra plan in #1376
@@ -120,20 +145,6 @@ const EDITOR_NAV = [
   // Owner 2026-08-09 ("have them input their paypal email though"): the
   // editor's own balance + payout destination + withdrawal ask.
   { name: "Earnings", href: "/editor/earnings", icon: Wallet },
-  // Owner: "For the roadmap allow me to change the editor roadmap and admin
-  // ... this is for ripple editors obviously".
-  { name: "Roadmap", href: "/editor/roadmap", icon: MapIcon },
-  // Reference/onboarding material, not daily work — after every job-board and
-  // money entry, and after Roadmap (another reference entry).
-  { name: "Course", href: "/editor/course", icon: GraduationCap },
-  // Org content the editor maintains for the org that employs them (owner
-  // directive 2026-08-19) — the SAME library and builder the leader uses.
-  { name: "Resources", href: "/editor/resources", icon: FolderOpen },
-  { name: "Group calls", href: "/editor/recorded-calls", icon: Video },
-  // LAST page link, deliberately: settings is meta to the workspace, not
-  // reference material for it — but still before the clients block, which
-  // assigneeNavPosition="bottom" renders after ALL of EDITOR_NAV.
-  { name: "Settings", href: "/editor/settings", icon: SettingsIcon },
 ] as const;
 
 export default function EditorLayout({ children }: { children: React.ReactNode }) {
@@ -255,6 +266,10 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
       <WorkspaceShell
         roleLabel={isHeadEditor ? "Head editor" : "Editor"}
         homeHref={EDITOR_HOME}
+        // Owner, 2026-08-27: *"editor settings shoudl be in the [account]
+        // popup"*. Not removed from the product, moved out of the nav — see
+        // the tombstone block above EDITOR_NAV.
+        settingsHref="/editor/settings"
         navItems={navItems}
         assigneeNav={assigneeNav}
         assigneeNavPosition="bottom"

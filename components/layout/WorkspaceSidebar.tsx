@@ -38,6 +38,7 @@ import {
 
   LogOut,
   Moon,
+  Settings as SettingsIcon,
   PanelLeft,
   PanelLeftClose,
   Sun,
@@ -93,6 +94,13 @@ interface WorkspaceSidebarContentProps {
   /** Optional nested assignee list (students / creators). */
   assigneeNav?: WorkspaceAssigneeNavConfig;
   assigneeNavPosition?: "top" | "bottom";
+  /**
+   * Optional Settings route for this workspace. Rendered as the FIRST entry of
+   * the account menu below, NOT as a nav row (owner, 2026-08-27: *"editor
+   * settings shoudl be in the [account] popup"*). Absent ⇒ the menu is exactly
+   * what it was: theme toggle + sign out.
+   */
+  settingsHref?: string;
   onNavigate?: () => void;
   /** Toggles the desktop icon-rail collapse (desktop shell only). */
   onToggleCollapse?: () => void;
@@ -108,6 +116,7 @@ export const WorkspaceSidebarContent = ({
   navItems,
   assigneeNav,
   assigneeNavPosition = "top",
+  settingsHref,
   onNavigate,
   onToggleCollapse,
   collapsed = false,
@@ -421,8 +430,12 @@ export const WorkspaceSidebarContent = ({
         )}
       </nav>
 
-      {/* Profile menu — theme toggle + sign out ONLY. No plan / billing /
-          settings entries (org-staff accounts have none). */}
+      {/* Profile menu — Settings (when the workspace HAS one), theme toggle,
+          sign out. No plan / billing entries: org-staff accounts have none.
+
+          Settings arrives as `settingsHref` rather than as a nav row, owner
+          2026-08-27: *"editor settings shoudl be in the [account] popup"*. A
+          workspace that passes nothing (VA) renders the menu unchanged. */}
       <div className="relative z-10 shrink-0 border-t border-themed bg-[var(--surface)] p-3" ref={menuRef}>
         <AnimatePresence>
           {menuOpen && (
@@ -441,6 +454,23 @@ export const WorkspaceSidebarContent = ({
                 collapsed ? "left-2 min-w-[190px]" : "left-3 right-3",
               )}
             >
+              {settingsHref && (
+                <>
+                  <Link
+                    href={settingsHref}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onNavigate?.();
+                    }}
+                    data-testid="workspace-account-settings"
+                    className="flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed lg:min-h-0"
+                  >
+                    <SettingsIcon className="h-4 w-4" />
+                    Settings
+                  </Link>
+                  <div className="my-1 border-t border-themed" />
+                </>
+              )}
               <button
                 onClick={toggle}
                 className="flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed lg:min-h-0"
@@ -526,6 +556,8 @@ interface WorkspaceSidebarProps {
   navItems: readonly WorkspaceNavItem[];
   assigneeNav?: WorkspaceAssigneeNavConfig;
   assigneeNavPosition?: "top" | "bottom";
+  /** See {@link WorkspaceSidebarContentProps.settingsHref}. */
+  settingsHref?: string;
   onToggleCollapse?: () => void;
   collapsed?: boolean;
 }
@@ -536,6 +568,7 @@ export const WorkspaceSidebar = ({
   navItems,
   assigneeNav,
   assigneeNavPosition,
+  settingsHref,
   onToggleCollapse,
   collapsed = false,
 }: WorkspaceSidebarProps) => {
@@ -552,6 +585,7 @@ export const WorkspaceSidebar = ({
         navItems={navItems}
         assigneeNav={assigneeNav}
         assigneeNavPosition={assigneeNavPosition}
+        settingsHref={settingsHref}
         onToggleCollapse={onToggleCollapse}
         collapsed={collapsed}
       />

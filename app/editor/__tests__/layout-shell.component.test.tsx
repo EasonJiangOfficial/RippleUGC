@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
 
 vi.mock("next-auth/react", () => ({
   useSession: () => ({
@@ -68,15 +68,21 @@ vi.mock("@/components/layout/WorkspaceShell", () => ({
     navItems,
     assigneeNav,
     mobileBadge,
+    settingsHref,
     children,
   }: {
     roleLabel: string;
     navItems: { name: string; href: string }[];
     assigneeNav?: { sectionLabel: string };
     mobileBadge?: React.ReactNode;
+    settingsHref?: string;
     children: React.ReactNode;
   }) => (
-    <div data-testid="workspace-shell" data-role={roleLabel}>
+    <div
+      data-testid="workspace-shell"
+      data-role={roleLabel}
+      data-settings-href={settingsHref ?? ""}
+    >
       {assigneeNav && <span>{assigneeNav.sectionLabel}</span>}
       <nav>
         {navItems.map((item) => (
@@ -116,33 +122,49 @@ describe("EditorLayout", () => {
     expect(screen.getByText("child")).toBeInTheDocument();
   });
 
-  it("adds a Course link (v2/editor-course, no route assertion — that branch isn't merged here) placed after Earnings", () => {
+  /**
+   * ⚠️ RE-EXPRESSED, NOT DELETED (owner, 2026-08-27). These two tests used to
+   * assert that Course and Roadmap were PRESENT, each on its own earlier owner
+   * directive. The owner overruled both, verbatim: *"why si the editor seeing
+   * roadmap, course, resources, group calls, and settings, all these things
+   * are org side"*. The contract inverted, so the assertions invert with it —
+   * the rows must now be ABSENT, and this file is what stops them drifting
+   * back in when someone reads the original directive in git history.
+   *
+   * The ROUTES are untouched and still serve; only the nav rows are gone. See
+   * the tombstone block above EDITOR_NAV in app/editor/layout.tsx.
+   */
+  it.each(["Course", "Roadmap", "Resources", "Group calls"])(
+    "does NOT show a %s nav row (owner 2026-08-27: these are org side)",
+    (name) => {
+      render(
+        <EditorLayout>
+          <div>child</div>
+        </EditorLayout>,
+      );
+
+      expect(screen.queryByRole("link", { name })).toBeNull();
+    },
+  );
+
+  /**
+   * Owner, same day: *"editor settings shoudl be in the [account] popup"*.
+   * MOVED, not removed — so this asserts BOTH halves at this layer: gone from
+   * the nav, and handed to the shell as `settingsHref`. That the shell then
+   * renders it inside the popup is pinned on the real component, in
+   * components/layout/__tests__/workspace-sidebar-nav.test.tsx.
+   */
+  it("moves Settings out of the nav and passes it to the shell as settingsHref", () => {
     render(
       <EditorLayout>
         <div>child</div>
       </EditorLayout>,
     );
 
-    const courseLink = screen.getByRole("link", { name: "Course" });
-    expect(courseLink).toHaveAttribute("href", "/editor/course");
-
-    const earningsLink = screen.getByRole("link", { name: "Earnings" });
-    expect(
-      earningsLink.compareDocumentPosition(courseLink) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-  });
-
-  it("adds a Roadmap link (owner: editor roadmap in admin) pointing at /editor/roadmap", () => {
-    render(
-      <EditorLayout>
-        <div>child</div>
-      </EditorLayout>,
-    );
-
-    expect(screen.getByRole("link", { name: "Roadmap" })).toHaveAttribute(
-      "href",
-      "/editor/roadmap",
+    expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
+    expect(screen.getByTestId("workspace-shell")).toHaveAttribute(
+      "data-settings-href",
+      "/editor/settings",
     );
   });
 

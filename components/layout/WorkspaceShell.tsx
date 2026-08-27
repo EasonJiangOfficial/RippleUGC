@@ -61,6 +61,15 @@ interface WorkspaceShellProps {
    * except the editor layout's EDITOR pill, so VA's mobile bar is unchanged.
    */
   mobileBadge?: ReactNode;
+  /**
+   * Optional Settings route, rendered as the FIRST entry of the account menu
+   * (beside Dark Mode and Sign out) rather than as a nav row.
+   *
+   * Owner, 2026-08-27: *"editor settings shoudl be in the [account] popup"*.
+   * Omitted by every other caller, so a workspace with no settings page (VA)
+   * is byte-identical to before.
+   */
+  settingsHref?: string;
   children: React.ReactNode;
 }
 
@@ -71,6 +80,7 @@ export const WorkspaceShell = ({
   assigneeNav,
   assigneeNavPosition,
   mobileBadge,
+  settingsHref,
   children,
 }: WorkspaceShellProps) => {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -101,6 +111,7 @@ export const WorkspaceShell = ({
           navItems={navItems}
           assigneeNav={assigneeNav}
           assigneeNavPosition={assigneeNavPosition}
+          settingsHref={settingsHref}
           onNavigate={closeMobile}
         />
       }
@@ -111,6 +122,7 @@ export const WorkspaceShell = ({
           navItems={navItems}
           assigneeNav={assigneeNav}
           assigneeNavPosition={assigneeNavPosition}
+          settingsHref={settingsHref}
           collapsed={sidebarCollapsed}
           onToggleCollapse={toggleSidebar}
         />
