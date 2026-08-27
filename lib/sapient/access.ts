@@ -82,10 +82,21 @@ export async function requireSapientAccess(): Promise<SapientAccess> {
   const plan = effectivePlan(user as EffectivePlanUser);
   const isAdmin = user.adminRole === "ADMIN";
 
-  // MAX and above:
-  // gets — only tiers below Max are denied.
-  if (!isAdmin && plan !== "MAX") {
-    return deny(403, "Video Feedback is a Max-plan feature.", { upgrade: true });
+  // Every SOLD tier (LITE | PRO | MAX | ADMIN) — see the 2026-08-15 note in the
+  // module header. FREE is still denied, which is the half of this gate that
+  // must never loosen. (ULTRA was listed here as "above MAX" until spec Q17
+  // deleted it; such a row now resolves to MAX and is admitted by the MAX entry
+  // of the tier set, which is the correct reason.)
+  //
+  // ⚠️ A USER-LEVEL PREDICATE, NOT `isSoftwareFeaturePlan(plan)` (2026-08-14).
+  // AI Video Feedback is not one of the trial's three capabilities
+  // (auto-posting, auto-warmup, auto-editing), so a trial-funded account
+  // resolving to MAX must still be refused here even though `plan` reads MAX.
+  // See lib/plan-entitlement.ts's docblock on isSoftwareFeatureEligible.
+  if (!isAdmin && !isSoftwareFeatureEligible(user as EffectivePlanUser)) {
+    return deny(403, "Video Feedback needs a paid plan.", {
+      upgrade: true,
+    });
   }
   return { userId, plan, isAdmin, error: null };
 }

@@ -164,6 +164,14 @@ export function classifyRoute(pathname: string): RouteClassification {
   // callbackUrl back here, so skipping AppLayout's bare-/login push loses
   // nothing.
   const isBecomeEditor = pathname === "/become-editor";
+  // The public EDITOR PITCH page — the marketing front door that
+  // /become-editor's application step is not. Public + shell-less: its whole
+  // audience is logged-out video editors. It deliberately lives at the PLURAL
+  // /editors (outward-facing, like /creators/*) because middleware.ts confines
+  // the singular /editor surface to accounts that already hold an editor seat;
+  // its gate matches only "/editor" exactly or "/editor/", so this path is
+  // untouched by it.
+  const isEditorsPitch = pathname === "/editors";
   // The /fable design showcase (parallel landing rebuild by Claude Fable 5)
   // and its /fable/guide making-of page: public marketing surfaces, always
   // shell-less (they carry their own nav + footer).
@@ -205,7 +213,8 @@ export function classifyRoute(pathname: string): RouteClassification {
     isFableShowcase ||
     isPublicReview ||
     isEnableCreatorBridge ||
-    isBecomeEditor;
+    isBecomeEditor ||
+    isEditorsPitch;
 
   return {
     isPublicPage,
