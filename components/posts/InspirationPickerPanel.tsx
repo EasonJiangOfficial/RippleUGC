@@ -1223,7 +1223,7 @@ export function InspirationPickerPanel({
               <div>{loadError}</div>
               {loadError.toLowerCase().includes("pro") && (
                 <Link
-                  href="/pricing"
+                  href={PLAN_BILLING_HREF}
                   className="inline-flex items-center gap-1 mt-2 text-xs font-medium underline"
                 >
                   Upgrade to Pro
