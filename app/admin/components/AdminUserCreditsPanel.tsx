@@ -70,7 +70,7 @@ interface AdminCreditsResponse {
 }
 
 const FIELD_CLASS =
-  "w-full border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-sm text-themed " +
+  "w-full rounded-md border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-control text-themed " +
   "placeholder:text-themed-dim focus:outline-none focus:border-[var(--link)]";
 
 function Figure({
@@ -264,7 +264,7 @@ export function AdminUserCreditsPanel({ userId }: { userId: string }) {
   if (loadError) {
     return (
       <div
-        className="mt-2 border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3 shadow-[inset_2px_0_0_var(--color-danger)]"
+        className="mt-2 rounded-lg border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3 shadow-[inset_2px_0_0_var(--color-danger)]"
         data-testid="admin-credits-panel-error"
       >
         <p className="text-sm text-themed">{loadError}</p>
@@ -274,7 +274,7 @@ export function AdminUserCreditsPanel({ userId }: { userId: string }) {
 
   if (!data) {
     return (
-      <div className="mt-2 flex items-center gap-2 border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3 text-sm text-themed-muted">
+      <div className="mt-2 flex items-center gap-2 rounded-lg border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3 text-body-sm text-themed-muted">
         <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />
         Loading credits
       </div>
@@ -283,7 +283,7 @@ export function AdminUserCreditsPanel({ userId }: { userId: string }) {
 
   return (
     <div
-      className="mt-2 border border-[var(--border-strong)] bg-[var(--surface)] p-4 space-y-4"
+      className="mt-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] p-4 space-y-4"
       data-testid="admin-credits-panel"
     >
       {/* ── The numbers ─────────────────────────────────────────────── */}
@@ -316,7 +316,7 @@ export function AdminUserCreditsPanel({ userId }: { userId: string }) {
 
       {!data.inSync && (
         <p
-          className="border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3 text-sm text-themed shadow-[inset_2px_0_0_var(--color-danger)]"
+          className="rounded-lg border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3 text-body-sm text-themed shadow-[inset_2px_0_0_var(--color-danger)]"
           data-testid="admin-credits-drift"
         >
           The cached balance and the ledger disagree. Do not adjust this account
@@ -339,7 +339,7 @@ export function AdminUserCreditsPanel({ userId }: { userId: string }) {
           "LITE can never hold credits". */}
       {!data.canHoldCredits && data.balanceCredits > 0 && (
         <p
-          className="border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3 text-sm text-themed shadow-[inset_2px_0_0_var(--color-danger)]"
+          className="rounded-lg border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3 text-body-sm text-themed shadow-[inset_2px_0_0_var(--color-danger)]"
           data-testid="admin-credits-stranded"
         >
           STRANDED: this account holds{" "}
@@ -360,7 +360,7 @@ export function AdminUserCreditsPanel({ userId }: { userId: string }) {
         // account both land here for different reasons that need different
         // operator actions, and the write path is the thing that knows which.
         <p
-          className="border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3 text-sm text-themed shadow-[inset_2px_0_0_var(--color-warning)]"
+          className="rounded-lg border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3 text-body-sm text-themed shadow-[inset_2px_0_0_var(--color-warning)]"
           data-testid="admin-credits-not-metered"
         >
           {data.cannotHoldReason ??
@@ -372,7 +372,7 @@ export function AdminUserCreditsPanel({ userId }: { userId: string }) {
         // nothing left to submit until they have looked at the ledger below and
         // explicitly started over.
         <div
-          className="border border-[var(--border-strong)] bg-[var(--surface-secondary)] p-3 space-y-2 shadow-[inset_2px_0_0_var(--color-warning)]"
+          className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-secondary)] p-3 space-y-2 shadow-[inset_2px_0_0_var(--color-warning)]"
           data-testid="admin-credits-unconfirmed"
         >
           <p className="text-sm text-themed">
@@ -387,7 +387,7 @@ export function AdminUserCreditsPanel({ userId }: { userId: string }) {
             type="button"
             onClick={startNewAdjustment}
             data-testid="admin-credits-start-new"
-            className="border border-[var(--border-strong)] px-3 py-1 text-xs font-medium text-themed transition-colors"
+            className="rounded-md border border-[var(--border-strong)] px-3 py-1 text-control font-medium text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
           >
             Start a new adjustment
           </button>
@@ -449,7 +449,7 @@ export function AdminUserCreditsPanel({ userId }: { userId: string }) {
 
           {pendingConfirm && needsConfirm ? (
             <div
-              className="border border-[var(--border-strong)] bg-[var(--surface-secondary)] p-3 space-y-2 shadow-[inset_2px_0_0_var(--color-warning)]"
+              className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-secondary)] p-3 space-y-2 shadow-[inset_2px_0_0_var(--color-warning)]"
               data-testid="admin-credits-confirm"
             >
               <p className="text-sm text-themed">
@@ -473,7 +473,7 @@ export function AdminUserCreditsPanel({ userId }: { userId: string }) {
                   // the brand colour is themeable, so a hardcoded white label
                   // silently loses contrast the moment it is set to a light
                   // hue. Pinned by lib/__tests__/themed-text-contrast.guard.test.ts.
-                  className="flex items-center gap-1.5 border border-[var(--color-primary)] bg-[var(--color-primary)] px-3 py-1 text-xs font-medium text-[var(--color-primary-foreground)] transition-colors disabled:opacity-50"
+                  className="flex items-center gap-1.5 rounded-md border border-[var(--color-primary)] bg-[var(--color-primary)] px-3 py-1 text-control font-medium text-[var(--color-primary-foreground)] transition-colors duration-state ease-state hover:border-[var(--color-primary-hover)] hover:bg-[var(--color-primary-hover)] disabled:opacity-50"
                 >
                   {submitting ? (
                     <RippleLoader
@@ -489,7 +489,7 @@ export function AdminUserCreditsPanel({ userId }: { userId: string }) {
                 <button
                   type="button"
                   onClick={() => setPendingConfirm(false)}
-                  className="border border-[var(--border-strong)] px-3 py-1 text-xs font-medium text-themed transition-colors"
+                  className="rounded-md border border-[var(--border-strong)] px-3 py-1 text-control font-medium text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
                 >
                   Cancel
                 </button>
@@ -501,7 +501,7 @@ export function AdminUserCreditsPanel({ userId }: { userId: string }) {
               onClick={() => void post(false)}
               disabled={submitting || !amountValid || !reason.trim()}
               data-testid="admin-credits-post"
-              className="flex items-center gap-1.5 border border-[var(--border-strong)] px-3 py-1 text-xs font-medium text-themed transition-colors disabled:opacity-50"
+              className="flex items-center gap-1.5 rounded-md border border-[var(--border-strong)] px-3 py-1 text-control font-medium text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] disabled:opacity-50"
             >
               {submitting ? (
                 <RippleLoader
@@ -520,7 +520,7 @@ export function AdminUserCreditsPanel({ userId }: { userId: string }) {
             <p
               role="status"
               data-testid="admin-credits-notice"
-              className="border border-[var(--hairline)] bg-[var(--surface-secondary)] p-2.5 text-sm text-themed"
+              className="rounded-lg border border-[var(--hairline)] bg-[var(--surface-secondary)] p-2.5 text-body-sm text-themed"
               style={{
                 boxShadow: `inset 2px 0 0 ${
                   notice.tone === "ok" ? "var(--color-success)" : "var(--color-danger)"

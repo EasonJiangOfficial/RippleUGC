@@ -176,7 +176,7 @@ export default function AdminEditEscalationQueue() {
               <li
                 key={row.id}
                 data-testid={`admin-edit-escalation-${row.id}`}
-                className="border border-themed p-4"
+                className="rounded-xl border border-themed p-4"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">

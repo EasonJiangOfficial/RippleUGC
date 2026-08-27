@@ -331,7 +331,7 @@ export default function AdminBoostedAccountsTab() {
         {campaignsUnavailable && (
           <div
             data-testid="campaigns-unavailable-banner"
-            className="mb-4 flex gap-2.5 border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_6%,transparent)] p-3.5 text-sm text-themed"
+            className="mb-4 flex gap-2.5 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_6%,transparent)] p-3.5 text-sm text-themed"
           >
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--color-warning)]" />
             <div>
@@ -432,7 +432,7 @@ export default function AdminBoostedAccountsTab() {
               </div>
 
               {detail.unavailable && (
-                <div className="flex gap-2.5 border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_6%,transparent)] p-3 text-sm text-themed">
+                <div className="flex gap-2.5 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_6%,transparent)] p-3 text-sm text-themed">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--color-warning)]" />
                   <p className="text-xs text-themed-muted">
                     Boosted detection is unavailable in this environment (see the banner
@@ -446,7 +446,7 @@ export default function AdminBoostedAccountsTab() {
               )}
 
               {detail.hasStaleAdminConnections && (
-                <div className="flex gap-2.5 border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_6%,transparent)] p-3 text-sm text-themed">
+                <div className="flex gap-2.5 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_6%,transparent)] p-3 text-sm text-themed">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--color-warning)]" />
                   <p className="text-xs text-themed-muted">
                     This campaign holds a live admin-connected account but is no longer
