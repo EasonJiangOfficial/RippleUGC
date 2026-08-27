@@ -5,7 +5,6 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import { Spinner } from "@/components/ui/Spinner";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { VideoLinks } from "@/components/ui/VideoLinks";
 import { PostCard } from "@/components/posts/PostCard";
@@ -505,11 +504,11 @@ function ViewCountInput({
   );
 }
 
-/** Spinner row shown in a platform section while an account connects. */
+/** Loading row shown in a platform section while an account connects. */
 function ConnectingRow() {
   return (
     <div className="flex items-center gap-2 mb-2 py-2.5 px-3 rounded-xl surface-secondary border border-themed">
-      <Spinner size="sm" />
+      <RippleLoader variant="inline" hideLabel color="current" label="Connecting" size={16} />
       <span className="text-sm text-themed-muted">Connecting account…</span>
     </div>
   );

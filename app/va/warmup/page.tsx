@@ -18,7 +18,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Check, Flame, Hand } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
   InstagramIcon,
   TikTokIcon,
@@ -117,7 +117,7 @@ export default function VaWarmupPage() {
   if (tasks === null) {
     return (
       <div className="flex min-h-[40vh] items-center justify-center">
-        <Spinner />
+        <RippleLoader variant="inline" label="Loading" size={28} />
       </div>
     );
   }
