@@ -102,7 +102,7 @@ function Row({
           value={value}
           onChange={(e) => onChange(Number(e.target.value))}
           aria-label={`${label} (exact)`}
-          className="w-20 border border-themed bg-transparent px-2 py-0.5 text-right font-mono text-[17px] nums text-themed focus:outline-none focus:border-[var(--link)]"
+          className="glass-input w-20 px-2 py-1 text-right font-mono text-mono-data nums text-themed"
         />
       </div>
       <input
@@ -119,7 +119,7 @@ function Row({
         className={SLIDER}
         aria-label={label}
       />
-      <p className="mt-1 text-body-sm text-themed-muted">{hint}</p>
+      <p className="mt-1.5 text-label text-themed-muted">{hint}</p>
     </div>
   );
 }
@@ -234,7 +234,7 @@ function CreditsPageInner() {
       <div>
         <Link
           href="/posts/create"
-          className="inline-flex items-center gap-1.5 text-body-sm text-themed-muted hover:text-themed"
+          className="inline-flex items-center gap-1.5 text-control text-themed-muted transition-colors duration-state ease-state hover:text-themed"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           Back to Auto Poster
@@ -255,7 +255,7 @@ function CreditsPageInner() {
           metered branch — a LITE creator is never shown a credit figure. */}
       {metered && (
         <section
-          className="border border-themed bg-[var(--surface)] p-5"
+          className="surface-card p-5"
           data-testid="credits-page-balance"
           aria-label="Your credit balance"
         >
@@ -287,7 +287,7 @@ function CreditsPageInner() {
       {metered && <CreditStatement />}
 
       {unlimited && (
-        <div className="border border-[var(--hairline)] bg-[var(--surface-secondary)] p-4 shadow-[inset_2px_0_0_var(--color-primary)]">
+        <div className="surface-card p-4 shadow-[inset_2px_0_0_var(--color-primary)]">
           <p className="text-body-sm text-themed">
             Your admin account is never charged, so you don&apos;t need credits to
             post or edit here. You can still buy a pack for an account that does.
@@ -297,7 +297,7 @@ function CreditsPageInner() {
 
       {outsideCreditSystem && (
         <div
-          className="border border-[var(--hairline)] bg-[var(--surface-secondary)] p-4 shadow-[inset_2px_0_0_var(--color-warning)]"
+          className="surface-card p-4 shadow-[inset_2px_0_0_var(--color-warning)]"
           data-testid="credits-page-not-metered"
         >
           <p className="text-body-sm text-themed">
@@ -307,7 +307,7 @@ function CreditsPageInner() {
           </p>
           <Link
             href="/pricing"
-            className="mt-2 inline-block text-body-sm font-medium text-[var(--link)] hover:underline"
+            className="mt-2 inline-block text-control font-medium text-[var(--link)] hover:underline"
           >
             See plans
           </Link>
@@ -315,10 +315,8 @@ function CreditsPageInner() {
       )}
 
       {/* ─── The slider ─── */}
-      <section className="border border-themed bg-[var(--surface)] p-5">
-        <h2 className="text-body font-semibold text-themed">
-          How much do you post?
-        </h2>
+      <section className="surface-card p-5">
+        <h2 className="text-heading-3 text-themed">How much do you post?</h2>
         <div className="mt-4 grid gap-6 md:grid-cols-2">
           <Row
             label="Videos a month"
@@ -336,7 +334,7 @@ function CreditsPageInner() {
           />
         </div>
 
-        <div className="mt-6 flex flex-wrap items-baseline justify-between gap-3 border-t border-[var(--hairline)] pt-4">
+        <div className="mt-6 flex flex-wrap items-baseline justify-between gap-3 border-t border-themed pt-4">
           <div className="text-body-sm text-themed-muted">
             {estimate.videos} posted
             <span className="text-themed-dim"> · </span>
@@ -364,11 +362,11 @@ function CreditsPageInner() {
 
       {/* ─── The packs ─── */}
       <section>
-        <h2 className="text-body font-semibold text-themed">Packs</h2>
+        <h2 className="text-heading-3 text-themed">Packs</h2>
 
         {packs === null ? (
           <div
-            className="mt-4 flex items-center gap-3 border border-themed p-5"
+            className="mt-4 flex items-center gap-3 surface-card p-5"
             data-testid="credit-packs-loading"
           >
             <RippleLoader
@@ -378,14 +376,14 @@ function CreditsPageInner() {
               label="Loading credit packs"
               size={14}
             />
-            <span className="text-body-sm text-themed-muted">Loading packs…</span>
+            <span className="text-control text-themed-muted">Loading packs…</span>
           </div>
         ) : packs.length === 0 ? (
           /* An empty list is a REAL answer — either this runtime has no Stripe
              prices configured, or the plan cannot spend credits. Both get a
              sentence rather than a Buy button that fails. */
           <div
-            className="mt-4 border border-themed p-5"
+            className="mt-4 surface-card p-5"
             data-testid="credit-packs-unavailable"
           >
             <p className="text-body-sm text-themed">
@@ -414,31 +412,52 @@ function CreditsPageInner() {
                   key={pack.id}
                   data-testid={`credit-pack-${pack.id}`}
                   className={cn(
-                    "flex flex-col border p-5",
-                    isPick
-                      ? "border-[var(--link)] shadow-[inset_2px_0_0_var(--link)]"
-                      : "border-themed",
+                    "surface-card flex flex-col p-5",
+                    isPick &&
+                      "border-[var(--link)] shadow-[inset_2px_0_0_var(--link)]",
                   )}
                 >
-                  {isPick && (
-                    <span className="mb-2 inline-flex w-fit items-center gap-1 font-mono text-micro uppercase text-[var(--link)]">
-                      <Check className="h-3 w-3" aria-hidden="true" />
-                      Covers your month
-                    </span>
-                  )}
-                  <h3 className="text-body font-semibold text-themed">{pack.name}</h3>
+                  {/* THE BADGE HAS A RESERVED SLOT ON EVERY CARD, NOT JUST THE
+                      PICKED ONE. It used to render only when `isPick`, which
+                      pushed the picked card's title, figure, blurb and Buy
+                      button down by its own height — so in a four-across row
+                      the recommended pack's heading sat below its neighbours'
+                      and, once the label wrapped at a narrow column, it read
+                      as the badge colliding with the title underneath. The
+                      slot is always in flow; only its CONTENT is conditional,
+                      so all four cards start their titles on the same line at
+                      every width. `min-h-*` (not a fixed height) so a wrapped
+                      two-line badge still reserves what it actually needs. */}
+                  <span
+                    aria-hidden={!isPick}
+                    className={cn(
+                      "mb-2 flex min-h-[1.5em] items-start gap-1 font-mono text-micro uppercase text-[var(--link)]",
+                      !isPick && "invisible",
+                    )}
+                  >
+                    {isPick && (
+                      <>
+                        <Check
+                          className="mt-px h-3 w-3 shrink-0"
+                          aria-hidden="true"
+                        />
+                        Covers your month
+                      </>
+                    )}
+                  </span>
+                  <h3 className="text-heading-3 text-themed">{pack.name}</h3>
                   <p className="mt-1 font-mono text-[24px] nums text-themed">
                     {pack.credits}
-                    <span className="ml-1 text-[13px] text-themed-muted">credits</span>
+                    <span className="ml-1 text-label text-themed-muted">credits</span>
                   </p>
-                  <p className="mt-2 flex-1 text-body-sm text-themed-muted">{pack.blurb}</p>
+                  <p className="mt-2 flex-1 text-control text-themed-muted">{pack.blurb}</p>
                   <button
                     type="button"
                     onClick={() => void buy(pack)}
                     disabled={busyPack !== null}
                     data-testid={`credit-pack-buy-${pack.id}`}
                     className={cn(
-                      "mt-4 flex items-center justify-center gap-1.5 px-3 py-2 text-body-sm font-medium transition-colors duration-state ease-state disabled:cursor-not-allowed disabled:opacity-50",
+                      "mt-4 flex h-9 items-center justify-center gap-1.5 px-3 text-control font-medium transition-colors duration-state ease-state disabled:cursor-not-allowed disabled:opacity-50",
                       isPick ? "glass-button-primary" : "glass-button",
                     )}
                   >
@@ -465,7 +484,7 @@ function CreditsPageInner() {
           </div>
         )}
 
-        <p className="mt-4 text-body-sm text-themed-muted">
+        <p className="mt-4 text-label text-themed-muted">
           Credits roll over: an unused credit stays on the account.
         </p>
       </section>

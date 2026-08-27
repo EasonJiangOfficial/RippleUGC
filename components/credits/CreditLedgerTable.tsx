@@ -125,7 +125,7 @@ export function CreditLedgerTable({
   if (rows.length === 0) {
     return (
       <p
-        className="border border-[var(--hairline)] bg-[var(--surface-secondary)] px-4 py-6 text-body-sm text-themed-muted"
+        className="surface-secondary border border-themed px-4 py-6 text-body-sm text-themed-muted"
         data-testid={testId ? `${testId}-empty` : undefined}
       >
         {emptyLabel}

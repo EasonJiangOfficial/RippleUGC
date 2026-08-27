@@ -68,13 +68,11 @@ export function CreditStatement() {
 
   return (
     <section
-      className="border border-themed bg-[var(--surface)] p-5"
+      className="surface-card p-5"
       data-testid="credit-statement"
       aria-label="Your credit statement"
     >
-      <h2 className="text-body font-semibold text-themed">
-        Where your credits went
-      </h2>
+      <h2 className="text-heading-3 text-themed">Where your credits went</h2>
       <p className="mt-1 text-body-sm text-themed-muted">
         Every credit added and every credit spent, newest first. One credit is
         one dollar of value.
@@ -82,12 +80,12 @@ export function CreditStatement() {
 
       <div className="mt-4">
         {rows === null ? (
-          <div className="flex items-center gap-2 px-1 py-6 text-body-sm text-themed-muted">
+          <div className="flex items-center gap-2 px-1 py-6 text-control text-themed-muted">
             <RippleLoader variant="inline" hideLabel color="current" />
             Loading your statement
           </div>
         ) : failed ? (
-          <p className="border border-[var(--hairline)] bg-[var(--surface-secondary)] px-4 py-6 text-body-sm text-themed-muted">
+          <p className="surface-secondary border border-themed px-4 py-6 text-body-sm text-themed-muted">
             We could not load your statement just now. Reload the page to try
             again.
           </p>
