@@ -99,6 +99,22 @@ const prismaMock = vi.hoisted(() => ({
     updateMany: vi.fn(),
   },
   batchOperation: { findMany: vi.fn(async () => []) },
+  /**
+   * The ask door reads the caller's entitlement row to decide FULL AGENT vs the
+   * LITE answer (`isProTierFeatureEligible`, app/api/inspiration/ask/route.ts).
+   * A REAL PAYING MAX subscriber: a live `stripeSubscriptionId` is what makes
+   * `isTrialFunded` false, and a trial-funded row would be refused the full
+   * agent and quietly send this file down the wrong branch. The deal is this
+   * file's subject; the tier only has to stay out of the way.
+   */
+  user: {
+    findUnique: vi.fn(async () => ({
+      plan: "MAX",
+      stripeSubscriptionId: "sub_live_1",
+      trialEndsAt: null,
+      trialDecisionMade: true,
+    })),
+  },
   $transaction: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
@@ -181,9 +197,30 @@ vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: async () => ({ allowed: true }),
 }));
 
-vi.mock("@/lib/plan", () => ({
+/**
+ * PARTIAL, not a replacement. Two things changed under this file:
+ *
+ *   · The ask surface reaches `requireSoftwareFeatureUser`, which a whole-module
+ *     factory does not carry, so every case died on a missing export rather
+ *     than on anything to do with the deal.
+ *   · `remainingPostsToday` answers a `DailyPostAllowance` now, not the scalar
+ *     production returned. `null` is not that shape, and the route reads
+ *     `.remaining` off it through `batchGateRemaining`.
+ *
+ * Spreading the real module keeps every other plan rule authentic; only the two
+ * session/quota seams this file has to hold still are pinned. Uncapped is
+ * expressed as `Infinity`, which is what `batchGateRemaining` turns into the
+ * gate's `null` — writing `null` here would be main's old vocabulary.
+ */
+vi.mock("@/lib/plan", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/plan")>()),
   requireMaxUser: async () => ({ userId: OWNER, error: null }),
-  remainingPostsToday: async () => null,
+  requireSoftwareFeatureUser: async () => ({ userId: OWNER, error: null }),
+  remainingPostsToday: async () => ({
+    limit: Infinity,
+    usedToday: 0,
+    remaining: Infinity,
+  }),
 }));
 vi.mock("@/lib/session", () => ({
   requireSession: async () => ({ userId: OWNER, error: null }),
