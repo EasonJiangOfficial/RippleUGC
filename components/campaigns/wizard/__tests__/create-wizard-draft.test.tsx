@@ -144,4 +144,37 @@ describe("create-wizard draft persistence", () => {
     storeCreateDraft("camp1", 3, "NORMAL", { stepDraft: {} });
     expect(readCreateDraft()?.stepDraft).toBeUndefined();
   });
+
+  // Owner, 2026-08-26: a UGC deal in the middle of creation must not exist as
+  // a row. The answers to steps 3-5 therefore live HERE until the wizard
+  // reaches the connect step — a refresh must not lose them, and a tampered
+  // bag must not be trusted.
+  it("round-trips the buffered pre-creation answers, and omits them when empty", () => {
+    storeCreateDraft(null, 5, "NORMAL", {
+      basicsDraft: { name: "Buffered", color: "#111111" },
+      pending: { defaultHashtags: "#a", dailyVideos: 6 },
+    });
+    expect(readCreateDraft()).toEqual({
+      campaignId: null,
+      step: 5,
+      fulfilment: "NORMAL",
+      basicsDraft: { name: "Buffered", color: "#111111" },
+      pending: { defaultHashtags: "#a", dailyVideos: 6 },
+    });
+
+    storeCreateDraft(null, 5, "NORMAL", { pending: {} });
+    expect(readCreateDraft()?.pending).toBeUndefined();
+
+    // Once the row exists the buffer is empty and must not linger.
+    storeCreateDraft("camp1", 6, "NORMAL");
+    expect(readCreateDraft()?.pending).toBeUndefined();
+  });
+
+  it("rejects a non-object pending bag rather than trusting it", () => {
+    window.localStorage.setItem(
+      CREATE_KEY,
+      JSON.stringify({ campaignId: null, step: 4, pending: "everything" }),
+    );
+    expect(readCreateDraft()?.pending).toBeUndefined();
+  });
 });

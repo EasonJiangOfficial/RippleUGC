@@ -52,12 +52,39 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: pushSpy, replace: vi.fn() }),
 }));
 
+// Mirrors the real StepPay's contract: Continue saves first and only advances
+// when that returns null. It is the door the campaign row is created behind
+// (see the persistence boundary in app/campaigns/new/page.tsx).
 vi.mock("@/components/onboarding/StepPay", () => ({
-  StepPay: ({ onNext, onBack }: { onNext: () => void; onBack: () => void }) => {
+  StepPay: ({
+    onSave,
+    onNext,
+    onBack,
+  }: {
+    onSave: (d: Record<string, unknown>) => Promise<string | null>;
+    onNext: () => void;
+    onBack: () => void;
+  }) => {
     const React = require("react");
+    const [err, setErr] = React.useState(null);
     return React.createElement("div", null, [
-      React.createElement("button", { key: "n", onClick: onNext }, "pay-continue"),
+      React.createElement(
+        "button",
+        {
+          key: "n",
+          onClick: async () => {
+            const msg = await onSave({});
+            if (msg) {
+              setErr(msg);
+              return;
+            }
+            onNext();
+          },
+        },
+        "pay-continue",
+      ),
       React.createElement("button", { key: "b", onClick: onBack }, "pay-back"),
+      err ? React.createElement("p", { key: "e", role: "alert" }, err) : null,
     ]);
   },
 }));
@@ -104,7 +131,7 @@ interface FetchConfig {
   deleteFailFirst?: boolean;
 }
 
-let calls: { url: string; method: string }[];
+let calls: { url: string; method: string; body?: unknown }[];
 
 function installFetch(config: FetchConfig = {}) {
   const limit = config.limit ?? { used: 0, limit: null };
@@ -117,7 +144,11 @@ function installFetch(config: FetchConfig = {}) {
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
-      calls.push({ url, method });
+      calls.push({
+        url,
+        method,
+        body: init?.body ? JSON.parse(String(init.body)) : undefined,
+      });
       const ok = (body: unknown, status = 200) =>
         ({ ok: true, status, json: async () => body }) as Response;
       const notFound = () =>
@@ -172,6 +203,7 @@ function seedDraft(
   extras?: {
     basicsDraft?: { name: string; color: string };
     stepDraft?: { defaultHashtags?: string; dailyVideos?: number };
+    pending?: Record<string, unknown>;
   },
 ) {
   window.localStorage.setItem(
@@ -182,6 +214,7 @@ function seedDraft(
       ...(fulfilment ? { fulfilment } : {}),
       ...(extras?.basicsDraft ? { basicsDraft: extras.basicsDraft } : {}),
       ...(extras?.stepDraft ? { stepDraft: extras.stepDraft } : {}),
+      ...(extras?.pending ? { pending: extras.pending } : {}),
     }),
   );
 }
@@ -450,7 +483,7 @@ describe("CreateCampaignWizard · resume on refresh (owner, 2026-08-14)", () => 
     expect(calls.some((c) => c.method === "POST")).toBe(false);
   });
 
-  it("PRE-creation: refreshing after typing a name/color at Step 2 (never Created) restores Step 2 with the typed values loaded in", async () => {
+  it("PRE-creation: refreshing after typing a name/color at Step 2 (never persisted) restores Step 2 with the typed values loaded in", async () => {
     seedDraft(null, 2, "NORMAL", {
       basicsDraft: { name: "Half Typed", color: "#10b981" },
     });
@@ -464,15 +497,65 @@ describe("CreateCampaignWizard · resume on refresh (owner, 2026-08-14)", () => 
       screen.getByRole("button", { name: /use color #10b981/i }),
     ).toBeInTheDocument();
 
-    // The resumed draft still creates correctly from here.
-    await userEvent.click(
-      screen.getByRole("button", { name: /create UGC deal/i }),
+    // Continuing from a resumed pre-creation draft still writes NOTHING — it
+    // just walks on to the next buffered step.
+    await userEvent.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /default hashtags/i });
+    expect(calls.some((c) => c.method !== "GET")).toBe(false);
+  });
+
+  it("PRE-creation: a draft carrying buffered answers resumes at the pay step with them loaded, and creates ONE row carrying them all", async () => {
+    // The owner's "middle of creation" state, faithfully: four screens of
+    // answers, still zero rows in the database.
+    seedDraft(null, 5, "NORMAL", {
+      basicsDraft: { name: "Buffered", color: "#10b981" },
+      pending: { defaultHashtags: "#kept", dailyVideos: 6 },
+    });
+    installFetch();
+
+    render(<CreateCampaignWizardPage />);
+    await screen.findByText("pay-continue");
+    expect(calls.some((c) => c.method !== "GET")).toBe(false);
+
+    // Back to the daily-limit step: the buffered value, not the default.
+    await userEvent.click(screen.getByText("pay-back"));
+    await screen.findByRole("heading", { name: /daily video limit/i });
+    expect(screen.getByText("6 videos per day")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /continue/i }));
+
+    // Crossing the boundary creates exactly one row with the create-schema
+    // fields, and follows with a PATCH for the rest.
+    await screen.findByText("pay-continue");
+    await userEvent.click(screen.getByText("pay-continue"));
+    await screen.findByText("accounts-continue");
+
+    const posts = calls.filter(
+      (c) => c.url === "/api/campaigns" && c.method === "POST",
     );
-    await waitFor(() =>
-      expect(
-        calls.some((c) => c.url === "/api/campaigns" && c.method === "POST"),
-      ).toBe(true),
+    expect(posts).toHaveLength(1);
+    expect(posts[0].body).toEqual({
+      name: "Buffered",
+      color: "#10b981",
+      defaultHashtags: "#kept",
+    });
+    const patches = calls.filter(
+      (c) => c.url === "/api/campaigns/created1" && c.method === "PATCH",
     );
+    expect(patches).toHaveLength(1);
+    expect(patches[0].body).toEqual({ dailyVideos: 6 });
+  });
+
+  it("PRE-creation: a hand-edited draft claiming the connect step is clamped back — no step can be reached without a row", async () => {
+    seedDraft(null, 6, "NORMAL", {
+      basicsDraft: { name: "Tampered", color: "#111111" },
+    });
+    installFetch();
+
+    render(<CreateCampaignWizardPage />);
+
+    // Lands on the pay step (the last client-only one), never the connect step.
+    await screen.findByText("pay-continue");
+    expect(screen.queryByText("accounts-continue")).not.toBeInTheDocument();
   });
 
   it("PRE-creation cap re-check: if the cap was hit since the draft was saved, resuming shows the upgrade screen, not a name form", async () => {

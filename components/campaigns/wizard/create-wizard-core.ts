@@ -13,7 +13,11 @@
  * funnel. Everything here is client-safe and side-effect-free.
  */
 
-import type { WizardCampaign } from "@/components/onboarding/wizard-core";
+import {
+  CAMPAIGN_COLORS,
+  parseWizardCampaign,
+  type WizardCampaign,
+} from "@/components/onboarding/wizard-core";
 import { formatCompactCount } from "@/lib/format-views";
 import { FulfilmentValue } from "@/components/campaigns/wizard/FulfilmentChoice";
 import { PARTNER_CALL_STEP_TITLE } from "@/lib/creator/partner-call";
@@ -72,6 +76,20 @@ export const BASICS_STEP = CREATE_WIZARD_STEPS.findIndex((s) => s.id === "basics
  *  BOOSTED swaps the leaf to StepPartnerCall but keeps this index. */
 export const CONNECT_ACCOUNTS_STEP =
   CREATE_WIZARD_STEPS.findIndex((s) => s.id === "accounts") + 1;
+
+/**
+ * ⛳ THE PERSISTENCE BOUNDARY. Steps 1..this are held in the browser and write
+ * NOTHING to the database; the row is POSTed once, on leaving this step for
+ * the connect step. Owner, 2026-08-26: *"if a ugc deal is in the middle of
+ * creation but doesnt finish it shouldnt show up it should be discarded"* — a
+ * deal that is never persisted cannot be listed, counted against the plan
+ * allowance, or mistaken for a finished one, and there is nothing to sweep.
+ *
+ * The connect step is where deferral STOPS being possible: OAuth binds an
+ * account to `?campaignId=<id>` and the partner-call/boost routes are keyed by
+ * campaign id, so a real row must exist by then.
+ */
+export const LAST_CLIENT_ONLY_STEP = CONNECT_ACCOUNTS_STEP - 1;
 
 /** Progress-rail label for a 1-based step. Boosted create uses the partner
  *  call instead of OAuth at the accounts index. */
@@ -209,9 +227,72 @@ export interface StepDraft {
   readonly dailyVideos?: number;
 }
 
+/**
+ * Everything steps 3-5 "saved" BEFORE the campaign row exists — the exact
+ * field bags the leaf steps hand to `onSave` (`{ defaultHashtags }`,
+ * `{ dailyVideos }`, the pay editor's body), merged. Buffered here instead of
+ * PATCHed, then sent in one create at the persistence boundary.
+ */
+export type PendingCampaignFields = Readonly<Record<string, unknown>>;
+
+/** Keys POST /api/campaigns accepts (its `createSchema`). Anything else the
+ *  wizard buffered needs the follow-up PATCH. */
+const CREATE_BODY_KEYS: readonly string[] = [
+  "name",
+  "description",
+  "color",
+  "defaultHashtags",
+];
+
+/**
+ * Split the buffered fields into the create body and the leftover config that
+ * has to follow as a PATCH. Pure so the boundary is unit-testable without a
+ * DOM: nothing may silently fall out of the create.
+ */
+export function splitCreatePayload(pending: PendingCampaignFields): {
+  create: Record<string, unknown>;
+  patch: Record<string, unknown>;
+} {
+  const create: Record<string, unknown> = {};
+  const patch: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(pending)) {
+    // `null` is how the leaves say "cleared" — POST's schema has no nullable
+    // fields, so a cleared value is simply absent from the create body.
+    if (CREATE_BODY_KEYS.includes(k)) {
+      if (v !== null && v !== undefined) create[k] = v;
+    } else if (v !== undefined) {
+      patch[k] = v;
+    }
+  }
+  return { create, patch };
+}
+
+/**
+ * The in-memory campaign the pre-creation steps render off. It has NO id — it
+ * is not a row and must never be treated as one; the steps that need an id
+ * (connect, partner call, review/finish) are unreachable until the real row
+ * exists.
+ */
+export function draftWizardCampaign(
+  basics: BasicsDraft,
+  pending: PendingCampaignFields,
+): WizardCampaign {
+  const parsed = parseWizardCampaign({
+    ...pending,
+    id: "",
+    name: basics.name,
+    color: basics.color || CAMPAIGN_COLORS[0],
+    brandId: null,
+  });
+  // `id` and `name` are strings by construction, the only two fields
+  // parseWizardCampaign can reject on.
+  return parsed!;
+}
+
 export interface CreateDraft {
-  /** `null` before the campaign exists (Step 1 fulfilment / Step 2 basics,
-   *  not yet submitted) — there is nothing to re-fetch or validate yet. */
+  /** `null` for every step BEFORE the persistence boundary (fulfilment →
+   *  basics → hashtags → daily limit → pay, all buffered client-side) — there
+   *  is nothing to re-fetch or validate ownership of yet. */
   readonly campaignId: string | null;
   readonly step: number;
   /**
@@ -225,6 +306,9 @@ export interface CreateDraft {
   readonly fulfilment?: FulfilmentValue;
   readonly basicsDraft?: BasicsDraft;
   readonly stepDraft?: StepDraft;
+  /** Steps 3-5's answers while no row exists yet (see PendingCampaignFields).
+   *  Absent once the campaign is created — the row is the source of truth. */
+  readonly pending?: PendingCampaignFields;
 }
 
 function isBrowser(): boolean {
@@ -254,6 +338,14 @@ export function readStepDraft(v: unknown): StepDraft | undefined {
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+/** A buffered field bag is trusted only as a plain object; the server's zod
+ *  schemas remain the authority on every value inside it. */
+export function readPendingFields(v: unknown): PendingCampaignFields | undefined {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return undefined;
+  const out = v as Record<string, unknown>;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 /** Read the stored create-wizard draft (id + clamped step); null when absent. */
 export function readCreateDraft(): CreateDraft | null {
   if (!isBrowser()) return null;
@@ -269,12 +361,14 @@ export function readCreateDraft(): CreateDraft | null {
     }
     const basicsDraft = readBasicsDraft(parsed.basicsDraft);
     const stepDraft = readStepDraft(parsed.stepDraft);
+    const pending = readPendingFields(parsed.pending);
     return {
       campaignId: parsed.campaignId,
       step: clampCreateStep(parsed.step),
       ...(isFulfilmentValue(parsed.fulfilment) ? { fulfilment: parsed.fulfilment } : {}),
       ...(basicsDraft ? { basicsDraft } : {}),
       ...(stepDraft ? { stepDraft } : {}),
+      ...(pending ? { pending } : {}),
     };
   } catch {
     return null;
@@ -293,7 +387,11 @@ export function storeCreateDraft(
   campaignId: string | null,
   step: number,
   fulfilment?: FulfilmentValue | null,
-  extras?: { basicsDraft?: BasicsDraft; stepDraft?: StepDraft },
+  extras?: {
+    basicsDraft?: BasicsDraft;
+    stepDraft?: StepDraft;
+    pending?: PendingCampaignFields;
+  },
 ): void {
   if (!isBrowser()) return;
   try {
@@ -303,6 +401,9 @@ export function storeCreateDraft(
       ...(isFulfilmentValue(fulfilment) ? { fulfilment } : {}),
       ...(extras?.basicsDraft ? { basicsDraft: extras.basicsDraft } : {}),
       ...(extras?.stepDraft ? { stepDraft: extras.stepDraft } : {}),
+      ...(extras?.pending && Object.keys(extras.pending).length > 0
+        ? { pending: extras.pending }
+        : {}),
     };
     window.localStorage.setItem(CREATE_DRAFT_KEY, JSON.stringify(next));
   } catch {
