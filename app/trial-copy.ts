@@ -43,6 +43,25 @@ export const TRIAL_INCLUDES_SENTENCE = `${TRIAL_FREE_POSTS} free posts with full
 /** Shown once the budget is spent — the /pricing/decide headline. */
 export const TRIAL_ENDED_HEADLINE = `You have posted all ${TRIAL_FREE_POSTS} of your free videos`;
 
+/**
+ * The OTHER reason a creator lands on /pricing/decide, and the reason this
+ * constant had to exist (production audit, 2026-08-26).
+ *
+ * `needsDecision` in lib/plan.ts is an OR: a spent trial, **or**
+ * `needsFreePlanUpgrade` — a stored `FREE` plan, which the owner retired
+ * (2026-08-11, "there will no longer be a free plan"). The decide page rendered
+ * {@link TRIAL_ENDED_HEADLINE} unconditionally, so the second cohort was told it
+ * had posted five free videos. On production 23 accounts store `FREE`; **five of
+ * them have `trialEndsAt: null`** — they never had a trial and never posted a
+ * free video, and that sentence was simply untrue to their face on the one
+ * screen they have to pay from.
+ *
+ * `trial.trialEndsAt` (already on the GET /api/user/plan payload) is the marker
+ * that separates them: non-null means this account HAS a trial, so the trial
+ * headline is the honest one; null means the free plan is all they ever had.
+ */
+export const FREE_PLAN_RETIRED_HEADLINE = "Ripple no longer has a free plan";
+
 /** How many of the free videos are left. Clamped, so a racing double-post
  *  can never render a negative. */
 export function trialPostsRemaining(used: number): number {

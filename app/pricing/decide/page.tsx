@@ -1,7 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { TRIAL_ENDED_HEADLINE } from "@/app/trial-copy";
+import {
+  FREE_PLAN_RETIRED_HEADLINE,
+  TRIAL_ENDED_HEADLINE,
+} from "@/app/trial-copy";
 import { useRouter, useSearchParams } from "next/navigation";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Toggle } from "@/components/ui/Toggle";
@@ -109,6 +112,40 @@ export default function PricingDecidePage() {
 
   const [signingOut, setSigningOut] = useState(false);
 
+  /**
+   * WHICH WALL IS THIS? Two different cohorts are routed here and only one of
+   * them ever had a trial — see FREE_PLAN_RETIRED_HEADLINE in app/trial-copy.ts.
+   * `null` = not yet known (we render the loader rather than flash the wrong
+   * sentence); a failed/blocked fetch resolves to `true`, the status-quo copy
+   * and by far the larger cohort, so a transient 500 never turns the paywall
+   * into an error card.
+   */
+  const [hadTrial, setHadTrial] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    // The ?status=success path renders its own full-page loader and then
+    // navigates away — it never shows this copy, so don't make it wait.
+    if (confirming) {
+      setHadTrial(true);
+      return;
+    }
+    let cancelled = false;
+    fetch("/api/user/plan", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled) return;
+        // `trial.trialEndsAt` is the MARKER that this account has a trial. It is
+        // never compared to `now` (lib/plan.ts) — presence is the whole test.
+        setHadTrial(data ? data?.trial?.trialEndsAt != null : true);
+      })
+      .catch(() => {
+        if (!cancelled) setHadTrial(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [confirming]);
+
   const handleSignOut = useCallback(async () => {
     setSigningOut(true);
     await signOut({ callbackUrl: "/login" });
@@ -149,6 +186,10 @@ export default function PricingDecidePage() {
     return <RippleLoader variant="drop" label="Confirming your subscription" />;
   }
 
+  if (hadTrial === null) {
+    return <RippleLoader variant="drop" label="Loading your plan" />;
+  }
+
   // Order: Lite (left) · Pro (middle) · Max (right) — ascending, matching
   // SOLD_TIERS. Every card is a real checkout; the decline path is the link
   // rendered under the grid, not a card.
@@ -158,7 +199,7 @@ export default function PricingDecidePage() {
       label: "Lite",
       price: PRICING.lite,
       badge: "",
-      cta: "Continue with Lite",
+      cta: hadTrial ? "Continue with Lite" : "Choose Lite",
       onClick: () => choosePaid("lite"),
       /** The ONE filled accent on this view (spec §6). */
       primary: false,
@@ -168,7 +209,7 @@ export default function PricingDecidePage() {
       label: "Pro",
       price: PRICING.pro,
       badge: "",
-      cta: "Downgrade to Pro",
+      cta: hadTrial ? "Downgrade to Pro" : "Choose Pro",
       onClick: () => choosePaid("pro"),
       primary: false,
     },
@@ -176,8 +217,8 @@ export default function PricingDecidePage() {
       key: "max" as const,
       label: "Max",
       price: PRICING.max,
-      badge: "Your trial plan",
-      cta: "Keep Max",
+      badge: hadTrial ? "Your trial plan" : "",
+      cta: hadTrial ? "Keep Max" : "Choose Max",
       onClick: () => choosePaid("max"),
       primary: true,
     },
@@ -190,14 +231,15 @@ export default function PricingDecidePage() {
       {/* ── One focal heading, left-aligned ─────────────────────────── */}
       <div className="max-w-[620px]">
         <p className="text-[13px] text-[var(--color-warning)]">
-          {TRIAL_ENDED_HEADLINE}
+          {hadTrial ? TRIAL_ENDED_HEADLINE : FREE_PLAN_RETIRED_HEADLINE}
         </p>
         <h1 className="mt-3 text-[32px] font-normal leading-[1.13] tracking-[-0.022em] text-[var(--text-primary)]">
           Choose your plan
         </h1>
         <p className="mt-3 text-[15px] leading-[1.6] tracking-[-0.011em] text-[var(--text-muted)]">
-          You&apos;ve been on Max during your trial. Keep it, step down to Pro,
-          or step down to Lite.{" "}
+          {hadTrial
+            ? "You've been on Max during your trial. Keep it, step down to Pro, or step down to Lite."
+            : "Pick the plan you want to post on. Lite, Pro and Max all post to your accounts."}{" "}
           <span className="text-[var(--text-body)]">
             No charge until you pick a paid plan.
           </span>
