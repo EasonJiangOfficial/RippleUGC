@@ -39,6 +39,23 @@
  * listing, so a NEW leaderboard view that re-adds a handle list is caught
  * too).
  *
+ * RE-EXPRESSED 2026-08-26 (V2 catch-up merge). Both views now render the
+ * PRODUCTION shared frame `components/ui/UserAvatar` rather than V2's
+ * `components/ui/Avatar` plate, and that is deliberate: `UserAvatar` also
+ * degrades a URL that FAILS TO LOAD to the initial instead of the browser's
+ * broken-image glyph (#1490), and the row view never stopped using it, so the
+ * two halves of one leaderboard had disagreed. This file held the V2 plate's
+ * vocabulary; every assertion below is re-expressed against the shipped frame
+ * and guards the SAME property:
+ *   - `avatarInitials` (two letters) -> `avatarInitial` (one letter) — the
+ *     property is "a monogram plate, never an empty box";
+ *   - `img.closest("[aria-hidden='true']")` -> the frame applies its classes
+ *     to the IMAGE itself, so the image IS the plate;
+ *   - `alt=""` -> the creator's own name. See the case's own note below; the
+ *     sibling guard `avatar-not-handles.test.tsx:141` pins that contract
+ *     explicitly, and the property kept here is "the VISIBLE name is painted
+ *     exactly once, and the image never introduces a foreign identity".
+ *
  * Mutation-proof (verified when re-written): dropping the `<Avatar>` from
  * either view turns this file RED; re-adding an `accounts.map(...)` handle
  * list to either view turns it RED; a new module in components/leaderboard
@@ -50,7 +67,7 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, within } from "@testing-library/react";
 import { CreatorLeaderboard } from "@/components/leaderboard/CreatorLeaderboard";
 import { RankedCreatorRows } from "@/components/leaderboard/RankedCreatorRows";
-import { avatarInitials } from "@/components/ui/Avatar";
+import { avatarInitial } from "@/components/ui/UserAvatar";
 import type { CreatorLeaderboardEntry } from "@/components/leaderboard/shared";
 
 // framer-motion → plain elements (GlassCard wraps children in motion.div).
@@ -132,11 +149,13 @@ function switchToAllCreators() {
   fireEvent.click(screen.getByRole("button", { name: "All creators" }));
 }
 
-/** The avatar image for creator `rank` in the rendered scope. */
+/** The avatar image for creator `rank` in the rendered scope. `UserAvatar`
+ *  renders the <img> UNWRAPPED, so a scope narrowed to the avatar slot IS the
+ *  image — match self as well as descendants, or the slot reads as empty. */
 function avatarImages(scope: HTMLElement): HTMLImageElement[] {
-  return Array.from(
-    scope.querySelectorAll<HTMLImageElement>(`img[src*="${AVATAR_HOST}"]`),
-  );
+  const sel = `img[src*="${AVATAR_HOST}"]`;
+  const inner = Array.from(scope.querySelectorAll<HTMLImageElement>(sel));
+  return scope.matches(sel) ? [scope as HTMLImageElement, ...inner] : inner;
 }
 
 /** NO @handle chip may render — no text node starting with "@", and no
@@ -177,16 +196,24 @@ describe("leaderboard · the profile picture renders (Top-5 CARD view)", () => {
     for (const card of screen.getAllByTestId("top5-card")) {
       const rank = Number(card.getAttribute("data-rank"));
       const name = NAMES[(rank - 1) % NAMES.length];
-      expect(within(card).getByText(avatarInitials(name))).toBeTruthy();
+      expect(within(card).getByText(avatarInitial(name))).toBeTruthy();
     }
   });
 
-  it("keeps the avatar DECORATIVE — alt='' inside an aria-hidden plate, so the name is announced once", () => {
+  it("labels the avatar with the creator's OWN name and paints that name once", () => {
+    // WAS "alt='' inside an aria-hidden plate". That was V2's `Avatar` plate,
+    // which is aria-hidden by construction. The shipped `UserAvatar` takes an
+    // explicit `alt` and both leaderboard views pass the creator's name —
+    // pinned deliberately by the sibling guard avatar-not-handles.test.tsx:141
+    // ("Alt text is the creator's name — never an empty/decorative alt"). The
+    // property preserved here is the one this case was really for: the image
+    // can never announce or paint a DIFFERENT identity than the row's name,
+    // and the visible name is painted exactly once per card.
     render(<CreatorLeaderboard entries={ROSTER} />);
     for (const card of screen.getAllByTestId("top5-card")) {
       const img = avatarImages(card)[0];
-      expect(img.getAttribute("alt")).toBe("");
-      expect(img.closest("[aria-hidden='true']")).toBeTruthy();
+      const rankOf = Number(card.getAttribute("data-rank"));
+      expect(img.getAttribute("alt")).toBe(NAMES[(rankOf - 1) % NAMES.length]);
       const rank = Number(card.getAttribute("data-rank"));
       // The NAME is still the accessible identity, exactly once per card.
       expect(
@@ -198,11 +225,13 @@ describe("leaderboard · the profile picture renders (Top-5 CARD view)", () => {
   it("gives #1 — and only #1 — the medal-gold avatar ring", () => {
     render(<CreatorLeaderboard entries={ROSTER} />);
     const cards = screen.getAllByTestId("top5-card");
-    const plateOf = (card: HTMLElement) =>
-      avatarImages(card)[0].closest("[aria-hidden='true']")!;
-    expect(plateOf(cards[0]).className).toContain("ring-amber-400");
+    // WAS read off `img.closest("[aria-hidden='true'])"` — V2's plate wrapper.
+    // `UserAvatar` applies the frame classes (size, shape, ring) to the image
+    // itself, so the image IS the plate. Same property, one hop shorter.
+    const plateOf = (card: HTMLElement) => avatarImages(card)[0];
+    expect(plateOf(cards[0]).getAttribute("class")).toContain("ring-amber-400");
     for (const card of cards.slice(1)) {
-      expect(plateOf(card).className).not.toContain("amber");
+      expect(plateOf(card).getAttribute("class")).not.toContain("amber");
     }
   });
 });
@@ -248,14 +277,19 @@ describe("leaderboard · ranking affordances survive (Top-5 CARD view)", () => {
     render(<CreatorLeaderboard entries={ROSTER} />);
     for (const card of screen.getAllByTestId("top5-card")) {
       const rank = Number(card.getAttribute("data-rank"));
-      const crownRow = card.firstElementChild!;
-      const plate = crownRow.nextElementSibling!;
+      const crownSlot = card.firstElementChild!;
+      const plate = crownSlot.nextElementSibling!;
       const chip = plate.nextElementSibling!;
       const name = chip.nextElementSibling!;
-      // The crown row is present on EVERY card (it reserves the crown's
-      // height so all five avatars share a baseline) and holds the crown on
-      // #1 only.
-      expect(crownRow.querySelectorAll("svg").length).toBe(rank === 1 ? 1 : 0);
+      // The crown slot is present on EVERY card (it reserves the crown's
+      // height so all five avatars share a baseline) and IS the crown on #1
+      // only — a spacer of the same box elsewhere. WAS asserted as "the first
+      // child CONTAINS one svg"; the crown is no longer wrapped in a row, so
+      // the identical property is read off the slot itself.
+      expect(crownSlot.getAttribute("class")).toContain("h-5 w-5");
+      expect(crownSlot.getAttribute("data-testid")).toBe(
+        rank === 1 ? "top5-crown" : null,
+      );
       expect(avatarImages(plate as HTMLElement)).toHaveLength(1);
       expect(chip.getAttribute("data-testid")).toBe("top5-rank-chip");
       expect(name.textContent).toBe(NAMES[(rank - 1) % NAMES.length]);
@@ -284,7 +318,9 @@ describe("leaderboard · all-creators ROW view", () => {
       expect(img.getAttribute("src")).toBe(
         `https://${AVATAR_HOST}/creator-${i + 1}.png`,
       );
-      expect(img.getAttribute("alt")).toBe("");
+      // WAS "" — see the card-view case above; the shipped frame labels the
+      // image with the row's own creator, never a foreign identity.
+      expect(img.getAttribute("alt")).toBe(NAMES[i % NAMES.length]);
     });
     expectNoHandleList(container);
   });
@@ -294,7 +330,7 @@ describe("leaderboard · all-creators ROW view", () => {
     expect(container.querySelectorAll("img")).toHaveLength(0);
     screen.getAllByTestId("lb-row").forEach((row, i) => {
       expect(
-        within(row).getByText(avatarInitials(NAMES[i % NAMES.length])),
+        within(row).getByText(avatarInitial(NAMES[i % NAMES.length])),
       ).toBeTruthy();
     });
   });
@@ -369,7 +405,11 @@ describe("leaderboard · source-derived (from the tree)", () => {
     const src = stripComments(
       readFileSync(path.resolve(process.cwd(), relPath), "utf8"),
     );
-    expect(src).toMatch(/\bfrom\s+["']@\/components\/ui\/Avatar["']/);
-    expect(src).toMatch(/src=\{entry\.image\}/);
+    // WAS `@/components/ui/Avatar` + `src={entry.image}`. Both views render the
+    // shared production frame instead (see the header note); the property is
+    // unchanged — the payload image reaches a SHARED avatar frame, never a
+    // hand-rolled `image ? <img/> : <div>` ternary.
+    expect(src).toMatch(/\bfrom\s+["']@\/components\/ui\/UserAvatar["']/);
+    expect(src).toMatch(/image=\{entry\.image\}/);
   });
 });

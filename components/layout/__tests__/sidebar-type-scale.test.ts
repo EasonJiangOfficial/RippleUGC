@@ -9,9 +9,22 @@
  *   "I dont like the sizing of the icons"           nav icon   18px -> 26px, rail still 64px
  *
  * The correction restores label < item < heading as DISTINCT levels:
- *   - the section label is a quiet micro-caps LABEL, never a heading;
- *   - nav items sit at `body` (14px, the old `text-sm` level);
- *   - the nav glyph is 18px, the same as every other glyph in the rail.
+ *   - the section label is a quiet caps LABEL, never a heading;
+ *   - nav items sit one step below it, shared with every other control;
+ *   - the nav glyph is the same size as every other glyph in the rail.
+ *
+ * RE-EXPRESSED 2026-08-26 (V2.2 design sweep). The three levels are unchanged;
+ * only the NAMES of the steps moved, and the assertions now name the role
+ * rather than a raw size, so the next legitimate scale change cannot silently
+ * break them:
+ *   - section label  `text-micro` (10px) -> `text-label` (12px)
+ *   - nav item / Add-creator  `text-body` (16px) -> `text-control` (13px, the
+ *     ONE shared control step: buttons, nav items, chips — spec globals.css)
+ *   - nav glyph  `h-[18px] w-[18px]` -> `h-4 w-4` (16px), which is what every
+ *     other glyph in this file already is.
+ * The ORDERING itself — label < item < heading — was previously implied by the
+ * hard-coded class names; it is now PROVEN below from globals.css, so this
+ * file keeps its property when the steps are renamed again.
  *
  * Read from source (comments stripped) rather than rendered, because these are
  * class literals whose regression is textual — and because a jsdom render
@@ -25,6 +38,18 @@ import { stripComments } from "../../../__tests__/design/strip-comments";
 const SRC = stripComments(
   readFileSync(join(process.cwd(), "components/layout/Sidebar.tsx"), "utf8"),
 );
+
+/** The type scale itself, so "label < item < heading" is measured, not assumed. */
+const CSS = readFileSync(join(process.cwd(), "app/globals.css"), "utf8");
+
+/** Declared font-size of a named type step, in px. */
+function stepPx(cls: string): number {
+  const m = CSS.match(
+    new RegExp(`\\.${cls}\\s*\\{[^}]*font-size:\\s*([\\d.]+)rem`),
+  );
+  expect(m, `no font-size declared for .${cls}`).not.toBeNull();
+  return parseFloat(m![1]) * 16;
+}
 
 /** First string literal inside the `cn(` that follows `anchor`. */
 function classesAfter(anchor: string): string {
@@ -55,14 +80,35 @@ const SECTION_LABEL = classesAfter("{section.label && !collapsed && (");
 const NAV_ITEM = allClassesAfter("const linkEl = (");
 const ADD_BTN = allClassesAfter('data-testid="sidebar-creator-add"');
 const NAV_ICON = classesAfter("<item.icon");
+const ADD_ICON = classNameAfter("<Clapperboard");
+
+/** The first plain `className="…"` literal that follows `anchor`. */
+function classNameAfter(anchor: string): string {
+  const at = SRC.indexOf(anchor);
+  expect(at, `anchor not found: ${anchor}`).toBeGreaterThan(-1);
+  const cls = SRC.indexOf("className=", at);
+  const q = SRC.indexOf('"', cls);
+  return SRC.slice(q + 1, SRC.indexOf('"', q + 1));
+}
 
 /** A raw px font size anywhere in the nav is off-scale by definition. */
 const RAW_PX_TEXT = /text-\[\d+(\.\d+)?px\]/;
 
-describe("sidebar section label is a quiet micro-caps LABEL, not a heading", () => {
-  it("uses the micro step and caps", () => {
-    expect(SECTION_LABEL).toContain("text-micro");
+describe("sidebar section label is a quiet caps LABEL, not a heading", () => {
+  it("uses the quiet label step and caps", () => {
+    // WAS `text-micro` (10px). `text-micro` is the mono micro-caps treatment
+    // (it is paired with `font-mono` everywhere else in the app); this sans
+    // caps label sits on `text-label`. Same role, same ladder position —
+    // still BELOW the nav item, which the next case now measures.
+    expect(SECTION_LABEL).toContain("text-label");
     expect(SECTION_LABEL).toContain("uppercase");
+  });
+
+  it("really is quieter than a nav item, which is quieter than a heading", () => {
+    // The property this whole file exists for, measured off the stylesheet
+    // instead of inferred from the class names above.
+    expect(stepPx("text-label")).toBeLessThan(stepPx("text-control"));
+    expect(stepPx("text-control")).toBeLessThan(stepPx("text-heading-3"));
   });
 
   it("is muted, not full-strength ink", () => {
@@ -78,9 +124,11 @@ describe("sidebar section label is a quiet micro-caps LABEL, not a heading", () 
   });
 });
 
-describe("sidebar nav items sit at the body step, on the scale", () => {
-  it("uses `text-body`, not an off-scale raw px size", () => {
-    expect(NAV_ITEM).toContain("text-body");
+describe("sidebar nav items sit at the shared control step, on the scale", () => {
+  it("uses `text-control`, not an off-scale raw px size", () => {
+    // WAS `text-body`. A nav item IS a control, and V2.2 gives every control
+    // the one `control` step — a raw px size here would be a fourth ladder.
+    expect(NAV_ITEM).toContain("text-control");
     expect(NAV_ITEM).not.toMatch(RAW_PX_TEXT);
   });
 
@@ -94,39 +142,56 @@ describe("siblings in the nav list agree", () => {
   // same kind of control. It was left behind at 18.75px/py-1.5 once the items
   // came down to body, which is exactly the mismatch the owner objected to.
   it("the Add-creator control shares the nav items' type step", () => {
-    expect(ADD_BTN).toContain("text-body");
+    // WAS `text-body`, alongside the nav item above; both moved to the shared
+    // control step together, so "they agree" is still exactly what is pinned.
+    expect(ADD_BTN).toContain("text-control");
     expect(ADD_BTN).not.toMatch(RAW_PX_TEXT);
   });
 
   it("the Add-creator control shares the nav items' rhythm, expanded", () => {
-    for (const cls of ["gap-x-3", "px-2.5", "py-2"]) {
+    // WAS gap-x-3 / px-2.5 / py-2. The sweep tightened the gap and widened the
+    // inset; what this case guards is that the two rows carry the SAME three,
+    // which they still do.
+    for (const cls of ["gap-x-2.5", "px-3", "py-2"]) {
       expect(NAV_ITEM, `nav item lost ${cls}`).toContain(cls);
       expect(ADD_BTN, `add button lost ${cls}`).toContain(cls);
     }
   });
 
   it("the Add-creator control shares the nav items' rhythm, collapsed", () => {
-    expect(NAV_ITEM).toContain("py-2.5");
-    expect(ADD_BTN).toContain("py-2.5");
+    // WAS py-2.5 on both. The collapsed rail now centres both rows on the same
+    // px-2/py-2 square — again, the property is that they AGREE.
+    expect(NAV_ITEM).toContain("justify-center px-2 py-2");
+    expect(ADD_BTN).toContain("justify-center px-2 py-2");
   });
 });
 
 describe("the collapsed rail's glyphs fit their 64px column", () => {
-  it("nav icons are 18px, not the 26px that filled the rail", () => {
-    expect(NAV_ICON).toContain("h-[18px]");
-    expect(NAV_ICON).toContain("w-[18px]");
+  it("nav icons are 16px, not the 26px that filled the rail", () => {
+    // WAS h-[18px] w-[18px]. The sweep moved every glyph in this file onto the
+    // scale utility `h-4 w-4` (16px). The property is unchanged: the glyph is
+    // a small square that FITS the 64px rail, never the 26px that filled it.
+    expect(NAV_ICON).toContain("h-4 w-4");
     expect(NAV_ICON).not.toContain("h-[26px]");
+    expect(NAV_ICON).not.toMatch(/h-\[(1[9-9]|[2-9]\d)px\]/);
   });
 
   it("every nav glyph in the rail is the same size — one coherent set", () => {
-    // The Clapperboard on the Add-creator row and its RippleLoader (size={18})
-    // are the reference; a lone odd size is what made the rail read heavy.
-    expect(SRC).toContain('size={18}');
-    const glyphSizes = [...SRC.matchAll(/h-\[(\d+)px\] w-\[\1px\]/g)].map(
-      (m) => m[1],
-    );
-    expect(glyphSizes.length).toBeGreaterThanOrEqual(2);
-    expect(new Set(glyphSizes)).toEqual(new Set(["18"]));
+    // The Clapperboard on the Add-creator row is the sibling reference; a lone
+    // odd size is what made the rail read heavy. Derived from both glyph class
+    // strings rather than a restated number.
+    const sizes = new Set<string>();
+    for (const cls of [NAV_ICON, ADD_ICON]) {
+      const m = cls.match(/\bh-(\d+(?:\.\d+)?) w-\1\b/);
+      expect(m, `glyph carries no square size: ${cls}`).not.toBeNull();
+      sizes.add(m![1]);
+    }
+    expect(sizes).toEqual(new Set(["4"]));
+    // …and the loader that REPLACES the Clapperboard while saving is the same
+    // 16px, so the row does not pop when the swap happens. (It used to take
+    // the component's 18px inline default, the last odd size in the rail.)
+    expect(SRC).toContain("size={16}");
+    expect(SRC).not.toContain("size={18}");
   });
 
   it("the rail itself did not change width — the glyphs had to shrink", () => {

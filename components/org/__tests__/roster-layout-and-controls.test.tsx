@@ -208,21 +208,23 @@ describe("OrgCreatorsRoster · the grid is intrinsic, not a fixed ladder", () =>
 
 describe("OrgCreatorsRoster · every card row wraps or ellipses, never clips", () => {
   /**
-   * Every element inside every card, with the account chips expanded (so the
-   * handle chips are in the tree too). The sweep is only as good as the
-   * subtree it can see.
+   * Every element inside every card. The sweep is only as good as the subtree
+   * it can see.
    *
    * No longer assigns a status or passes `statusOptions`/`onStatusChange`
    * (owner, 2026-08-14, shipped in PR #1309: the status control moved off
    * this card entirely, onto the tracker's light system, which already
    * carries it — see "the status control is gone from the card" below) —
    * `OrgCreatorsRosterProps` no longer has those fields at all.
+   *
+   * It also no longer expands the connected-accounts disclosure first: that
+   * whole summary was removed from the card (owner, 2026-08-20 — see "the
+   * connected-account summary is gone" below), so there is no longer a
+   * subtree hidden behind a toggle. Everything the card renders is already in
+   * the tree, which makes this sweep strictly WIDER than before, not narrower.
    */
   function cardElements(): HTMLElement[] {
     renderRoster();
-    fireEvent.click(
-      screen.getByRole("button", { name: /show connected accounts for/i }),
-    );
     return cards().flatMap((c) => Array.from(c.querySelectorAll<HTMLElement>("*")));
   }
 
@@ -254,24 +256,41 @@ describe("OrgCreatorsRoster · every card row wraps or ellipses, never clips", (
     expect(offenders).toEqual([]);
   });
 
-  it("caps the connected-accounts summary at the card width so its count label cannot escape", () => {
+  /**
+   * MOVED, 2026-08-26. This case was "caps the connected-accounts summary at
+   * the card width so its count label cannot escape" — the wrapping row of
+   * "IG x5 TT x3 … 7 ACCOUNTS" atoms, whose count label ran past its own
+   * border when the row was uncapped. That summary was REMOVED from the card
+   * (owner, 2026-08-20: platform counts are not what a manager scanning a
+   * roster needs) and REPLACED, in the same slot, by the assignment row —
+   * phase + UGC deal chips, which is the same shape of thing: a wrapping row
+   * of atoms that must not escape the card edge.
+   *
+   * So the property is carried onto its successor rather than deleted, and
+   * the removal itself is pinned below in "the connected-account summary is
+   * gone from the card" so it cannot silently come back.
+   */
+  it("caps the wrapping assignment row at the card width so no atom can escape", () => {
     renderRoster();
-    const toggle = screen.getByRole("button", {
-      name: /show connected accounts for/i,
-    });
-    const t = tokens(toggle);
-    // It is a WRAPPING row of indivisible atoms; capped, it wraps to a second
-    // line — uncapped, "7 ACCOUNTS" ran past its own border.
+    const row = screen.getByLabelText(/^Phase and UGC deals for /);
+    const t = tokens(row);
+    // A WRAPPING row of indivisible atoms; wrapping, it takes a second line —
+    // nowrap, the last atom ran past the border.
     expect(t.has("flex-wrap")).toBe(true);
-    expect(t.has("max-w-full")).toBe(true);
-    // …and the atoms themselves must not be squeezed into unreadable slivers.
-    const summaryAtoms = Array.from(toggle.children).filter(
-      (el) => el.tagName === "SPAN",
-    );
-    expect(summaryAtoms.length).toBeGreaterThan(0);
-    for (const atom of summaryAtoms) {
-      expect(tokens(atom).has("shrink-0")).toBe(true);
-    }
+    // …and every atom is either UNSHRINKABLE (short, fixed) or CAPPED at the
+    // card width and allowed to ellipse. Anything that is neither is what
+    // pushed content off the edge.
+    const atoms = Array.from(row.children) as HTMLElement[];
+    expect(atoms.length).toBeGreaterThan(0);
+    const escapees = atoms
+      .filter((a) => {
+        const k = tokens(a);
+        const unshrinkable = k.has("shrink-0");
+        const capped = k.has("max-w-full") && k.has("min-w-0");
+        return !unshrinkable && !capped;
+      })
+      .map((a) => a.getAttribute("class"));
+    expect(escapees).toEqual([]);
   });
 
   it("ellipses a long deal chip inside the card instead of overflowing it", () => {
@@ -302,6 +321,37 @@ describe("OrgCreatorsRoster · every card row wraps or ellipses, never clips", (
       .getByRole("button", { name: /^remove /i })
       .closest("div")!;
     expect(tokens(actionRow).has("flex-wrap")).toBe(true);
+  });
+});
+
+/**
+ * INVERTED, 2026-08-26 (owner, 2026-08-20). The card used to carry a
+ * connected-account platform summary — "IG x5 TT x3 … 7 accounts" behind a
+ * "Show connected accounts for <member>" disclosure. It is gone: platform
+ * counts are not what a manager scanning a roster needs, and the assignment
+ * row (phase + UGC deals) took the slot. Rather than delete the coverage, it
+ * is inverted the same way the status block below is — pin that NO
+ * connected-account summary of any kind renders here, so the decluttering
+ * cannot silently regress by someone re-adding one to this surface.
+ */
+describe("OrgCreatorsRoster · the connected-account summary is gone from the card", () => {
+  it("renders no accounts disclosure, however many accounts the member has", () => {
+    // The fixture member carries seven accounts across four platforms.
+    renderRoster();
+    expect(
+      screen.queryByRole("button", { name: /show connected accounts for/i }),
+    ).toBeNull();
+    for (const card of cards()) {
+      expect(card.textContent).not.toMatch(/\d+\s*accounts?/i);
+    }
+  });
+
+  it("renders no per-platform @handle chips on the card", () => {
+    renderRoster();
+    for (const card of cards()) {
+      expect(card.textContent).not.toContain("insta_handle_number_0");
+      expect(card.textContent).not.toContain("tiktok_handle_number_0");
+    }
   });
 });
 

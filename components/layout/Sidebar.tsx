@@ -1305,7 +1305,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                   )}
                 >
                   {creatorSaving ? (
-                    <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={18} className="relative z-10 shrink-0 text-themed-dim" />
+                    <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} className="relative z-10 shrink-0 text-themed-dim" />
                   ) : (
                     <Clapperboard
                       className="relative z-10 h-4 w-4 shrink-0 text-themed-dim transition-colors duration-state ease-state group-hover:text-themed-muted"
