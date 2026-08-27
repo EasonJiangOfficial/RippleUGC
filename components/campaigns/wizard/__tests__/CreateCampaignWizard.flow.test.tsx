@@ -212,7 +212,7 @@ async function chooseFulfilment(
   user: ReturnType<typeof userEvent.setup>,
   which: "normal" | "boosted" = "normal",
 ) {
-  await screen.findByRole("heading", { name: /choose your campaign type/i });
+  await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
   const radioName =
     which === "normal" ? /normal: auto-posting/i : /boosted: auto-posting and auto-warmup/i;
   if (which === "boosted") {
@@ -233,6 +233,14 @@ describe("CreateCampaignWizard · driver flow", () => {
 
   it("starts on Step 1 (fulfilment choice) with no Back, then Step 2 (create) blocks advancing without a created campaign", async () => {
     render(<CreateCampaignWizardPage />);
+    const user = userEvent.setup();
+    await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
+    // Nothing to go back to on step 1.
+    expect(screen.queryByRole("button", { name: /^back$/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /continue/i })).toBeDisabled();
+
+    await chooseFulfilment(user, "normal");
+
     await screen.findByRole("heading", { name: /create your UGC deal/i });
     // No campaign was created, so no configuration step is rendered.
     expect(
@@ -248,9 +256,15 @@ describe("CreateCampaignWizard · driver flow", () => {
     render(<CreateCampaignWizardPage />);
     const user = userEvent.setup();
 
-    // ── Step 1: create ────────────────────────────────────────────────
+    // ── Step 1: fulfilment ─────────────────────────────────────────────
+    await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
+    expect(screen.getByText(/1\/7/)).toBeInTheDocument();
+    await chooseFulfilment(user, "normal");
+
+    // ── Step 2: create ────────────────────────────────────────────────
     await screen.findByRole("heading", { name: /create your UGC deal/i });
-    await user.type(screen.getByLabelText(/UGC deal name/i), "Study");
+    expect(screen.getByText(/2\/7/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText(/UGC Deal name/i), "Study");
     await user.click(screen.getByRole("button", { name: /create UGC deal/i }));
 
     // ── Step 3: hashtags → PATCH ──────────────────────────────────────
@@ -281,23 +295,23 @@ describe("CreateCampaignWizard · driver flow", () => {
     await user.click(screen.getByRole("button", { name: /^back$/i })); // → step 3 hashtags
     await screen.findByRole("heading", { name: /default hashtags/i });
     await user.click(screen.getByRole("button", { name: /^back$/i })); // → step 2 create
-    await screen.findByRole("heading", { name: /create your campaign/i });
+    await screen.findByRole("heading", { name: /create your UGC deal/i });
     // The typed name survived the round trip (campaign is the source of truth
     // once created).
-    expect(screen.getByLabelText(/campaign name/i)).toHaveValue("Study");
+    expect(screen.getByLabelText(/UGC Deal name/i)).toHaveValue("Study");
     await user.click(screen.getByRole("button", { name: /^back$/i })); // → step 1 fulfilment
-    await screen.findByRole("heading", { name: /choose your campaign type/i });
+    await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
     expect(screen.getByRole("radio", { name: /normal: auto-posting/i })).toBeChecked();
 
     // Forward again through the whole wizard (unchanged values → no extra
     // PATCH), re-clicking Continue past the campaign name (unchanged, so
     // Continue does not re-POST) through to review.
     await user.click(screen.getByRole("button", { name: /continue/i })); // fulfilment → create
-    await screen.findByRole("heading", { name: /create your campaign/i });
+    await screen.findByRole("heading", { name: /create your UGC deal/i });
     // Campaign already exists here (revisit) — the button reads "Continue",
     // not "Create campaign", and unchanged name/color PATCHes nothing.
     expect(
-      screen.queryByRole("button", { name: /^create campaign$/i }),
+      screen.queryByRole("button", { name: /^create UGC deal$/i }),
     ).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /default hashtags/i });
@@ -346,6 +360,8 @@ describe("CreateCampaignWizard · driver flow", () => {
 
   it("Cancel before anything is created leaves straight to /campaigns (no confirm, no writes)", async () => {
     render(<CreateCampaignWizardPage />);
+    const user = userEvent.setup();
+    await chooseFulfilment(user, "normal");
     await screen.findByRole("heading", { name: /create your UGC deal/i });
     await userEvent.click(screen.getByRole("button", { name: /back to UGC deals/i }));
     expect(pushSpy).toHaveBeenCalledWith("/campaigns");
@@ -361,9 +377,9 @@ async function walkToReview(
   which: "normal" | "boosted" = "normal",
 ) {
   await chooseFulfilment(user, which);
-  await screen.findByRole("heading", { name: /create your campaign/i });
-  await user.type(screen.getByLabelText(/campaign name/i), "Study");
-  await user.click(screen.getByRole("button", { name: /create campaign/i }));
+  await screen.findByRole("heading", { name: /create your UGC deal/i });
+  await user.type(screen.getByLabelText(/UGC Deal name/i), "Study");
+  await user.click(screen.getByRole("button", { name: /create UGC deal/i }));
   await screen.findByRole("heading", { name: /default hashtags/i });
   await user.click(screen.getByRole("button", { name: /continue/i }));
   await screen.findByRole("heading", { name: /daily video limit/i });
@@ -393,7 +409,7 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
   it("fulfilment choice renders as Step 1: Continue disabled until chosen, and explains the two rails in the owner's exact words", async () => {
     installFetch("PRO");
     render(<CreateCampaignWizardPage />);
-    await screen.findByRole("heading", { name: /choose your campaign type/i });
+    await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
 
     // Neither radio pre-selected — a silent default would pick one for a
     // creator who never chose, and Normal vs Boosted is a real money decision.
@@ -420,7 +436,7 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
   it("the boosted price shown is read from the rate constants, not a hardcoded literal", async () => {
     installFetch("PRO");
     render(<CreateCampaignWizardPage />);
-    await screen.findByRole("heading", { name: /choose your campaign type/i });
+    await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
 
     const price = await screen.findByTestId("boosted-price");
     // Assert against the CONSTANTS (lib/credits/rates.ts via
@@ -438,7 +454,7 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
   it("a plan that cannot boost (LITE) shows why, and Boosted stays unselectable", async () => {
     installFetch("LITE");
     render(<CreateCampaignWizardPage />);
-    await screen.findByRole("heading", { name: /choose your campaign type/i });
+    await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
 
     expect(await screen.findByTestId("boosted-ineligible")).toBeInTheDocument();
     expect(
@@ -452,7 +468,7 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
     render(<CreateCampaignWizardPage />);
     await walkToReview(user, "boosted");
 
-    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
 
     await waitFor(() => expect(pushSpy).toHaveBeenCalledWith("/campaigns/new1"));
     const boostCalls = calls.filter(
@@ -467,10 +483,10 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
     render(<CreateCampaignWizardPage />);
     await chooseFulfilment(user, "boosted");
 
-    await screen.findByRole("heading", { name: /create your campaign/i });
+    await screen.findByRole("heading", { name: /create your UGC deal/i });
     await user.click(screen.getByRole("button", { name: /^back$/i }));
 
-    await screen.findByRole("heading", { name: /choose your campaign type/i });
+    await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
     expect(
       screen.getByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
     ).toBeChecked();
@@ -483,7 +499,7 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
     await walkToReview(user, "boosted");
 
     expect(screen.queryByText("accounts-continue")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
     await waitFor(() => expect(pushSpy).toHaveBeenCalledWith("/campaigns/new1"));
     expect(
       calls.filter((c) => c.url === "/api/creator/partner-call" && c.method === "POST"),
@@ -507,7 +523,7 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
     const user = userEvent.setup();
     render(<CreateCampaignWizardPage />);
     await walkToReview(user, "boosted");
-    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
     expect(
       await screen.findByText(/book a partner call for this campaign before boosting/i),
     ).toBeInTheDocument();
@@ -525,7 +541,7 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
     render(<CreateCampaignWizardPage />);
     await walkToReview(user, "boosted");
 
-    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
 
     // Mid-flight: the boost POST hasn't resolved yet — Back must be disabled,
     // never clickable, so a click here cannot race a second Finish and risk

@@ -261,7 +261,7 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
 
     render(<CreateCampaignWizardPage />);
 
-    await screen.findByRole("heading", { name: /create your UGC deal/i });
+    await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
     expect(rawDraft()).toBeNull();
     // After clearing, it fell through to the (unlimited) cap check.
     expect(calls.some((c) => c.url === "/api/campaigns/limit")).toBe(true);
@@ -289,7 +289,7 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     render(<CreateCampaignWizardPage />);
     await screen.findByRole("heading", { name: /review & finish/i });
 
-    expect(screen.getByRole("button", { name: /go to campaign/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /go to UGC deal/i })).toBeDisabled();
     expect(screen.queryByTestId("fulfilment-choice")).not.toBeInTheDocument();
   });
 
@@ -375,8 +375,9 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     render(<CreateCampaignWizardPage />);
 
     // A brand-linked row is not a create-your-own draft — clear it and start
-    // fresh at Step 1 (this guards the parsed.brandId === null resume gate).
-    await screen.findByRole("heading", { name: /create your UGC deal/i });
+    // fresh at Step 1 / fulfilment (this guards the parsed.brandId === null
+    // resume gate).
+    await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
     expect(rawDraft()).toBeNull();
     expect(calls.some((c) => c.url === "/api/campaigns/limit")).toBe(true);
   });
@@ -439,7 +440,7 @@ describe("CreateCampaignWizard · resume on refresh (owner, 2026-08-14)", () => 
 
     render(<CreateCampaignWizardPage />);
 
-    await screen.findByRole("heading", { name: /choose your campaign type/i });
+    await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
     expect(
       screen.getByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
     ).toBeChecked();
@@ -457,15 +458,15 @@ describe("CreateCampaignWizard · resume on refresh (owner, 2026-08-14)", () => 
 
     render(<CreateCampaignWizardPage />);
 
-    await screen.findByRole("heading", { name: /create your campaign/i });
-    expect(screen.getByLabelText(/campaign name/i)).toHaveValue("Half Typed");
+    await screen.findByRole("heading", { name: /create your UGC deal/i });
+    expect(screen.getByLabelText(/UGC Deal name/i)).toHaveValue("Half Typed");
     expect(
       screen.getByRole("button", { name: /use color #10b981/i }),
     ).toBeInTheDocument();
 
     // The resumed draft still creates correctly from here.
     await userEvent.click(
-      screen.getByRole("button", { name: /create campaign/i }),
+      screen.getByRole("button", { name: /create UGC deal/i }),
     );
     await waitFor(() =>
       expect(
@@ -480,8 +481,8 @@ describe("CreateCampaignWizard · resume on refresh (owner, 2026-08-14)", () => 
 
     render(<CreateCampaignWizardPage />);
 
-    await screen.findByRole("heading", { name: /campaign limit reached/i });
-    expect(screen.queryByLabelText(/campaign name/i)).not.toBeInTheDocument();
+    await screen.findByRole("heading", { name: /UGC Deal limit reached/i });
+    expect(screen.queryByLabelText(/UGC Deal name/i)).not.toBeInTheDocument();
   });
 
   it("Cancel from a PRE-creation draft clears it — the next visit does not resume a ghost", async () => {
@@ -489,10 +490,10 @@ describe("CreateCampaignWizard · resume on refresh (owner, 2026-08-14)", () => 
     installFetch();
 
     render(<CreateCampaignWizardPage />);
-    await screen.findByRole("heading", { name: /choose your campaign type/i });
+    await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
 
     await userEvent.click(
-      screen.getByRole("button", { name: /back to campaigns/i }),
+      screen.getByRole("button", { name: /back to UGC deals/i }),
     );
     expect(pushSpy).toHaveBeenCalledWith("/campaigns");
     expect(rawDraft()).toBeNull();
@@ -563,7 +564,7 @@ describe("CreateCampaignWizard · resume on refresh (owner, 2026-08-14)", () => 
 
     render(<CreateCampaignWizardPage />);
     await screen.findByRole("heading", { name: /review & finish/i });
-    await userEvent.click(screen.getByRole("button", { name: /go to campaign/i }));
+    await userEvent.click(screen.getByRole("button", { name: /go to UGC deal/i }));
 
     await waitFor(() =>
       expect(pushSpy).toHaveBeenCalledWith("/campaigns/existing1"),

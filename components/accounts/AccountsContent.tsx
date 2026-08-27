@@ -72,6 +72,7 @@ import {
   shouldStopFeedPoll,
 } from "@/lib/oauth-connect-helpers";
 import { formatHandle } from "@/lib/platform-display";
+import { BOOSTED_EMPTY_ACCOUNTS_COPY } from "@/lib/creator/partner-call";
 import {
   PLATFORM_LABELS,
   platformLabel,
@@ -217,6 +218,10 @@ export function shouldShowReconnectButton(
   account: Pick<ConnectedAccount, "tokenExpired"> &
     Partial<Pick<ConnectedAccount, "provider">>,
 ): boolean {
+  // A PARTNER handle has no creator-held credential at all — the Ripple
+  // partner attaches and runs it. Telling the creator to "reconnect" one is a
+  // permanent, unactionable banner. Never offer it.
+  if (isPartnerManagedAccount(account)) return false;
   // ONE reason to reconnect: the stored credential is dead
   // (lib/accounts/token-expired.ts). There used to be a second,
   // `needsProviderReconnect`, meaning "stored against an aggregator other
@@ -1304,13 +1309,28 @@ export function AccountsContent({
               className="mx-auto h-5 w-5 text-themed-dim"
               aria-hidden="true"
             />
-            <p className="mt-3 text-body-sm font-medium text-themed">
-              No accounts connected yet
-            </p>
-            <p className="mx-auto mt-1.5 max-w-sm text-caption leading-relaxed text-themed-muted">
-              Connect Instagram, TikTok, YouTube or Facebook and Ripple can
-              schedule and publish to them for you.
-            </p>
+            {/* A creator whose every deal is boosted never connects a handle
+                themselves — the Ripple partner attaches them after the call —
+                so "Connect an account to get started" is an instruction they
+                cannot follow. */}
+            {allCampaignsBoosted ? (
+              <p
+                data-testid="boosted-accounts-empty"
+                className="mx-auto mt-3 max-w-sm text-body-sm font-medium leading-relaxed text-themed"
+              >
+                {BOOSTED_EMPTY_ACCOUNTS_COPY}
+              </p>
+            ) : (
+              <>
+                <p className="mt-3 text-body-sm font-medium text-themed">
+                  No accounts connected yet
+                </p>
+                <p className="mx-auto mt-1.5 max-w-sm text-caption leading-relaxed text-themed-muted">
+                  Connect Instagram, TikTok, YouTube or Facebook and Ripple can
+                  schedule and publish to them for you.
+                </p>
+              </>
+            )}
           </div>
         ) : (
           accounts.map((account, i) => (
@@ -1324,7 +1344,10 @@ export function AccountsContent({
               animate={{ opacity: 1, scale: 1 }}
               transition={{ delay: i * 0.1 }}
             >
-              <Card className="flex h-full flex-col p-4">
+              <Card
+                className="flex h-full flex-col p-4"
+                data-testid={`account-card-${account.id}`}
+              >
                 {(() => {
                   const platform = account.platform.toUpperCase();
                   // Was `charAt(0) + slice(1).toLowerCase()`, which rendered
@@ -1477,6 +1500,14 @@ export function AccountsContent({
                             reconnect belongs in shouldShowReconnectButton,
                             where both halves read it. */}
                         <div className="ml-auto flex shrink-0 flex-col items-end gap-1">
+                          {/* A PARTNER handle has no creator-held credential,
+                              so none of the token badges below can ever be
+                              true of it. Say who runs it instead. */}
+                          {isPartnerManagedAccount(account) && (
+                            <Badge variant="default">
+                              Managed by the Ripple team
+                            </Badge>
+                          )}
                           {shouldShowReconnectButton(account) && (
                             /* The pulse is gone: a badge that throbs is
                                decoration, and the word plus the danger plate
@@ -1497,7 +1528,8 @@ export function AccountsContent({
                               {reconnectBadgeLabel(account.provider)}
                             </Badge>
                           )}
-                          {!shouldShowReconnectButton(account) &&
+                          {!isPartnerManagedAccount(account) &&
+                            !shouldShowReconnectButton(account) &&
                             account.tokenExpiresInDays !== null &&
                             account.tokenExpiresInDays < 7 &&
                             // TikTok's 24h tokens always read as "expires in
@@ -1508,7 +1540,8 @@ export function AccountsContent({
                                 Expires in {account.tokenExpiresInDays}d
                               </Badge>
                             )}
-                          {!shouldShowReconnectButton(account) &&
+                          {!isPartnerManagedAccount(account) &&
+                            !shouldShowReconnectButton(account) &&
                             (account.tokenExpiresInDays === null ||
                               account.tokenExpiresInDays >= 7 ||
                               account.platform.toUpperCase() === "TIKTOK") && (
@@ -1559,19 +1592,28 @@ export function AccountsContent({
                     <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
                     UGC Deal
                   </label>
-                  <select
-                    aria-label="UGC Deal"
-                    value={account.campaignId ?? ""}
-                    onChange={(e) => handleCampaignChange(account.id, e.target.value)}
-                    className="glass-input h-11 w-full px-2.5 text-control focus:outline-none sm:h-9"
-                  >
-                    <option value="">No UGC deal</option>
-                    {campaigns.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
+                  {/* Partner handles are admin-bound: the Ripple team decides
+                      which UGC Deal they post for, so the creator gets the
+                      fact, not a picker that cannot be honoured. */}
+                  {isPartnerManagedAccount(account) ? (
+                    <p className="text-body-sm text-themed">
+                      {account.campaign?.name ?? "Assigned by the Ripple team"}
+                    </p>
+                  ) : (
+                    <select
+                      aria-label="UGC Deal"
+                      value={account.campaignId ?? ""}
+                      onChange={(e) => handleCampaignChange(account.id, e.target.value)}
+                      className="glass-input h-11 w-full px-2.5 text-control focus:outline-none sm:h-9"
+                    >
+                      <option value="">No UGC deal</option>
+                      {campaigns.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
 
 
@@ -1655,6 +1697,10 @@ export function AccountsContent({
                       first" — an instruction the UI did not let you follow.
                       Healthy accounts are unchanged: they show Disconnect
                       alone, exactly as before. */}
+                  {/* Nothing here is the creator's to do on a partner handle:
+                      they hold no credential to reconnect, and cannot detach
+                      what an admin attached. */}
+                  {!isPartnerManagedAccount(account) && (
                   <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
                     {shouldShowReconnectButton(account) && (
                       /* The one filled accent a card ever shows, and only when
@@ -1693,6 +1739,7 @@ export function AccountsContent({
                       Disconnect
                     </Button>
                   </div>
+                  )}
                 </div>
               </Card>
             </motion.div>
