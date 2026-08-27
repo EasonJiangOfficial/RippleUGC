@@ -19,7 +19,10 @@ import {
   PartnerCallCardView,
   type PartnerCallStatus,
 } from "@/components/creator/PartnerCallCard";
-import { PARTNER_CALL_SELF_ATTESTED_NOTE } from "@/lib/creator/partner-call";
+import {
+  PARTNER_CALL_PARTNER_MARKS_COPY,
+  PARTNER_CALL_SELF_ATTESTED_NOTE,
+} from "@/lib/creator/partner-call";
 
 vi.mock("@/lib/toast-context", () => ({
   useToast: () => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }),
@@ -45,10 +48,7 @@ function view(over: Partial<React.ComponentProps<typeof PartnerCallCardView>> = 
       status={status()}
       isLoading={false}
       loadFailed={false}
-      isSaving={false}
       onReload={vi.fn()}
-      onAttest={vi.fn()}
-      onUndoAttest={vi.fn()}
       {...over}
     />,
   );
@@ -84,35 +84,31 @@ describe("PartnerCallCardView — the unbooked state", () => {
     expect(link).toHaveAttribute("href", BOOKING_URL);
     expect(link).toHaveAttribute("target", "_blank");
     expect(link).toHaveAttribute("rel", expect.stringContaining("noopener"));
-    expect(screen.getByTestId("partner-call-attest")).toBeInTheDocument();
+    // ⛔ RE-EXPRESSED 2026-08-26: there is no attest button any more. Owner:
+    // *"on the creator side you cant mark the call as booked from creator
+    // side, the admin partner can only do that"*.
+    expect(screen.queryByTestId("partner-call-attest")).toBeNull();
   });
 
-  it("says out loud that opening the calendar does not tick the step off", () => {
-    // The whole honesty argument in one sentence: the marker is a claim the
-    // creator makes, not something inferred from a click.
+  it("says out loud that the PARTNER marks the call, not the creator", () => {
     view();
     expect(
-      screen.getByText(/Opening the calendar doesn't tick this off/i),
-    ).toBeInTheDocument();
+      screen.getByTestId("partner-call-partner-marks").textContent,
+    ).toBe(PARTNER_CALL_PARTNER_MARKS_COPY);
   });
 
-  it("clicking the booking LINK does not attest", () => {
-    const onAttest = vi.fn();
-    view({ onAttest });
-    fireEvent.click(screen.getByTestId("partner-call-book-link"));
-    expect(onAttest).not.toHaveBeenCalled();
-  });
-
-  it("clicking the attestation button attests", () => {
-    const onAttest = vi.fn();
-    view({ onAttest });
-    fireEvent.click(screen.getByTestId("partner-call-attest"));
-    expect(onAttest).toHaveBeenCalledTimes(1);
+  it("offers no creator-side way to tick the call off", () => {
+    view();
+    // The booking link is the ONLY action on this state.
+    expect(screen.getByTestId("partner-call-book-link")).toBeInTheDocument();
+    expect(screen.queryByTestId("partner-call-attest")).toBeNull();
+    expect(screen.queryByTestId("partner-call-undo")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 });
 
 describe("PartnerCallCardView — the attested state never claims verification", () => {
-  it("renders the server's self-attested caveat verbatim", () => {
+  it("renders the server's booked caveat verbatim", () => {
     view({
       status: status({
         satisfied: true,
@@ -122,18 +118,18 @@ describe("PartnerCallCardView — the attested state never claims verification",
     });
     expect(screen.getByTestId("partner-call-attested")).toBeInTheDocument();
     expect(screen.getByText(PARTNER_CALL_SELF_ATTESTED_NOTE)).toBeInTheDocument();
-    // The heading attributes the claim to the creator, not to us.
-    expect(screen.getByText(/You said you've booked your call/i)).toBeInTheDocument();
+    // The heading no longer attributes the claim to the creator.
+    expect(screen.getByText(/Your partner call is marked as booked/i)).toBeInTheDocument();
+    expect(screen.queryByText(/You said you've booked/i)).toBeNull();
   });
 
-  it("offers an undo, so a mis-tap is not permanent", () => {
-    const onUndoAttest = vi.fn();
-    view({
-      status: status({ satisfied: true, satisfiedBy: "self-attested" }),
-      onUndoAttest,
-    });
-    fireEvent.click(screen.getByTestId("partner-call-undo"));
-    expect(onUndoAttest).toHaveBeenCalledTimes(1);
+  // RE-EXPRESSED, not deleted. The undo was the creator taking their own
+  // attestation back. There is no creator attestation to take back now, so the
+  // invariant became "the booked state offers the creator no write at all".
+  it("offers the creator no undo, because they did not set it", () => {
+    view({ status: status({ satisfied: true, satisfiedBy: "self-attested" }) });
+    expect(screen.queryByTestId("partner-call-undo")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("the ALREADY-ATTACHED state explains itself instead of vanishing", () => {
@@ -187,53 +183,26 @@ describe("PartnerCallCard — container", () => {
     await waitFor(() => expect(container.firstChild).toBeNull());
   });
 
-  it("POSTs the attestation with no body and no query", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(res(status()))
-      .mockResolvedValueOnce(
-        res(status({ satisfied: true, satisfiedBy: "self-attested" })),
-      );
-    vi.stubGlobal("fetch", fetchMock);
-
-    render(<PartnerCallCard />);
-    await waitFor(() =>
-      expect(screen.getByTestId("partner-call-attest")).toBeInTheDocument(),
-    );
-    fireEvent.click(screen.getByTestId("partner-call-attest"));
-
-    await waitFor(() =>
-      expect(screen.getByTestId("partner-call-attested")).toBeInTheDocument(),
-    );
-    expect(fetchMock).toHaveBeenLastCalledWith("/api/creator/partner-call", {
-      method: "POST",
-    });
-  });
-
-  it("the undo sends the explicit confirm token", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        res(status({ satisfied: true, satisfiedBy: "self-attested" })),
-      )
-      .mockResolvedValueOnce(res(status()));
-    vi.stubGlobal("fetch", fetchMock);
-
-    render(<PartnerCallCard />);
-    await waitFor(() =>
-      expect(screen.getByTestId("partner-call-undo")).toBeInTheDocument(),
-    );
-    fireEvent.click(screen.getByTestId("partner-call-undo"));
-
-    await waitFor(() =>
-      expect(screen.getByTestId("partner-call-book-link")).toBeInTheDocument(),
-    );
-    expect(fetchMock).toHaveBeenLastCalledWith(
-      "/api/creator/partner-call",
-      expect.objectContaining({
-        method: "DELETE",
-        body: JSON.stringify({ confirm: "NOT_BOOKED" }),
-      }),
-    );
+  // RE-EXPRESSED 2026-08-26. These two used to prove the container POSTed the
+  // attestation and DELETEd the undo. The container issues neither now, and
+  // that is the property worth pinning: this card is READ-ONLY against the
+  // partner-call API, so a creator session can never write the marker even if
+  // the route gate were misconfigured.
+  it("never writes to the partner-call API, on any state", async () => {
+    for (const s of [
+      status(),
+      status({ satisfied: true, satisfiedBy: "self-attested" }),
+      status({ satisfied: true, satisfiedBy: "accounts-already-attached" }),
+    ]) {
+      const fetchMock = vi.fn().mockResolvedValue(res(s));
+      vi.stubGlobal("fetch", fetchMock);
+      const { unmount } = render(<PartnerCallCard />);
+      await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+      for (const call of fetchMock.mock.calls) {
+        const init = call[1] as { method?: string } | undefined;
+        expect(init?.method ?? "GET").toBe("GET");
+      }
+      unmount();
+    }
   });
 });

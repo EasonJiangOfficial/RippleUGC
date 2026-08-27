@@ -43,6 +43,8 @@ import AdminSystemHealthTab from "./components/AdminSystemHealthTab";
 import AdminEditJobQueue from "./components/AdminEditJobQueue";
 import AdminBoostedAccountsTab from "./components/AdminBoostedAccountsTab";
 import AdminPartnerCallsTab from "./components/AdminPartnerCallsTab";
+import { AdminAdminsTab } from "./components/AdminAdminsTab";
+import { scopedAdminTabs } from "@/lib/admin/capabilities";
 import AdminEditorsTab from "./components/AdminEditorsTab";
 import AdminEditorCourseTab from "./components/AdminEditorCourseTab";
 import AdminEditorRoadmapTab from "./components/AdminEditorRoadmapTab";
@@ -60,6 +62,19 @@ import {
 export default function AdminPage() {
   const { data: sessionData } = useSession();
   const currentUserId = (sessionData?.user as { id?: string } | undefined)?.id ?? null;
+  // ── SCOPED ADMINS (owner 2026-08-26) ────────────────────────────────────
+  // A partner account is not a full admin and must not be shown forty tabs it
+  // would only get a 403 from. VISIBILITY ONLY: every route behind every tab
+  // re-checks with `requireAdmin(...)`, so this is usability, not security.
+  const sessionAdminRole =
+    (sessionData?.user as { adminRole?: string } | undefined)?.adminRole ?? null;
+  const isFullAdmin = sessionAdminRole === "ADMIN";
+  const allowedTabs = isFullAdmin
+    ? null
+    : scopedAdminTabs(
+        (sessionData?.user as { adminCapabilities?: unknown } | undefined)
+          ?.adminCapabilities,
+      );
   const [authenticated, setAuthenticated] = useState(false);
   const [password, setPassword] = useState("");
   const [authError, setAuthError] = useState("");
@@ -74,6 +89,12 @@ export default function AdminPage() {
   // bounce the user back to Stats. The hook owns the allowlist + history
   // strategy (router.replace, not push) — see lib/hooks/useAdminTab.ts.
   const [activeTab, setActiveTab] = useAdminTab();
+  // A scoped admin's default tab is the first one they can actually use.
+  // Without this they land on Stats and watch it 403 forever.
+  const effectiveTab =
+    allowedTabs && !allowedTabs.includes(activeTab)
+      ? ((allowedTabs[0] as typeof activeTab | undefined) ?? activeTab)
+      : activeTab;
 
   // Usage tracker
   const [usageData, setUsageData] = useState<UsageData | null>(null);
@@ -577,10 +598,10 @@ export default function AdminPage() {
   }, [stats]);
 
   useEffect(() => {
-    if (authenticated && activeTab === "manage") {
+    if (authenticated && effectiveTab === "manage") {
       loadCreatorList();
     }
-  }, [authenticated, activeTab, loadCreatorList]);
+  }, [authenticated, effectiveTab, loadCreatorList]);
 
   // ─── Password gate ─────────────────────────────────────────────────────────
 
@@ -655,6 +676,7 @@ export default function AdminPage() {
     // Beside Boosted Accounts on purpose: a row in the partner-call queue is
     // resolved by attaching an account on that tab.
     { id: "partner-calls", label: "Partner Calls", icon: PhoneCall },
+    { id: "admins", label: "Admins", icon: Shield },
     { id: "settings", label: "Settings", icon: Settings },
     { id: "referrals", label: "Referrals", icon: Gift },
     { id: "costs", label: "Costs", icon: DollarSign },
@@ -704,6 +726,10 @@ export default function AdminPage() {
     { id: "edit-jobs", label: "Edit jobs", icon: Film },
   ];
 
+  const visibleNavItems = allowedTabs
+    ? navItems.filter((item) => allowedTabs.includes(item.id))
+    : navItems;
+
   const handleSelectTab: (next: typeof activeTab) => void = (next) => {
     setActiveTab(next);
   };
@@ -731,13 +757,13 @@ export default function AdminPage() {
             viewports. Replaces the old `flex-wrap` row that overflowed at
             1024px and produced jagged double-rows at 1280px. */}
         <AdminNav
-          items={navItems}
-          activeTab={activeTab}
+          items={visibleNavItems}
+          activeTab={effectiveTab}
           onSelect={handleSelectTab}
         />
 
         <AnimatePresence mode="wait">
-          {activeTab === "manage" ? (
+          {effectiveTab === "manage" ? (
             <AdminManageTab
               stats={stats}
               deletingId={deletingId}
@@ -759,7 +785,7 @@ export default function AdminPage() {
               onCreateBrand={handleCreateBrand}
               onLoadStats={loadStats}
             />
-          ) : activeTab === "stats" ? (
+          ) : effectiveTab === "stats" ? (
             <AdminStatsTab
               stats={stats}
               usageData={usageData}
@@ -776,23 +802,25 @@ export default function AdminPage() {
               onToggleAdminRole={handleToggleAdminRole}
               onToggleOnboarding={handleToggleOnboarding}
             />
-          ) : activeTab === "campaigns" ? (
+          ) : effectiveTab === "campaigns" ? (
             <AdminCampaignsTab />
-          ) : activeTab === "editors" ? (
+          ) : effectiveTab === "editors" ? (
             <AdminEditorsTab />
-          ) : activeTab === "editor-course" ? (
+          ) : effectiveTab === "editor-course" ? (
             <AdminEditorCourseTab />
-          ) : activeTab === "editor-roadmap" ? (
+          ) : effectiveTab === "editor-roadmap" ? (
             <AdminEditorRoadmapTab />
-          ) : activeTab === "creator-roadmap" ? (
+          ) : effectiveTab === "creator-roadmap" ? (
             <AdminCreatorRoadmapTab />
-          ) : activeTab === "editor-resources" ? (
+          ) : effectiveTab === "editor-resources" ? (
             <AdminEditorResourcesTab />
-          ) : activeTab === "boosted-accounts" ? (
+          ) : effectiveTab === "boosted-accounts" ? (
             <AdminBoostedAccountsTab />
-          ) : activeTab === "partner-calls" ? (
+          ) : effectiveTab === "partner-calls" ? (
             <AdminPartnerCallsTab />
-          ) : activeTab === "settings" ? (
+          ) : effectiveTab === "admins" ? (
+            <AdminAdminsTab />
+          ) : effectiveTab === "settings" ? (
             <>
               <AdminSettingsTab
                 settingsForm={settingsForm}
@@ -809,19 +837,19 @@ export default function AdminPage() {
                 <AdminPayoutTreasuryCard />
               </div>
             </>
-          ) : activeTab === "referrals" ? (
+          ) : effectiveTab === "referrals" ? (
             <AdminReferralsTab />
-          ) : activeTab === "costs" ? (
+          ) : effectiveTab === "costs" ? (
             <AdminCostsTab />
-          ) : activeTab === "invoices" ? (
+          ) : effectiveTab === "invoices" ? (
             <AdminInvoicesTab />
-          ) : activeTab === "inspiration-content" ? (
+          ) : effectiveTab === "inspiration-content" ? (
             <AdminInspirationTab />
-          ) : activeTab === "portfolio-builder" ? (
+          ) : effectiveTab === "portfolio-builder" ? (
             <AdminPortfolioBuilderTab />
-          ) : activeTab === "system-health" ? (
+          ) : effectiveTab === "system-health" ? (
             <AdminSystemHealthTab />
-          ) : activeTab === "edit-jobs" ? (
+          ) : effectiveTab === "edit-jobs" ? (
             <AdminEditJobQueue />
           ) : null}
         </AnimatePresence>

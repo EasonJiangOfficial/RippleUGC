@@ -33,6 +33,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireSession: vi.fn(),
+  requireAdmin: vi.fn(),
   prisma: {
     user: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     campaign: { count: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
@@ -41,6 +42,13 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/session", () => ({ requireSession: () => mocks.requireSession() }));
+// POST/DELETE moved behind the PARTNER_CALLS capability (owner 2026-08-26).
+// These cases are about the DOMAIN semantics of the marker, not about who may
+// set it, so the gate is stubbed OPEN here and the refusal itself is pinned in
+// __tests__/admin-capabilities/partner-call-creator-refused.test.ts.
+vi.mock("@/lib/admin-auth", () => ({
+  requireAdmin: () => mocks.requireAdmin(),
+}));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/site-settings", () => ({
   getPartnerCallBookingUrl: () => mocks.getPartnerCallBookingUrl(),
@@ -69,6 +77,7 @@ interface FixtureCampaign {
  * once is STILL gated on a campaign that call never covered.
  */
 function seed(campaigns: FixtureCampaign[], userBookedAt: Date | null) {
+  mocks.requireAdmin.mockResolvedValue({ userId: "partner-1", error: null });
   mocks.requireSession.mockResolvedValue({ userId: USER_ID, error: null });
   mocks.prisma.user.findUnique.mockResolvedValue({ partnerCallBookedAt: userBookedAt });
   mocks.getPartnerCallBookingUrl.mockResolvedValue(BOOKING_URL);

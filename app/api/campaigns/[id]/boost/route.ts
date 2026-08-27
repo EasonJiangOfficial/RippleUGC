@@ -45,6 +45,8 @@ import { NextResponse } from "next/server";
 
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
+import { requireAdmin } from "@/lib/admin-auth";
+import { prisma } from "@/lib/prisma";
 import {
   boostCampaign,
   previewCampaignBoost,
@@ -62,7 +64,6 @@ type Params = { params: Promise<{ id: string }> };
 const REFUSAL_STATUS: Record<BoostRefusalReason, number> = {
   NOT_FOUND: 404,
   PLAN_NOT_ELIGIBLE: 403,
-  JOINED_REPLICA: 403,
   ARCHIVED: 409,
   INSUFFICIENT_CREDITS: 402,
   CREDITS_HALTED: 503,
@@ -102,7 +103,6 @@ const REFUSAL_STATUS: Record<BoostRefusalReason, number> = {
 const REFUSAL_IS_UPGRADEABLE: Record<BoostRefusalReason, boolean> = {
   NOT_FOUND: false,
   PLAN_NOT_ELIGIBLE: true,
-  JOINED_REPLICA: false,
   ARCHIVED: false,
   INSUFFICIENT_CREDITS: false,
   CREDITS_HALTED: false,
@@ -160,12 +160,52 @@ export async function POST(_req: Request, { params }: Params) {
   return NextResponse.json(result);
 }
 
+/**
+ * ⛔ BOOSTING IS ONE-WAY FOR A CREATOR (owner 2026-08-26).
+ *
+ * Verbatim: *"and for the boosted campaigns you shouldnt be able to revert it
+ * to normal"*. This verb used to sit behind `requireCreatorWithPlan()` and was
+ * the creator's own turn-off button. It now answers only to a FULL admin or a
+ * scoped admin holding BOOSTED_CAMPAIGNS (lib/admin/capabilities.ts), which
+ * keeps an operational way back for when a partner engagement genuinely ends
+ * without leaving a self-serve one.
+ *
+ * ⚠️ This is NOT the only writer of NORMAL, and the other one must keep
+ * working: `runBoostedCampaignCharges()` takes a deal off the partner rail
+ * when the creator cannot pay for it, and is untouched by this change. It has
+ * to stay, or the owner keeps paying a partner for a deal nobody funds.
+ *
+ * `unboostCampaign` is scoped by the OWNER's userId, never the caller's, so
+ * the owner is resolved from the deal first. A caller who is not an admin gets
+ * a readable 403, not a 500 and not a silent no-op.
+ */
 export async function DELETE(_req: Request, { params }: Params) {
-  const { userId, error } = await requireCreatorWithPlan();
-  if (error) return error;
+  const { error } = await requireAdmin("BOOSTED_CAMPAIGNS");
+  if (error) {
+    // 401 (no session at all) passes through unchanged; a 403 gets the reason
+    // a creator actually needs to read.
+    if (error.status !== 403) return error;
+    return NextResponse.json(
+      {
+        error:
+          "Boosting cannot be switched back to normal for this UGC Deal. Contact the team if you need it changed.",
+        reason: "ADMIN_ONLY",
+      },
+      { status: 403 },
+    );
+  }
 
   const { id } = await params;
-  const result = await unboostCampaign({ userId, campaignId: id });
+  // The deal's OWNER, not the admin doing the work.
+  const owner = await prisma.campaign.findUnique({
+    where: { id },
+    select: { userId: true },
+  });
+  if (!owner) {
+    return NextResponse.json({ error: "UGC Deal not found", reason: "NOT_FOUND" }, { status: 404 });
+  }
+
+  const result = await unboostCampaign({ userId: owner.userId, campaignId: id });
 
   if (!result.ok) {
     if (result.reason === "FROZEN_POSTS") {

@@ -40,6 +40,14 @@ vi.mock("@/lib/editor/creator-session", () => ({
 vi.mock("@/lib/admin/impersonation", () => ({
   guardAdminImpersonation: async () => null,
 }));
+// DELETE /boost moved behind the BOOSTED_CAMPAIGNS capability (owner
+// 2026-08-26: *"you shouldnt be able to revert it to normal"*). These cases
+// are about the un-boost DRIVER, not about who may call it, so the gate is
+// stubbed open here. The refusal itself is pinned in
+// __tests__/admin-capabilities/unboost-creator-refused.test.ts.
+vi.mock("@/lib/admin-auth", () => ({
+  requireAdmin: async () => ({ userId: "admin-1", error: null }),
+}));
 
 import { createBoostedFakePrisma } from "@/lib/plan/__tests__/fake-boosted-prisma";
 import {

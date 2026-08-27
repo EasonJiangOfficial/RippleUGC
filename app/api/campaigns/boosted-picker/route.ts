@@ -78,20 +78,29 @@ export async function GET() {
   const entitledCount = boostedCampaignEntitlement(plan, 0, creditMetered);
 
   try {
-    // The creator's OWN, live campaigns — the same population the picker may
-    // choose among. Joined brand/community replicas (masterCampaignId set)
-    // are excluded: they are not the creator's own to boost (mirrors
-    // BoostCampaignPanel's JOINED_REPLICA refusal).
-    const campaigns = await prisma.campaign.findMany({
-      where: { userId, archivedAt: null, masterCampaignId: null },
-      orderBy: { createdAt: "asc" },
-      select: { id: true, name: true, color: true, fulfilment: true },
-    });
+    // The creator's OWN, live campaigns — the population this ONBOARDING
+    // picker offers. Joined brand/community replicas stay out of THIS LIST on
+    // purpose: the picker is the "which of your own deals do you want on the
+    // rail" step. Since 2026-08-26 a joined deal CAN be boosted, just not from
+    // here (its own page, or the join wizard's Step 1).
+    const [campaigns, usedIncluded] = await Promise.all([
+      prisma.campaign.findMany({
+        where: { userId, archivedAt: null, masterCampaignId: null },
+        orderBy: { createdAt: "asc" },
+        select: { id: true, name: true, color: true, fulfilment: true },
+      }),
+      // ⛳ THE LIVE "how many slots are already gone" FIGURE, measured with the
+      // ONE counting predicate so it can never disagree with what the charge
+      // path prices against. Joined boosted deals ARE included here, because
+      // they are billed (BOOSTED_CAMPAIGN_WHERE).
+      prisma.campaign.count({ where: { userId, ...BOOSTED_CAMPAIGN_WHERE } }),
+    ]);
 
     return NextResponse.json({
       available: true,
       eligible: entitledCount > 0,
       entitledCount,
+      usedIncluded,
       campaigns: campaigns.map((c) => ({
         id: c.id,
         name: c.name,
@@ -105,6 +114,7 @@ export async function GET() {
         available: false,
         eligible: false,
         entitledCount: 0,
+        usedIncluded: 0,
         campaigns: [],
       });
     }

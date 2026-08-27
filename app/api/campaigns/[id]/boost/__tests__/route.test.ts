@@ -30,6 +30,19 @@ vi.mock("@/lib/editor/creator-session", () => ({
   requireCreatorWithPlan: () => requireCreatorWithPlanMock(),
 }));
 
+// DELETE moved behind the BOOSTED_CAMPAIGNS capability (owner 2026-08-26:
+// *"you shouldnt be able to revert it to normal"*). These cases are about the
+// route's mapping of driver results to statuses, not about WHO may call it, so
+// the gate is stubbed open. The refusal itself is pinned in
+// __tests__/admin-capabilities/unboost-creator-refused.test.ts.
+vi.mock("@/lib/admin-auth", () => ({
+  requireAdmin: async () => ({ userId: "admin-1", error: null }),
+}));
+// The route resolves the DEAL'S OWNER before calling the driver, never the
+// admin's own id.
+vi.mock("@/lib/prisma", () => ({
+  prisma: { campaign: { findUnique: async () => ({ userId: "u1" }) } },
+}));
 vi.mock("@/lib/admin/impersonation", () => ({
   guardAdminImpersonation: async () => null,
 }));
@@ -257,9 +270,11 @@ describe("DELETE — turning boosting off", () => {
   });
 
   it("⛔ does NOT need the plan — un-boosting must work after a downgrade", async () => {
-    // A creator who dropped to LITE still has to be able to switch off a boost
-    // that is costing the owner $25/month. Gating the OFF switch on eligibility
-    // would trap exactly the population that most needs it.
+    // A boost that is costing the owner $25/month must still be switchable off
+    // after the creator drops to LITE. Since 2026-08-26 an ADMIN does the
+    // switching, and this route no longer reads the plan at all, so the
+    // property is now structural rather than conditional: the driver is called
+    // with the OWNER's id and nothing else.
     requireCreatorWithPlanMock.mockResolvedValue({
       userId: "u1",
       plan: "LITE",

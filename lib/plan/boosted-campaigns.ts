@@ -128,7 +128,7 @@ export const BOOSTED_BENEFIT_HEADLINE =
   "The Ripple team warms your accounts up and posts for you.";
 
 export const BOOSTED_BENEFIT_POINTS = [
-  "Posting is handled for you — nothing to schedule or publish yourself.",
+  "Posting is handled for you. Nothing to schedule or publish yourself.",
   "Your connected accounts are warmed up before they post.",
   "Editing is included.",
 ] as const;
@@ -342,15 +342,26 @@ export function boostedCampaignEntitlement(
  *                               $25/month for campaigns this counter cannot see
  *                               — flagged, because it is an operational fact
  *                               this repo cannot verify.
- *   · `masterCampaignId: null` — a JOINED brand/community program replica is not
- *                               the creator's own campaign; it never ate the
- *                               plan quota (owner bug, 2026-07-02) and must not
- *                               eat a boost entitlement either.
+ *
+ * ═══ ⚠️ `masterCampaignId: null` WAS HERE AND IS DELIBERATELY GONE ═════════
+ * It excluded JOINED brand/community program replicas, on the argument that a
+ * replica "is not the creator's own campaign". Owner ruling 2026-08-26,
+ * verbatim: *"im telling you this is wrong you should be able to choose normal
+ * vs boosted how else would it become boosted, you would have to upgrade it on
+ * the page"*. A joined UGC Deal can now be boosted.
+ *
+ * ⛔ AND THE MOMENT IT CAN, IT MUST BE COUNTED HERE. This fragment is what
+ * measures a creator's boosted deals against their plan entitlement (Pro 1,
+ * Max 3). Leaving the exclusion in while making joined deals boostable would
+ * have made every joined deal a FREE, UNCOUNTED partner-run campaign that the
+ * owner pays for and never bills. One rule, one counter: a boosted joined deal
+ * counts exactly like any other boosted deal, everywhere this fragment is
+ * spread — entitlement counting, the admin roll-up, the recurring charge, the
+ * partner-call queue and the onboarding roadmap.
  */
 export const BOOSTED_CAMPAIGN_WHERE = Object.freeze({
   fulfilment: CAMPAIGN_FULFILMENT.BOOSTED,
   archivedAt: null,
-  masterCampaignId: null,
 } as const);
 
 /**

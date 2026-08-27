@@ -22,6 +22,12 @@ export interface VerifiedUser {
   image: string | null;
   role: string;
   adminRole: string;
+  /**
+   * Scoped admin privileges (lib/admin/capabilities.ts). Carried from sign-in
+   * so middleware can tell a partner account from a plain creator before the
+   * first periodic role re-check. Raw here; sanitised at every read.
+   */
+  adminCapabilities: string[];
   onboardingCompleted: boolean;
   orgType: string;
 }
@@ -101,6 +107,8 @@ export async function verifyCredentials(
       image: user.image,
       role: user.role,
       adminRole: (user as { adminRole?: string }).adminRole ?? "USER",
+      adminCapabilities:
+        (user as { adminCapabilities?: string[] }).adminCapabilities ?? [],
       onboardingCompleted: user.onboardingCompleted,
       orgType: (user as { orgType?: string }).orgType ?? "BRAND",
     },

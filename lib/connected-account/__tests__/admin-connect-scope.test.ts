@@ -177,10 +177,14 @@ describe("§1 the predicate is an ALLOW-test — only BOOSTED is admin-controlle
     ).toBe(CAMPAIGN_CONNECT_MODE.CREATOR_CONNECTED);
   });
 
-  it("a JOINED REPLICA marked boosted falls back to the creator", () => {
+  // INVERTED 2026-08-26 (owner: a joined UGC Deal is boostable and counts).
+  // The invariant this file exists to protect is unchanged: what the admin
+  // CONTROLS must equal what the owner is BILLED for. Both sides moved
+  // together, which is why this now expects the opposite answer.
+  it("a JOINED REPLICA marked boosted IS admin-controlled", () => {
     expect(
       campaignConnectMode({ ...BOOSTED_CAMPAIGN, masterCampaignId: "master_1" }),
-    ).toBe(CAMPAIGN_CONNECT_MODE.CREATOR_CONNECTED);
+    ).toBe(CAMPAIGN_CONNECT_MODE.ADMIN_CONTROLLED);
   });
 });
 
@@ -393,9 +397,7 @@ describe("§5 ONE definition of boosted — connect policy vs the money", () => 
     // The campaigns the admin CONTROLS are exactly the campaigns the owner is
     // BILLED for. A condition added to one and not the other is a silent
     // divergence between the two; this is the tripwire.
-    expect(ADMIN_CONTROLLED_CONNECT_CONDITIONS).toEqual(
-      ["archivedAt", "fulfilment", "masterCampaignId"],
-    );
+    expect(ADMIN_CONTROLLED_CONNECT_CONDITIONS).toEqual(["archivedAt", "fulfilment"]);
     expect(Object.keys(BOOSTED_CAMPAIGN_WHERE).sort()).toEqual(
       ADMIN_CONTROLLED_CONNECT_CONDITIONS,
     );

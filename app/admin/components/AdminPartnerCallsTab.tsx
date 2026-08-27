@@ -22,13 +22,20 @@
  * three unset-up boosted campaigns is three rows — three calls, three sets of
  * accounts to attach.
  *
- * ═══ DELIBERATELY READ-ONLY ════════════════════════════════════════════════
- * There is no "mark done" button, and that is a decision rather than a gap.
- * A staff-set completion flag would be a SECOND truth sitting next to the
- * creator's attestation, and the two would disagree within a week. The real
- * completion event already exists and is already recorded: attaching an
- * account on the Boosted campaigns tab (`adminConnectAccountToCampaign`).
- * A campaign drops out of this queue by itself the moment that happens.
+ * ═══ 2026-08-26 — THE MARK LIVES HERE NOW ══════════════════════════════════
+ * Owner, verbatim: *"on the creator side you cant mark the call as booked from
+ * creator side, the admin partner can only do that"*.
+ *
+ * This tab used to argue against a "mark done" button on the grounds that it
+ * would be a SECOND truth beside the creator's attestation. The creator's
+ * attestation is gone, so there is only one truth left and this is where it is
+ * written: POST /api/admin/partner-calls, behind the PARTNER_CALLS capability
+ * (lib/admin/capabilities.ts). A partner account reaches this tab and nothing
+ * else in the panel.
+ *
+ * A deal still ALSO drops out of the queue by itself when an account is
+ * attached on the Boosted Accounts tab — that remains the real completion
+ * event; this button is for the gap between the call and the attach.
  *
  * ═══ THE UN-MIGRATED STATE IS THE STATE THIS SHIPS INTO ════════════════════
  * `Campaign.fulfilment` and `Campaign.partnerCallBookedAt` are both
@@ -84,6 +91,7 @@ export default function AdminPartnerCallsTab() {
   const [filter, setFilter] = useState<StatusFilter>("ALL");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [savingId, setSavingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -109,6 +117,31 @@ export default function AdminPartnerCallsTab() {
       setLoading(false);
     }
   }, [filter]);
+
+  /** The partner's statement. `booked: false` is the mis-tap undo. */
+  const mark = useCallback(
+    async (campaignId: string, booked: boolean) => {
+      setSavingId(campaignId);
+      setLoadError(null);
+      try {
+        const res = await fetch("/api/admin/partner-calls", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ campaignId, booked }),
+        });
+        if (!res.ok) {
+          setLoadError("Could not save that. Please try again.");
+          return;
+        }
+        await load();
+      } catch {
+        setLoadError("Could not save that. Please try again.");
+      } finally {
+        setSavingId(null);
+      }
+    },
+    [load],
+  );
 
   useEffect(() => {
     void load();
@@ -183,7 +216,7 @@ export default function AdminPartnerCallsTab() {
           <p className="text-muted-foreground text-micro uppercase">Call booked</p>
           <p className="mt-1 text-2xl font-semibold">{booked}</p>
           <p className="text-muted-foreground mt-1 text-xs">
-            Creator says they booked. Attach their accounts on the call.
+A partner marked the call. Attach their accounts on the call.
           </p>
         </Card>
       </div>
@@ -253,18 +286,28 @@ export default function AdminPartnerCallsTab() {
                     {r.bookedAt && (
                       <p className="mt-1 flex items-center justify-end gap-1">
                         <CalendarCheck className="h-3 w-3" aria-hidden="true" />
-                        Said booked {formatDate(r.bookedAt)}
+                        Marked booked {formatDate(r.bookedAt)}
                       </p>
                     )}
                   </div>
+                </div>
+                <div className="mt-3">
+                  <button
+                    type="button"
+                    data-testid="partner-call-mark"
+                    disabled={savingId === r.campaignId}
+                    onClick={() => void mark(r.campaignId, r.status !== "BOOKED")}
+                    className="border-border hover:bg-muted rounded-full border px-3 py-1 text-xs disabled:opacity-50"
+                  >
+                    {r.status === "BOOKED" ? "Undo, the call was not booked" : "Mark the call as booked"}
+                  </button>
                 </div>
                 {r.status === "BOOKED" && (
                   // ⚠️ THE CAVEAT TRAVELS WITH THE MARKER, EVERY TIME IT IS
                   // RENDERED. Staff must never read this column as a confirmed
                   // booking — see PARTNER_CALL_SELF_ATTESTED_NOTE.
                   <p className="text-muted-foreground mt-3 text-xs italic">
-                    The creator told us they booked. Nothing here confirms it. The call itself
-                    does.
+                    A partner marked this call as booked.
                   </p>
                 )}
               </Card>

@@ -71,6 +71,7 @@ import {
   resolveResumeStep,
   type PendingCampaignFields,
   type StepDraft,
+  boostFailureMessage,
 } from "@/components/campaigns/wizard/create-wizard-core";
 import type { FulfilmentValue } from "@/components/campaigns/wizard/FulfilmentChoice";
 
@@ -85,16 +86,6 @@ function apiErrorMessage(data: unknown, fallback: string): string {
     if (first?.[0]) return first[0];
   }
   return fallback;
-}
-
-/** Finish-time boost refusal. PARTNER_CALL_REQUIRED is a 403 with a `reason`
- *  field — never render it as a generic "Couldn't boost." */
-function boostFailureMessage(body: unknown): string {
-  const reason = (body as { reason?: unknown })?.reason;
-  if (reason === "PARTNER_CALL_REQUIRED") {
-    return "Book a partner call for this campaign before boosting. The partner connects the accounts on that call.";
-  }
-  return apiErrorMessage(body, "Couldn't boost this campaign.");
 }
 
 type Phase = "loading" | "capped" | "ready";

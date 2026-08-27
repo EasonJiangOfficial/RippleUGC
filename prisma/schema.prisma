@@ -173,6 +173,23 @@ model User {
   // Admin role — separate from the CREATOR/BRAND role field below
   adminRole UserRole @default(USER)
 
+  // ─── SCOPED ADMIN PRIVILEGES (owner 2026-08-26) ──────────────────────────
+  // "make a separate type of admin account only for the partner, managing
+  //  boosted campaigns, attaching social media accounts" / "allow me to create
+  //  admin accounts with different priveledges".
+  //
+  // A FULL admin is still `adminRole = ADMIN` and holds everything implicitly;
+  // this list is EMPTY for them and is never read on their path. A SCOPED
+  // admin keeps `adminRole = USER` and reaches only the routes that named a
+  // capability it holds. Deliberately no new UserRole member: "is a scoped
+  // admin" is "this list is non-empty", so revoking the last capability
+  // revokes admin access in the same write.
+  //
+  // Valid values live in lib/admin/capabilities.ts and NOWHERE else. The
+  // column is a plain String[]; `sanitizeCapabilities` drops anything it does
+  // not recognise, so an unknown string here grants nothing.
+  adminCapabilities String[] @default([])
+
   // ─── DEPRECATED 2026-07-26: auto-feedback opt-in (public review links) ────
   // WAS: the per-PARTY opt-in that gated the anonymous public review link. The
   // gate required creator AND brand to have this true; it defaulted false, no

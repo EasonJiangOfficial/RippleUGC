@@ -297,11 +297,17 @@ describe("⛳ SOMETHING CAN FINALLY SET A CAMPAIGN TO BOOSTED", () => {
     expect(fulfilmentOf("c1")).toBe("NORMAL");
   });
 
-  it("⛔ a JOINED replica is not the creator's to boost", async () => {
-    // It never ate the plan quota (owner bug, 2026-07-02) and must not eat a
-    // boost entitlement — the WRITE side of BOOSTED_CAMPAIGN_WHERE's exclusion.
+  // INVERTED 2026-08-26 (owner: *"you should be able to choose normal vs
+  // boosted how else would it become boosted"*). The WRITE side moved with the
+  // COUNTING side, which is the only safe way to move either.
+  it("✅ a JOINED UGC Deal IS the creator's to boost", async () => {
     await fundCreator("u1", "PRO", MID_CYCLE);
-    fp.seedCampaign({ id: "c1", userId: "u1", masterCampaignId: "master1" });
+    fp.seedCampaign({
+      id: "c1",
+      userId: "u1",
+      masterCampaignId: "master1",
+      partnerCallBookedAt: new Date("2026-07-01"),
+    });
 
     const res = await boostCampaign({
       userId: "u1",
@@ -310,8 +316,8 @@ describe("⛳ SOMETHING CAN FINALLY SET A CAMPAIGN TO BOOSTED", () => {
       now: MID_CYCLE,
     });
 
-    expect(res).toMatchObject({ ok: false, reason: "JOINED_REPLICA" });
-    expect(fulfilmentOf("c1")).toBe("NORMAL");
+    expect(res).toMatchObject({ ok: true });
+    expect(fulfilmentOf("c1")).toBe("BOOSTED");
   });
 
   it("⛔ an ARCHIVED campaign cannot be boosted — it is assumed torn down at the partner", async () => {
@@ -1204,7 +1210,12 @@ describe("the sweep is BOUNDED and ISOLATES failures", () => {
     expect(s).toMatchObject({ included: 1, charged: 0 });
   });
 
-  it("⛔ a JOINED replica is neither counted nor charged", async () => {
+  // ⛔ THE REVENUE ASSERTION, INVERTED 2026-08-26. This used to prove a joined
+  // replica was neither counted nor charged. Now that a joined UGC Deal can be
+  // boosted, "not counted" would mean a free partner-run campaign the owner
+  // pays for and never bills, so the sweep must see BOTH: one included, one
+  // charged.
+  it("✅ a boosted JOINED UGC Deal is counted AND charged like any other", async () => {
     await fundCreator("u1", "PRO", MID_CYCLE);
     fp.seedCampaign({ id: "c1", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-01") });
     fp.seedCampaign({
@@ -1217,7 +1228,7 @@ describe("the sweep is BOUNDED and ISOLATES failures", () => {
 
     const s = await runBoostedCampaignCharges({ now: MID_CYCLE });
 
-    expect(s).toMatchObject({ included: 1, charged: 0 });
+    expect(s).toMatchObject({ included: 1, charged: 1 });
   });
 });
 

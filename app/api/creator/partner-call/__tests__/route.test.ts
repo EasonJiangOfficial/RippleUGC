@@ -32,6 +32,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireSession: vi.fn(),
+  requireAdmin: vi.fn(),
   prisma: {
     user: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     campaign: { count: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
@@ -40,6 +41,13 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/session", () => ({ requireSession: () => mocks.requireSession() }));
+// POST/DELETE moved behind the PARTNER_CALLS capability (owner 2026-08-26).
+// These cases are about the DOMAIN semantics of the marker, not about who may
+// set it, so the gate is stubbed OPEN here and the refusal itself is pinned in
+// __tests__/admin-capabilities/partner-call-creator-refused.test.ts.
+vi.mock("@/lib/admin-auth", () => ({
+  requireAdmin: () => mocks.requireAdmin(),
+}));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/site-settings", () => ({
   getPartnerCallBookingUrl: () => mocks.getPartnerCallBookingUrl(),
@@ -65,6 +73,7 @@ function seed(over: {
   boostedCampaignsMissingAccounts?: number;
   bookingUrl?: string | null;
 } = {}) {
+  mocks.requireAdmin.mockResolvedValue({ userId: "partner-1", error: null });
   mocks.requireSession.mockResolvedValue({ userId: USER_ID, error: null });
   mocks.prisma.user.findUnique.mockResolvedValue({
     partnerCallBookedAt: over.bookedAt ?? null,
@@ -99,7 +108,8 @@ beforeEach(() => {
 
 describe("GET /api/creator/partner-call", () => {
   it("401s without a session", async () => {
-    mocks.requireSession.mockResolvedValue({
+    mocks.requireAdmin.mockResolvedValue({ userId: "partner-1", error: null });
+  mocks.requireSession.mockResolvedValue({
       userId: null,
       error: new Response(null, { status: 401 }),
     });
@@ -131,7 +141,10 @@ describe("GET /api/creator/partner-call", () => {
         userId: USER_ID,
         fulfilment: "BOOSTED",
         archivedAt: null,
-        masterCampaignId: null,
+        // `masterCampaignId: null` was here until 2026-08-26. A joined UGC
+        // Deal is boostable now and is BILLED as a boost, so it must also be
+        // counted by the partner-call gate: a boosted joined deal needs the
+        // same call as any other.
         connectedAccounts: { none: { disconnectedAt: null } },
       },
     });
@@ -240,7 +253,8 @@ describe("GET /api/creator/partner-call", () => {
 
 describe("POST /api/creator/partner-call — the explicit attestation", () => {
   it("401s without a session and writes nothing", async () => {
-    mocks.requireSession.mockResolvedValue({
+    mocks.requireAdmin.mockResolvedValue({ userId: "partner-1", error: null });
+  mocks.requireSession.mockResolvedValue({
       userId: null,
       error: new Response(null, { status: 401 }),
     });
@@ -328,7 +342,8 @@ describe("DELETE /api/creator/partner-call — the undo", () => {
   });
 
   it("401s without a session", async () => {
-    mocks.requireSession.mockResolvedValue({
+    mocks.requireAdmin.mockResolvedValue({ userId: "partner-1", error: null });
+  mocks.requireSession.mockResolvedValue({
       userId: null,
       error: new Response(null, { status: 401 }),
     });

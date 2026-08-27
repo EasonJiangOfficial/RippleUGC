@@ -16,6 +16,8 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
+// Opted in to the SCOPED admin layer (owner 2026-08-26): a partner admin
+// holding BOOSTED_CAMPAIGNS manages this queue. Full admins are unaffected.
 import { BOOSTED_CAMPAIGN_WHERE } from "@/lib/plan/boosted-campaigns";
 
 export interface BoostedCampaignListItem {
@@ -36,7 +38,7 @@ export interface BoostedCampaignListItem {
 }
 
 export async function GET() {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("BOOSTED_CAMPAIGNS");
   if (error) return error;
 
   try {

@@ -42,9 +42,10 @@
  * pricing rule and would drift from the one that debits.
  *
  * ⚠️ IT RENDERS NOTHING when boosting is unavailable (the `fulfilment` /
- * `boostedAt` migrations are written and deliberately unapplied) or when the
- * campaign is a joined replica — an affordance that cannot work is worse than
- * no affordance.
+ * `boostedAt` migrations are written and deliberately unapplied). It USED to
+ * also render nothing on a joined replica; owner 2026-08-26 overruled that
+ * (*"you would have to upgrade it on the page"*), so a joined UGC Deal gets
+ * the same panel as any other.
  *
  * SEMANTIC TOKENS ONLY. No raw hex; controls sit at `text-control` through the
  * shared Button primitive.
@@ -57,7 +58,7 @@ import { CalendarClock, Zap } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { BoostedMark } from "@/components/posts/BoostedMark";
-import { PARTNER_CALL_API_PATH } from "@/lib/creator/partner-call";
+import { PARTNER_CALL_PARTNER_MARKS_COPY } from "@/lib/creator/partner-call";
 import { PLAN_UPGRADE_ACTION } from "@/lib/plan/refusal-action";
 import {
   BOOSTED_BENEFIT_HEADLINE,
@@ -108,7 +109,8 @@ export function BoostCampaignPanel({
   const [preview, setPreview] = useState<BoostPreviewWire | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [confirming, setConfirming] = useState<"on" | "off" | null>(null);
+  // Only "on" now. The creator has no way OFF (owner 2026-08-26).
+  const [confirming, setConfirming] = useState<"on" | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [shortfall, setShortfall] = useState<number | null>(null);
   /**
@@ -155,7 +157,9 @@ export function BoostCampaignPanel({
   }, [load]);
 
   const act = useCallback(
-    async (method: "POST" | "DELETE") => {
+    // POST only. DELETE (unboost) moved behind the BOOSTED_CAMPAIGNS
+    // capability and is not reachable from a creator surface.
+    async (method: "POST") => {
       setBusy(true);
       setMessage(null);
       setShortfall(null);
@@ -186,29 +190,6 @@ export function BoostCampaignPanel({
     [campaignId, load, onChanged],
   );
 
-  // Attest THIS campaign, then reload the quote. The charge button stays
-  // hidden until the preview comes back with blockedReason null — the gate
-  // sits before the 50-credit charge, so attesting must not also boost.
-  const attestCall = useCallback(async () => {
-    setBusy(true);
-    setMessage(null);
-    try {
-      const res = await fetch(PARTNER_CALL_API_PATH, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ campaignId }),
-      });
-      if (!res.ok) {
-        setMessage("Could not save that. Please try again.");
-        return;
-      }
-      await load();
-    } catch {
-      setMessage("Could not save that. Please try again.");
-    } finally {
-      setBusy(false);
-    }
-  }, [campaignId, load]);
 
   if (loading) {
     return (
@@ -221,7 +202,9 @@ export function BoostCampaignPanel({
 
   // Nothing renders when the feature cannot work here. See the header.
   if (!preview || !preview.available) return null;
-  if (preview.blockedReason === "JOINED_REPLICA") return null;
+  // ⚠️ THE JOINED-REPLICA SILENCE WAS HERE AND IS GONE (owner 2026-08-26).
+  // A joined UGC Deal now gets the same "Boost this UGC Deal" button as any
+  // other, which is the "upgrade it on the page" route the owner described.
   if (preview.blockedReason === "NOT_FOUND") return null;
 
   const nextCharge = formatDay(preview.nextChargeAt);
@@ -403,18 +386,17 @@ export function BoostCampaignPanel({
                 Open the booking calendar
               </a>
             )}
-            <Button
-              size="sm"
-              data-testid="boost-partner-call-attest"
-              onClick={() => void attestCall()}
-              isLoading={busy}
-            >
-              I&apos;ve booked my call
-            </Button>
           </div>
-          <p className="text-control text-themed-dim">
-            Opening the calendar doesn&apos;t tick this off. Tell us once
-            you&apos;ve actually got a slot, then you can boost.
+          {/* ⛔ NO ATTEST BUTTON (owner 2026-08-26): "on the creator side you
+              cant mark the call as booked from creator side, the admin partner
+              can only do that". The booking link stays; the tick moved to
+              POST /api/admin/partner-calls behind the PARTNER_CALLS
+              capability. */}
+          <p
+            data-testid="boost-partner-call-partner-marks"
+            className="text-control text-themed-dim"
+          >
+            {PARTNER_CALL_PARTNER_MARKS_COPY}
           </p>
         </div>
       )}
@@ -528,38 +510,20 @@ export function BoostCampaignPanel({
         </div>
       )}
 
-      {/* ── ON → OFF ─────────────────────────────────────────────────────── */}
+      {/* ── ON, AND IT STAYS ON ──────────────────────────────────────────
+          Owner 2026-08-26, verbatim: *"and for the boosted campaigns you
+          shouldnt be able to revert it to normal"*. The creator's turn-off
+          button lived here and is gone. DELETE /api/campaigns/[id]/boost now
+          answers only to a full admin or one holding BOOSTED_CAMPAIGNS
+          (lib/admin/capabilities.ts), so there is still an operational way
+          back when a partner engagement ends. What there is not is a
+          self-serve one. */}
       {preview.eligible && preview.boosted && (
         <div className="space-y-3 border-t border-[var(--hairline)] pt-4">
-          {confirming === "off" ? (
-            <div className="space-y-3">
-              <p data-testid="unboost-confirm-copy" className="text-body-sm text-themed">
-                Turning boosting off switches new posts back to normal API
-                posting right away. Anything the partner has already picked up
-                keeps going out on their rail as scheduled; nothing is pulled
-                back. Your connected accounts stay connected, nothing is
-                disconnected. The month you have already paid for is not
-                refunded.
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  size="sm"
-                  variant="danger"
-                  onClick={() => void act("DELETE")}
-                  isLoading={busy}
-                >
-                  Turn boosting off
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => setConfirming(null)}>
-                  Keep it on
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <Button size="sm" variant="secondary" onClick={() => setConfirming("off")}>
-              Turn boosting off
-            </Button>
-          )}
+          <p data-testid="boost-one-way-copy" className="text-body-sm text-themed-muted">
+            Boosting stays on for this UGC Deal. It cannot be switched back to
+            normal from here. If you need it changed, contact the team.
+          </p>
         </div>
       )}
 

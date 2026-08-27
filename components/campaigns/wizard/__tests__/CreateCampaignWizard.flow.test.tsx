@@ -465,8 +465,9 @@ async function walkToReview(
   if (which === "boosted") {
     await screen.findByTestId("create-step-partner-call");
     expect(screen.queryByText("accounts-continue")).not.toBeInTheDocument();
-    await user.click(screen.getByTestId("create-step-partner-call-attest"));
-    await screen.findByTestId("create-step-partner-call-attested");
+    // ⛔ No attest click since 2026-08-26: only a partner marks the call, so
+    // the step is informational and Continue is not gated on it.
+    expect(screen.queryByTestId("create-step-partner-call-attest")).toBeNull();
     await user.click(screen.getByRole("button", { name: /^continue$/i }));
   } else {
     await screen.findByText("accounts-continue");
@@ -577,9 +578,10 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
     expect(screen.queryByText("accounts-continue")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
     await waitFor(() => expect(pushSpy).toHaveBeenCalledWith("/campaigns/new1"));
+    // The creator surface writes NOTHING to the partner-call API any more.
     expect(
       calls.filter((c) => c.url === "/api/creator/partner-call" && c.method === "POST"),
-    ).toHaveLength(1);
+    ).toHaveLength(0);
     expect(
       calls.filter((c) => c.url === "/api/campaigns/new1/boost" && c.method === "POST"),
     ).toHaveLength(1);
@@ -601,7 +603,7 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
     await walkToReview(user, "boosted");
     await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
     expect(
-      await screen.findByText(/book a partner call for this campaign before boosting/i),
+      await screen.findByText(/book a partner call for this UGC Deal before boosting/i),
     ).toBeInTheDocument();
     expect(screen.queryByText(/couldn't boost/i)).not.toBeInTheDocument();
     expect(pushSpy).not.toHaveBeenCalled();

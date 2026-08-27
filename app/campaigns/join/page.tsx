@@ -40,6 +40,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { CreateWizardShell } from "@/components/campaigns/wizard/CreateWizardChrome";
+import { StepPartnerCall } from "@/components/campaigns/wizard/StepPartnerCall";
 import { StepFulfilment } from "@/components/campaigns/wizard/StepFulfilment";
 import { JoinStepBasics } from "@/components/campaigns/wizard/JoinStepBasics";
 import { JoinStepReview } from "@/components/campaigns/wizard/JoinStepReview";
@@ -57,6 +58,7 @@ import {
   CONNECT_ACCOUNTS_STEP,
   type BasicsDraft,
   type StepDraft,
+  boostFailureMessage,
 } from "@/components/campaigns/wizard/create-wizard-core";
 import {
   JOIN_FIRST_STEP,
@@ -400,9 +402,11 @@ export default function JoinCampaignWizardPage() {
         // Restore the Step-1 choice too — without this, a restore landing
         // past step 1 (the only place it's set) would show Finish
         // permanently disabled with no picker in sight to fix it.
-        // Joined replicas cannot be boosted (JOINED_REPLICA). A leftover
-        // BOOSTED snapshot from before this fix is coerced to NORMAL.
-        setFulfilment("NORMAL");
+        // ⚠️ NO LONGER COERCED TO NORMAL (owner 2026-08-26: *"you should be
+        // able to choose normal vs boosted how else would it become
+        // boosted"*). A joined UGC Deal is boostable, so a saved BOOSTED
+        // choice is restored as-is.
+        setFulfilment((saved?.fulfilment as FulfilmentValue | undefined) ?? "NORMAL");
         setBasicsDraft(saved?.basicsDraft);
         setNotesDraft(saved?.notesDraft);
         // The live current-step draft only matters if we land back on the
@@ -600,8 +604,42 @@ export default function JoinCampaignWizardPage() {
           `/campaigns/${outcome.campaignId}`,
           (body as { boundElsewhere?: unknown } | null)?.boundElsewhere,
         );
-        // Never call /boost here. Every join creates a replica with
-        // masterCampaignId, and boostCampaign refuses JOINED_REPLICA.
+        committedCampaignDestRef.current = dest;
+
+        // ⛳ BOOST THE JOINED DEAL, IF THAT IS WHAT THEY PICKED.
+        //
+        // This used to read "Never call /boost here" because boostCampaign
+        // refused JOINED_REPLICA. Owner 2026-08-26 overruled that: a joined
+        // UGC Deal is boostable and COUNTS against the plan entitlement like
+        // any other (BOOSTED_CAMPAIGN_WHERE no longer excludes replicas).
+        //
+        // A refusal here is normal, not exceptional: the partner call gate
+        // sits before the charge and only a partner can satisfy it, so a
+        // brand-new deal is nearly always PARTNER_CALL_REQUIRED. StepReview
+        // already renders that as "Finish without boosting", and the deal page
+        // carries the "Boost this UGC Deal" button, which is exactly the
+        // "upgrade it on the page" route the owner described.
+        if (fulfilmentRef.current === "BOOSTED") {
+          try {
+            const boostRes = await fetch(
+              `/api/campaigns/${outcome.campaignId}/boost`,
+              { method: "POST" },
+            );
+            if (!boostRes.ok) {
+              const boostBody = await boostRes.json().catch(() => null);
+              setBoostError(boostFailureMessage(boostBody));
+              setFinishing(false);
+              return;
+            }
+          } catch {
+            setBoostError(
+              "Couldn't reach the server to boost this UGC Deal. Check your connection and try again.",
+            );
+            setFinishing(false);
+            return;
+          }
+        }
+
         router.push(dest);
         return;
       }
@@ -622,7 +660,8 @@ export default function JoinCampaignWizardPage() {
   }, [finishing, campaign, fulfilment, router]);
 
   // "Finish without boosting" from the boost-failure state: the join already
-  // committed as NORMAL — just navigate to it.
+  // committed as NORMAL, so just navigate to it. Boosting stays reachable from
+  // the UGC Deal page.
   const handleSkipBoostAndFinish = useCallback(() => {
     const dest = committedCampaignDestRef.current;
     if (!dest) return;
@@ -737,10 +776,13 @@ export default function JoinCampaignWizardPage() {
       step={step}
       onExit={requestExit}
       onStepClick={finishing ? undefined : goToStep}
+      // ⛳ So the progress rail reads "Book your partner call" instead of
+      // "Connect accounts" on a boosted join. Same rule the create wizard
+      // uses (createWizardStepLabel), not a second copy of it.
+      fulfilment={fulfilment}
     >
       {step === 1 && (
         <StepFulfilment
-          allowBoosted={false}
           value={fulfilment}
           onChange={(next) => {
             setFulfilment(next);
@@ -834,7 +876,27 @@ export default function JoinCampaignWizardPage() {
           }
         />
       )}
-      {step === 6 && masterIdRef.current && (
+      {/* ⛳ BOOSTED DOES NOT OAUTH (owner 2026-08-26: *"if I choose boosted
+          campagin it shoudlnt show this it shoudl show booking a call"*). On
+          the partner rail the PARTNER attaches the accounts on the call, so
+          showing a creator OAuth buttons here contradicts the model and the
+          admin-controlled-connect refusal they would hit anyway.
+
+          ⚠️ `campaign={null}`, deliberately. The join wizard commits NOTHING
+          until Finish, so there is no replica id at this point and
+          `campaign` here is the MASTER preview, not the joiner's deal.
+          StepPartnerCall runs campaign-less: booking link from the
+          creator-wide endpoint, Continue never blocked. The boost itself is
+          attempted at Finish, against the id the join returns. */}
+      {step === 6 && fulfilment === "BOOSTED" && (
+        <StepPartnerCall
+          campaign={null}
+          onNext={() => goToStep(7)}
+          onBack={() => goToStep(5)}
+          stepNumber={6}
+        />
+      )}
+      {step === 6 && fulfilment !== "BOOSTED" && masterIdRef.current && (
         <JoinStepConnect
           masterId={masterIdRef.current}
           justConnectedPlatform={justConnectedPlatform}

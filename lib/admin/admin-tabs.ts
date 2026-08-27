@@ -34,6 +34,10 @@ export const ADMIN_TABS = [
   // sits next to "boosted-accounts" because that tab is where a row in this
   // queue gets resolved. See AdminPartnerCallsTab.tsx.
   "partner-calls",
+  // Who is an admin and what may they do (owner 2026-08-26: "allow me to
+  // create admin accounts with different priveledges"). FULL admins only —
+  // the API behind it is guarded by `requireAdmin()` with no capability.
+  "admins",
   "settings",
   "referrals",
   "costs",

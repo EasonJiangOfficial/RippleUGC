@@ -113,14 +113,16 @@ export function campaignConnectMode(
   if (campaign.fulfilment !== CAMPAIGN_FULFILMENT.BOOSTED) {
     return CAMPAIGN_CONNECT_MODE.CREATOR_CONNECTED;
   }
-  // An archived campaign publishes nothing, and a JOINED REPLICA is not the
-  // creator's own campaign — neither is billed as a boost
-  // (BOOSTED_CAMPAIGN_WHERE), so neither hands an admin control of its
-  // accounts. Both fall back to the creator, which is the untouched path.
+  // An archived campaign publishes nothing and is assumed torn down at the
+  // partner, so it falls back to the creator.
+  //
+  // ⚠️ THE JOINED-REPLICA ESCAPE WAS HERE AND IS GONE (owner 2026-08-26). A
+  // joined UGC Deal can be boosted now and is BILLED as a boost
+  // (BOOSTED_CAMPAIGN_WHERE no longer excludes it), so it must also be
+  // admin-controlled: the two predicates state "what the owner pays for" and
+  // "what the admin controls" and they are asserted key-for-key against each
+  // other by the scope test.
   if (campaign.archivedAt != null) return CAMPAIGN_CONNECT_MODE.CREATOR_CONNECTED;
-  if (campaign.masterCampaignId != null) {
-    return CAMPAIGN_CONNECT_MODE.CREATOR_CONNECTED;
-  }
   return CAMPAIGN_CONNECT_MODE.ADMIN_CONTROLLED;
 }
 

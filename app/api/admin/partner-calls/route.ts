@@ -27,11 +27,17 @@
  * A campaign WITH a live account is not in the queue at all: the thing the call
  * arranges has happened, whatever route it took there.
  *
- * READ-ONLY. There is deliberately no admin write verb here. Marking a call
- * "done" from an admin screen would invent a second, staff-owned truth
- * alongside the creator's attestation, and the campaign leaves this queue on
- * its own the moment an account is attached — which is the real completion
- * event, already recorded by `adminConnectAccountToCampaign`.
+ * ═══ 2026-08-26 — NO LONGER READ-ONLY, AND THAT IS THE POINT ═══════════════
+ * Owner, verbatim: *"on the creator side you cant mark the call as booked from
+ * creator side, the admin partner can only do that"*.
+ *
+ * This file used to argue that an admin write verb would "invent a second,
+ * staff-owned truth alongside the creator's attestation". The creator's
+ * attestation is GONE — a creator can no longer mark their own call booked
+ * anywhere — so there is exactly ONE truth again, and it lives here. POST is
+ * that write, gated on the PARTNER_CALLS capability
+ * (lib/admin/capabilities.ts), so a partner account can work this queue
+ * without reaching anything else in the admin panel.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
@@ -58,7 +64,7 @@ export interface PartnerCallQueueRow {
 const MAX_ROWS = 200;
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("PARTNER_CALLS");
   if (error) return error;
 
   const status = req.nextUrl.searchParams.get("status");
@@ -133,5 +139,73 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       err instanceof Error ? err.message : "unknown error",
     );
     return NextResponse.json({ error: "Could not read the partner call queue" }, { status: 500 });
+  }
+}
+
+/**
+ * The partner marks a call. `{ campaignId, booked }` — `booked: false` is the
+ * undo, for the mis-tap, and is the same statement in reverse.
+ *
+ * FIRST-WINS on the way in: re-marking must not move the timestamp, because
+ * the date is the only thing correlating this row with a real calendar. The
+ * `partnerCallBookedAt: null` guard does that in one statement, with no
+ * read-then-write race.
+ */
+export async function POST(req: NextRequest): Promise<NextResponse> {
+  const { error } = await requireAdmin("PARTNER_CALLS");
+  if (error) return error;
+
+  const body = (await req.json().catch(() => null)) as {
+    campaignId?: unknown;
+    booked?: unknown;
+  } | null;
+  const campaignId =
+    typeof body?.campaignId === "string" && body.campaignId.length > 0
+      ? body.campaignId
+      : null;
+  if (!campaignId) {
+    return NextResponse.json({ error: "campaignId is required." }, { status: 400 });
+  }
+  // Absent ⇒ mark booked. Only an explicit `false` un-marks.
+  const booked = body?.booked !== false;
+
+  try {
+    const result = await prisma.campaign.updateMany({
+      where: {
+        id: campaignId,
+        archivedAt: null,
+        masterCampaignId: null,
+        ...(booked ? { partnerCallBookedAt: null } : {}),
+      },
+      data: { partnerCallBookedAt: booked ? new Date() : null },
+    });
+
+    if (result.count === 0) {
+      // Either it is gone, or it was already in the state asked for. Tell the
+      // two apart so an operator is not left guessing.
+      const exists = await prisma.campaign.count({
+        where: { id: campaignId, archivedAt: null, masterCampaignId: null },
+      });
+      if (exists === 0) {
+        return NextResponse.json({ error: "UGC Deal not found." }, { status: 404 });
+      }
+    }
+
+    return NextResponse.json(
+      { ok: true, campaignId, booked },
+      { status: 200, headers: { "Cache-Control": "no-store" } },
+    );
+  } catch (err) {
+    if (isBoostedBillingUnavailable(err)) {
+      return NextResponse.json(
+        { error: "Boosted UGC Deals are not switched on in this environment yet." },
+        { status: 409 },
+      );
+    }
+    console.error(
+      "[admin/partner-calls] failed to record the partner call:",
+      err instanceof Error ? err.message : "unknown error",
+    );
+    return NextResponse.json({ error: "Could not save that. Please try again." }, { status: 500 });
   }
 }

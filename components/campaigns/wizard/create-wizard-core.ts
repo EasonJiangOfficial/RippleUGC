@@ -420,3 +420,22 @@ export function clearCreateDraft(): void {
     // noop
   }
 }
+
+/**
+ * Finish-time boost refusal, in words. PARTNER_CALL_REQUIRED is a 403 with a
+ * `reason` field and must never render as a generic "Couldn't boost".
+ *
+ * Shared by the CREATE wizard and the JOIN wizard since 2026-08-26, when a
+ * joined UGC Deal became boostable (owner: *"you should be able to choose
+ * normal vs boosted"*). Two copies of this string would drift immediately.
+ */
+export function boostFailureMessage(body: unknown): string {
+  const reason = (body as { reason?: unknown })?.reason;
+  if (reason === "PARTNER_CALL_REQUIRED") {
+    return "Book a partner call for this UGC Deal before boosting. The partner connects the accounts on that call, and marks the call once you have spoken.";
+  }
+  const error = (body as { error?: unknown })?.error;
+  return typeof error === "string" && error.length > 0
+    ? error
+    : "Couldn't boost this UGC Deal.";
+}

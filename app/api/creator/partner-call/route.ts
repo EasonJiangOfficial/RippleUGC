@@ -9,9 +9,15 @@
  * ask the creator, or ask a staff member. This route implements the first.
  *
  *   GET    — "which of my boosted campaigns still need a call, and where do I
- *             book it?"
- *   POST   — "I've booked my call."   (SELF-ATTESTED. Not a verified booking.)
- *   DELETE — "actually I haven't."    (The undo. See below.)
+ *             book it?"   (STILL THE CREATOR'S. They must see what is owed.)
+ *   POST   — mark a call booked.      ⛔ PARTNER_CALLS capability only.
+ *   DELETE — the undo.                ⛔ PARTNER_CALLS capability only.
+ *
+ * ═══ 2026-08-26 — THE WRITE MOVED FROM THE CREATOR TO THE PARTNER ══════════
+ * Owner, verbatim: *"on the creator side you cant mark the call as booked from
+ * creator side, the admin partner can only do that"*. Both write verbs below
+ * now sit behind `requireAdmin("PARTNER_CALLS")`. The creator keeps the READ
+ * and keeps the booking link; what they lost is the ability to tick it off.
  *
  * ═══ 2026-08-15 — THE BOOKING IS NOW PER-CAMPAIGN ══════════════════════════
  * Owner, verbatim: *"Also require a booked meeting for each new boosted
@@ -58,6 +64,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
+import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
 import { getPartnerCallBookingUrl } from "@/lib/site-settings";
 import { BOOSTED_CAMPAIGN_WHERE } from "@/lib/plan/boosted-campaigns";
@@ -284,14 +291,22 @@ export async function GET(): Promise<NextResponse> {
 }
 
 /**
- * "I've booked my call."
+ * ⛔ NO LONGER A CREATOR VERB (owner 2026-08-26).
  *
- * With `{ campaignId }` — attests THAT campaign. Without — attests every
- * boosted campaign currently awaiting a call (see the module header for why
- * that is the honest reading of one booking, and why it does not weaken the
- * per-campaign rule).
+ * Verbatim: *"on the creator side you cant mark the call as booked from
+ * creator side, the admin partner can only do that"*. The self-attestation was
+ * the product taking the creator's word for a booking nobody could verify; a
+ * partner marking it is a statement by the person who was actually on the call.
+ *
+ * The working surface is now `POST /api/admin/partner-calls`, which names the
+ * campaign and the creator. This verb keeps the PARTNER_CALLS capability gate
+ * so the path cannot be walked back open by accident, and so a creator hitting
+ * it gets a clean 403 rather than a silent success.
  */
 export async function POST(req: NextRequest): Promise<NextResponse> {
+  const gate = await requireAdmin("PARTNER_CALLS");
+  if (gate.error) return gate.error;
+
   const { userId, error } = await requireSession();
   if (error) return error;
 
@@ -364,6 +379,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
  * and scopes the undo to one campaign instead of all of them.
  */
 export async function DELETE(req: NextRequest): Promise<NextResponse> {
+  // Same gate as POST: the undo of a partner statement is a partner statement.
+  const gate = await requireAdmin("PARTNER_CALLS");
+  if (gate.error) return gate.error;
+
   const { userId, error } = await requireSession();
   if (error) return error;
 

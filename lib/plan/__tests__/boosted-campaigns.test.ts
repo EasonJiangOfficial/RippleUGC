@@ -71,16 +71,20 @@ describe("the two kinds of campaign", () => {
     expect(Object.keys(CAMPAIGN_FULFILMENT).sort()).toEqual(["BOOSTED", "NORMAL"]);
   });
 
-  it("the COUNTING predicate selects BOOSTED only, live only, and OWN only", () => {
+  it("the COUNTING predicate selects BOOSTED only and live only", () => {
     // Each condition costs money if it is wrong. Counting NORMAL rows would
-    // bill a customer for free campaigns; counting archived ones would bill for
-    // campaigns assumed torn down at the partner; counting joined brand
-    // replicas would bill a creator for somebody else's program.
+    // bill a customer for free UGC Deals; counting archived ones would bill for
+    // deals assumed torn down at the partner.
+    //
+    // ⛔ `masterCampaignId: null` WAS HERE AND ITS ABSENCE IS LOAD-BEARING
+    // (owner 2026-08-26: a joined UGC Deal can be boosted). A boosted joined
+    // deal MUST be counted, or it is a free partner-run campaign the owner
+    // pays for and never bills. Do not re-add the exclusion.
     expect(BOOSTED_CAMPAIGN_WHERE).toEqual({
       fulfilment: "BOOSTED",
       archivedAt: null,
-      masterCampaignId: null,
     });
+    expect(BOOSTED_CAMPAIGN_WHERE).not.toHaveProperty("masterCampaignId");
     expect(Object.isFrozen(BOOSTED_CAMPAIGN_WHERE)).toBe(true);
   });
 

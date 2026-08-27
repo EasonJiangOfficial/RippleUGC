@@ -34,6 +34,10 @@ import { z } from "zod";
 
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
+// Opted in to the SCOPED admin layer (owner 2026-08-26): "the admin partner
+// ... attaching social media accounts". SOCIAL_ACCOUNTS, on all three verbs —
+// a partner who may attach must be able to list and detach too, or the screen
+// is unusable. Full admins reach it exactly as before.
 import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import {
   CAMPAIGN_CONNECT_MODE,
@@ -178,7 +182,7 @@ async function loadCampaignAndCreatorAccounts(campaignId: string): Promise<{
 }
 
 async function getHandler(_req: Request, { params }: Params) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("SOCIAL_ACCOUNTS");
   if (error) return error;
 
   const { id: campaignId } = await params;
@@ -219,7 +223,7 @@ async function getHandler(_req: Request, { params }: Params) {
 }
 
 async function postHandler(req: Request, { params }: Params) {
-  const { userId: adminUserId, error } = await requireAdmin();
+  const { userId: adminUserId, error } = await requireAdmin("SOCIAL_ACCOUNTS");
   if (error) return error;
 
   const { id: campaignId } = await params;
@@ -306,7 +310,7 @@ async function postHandler(req: Request, { params }: Params) {
  * see but never act on from this screen.
  */
 async function deleteHandler(req: Request, { params }: Params) {
-  const { userId: adminUserId, error } = await requireAdmin();
+  const { userId: adminUserId, error } = await requireAdmin("SOCIAL_ACCOUNTS");
   if (error) return error;
 
   const { id: campaignId } = await params;

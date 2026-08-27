@@ -243,10 +243,16 @@ async function chooseFulfilment(
   which: "normal" | "boosted" = "normal",
 ) {
   await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
-  // Join never offers BOOSTED (JOINED_REPLICA). The second arg is kept so
-  // older call sites compile; boosted is treated as normal.
-  void which;
-  await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
+  // ⛳ SINCE 2026-08-26 THE JOIN WIZARD OFFERS BOTH (owner: *"you should be
+  // able to choose normal vs boosted how else would it become boosted"*).
+  await user.click(
+    screen.getByRole(
+      "radio",
+      which === "boosted"
+        ? { name: /boosted: auto-posting and auto-warmup/i }
+        : { name: /normal: auto-posting/i },
+    ),
+  );
   await user.click(screen.getByRole("button", { name: /continue/i }));
 }
 
@@ -1200,20 +1206,87 @@ async function walkJoinToReview(user: ReturnType<typeof userEvent.setup>) {
   await screen.findByRole("heading", { name: /review & finish/i });
 }
 
+describe("JoinCampaignWizard · a BOOSTED join books a call, it does not OAuth", () => {
+  // ⛳ THE OWNER'S EXACT REPORT (2026-08-26): *"if I choose boosted campagin it
+  // shoudlnt show this it shoudl show booking a call"*, shown the Instagram /
+  // TikTok OAuth buttons on Step 6. On the partner rail the PARTNER attaches
+  // the accounts on the call, so a creator OAuth screen there contradicts the
+  // model AND the admin-controlled-connect refusal they would hit anyway. The
+  // create wizard already branched here; the join wizard never did, because
+  // until this change a joined deal could not be boosted.
+  it("Step 6 shows the partner call, never the OAuth connect step", async () => {
+    setMaster("master-a");
+    installFetch(brandPreview(), FINISH_OK("replica-1"), undefined, "PRO");
+    const user = userEvent.setup();
+    render(<JoinCampaignWizardPage />);
+    await chooseFulfilment(user, "boosted");
+
+    await screen.findByRole("heading", { name: /default hashtags/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /daily video limit/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /pay structure/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+
+    // The partner-call step, not "Connect accounts".
+    expect(await screen.findByTestId("create-step-partner-call")).toBeTruthy();
+    expect(
+      screen.queryByRole("heading", { name: /connect accounts/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /instagram|tiktok|youtube|facebook/i }),
+    ).not.toBeInTheDocument();
+    // And no creator-side tick, on this surface either.
+    expect(screen.queryByTestId("create-step-partner-call-attest")).toBeNull();
+  });
+
+  it("choosing BOOSTED does call /boost at Finish, with the REPLICA's id", async () => {
+    setMaster("master-a");
+    installFetch(brandPreview(), FINISH_OK("replica-1"), undefined, "PRO");
+    const user = userEvent.setup();
+    render(<JoinCampaignWizardPage />);
+    await chooseFulfilment(user, "boosted");
+
+    await screen.findByRole("heading", { name: /default hashtags/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /daily video limit/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /pay structure/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByTestId("create-step-partner-call");
+    await user.click(screen.getByRole("button", { name: /^continue$/i }));
+    await screen.findByRole("heading", { name: /review & finish/i });
+
+    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
+
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) => c.url === "/api/campaigns/replica-1/boost" && c.method === "POST",
+        ),
+      ).toBe(true),
+    );
+  });
+});
+
 describe("JoinCampaignWizard · normal vs boosted choice (owner, 2026-08-14)", () => {
-  it("Step 1 does not offer Boosted — a joined replica is JOINED_REPLICA at the charge", async () => {
+  // ⛳ INVERTED 2026-08-26. This used to assert Step 1 offered only Normal,
+  // because a joined replica was JOINED_REPLICA at the charge. Owner, verbatim:
+  // *"im telling you this is wrong you should be able to choose normal vs
+  // boosted how else would it become boosted, you would have to upgrade it on
+  // the page"*. A step titled "Choose your UGC Deal type" with one option was
+  // not a choice.
+  it("Step 1 offers BOTH normal and boosted on a joined UGC Deal", async () => {
     setMaster("master-a");
     installFetch(brandPreview(), FINISH_OK("replica-1"), undefined, "PRO");
     render(<JoinCampaignWizardPage />);
     await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
 
-    expect(screen.getByTestId("join-replica-rail-note")).toBeInTheDocument();
+    expect(screen.queryByTestId("join-replica-rail-note")).toBeNull();
     expect(
-      screen.queryByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByTestId("boosted-price")).not.toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: /normal: auto-posting/i })).toBeChecked();
-    expect(screen.getByRole("button", { name: /continue/i })).toBeEnabled();
+      screen.getByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /normal: auto-posting/i })).toBeInTheDocument();
   });
 
   it("Step 1 has no Back button (nothing to go back to)", async () => {
@@ -1296,9 +1369,10 @@ describe("JoinCampaignWizard · normal vs boosted choice (owner, 2026-08-14)", (
 
     await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
     expect(screen.getByRole("radio", { name: /normal: auto-posting/i })).toBeChecked();
+    // Boosted is offered here now, and simply not the one that was picked.
     expect(
-      screen.queryByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
-    ).not.toBeInTheDocument();
+      screen.getByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
+    ).not.toBeChecked();
   });
 
   it("Back is frozen while the finish (join commit + boost charge) request is in flight — cannot cross the charge boundary", async () => {

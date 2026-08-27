@@ -14,6 +14,7 @@ import {
   ADMIN_IMPERSONATION_COOKIE,
   verifyAdminImpersonationToken,
 } from "@/lib/admin/impersonation-cookie";
+import { hasAnyAdminCapability } from "@/lib/admin/capabilities";
 import {
   resolveLoginRedirect,
   type AccountHomeUser,
@@ -765,8 +766,18 @@ export async function middleware(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    // Logged in but not an admin — redirect to dashboard (page) or 403 (API)
-    if ((token.adminRole as string | undefined) !== "ADMIN") {
+    // Logged in but not an admin — redirect to dashboard (page) or 403 (API).
+    //
+    // A SCOPED admin (a partner: adminRole is still USER, but the row carries
+    // capabilities — lib/admin/capabilities.ts) passes THIS wall and no other.
+    // This is a coarse "may reach the admin surface at all" gate, deliberately
+    // not an authorisation decision: every /api/admin route re-checks with
+    // `requireAdmin()` (full admin) or `requireAdmin(CAPABILITY)` against the
+    // database, so a route that did not opt in still 403s for them.
+    if (
+      (token.adminRole as string | undefined) !== "ADMIN" &&
+      !hasAnyAdminCapability(token.adminCapabilities)
+    ) {
       if (isAdminPage) {
         return NextResponse.redirect(new URL("/dashboard", req.url));
       }

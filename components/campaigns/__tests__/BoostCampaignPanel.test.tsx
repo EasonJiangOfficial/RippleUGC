@@ -201,7 +201,7 @@ describe("⛔ A PAID BOOST IS TWO-STEP — one stray tap is not 50 credits", () 
   });
 });
 
-describe("turning boosting OFF", () => {
+describe("boosting is ONE-WAY for a creator", () => {
   // 2026-08-14: the copy this asserts on was rewritten. It used to say the
   // campaign "keeps running on the partner rail until it ends" — which read
   // as though the WHOLE campaign stayed boosted for the rest of the period.
@@ -212,27 +212,30 @@ describe("turning boosting OFF", () => {
   // PREMIUM POSTS ALREADY SCHEDULED" section. The connected-account claim is
   // asserted against `lib/plan/__tests__/boosted-unboost-leaves-accounts-alone.test.ts`,
   // which proves the driver performs no ConnectedAccount write at all.
-  it("is two-step and tells the creator what happens to posting, accounts, and the charge", async () => {
+  // ⛔ RE-EXPRESSED 2026-08-26, not deleted. These two used to pin the
+  // two-step turn-off confirm and the DELETE it sent. Owner, verbatim: *"and
+  // for the boosted campaigns you shouldnt be able to revert it to normal"*.
+  // The affordance is gone, so the invariant is now the opposite one: this
+  // panel offers no way off the rail and never issues a DELETE.
+  it("says plainly that boosting cannot be switched back", async () => {
     await mountWith(preview({ boosted: true, activeCount: 1, boostedAt: "2026-07-01T00:00:00.000Z" }));
 
-    fireEvent.click(await screen.findByRole("button", { name: /Turn boosting off/i }));
-
-    const confirm = await screen.findByTestId("unboost-confirm-copy");
-    expect(confirm.textContent).toMatch(/not refunded/i);
-    expect(confirm.textContent).toMatch(/normal API posting/i);
-    expect(confirm.textContent).toMatch(/connected accounts stay connected/i);
-    expect(fetchMock.mock.calls.filter((c) => c[1]?.method === "DELETE")).toHaveLength(0);
+    const copy = await screen.findByTestId("boost-one-way-copy");
+    expect(copy.textContent).toMatch(/cannot be switched back/i);
+    expect(copy.textContent).toMatch(/contact the team/i);
+    // "UGC Deal", never "campaign", in user-facing copy.
+    expect(copy.textContent).toContain("UGC Deal");
+    expect(screen.queryByTestId("unboost-confirm-copy")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Turn boosting off/i })).toBeNull();
   });
 
-  it("confirming sends DELETE", async () => {
+  it("never issues a DELETE to the boost route from a creator surface", async () => {
     await mountWith(preview({ boosted: true, activeCount: 1 }));
-
-    fireEvent.click(await screen.findByRole("button", { name: /Turn boosting off/i }));
-    const buttons = await screen.findAllByRole("button", { name: /Turn boosting off/i });
-    fireEvent.click(buttons[buttons.length - 1]);
-
+    await screen.findByTestId("boost-one-way-copy");
+    // Click everything the panel offers; none of it may un-boost.
+    for (const button of screen.queryAllByRole("button")) fireEvent.click(button);
     await waitFor(() =>
-      expect(fetchMock.mock.calls.filter((c) => c[1]?.method === "DELETE")).toHaveLength(1),
+      expect(fetchMock.mock.calls.filter((c) => c[1]?.method === "DELETE")).toHaveLength(0),
     );
   });
 
@@ -260,9 +263,16 @@ describe("⛔ the silences", () => {
     await waitFor(() => expect(container.textContent).toBe(""));
   });
 
-  it("renders NOTHING on a joined replica — boosting is set on the campaign you own", async () => {
-    const { container } = await mountWith(preview({ blockedReason: "JOINED_REPLICA" }));
-    await waitFor(() => expect(container.textContent).toBe(""));
+  // ⛳ RE-EXPRESSED 2026-08-26. This used to assert the panel rendered NOTHING
+  // on a joined replica. Owner overruled it: *"im telling you this is wrong
+  // you should be able to choose normal vs boosted how else would it become
+  // boosted, you would have to upgrade it on the page"*. A joined UGC Deal now
+  // gets the SAME opt-in button as any other, which is that "upgrade it on the
+  // page" route.
+  it("a joined UGC Deal gets the same boost offer as any other", async () => {
+    fetchMock.mockResolvedValue({ ok: true, json: async () => preview({}) });
+    render(<BoostCampaignPanel campaignId="c1" />);
+    expect(await screen.findByTestId("boost-offer-open")).toBeTruthy();
   });
 
   it("a SHORT balance disables the button and says how many credits are missing", async () => {
@@ -329,45 +339,33 @@ describe("⛔ the silences", () => {
     expect(screen.getByTestId("boost-partner-call-book").getAttribute("href")).toBe(
       "https://calendar.app.google/qxYquvptmbEYugkJA",
     );
-    expect(screen.getByTestId("boost-partner-call-attest")).toBeTruthy();
+    // ⛔ No creator-side tick since 2026-08-26. The booking link stays; the
+    // copy names the partner as the one who marks it.
+    expect(screen.queryByTestId("boost-partner-call-attest")).toBeNull();
+    expect(screen.getByTestId("boost-partner-call-partner-marks")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Boost this campaign/i })).toBeNull();
     expect(screen.queryByTestId("boost-quote")).toBeNull();
   });
 
-  it("attesting THIS campaign POSTs the campaign id and does NOT charge", async () => {
-    const booked = preview({ blockedReason: null, partnerCallRequired: false });
-    const gated = preview({
-      blockedReason: "PARTNER_CALL_REQUIRED",
-      partnerCallRequired: true,
-      partnerCallBookingUrl: "https://calendar.app.google/qxYquvptmbEYugkJA",
-    });
-    fetchMock.mockImplementation(async (url: string, init?: { method?: string; body?: string }) => {
-      if (typeof url === "string" && url.includes("/api/creator/partner-call")) {
-        expect(init?.method).toBe("POST");
-        expect(JSON.parse(init?.body ?? "{}")).toEqual({ campaignId: "c1" });
-        return { ok: true, json: async () => ({ required: true, satisfied: true }) };
-      }
-      if (!init?.method || init.method === "GET") {
-        const attested = fetchMock.mock.calls.some(
-          (c) => typeof c[0] === "string" && String(c[0]).includes("/api/creator/partner-call"),
-        );
-        return { ok: true, json: async () => (attested ? booked : gated) };
-      }
-      return { ok: true, json: async () => ({ ok: true }) };
-    });
-    render(<BoostCampaignPanel campaignId="c1" />);
-    await openBoostOffer();
-
-    fireEvent.click(await screen.findByTestId("boost-partner-call-attest"));
-
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: /Boost this campaign/i })).toBeTruthy(),
+  // ⛔ RE-EXPRESSED 2026-08-26. This used to click the attest button and prove
+  // it POSTed the campaign id without charging. There is no attest button, so
+  // the property that survives (and matters more) is: from the call-gated
+  // state, this panel writes NOTHING at all.
+  it("the call-gated state issues no writes from a creator surface", async () => {
+    await mountWith(
+      preview({
+        blockedReason: "PARTNER_CALL_REQUIRED",
+        partnerCallRequired: true,
+        partnerCallBookingUrl: "https://calendar.app.google/qxYquvptmbEYugkJA",
+      }),
     );
-    expect(
-      fetchMock.mock.calls.filter(
-        (c) => c[1]?.method === "POST" && String(c[0]).includes("/boost"),
-      ),
-    ).toHaveLength(0);
+    await screen.findByTestId("boost-partner-call");
+    for (const button of screen.queryAllByRole("button")) fireEvent.click(button);
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.filter((c) => c[1]?.method && c[1].method !== "GET"),
+      ).toHaveLength(0),
+    );
   });
 
   it("a server refusal is surfaced with the top-up number, not swallowed", async () => {

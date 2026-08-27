@@ -59,19 +59,25 @@ describe("fulfilment is a closed two-value set", () => {
     );
   });
 
-  it("archived or joined-replica BOOSTED rows fall back to creator-connected", () => {
+  // RE-EXPRESSED 2026-08-26. The joined-replica half of this is INVERTED, not
+  // dropped: a joined UGC Deal can be boosted now and is billed as a boost, so
+  // it must also be admin-controlled. Archived is unchanged.
+  it("an ARCHIVED boosted row falls back to creator-connected", () => {
     expect(
       campaignConnectMode({
         fulfilment: "BOOSTED",
         archivedAt: new Date("2026-08-01"),
       }),
     ).toBe(CAMPAIGN_CONNECT_MODE.CREATOR_CONNECTED);
+  });
+
+  it("a JOINED boosted row IS admin-controlled, because it is billed as one", () => {
     expect(
       campaignConnectMode({
         fulfilment: "BOOSTED",
         masterCampaignId: "master-1",
       }),
-    ).toBe(CAMPAIGN_CONNECT_MODE.CREATOR_CONNECTED);
+    ).toBe(CAMPAIGN_CONNECT_MODE.ADMIN_CONTROLLED);
   });
 
   it("garbage / missing fulfilment is NEVER admin-controlled", () => {

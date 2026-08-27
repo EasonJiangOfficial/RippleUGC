@@ -32,9 +32,13 @@
  * It does NOT mark the call booked when the creator opens the calendar. The
  * booking link is a Google appointment schedule with no webhook, so a booking
  * is unobservable; inferring one from a click would be the product lying to
- * itself. Booking and attesting are two separate, separately-labelled actions,
- * and the attested state always renders the self-attested caveat verbatim from
- * the server.
+ * itself.
+ *
+ * ⛔ AND SINCE 2026-08-26 IT DOES NOT LET THE CREATOR TICK IT OFF EITHER.
+ * Owner, verbatim: *"on the creator side you cant mark the call as booked from
+ * creator side, the admin partner can only do that"*. This card is now READ +
+ * a booking link. The mark lives on POST /api/admin/partner-calls behind the
+ * PARTNER_CALLS capability (lib/admin/capabilities.ts).
  *
  * It also renders NOTHING when the gate does not apply — a creator with no
  * BOOSTED campaign (their posts auto-publish through Post-for-Me, no partner
@@ -45,10 +49,10 @@ import { useCallback, useEffect, useState } from "react";
 import { CalendarClock } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
 import {
   PARTNER_CALL_API_PATH,
+  PARTNER_CALL_PARTNER_MARKS_COPY,
   PARTNER_CALL_STEP_TITLE,
 } from "@/lib/creator/partner-call";
 
@@ -67,10 +71,7 @@ export interface PartnerCallCardViewProps {
   status: PartnerCallStatus | null;
   isLoading: boolean;
   loadFailed: boolean;
-  isSaving: boolean;
   onReload: () => void;
-  onAttest: () => void;
-  onUndoAttest: () => void;
 }
 
 /**
@@ -83,10 +84,7 @@ export function PartnerCallCardView({
   status,
   isLoading,
   loadFailed,
-  isSaving,
   onReload,
-  onAttest,
-  onUndoAttest,
 }: PartnerCallCardViewProps) {
   // Not applicable ⇒ render nothing at all. Checked BEFORE the loading state so
   // the card never flashes in for a creator it does not concern.
@@ -164,11 +162,11 @@ export function PartnerCallCardView({
             className="border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3.5 shadow-[inset_2px_0_0_var(--color-success)]"
           >
             <p className="text-body-sm font-medium text-themed">
-              You said you&apos;ve booked your call
+              Your partner call is marked as booked
             </p>
             {/* Verbatim from the server so the caveat can never be dropped or
-                softened in the UI. This is the whole honesty contract of the
-                self-attested marker. */}
+                softened in the UI. Since 2026-08-26 it says a PARTNER marked
+                it, which is now the only way the marker can be set. */}
             <p className="mt-1 text-body-sm text-themed-muted">
               {status.selfAttestedNote}
             </p>
@@ -183,15 +181,6 @@ export function PartnerCallCardView({
                   Open the booking calendar
                 </a>
               )}
-              <button
-                type="button"
-                data-testid="partner-call-undo"
-                onClick={onUndoAttest}
-                disabled={isSaving}
-                className="inline-flex h-8 items-center px-2.5 text-control text-themed-muted transition-colors duration-state ease-state hover:text-themed disabled:opacity-50"
-              >
-                I haven&apos;t booked yet
-              </button>
             </div>
           </div>
         ) : (
@@ -214,21 +203,15 @@ export function PartnerCallCardView({
                   Open the booking calendar
                 </a>
               )}
-              <button
-                type="button"
-                data-testid="partner-call-attest"
-                onClick={onAttest}
-                disabled={isSaving}
-                className="inline-flex h-9 items-center px-3.5 text-control font-medium text-[var(--color-primary)] transition-colors duration-state ease-state hover:opacity-80 disabled:opacity-50"
-              >
-                {isSaving ? "Saving…" : "I've booked my call"}
-              </button>
             </div>
-            {/* Says plainly that the button is a claim, not a check. Opening
-                the calendar deliberately does NOT tick this off. */}
-            <p className="text-control text-themed-dim">
-              Opening the calendar doesn&apos;t tick this off. Tell us once
-              you&apos;ve actually got a slot, and we&apos;ll see you there.
+            {/* ⛔ NO ATTEST BUTTON (owner 2026-08-26). The creator books; the
+                partner marks. One string, shared with the boost panel and the
+                create wizard. */}
+            <p
+              data-testid="partner-call-partner-marks"
+              className="text-control text-themed-dim"
+            >
+              {PARTNER_CALL_PARTNER_MARKS_COPY}
             </p>
           </>
         )}
@@ -241,11 +224,9 @@ export function PartnerCallCardView({
  * Container. Fetches, and owns the two mutations.
  */
 export function PartnerCallCard() {
-  const toast = useToast();
   const [status, setStatus] = useState<PartnerCallStatus | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
 
   const load = useCallback(async () => {
     setIsLoading(true);
@@ -275,54 +256,12 @@ export function PartnerCallCard() {
     void load();
   }, [load]);
 
-  const attest = async () => {
-    setIsSaving(true);
-    try {
-      const res = await fetch(PARTNER_CALL_API_PATH, { method: "POST" });
-      if (!res.ok) {
-        toast.error("Couldn't save that. Please try again.");
-        return;
-      }
-      const data = await safeJson<PartnerCallStatus>(res);
-      if (data !== null) setStatus(data);
-      toast.success("Thanks, see you on the call");
-    } catch {
-      toast.error("Couldn't save that. Please try again.");
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  const undoAttest = async () => {
-    setIsSaving(true);
-    try {
-      const res = await fetch(PARTNER_CALL_API_PATH, {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ confirm: "NOT_BOOKED" }),
-      });
-      if (!res.ok) {
-        toast.error("Couldn't update that. Please try again.");
-        return;
-      }
-      const data = await safeJson<PartnerCallStatus>(res);
-      if (data !== null) setStatus(data);
-    } catch {
-      toast.error("Couldn't update that. Please try again.");
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
   return (
     <PartnerCallCardView
       status={status}
       isLoading={isLoading}
       loadFailed={loadFailed}
-      isSaving={isSaving}
       onReload={() => void load()}
-      onAttest={() => void attest()}
-      onUndoAttest={() => void undoAttest()}
     />
   );
 }

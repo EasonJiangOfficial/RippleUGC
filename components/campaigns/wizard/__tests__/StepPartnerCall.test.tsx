@@ -15,6 +15,7 @@ import { StepPartnerCall } from "@/components/campaigns/wizard/StepPartnerCall";
 import {
   BOOSTED_EMPTY_ACCOUNTS_COPY,
   PARTNER_CALL_API_PATH,
+  PARTNER_CALL_PARTNER_MARKS_COPY,
   PARTNER_CALL_SELF_ATTESTED_NOTE,
 } from "@/lib/creator/partner-call";
 import type { WizardCampaign } from "@/components/onboarding/wizard-core";
@@ -111,7 +112,14 @@ afterEach(() => {
 });
 
 describe("StepPartnerCall", () => {
-  it("shows the booking CTA and keeps Continue disabled until this campaign is attested", async () => {
+  // ⛔ RE-EXPRESSED 2026-08-26. This used to click the attest button and prove
+  // Continue unlocked. Owner: *"on the creator side you cant mark the call as
+  // booked from creator side, the admin partner can only do that"*. There is
+  // no attest button, and Continue can no longer be gated on a tick the
+  // creator cannot make (that would strand them in the wizard forever). What
+  // survives: the booking link, the partner-marks copy, no writes at all, and
+  // Continue reaching the next step.
+  it("shows the booking CTA and no creator-side way to tick the call off", async () => {
     const onNext = vi.fn();
     render(
       <StepPartnerCall campaign={campaign} onNext={onNext} onBack={vi.fn()} />,
@@ -123,23 +131,20 @@ describe("StepPartnerCall", () => {
       BOOKING_URL,
     );
     expect(screen.queryByRole("button", { name: /instagram|tiktok|connect/i })).toBeNull();
-    expect(screen.getByRole("button", { name: /^continue$/i })).toBeDisabled();
+    expect(screen.queryByTestId("create-step-partner-call-attest")).toBeNull();
+    expect(
+      screen.getByTestId("create-step-partner-call-partner-marks").textContent,
+    ).toBe(PARTNER_CALL_PARTNER_MARKS_COPY);
 
-    await userEvent.click(screen.getByTestId("create-step-partner-call-attest"));
-
-    await screen.findByTestId("create-step-partner-call-attested");
-    expect(screen.getByText(PARTNER_CALL_SELF_ATTESTED_NOTE)).toBeTruthy();
-    expect(screen.getByRole("button", { name: /^continue$/i })).toBeEnabled();
-
-    const attestPosts = calls.filter(
-      (c) => c.url === PARTNER_CALL_API_PATH && c.method === "POST",
-    );
-    expect(attestPosts).toHaveLength(1);
-    expect(attestPosts[0].body).toEqual({ campaignId: "new1" });
-    expect(calls.some((c) => c.url.includes("/boost") && c.method === "POST")).toBe(false);
+    // Nothing on this step writes anything, to any route.
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
 
     await userEvent.click(screen.getByRole("button", { name: /^continue$/i }));
     expect(onNext).toHaveBeenCalledTimes(1);
+    expect(calls.some((c) => c.url === PARTNER_CALL_API_PATH && c.method === "POST")).toBe(
+      false,
+    );
+    expect(calls.some((c) => c.url.includes("/boost") && c.method === "POST")).toBe(false);
   });
 
   it("does not treat opening the calendar as an attestation", async () => {
@@ -148,7 +153,6 @@ describe("StepPartnerCall", () => {
     );
     await screen.findByTestId("create-step-partner-call-book");
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
-    expect(screen.getByRole("button", { name: /^continue$/i })).toBeDisabled();
   });
 
   it("Continue is already enabled when GET /boost is no longer PARTNER_CALL_REQUIRED", async () => {

@@ -262,7 +262,6 @@ export type BoostRefusalReason =
   /** LITE / FREE / ADMIN — no premium rail, so no boost, whatever they bought. */
   | "PLAN_NOT_ELIGIBLE"
   /** A joined brand/community replica. Not the creator's campaign to boost. */
-  | "JOINED_REPLICA"
   /** Archived campaigns are assumed torn down at the partner. */
   | "ARCHIVED"
   /** Not enough credits. Render the top-up upsell — `shortfallCredits` says how many. */
@@ -448,20 +447,12 @@ export async function boostCampaign(input: {
         };
       }
 
-      // A JOINED replica belongs to somebody else's program. It never ate the
-      // plan quota (owner bug, 2026-07-02) and must not eat a boost entitlement
-      // — the same exclusion BOOSTED_CAMPAIGN_WHERE makes on the counting side,
-      // stated here on the WRITING side so the two can never disagree about
-      // which population is billable.
-      if (campaign.masterCampaignId !== null) {
-        return {
-          ok: false as const,
-          reason: "JOINED_REPLICA" as const,
-          message:
-            "This is your copy of a campaign you joined. Ask the brand or community " +
-            "to boost their program: boosting is set on the campaign you own.",
-        };
-      }
+      // ⚠️ THE JOINED-REPLICA REFUSAL WAS HERE AND IS GONE (owner 2026-08-26:
+      // *"you should be able to choose normal vs boosted how else would it
+      // become boosted, you would have to upgrade it on the page"*). A joined
+      // UGC Deal boosts like any other and, crucially, COUNTS like any other —
+      // BOOSTED_CAMPAIGN_WHERE no longer excludes replicas, so the entitlement
+      // check below sees it. Do not re-add an exclusion on one side only.
 
       // ⛳ THE CALL GATE, BEFORE ANY DEBIT (owner 2026-08-15: the booked
       // meeting is required for every new boosted campaign, and it sits
@@ -1096,9 +1087,7 @@ export async function previewCampaignBoost(input: {
     const blockedReason: BoostRefusalReason | null =
       campaign.archivedAt !== null
         ? "ARCHIVED"
-        : campaign.masterCampaignId !== null
-          ? "JOINED_REPLICA"
-          : partnerCallRequired
+        : partnerCallRequired
             ? "PARTNER_CALL_REQUIRED"
             : !creditMetered && quote.chargeCredits > 0
               ? "TRIAL_BOOST_CAP"

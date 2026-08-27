@@ -24,6 +24,19 @@ vi.mock("@/lib/editor/creator-session", () => ({
 const mockGuardAdminImpersonation = vi.hoisted(() =>
   vi.fn(async (): Promise<null> => null),
 );
+// DELETE moved behind the BOOSTED_CAMPAIGNS capability (owner 2026-08-26:
+// *"you shouldnt be able to revert it to normal"*). These cases are about the
+// route's mapping of driver results to statuses, not about WHO may call it, so
+// the gate is stubbed open. The refusal itself is pinned in
+// __tests__/admin-capabilities/unboost-creator-refused.test.ts.
+vi.mock("@/lib/admin-auth", () => ({
+  requireAdmin: async () => ({ userId: "admin-1", error: null }),
+}));
+// The route resolves the DEAL'S OWNER before calling the driver, never the
+// admin's own id.
+vi.mock("@/lib/prisma", () => ({
+  prisma: { campaign: { findUnique: async () => ({ userId: "u1" }) } },
+}));
 vi.mock("@/lib/admin/impersonation", () => ({
   guardAdminImpersonation: () => mockGuardAdminImpersonation(),
 }));

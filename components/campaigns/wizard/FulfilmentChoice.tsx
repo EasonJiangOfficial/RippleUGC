@@ -36,6 +36,7 @@
  * toggle, AFTER creation) — the "free, unlimited" and ineligible-plan copy below
  * is deliberately the same wording as that panel's.
  */
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Rocket, Zap } from "lucide-react";
 import type { Plan as PrismaPlan } from "@prisma/client";
@@ -59,26 +60,24 @@ function dollars(credits: number): string {
   return `$${credits.toFixed(2)}`;
 }
 
-function plural(n: number, word: string): string {
-  return `${n} ${word}${n === 1 ? "" : "s"}`;
-}
-
 export interface FulfilmentChoiceProps {
   readonly value: FulfilmentValue | null;
   readonly onChange: (next: FulfilmentValue) => void;
   readonly disabled?: boolean;
-  /**
-   * Join wizard only. A joined replica is JOINED_REPLICA at the boost route,
-   * so offering BOOSTED here is a doomed charge. Default true (create wizard).
-   */
-  readonly allowBoosted?: boolean;
+  // TOMBSTONE (owner 2026-08-26): `allowBoosted` lived here and was false in
+  // exactly one place, the join wizard, because a joined UGC Deal could not be
+  // boosted. Owner, verbatim: *"im telling you this is wrong you should be able
+  // to choose normal vs boosted how else would it become boosted"*. A joined
+  // deal is boostable now, counted against the plan entitlement exactly like
+  // any other, so the flag has no false case left and is gone. Do not re-add a
+  // "hide one of the two options" prop: Step 1 is titled "Choose your UGC Deal
+  // type" and a single option is not a choice.
 }
 
 export function FulfilmentChoice({
   value,
   onChange,
   disabled,
-  allowBoosted = true,
 }: FulfilmentChoiceProps) {
   const { balance, loading } = useCreditBalance();
   const plan = (balance?.plan ?? null) as PrismaPlan | null;
@@ -88,6 +87,31 @@ export function FulfilmentChoice({
   const eligible = planKnown && isExternalHandoffPlan(plan);
   const included = planKnown ? includedBoostedCampaigns(plan) : 0;
 
+  // How many included slots are already spent. Server-measured with the ONE
+  // counting predicate (BOOSTED_CAMPAIGN_WHERE) so the badge can never
+  // disagree with what the charge path prices against. `null` until it lands;
+  // the badge falls back to the plain entitlement rather than showing a wrong
+  // figure. A failure is silent on purpose: this is a label, not a gate.
+  const [usedIncluded, setUsedIncluded] = useState<number | null>(null);
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      try {
+        const res = await fetch("/api/campaigns/boosted-picker", { cache: "no-store" });
+        if (!res.ok) return;
+        const body = (await res.json()) as { usedIncluded?: unknown };
+        if (live && typeof body.usedIncluded === "number") {
+          setUsedIncluded(body.usedIncluded);
+        }
+      } catch {
+        /* label only */
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, []);
+
   return (
     <div className="space-y-3" data-testid="fulfilment-choice">
       <div>
@@ -95,18 +119,12 @@ export function FulfilmentChoice({
           Normal or boosted?
         </p>
         <p className="mt-1 text-sm text-themed-muted">{PLAN_RAILS_SUMMARY}</p>
-        {!allowBoosted && (
-          <p className="mt-2 text-sm text-themed" data-testid="join-replica-rail-note">
-            A UGC Deal you join stays on the program&apos;s posting rail.
-            Boosting is only for UGC Deals you create.
-          </p>
-        )}
       </div>
 
       <div
         role="radiogroup"
         aria-label="UGC Deal fulfilment"
-        className={allowBoosted ? "grid gap-3 sm:grid-cols-2" : "grid gap-3"}
+        className="grid gap-3 sm:grid-cols-2"
       >
         <label
           className={`flex cursor-pointer flex-col gap-2 rounded-xl border p-4 transition-colors ${
@@ -137,7 +155,7 @@ export function FulfilmentChoice({
           </p>
         </label>
 
-        {allowBoosted && (
+        {(
         <label
           className={`flex flex-col gap-2 rounded-xl border p-4 transition-colors ${
             eligible ? "cursor-pointer" : "opacity-60"
@@ -198,20 +216,48 @@ export function FulfilmentChoice({
             </p>
           )}
 
+          {/* ⛳ PRICING AS UI, NOT PROSE (owner 2026-08-26: *"for boosted I
+              dont like the paragrpah just expresss that in the ui on the card
+              maybe a lable or something"*, and earlier *"it should reflect
+              that in the ui insteadd, '2/3 included' or something like
+              that"*).
+              THREE facts, three labels, all still present: what the plan
+              includes (a LIVE count, not a static "3 a month"), what an extra
+              one costs, and the per-post per-platform charge. Every number is
+              read from the shared source or the server; nothing here restates
+              a pricing rule. */}
           {planKnown && eligible && (
-            <p className="text-xs text-themed" data-testid="boosted-price">
+            <div
+              data-testid="boosted-price"
+              className="flex flex-wrap items-center gap-1.5"
+            >
               {included > 0 && (
-                <>
-                  Included: {plural(included, "boosted campaign")} a month on
-                  your plan.{" "}
-                </>
+                <span
+                  data-testid="boosted-included-count"
+                  className="border border-themed px-2 py-0.5 text-[11px] text-themed"
+                >
+                  <span className="font-mono tabular-nums">
+                    {usedIncluded === null ? included : Math.max(0, included - usedIncluded)}
+                  </span>{" "}
+                  of <span className="font-mono tabular-nums">{included}</span>{" "}
+                  included
+                </span>
               )}
-              Extra ones cost {BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits (
-              {dollars(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH)}) a month, per
-              campaign. Every boosted post also costs{" "}
-              {plural(PREMIUM_POST_CREDITS, "credit")} (
-              {dollars(PREMIUM_POST_CREDITS)}) per platform you post to.
-            </p>
+              <span className="border border-themed px-2 py-0.5 text-[11px] text-themed-muted">
+                Extra:{" "}
+                <span className="font-mono tabular-nums">
+                  {BOOSTED_CAMPAIGN_CREDITS_PER_MONTH}
+                </span>{" "}
+                credits ({dollars(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH)}) a month
+                per UGC Deal
+              </span>
+              <span className="border border-themed px-2 py-0.5 text-[11px] text-themed-muted">
+                <span className="font-mono tabular-nums">
+                  +{PREMIUM_POST_CREDITS}
+                </span>{" "}
+                credits ({dollars(PREMIUM_POST_CREDITS)}) per platform, per post
+              </span>
+            </div>
           )}
 
           {planKnown && !eligible && (

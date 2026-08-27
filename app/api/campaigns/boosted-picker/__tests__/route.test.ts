@@ -13,13 +13,22 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const requireCreatorWithPlanMock = vi.fn();
 const boostCampaignMock = vi.fn();
 const findManyMock = vi.fn();
+const countMock = vi.fn((..._a: unknown[]) => Promise.resolve(0));
 
 vi.mock("@/lib/editor/creator-session", () => ({
   requireCreatorWithPlan: () => requireCreatorWithPlanMock(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
-  prisma: { campaign: { findMany: (...a: unknown[]) => findManyMock(...a) } },
+  prisma: {
+    campaign: {
+      findMany: (...a: unknown[]) => findManyMock(...a),
+      // The LIVE "slots already spent" figure added 2026-08-26, measured with
+      // BOOSTED_CAMPAIGN_WHERE so the badge on FulfilmentChoice can never
+      // disagree with what the charge path prices against.
+      count: (...a: unknown[]) => countMock(...a),
+    },
+  },
 }));
 
 vi.mock("@/lib/plan/boosted-campaign-billing", async () => {

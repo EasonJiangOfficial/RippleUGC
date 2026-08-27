@@ -102,7 +102,16 @@ const RUNBOOK_PATH = fileURLToPath(
 // assertion still passes), and §1 of the runbook now names all eleven plus the
 // apply-order collision three of them create. A live §6 pre-flight is still owed
 // before deploy — this test never could stand in for one.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 123;
+// 123 -> 124 on 2026-08-27: 20260827090000_user_admin_capabilities adds ONE
+// column, "User"."adminCapabilities" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[]
+// (scoped admin privileges — owner: "allow me to create admin accounts with
+// different priveledges"). ADD COLUMN IF NOT EXISTS, empty default, no
+// backfill, so it cannot fail on apply and no existing admin is touched: a
+// full admin is still adminRole = ADMIN and the full-admin code path never
+// reads the column. Replayed from an empty database against the disposable
+// Postgres on 5459 (deploy exit 0, re-run exit 0, migrate diff clean beyond
+// the known FK-name truncation) on 2026-08-27.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 124;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
