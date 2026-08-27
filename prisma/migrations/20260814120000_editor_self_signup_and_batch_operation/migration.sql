@@ -187,7 +187,11 @@ BEGIN
   ) THEN
     ALTER TABLE "BatchOperation"
       ADD CONSTRAINT "BatchOperation_flow_allowed"
-      CHECK ("flow" IN ('batch-post', 'batch-plan'));
+      -- ⚠️ WIDENED 2026-08-26 to match "BatchOperation_flow_check" in the
+      -- main-side twin 20260822120000_batch_operation. Two CHECKs on one column
+      -- INTERSECT: while these two lists disagreed, a database carrying both
+      -- accepted only 'batch-plan'. Both now name the same four strings.
+      CHECK ("flow" IN ('batch-plan', 'batch-post', 'batch-handoff', 'draft-create'));
   END IF;
 END
 $$;
