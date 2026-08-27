@@ -29,8 +29,8 @@
     --muted-foreground: var(--glass-text-muted);
     --accent: var(--surface-hover);
     --accent-foreground: var(--foreground);
-    --destructive: var(--danger-fill);
-    --destructive-foreground: var(--danger-fill-label);
+    --destructive: var(--color-danger);
+    --destructive-foreground: #ffffff;
     --border: var(--glass-border);
     --input: var(--input-border);
     --ring: var(--color-primary);
@@ -470,14 +470,14 @@
        series C* 28.6 or more; every pair 28.8 CIE76 ΔE apart and 28.4 apart
        in CHROMA ALONE; every series clears 3:1 on #ffffff, --surface and
        --background. */
-    --chart-1: #0a66ed; /* blue      L* 46.6  C* 79.5  h 291  4.53:1 worst bg */
-    --chart-2: #0e8188; /* teal      L* 49.0  C* 28.6  h 205  4.15:1 */
-    --chart-3: #a46bd3; /* violet    L* 55.2  C* 61.8  h 313  3.33:1 */
-    --chart-4: #a76a0c; /* amber     L* 50.2  C* 57.8  h  72  3.98:1 */
-    --chart-5: #038ecd; /* azure     L* 55.9  C* 42.1  h 258  3.26:1 */
-    --chart-6: #039c69; /* emerald   L* 56.9  C* 50.2  h 160  3.14:1, floor of the set */
-    --chart-7: #c8389e; /* magenta   L* 49.0  C* 69.8  h 340  4.15:1 */
-    --chart-8: #d66039; /* terracotta L* 55.0 C* 62.2  h  45  3.35:1 */
+    --chart-1: #0a66ed; /* blue      L* 46.6  C* 79.5  h 291  4.73:1 worst bg */
+    --chart-2: #0e8188; /* teal      L* 49.0  C* 28.6  h 205  4.34:1 */
+    --chart-3: #a46bd3; /* violet    L* 55.2  C* 61.8  h 313  3.74:1 */
+    --chart-4: #a76a0c; /* amber     L* 50.2  C* 57.8  h  72  4.46:1 */
+    --chart-5: #038ecd; /* azure     L* 55.9  C* 42.1  h 258  3.65:1 */
+    --chart-6: #039c69; /* emerald   L* 56.9  C* 50.2  h 160  3.28:1, floor of the set */
+    --chart-7: #c8389e; /* magenta   L* 49.0  C* 69.8  h 340  4.65:1 */
+    --chart-8: #d66039; /* terracotta L* 55.0 C* 62.2  h  45  3.50:1 */
 
     /* Semantic series accents (single-series charts + deltas). */
     --chart-views: #317fff; /* L .62 */
@@ -748,24 +748,24 @@
     overflow-x: clip;
   }
 
-  /* ── Focus: accent outline, 2px offset, :focus-visible, everywhere,
-     no exceptions (visual spec, Accessibility floors). Keyboard-only, so
-     it cannot regress pointer interaction; components that draw their own
-     focus treatment still get this as the floor. Day 3.18:1, Night 7.26:1
-     against their grounds — both at or over the 3:1 non-text gate. */
-  :focus-visible {
-    outline: 2px solid var(--focus);
-    outline-offset: 2px;
-  }
+  /* Focus lives at the END of this file, not here. V2 drew a 2px outline in
+     --focus; production replaced that with a two-ring box-shadow halo
+     (--background + --color-primary) so it follows border-radius and so a
+     component's own `outline: none` cannot half-remove it, and it
+     deliberately EXCLUDES text fields, which wear the field edge instead.
+     Re-adding an outline rule here would put both indicators on every input.
+     See the two `:where(:not(input, textarea, select, [contenteditable]))`
+     rules at the bottom of this file. */
 
-  /* Selection: Klein 85% + white in Day, lifted Klein 35% + chalk in Night. */
+  /* Selection: the accent at 85% in Day, the lifted link at 35% in Night —
+     spent as tokens so it tracks the palette instead of pinning V2's Klein. */
   ::selection {
-    background: rgba(0, 47, 167, 0.85);
-    color: #FFFFFF;
+    background: color-mix(in srgb, var(--color-primary) 85%, transparent);
+    color: var(--color-primary-foreground);
   }
   .dark ::selection {
-    background: rgba(124, 150, 255, 0.35);
-    color: #E7E8ED;
+    background: color-mix(in srgb, var(--link) 35%, transparent);
+    color: var(--foreground);
   }
 }
 
@@ -985,10 +985,10 @@
     @apply relative overflow-hidden rounded-md transition-all duration-state ease-state;
     background: var(--surface-secondary);
     border: 1px solid var(--glass-border);
-    transition: background-color var(--dur-state) var(--ease-state),
-                border-color var(--dur-state) var(--ease-state),
-                color var(--dur-state) var(--ease-state),
-                transform var(--dur-state) var(--ease-state);
+    transition: background-color var(--duration-state) var(--ease-state),
+                border-color var(--duration-state) var(--ease-state),
+                color var(--duration-state) var(--ease-state),
+                transform var(--duration-state) var(--ease-state);
   }
   .glass-button:hover {
     background: var(--surface-hover);
@@ -1176,7 +1176,7 @@
     -webkit-mask-composite: xor;
     mask-composite: exclude;
     opacity: 0;
-    transition: opacity var(--dur-state) var(--ease-state);
+    transition: opacity var(--duration-state) var(--ease-state);
     z-index: 10;
     pointer-events: none;
   }
