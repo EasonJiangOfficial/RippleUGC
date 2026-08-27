@@ -2174,7 +2174,7 @@ export default function BrandCreatorPaymentsPage() {
                                         new Date(cycle.maturitySettlement.windowEndsAt),
                                         "MMM d, yyyy",
                                       )}
-                                    </span>{" "}
+                                    </span>
                                     . This post can still earn bonuses/CPM until then.
                                   </span>
                                 </>
@@ -2904,7 +2904,7 @@ export default function BrandCreatorPaymentsPage() {
                 {formatUtcCalendarDate(
                   wrongCycleWarning.target.periodStart,
                   "MMM d, yyyy",
-                )}{" "}
+                )}
                 , but the completed cycle{" "}
                 <span className="font-semibold text-themed">
                   {formatCycleRange(wrongCycleWarning.suggested)}
