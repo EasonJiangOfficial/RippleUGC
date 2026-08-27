@@ -338,8 +338,9 @@ const RATE_TABLE_V2: CreditRateTable = Object.freeze({
  * reprices again.
  *
  * ⚠️ THE ONLY NUMBER THIS TABLE MOVES IS `PREMIUM_POST`, AND ONLY ITS SHAPE —
- * FLAT (2, always) → PER-PLATFORM (0.5 × target count). `EDIT` and
- * `BOOSTED_CAMPAIGN` are BYTE-IDENTICAL to v2: still 4 and 50. Nothing else
+ * FLAT (2, always) → PER-PLATFORM (0.5 × target count). `EDIT` is
+ * BYTE-IDENTICAL to v2 (still 4); `BOOSTED_CAMPAIGN` was too (50) until the
+ * owner cut it to 30 on 2026-08-26 — see the table below. Nothing else
  * in the credit economy moved — not the credit's cash value ($1.00,
  * `CREDIT_CENTS`), not the monthly allotments, not the trial grant, not the
  * editor's pay rate. This is a genuinely NARROW change, unlike the rejected

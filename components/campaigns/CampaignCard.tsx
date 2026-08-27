@@ -68,7 +68,7 @@ export interface Campaign {
   isSponsored?: boolean;
   /**
    * How this campaign is fulfilled. "BOOSTED" = the partner warms the accounts
-   * up and posts by hand — $25/month of real cost to Ripple, and 50 credits a
+   * up and posts by hand — $25/month of real cost to Ripple, and 30 credits a
    * month to the creator beyond the 1 Pro includes / 3 Max includes
    * (lib/plan/boosted-campaigns.ts).
    *
@@ -192,7 +192,7 @@ export function CampaignCard({
                 </span>
               )}
               {/* Which campaigns are boosted, answerable at a glance — the
-                  creator is paying 50 credits a month for each one beyond
+                  creator is paying 30 credits a month for each one beyond
                   their inclusion, and until this tag the only way to find out
                   was to open every campaign in turn.
                   ⛳ COLLAPSED ONTO THE SHARED MARK (2026-08-15). This used to

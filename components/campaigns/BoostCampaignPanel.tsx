@@ -5,17 +5,17 @@
  * the ONLY control in the product that turns boosting on or off.
  *
  * ═══ WHAT IT HAS TO SAY BEFORE IT ASKS FOR MONEY ═══════════════════════════
- * A boosted campaign is the only RECURRING charge in the product: 50 credits a
+ * A boosted campaign is the only RECURRING charge in the product: 30 credits a
  * month, every month, for as long as it is on. So this panel is written to make
  * four facts unmissable BEFORE the creator confirms, because each one is a
  * support ticket if they discover it afterwards:
  *
  *   1. WHETHER THIS ONE IS FREE. Pro includes one boosted campaign and Max
  *      includes three, so the first N cost nothing — and a creator who is told
- *      "50 credits" when the answer is "included" will not press the button.
+ *      "30 credits" when the answer is "included" will not press the button.
  *   2. HOW MUCH OF THE INCLUSION IS LEFT. "1 of 1 included in Pro used" is the
  *      number that explains why the next one costs.
- *   3. THAT IT RECURS. "50 credits now, and 50 every month it stays on" — the
+ *   3. THAT IT RECURS. "30 credits now, and 30 every month it stays on" — the
  *      single fact most likely to be missed, stated in the confirm step rather
  *      than in a tooltip.
  *   4. THAT TURNING IT OFF DOES NOT REFUND THE MONTH. Stated on the OFF
@@ -30,7 +30,7 @@
  *      "automatic" and the deleted product's "auto warmup".
  *
  * ═══ THE CONFIRM STEP IS NOT DECORATION ════════════════════════════════════
- * A one-click paid boost is a 50-credit charge behind a single stray tap on a
+ * A one-click paid boost is a 30-credit charge behind a single stray tap on a
  * card the creator opened to check their post schedule. So a PAID boost is
  * two-step (quote → confirm) and a FREE one is one-step: the friction is
  * attached to the charge, not to the feature.
