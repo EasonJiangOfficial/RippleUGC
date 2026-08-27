@@ -15,6 +15,7 @@ import {
 import {
   PLAN_CARD_HIGHLIGHTS,
   PLAN_CARD_TAGLINES,
+  PLAN_RAILS_SUMMARY,
   PRICING,
   UGC_VIDEO_RATE,
   vidsForPrice,
@@ -55,6 +56,16 @@ type Action = SoldTier | null;
  * The comparison grid also stops striping rows in tinted blue. A price table
  * is not an action, so it gets no accent (spec §6); the columns are separated
  * by hairlines, which is what carries structure in this language.
+ *
+ * ═══ THE DECLINE-TO-FREE LINK IS GONE (owner, 2026-08-11) ══════════════════
+ * It used to be possible to "decline" (POST /api/pricing/decision/free) and
+ * land in the dashboard with posting paused. That is no longer a coherent
+ * exit: the owner's ruling is "there will no longer be a free plan", and
+ * `needsFreePlanUpgrade` gates on the STORED plan being FREE regardless of
+ * `trialDecisionMade` — so declining would just set plan=FREE and bounce the
+ * user straight back to this same page. Removing the exit entirely was still
+ * not an option (a gate with no way out is a support ticket), so the exit is
+ * now Sign out, not a fake downgrade.
  */
 export default function PricingDecidePage() {
   const router = useRouter();

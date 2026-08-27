@@ -73,7 +73,21 @@ export const PLANS = {
   },
 } as const;
 
-export type Plan = "FREE" | "PRO" | "MAX" | "ADMIN";
+/**
+ * ⚠️ THIS UNION HAD SILENTLY DRIFTED. Until the V2 tier restructure it was a
+ * hand-written copy missing `LITE`, which had already been added to
+ * schema.prisma and to the three OTHER hand-written copies of this union.
+ * `tsc --noEmit` stayed green for one reason only: this export has ZERO
+ * importers, so nothing ever tried to assign Prisma's `Plan` to it. "Nobody
+ * uses it" is not a drift guard, and it is exactly why the union is now
+ * defined once, in lib/plan-tiers.ts, with a compile-time equivalence
+ * assertion against Prisma in both directions. Do NOT re-inline the literals.
+ *
+ * NOTE: this is the union of PLAN TIERS, which is a different thing from the
+ * tiers Stripe can SELL. `planForPriceId` returns {@link SellablePlan} | null —
+ * LITE, PRO and MAX. FREE and ADMIN are in the union but are never sellable.
+ */
+export type Plan = import("@/lib/plan-tiers").PlanTier;
 
 /**
  * The tiers Stripe can actually SELL — the possible non-null results of
@@ -146,10 +160,10 @@ export function isWarmupPriceId(priceId: string | null | undefined): boolean {
 }
 
 /**
- * Explicit allowlist: is this Stripe price id a self-serve PRO or MAX PLAN
- * price — current OR retired (see LEGACY_PRO_IDS / LEGACY_MAX_IDS)? This is the
+ * Explicit allowlist: is this Stripe price id a self-serve LITE, PRO or MAX
+ * PLAN price — current OR retired (see LEGACY_*_IDS)? It resolves through
  * `planForPriceId`, so it returns:
- *   - true  for any live/legacy PRO or MAX price id;
+ *   - true  for any live/legacy LITE, PRO or MAX price id;
  *   - false for the VA-warmup ADD-ON price ids, any unmapped id, and an
  *            empty/unset env id.
  */

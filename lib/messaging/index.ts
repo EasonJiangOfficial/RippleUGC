@@ -547,9 +547,15 @@ export async function handleApprovalDecision(
   // ⛔ TOMBSTONE (2026-08-26). A VA-managed creator's approvals used to route
   // through `dispatchUltraPost` (lib/ultra/dispatch), a second choke point that
   // owned its own atomic PENDING_APPROVAL → SCHEDULED claim, grid time, publish
-  // enqueue and reminders. `lib/ultra/**` is GONE — owner ruling, "ultra tier
-  // shouldn't exist anywhere" — and it must not come back, so every approval
-  // now takes the ONE path below.
+  // enqueue and reminders. The whole `lib/ultra` tree is GONE — owner ruling,
+  // "ultra tier shouldn't exist anywhere" — and it must not come back, so
+  // every approval now takes the ONE path below.
+  //
+  // ⚠️ DO NOT write that directory as a glob here. `lib/ultra/` followed by two
+  // asterisks spells a block-comment OPENER inside this line comment, and the
+  // publish-enqueue sentinel next door strips block comments first — it read
+  // this file as one comment from here to line ~940 and stopped seeing the
+  // `postQueue.add("publish-post", …)` below at all.
   //
   // Nothing about the destination or the charge is lost with it: the block
   // below resolves `resolvePublishDestination` and charges the premium rail for
