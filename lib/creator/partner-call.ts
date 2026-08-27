@@ -153,12 +153,26 @@ export const BOOSTED_EMPTY_ACCOUNTS_COPY =
   "A Ripple partner attaches your handles after the call. You don't connect them here.";
 
 /**
- * The caveat that must accompany any rendering of a `booked` state. Exported
- * (and asserted in tests) so the self-attested marker can never be presented
- * as a verified fact.
+ * The caveat that must accompany any rendering of a `booked` state.
+ *
+ * ⚠️ RE-POINTED 2026-08-26. It used to read "You told us you booked this",
+ * because the creator ticked their own booking off. Owner, verbatim: *"on the
+ * creator side you cant mark the call as booked from creator side, the admin
+ * partner can only do that"*. The marker is now a PARTNER statement, so the
+ * note says whose statement it is. The export name is unchanged on purpose:
+ * every surface that renders a booked state reads this one string, and that
+ * is the property worth keeping.
  */
 export const PARTNER_CALL_SELF_ATTESTED_NOTE =
-  "You told us you booked this. We confirm it on the call itself, not here.";
+  "A Ripple partner marked this after the call. You cannot tick it off here.";
+
+/**
+ * What the creator is told INSTEAD of an "I've booked my call" button. One
+ * string, every surface (the boost panel, the create wizard, Settings), so the
+ * three cannot drift into three different explanations of the same rule.
+ */
+export const PARTNER_CALL_PARTNER_MARKS_COPY =
+  "Open the calendar and book your slot. A Ripple partner marks the call as done once you have spoken, so there is nothing to tick off here.";
 
 /**
  * @deprecated SUPERSEDED 2026-08-14. This was the WHOLE gate before the

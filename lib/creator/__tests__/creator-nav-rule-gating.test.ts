@@ -107,10 +107,18 @@ describe("a gate saved in admin actually blocks, and removing it unblocks", () =
 
 describe("a configuration that would trap every creator is refused", () => {
   it("refuses a self-gate: the route a step's own call to action points at", () => {
-    // "campaign" sends the creator to /campaigns. Gating /campaigns on
+    // "campaign" sends the creator to its own href. Gating THAT href on
     // "campaign" means it can never be completed by anybody, ever.
+    //
+    // ⛳ READ FROM THE STEP, NOT TYPED OUT. This said "/campaigns" until
+    // 2026-08-27, when the campaign step was repointed at the Auto Poster's
+    // deals tab (owner: Auto Poster must not bounce to the roadmap). A
+    // hard-coded example silently stopped exercising the cycle detector the
+    // moment the href moved — it was still green, against a route the step no
+    // longer points at. Derived now, so the next repoint cannot blind it.
+    const campaignHref = steps().find((s) => s.id === "campaign")!.href;
     const { rules, violations } = resolveCreatorNavRules(
-      { "/campaigns": ["campaign"] },
+      { [campaignHref]: ["campaign"] },
       steps(),
     );
     expect(violations.map((v) => v.reason)).toContain("cycle");
@@ -123,7 +131,8 @@ describe("a configuration that would trap every creator is refused", () => {
     // behind either of them.
     const { rules, violations } = resolveCreatorNavRules(
       {
-        "/campaigns": ["accounts"],
+        // The campaign step's own href, derived — see the case above.
+        [steps().find((s) => s.id === "campaign")!.href]: ["accounts"],
         [ACCOUNTS_SURFACE_PATH]: ["campaign"],
       },
       steps(),
@@ -136,7 +145,7 @@ describe("a configuration that would trap every creator is refused", () => {
     // A cycle is a property of the table. Dropping one arbitrary edge to
     // "fix" it would leave a configuration nobody chose.
     const { rules } = resolveCreatorNavRules(
-      { "/campaigns": ["campaign"], "/finances": [] },
+      { [steps().find((s) => s.id === "campaign")!.href]: ["campaign"], "/finances": [] },
       steps(),
     );
     expect(rules["/finances"]).toEqual(["accounts"]);
@@ -154,9 +163,15 @@ describe("a configuration that would trap every creator is refused", () => {
     // The write path refuses it, but a hand-edited database row does not go
     // through the write path.
     const r = buildCreatorOnboardingRoadmap(newCreator, "FREE", {
-      navRules: { "/campaigns": ["campaign"] },
+      navRules: { [steps().find((s) => s.id === "campaign")!.href]: ["campaign"] },
     });
-    expect(navLockStep("/campaigns", r.steps, r.navRules)).toBeNull();
+    expect(
+      navLockStep(
+        steps().find((s) => s.id === "campaign")!.href,
+        r.steps,
+        r.navRules,
+      ),
+    ).toBeNull();
     expect(r.navRules).toEqual(defaultCreatorNavRules());
   });
 });

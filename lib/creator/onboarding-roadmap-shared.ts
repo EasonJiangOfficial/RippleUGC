@@ -46,6 +46,31 @@ export const POSTING_SURFACE_PATH = `${ACCOUNTS_SURFACE_PATHNAME}?tab=new`;
 /** The planner tab — "planning". Also the `plan` step's own href. */
 export const PLANNING_SURFACE_PATH = `${ACCOUNTS_SURFACE_PATHNAME}?tab=planner`;
 
+/**
+ * The UGC Deals tab, and the `campaign` step's own href.
+ *
+ * ⛳ IT MUST SHARE `ACCOUNTS_SURFACE_PATHNAME`, AND THAT IS THE WHOLE POINT.
+ * Owner, 2026-08-27: *"when I click ugc attach ugc deal it should go to
+ * auotposter page but if the ugc campaign isnt created, auto poster and planner
+ * should be greyed out"* — reported as *"when I click autoposting it goes back
+ * to onboarding for some reason"*.
+ *
+ * This step used to point at `/campaigns`. `creatorOnboardingBounce` leaves a
+ * creator alone only on `CREATOR_ROADMAP_PATH`, on the bounce-exempt list, or on
+ * the pathname their OUTSTANDING step points at — and `/posts/create` is
+ * deliberately NOT on the exempt list (see the filter that removes
+ * `ACCOUNTS_SURFACE_PATHNAME` from `CREATOR_ONBOARDING_BOUNCE_EXEMPT`). So while
+ * `campaign` was outstanding and pointed somewhere else, Auto Poster bounced
+ * straight back to the roadmap and the creator could not reach the page that
+ * CREATES the deal.
+ *
+ * Pointing the step here makes Auto Poster the outstanding step's own pathname,
+ * so the existing exemption admits it with no new special case. The posting and
+ * planner TABS stay gated on this same step, which is the "greyed out" half of
+ * the owner's sentence: the door opens, the two features behind it do not.
+ */
+export const DEALS_SURFACE_PATH = `${ACCOUNTS_SURFACE_PATHNAME}?tab=campaigns`;
+
 export type CreatorOnboardingStepId =
   // Owner directive 2026-08-08: "when they create a new account, force them to
   // join the discord". FIRST because that is when they said it happens. It is
@@ -508,7 +533,11 @@ export function buildCreatorOnboardingRoadmap(
       id: "campaign",
       title: "Set up your UGC deal",
       description: "Create a UGC deal or join your brand's program.",
-      href: "/campaigns",
+      // ⛳ THE AUTO POSTER'S DEALS TAB, NOT `/campaigns`. See
+      // `DEALS_SURFACE_PATH` — pointing this step at the Auto Poster is what
+      // stops the bounce sending a creator back to the roadmap the moment they
+      // click Auto Poster, which was the owner's 2026-08-27 report.
+      href: DEALS_SURFACE_PATH,
       completed: signals.campaignCount > 0,
       skipped: false,
     },
@@ -856,6 +885,27 @@ export const CREATOR_UNGATEABLE_PATHS: readonly string[] = [
   CREATOR_ROADMAP_PATH,
   "/pricing",
   "/pricing/decide",
+  // ⛳ THE THREE WAYS TO COMPLETE THE `campaign` STEP (owner, 2026-08-27:
+  // *"when I hit join it goes back to onboarding page"*).
+  //
+  // These are the deal-creation surfaces. Bouncing a creator off them is the
+  // same dead end the Auto Poster had: the checklist says "set up your UGC
+  // deal" and then refuses to open any page that can create one, so the step is
+  // unreachable from its own call to action.
+  //
+  // `/campaigns/join` is the one the owner hit, arriving from the "Join" button
+  // on the deal list. `/campaigns/new` is its twin, and `/campaigns` is the
+  // list itself, which redirects into the Auto Poster's deals tab. All three
+  // are exact PATHNAMES: the bounce compares `usePathname()`, which carries no
+  // query, so `?master=<id>` on a join link does not need listing.
+  //
+  // Ungateable rather than merely bounce-exempt, and deliberately so: an admin
+  // nav rule that gated deal creation on having a deal would trap every new
+  // creator, which is exactly what `resolveCreatorNavRules`' cycle check exists
+  // to refuse.
+  "/campaigns",
+  "/campaigns/new",
+  "/campaigns/join",
 ];
 
 /**

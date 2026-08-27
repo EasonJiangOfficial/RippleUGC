@@ -26,6 +26,7 @@ import { describe, it, expect } from "vitest";
 import {
   PARTNER_CALL_API_PATH,
   PARTNER_CALL_BOOKING_URL_SETTING,
+  PARTNER_CALL_PARTNER_MARKS_COPY,
   PARTNER_CALL_SELF_ATTESTED_NOTE,
   PARTNER_CALL_STEP_TITLE,
   PARTNER_CALL_SURFACE_PATH,
@@ -428,14 +429,34 @@ describe("the constants the rest of the feature is wired to", () => {
     expect(PARTNER_CALL_BOOKING_URL_SETTING).not.toBe("brandCalendlyUrl");
   });
 
-  it("the self-attested note never claims the booking was verified", () => {
+  // RE-EXPRESSED 2026-08-26, not deleted. The invariant used to be "this note
+  // must admit the CREATOR is the source" ("you told us"). The creator is no
+  // longer the source of anything here — owner: *"on the creator side you cant
+  // mark the call as booked from creator side, the admin partner can only do
+  // that"* — so the invariant is now "this note must name the PARTNER as the
+  // source, and must not hand the tick back to the creator".
+  it("the booked note names the partner as the source, never the creator", () => {
     const note = PARTNER_CALL_SELF_ATTESTED_NOTE.toLowerCase();
-    expect(note).toContain("you told us");
+    expect(note).toContain("partner");
+    // It must not re-suggest a creator-side action that no longer exists.
+    expect(note).not.toContain("you told us");
+    expect(note).not.toContain("i've booked");
+    // Still says where the truth comes from, and still never claims a machine
+    // verified the booking.
+    expect(note).toContain("call");
     for (const forbidden of ["confirmed", "verified", "we can see"]) {
       expect(note.includes(forbidden) && !note.includes("not")).toBe(false);
     }
-    // The positive property: it says WHERE the truth actually comes from.
-    expect(note).toContain("on the call");
+  });
+
+  it("the creator-facing copy says the partner marks it, and offers no tick", () => {
+    const copy = PARTNER_CALL_PARTNER_MARKS_COPY.toLowerCase();
+    expect(copy).toContain("partner");
+    expect(copy).toContain("book");
+    expect(copy).not.toContain("i've booked");
+    // Frozen guard: no em dashes anywhere in user-visible copy.
+    expect(PARTNER_CALL_PARTNER_MARKS_COPY).not.toContain("\u2014");
+    expect(PARTNER_CALL_SELF_ATTESTED_NOTE).not.toContain("\u2014");
   });
 
   it("the surface path is a PAGE, and the API path is under /api", () => {

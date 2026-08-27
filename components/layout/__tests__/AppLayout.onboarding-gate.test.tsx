@@ -275,10 +275,17 @@ describe("AppLayout — onboarding-completion bounce", () => {
     // already there" — a loop guard on one hardcoded path. SURVIVING PROPERTY,
     // now stated as the general rule it always was an instance of: a creator is
     // never bounced off the page they have to be on to make progress. The
-    // blank roadmap's next step is the campaign step (href /campaigns), so
-    // /campaigns is where they are allowed to stay. Without this the campaign
-    // step could never be completed from its own CTA.
-    currentPathname.value = "/campaigns";
+    // blank roadmap's next step is the campaign step, so THAT is where they are
+    // allowed to stay. Without this the campaign step could never be completed
+    // from its own CTA.
+    //
+    // ⛳ DERIVED FROM THE ROADMAP, NOT TYPED OUT. This hardcoded "/campaigns"
+    // until 2026-08-27, when the campaign step was repointed at the Auto
+    // Poster's deals tab (owner: "when I click autoposting it goes back to
+    // onboarding for some reason"). A literal path meant this case stopped
+    // exercising the rule the moment the step moved — still green, against a
+    // page the next step no longer points at.
+    currentPathname.value = (blankRoadmap.nextStep?.href ?? "").split("?")[0]!;
     mockCreatorSession();
     mockProfileAndRoadmap({ onboardingCompleted: false }, blankRoadmap);
 

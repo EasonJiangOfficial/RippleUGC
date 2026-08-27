@@ -210,8 +210,12 @@ describe("the 2026-08-08 gates and the redirect destination", () => {
     });
     const blockingStep = roadmap.steps.find((s) => s.id === "accounts");
     expect(blockingStep?.href).toBe(ACCOUNTS_SURFACE_PATH);
-    // The destination is NOT that href.
-    expect(roadmap.nextStep?.href).toBe("/campaigns");
+    // The destination is NOT that href: it is the EARLIEST outstanding step
+    // (campaign), never the blocking one (accounts). The campaign step's href
+    // moved to the Auto Poster's deals tab on 2026-08-27; the property that
+    // matters here is WHICH step wins, not what its href happens to be.
+    expect(roadmap.nextStep?.id).toBe("campaign");
+    expect(roadmap.nextStep?.href).not.toBe(ACCOUNTS_SURFACE_PATH);
   });
 
   it("a PARTNER-CALL-held creator is not redirected off any gated ROUTE (only the modal locks)", async () => {

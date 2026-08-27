@@ -213,7 +213,55 @@ describe("creatorOnboardingBounce cannot trap anyone", () => {
   it("sends an unfinished creator from an ordinary surface to the roadmap", () => {
     expect(creatorOnboardingBounce("/finances", blank)).toBe(CREATOR_ROADMAP_PATH);
     expect(creatorOnboardingBounce("/dashboard", blank)).toBe(CREATOR_ROADMAP_PATH);
-    expect(creatorOnboardingBounce(ACCOUNTS_SURFACE_PATHNAME, blank)).toBe(CREATOR_ROADMAP_PATH);
+  });
+
+  it("does NOT bounce any surface that can CREATE a UGC deal", () => {
+    // Owner, 2026-08-27: *"when I hit join it goes back to onboarding page"*,
+    // arriving from the Join button on the deal list.
+    //
+    // Same dead end as the Auto Poster, one route over: the checklist said "set
+    // up your UGC deal" and then refused to open any page that can create one,
+    // so the step was unreachable from its own call to action. A creator with
+    // no deal could not get a deal.
+    for (const path of ["/campaigns", "/campaigns/new", "/campaigns/join"]) {
+      expect(creatorOnboardingBounce(path, blank)).toBeNull();
+    }
+    // The bounce reads `usePathname()`, which carries no query string, so a
+    // join link's `?master=<id>` needs no separate entry — asserted rather than
+    // assumed, because listing query-bearing hrefs would be a silent no-op.
+    expect(creatorOnboardingBounce("/campaigns/join", blank)).toBeNull();
+    // …and an ordinary surface still bounces, so this is not a blanket opt-out.
+    expect(creatorOnboardingBounce("/finances", blank)).toBe(CREATOR_ROADMAP_PATH);
+  });
+
+  it("does NOT bounce the Auto Poster, because it is where a deal is made", () => {
+    // ⛳ REVERSED 2026-08-27, and this line used to assert the opposite:
+    //   expect(creatorOnboardingBounce(ACCOUNTS_SURFACE_PATHNAME, blank))
+    //     .toBe(CREATOR_ROADMAP_PATH);
+    //
+    // Owner, reporting it as a bug: *"when I click autoposting it goes back to
+    // onboarding for some reason"*, then the rule they wanted: *"when I click
+    // ugc attach ugc deal it should go to auotposter page but if the ugc
+    // campaign isnt created, auto poster and planner should be greyed out"*.
+    //
+    // Bouncing here was a DEAD END, not a nudge. The Auto Poster hosts the UGC
+    // Deals tab and the accounts modal, so it is the page that CLEARS the first
+    // two steps. Sending a creator away from it left them with a checklist
+    // whose remedies they could not open.
+    //
+    // Nothing here weakens the gate: the two FEATURE tabs
+    // (`POSTING_SURFACE_PATH`, `PLANNING_SURFACE_PATH`) are still locked on the
+    // same steps, which is the "greyed out" half of the owner's sentence. The
+    // door opens; what is behind it stays shut until the work is done.
+    //
+    // Mechanically this now falls out of the existing "never bounce off the
+    // pathname your outstanding step points at" rule, because the `campaign`
+    // step's href IS the Auto Poster now (`DEALS_SURFACE_PATH`) — no new
+    // special case was added to `creatorOnboardingBounce`.
+    expect(creatorOnboardingBounce(ACCOUNTS_SURFACE_PATHNAME, blank)).toBeNull();
+    // …and the features behind it are still gated, so this is not a hole.
+    expect(navLockStep(POSTING_SURFACE_PATH, blank.steps)?.id).toBe("campaign");
+    expect(navLockStep(PLANNING_SURFACE_PATH, blank.steps)?.id).toBe("campaign");
   });
 
   it("never bounces the roadmap page to itself", () => {

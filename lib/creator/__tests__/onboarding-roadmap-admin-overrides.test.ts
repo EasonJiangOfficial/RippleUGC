@@ -20,6 +20,7 @@ import {
   navLockStep,
   CREATOR_ROADMAP_NAV_GATED_STEP_IDS,
   type CreatorOnboardingSignals,
+  DEALS_SURFACE_PATH,
 } from "@/lib/creator/onboarding-roadmap-shared";
 import {
   isSafeRoadmapHref,
@@ -385,7 +386,10 @@ describe("the parser is the trust boundary for a Json column", () => {
     });
     expect(parsed.steps?.campaign).toEqual({ title: "Renamed" });
     const r = buildCreatorOnboardingRoadmap(newCreator, "FREE", parsed);
-    expect(r.steps.find((s) => s.id === "campaign")!.href).toBe("/campaigns");
+    // The CODE DEFAULT, which moved to the Auto Poster's deals tab on
+    // 2026-08-27. The property is that a refused href falls back to the code
+    // default rather than being stored, not what that default happens to be.
+    expect(r.steps.find((s) => s.id === "campaign")!.href).toBe(DEALS_SURFACE_PATH);
   });
 
   it("caps title and description length", () => {
