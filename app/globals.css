@@ -5,10 +5,22 @@
 /* ── shadcn/ui token bridge ───────────────────────────────────────────
    Maps shadcn's semantic color slots onto the app's EXISTING theme tokens
    so shadcn primitives render native to the palette. Every value derives
-   from a flip-aware token (--surface, --color-*, --glass-*), so this single
-   :root definition auto-adapts under `.dark` with no duplicate block — a
-   custom property's value is substituted at the USE site, where the
-   underlying token has already flipped.
+   from a flip-aware token (--surface, --color-*, --glass-*).
+
+   ⚠️ THIS LIST IS REPEATED, PER THEME, LATER IN THIS LAYER, AND IT HAS TO BE.
+   It used to say one :root definition auto-adapts under `.dark` "because a
+   custom property's value is substituted at the USE site". That is false, and
+   it is the one CSS rule people reliably get backwards: a `var()` inside a
+   CUSTOM PROPERTY resolves at COMPUTED-VALUE TIME on the element where the
+   property is DECLARED, and the resulting colour then inherits. So
+   `--card: var(--surface)` here freezes the LIGHT surface and hands that
+   frozen colour down into every descendant, a `.dark` subtree included.
+   Production never showed it because `.dark` lands on <html>, which IS :root,
+   so :root's own --surface is already the dark one. Scope `.dark` to a <div>,
+   as every review harness does, and <Card> renders white on a dark ground.
+   Found 2026-08-27.
+
+   Search SHADCN-BRIDGE-SCOPED below. Add a token here, add it to both there.
 
    RIPPLE x LINEAR redesign (docs/design/RIPPLE-LINEAR-SPEC.md): the values
    behind these names changed; the names did not. `--accent` stays shadcn's
@@ -856,6 +868,53 @@
     --surface-tertiary: #23252a;
     --text-dim: #62666d;
     --gridline: #23252a;
+  }
+
+  /* ── SHADCN-BRIDGE-SCOPED ──────────────────────────────
+     The bridge from the top of this file, recomputed per theme SCOPE.
+     Read the header comment for why one :root copy is not enough.
+     Their own rules, not extra lines inside the palette blocks above:
+     __tests__/design/*.test.ts parse those two blocks by marker and read
+     every `--token: value` in them as a colour, so a var()-valued token
+     inside either one breaks six suites. Guarded by
+     __tests__/design/shadcn-token-bridge-flips.test.ts. */
+  .light {
+    --card: var(--surface);
+    --card-foreground: var(--foreground);
+    --popover: var(--surface);
+    --popover-foreground: var(--foreground);
+    --primary: var(--color-primary);
+    --primary-foreground: var(--color-primary-foreground);
+    --secondary: var(--surface-secondary);
+    --secondary-foreground: var(--foreground);
+    --muted: var(--surface-secondary);
+    --muted-foreground: var(--glass-text-muted);
+    --accent: var(--surface-hover);
+    --accent-foreground: var(--foreground);
+    --destructive: var(--color-danger);
+    --destructive-foreground: #ffffff;
+    --border: var(--glass-border);
+    --input: var(--input-border);
+    --ring: var(--color-primary);
+  }
+  .dark {
+    --card: var(--surface);
+    --card-foreground: var(--foreground);
+    --popover: var(--surface);
+    --popover-foreground: var(--foreground);
+    --primary: var(--color-primary);
+    --primary-foreground: var(--color-primary-foreground);
+    --secondary: var(--surface-secondary);
+    --secondary-foreground: var(--foreground);
+    --muted: var(--surface-secondary);
+    --muted-foreground: var(--glass-text-muted);
+    --accent: var(--surface-hover);
+    --accent-foreground: var(--foreground);
+    --destructive: var(--color-danger);
+    --destructive-foreground: #ffffff;
+    --border: var(--glass-border);
+    --input: var(--input-border);
+    --ring: var(--color-primary);
   }
 
   /* Root size is FIXED at 16px. It used to be
