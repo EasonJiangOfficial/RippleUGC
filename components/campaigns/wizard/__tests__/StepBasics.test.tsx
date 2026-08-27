@@ -1,11 +1,18 @@
 // @vitest-environment jsdom
 /**
- * StepBasics — the create moment of the standard create-your-own wizard.
+ * StepBasics — name & color, and NOT the create moment any more.
  *
- * Adversarial focus: the POST it fires must carry EXACTLY the legacy form's
- * `{ name, color }` shape (no brandId/userId — so the row can never be an
- * org-root campaign), empty/whitespace names must not create anything, and
- * server rejections (duplicate name, plan cap) must surface without advancing.
+ * Owner, 2026-08-26: *"if a ugc deal is in the middle of creation but doesnt
+ * finish it shouldnt show up it should be discarded"*. This step used to POST
+ * /api/campaigns, which is precisely how a creator who typed a name and walked
+ * away left a real, listed, allowance-consuming UGC Deal behind. The
+ * adversarial focus is therefore inverted: NOTHING may reach the network from
+ * here, the typed values must reach the parent instead, and a revisit (the row
+ * now exists, created further along) must PATCH rather than create a second one.
+ *
+ * The server-rejection paths (409 duplicate name, 403 plan cap, malformed 2xx)
+ * moved with the write itself — they are covered on the driver, at the
+ * persistence boundary, in CreateCampaignWizard.flow.test.tsx.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
@@ -19,149 +26,166 @@ interface FetchCall {
 
 let calls: FetchCall[];
 
-function mockFetch(impl: (url: string, init?: RequestInit) => Promise<Response>) {
+function mockFetch() {
   calls = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn((url: string, init?: RequestInit) => {
+    vi.fn(async (url: string, init?: RequestInit) => {
       calls.push({ url, init });
-      return impl(url, init);
+      return { ok: true, status: 200, json: async () => ({}) } as Response;
     }) as unknown as typeof fetch,
   );
 }
 
-const res = (ok: boolean, body: unknown, status = ok ? 201 : 400) =>
-  ({ ok, status, json: async () => body }) as Response;
-
-/** A well-formed created-campaign payload the wizard can parse. */
-function createdCampaign(overrides: Record<string, unknown> = {}) {
+/** A well-formed campaign row, for the revisit (post-creation) cases. */
+function existingCampaign(overrides: Record<string, unknown> = {}) {
   return {
     id: "new1",
     name: "Study Content",
     color: "#2563eb",
     brandId: null,
-    userId: "user-123",
     defaultHashtags: null,
     dailyVideos: 1,
     paymentPerVideo: null,
     basePayMinViews: 0,
     viewBonuses: null,
-    viewBonusMode: "REPLACE",
+    viewBonusMode: "REPLACE" as const,
     cpmRate: null,
     cpmViewUnit: 1000,
     cpmCapViews: null,
+    cpmTiers: null,
     cpmMinViews: null,
+    cpmMode: "ADD" as const,
+    tierEvaluationMode: "PER_VIDEO" as const,
+    viewAggregationMode: "HIGHEST" as const,
+    viewFreezeDays: null,
+    retainerEnabled: false,
+    retainerAmount: null,
+    flatRateEnabled: false,
+    flatRateAmount: null,
+    requiredPlatforms: [] as string[],
     ...overrides,
   };
 }
 
 describe("StepBasics", () => {
-  beforeEach(() => vi.restoreAllMocks());
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    mockFetch();
+  });
 
-  it("disables Create and fires no POST while the name is empty", async () => {
-    mockFetch(async () => res(true, createdCampaign()));
-    const onCreated = vi.fn();
-    render(<StepBasics onCreated={onCreated} />);
+  it("disables Continue and writes nothing while the name is empty", async () => {
+    const onNext = vi.fn();
+    render(<StepBasics onNext={onNext} />);
 
-    const button = screen.getByRole("button", { name: /create UGC deal/i });
+    const button = screen.getByRole("button", { name: /continue/i });
     expect(button).toBeDisabled();
 
     await userEvent.click(button);
     expect(calls).toHaveLength(0);
-    expect(onCreated).not.toHaveBeenCalled();
+    expect(onNext).not.toHaveBeenCalled();
   });
 
-  it("does not create for a whitespace-only name", async () => {
-    mockFetch(async () => res(true, createdCampaign()));
-    const onCreated = vi.fn();
-    render(<StepBasics onCreated={onCreated} />);
+  it("does not advance for a whitespace-only name", async () => {
+    const onNext = vi.fn();
+    render(<StepBasics onNext={onNext} />);
 
     await userEvent.type(screen.getByLabelText(/UGC deal name/i), "   ");
-    // Button stays disabled because the trimmed name is empty.
-    expect(screen.getByRole("button", { name: /create UGC deal/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /continue/i })).toBeDisabled();
     expect(calls).toHaveLength(0);
-    expect(onCreated).not.toHaveBeenCalled();
+    expect(onNext).not.toHaveBeenCalled();
   });
 
-  it("POSTs EXACTLY { name, color } (trimmed) — never brandId/userId — then calls onCreated", async () => {
-    mockFetch(async () => res(true, createdCampaign()));
-    const onCreated = vi.fn();
-    render(<StepBasics onCreated={onCreated} />);
+  it("PERSISTS NOTHING: Continue reports the trimmed name/color to the parent and advances, with no request at all", async () => {
+    const onNext = vi.fn();
+    const onDraftChange = vi.fn();
+    const onSave = vi.fn(async () => null);
+    render(
+      <StepBasics
+        onNext={onNext}
+        onDraftChange={onDraftChange}
+        onSave={onSave}
+      />,
+    );
 
     await userEvent.type(
       screen.getByLabelText(/UGC deal name/i),
       "  Study Content  ",
     );
-    await userEvent.click(screen.getByRole("button", { name: /create UGC deal/i }));
+    await userEvent.click(screen.getByRole("button", { name: /continue/i }));
 
-    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(onNext).toHaveBeenCalledTimes(1));
 
-    // Exactly one POST, to the shared campaign-creation endpoint.
-    expect(calls).toHaveLength(1);
-    expect(calls[0].url).toBe("/api/campaigns");
-    expect(calls[0].init?.method).toBe("POST");
+    // The whole point: no POST, no PATCH, nothing. An abandoned wizard that
+    // got this far leaves zero rows behind.
+    expect(calls).toHaveLength(0);
+    expect(onSave).not.toHaveBeenCalled();
 
-    const body = JSON.parse(String(calls[0].init?.body));
-    // Legacy shape preserved to the byte: name trimmed, color, and NOTHING else.
-    expect(body).toEqual({ name: "Study Content", color: "#2563eb" });
-    expect(Object.keys(body).sort()).toEqual(["color", "name"]);
-    expect("brandId" in body).toBe(false);
-    expect("userId" in body).toBe(false);
-
-    // Parsed campaign is an ordinary creator row: brandId null (never == userId).
-    const created = onCreated.mock.calls[0][0];
-    expect(created.brandId).toBeNull();
-    expect(created.id).toBe("new1");
+    // The trimmed name reached the parent, which is what the eventual single
+    // create is built from.
+    expect(onDraftChange).toHaveBeenLastCalledWith("Study Content", "#2563eb");
   });
 
-  it("surfaces a 409 duplicate-name error and does NOT advance", async () => {
-    mockFetch(async () =>
-      res(false, { error: "A campaign with that name already exists" }, 409),
-    );
-    const onCreated = vi.fn();
-    render(<StepBasics onCreated={onCreated} />);
+  it("never offers a Create button — the label is Continue whether or not a row exists yet", () => {
+    const { unmount } = render(<StepBasics />);
+    expect(
+      screen.queryByRole("button", { name: /create UGC deal/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /continue/i })).toBeInTheDocument();
+    unmount();
 
-    await userEvent.type(screen.getByLabelText(/UGC deal name/i), "Dupe");
-    await userEvent.click(screen.getByRole("button", { name: /create UGC deal/i }));
+    render(<StepBasics campaign={existingCampaign()} />);
+    expect(
+      screen.queryByRole("button", { name: /create UGC deal/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("REVISIT: with a row already created, a changed name PATCHes through onSave (never a second create)", async () => {
+    const onNext = vi.fn();
+    const onSave = vi.fn(async () => null);
+    render(
+      <StepBasics campaign={existingCampaign()} onSave={onSave} onNext={onNext} />,
+    );
+
+    const input = screen.getByLabelText(/UGC deal name/i);
+    await userEvent.clear(input);
+    await userEvent.type(input, "Renamed");
+    await userEvent.click(screen.getByRole("button", { name: /continue/i }));
+
+    await waitFor(() => expect(onNext).toHaveBeenCalledTimes(1));
+    expect(onSave).toHaveBeenCalledWith({ name: "Renamed", color: "#2563eb" });
+    // No direct network call from this step, ever.
+    expect(calls).toHaveLength(0);
+  });
+
+  it("REVISIT: an unchanged name/color writes nothing and just advances", async () => {
+    const onNext = vi.fn();
+    const onSave = vi.fn(async () => null);
+    render(
+      <StepBasics campaign={existingCampaign()} onSave={onSave} onNext={onNext} />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: /continue/i }));
+
+    await waitFor(() => expect(onNext).toHaveBeenCalledTimes(1));
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("REVISIT: a save failure surfaces the message and does NOT advance", async () => {
+    const onNext = vi.fn();
+    const onSave = vi.fn(async () => "A UGC deal with that name already exists");
+    render(
+      <StepBasics campaign={existingCampaign()} onSave={onSave} onNext={onNext} />,
+    );
+
+    const input = screen.getByLabelText(/UGC deal name/i);
+    await userEvent.clear(input);
+    await userEvent.type(input, "Dupe");
+    await userEvent.click(screen.getByRole("button", { name: /continue/i }));
 
     await waitFor(() =>
       expect(screen.getByRole("alert")).toHaveTextContent(/already exists/i),
     );
-    expect(onCreated).not.toHaveBeenCalled();
-  });
-
-  it("surfaces a 403 plan-cap error and does NOT advance", async () => {
-    mockFetch(async () =>
-      res(
-        false,
-        { error: "Campaign limit reached. Upgrade your plan to add more", upgradeRequired: true },
-        403,
-      ),
-    );
-    const onCreated = vi.fn();
-    render(<StepBasics onCreated={onCreated} />);
-
-    await userEvent.type(screen.getByLabelText(/UGC deal name/i), "Over Cap");
-    await userEvent.click(screen.getByRole("button", { name: /create UGC deal/i }));
-
-    await waitFor(() =>
-      expect(screen.getByRole("alert")).toHaveTextContent(/limit reached/i),
-    );
-    expect(onCreated).not.toHaveBeenCalled();
-  });
-
-  it("recovers from a malformed 2xx body without crashing or advancing", async () => {
-    // 200-but-garbage: parseWizardCampaign returns null → user-facing error.
-    mockFetch(async () => res(true, { unexpected: true }));
-    const onCreated = vi.fn();
-    render(<StepBasics onCreated={onCreated} />);
-
-    await userEvent.type(screen.getByLabelText(/UGC deal name/i), "Weird");
-    await userEvent.click(screen.getByRole("button", { name: /create UGC deal/i }));
-
-    await waitFor(() =>
-      expect(screen.getByRole("alert")).toHaveTextContent(/unexpected response/i),
-    );
-    expect(onCreated).not.toHaveBeenCalled();
+    expect(onNext).not.toHaveBeenCalled();
   });
 });

@@ -9,7 +9,11 @@ import {
   TOTAL_CREATE_STEPS,
   BASICS_STEP,
   CONNECT_ACCOUNTS_STEP,
+  LAST_CLIENT_ONLY_STEP,
   clampCreateStep,
+  splitCreatePayload,
+  draftWizardCampaign,
+  readPendingFields,
   resolveResumeStep,
   fmtViews,
   summarizeHashtags,
@@ -220,5 +224,91 @@ describe("create-wizard-core · dailyVideosLabel", () => {
 
   it("pluralises otherwise", () => {
     expect(dailyVideosLabel(campaign({ dailyVideos: 4 }))).toBe("4 videos / day");
+  });
+});
+
+// ─── The persistence boundary (owner, 2026-08-26) ───────────────────────────
+// "if a ugc deal is in the middle of creation but doesnt finish it shouldnt
+// show up it should be discarded". Nothing is written before the connect step,
+// so these helpers are what carry the buffered answers into the one create.
+describe("create-wizard persistence boundary", () => {
+  it("stops one step before the connect step — the first step that needs a row", () => {
+    expect(LAST_CLIENT_ONLY_STEP).toBe(CONNECT_ACCOUNTS_STEP - 1);
+    expect(CREATE_WIZARD_STEPS[LAST_CLIENT_ONLY_STEP - 1].id).toBe("pay");
+    expect(CREATE_WIZARD_STEPS[CONNECT_ACCOUNTS_STEP - 1].id).toBe("accounts");
+  });
+
+  it("splits buffered fields into POST's schema and the follow-up PATCH — nothing is dropped", () => {
+    const { create, patch } = splitCreatePayload({
+      name: "Study",
+      color: "#2563eb",
+      description: "d",
+      defaultHashtags: "#a",
+      dailyVideos: 3,
+      paymentPerVideo: 12,
+    });
+    expect(create).toEqual({
+      name: "Study",
+      color: "#2563eb",
+      description: "d",
+      defaultHashtags: "#a",
+    });
+    expect(patch).toEqual({ dailyVideos: 3, paymentPerVideo: 12 });
+    // Every buffered key lands in exactly one of the two bags.
+    expect([...Object.keys(create), ...Object.keys(patch)].sort()).toEqual(
+      [
+        "color",
+        "dailyVideos",
+        "defaultHashtags",
+        "description",
+        "name",
+        "paymentPerVideo",
+      ].sort(),
+    );
+  });
+
+  it("keeps a CLEARED (null) create-schema field out of the POST body but a nullable config field in the PATCH", () => {
+    // POST /api/campaigns has no nullable fields; PATCH does.
+    const { create, patch } = splitCreatePayload({
+      name: "X",
+      defaultHashtags: null,
+      cpmRate: null,
+    });
+    expect(create).toEqual({ name: "X" });
+    expect(patch).toEqual({ cpmRate: null });
+  });
+
+  it("builds an in-memory draft campaign with NO id — it is not a row and must never be mistaken for one", () => {
+    const draft = draftWizardCampaign(
+      { name: "Study", color: "#10b981" },
+      { defaultHashtags: "#a #b", dailyVideos: 4 },
+    );
+    expect(draft.id).toBe("");
+    expect(draft.brandId).toBeNull();
+    expect(draft.name).toBe("Study");
+    expect(draft.color).toBe("#10b981");
+    expect(draft.defaultHashtags).toBe("#a #b");
+    expect(draft.dailyVideos).toBe(4);
+    // Unanswered facets fall back to the same defaults a fresh row would have.
+    expect(draft.paymentPerVideo).toBeNull();
+    expect(draft.cpmViewUnit).toBe(1000);
+  });
+
+  it("never lets a buffered value override the identity fields", () => {
+    const draft = draftWizardCampaign(
+      { name: "Real", color: "#111111" },
+      { id: "spoofed", brandId: "brand-x", name: "Spoofed" },
+    );
+    expect(draft.id).toBe("");
+    expect(draft.brandId).toBeNull();
+    expect(draft.name).toBe("Real");
+  });
+
+  it("rejects a non-object buffered bag from storage rather than trusting it", () => {
+    expect(readPendingFields(null)).toBeUndefined();
+    expect(readPendingFields("nope")).toBeUndefined();
+    expect(readPendingFields([1, 2])).toBeUndefined();
+    expect(readPendingFields({})).toBeUndefined();
+    expect(readPendingFields({ dailyVideos: 3 })).toEqual({ dailyVideos: 3 });
   });
 });

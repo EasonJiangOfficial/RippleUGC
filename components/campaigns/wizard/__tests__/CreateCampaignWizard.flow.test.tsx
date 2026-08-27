@@ -3,11 +3,12 @@
  * End-to-end driver behaviour for the standard create-your-own campaign wizard
  * (app/campaigns/new/page.tsx).
  *
- * Verifies the step machine as a whole: fulfilment choice at Step 1, create at
- * Step 2, per-step PATCH, BACK-navigation preserving already-saved state (INCL.
- * the fulfilment choice itself), the Step 1 charge boundary (Back frozen while
- * the finish/boost request is in flight), and the finish action navigating to
- * the new campaign. The heavy leaves (StepPay's shared pay editor and
+ * Verifies the step machine as a whole: fulfilment choice at Step 1, the
+ * PERSISTENCE BOUNDARY (steps 1-5 write nothing; the row is created once, on
+ * leaving the pay step for the connect step), per-step PATCH afterwards,
+ * BACK-navigation preserving already-saved state (INCL. the fulfilment choice
+ * itself), the charge boundary (Back frozen while the finish/boost request is
+ * in flight), and the finish action navigating to the new campaign. The heavy leaves (StepPay's shared pay editor and
  * StepAccounts' OAuth flow) are stubbed to isolate the driver; StepFulfilment,
  * StepBasics, StepHashtags and StepDailyLimit run for real so their save
  * wiring is exercised.
@@ -58,16 +59,40 @@ vi.mock("next/navigation", () => ({
 
 // Stub the two heavy onboarding leaves the driver reuses — light Continue/Back
 // buttons that only exercise the driver's navigation callbacks.
+// The pay stub mirrors the REAL StepPay's contract exactly where it matters:
+// Continue always calls onSave first and only advances when it returns null.
+// That is the door the row is created behind, so a stub that called onNext
+// directly would walk straight past the persistence boundary under test.
 vi.mock("@/components/onboarding/StepPay", () => ({
-  StepPay: ({ onNext, onBack }: { onNext: () => void; onBack: () => void }) => {
+  StepPay: ({
+    onSave,
+    onNext,
+    onBack,
+  }: {
+    onSave: (d: Record<string, unknown>) => Promise<string | null>;
+    onNext: () => void;
+    onBack: () => void;
+  }) => {
     const React = require("react");
+    const [err, setErr] = React.useState(null);
     return React.createElement("div", null, [
       React.createElement(
         "button",
-        { key: "n", onClick: onNext },
+        {
+          key: "n",
+          onClick: async () => {
+            const msg = await onSave({});
+            if (msg) {
+              setErr(msg);
+              return;
+            }
+            onNext();
+          },
+        },
         "pay-continue",
       ),
       React.createElement("button", { key: "b", onClick: onBack }, "pay-back"),
+      err ? React.createElement("p", { key: "e", role: "alert" }, err) : null,
     ]);
   },
 }));
@@ -127,6 +152,7 @@ function baseCampaign(): Record<string, unknown> {
 function installFetch(
   creditsPlan?: "PRO" | "MAX" | "LITE",
   boostImpl?: () => Promise<Response>,
+  createImpl?: () => Promise<Response>,
 ) {
   store = baseCampaign();
   calls = [];
@@ -145,7 +171,8 @@ function installFetch(
         } as Response;
       }
       if (url === "/api/campaigns" && method === "POST") {
-        store = { ...store, name: body.name, color: body.color };
+        if (createImpl) return createImpl();
+        store = { ...store, ...body };
         return { ok: true, status: 201, json: async () => ({ ...store }) } as Response;
       }
       if (url === "/api/campaigns/new1" && method === "GET") {
@@ -231,7 +258,7 @@ describe("CreateCampaignWizard · driver flow", () => {
     installFetch();
   });
 
-  it("starts on Step 1 (fulfilment choice) with no Back, then Step 2 (create) blocks advancing without a created campaign", async () => {
+  it("starts on Step 1 (fulfilment choice) with no Back, then Step 2 blocks advancing without a name", async () => {
     render(<CreateCampaignWizardPage />);
     const user = userEvent.setup();
     await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
@@ -246,13 +273,15 @@ describe("CreateCampaignWizard · driver flow", () => {
     expect(
       screen.queryByRole("heading", { name: /default hashtags/i }),
     ).not.toBeInTheDocument();
-    // Create button disabled until a name is entered.
+    // Continue disabled until a name is entered — and there is no "Create"
+    // button here any more: this step writes nothing.
+    expect(screen.getByRole("button", { name: /continue/i })).toBeDisabled();
     expect(
-      screen.getByRole("button", { name: /create UGC deal/i }),
-    ).toBeDisabled();
+      screen.queryByRole("button", { name: /create UGC deal/i }),
+    ).not.toBeInTheDocument();
   });
 
-  it("creates, PATCHes per step, preserves saved state (incl. the fulfilment choice) across BACK-nav, and finishes to the campaign page", async () => {
+  it("buffers steps 2-5 with ZERO writes, creates the row ONCE at the connect boundary, preserves saved state across BACK-nav, and finishes to the campaign page", async () => {
     render(<CreateCampaignWizardPage />);
     const user = userEvent.setup();
 
@@ -261,19 +290,19 @@ describe("CreateCampaignWizard · driver flow", () => {
     expect(screen.getByText(/1\/7/)).toBeInTheDocument();
     await chooseFulfilment(user, "normal");
 
-    // ── Step 2: create ────────────────────────────────────────────────
+    // ── Step 2: name & color — buffered, NOT created ───────────────────
     await screen.findByRole("heading", { name: /create your UGC deal/i });
     expect(screen.getByText(/2\/7/)).toBeInTheDocument();
     await user.type(screen.getByLabelText(/UGC Deal name/i), "Study");
-    await user.click(screen.getByRole("button", { name: /create UGC deal/i }));
+    await user.click(screen.getByRole("button", { name: /continue/i }));
 
-    // ── Step 3: hashtags → PATCH ──────────────────────────────────────
+    // ── Step 3: hashtags → buffered ───────────────────────────────────
     await screen.findByRole("heading", { name: /default hashtags/i });
     expect(screen.getByText(/3\/7/)).toBeInTheDocument();
     await user.type(screen.getByLabelText(/hashtags/i), "#a #b");
     await user.click(screen.getByRole("button", { name: /continue/i }));
 
-    // ── Step 4: daily limit → change to 3, PATCH ──────────────────────
+    // ── Step 4: daily limit → change to 3, buffered ───────────────────
     await screen.findByRole("heading", { name: /daily video limit/i });
     const inc = screen.getByRole("button", { name: /increase daily videos/i });
     await user.click(inc);
@@ -281,12 +310,16 @@ describe("CreateCampaignWizard · driver flow", () => {
     expect(screen.getByText("3 videos per day")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /continue/i }));
 
-    // ── Step 5: pay (stub) → BACK to daily limit ──────────────────────
+    // ⛳ THE WHOLE POINT: four screens of answers, and not one write. An
+    // abandoned wizard at this point leaves nothing behind to list or count.
     await screen.findByText("pay-continue");
+    expect(calls.filter((c) => c.method !== "GET")).toHaveLength(0);
+
+    // ── Step 5: pay (stub) → BACK to daily limit ──────────────────────
     await user.click(screen.getByText("pay-back"));
 
-    // Back on the daily-limit step: the previously-saved value (3) is
-    // restored from campaign state, NOT reset to the default of 1.
+    // Back on the daily-limit step: the previously-buffered value (3) is
+    // restored from the in-memory draft, NOT reset to the default of 1.
     await screen.findByRole("heading", { name: /daily video limit/i });
     expect(screen.getByText("3 videos per day")).toBeInTheDocument();
 
@@ -294,25 +327,18 @@ describe("CreateCampaignWizard · driver flow", () => {
     // there must still be selected (state is lifted to the page, not lost).
     await user.click(screen.getByRole("button", { name: /^back$/i })); // → step 3 hashtags
     await screen.findByRole("heading", { name: /default hashtags/i });
-    await user.click(screen.getByRole("button", { name: /^back$/i })); // → step 2 create
+    // The buffered hashtags survived too.
+    expect(screen.getByLabelText(/hashtags/i)).toHaveValue("#a #b");
+    await user.click(screen.getByRole("button", { name: /^back$/i })); // → step 2 name
     await screen.findByRole("heading", { name: /create your UGC deal/i });
-    // The typed name survived the round trip (campaign is the source of truth
-    // once created).
     expect(screen.getByLabelText(/UGC Deal name/i)).toHaveValue("Study");
     await user.click(screen.getByRole("button", { name: /^back$/i })); // → step 1 fulfilment
     await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
     expect(screen.getByRole("radio", { name: /normal: auto-posting/i })).toBeChecked();
 
-    // Forward again through the whole wizard (unchanged values → no extra
-    // PATCH), re-clicking Continue past the campaign name (unchanged, so
-    // Continue does not re-POST) through to review.
-    await user.click(screen.getByRole("button", { name: /continue/i })); // fulfilment → create
+    // Forward again through the whole wizard — still no writes until pay.
+    await user.click(screen.getByRole("button", { name: /continue/i })); // fulfilment → name
     await screen.findByRole("heading", { name: /create your UGC deal/i });
-    // Campaign already exists here (revisit) — the button reads "Continue",
-    // not "Create campaign", and unchanged name/color PATCHes nothing.
-    expect(
-      screen.queryByRole("button", { name: /^create UGC deal$/i }),
-    ).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /default hashtags/i });
     await user.click(screen.getByRole("button", { name: /continue/i }));
@@ -320,11 +346,14 @@ describe("CreateCampaignWizard · driver flow", () => {
     expect(screen.getByText("3 videos per day")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByText("pay-continue");
+    expect(calls.filter((c) => c.method !== "GET")).toHaveLength(0);
+
+    // ── The persistence boundary: pay's Continue creates the row ──────
     await user.click(screen.getByText("pay-continue"));
     await screen.findByText("accounts-continue");
     await user.click(screen.getByText("accounts-continue"));
 
-    // ── Step 7: review reflects saved config, finish navigates ────────
+    // ── Step 7: review reflects the saved config, finish navigates ────
     await screen.findByRole("heading", { name: /review & finish/i });
     expect(screen.getByText(/7\/7/)).toBeInTheDocument();
     expect(screen.getByText("#a")).toBeInTheDocument();
@@ -337,16 +366,21 @@ describe("CreateCampaignWizard · driver flow", () => {
     await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
     expect(pushSpy).toHaveBeenCalledWith("/campaigns/new1");
 
-    // Exactly one create POST, carrying the legacy { name, color } shape only
-    // — the earlier "unchanged name" revisit through Step 2 did NOT re-POST.
+    // EXACTLY ONE create, carrying everything the buffered steps collected
+    // that POST's schema accepts — never brandId/userId, and never a second
+    // row despite two forward passes through the name step.
     const posts = calls.filter(
       (c) => c.url === "/api/campaigns" && c.method === "POST",
     );
     expect(posts).toHaveLength(1);
-    expect(posts[0].body).toEqual({ name: "Study", color: "#2563eb" });
+    expect(posts[0].body).toEqual({
+      name: "Study",
+      color: "#2563eb",
+      defaultHashtags: "#a #b",
+    });
 
-    // dailyVideos was PATCHed exactly once (the unchanged forward pass added no
-    // duplicate write).
+    // The config POST's schema does not take (dailyVideos) followed in one
+    // PATCH — exactly once, no duplicate write from the second forward pass.
     const dailyPatches = calls.filter(
       (c) =>
         c.url === "/api/campaigns/new1" &&
@@ -358,16 +392,58 @@ describe("CreateCampaignWizard · driver flow", () => {
     expect((dailyPatches[0].body as { dailyVideos: number }).dailyVideos).toBe(3);
   });
 
-  it("Cancel before anything is created leaves straight to /campaigns (no confirm, no writes)", async () => {
+  it("a rejected create (409 duplicate name) surfaces on the step the user is on and never advances past the boundary", async () => {
+    installFetch(undefined, undefined, async () =>
+      ({
+        ok: false,
+        status: 409,
+        json: async () => ({ error: "A UGC deal with that name already exists" }),
+      }) as Response,
+    );
+    const user = userEvent.setup();
+    render(<CreateCampaignWizardPage />);
+
+    await chooseFulfilment(user, "normal");
+    await screen.findByRole("heading", { name: /create your UGC deal/i });
+    await user.type(screen.getByLabelText(/UGC Deal name/i), "Study");
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /default hashtags/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /daily video limit/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByText("pay-continue");
+
+    await user.click(screen.getByText("pay-continue"));
+
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(/already exists/i),
+    );
+    // Still on the pay step — the connect step is unreachable without a row.
+    expect(screen.getByText("pay-continue")).toBeInTheDocument();
+    expect(screen.queryByText("accounts-continue")).not.toBeInTheDocument();
+  });
+
+  it("ABANDONING a half-filled wizard writes nothing — no row to discard, no confirm dialog", async () => {
     render(<CreateCampaignWizardPage />);
     const user = userEvent.setup();
     await chooseFulfilment(user, "normal");
+
+    // Fill the name and the hashtags — the exact "middle of creation" state the
+    // owner reported showing up as if it were a finished UGC deal.
     await screen.findByRole("heading", { name: /create your UGC deal/i });
-    await userEvent.click(screen.getByRole("button", { name: /back to UGC deals/i }));
+    await user.type(screen.getByLabelText(/UGC Deal name/i), "Half Made");
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /default hashtags/i });
+    await user.type(screen.getByLabelText(/hashtags/i), "#x");
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /daily video limit/i });
+
+    await user.click(screen.getByRole("button", { name: /back to UGC deals/i }));
+
     expect(pushSpy).toHaveBeenCalledWith("/campaigns");
-    // No draft row exists yet, so there is nothing to keep/discard and no POST.
+    // Nothing exists, so there is nothing to keep or discard.
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
+    expect(calls.filter((c) => c.method !== "GET")).toHaveLength(0);
   });
 });
 
@@ -379,7 +455,7 @@ async function walkToReview(
   await chooseFulfilment(user, which);
   await screen.findByRole("heading", { name: /create your UGC deal/i });
   await user.type(screen.getByLabelText(/UGC Deal name/i), "Study");
-  await user.click(screen.getByRole("button", { name: /create UGC deal/i }));
+  await user.click(screen.getByRole("button", { name: /continue/i }));
   await screen.findByRole("heading", { name: /default hashtags/i });
   await user.click(screen.getByRole("button", { name: /continue/i }));
   await screen.findByRole("heading", { name: /daily video limit/i });

@@ -10,23 +10,36 @@
  * campaign. Joining an open campaign is unchanged and still lives on the
  * /campaigns page; brand/community-side creation is a separate code path.
  *
- * The campaign is created at Step 1 (POST /api/campaigns with the same
- * `{ name, color }` body the legacy form used — an ordinary creator-scoped row,
- * never org-root) and each later step PATCHes it, exactly like onboarding. This
- * driver deliberately REUSES the onboarding leaf steps rather than forking that
- * funnel; only the shell, Step 1, and the review screen are create-specific.
+ * ⛳ NOTHING IS PERSISTED UNTIL THE WIZARD REACHES THE CONNECT STEP. Owner,
+ * 2026-08-26: *"if a ugc deal is in the middle of creation but doesnt finish it
+ * shouldnt show up it should be discarded"*. The row used to be POSTed at the
+ * name & color step, so a creator who typed a name and walked away left a
+ * real, listed, allowance-consuming UGC Deal behind that looked finished.
  *
- * Abandonment handling (fix round 1):
+ * Steps 1-5 (fulfilment → name & color → hashtags → daily limit → pay) now
+ * write to a client-side buffer (`pending`, mirrored into the localStorage
+ * draft so a refresh keeps the answers) and render off an in-memory
+ * `draftWizardCampaign` that has no id. The row is POSTed exactly once, when
+ * the creator leaves the pay step for the connect step — the first step that
+ * genuinely cannot work without one (OAuth binds to `?campaignId=`, and the
+ * partner-call / boost routes are keyed by campaign id). Everything after that
+ * point PATCHes the real row, exactly as before.
+ *
+ * There is therefore no draft state in the database and nothing to sweep: an
+ * abandoned wizard leaves zero rows, is not listed, does not consume a plan
+ * slot, and does not satisfy the onboarding roadmap's campaign step.
+ *
+ * Abandonment handling:
  *  - Resume: a localStorage draft (namespaced sibling of onboarding's) restores
- *    an in-progress campaign after a refresh — re-fetched + ownership-checked,
- *    cleared if the row is gone.
- *  - Cancel is an explicit choice — Keep draft (resume later) vs Discard (delete
- *    the Step-1 row so it stops counting against the plan cap).
+ *    an in-progress wizard after a refresh — including the buffered answers
+ *    before the row exists, and re-fetched + ownership-checked after.
+ *  - Cancel before the connect step just leaves (nothing exists). After it,
+ *    it is an explicit choice — Keep draft vs Discard (delete the row).
  *  - Cap pre-check: at the plan cap we show an upgrade screen instead of letting
  *    the user fill a name into a guaranteed 403.
  */
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Card } from "@/components/shadcn/card";
@@ -46,12 +59,17 @@ import {
   type WizardCampaign,
 } from "@/components/onboarding/wizard-core";
 import {
-  BASICS_STEP,
+  CONNECT_ACCOUNTS_STEP,
+  LAST_CLIENT_ONLY_STEP,
+  TOTAL_CREATE_STEPS,
   clampCreateStep,
+  draftWizardCampaign,
+  splitCreatePayload,
   readCreateDraft,
   storeCreateDraft,
   clearCreateDraft,
   resolveResumeStep,
+  type PendingCampaignFields,
   type StepDraft,
 } from "@/components/campaigns/wizard/create-wizard-core";
 import type { FulfilmentValue } from "@/components/campaigns/wizard/FulfilmentChoice";
@@ -107,6 +125,27 @@ export default function CreateCampaignWizardPage() {
   // cleared on every step transition — see create-wizard-core.ts's StepDraft
   // doc for why this can never go stale.
   const [resumedStepDraft, setResumedStepDraft] = useState<StepDraft>({});
+  // Steps 3-5's answers while no row exists. Merged into the one POST (+ a
+  // follow-up PATCH for the fields POST's schema doesn't take) at the
+  // persistence boundary, and emptied once they are safely on the row.
+  const [pending, setPending] = useState<PendingCampaignFields>({});
+  // ⚠️ REFS, NOT STATE, FOR THE NAVIGATION GUARD. A leaf step's Continue calls
+  // `onSave` and then `onNext` in the SAME tick, so the `onNext` it holds was
+  // built in a render where the row did not exist yet. Reading `campaign` from
+  // that stale closure would clamp the creator back to the pay step
+  // immediately after the create succeeded. The refs are written on the same
+  // line as the state so they are never behind it.
+  const campaignRef = useRef<WizardCampaign | null>(null);
+  const pendingRef = useRef<PendingCampaignFields>({});
+
+  const commitCampaign = useCallback((next: WizardCampaign) => {
+    campaignRef.current = next;
+    setCampaign(next);
+  }, []);
+  const commitPending = useCallback((next: PendingCampaignFields) => {
+    pendingRef.current = next;
+    setPending(next);
+  }, []);
   // A finish-time boost-charge failure. The campaign itself already exists
   // (created at Step 1) — this never blocks navigating to it, only reports
   // that the BOOST specifically didn't take, with a way to retry or skip it.
@@ -161,13 +200,17 @@ export default function CreateCampaignWizardPage() {
             ?.connectedAccounts;
           const hasConnectedAccount = Array.isArray(accts) && accts.length > 0;
           const resumeStep = resolveResumeStep(draft.step, hasConnectedAccount);
-          setCampaign(parsed);
+          commitCampaign(parsed);
           setStep(resumeStep);
           // Restore the Step-1 choice too — without this, a resume landing
           // past Step 1 (the only place it's set) would show Finish
           // permanently disabled with no picker in sight to fix it.
           setFulfilment(draft.fulfilment ?? null);
           if (draft.basicsDraft) setBasicsDraft(draft.basicsDraft);
+          // A buffered bag alongside an EXISTING row means the create's
+          // follow-up config PATCH failed. Carry it so the next Continue
+          // flushes it instead of silently dropping the setup.
+          if (draft.pending) commitPending(draft.pending);
           // The live current-step draft is only meaningful if we land back on
           // the EXACT step that owned it — the mobile-loop advance above can
           // jump past it, in which case the value is already durable via the
@@ -194,13 +237,15 @@ export default function CreateCampaignWizardPage() {
         // Pre-creation resume (Step 1 fulfilment or Step 2 basics, never
         // submitted) — nothing exists yet, so there's no ownership/existence
         // check to run; just restore the answers and re-gate behind the cap
-        // exactly like a genuinely fresh visit. Clamp defensively to BASICS_STEP:
-        // no `campaign` exists to render steps 3+ off, so a corrupted/hand-
-        // edited draft claiming a later step must never blank the wizard body.
-        setStep(Math.min(clampCreateStep(draft.step), BASICS_STEP));
+        // exactly like a genuinely fresh visit. Clamp to LAST_CLIENT_ONLY_STEP:
+        // steps 1-5 render off the buffered draft, but the connect and review
+        // steps need a real row, so a corrupted/hand-edited draft claiming one
+        // of those must never blank the wizard body.
+        setStep(Math.min(clampCreateStep(draft.step), LAST_CLIENT_ONLY_STEP));
         setFulfilment(draft.fulfilment ?? null);
         if (draft.basicsDraft) setBasicsDraft(draft.basicsDraft);
         if (draft.stepDraft) setResumedStepDraft(draft.stepDraft);
+        if (draft.pending) commitPending(draft.pending);
         await checkCapAndOpen();
         return;
       }
@@ -215,7 +260,15 @@ export default function CreateCampaignWizardPage() {
 
   const goToStep = useCallback(
     (next: number) => {
-      const clamped = clampCreateStep(next);
+      // While no row exists the wizard CANNOT go past the persistence
+      // boundary — the connect and review steps are keyed by campaign id.
+      // The only door forward is the pay step's Continue, which creates the
+      // row first (see saveCampaign).
+      const row = campaignRef.current;
+      const clamped = Math.min(
+        clampCreateStep(next),
+        row ? TOTAL_CREATE_STEPS : LAST_CLIENT_ONLY_STEP,
+      );
       setStep(clamped);
       // Leaving the step that owned any live current-step draft — the value
       // is durable in `campaign` by now (Continue always saves before
@@ -223,20 +276,12 @@ export default function CreateCampaignWizardPage() {
       // a stale stepDraft must never survive the transition (never applies
       // to the WRONG step, never leaks past a refresh it wasn't part of).
       setResumedStepDraft({});
-      storeCreateDraft(campaign?.id ?? null, clamped, fulfilment, { basicsDraft });
+      storeCreateDraft(row?.id ?? null, clamped, fulfilment, {
+        basicsDraft,
+        pending: pendingRef.current,
+      });
     },
-    [campaign, fulfilment, basicsDraft],
-  );
-
-  // Step 2 → campaign created. Persist the draft and advance to configuration.
-  const handleCreated = useCallback(
-    (created: WizardCampaign) => {
-      setCampaign(created);
-      setStep(3);
-      setResumedStepDraft({});
-      storeCreateDraft(created.id, 3, fulfilment);
-    },
-    [fulfilment],
+    [fulfilment, basicsDraft],
   );
 
   // Step 1's onChange: set the choice AND persist it immediately (works both
@@ -245,9 +290,9 @@ export default function CreateCampaignWizardPage() {
   const handleFulfilmentChange = useCallback(
     (next: FulfilmentValue) => {
       setFulfilment(next);
-      storeCreateDraft(campaign?.id ?? null, step, next, { basicsDraft });
+      storeCreateDraft(campaign?.id ?? null, step, next, { basicsDraft, pending });
     },
-    [campaign, step, basicsDraft],
+    [campaign, step, basicsDraft, pending],
   );
 
   // Live edits on whichever of hashtags/daily-limit is CURRENTLY showing —
@@ -260,39 +305,145 @@ export default function CreateCampaignWizardPage() {
     (patch: StepDraft) => {
       storeCreateDraft(campaign?.id ?? null, step, fulfilment, {
         basicsDraft,
+        pending,
         stepDraft: patch,
       });
     },
-    [campaign, step, fulfilment, basicsDraft],
+    [campaign, step, fulfilment, basicsDraft, pending],
   );
 
-  // Shared PATCH for steps 2-4: saves onto the real campaign and merges the
-  // API's response back into local state (immutably). Returns an error
-  // message, or null on success — same contract the onboarding steps expect.
-  const saveCampaign = useCallback(
-    async (data: Readonly<Record<string, unknown>>): Promise<string | null> => {
-      if (!campaign) return "No UGC deal yet. Create one first";
+  // PATCH one field bag onto the REAL row. Used both by the post-creation
+  // steps and by the buffered-config flush at creation time.
+  const patchCampaign = useCallback(
+    async (
+      id: string,
+      data: Readonly<Record<string, unknown>>,
+    ): Promise<{ ok: true; campaign: WizardCampaign } | { ok: false; error: string }> => {
       try {
-        const res = await fetch(`/api/campaigns/${campaign.id}`, {
+        const res = await fetch(`/api/campaigns/${id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(data),
         });
         const body: unknown = await res.json().catch(() => null);
-        if (!res.ok) return apiErrorMessage(body, "Failed to save");
+        if (!res.ok) return { ok: false, error: apiErrorMessage(body, "Failed to save") };
         // A 2xx whose body we can't parse must NOT advance with stale local
         // state — treat it as a step failure so the user retries.
         const updated = parseWizardCampaign(body);
         if (!updated) {
-          return "Saved, but the response was unexpected. Please try again";
+          return {
+            ok: false,
+            error: "Saved, but the response was unexpected. Please try again",
+          };
         }
-        setCampaign(updated);
-        return null;
+        return { ok: true, campaign: updated };
       } catch {
-        return "Failed to save. Check your connection and try again";
+        return { ok: false, error: "Failed to save. Check your connection and try again" };
       }
     },
-    [campaign],
+    [],
+  );
+
+  /**
+   * THE ONE WRITE THAT CREATES THE ROW, at the persistence boundary.
+   *
+   * Called ONLY while no row exists. A half-failed create (row made, config
+   * PATCH failed) leaves `campaign` set and `pending` full, so the next
+   * Continue heals it through the PATCH branch of `saveCampaign` instead of
+   * creating a second row or silently dropping the pay setup. Returns an
+   * error message, or null on success — the same contract the leaf steps'
+   * `onSave` uses, so the message lands on the step the user is on.
+   */
+  const createCampaignFromDraft = useCallback(
+    async (buffered: PendingCampaignFields): Promise<string | null> => {
+      const name = basicsDraft.name.trim();
+      if (!name) {
+        return "Give your UGC deal a name first (go back to Name & color)";
+      }
+      const { create, patch } = splitCreatePayload({
+        ...buffered,
+        name,
+        color: basicsDraft.color,
+      });
+
+      let row: WizardCampaign;
+      try {
+        const res = await fetch("/api/campaigns", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(create),
+        });
+        const body: unknown = await res.json().catch(() => null);
+        if (!res.ok) return apiErrorMessage(body, "Failed to create UGC deal");
+        const created = parseWizardCampaign(body);
+        if (!created) return "Unexpected response. Please try again";
+        row = created;
+      } catch {
+        return "Failed to create UGC deal. Check your connection and try again";
+      }
+
+      // Commit the row to state IMMEDIATELY, before the config PATCH: it
+      // exists now, and a failure below must never leave it orphaned with no
+      // id in the wizard and no resume path.
+      commitCampaign(row);
+      commitPending(patch);
+      storeCreateDraft(row.id, step, fulfilment, { basicsDraft, pending: patch });
+
+      if (Object.keys(patch).length === 0) return null;
+
+      const patched = await patchCampaign(row.id, patch);
+      if (!patched.ok) return patched.error;
+      commitCampaign(patched.campaign);
+      commitPending({});
+      storeCreateDraft(patched.campaign.id, step, fulfilment, { basicsDraft });
+      return null;
+    },
+    [basicsDraft, step, fulfilment, patchCampaign, commitCampaign, commitPending],
+  );
+
+  /**
+   * The leaf steps' single save door.
+   *
+   * Before the row exists this BUFFERS instead of writing — except on the last
+   * client-only step, where Continue is what crosses the persistence boundary
+   * and therefore creates the row with everything collected so far. An error
+   * returned here is rendered by the step the user is standing on.
+   */
+  const saveCampaign = useCallback(
+    async (data: Readonly<Record<string, unknown>>): Promise<string | null> => {
+      if (!campaign) {
+        const next = { ...pending, ...data };
+        if (step >= LAST_CLIENT_ONLY_STEP) {
+          return createCampaignFromDraft(next);
+        }
+        commitPending(next);
+        storeCreateDraft(null, step, fulfilment, { basicsDraft, pending: next });
+        return null;
+      }
+      // Anything still buffered from a half-failed create rides along, so the
+      // config the creator entered before the row existed can never be lost.
+      const merged =
+        Object.keys(pending).length > 0 ? { ...pending, ...data } : data;
+      const res = await patchCampaign(campaign.id, merged);
+      if (!res.ok) return res.error;
+      commitCampaign(res.campaign);
+      if (Object.keys(pending).length > 0) {
+        commitPending({});
+        storeCreateDraft(campaign.id, step, fulfilment, { basicsDraft });
+      }
+      return null;
+    },
+    [
+      campaign,
+      pending,
+      step,
+      fulfilment,
+      basicsDraft,
+      patchCampaign,
+      createCampaignFromDraft,
+      commitCampaign,
+      commitPending,
+    ],
   );
 
   const handleFinish = useCallback(() => {
@@ -431,6 +582,11 @@ export default function CreateCampaignWizardPage() {
     );
   }
 
+  // Steps 3-5 render off the real row once it exists, and off the in-memory
+  // buffer before that. The buffer has NO id — every step that needs one is
+  // gated on `campaign` below.
+  const stepCampaign = campaign ?? draftWizardCampaign(basicsDraft, pending);
+
   const basicsStep = (
     <StepBasics
       campaign={campaign}
@@ -439,9 +595,11 @@ export default function CreateCampaignWizardPage() {
       onDraftChange={(name, color) => {
         const next = { name, color };
         setBasicsDraft(next);
-        storeCreateDraft(campaign?.id ?? null, step, fulfilment, { basicsDraft: next });
+        storeCreateDraft(campaign?.id ?? null, step, fulfilment, {
+          basicsDraft: next,
+          pending,
+        });
       }}
-      onCreated={handleCreated}
       onSave={saveCampaign}
       onNext={() => goToStep(3)}
       onBack={() => goToStep(1)}
@@ -464,9 +622,9 @@ export default function CreateCampaignWizardPage() {
           />
         )}
         {step === 2 && basicsStep}
-        {step === 3 && campaign && (
+        {step === 3 && (
           <StepHashtags
-            campaign={campaign}
+            campaign={stepCampaign}
             onSave={saveCampaign}
             onNext={() => goToStep(4)}
             onBack={() => goToStep(2)}
@@ -475,9 +633,9 @@ export default function CreateCampaignWizardPage() {
             onDraftChange={(value) => persistStepDraft({ defaultHashtags: value })}
           />
         )}
-        {step === 4 && campaign && (
+        {step === 4 && (
           <StepDailyLimit
-            campaign={campaign}
+            campaign={stepCampaign}
             onSave={saveCampaign}
             onNext={() => goToStep(5)}
             onBack={() => goToStep(3)}
@@ -486,9 +644,9 @@ export default function CreateCampaignWizardPage() {
             onDraftChange={(value) => persistStepDraft({ dailyVideos: value })}
           />
         )}
-        {step === 5 && campaign && (
+        {step === 5 && (
           <StepPay
-            campaign={campaign}
+            campaign={stepCampaign}
             onSave={saveCampaign}
             onNext={() => goToStep(6)}
             onBack={() => goToStep(4)}
@@ -522,7 +680,6 @@ export default function CreateCampaignWizardPage() {
             onSkipBoost={handleSkipBoostAndFinish}
           />
         )}
-        {step > 2 && !campaign && basicsStep}
       </CreateWizardShell>
 
       {showExitConfirm && campaign && (
