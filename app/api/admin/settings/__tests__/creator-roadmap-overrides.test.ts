@@ -9,7 +9,7 @@
  *   · a non-admin can neither read nor write it, and no write reaches the DB;
  *   · the SERVER, not the browser, is what sanitises the blob.
  */
-import { PLANNING_SURFACE_PATH } from "@/lib/creator/onboarding-roadmap-shared";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -253,14 +253,21 @@ describe("feature gating is validated on write", () => {
   it("refuses a configuration that would trap every creator, with a reason", async () => {
     const res = await PATCH(
       patchReq({
-        // ⛳ MUST BE A GATEABLE ROUTE, OR THE WRONG GUARD FIRES. This used
-        // "/campaigns" until 2026-08-27, when deal-creation routes became
-        // ungateable — so the config is now refused for reason "ungateable"
-        // BEFORE the cycle check ever runs, and this case silently stopped
-        // testing cycle detection. The planner tab IS gateable and IS the
-        // `plan` step's own href, so gating it on `plan` is a true self-gate.
+        // ⛳ MUST BE A GATEABLE ROUTE NAMING A LIVE STEP, OR THE WRONG GUARD
+        // FIRES — and it has now failed that way twice. It used "/campaigns"
+        // until 2026-08-27, when deal-creation routes became ungateable, so the
+        // config was refused for reason "ungateable" before the cycle check ran.
+        // The replacement gated the planner tab on the `plan` step — a true
+        // self-gate at the time — but that step was deleted hours later (owner:
+        // *"open planner shouldnt even be a step"*), so it started being refused
+        // for "unknown-step" instead and again tested nothing about cycles.
+        //
+        // ACCOUNTS_SURFACE_PATH is gateable AND is the `accounts` step's own
+        // href, so gating it on `accounts` is a self-loop built out of two facts
+        // the product cannot quietly drop: the accounts modal is the one place a
+        // creator can connect an account, and that is what the step asks for.
         creatorRoadmapOverrides: {
-          navRules: { [PLANNING_SURFACE_PATH]: ["plan"] },
+          navRules: { [ACCOUNTS_SURFACE_PATH]: ["accounts"] },
         },
         creatorRoadmapOverridesBaseline: {},
       }),
@@ -276,12 +283,18 @@ describe("feature gating is validated on write", () => {
   it("refuses gating an escape hatch", async () => {
     const res = await PATCH(
       patchReq({
-        creatorRoadmapOverrides: { navRules: { "/settings": ["plan"] } },
+        // ⛳ "plan" → "accounts". The named step must be a LIVE one, otherwise
+        // this case passes on the unknown-step guard and stops proving anything
+        // about escape hatches. ("plan" was deleted 2026-08-27.)
+        creatorRoadmapOverrides: { navRules: { "/settings": ["accounts"] } },
         creatorRoadmapOverridesBaseline: {},
       }),
     );
     expect(res.status).toBe(422);
     expect(upsert).not.toHaveBeenCalled();
+    // …and for the ESCAPE-HATCH reason, not incidentally.
+    const body = await res.json();
+    expect(body.violations.map((v: { reason: string }) => v.reason)).toContain("ungateable");
   });
 
   it("refuses an unknown step id", async () => {

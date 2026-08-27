@@ -111,10 +111,15 @@ describe("redirectIfCreatorNavLocked", () => {
     // still redirects somewhere, and never throws or falls through. The
     // destination no longer needs a fallback at all, because it is a constant.
     mockGetCreatorOnboardingRoadmap.mockResolvedValue({
+      // ⛳ accountCount 1 → 0. /referrals waited on the deleted "plan" step and
+      // was locked here by `plannedPostCount: 0`; owner 2026-08-27 (*"open
+      // planner shouldnt even be a step"*) repointed it at "accounts", so the
+      // account is what must be withheld to keep the route genuinely LOCKED.
+      // Without this the case asserted a redirect on an unlocked route.
       ...buildCreatorOnboardingRoadmap({
         campaignCount: 1,
         driveLinked: true,
-        accountCount: 1,
+        accountCount: 0,
         plannedPostCount: 0,
         publishedPostCount: 0,
         requiresDrive: true,
@@ -147,10 +152,15 @@ describe("redirectIfCreatorNavLocked", () => {
     [ACCOUNTS_SURFACE_PATH, "campaign"],
     ["/finances", "accounts"],
     ["/inspiration", "accounts"],
-    ["/tools", "plan"],
-    ["/dashboard/portfolio", "campaign"],
-    ["/referrals", "plan"],
-    ["/video-feedback", "plan"],
+    // ⛳ /tools, /referrals and /video-feedback MOVED from "plan" to "accounts"
+    // on 2026-08-27 — the owner deleted that step (*"open planner shouldnt even
+    // be a step"*) and NAV_RULES repointed them at the surviving prerequisite.
+    ["/tools", "accounts"],
+    // ⛳ /dashboard/portfolio MOVED from "campaign" to "accounts" — owner
+    // 2026-08-27: *"portoflio should be gated until connect accounts is done"*.
+    ["/dashboard/portfolio", "accounts"],
+    ["/referrals", "accounts"],
+    ["/video-feedback", "accounts"],
     // ⬅️ /inspiration and /dashboard moved from "plan" to "accounts" FIRST
     // (owner 2026-08-26). The table now names the step that actually blocks.
     ["/dashboard", "accounts"],
@@ -159,9 +169,13 @@ describe("redirectIfCreatorNavLocked", () => {
       campaignCount: blockedStep === "campaign" ? 0 : 1,
       driveLinked: true,
       accountCount: blockedStep === "accounts" ? 0 : 1,
-      plannedPostCount: blockedStep === "plan" ? 0 : 1,
+      // ⛳ No row is blocked at "plan" any more — the step is gone — so this is
+      // a constant. Kept as a passed signal rather than deleted because the
+      // builder still accepts it and a planner-having creator is the realistic
+      // fixture for these routes.
+      plannedPostCount: 1,
       // "publish" is never the blocked step in this table any more (every
-      // route here is gated at "plan" or earlier) — always mark it done so
+      // route here is gated at "accounts" or earlier) — always mark it done so
       // nextStep resolves to the actual blockedStep, not publish.
       publishedPostCount: 1,
       requiresDrive: false,

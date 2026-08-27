@@ -12,6 +12,10 @@
  * the module registry and re-imports after setting `process.env` — a plain
  * top-of-file mock can't flip that per test.
  */
+// ⛳ The "plan" step ("Open your planner") was REMOVED from the roadmap on
+// 2026-08-27 (owner: *"open planner shouldnt even be a step"*). Every
+// NAV_RULES entry it carried moved to "accounts", the surviving
+// prerequisite. These cases assert the same property against that step.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import type { CreatorOnboardingStep } from "@/lib/creator/onboarding-roadmap-shared";
@@ -71,19 +75,18 @@ vi.mock("@/components/creator/useCreatorOnboardingRoadmap", () => ({
   useCreatorOnboardingRoadmap: () => mockRoadmapHook(),
 }));
 
-/** Full step set, all UNLOCKED by default — the "plan" step is the one
- *  Referrals is gated on (NAV_RULES["/referrals"] === "plan").
+/** Full step set, all UNLOCKED by default — the "accounts" step is the one
+ *  Referrals is gated on (NAV_RULES["/referrals"] === "accounts").
  *
  *  UPDATED 2026-08-08: the "drive" step (2nd entry, always `skipped: true`
  *  here) was removed with the Google Drive onboarding requirement. It gated
- *  nothing — Referrals waits on "plan" and always did. */
+ *  nothing — Referrals waits on "accounts" and always did. */
 function buildSteps(
   overrides: Partial<Record<CreatorOnboardingStep["id"], Partial<CreatorOnboardingStep>>> = {},
 ): CreatorOnboardingStep[] {
   const base: CreatorOnboardingStep[] = [
     { id: "campaign", title: "Set up your campaign", description: "d", href: "/campaigns", completed: true, skipped: false },
     { id: "accounts", title: "Connect your accounts", description: "d", href: "/accounts", completed: true, skipped: false },
-    { id: "plan", title: "Plan your first week", description: "d", href: "/posts/create", completed: true, skipped: false },
     { id: "publish", title: "Publish your first video", description: "d", href: "/posts/create", completed: true, skipped: false },
   ];
   return base.map((s) => (overrides[s.id] ? { ...s, ...overrides[s.id] } : s));
@@ -174,9 +177,15 @@ describe("Sidebar · Referrals lives in the account dropdown, not the nav", () =
     expect(link.compareDocumentPosition(logOut) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("FLAG ON, onboarding-locked (plan step incomplete): Referrals renders greyed in the dropdown and click never navigates", async () => {
+  // ⛳ MOVED. This asserted the lock through the deleted "plan" step, whose copy
+  // was "Plan your first week". Owner 2026-08-27: *"open planner shouldnt even
+  // be a step"* — NAV_RULES["/referrals"] now names "accounts", so the surviving
+  // property (a locked Referrals row is greyed, href-neutral, shows a padlock,
+  // swallows the click, and TOASTS the blocking step by name) is unchanged; only
+  // the step doing the blocking, and therefore the toast copy, moved.
+  it("FLAG ON, onboarding-locked (accounts step incomplete): Referrals renders greyed in the dropdown and click never navigates", async () => {
     const SidebarContent = await importSidebarWithFlag(true);
-    stubRoadmap(buildSteps({ plan: { completed: false, skipped: false } }));
+    stubRoadmap(buildSteps({ accounts: { completed: false, skipped: false } }));
     render(<SidebarContent />);
 
     fireEvent.click(screen.getByRole("button", { name: "User menu" }));
@@ -190,7 +199,7 @@ describe("Sidebar · Referrals lives in the account dropdown, not the nav", () =
     const notPrevented = fireEvent.click(link);
     expect(notPrevented).toBe(false); // preventDefault fired — no navigation
     expect(mockToastInfo).toHaveBeenCalledWith(
-      expect.stringContaining("Locked: Plan your first week to unlock"),
+      expect.stringContaining("Locked: Connect your accounts to unlock"),
     );
   });
 

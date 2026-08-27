@@ -122,7 +122,6 @@ describe("the DOORWAY is never gated — the remedy is not behind the padlock", 
 
 describe("the step HREF and the NAV_RULES key are one literal, never two", () => {
   it.each([
-    ["plan", PLANNING_SURFACE_PATH],
     ["publish", POSTING_SURFACE_PATH],
     ["accounts", ACCOUNTS_SURFACE_PATH],
   ] as const)("the %s step points exactly at its own rule key", (id, key) => {
@@ -131,18 +130,21 @@ describe("the step HREF and the NAV_RULES key are one literal, never two", () =>
     expect(blank.steps.find((s) => s.id === id)!.href).toBe(key);
   });
 
-  it("gating the planner did NOT tighten the plan STEP's predicate", () => {
-    // The route waits on an account; the step still ticks on a planner row
-    // alone. Collapsing the two would strand a creator who planned first at
-    // 4/5 forever.
+  it("the planner has no STEP any more, only a rule", () => {
+    // ⛔ REPLACES "gating the planner did NOT tighten the plan STEP's
+    // predicate". Owner, 2026-08-27: *"open planner shouldnt even be a step"*.
+    // There is no plan step left to tighten; the planner is now purely a GATED
+    // ROUTE, and the surviving property is that the gate still bites.
     const plannedNoAccount = buildCreatorOnboardingRoadmap({
       campaignCount: 1,
       accountCount: 0,
       plannedPostCount: 1,
       publishedPostCount: 0,
     });
-    expect(plannedNoAccount.steps.find((s) => s.id === "plan")!.completed).toBe(true);
-    expect(isNavUnlocked(PLANNING_SURFACE_PATH, plannedNoAccount.steps, plannedNoAccount.navRules)).toBe(false);
+    expect(plannedNoAccount.steps.some((s) => (s.id as string) === "plan")).toBe(false);
+    expect(
+      isNavUnlocked(PLANNING_SURFACE_PATH, plannedNoAccount.steps, plannedNoAccount.navRules),
+    ).toBe(false);
   });
 
   it("no rule table produced from the code constants contains a cycle", () => {
@@ -272,14 +274,29 @@ describe("creatorOnboardingBounce cannot trap anyone", () => {
     // This is the escape that makes the whole rule safe. Walk every step: put
     // the creator one step from done, and assert the page that step sends them
     // to is reachable. If any were not, that step could never be completed.
+    // ⛳ THE "plan" CASE WAS REPLACED, NOT DROPPED. It read "next = plan →
+    // /posts/create?tab=planner". The step was deleted 2026-08-27 (owner: *"open
+    // planner shouldnt even be a step"*), so that fixture now finishes the
+    // checklist and yields `nextStep: null` — a case that proves nothing. The
+    // "discord" step takes its place, so the sweep still covers EVERY id that
+    // can be `nextStep`, which is the property this test exists for.
     const cases = [
-      // next = campaign → /campaigns
+      // next = discord → /settings
+      buildCreatorOnboardingRoadmap({
+        campaignCount: 0,
+        accountCount: 0,
+        plannedPostCount: 0,
+        publishedPostCount: 0,
+        discordJoinConfigured: true,
+        discordJoined: false,
+      }),
+      // next = campaign → /posts/create (the Auto Poster's UGC Deals tab)
       buildCreatorOnboardingRoadmap({ campaignCount: 0, accountCount: 0, plannedPostCount: 0, publishedPostCount: 0 }),
       // next = accounts → /posts/create?accounts=1
       buildCreatorOnboardingRoadmap({ campaignCount: 1, accountCount: 0, plannedPostCount: 0, publishedPostCount: 0 }),
-      // next = plan → /posts/create?tab=planner
-      buildCreatorOnboardingRoadmap({ campaignCount: 1, accountCount: 1, plannedPostCount: 0, publishedPostCount: 0 }),
     ];
+    // Every id that can be nextStep is covered — pinned, not assumed.
+    expect(cases.map((r) => r.nextStep?.id)).toEqual(["discord", "campaign", "accounts"]);
     for (const roadmap of cases) {
       const next = roadmap.nextStep!;
       const pathname = next.href.split(/[?#]/)[0];

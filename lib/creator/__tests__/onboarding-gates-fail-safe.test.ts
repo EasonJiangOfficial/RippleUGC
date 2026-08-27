@@ -78,7 +78,10 @@ describe("UNCONFIGURED DISCORD MUST NOT BLOCK ANYTHING", () => {
     expect(step?.skipped).toBe(true);
     // Skipped steps are excluded from the countable total, so an unconfigured
     // deployment shows the SAME progress it did before this feature existed.
-    expect(r.total).toBe(3);
+    // ⛳ 3 → 2: the "plan" step was deleted 2026-08-27 (owner: *"open planner
+    // shouldnt even be a step"*). The property — a skipped discord step costs a
+    // creator nothing — is what the number is here to prove, and it is intact.
+    expect(r.total).toBe(2);
     expect(r.steps.filter((s) => !s.skipped).some((s) => s.id === "discord")).toBe(false);
   });
 
@@ -157,7 +160,9 @@ describe("UNCONFIGURED DISCORD MUST NOT BLOCK ANYTHING", () => {
     expect(step?.completed).toBe(false);
     expect(step?.optional).toBe(false);
     // Countable, first in the checklist, and therefore the next thing to do.
-    expect(r.total).toBe(4);
+    // ⛳ 4 → 3 with the deletion of the "plan" step (owner 2026-08-27). What is
+    // asserted is that a REQUIRED discord step ADDS one to the total.
+    expect(r.total).toBe(3);
     expect(r.nextStep?.id).toBe("discord");
     // And it really gates the route, rather than being a mandatory-in-name-only
     // step that locks nothing.
@@ -201,7 +206,10 @@ describe("UNCONFIGURED DISCORD MUST NOT BLOCK ANYTHING", () => {
         plannedPostCount: 1,
         publishedPostCount: 1,
       });
-      expect(r.total).toBe(3);
+      // ⛳ 3 → 2 with the deletion of the "plan" step (owner 2026-08-27). The
+      // property is 100% REACHABLE while discord is indeterminate, not the
+      // number itself.
+      expect(r.total).toBe(2);
       expect(r.pct).toBe(100);
       expect(r.nextStep).toBeNull();
     });
@@ -278,7 +286,9 @@ describe("AN UNCONFIGURED / NOT-APPLICABLE PARTNER CALL MUST NOT BLOCK ANYTHING"
       partnerCallRequired: false,
     });
     expect(r.steps.find((s) => s.id === "partner-call")?.skipped).toBe(true);
-    expect(r.total).toBe(3);
+    // ⛳ 3 → 2 with the deletion of the "plan" step (owner 2026-08-27). Property
+    // intact: a skipped partner call is excluded from the count.
+    expect(r.total).toBe(2);
   });
 
   it("the accounts surface stays open on its ORIGINAL rule when the call is not required", () => {
@@ -347,8 +357,15 @@ describe("the accounts surface is the ONLY thing the partner call gates", () => 
     // "ungated", which was only ever true by coincidence.
     expect(navLockStep("/dashboard", held)?.id).not.toBe("partner-call");
     expect(navLockStep("/inspiration", held)?.id).not.toBe("partner-call");
-    expect(isNavUnlocked("/tools", held)).toBe(true);
-    expect(isNavUnlocked("/referrals", held)).toBe(true);
+    // ⛳ /tools and /referrals JOINED THEM 2026-08-27. They waited on the "plan"
+    // step, which the owner deleted (*"open planner shouldnt even be a step"*),
+    // so NAV_RULES repointed them at "accounts" — which this fixture withholds
+    // (`accountCount: 0`). Same correction as /dashboard above: assert "not held
+    // by the partner call", which is the property this test is named for, rather
+    // than `=== true`, which was only ever true by coincidence and would now
+    // have to be weakened or deleted to stay green.
+    expect(navLockStep("/tools", held)?.id).not.toBe("partner-call");
+    expect(navLockStep("/referrals", held)?.id).not.toBe("partner-call");
     // The Auto Poster itself (the creator's landing page) carries no rule at
     // all and must stay that way — gating it would be gating the whole app.
     expect(isNavUnlocked("/posts/create", held)).toBe(true);
@@ -367,19 +384,27 @@ describe("the accounts surface is the ONLY thing the partner call gates", () => 
 
 describe("NEITHER new step changes focusMode", () => {
   // focusMode gates four nav tabs and the dashboard header. It clears at the
-  // PLAN step (owner directive 2026-07-17) and these additions must not move
-  // that line in either direction.
-  it("stays keyed on the plan step alone, whatever the two new gates say", () => {
-    const planDone = {
+  // step those tabs unlock at (owner directive 2026-07-17), and these additions
+  // must not move that line in either direction.
+  //
+  // ⛳ MOVED, NOT DROPPED. That step was "plan" until 2026-08-27 (owner: *"open
+  // planner shouldnt even be a step"*); the nav rules it carried moved to
+  // "accounts" and focus mode followed them. The PROPERTY under test is
+  // untouched and is the whole point of the case: neither the discord gate nor
+  // the partner call may move focusMode in EITHER direction, whatever state
+  // they are in. The old fixture varied `plannedPostCount`; it varies
+  // `accountCount` now, which is the same single-variable design.
+  it("stays keyed on the accounts step alone, whatever the two new gates say", () => {
+    const accountsDone = {
       ...newCreator,
       campaignCount: 1,
       accountCount: 1,
-      plannedPostCount: 1,
+      plannedPostCount: 0,
     };
-    expect(buildCreatorOnboardingRoadmap(planDone).focusMode).toBe(false);
+    expect(buildCreatorOnboardingRoadmap(accountsDone).focusMode).toBe(false);
     expect(
       buildCreatorOnboardingRoadmap({
-        ...planDone,
+        ...accountsDone,
         discordJoinConfigured: true,
         discordJoined: false,
         partnerCallRequired: true,
@@ -387,11 +412,11 @@ describe("NEITHER new step changes focusMode", () => {
       }).focusMode,
     ).toBe(false);
 
-    const planNotDone = { ...newCreator, campaignCount: 1, accountCount: 1 };
-    expect(buildCreatorOnboardingRoadmap(planNotDone).focusMode).toBe(true);
+    const accountsNotDone = { ...newCreator, campaignCount: 1, accountCount: 0 };
+    expect(buildCreatorOnboardingRoadmap(accountsNotDone).focusMode).toBe(true);
     expect(
       buildCreatorOnboardingRoadmap({
-        ...planNotDone,
+        ...accountsNotDone,
         discordJoinConfigured: true,
         discordJoined: true,
         partnerCallRequired: true,

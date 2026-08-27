@@ -69,7 +69,14 @@ describe("buildCreatorOnboardingRoadmap", () => {
     );
     for (const r of [free, pro]) {
       expect(r.steps.map((s) => s.id)).not.toContain("drive");
-      expect(r.total).toBe(3);
+      // ⛳ 3 → 2. The countable list lost the "plan" step on 2026-08-27 (owner:
+      // *"open planner shouldnt even be a step"*). The PROPERTY here is
+      // unchanged and is the reason the number is pinned at all: FREE and PRO
+      // get the SAME checklist, and no plan tier makes it longer or shorter.
+      expect(r.total).toBe(2);
+      // INVERTED: "plan" is gone, so pin it gone. A resurrected step would
+      // silently re-add a checklist obligation the owner deleted.
+      expect(r.steps.some((st) => (st.id as string) === "plan")).toBe(false);
       expect(r.requiresDrive).toBe(false);
     }
     expect(free.steps.map((s) => s.id)).toEqual(pro.steps.map((s) => s.id));
@@ -100,22 +107,25 @@ describe("buildCreatorOnboardingRoadmap", () => {
     expect({ ...withDrive, driveLinked: false }).toEqual(withoutDrive);
   });
 
-  it("focusMode true while plan step incomplete, even with a planned-post-adjacent state (owner scenario predecessor)", () => {
-    // campaign/drive/accounts all done, but zero planned posts yet — plan
-    // step incomplete, so focus mode still holds even though publish is the
-    // reported nextStep... wait: nextStep is "plan" here since plan is the
-    // first incomplete unskipped step.
+  // ⛳ MOVED from the deleted "plan" step onto "accounts". This asserted
+  // "focusMode holds while the plan step is incomplete, and nextStep names it"
+  // with campaign+accounts done and zero planned posts. Owner 2026-08-27:
+  // *"open planner shouldnt even be a step"* — focusMode now follows the
+  // "accounts" step (keying it off a deleted step would pin it true forever).
+  // The property survives verbatim: focus mode holds while the gating step is
+  // outstanding, and that same step is what nextStep reports.
+  it("focusMode true while the accounts step is incomplete, and nextStep names it", () => {
     const r = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
       driveLinked: true,
-      accountCount: 1,
+      accountCount: 0,
       plannedPostCount: 0,
       publishedPostCount: 0,
       requiresDrive: true,
     });
     expect(r.focusMode).toBe(true);
-    expect(r.nextStep?.id).toBe("plan");
+    expect(r.nextStep?.id).toBe("accounts");
   });
 
   it("clears focusMode as soon as the plan step completes (owner directive 2026-07-17), even with zero published posts", () => {
@@ -174,7 +184,11 @@ describe("buildCreatorOnboardingRoadmap", () => {
   });
 });
 
-describe("focusMode unlocks at the PLAN step, not publish (owner directive 2026-07-17)", () => {
+// ⛳ RE-KEYED 2026-08-27 from "plan" to "accounts" (owner: *"open planner
+// shouldnt even be a step"*). The 2026-07-17 directive this block exists for —
+// focus mode clears at the same point the nav tabs it hides unlock, NOT at
+// first publish — is unchanged; only the step carrying those nav rules moved.
+describe("focusMode unlocks at the ACCOUNTS step, not publish (owner directive 2026-07-17)", () => {
   it("false when plannedPostCount>=1 even with publishedPostCount=0 (the owner's motivating scenario)", () => {
     const r = buildCreatorOnboardingRoadmap({
       ...base,
@@ -188,12 +202,15 @@ describe("focusMode unlocks at the PLAN step, not publish (owner directive 2026-
     expect(r.focusMode).toBe(false);
   });
 
-  it("true when plan is the only incomplete step (campaign/accounts done, zero planned posts)", () => {
+  // ⛳ MOVED. Was "true when plan is the only incomplete step (campaign/accounts
+  // done, zero planned posts)". Same shape, one step later: campaign done,
+  // accounts outstanding.
+  it("true when accounts is the only incomplete step (campaign done, zero connected accounts)", () => {
     const r = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
       driveLinked: true,
-      accountCount: 1,
+      accountCount: 0,
       plannedPostCount: 0,
       publishedPostCount: 0,
       requiresDrive: true,
@@ -229,12 +246,17 @@ describe("focusMode unlocks at the PLAN step, not publish (owner directive 2026-
     // INVERTED 2026-08-08: this case used to assert the drive step was
     // `skipped: true` for a FREE non-trialing creator. There is no drive step
     // at all now, so it asserts ABSENCE instead — the property under test is
-    // unchanged: whatever Drive does or does not do, only the plan step's own
-    // completed flag moves focus mode.
+    // unchanged: whatever Drive does or does not do, only the focus-mode step's
+    // own completed flag moves focus mode.
+    //
+    // ⛳ MOVED 2026-08-27: that step used to be "plan", so the two fixtures
+    // varied `plannedPostCount`. They now vary `accountCount`, because the step
+    // focus mode follows is "accounts" (owner: *"open planner shouldnt even be
+    // a step"*). Drive is still the thing being proved irrelevant.
     const incomplete = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
-      accountCount: 1,
+      accountCount: 0,
       plannedPostCount: 0,
       publishedPostCount: 0,
     });
@@ -245,31 +267,35 @@ describe("focusMode unlocks at the PLAN step, not publish (owner directive 2026-
       ...base,
       campaignCount: 1,
       accountCount: 1,
-      plannedPostCount: 1,
+      plannedPostCount: 0,
       publishedPostCount: 0,
     });
     expect(complete.steps.map((s) => s.id)).not.toContain("drive");
     expect(complete.focusMode).toBe(false);
   });
 
-  it("legacy/native creator with published posts but nothing planned: reused plan-step predicate yields focusMode true", () => {
-    // Documents the actual behavior of reusing the plan step's exact
-    // done-condition (plannedPostCount > 0) rather than inventing a new
-    // "planned OR published" predicate: a creator who published without
-    // ever using the in-app planner (plannedPostCount stays 0) still shows
-    // focusMode: true, because the "plan" step itself is not marked
-    // completed. This is a known consequence of reusing the plan step's
-    // condition verbatim, not a bug in this helper.
+  it("legacy creator with published posts but no connected account: reused step predicate yields focusMode true", () => {
+    // ⛳ MOVED. Was "published posts but nothing planned": it documented that
+    // focus mode reuses the gating STEP's exact done-condition rather than
+    // inventing a "planned OR published" predicate, so publishing alone never
+    // clears it. That step was "plan" until 2026-08-27 (owner: *"open planner
+    // shouldnt even be a step"*) and is "accounts" now, so the fixture is a
+    // creator with published history and zero live accounts. The property is
+    // identical: a published post is NOT a substitute for the gating step.
     const r = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
       driveLinked: true,
-      accountCount: 1,
+      accountCount: 0,
       plannedPostCount: 0,
       publishedPostCount: 1,
       requiresDrive: true,
     });
-    expect(r.steps.find((s) => s.id === "plan")?.completed).toBe(false);
+    // The "plan" step was removed 2026-08-27 (owner: *"open planner shouldnt
+    // even be a step"*); focusMode now follows "accounts", which the rules it
+    // carried moved to. Asserting its absence keeps it from creeping back.
+    expect(r.steps.some((s) => (s.id as string) === "plan")).toBe(false);
+    expect(r.steps.find((s) => s.id === "accounts")?.completed).toBe(false);
     expect(r.steps.find((s) => s.id === "publish")?.completed).toBe(true);
     expect(r.focusMode).toBe(true);
   });
@@ -308,12 +334,15 @@ describe("isNavUnlocked", () => {
     expect(isNavUnlocked(href, late)).toBe(true);
   });
 
-  it.each(["/inspiration"] as const)("locks %s until plan", (href) => {
+  // ⛳ MOVED. Was "locks /inspiration until plan" with an account already
+  // connected. The "plan" step is gone (owner 2026-08-27) and this route's
+  // surviving prerequisite is "accounts", so the fixture withholds THAT.
+  it.each(["/inspiration"] as const)("locks %s until accounts", (href) => {
     const mid = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
       driveLinked: true,
-      accountCount: 1,
+      accountCount: 0,
       plannedPostCount: 0,
       requiresDrive: true,
     }).steps;
@@ -321,8 +350,25 @@ describe("isNavUnlocked", () => {
     expect(isNavUnlocked(href, late)).toBe(true);
   });
 
-  it.each(["/tools", "/video-feedback"] as const)("locks %s until plan (not publish)", (href) => {
+  // ⛳ MOVED. Was "locks %s until plan (not publish)". The "not publish" half is
+  // the point of the case and it SURVIVES intact — these routes must open one
+  // step before the first published post. Only the earlier step moved: "plan"
+  // was deleted 2026-08-27 (owner: *"open planner shouldnt even be a step"*)
+  // and NAV_RULES now names "accounts".
+  it.each(["/tools", "/video-feedback"] as const)("locks %s until accounts (not publish)", (href) => {
     const mid = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 0,
+      plannedPostCount: 0,
+      publishedPostCount: 0,
+      requiresDrive: true,
+    }).steps;
+    expect(isNavUnlocked(href, mid)).toBe(false);
+    // Connected but not yet published: accounts step complete, publish step not
+    // — this route must be unlocked already (it does not wait for publish).
+    const connectedNotPublished = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
       driveLinked: true,
@@ -331,25 +377,20 @@ describe("isNavUnlocked", () => {
       publishedPostCount: 0,
       requiresDrive: true,
     }).steps;
-    expect(isNavUnlocked(href, mid)).toBe(false);
-    // Planned but not yet published: plan step complete, publish step not —
-    // this route must be unlocked already (it no longer waits for publish).
-    const plannedNotPublished = buildCreatorOnboardingRoadmap({
-      ...base,
-      campaignCount: 1,
-      driveLinked: true,
-      accountCount: 1,
-      plannedPostCount: 1,
-      publishedPostCount: 0,
-      requiresDrive: true,
-    }).steps;
-    expect(isNavUnlocked(href, plannedNotPublished)).toBe(true);
+    expect(isNavUnlocked(href, connectedNotPublished)).toBe(true);
     expect(isNavUnlocked(href, late)).toBe(true);
   });
 
-  it.each(["/dashboard/portfolio"] as const)("locks %s until a UGC Deal (not plan)", (href) => {
+  // ⛳ MOVED, AND TIGHTENED — this is owner instruction 2 of 2026-08-27:
+  // *"portoflio should be gated until connect accounts is done"*. It used to
+  // read "locks /dashboard/portfolio until a UGC Deal (not plan)" and asserted
+  // that a deal ALONE opened it. The gate moved one step LATER, so the old
+  // fixture (deal, no account) is now the negative case and proves the new rule
+  // rather than losing the old one: a portfolio is built out of published work,
+  // so opening it on a deal alone showed an empty shell.
+  it.each(["/dashboard/portfolio"] as const)("locks %s until accounts, not merely a UGC Deal", (href) => {
     expect(isNavUnlocked(href, early)).toBe(false);
-    const hasDeal = buildCreatorOnboardingRoadmap({
+    const hasDealOnly = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
       driveLinked: false,
@@ -358,11 +399,34 @@ describe("isNavUnlocked", () => {
       publishedPostCount: 0,
       requiresDrive: true,
     }).steps;
-    expect(isNavUnlocked(href, hasDeal)).toBe(true);
+    expect(isNavUnlocked(href, hasDealOnly)).toBe(false);
+    const connected = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: false,
+      accountCount: 1,
+      plannedPostCount: 0,
+      publishedPostCount: 0,
+      requiresDrive: true,
+    }).steps;
+    expect(isNavUnlocked(href, connected)).toBe(true);
   });
 
-  it.each(["/referrals", "/dashboard"] as const)("locks %s until plan (not publish)", (href) => {
+  // ⛳ MOVED, same reasoning as /tools above: the "not publish" property is the
+  // one under test and is untouched; the earlier prerequisite moved from the
+  // deleted "plan" step to "accounts".
+  it.each(["/referrals", "/dashboard"] as const)("locks %s until accounts (not publish)", (href) => {
     const mid = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 0,
+      plannedPostCount: 0,
+      publishedPostCount: 0,
+      requiresDrive: true,
+    }).steps;
+    expect(isNavUnlocked(href, mid)).toBe(false);
+    const connectedNotPublished = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
       driveLinked: true,
@@ -371,17 +435,7 @@ describe("isNavUnlocked", () => {
       publishedPostCount: 0,
       requiresDrive: true,
     }).steps;
-    expect(isNavUnlocked(href, mid)).toBe(false);
-    const plannedNotPublished = buildCreatorOnboardingRoadmap({
-      ...base,
-      campaignCount: 1,
-      driveLinked: true,
-      accountCount: 1,
-      plannedPostCount: 1,
-      publishedPostCount: 0,
-      requiresDrive: true,
-    }).steps;
-    expect(isNavUnlocked(href, plannedNotPublished)).toBe(true);
+    expect(isNavUnlocked(href, connectedNotPublished)).toBe(true);
     expect(isNavUnlocked(href, late)).toBe(true);
   });
 
@@ -423,18 +477,25 @@ describe("navLockReason", () => {
   it.each([
     [ACCOUNTS_SURFACE_PATH, "Set up your UGC deal"],
     ["/finances", "Connect your accounts"],
-    // ⬅️ /inspiration and /dashboard now name "Connect your accounts" (owner
-    // 2026-08-26). Their "plan" rule is untouched — "accounts" was PREPENDED,
-    // and `navLockStep` reports the FIRST unmet step, which `early` fails
-    // earlier. /tools, /video-feedback and /referrals were NOT part of that
-    // directive and still read "Open your planner", which is what makes this
-    // table worth keeping: it shows the change landed on four surfaces, not on
-    // every plan-gated one.
+    // ⛳ EVERY REMAINING ROW MOVED TO "Connect your accounts" ON 2026-08-27.
+    // /inspiration and /dashboard already read that (owner 2026-08-26). The
+    // three that still read "Open your planner" — /tools, /video-feedback,
+    // /referrals — did so because they waited on the "plan" step, and that step
+    // was deleted (owner: *"open planner shouldnt even be a step"*); NAV_RULES
+    // repointed them at "accounts", the surviving prerequisite.
+    //
+    // /dashboard/portfolio moved from "Set up your UGC deal" for a different
+    // reason — owner: *"portoflio should be gated until connect accounts is
+    // done"* — i.e. a tightening, not a step deletion.
+    //
+    // The table is still worth keeping for exactly the reason it always was: it
+    // is the single place "what should this lock SAY" is written down, and a
+    // NAV_RULES route with no row here is a real gap.
     ["/inspiration", "Connect your accounts"],
-    ["/tools", "Open your planner"],
-    ["/video-feedback", "Open your planner"],
-    ["/dashboard/portfolio", "Set up your UGC deal"],
-    ["/referrals", "Open your planner"],
+    ["/tools", "Connect your accounts"],
+    ["/video-feedback", "Connect your accounts"],
+    ["/dashboard/portfolio", "Connect your accounts"],
+    ["/referrals", "Connect your accounts"],
     ["/dashboard", "Connect your accounts"],
   ] as const)("%s → \"Locked — %s to unlock\" while incomplete", (href, stepTitle) => {
     expect(navLockReason(href, early)).toBe(`Locked: ${stepTitle} to unlock`);
@@ -504,17 +565,23 @@ describe("navLockReason", () => {
     expect(navLockReason("/campaigns", early)).toBeNull();
   });
 
-  it("/dashboard (Analytics) now shares the plan gate with /referrals — owner directive: greyed out + locked in lockstep with the full-dashboard roadmap gate", () => {
+  // ⛳ MOVED. The property is LOCKSTEP — Analytics greys out and unlocks at the
+  // same instant Referrals does — and that is what still gets asserted, by
+  // comparing the two reasons rather than hard-coding one. Both routes waited on
+  // the "plan" step; it was deleted 2026-08-27 (owner: *"open planner shouldnt
+  // even be a step"*) and both moved together to "accounts", so lockstep held
+  // through the change, which is the thing worth proving.
+  it("/dashboard (Analytics) now shares the accounts gate with /referrals — owner directive: greyed out + locked in lockstep with the full-dashboard roadmap gate", () => {
     const midLocked = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
       driveLinked: true,
-      accountCount: 1,
+      accountCount: 0,
       plannedPostCount: 0,
       requiresDrive: true,
     }).steps;
     expect(navLockReason("/dashboard", midLocked)).toBe(
-      "Locked: Open your planner to unlock",
+      "Locked: Connect your accounts to unlock",
     );
     expect(navLockReason("/dashboard", midLocked)).toBe(
       navLockReason("/referrals", midLocked),
@@ -525,22 +592,27 @@ describe("navLockReason", () => {
       campaignCount: 1,
       driveLinked: true,
       accountCount: 1,
-      plannedPostCount: 1,
+      plannedPostCount: 0,
       requiresDrive: true,
     }).steps;
     expect(navLockReason("/dashboard", midUnlocked)).toBeNull();
+    expect(navLockReason("/referrals", midUnlocked)).toBeNull();
   });
 
   it("fails open (null) when the required step can't be found in steps", () => {
     expect(navLockReason("/finances", [])).toBeNull();
   });
 
+  // ⛳ FIXTURE MOVED (accountCount 1 → 0). With the moved rules this creator had
+  // satisfied every route in the list, so the iff held VACUOUSLY — nothing was
+  // locked, so nothing proved the two helpers agree while locked. Withholding
+  // the account puts real locks back in the sweep.
   it("mirrors isNavUnlocked exactly: reason is non-null iff isNavUnlocked is false", () => {
     const mid = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
       driveLinked: true,
-      accountCount: 1,
+      accountCount: 0,
       plannedPostCount: 0,
       requiresDrive: true,
     }).steps;
@@ -562,13 +634,17 @@ describe("navLockReason", () => {
   });
 });
 
-describe("first-post-gated tabs unlock at plan, not publish (owner directive 2026-07-17)", () => {
+// ⛳ RE-KEYED 2026-08-27 from the "plan" step to "accounts" (owner: *"open
+// planner shouldnt even be a step"*). The 2026-07-17 directive this block
+// exists for is unchanged and is the whole point: these tabs must NOT wait for
+// a first published post. Only the earlier step they DO wait on moved.
+describe("first-post-gated tabs unlock at accounts, not publish (owner directive 2026-07-17)", () => {
   // "/dashboard" (Analytics) joined this set later (owner directive: grey
   // out + lock Analytics in the sidebar in lockstep with the full-dashboard
   // roadmap gate — the exact condition that already locks Referrals here).
-  const PLAN_GATED_ROUTES = ["/tools", "/referrals", "/video-feedback", "/dashboard"] as const;
+  const ACCOUNT_GATED_ROUTES = ["/tools", "/referrals", "/video-feedback", "/dashboard"] as const;
 
-  it("planned-but-not-published creator: all four plan-gated routes are unlocked", () => {
+  it("connected-but-not-published creator: all four account-gated routes are unlocked", () => {
     const steps = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
@@ -579,37 +655,46 @@ describe("first-post-gated tabs unlock at plan, not publish (owner directive 202
       requiresDrive: true,
     }).steps;
 
-    for (const href of PLAN_GATED_ROUTES) {
+    for (const href of ACCOUNT_GATED_ROUTES) {
       expect(isNavUnlocked(href, steps)).toBe(true);
       expect(navLockReason(href, steps)).toBeNull();
     }
 
-    // Routes gated earlier than publish/plan are untouched by this change.
+    // Routes gated at or before "accounts" are untouched by this change.
     expect(isNavUnlocked("/finances", steps)).toBe(true); // accounts done
-    expect(isNavUnlocked("/inspiration", steps)).toBe(true); // plan done
+    expect(isNavUnlocked("/inspiration", steps)).toBe(true); // accounts done
   });
 
-  it("not-yet-planned creator: all four plan-gated routes stay locked with plan-step copy", () => {
+  // ⛳ MOVED. Was "not-yet-planned creator … stay locked with plan-step copy".
+  // The step and its copy are gone (owner 2026-08-27), so the fixture withholds
+  // the ACCOUNT instead and the copy is that step's. Surviving property: all
+  // four routes lock together and every one of them NAMES its blocking step, so
+  // a creator is never told "locked" with no instruction.
+  it("not-yet-connected creator: all four account-gated routes stay locked with accounts-step copy", () => {
     const steps = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
       driveLinked: true,
-      accountCount: 1,
+      accountCount: 0,
       plannedPostCount: 0,
       publishedPostCount: 0,
       requiresDrive: true,
     }).steps;
 
-    for (const href of PLAN_GATED_ROUTES) {
+    for (const href of ACCOUNT_GATED_ROUTES) {
       expect(isNavUnlocked(href, steps)).toBe(false);
-      expect(navLockReason(href, steps)).toBe("Locked: Open your planner to unlock");
+      expect(navLockReason(href, steps)).toBe("Locked: Connect your accounts to unlock");
     }
 
-    // /finances only needs accounts (done here) — still unlocked.
-    expect(isNavUnlocked("/finances", steps)).toBe(true);
-    // /inspiration needs plan (not done here) — still locked, same as before.
+    // ⚠️ FLIPPED WITH THE FIXTURE, NOT WEAKENED. /finances has always required
+    // "accounts" and was unlocked here only because the old fixture had one.
+    // It is withheld now, so /finances is locked — and it locks for the SAME
+    // reason, which is the fact worth pinning.
+    expect(isNavUnlocked("/finances", steps)).toBe(false);
+    expect(navLockReason("/finances", steps)).toBe("Locked: Connect your accounts to unlock");
+    // /inspiration waits on the same step — still locked, same as before.
     expect(isNavUnlocked("/inspiration", steps)).toBe(false);
-    expect(navLockReason("/inspiration", steps)).toBe("Locked: Open your planner to unlock");
+    expect(navLockReason("/inspiration", steps)).toBe("Locked: Connect your accounts to unlock");
   });
 
   it("REVERSED 2026-08-26: /inspiration now ALSO requires an account, and the plan STEP itself is still untightened", () => {
@@ -645,8 +730,11 @@ describe("first-post-gated tabs unlock at plan, not publish (owner directive 202
     expect(navLockReason("/inspiration", steps)).toBe(
       "Locked: Connect your accounts to unlock",
     );
-    // The STEP is untouched: planning alone still ticks it, with zero accounts.
-    expect(steps.find((s) => s.id === "plan")!.completed).toBe(true);
+    // ⛔ THE STEP IS GONE (owner, 2026-08-27). The planner is a gated ROUTE now,
+    // with no step of its own, so there is nothing left for planning alone to
+    // tick. The surviving property is the one below: the route still waits on
+    // an account.
+    expect(steps.some((s) => (s.id as string) === "plan")).toBe(false);
     // And with an account, the route opens — the plan half was never the
     // blocker here, so nothing about the 2026-07-17 plan gate regressed.
     const connected = buildCreatorOnboardingRoadmap({
@@ -714,7 +802,7 @@ describe("the two 2026-08-08 onboarding steps (discord + partner call)", () => {
     partnerCallRequired: true,
   };
 
-  it("orders the steps discord → campaign → partner-call → accounts → plan → publish", () => {
+  it("orders the steps discord → campaign → partner-call → accounts → publish", () => {
     // The ORDER is the product decision, not an implementation detail: the
     // owner tied Discord to account creation ("when they create a new account,
     // force them to join the discord") and the partner call to campaign
@@ -722,9 +810,11 @@ describe("the two 2026-08-08 onboarding steps (discord + partner call)", () => {
     // immediately at the moment it was asked for.
     //
     // UPDATED 2026-08-08: "drive" sat between "partner-call" and "accounts"
-    // until the owner dropped the Google Drive onboarding requirement. The
-    // remaining order is untouched — this is a removal from the middle of the
-    // list, not a reshuffle.
+    // until the owner dropped the Google Drive onboarding requirement.
+    // UPDATED 2026-08-27: "plan" ("Open your planner") sat between "accounts"
+    // and "publish" until the owner deleted it (*"open planner shouldnt even be
+    // a step"*). Both are removals from the middle of the list, not reshuffles —
+    // the surviving order still reads discord-at-signup, partner-call-at-campaign.
     const r = buildCreatorOnboardingRoadmap(
       { ...configured, requiresDrive: true },
       "PRO",
@@ -734,27 +824,32 @@ describe("the two 2026-08-08 onboarding steps (discord + partner call)", () => {
       "campaign",
       "partner-call",
       "accounts",
-      "plan",
       "publish",
     ]);
+    // INVERTED: pin the deleted step gone, so a resurrected "plan" fails here
+    // rather than quietly re-appearing in the checklist.
+    expect(r.steps.some((st) => (st.id as string) === "plan")).toBe(false);
   });
 
   it("both steps land in the countable total when they apply", () => {
-    // 7 → 6: exactly one step (drive) left the list, and it was the only one.
+    // 7 → 6 → 5: two steps left the list, "drive" (2026-08-08) and "plan"
+    // (2026-08-27, owner: *"open planner shouldnt even be a step"*). The
+    // property is unchanged — when discord and the partner call APPLY, both are
+    // countable rather than quietly excluded.
     //
-    // ⚠️ THIS BRIEFLY READ 5. For a few minutes the discord step was a
-    // permanent product-level "optional" and dropped out of the count. The
-    // owner settled it the other way (2026-08-14: *"joining discord should
-    // just be mandatory across all creators"*), so it is countable again and
-    // the number is back to 6. `optional` survives with a narrower meaning —
+    // ⚠️ THE DISCORD STEP IS COUNTABLE, AND THAT IS A SEPARATE FACT FROM THE
+    // NUMBER. For a few minutes it was a permanent product-level "optional" and
+    // dropped out of the count. The owner settled it the other way (2026-08-14:
+    // *"joining discord should just be mandatory across all creators"*), so it
+    // is counted here. `optional` survives with a narrower meaning —
     // "Discord gave us no usable answer" — which is asserted in
     // onboarding-gates-fail-safe.test.ts rather than here.
     const r = buildCreatorOnboardingRoadmap(
       { ...configured, requiresDrive: true },
       "PRO",
     );
-    expect(r.total).toBe(5);
-    expect(r.trail).toHaveLength(5);
+    expect(r.total).toBe(4);
+    expect(r.trail).toHaveLength(4);
     expect(r.steps.find((s) => s.id === "discord")?.optional).toBe(false);
   });
 

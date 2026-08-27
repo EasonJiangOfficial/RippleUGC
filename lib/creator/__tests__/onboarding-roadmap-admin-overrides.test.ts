@@ -154,37 +154,46 @@ describe("editing copy and order changes what a creator sees", () => {
     expect(reset).toEqual(base);
   });
 
+  // ⛳ MOVED. The stored order named "plan" second and the case asserted
+  // `nextStep` landed on it. That step was deleted 2026-08-27 (owner: *"open
+  // planner shouldnt even be a step"*), so "accounts" is second now. The
+  // property is untouched: an admin's order reaches BOTH the rendered steps and
+  // the trail, and `nextStep` follows it rather than the code order.
   it("order is applied to the steps AND to the trail the card renders", () => {
     const r = buildCreatorOnboardingRoadmap(newCreator, "FREE", {
-      order: ["publish", "plan", "accounts", "partner-call", "campaign", "discord"],
+      order: ["publish", "accounts", "partner-call", "campaign", "discord"],
     });
     expect(r.steps.map((s) => s.id)).toEqual([
       "publish",
-      "plan",
       "accounts",
       "partner-call",
       "campaign",
       "discord",
     ]);
     // `nextStep` follows the new order — the checklist's one CTA now points at
-    // whatever the owner put first.
-    expect(r.nextStep?.id).toBe("plan");
+    // whatever the owner put first. ("publish" is optional, so it is skipped
+    // over, exactly as it was when "plan" held this position.)
+    expect(r.nextStep?.id).toBe("accounts");
     expect(r.trail).toHaveLength(r.total);
   });
 
   it("a partial or stale order never loses a step", () => {
     const r = buildCreatorOnboardingRoadmap(newCreator, "FREE", {
-      // "drive" was deleted from the code in 2026-08-08; a blob saved before a
-      // step is added or after one is removed must still be safe.
-      order: ["publish", "drive", "publish"],
+      // "drive" was deleted from the code in 2026-08-08 and "plan" on
+      // 2026-08-27; a blob saved before a step is added or after one is removed
+      // must still be safe. Both dead ids are named here on purpose — that is
+      // the "stale" half of the case.
+      order: ["publish", "drive", "plan", "publish"],
     });
+    // ⛳ "plan" LEFT THE TAIL, and the property is stronger for it: a stale id
+    // in the stored order is dropped, and every step that DOES exist survives in
+    // code order behind the ones the admin named.
     expect(r.steps.map((s) => s.id)).toEqual([
       "publish",
       "discord",
       "campaign",
       "partner-call",
       "accounts",
-      "plan",
     ]);
   });
 });
@@ -216,24 +225,35 @@ describe("the satisfied-predicates still evaluate from live state", () => {
 
   it("progress still counts live state, not stored copy", () => {
     const r = buildCreatorOnboardingRoadmap(
-      { ...newCreator, campaignCount: 1, plannedPostCount: 4 },
+      { ...newCreator, campaignCount: 1, accountCount: 1, plannedPostCount: 4 },
       "FREE",
-      { steps: { campaign: { title: "Renamed" } }, order: ["plan", "campaign"] },
+      // ⛳ ORDER RE-EXPRESSED: "plan" was deleted 2026-08-27 (owner: *"open
+      // planner shouldnt even be a step"*), so the two steps whose live state
+      // this case counts are "accounts" and "campaign".
+      { steps: { campaign: { title: "Renamed" } }, order: ["accounts", "campaign"] },
     );
+    // ⛳ SIGNALS RE-EXPRESSED with the step. Two countable steps are satisfied
+    // by LIVE state (a campaign and a connected account) while the admin has
+    // only renamed copy — which is the whole property: renaming moves nothing.
     expect(r.done).toBe(2);
-    expect(r.focusMode).toBe(false); // the "plan" step is what clears focus mode
+    // ⛳ focusMode now follows the "accounts" step, which the deleted "plan"
+    // step's nav rules moved to. Same assertion, same reason.
+    expect(r.focusMode).toBe(false);
   });
 });
 
 describe("required/optional toggling cannot open a gated route", () => {
   it("every step named in NAV_RULES is refused the toggles", () => {
     // Derived, not hand-listed: a route lock added later protects its own step.
+    // ⛳ "plan" LEFT THE SET when the step was deleted 2026-08-27 (owner: *"open
+    // planner shouldnt even be a step"*). The set is DERIVED from NAV_RULES, so
+    // this shrinking is the derivation working: the routes it gated moved to
+    // "accounts", which is still in the list and still un-toggleable.
     expect([...CREATOR_ROADMAP_NAV_GATED_STEP_IDS].sort()).toEqual([
       "accounts",
       "campaign",
       "discord",
       "partner-call",
-      "plan",
     ]);
     for (const id of CREATOR_ROADMAP_NAV_GATED_STEP_IDS) {
       expect(isCreatorRoadmapStepToggleable(id)).toBe(false);
@@ -262,15 +282,18 @@ describe("required/optional toggling cannot open a gated route", () => {
     expect(navLockStep(ACCOUNTS_SURFACE_PATH, joined.steps)?.id).toBe("partner-call");
   });
 
-  it("marking campaign, accounts or plan optional is IGNORED for the same reason", () => {
+  // ⛳ MOVED. Was "campaign, accounts or plan". "plan" was deleted 2026-08-27
+  // (owner: *"open planner shouldnt even be a step"*), so the two surviving
+  // nav-gating steps an admin might try to relax are asserted instead. The
+  // refusal being tested is unchanged.
+  it("marking campaign or accounts optional is IGNORED for the same reason", () => {
     const r = buildCreatorOnboardingRoadmap(newCreator, "FREE", {
       steps: {
         campaign: { optional: true },
         accounts: { hidden: true },
-        plan: { optional: true, hidden: true },
       },
     });
-    for (const id of ["campaign", "accounts", "plan"] as const) {
+    for (const id of ["campaign", "accounts"] as const) {
       const step = r.steps.find((s) => s.id === id)!;
       expect(step.optional).toBeUndefined();
       expect(step.skipped).toBe(false);

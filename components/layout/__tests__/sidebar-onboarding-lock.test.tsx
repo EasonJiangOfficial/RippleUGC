@@ -13,7 +13,7 @@
  * lib/creator/__tests__/onboarding-roadmap-shared.test.ts.
  *
  * Analytics (owner directive, 2026-07-22): while the roadmap gate is active
- * (the SAME "plan" step that gates Referrals and drives the /dashboard
+ * (the SAME "accounts" step that gates Referrals and drives the /dashboard
  * page's own "Complete your roadmap … to unlock your full dashboard"
  * header), the Analytics nav item greys out + shows the lock icon
  * identically to Finances/Referrals — never disappears, never hard-redirects.
@@ -21,6 +21,15 @@
  * framer-motion is mocked with a CACHED per-tag proxy (uncached proxies
  * remount subtrees per render — a known flake source, matches the other
  * Sidebar test files in this directory).
+ */
+/*
+ * ⛳ THIS FILE DROVE THE NAV LOCK THROUGH THE "plan" STEP UNTIL 2026-08-27.
+ * Owner: *"open planner shouldnt even be a step"*. "Open your planner" was
+ * removed from the roadmap, and every NAV_RULES entry it carried (/tools,
+ * /referrals, /video-feedback, /inspiration, /dashboard) moved to "accounts",
+ * the surviving prerequisite. The cases below are unchanged in what they
+ * assert — a locked row is greyed, named and not clickable — only the step
+ * driving them moved.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
@@ -92,7 +101,6 @@ function buildSteps(
   const base: CreatorOnboardingStep[] = [
     { id: "campaign", title: "Set up your campaign", description: "d", href: "/campaigns", completed: true, skipped: false },
     { id: "accounts", title: "Connect your accounts", description: "d", href: ACCOUNTS_SURFACE_PATH, completed: true, skipped: false },
-    { id: "plan", title: "Plan your first week", description: "d", href: "/posts/create", completed: true, skipped: false },
     { id: "publish", title: "Publish your first video", description: "d", href: "/posts/create", completed: true, skipped: false },
   ];
   return base.map((s) => (overrides[s.id] ? { ...s, ...overrides[s.id] } : s));
@@ -177,8 +185,17 @@ beforeEach(() => {
 describe("Sidebar · onboarding-locked items are RENDERED, not absent", () => {
   it.each([
     ["Finances", "/finances", "accounts" as const, "Locked: Connect your accounts to unlock"],
-    ["Analytics", "/dashboard", "plan" as const, "Locked: Plan your first week to unlock"],
-    ["Portfolio", "/dashboard/portfolio", "campaign" as const, "Locked: Set up your campaign to unlock"],
+    // ⛳ MOVED, not weakened. Analytics asserted the lock copy of the deleted
+    // "plan" step ("Locked: Plan your first week to unlock"). Owner 2026-08-27:
+    // *"open planner shouldnt even be a step"* — NAV_RULES["/dashboard"] now
+    // names "accounts", so the SAME property (Analytics is greyed, href-neutral
+    // and titled with its blocking step) is asserted against that step's copy.
+    ["Analytics", "/dashboard", "accounts" as const, "Locked: Connect your accounts to unlock"],
+    // ⛳ MOVED. Portfolio was gated on "campaign". Owner 2026-08-27:
+    // *"portoflio should be gated until connect accounts is done"* — the gate is
+    // one step LATER now, so the case still proves Portfolio is locked by its
+    // prerequisite, just the correct (stricter) one.
+    ["Portfolio", "/dashboard/portfolio", "accounts" as const, "Locked: Connect your accounts to unlock"],
   ])("%s is present, greyed, and href-neutralized when %s is incomplete", (name, href, stepId, reason) => {
     stubRoadmap(buildSteps({ [stepId]: { completed: false, skipped: false } }));
     render(<SidebarContent />);
@@ -258,7 +275,7 @@ describe("Sidebar · clicking a locked item never navigates", () => {
   });
 
   it("Analytics: behaves identically to locked Finances — preventDefault fires, onNavigate is NOT called", () => {
-    stubRoadmap(buildSteps({ plan: { completed: false, skipped: false } }));
+    stubRoadmap(buildSteps({ accounts: { completed: false, skipped: false } }));
     const onNavigate = vi.fn();
     render(<SidebarContent onNavigate={onNavigate} />);
 
@@ -311,8 +328,9 @@ describe("Sidebar · unlocked states render a normal link", () => {
     expect(link.getAttribute("aria-disabled")).toBeNull();
   });
 
-  it("completed plan step unlocks Analytics — returns to normal, matching the roadmap-unlock condition (owner directive)", () => {
-    stubRoadmap(buildSteps({ plan: { completed: true, skipped: false } }));
+  // ⛳ MOVED: "completed plan step" → "completed accounts step". Same property.
+  it("completed accounts step unlocks Analytics — returns to normal, matching the roadmap-unlock condition (owner directive)", () => {
+    stubRoadmap(buildSteps({ accounts: { completed: true, skipped: false } }));
     render(<SidebarContent />);
 
     const link = screen.getByRole("link", { name: "Analytics" });
@@ -326,7 +344,7 @@ describe("Sidebar · unlocked states render a normal link", () => {
 describe("Sidebar · proOnly plan gate is UNCHANGED (regression pin)", () => {
   it("Inspiration is ABSENT (not locked-visible) for a FREE creator, regardless of roadmap state", async () => {
     stubPlan("FREE");
-    stubRoadmap(buildSteps({ plan: { completed: false, skipped: false } }));
+    stubRoadmap(buildSteps({ accounts: { completed: false, skipped: false } }));
     render(<SidebarContent />);
 
     await waitFor(() =>
@@ -335,20 +353,25 @@ describe("Sidebar · proOnly plan gate is UNCHANGED (regression pin)", () => {
     expect(screen.queryByRole("link", { name: /inspiration/i })).toBeNull();
   });
 
-  it("Inspiration is present but LOCKED for a PRO creator who hasn't finished the plan step", async () => {
+  // ⛳ MOVED from the "plan" step to "accounts" (owner 2026-08-27, *"open
+  // planner shouldnt even be a step"*). The property under test is the proOnly
+  // gate and the onboarding lock STACKING — a PRO creator sees Inspiration but
+  // it stays locked while its prerequisite step is incomplete. Only the name of
+  // that prerequisite (and therefore the lock copy) changed.
+  it("Inspiration is present but LOCKED for a PRO creator who hasn't connected accounts", async () => {
     stubPlan("PRO");
-    stubRoadmap(buildSteps({ plan: { completed: false, skipped: false } }));
+    stubRoadmap(buildSteps({ accounts: { completed: false, skipped: false } }));
     render(<SidebarContent />);
 
     const link = await screen.findByRole("link", { name: /inspiration/i });
     expect(link.getAttribute("href")).toBe("#");
     expect(link.getAttribute("aria-disabled")).toBe("true");
-    expect(link.getAttribute("title")).toBe("Locked: Plan your first week to unlock");
+    expect(link.getAttribute("title")).toBe("Locked: Connect your accounts to unlock");
   });
 
-  it("Inspiration is a normal unlocked link for a PRO creator who finished the plan step", async () => {
+  it("Inspiration is a normal unlocked link for a PRO creator who connected accounts", async () => {
     stubPlan("PRO");
-    stubRoadmap(buildSteps({ plan: { completed: true, skipped: false } }));
+    stubRoadmap(buildSteps({ accounts: { completed: true, skipped: false } }));
     render(<SidebarContent />);
 
     const link = await screen.findByRole("link", { name: "Inspiration" });

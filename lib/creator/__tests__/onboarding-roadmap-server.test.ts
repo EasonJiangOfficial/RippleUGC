@@ -329,8 +329,12 @@ describe("getCreatorOnboardingRoadmap", () => {
     expect(pro.requiresDrive).toBe(false);
     expect(free.steps.map((s) => s.id)).not.toContain("drive");
     expect(pro.steps.map((s) => s.id)).toEqual(free.steps.map((s) => s.id));
-    expect(free.total).toBe(3);
-    expect(pro.total).toBe(3);
+    // ⛳ 3 → 2. The "plan" step was deleted 2026-08-27 (owner: *"open planner
+    // shouldnt even be a step"*). The property is the EQUALITY, not the number:
+    // FREE and PRO get the same checklist, which is what "drive only on PRO"
+    // stopped being true of.
+    expect(free.total).toBe(2);
+    expect(pro.total).toBe(2);
     expect(free.nextStep?.id).toBe("accounts");
     expect(pro.nextStep?.id).toBe("accounts");
   });
@@ -684,12 +688,14 @@ describe("admin roadmap overrides reach the creator", () => {
     mocks.getSiteSettings.mockRejectedValue(new Error("P2022 column does not exist"));
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     expect(roadmap.steps.find((s) => s.id === "campaign")?.title).toBe("Set up your UGC deal");
+    // ⛳ "plan" LEFT THE LIST 2026-08-27 (owner: *"open planner shouldnt even be
+    // a step"*). What is asserted is that a failed settings read degrades to the
+    // CODE DEFAULT step list, whatever that list currently is.
     expect(roadmap.steps.map((s) => s.id)).toEqual([
       "discord",
       "campaign",
       "partner-call",
       "accounts",
-      "plan",
       "publish",
     ]);
   });
@@ -716,12 +722,14 @@ describe("admin roadmap overrides reach the creator", () => {
       new Error('The column `SiteSettings.creatorRoadmapOverrides` does not exist'),
     );
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    // ⛳ "plan" LEFT THE LIST 2026-08-27 (owner: *"open planner shouldnt even be
+    // a step"*). What is asserted is that a failed settings read degrades to the
+    // CODE DEFAULT step list, whatever that list currently is.
     expect(roadmap.steps.map((s) => s.id)).toEqual([
       "discord",
       "campaign",
       "partner-call",
       "accounts",
-      "plan",
       "publish",
     ]);
     // No booking URL resolvable ⇒ the partner-call gate is ABSENT, which is the
