@@ -8,13 +8,10 @@ import { Toggle } from "@/components/ui/Toggle";
 import { Check, ChevronLeft, X } from "lucide-react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
-import {
-  PLAN_FEATURES,
-  PLAN_LIMITS,
-  type PlanFeature,
-} from "@/lib/plan-features";
+import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
 import {
   PLAN_CARD_TAGLINES,
+  PLAN_RAILS_SUMMARY,
   PRICING,
   UGC_VIDEO_RATE,
   vidsForPrice,
@@ -194,7 +191,27 @@ function PricingPageInner() {
         <p className="mt-3 text-[15px] leading-[1.6] tracking-[-0.011em] text-[var(--text-muted)]">
           {TRIAL_INCLUDES_SENTENCE} {TRIAL_LIMIT_SENTENCE} Cancel anytime.
         </p>
+        {/* THE TWO RAILS. Without this line a buyer reads the credit numbers
+            in the cards below as their posting budget and prices the whole
+            product wrong — API posting is free on every plan. Sourced from
+            lib/plan-features.ts so all three pricing surfaces say it
+            identically and none of them can drift. */}
+        <p className="mt-3 text-[13px] leading-[1.6] text-[var(--text-faint)]">
+          {PLAN_RAILS_SUMMARY}
+        </p>
       </div>
+
+      {/* Checkout failure, in the page — this was a native alert(), and after
+          the V2 merge it was set into state and never rendered at all. */}
+      {checkoutError && (
+        <p
+          role="alert"
+          data-testid="pricing-checkout-error"
+          className="mt-6 max-w-[560px] rounded-md border border-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_8%,transparent)] p-3 text-[13px] leading-[1.6] text-[var(--color-danger)]"
+        >
+          {checkoutError}
+        </p>
+      )}
 
       {/* ── Billing interval ────────────────────────────────────────── */}
       <div className="mt-8 flex items-center gap-3">
@@ -234,12 +251,18 @@ function PricingPageInner() {
           const price = PRICING[c.key];
           const monthly = yearly ? price.yearlyMonthly : price.monthly;
           const videos = vidsForPrice(monthly);
+          // The card the visitor actually chose on the landing page wins the
+          // frame — otherwise "Choose Lite" lands on a page where Pro is the
+          // one wearing the selected border, which is the same lie in a
+          // different place.
+          const chosen = highlightedTier === c.key;
           return (
             <div
               key={c.tier}
+              data-testid={chosen ? "pricing-card-chosen" : undefined}
               className={cn(
                 "flex flex-col rounded-xl border bg-[var(--surface)] p-6",
-                c.primary
+                chosen || (c.primary && !highlightedTier)
                   ? "border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
                   : "border-[var(--glass-border)]",
               )}
@@ -342,12 +365,14 @@ function PricingPageInner() {
       </div>
 
       {/* ── What happens if you pick nothing ────────────────────────── */}
+      {/* This used to describe the Free PLAN and list what it included. FREE
+          is no longer a plan — it is the internal state for "no active
+          subscription" (spec Q17), and it grants no access. Describing it as a
+          tier with features would advertise something we do not sell and do
+          not deliver. */}
       <p className="mt-6 max-w-[560px] text-[13px] leading-[1.6] text-[var(--text-faint)]">
-        No subscription after your trial? You drop to the Free plan:{" "}
-        {PLAN_LIMITS.free.campaigns} UGC deal ·{" "}
-        {PLAN_LIMITS.free.postsPerDay} posts a day ·{" "}
-        {PLAN_LIMITS.free.refreshesPerDay} analytics refreshes. No inspiration
-        page or research agent.
+        No subscription after your trial? Your account and data are kept, but
+        scheduling and posting are paused until you pick a plan.
       </p>
     </div>
   );

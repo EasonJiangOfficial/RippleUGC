@@ -11,6 +11,7 @@ import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
 import {
   PLAN_CARD_HIGHLIGHTS,
   PLAN_CARD_TAGLINES,
+  PLAN_RAILS_SUMMARY,
   PRICING,
   UGC_VIDEO_RATE,
   vidsForPrice,
@@ -51,6 +52,16 @@ type Action = SoldTier | null;
  * The comparison grid also stops striping rows in tinted blue. A price table
  * is not an action, so it gets no accent (spec §6); the columns are separated
  * by hairlines, which is what carries structure in this language.
+ *
+ * ═══ THE DECLINE-TO-FREE LINK IS GONE (owner, 2026-08-11) ══════════════════
+ * It used to be possible to "decline" (POST /api/pricing/decision/free) and
+ * land in the dashboard with posting paused. That is no longer a coherent
+ * exit: the owner's ruling is "there will no longer be a free plan", and
+ * `needsFreePlanUpgrade` gates on the STORED plan being FREE regardless of
+ * `trialDecisionMade` — so declining would just set plan=FREE and bounce the
+ * user straight back to this same page. Removing the exit entirely was still
+ * not an option (a gate with no way out is a support ticket), so the exit is
+ * now Sign out, not a fake downgrade.
  */
 export default function PricingDecidePage() {
   const router = useRouter();
@@ -192,6 +203,14 @@ export default function PricingDecidePage() {
           <span className="text-[var(--text-body)]">
             No charge until you pick a paid plan.
           </span>
+        </p>
+        {/* THE TWO RAILS — the same sentence /pricing and the landing page
+            show, from lib/plan-features.ts. This is the surface where it
+            matters most: a trialing user is being asked to price credits they
+            have never spent, and the default (wrong) reading is that credits
+            fund their posting. They do not. */}
+        <p className="mt-3 text-[13px] leading-[1.6] text-[var(--text-faint)]">
+          {PLAN_RAILS_SUMMARY}
         </p>
       </div>
 

@@ -108,51 +108,6 @@ function consultsSeam(rel: string): boolean {
  * cannot outlive the fact that justified it.
  */
 const EXEMPT: Record<string, { why: string; verify: () => boolean }> = {
-  "lib/ultra/dispatch.ts": {
-    why:
-      "DELIBERATE, owner-facing. Reachable only via isVaManagedFulfilmentActive, " +
-      "which REQUIRES effectivePlan ∈ PRO-tier, and the post is not unattended " +
-      "(a named VA, a grid slot, and PRE/POST VaWarmupTask rows keyed on THIS " +
-      "publish time), so diverting it would be a redesign of the managed product " +
-      "rather than a bug fix. ⛳ WHAT MAKES IT SAFE AND NOT MERELY LOUD: nothing " +
-      "on this path is CHARGED for the premium rail, so no creator can pay for a " +
-      "rail this auto-publish then fails to deliver. A managed post is created " +
-      "HELD (not chargeable since `isChargeableScheduleIntent` requires " +
-      "willPublish), and the only approval path that charges is " +
-      "handleApprovalDecision's legacy branch, which managed posts never take. " +
-      "The divergence is also made LOUD the moment the Sheet is configured.",
-    verify: () => {
-      const src = stripComments(
-        fs.readFileSync(path.join(ROOT, "lib/ultra/dispatch.ts"), "utf8"),
-      );
-      // (1) OBSERVABLE. A silent exemption is the defect this whole file exists
-      //     for: the file must still ask whether the Sheet is configured and say
-      //     something when it is.
-      const observable =
-        /\bisHandoffSheetConfigured\s*\(/.test(src) && /console\.warn/.test(src);
-
-      // (2) ⛳ FREE — the invariant the `why` actually rests on, re-derived from
-      //     source rather than asserted in prose. Two halves, because either one
-      //     alone would let the money back in:
-      //
-      //     (a) THIS path must not charge. A `recordScheduledPost*` call or a
-      //         raw `debitCredits` here would mean the creator paid for the
-      //         partner rail and then got auto-published over the API.
-      const dispatchNeverCharges =
-        !/\brecordScheduledPost\w*\s*\(/.test(src) && !/\bdebitCredits\w*\s*\(/.test(src);
-      //     (b) the row that got here must not have been charged EARLIER. A
-      //         managed post is held at creation, and the creation charge is
-      //         gated on `willPublish` — so if that conjunct is ever dropped,
-      //         every managed post starts paying for a rail it never receives.
-      const heldRowsAreFree = /intent\.willPublish/.test(
-        stripComments(fs.readFileSync(path.join(ROOT, "lib/scheduling/hooks.ts"), "utf8"))
-          .split("export function isChargeableScheduleIntent")[1]
-          ?.slice(0, 300) ?? "",
-      );
-
-      return observable && dispatchNeverCharges && heldRowsAreFree;
-    },
-  },
   "lib/queue.ts": {
     why:
       "enqueueRetryTarget enqueues a SINGLE-TARGET RETRY (`retryTargetId` set), " +
@@ -180,7 +135,6 @@ describe("every publish-post enqueue site is accounted for against the V2 seam",
         "lib/messaging/index.ts",
         "lib/posts/recover-scheduled.ts",
         "lib/scheduling/enqueue.ts",
-        "lib/ultra/dispatch.ts",
       ]),
     );
   });
@@ -222,7 +176,13 @@ describe("every publish-post enqueue site is accounted for against the V2 seam",
     // The four the audit named, pinned individually so a regression says WHICH.
     expect(consultsSeam("app/api/posts/[id]/route.ts")).toBe(true);
     expect(consultsSeam("lib/messaging/index.ts")).toBe(true);
-    expect("lib/ultra/dispatch.ts" in EXEMPT).toBe(true);
+    // The fourth D2 site was `lib/ultra/dispatch.ts` (managed dispatch), which
+    // carried the one EXEMPT entry. That whole tree was DELETED on 2026-08-26
+    // (owner: "ultra tier shouldn't exist anywhere") and must never return, so
+    // there is no fourth site to pin — every approval now takes the messaging
+    // path above, which does consult the seam. Assert the deletion instead, so
+    // this stays a claim about the tree rather than a silently dropped case.
+    expect(fs.existsSync(path.join(ROOT, "lib/ultra"))).toBe(false);
     // ...and the two `app/api/posts/[id]/route.ts` sites are BOTH wired: the
     // file-level check above cannot tell one enqueue block from the other, so
     // count the resolver calls.
@@ -250,11 +210,22 @@ describe("GUARDS THE GUARD", () => {
     expect(/resolvePublishDestination/.test(stripComments(prose))).toBe(false);
   });
 
-  it("the exempt file's justification is a COMMENT and is not mistaken for a call", () => {
-    // The concrete instance of the trap above, on the real file.
-    const raw = fs.readFileSync(path.join(ROOT, "lib/ultra/dispatch.ts"), "utf8");
-    expect(raw).toContain("resolvePublishDestination");
-    expect(consultsSeam("lib/ultra/dispatch.ts")).toBe(false);
+  it("no EXEMPT file is one that actually DOES consult the seam", () => {
+    // The concrete, real-file instance of the trap above. `consultsSeam` reads
+    // STRIPPED source, so an exemption whose file discusses the resolver at
+    // length in prose must still come back false — otherwise the exemption is
+    // either pointless or, worse, hiding a file that only LOOKS wired.
+    //
+    // ⚠️ This used to be pinned to `lib/ultra/dispatch.ts`, whose block comment
+    // was the live example. That file is gone (see above); the property is the
+    // same, now asserted over whatever EXEMPT actually holds.
+    expect(Object.keys(EXEMPT).length).toBeGreaterThan(0);
+    for (const rel of Object.keys(EXEMPT)) {
+      expect(fs.existsSync(path.join(ROOT, rel)), `${rel} does not exist`).toBe(true);
+      expect(consultsSeam(rel), `${rel} consults the seam — it needs no exemption`).toBe(
+        false,
+      );
+    }
   });
 
   it("the site extractor really can fail to find a site", () => {
