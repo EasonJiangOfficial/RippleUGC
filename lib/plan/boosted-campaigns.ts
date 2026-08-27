@@ -130,7 +130,16 @@ export const BOOSTED_BENEFIT_HEADLINE =
 export const BOOSTED_BENEFIT_POINTS = [
   "Posting is handled for you. Nothing to schedule or publish yourself.",
   "Your connected accounts are warmed up before they post.",
-  "Editing is included.",
+  // ⛔ "Editing is included." WAS THE THIRD BULLET AND IT WAS A LIE ABOUT THE
+  // GATE. Owner, 2026-08-27: *"the auto editing isnt restricted to boosted
+  // campaigns … its restricted to plan tier"*.
+  //
+  // Editing is a PLAN entitlement (`isExternalHandoffPlan` — Pro and Max), so
+  // listing it as something boosting BUYS sold the wrong thing twice over: a
+  // Pro creator already had it without boosting, and a Lite creator reading
+  // this card would expect 30 credits to unlock it. See
+  // `lib/editor/lite-editing-lock.ts`, where the boosted escape hatch this
+  // bullet described was removed in the same change.
 ] as const;
 
 /**

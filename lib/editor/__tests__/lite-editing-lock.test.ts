@@ -18,9 +18,20 @@ describe("isLiteEditingLocked", () => {
     expect(isLiteEditingLocked("FREE")).toBe(true);
   });
 
-  it("unlocks a live boosted campaign even on Lite", () => {
-    expect(isLiteEditingLocked("LITE", true)).toBe(false);
-    expect(isLiteEditingLocked("FREE", true)).toBe(false);
+  it("a boosted deal does NOT buy editing: the gate is plan tier alone", () => {
+    // ⛔ INVERTED 2026-08-27, and it used to assert the opposite:
+    //   expect(isLiteEditingLocked("LITE", true)).toBe(false);
+    //
+    // Owner: *"the auto editing isnt restricted to boosted campaigns … its
+    // restricted to plan tier"*. The old arm let a Lite creator buy a
+    // 30-credit boost and collect a Pro-tier feature with it, and it only
+    // looked safe while Lite could not choose Boosted at all — which stopped
+    // being true when joined UGC Deals became boostable the same day.
+    expect(isLiteEditingLocked("LITE", true)).toBe(true);
+    expect(isLiteEditingLocked("FREE", true)).toBe(true);
+    // …and the flag changes nothing in either direction, on any plan.
+    expect(isLiteEditingLocked("LITE", true)).toBe(isLiteEditingLocked("LITE", false));
+    expect(isLiteEditingLocked("PRO", false)).toBe(false);
   });
 
   it("does not lock before a plan is known", () => {
@@ -56,8 +67,20 @@ describe("applyLiteEditingLock", () => {
     expect(applyLiteEditingLock(editing, "MAX", true)).toEqual(editing);
   });
 
-  it("unlocks Lite when they already have a boosted deal", () => {
-    expect(applyLiteEditingLock(editing, "LITE", true, true)).toEqual(editing);
+  it("still greys the nav row for Lite, boosted deal or not", () => {
+    // ⛔ INVERTED 2026-08-27 with its sibling above. Was:
+    //   expect(applyLiteEditingLock(editing, "LITE", true, true)).toEqual(editing);
+    const locked = applyLiteEditingLock<{
+      name: string;
+      href: string;
+      locked?: boolean;
+      lockReason?: string;
+    }>(editing, "LITE", true, true);
+    expect(locked.locked).toBe(true);
+    expect(locked.lockReason).toBe(LITE_EDITING_UPGRADE_TOOLTIP);
+    // Greyed, never hidden: the row keeps its href so the creator can see what
+    // they would be upgrading for (owner, 2026-08-17, still standing).
+    expect(locked.href).toBe(editing.href);
   });
 
   it("never locks a different nav item", () => {

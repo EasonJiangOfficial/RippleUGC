@@ -634,8 +634,25 @@ function boostedSourceFiles(): Array<[string, string]> {
   ]);
 }
 
-describe("Boosted includes editing (owner 2026-08-17)", () => {
-  it("lists editing on the shared benefit points every picker reads", () => {
-    expect([...BOOSTED_BENEFIT_POINTS]).toContain("Editing is included.");
+describe("Boosted does NOT sell editing (owner 2026-08-27)", () => {
+  it("keeps editing off the shared benefit points every picker reads", () => {
+    // ⛔ INVERTED. This asserted `toContain("Editing is included.")` under the
+    // 2026-08-17 heading "Boosted includes editing". Owner, 2026-08-27: *"the
+    // auto editing isnt restricted to boosted campaigns … its restricted to
+    // plan tier"*.
+    //
+    // Editing is `isExternalHandoffPlan` (Pro / Max). Advertising it on the
+    // boosted card sold the wrong thing twice: a Pro creator already had it
+    // without boosting, and a Lite creator would read 30 credits as the way to
+    // unlock it. The matching escape hatch in `lib/editor/lite-editing-lock.ts`
+    // was removed in the same change, so the copy and the gate agree again.
+    for (const point of BOOSTED_BENEFIT_POINTS) {
+      expect(point.toLowerCase()).not.toContain("editing");
+      expect(point.toLowerCase()).not.toContain("edited");
+    }
+    // The two things boosting DOES buy are still stated.
+    const all = BOOSTED_BENEFIT_POINTS.join(" ").toLowerCase();
+    expect(all).toContain("post");
+    expect(all).toContain("warm");
   });
 });

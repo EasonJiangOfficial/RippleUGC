@@ -15,7 +15,6 @@ import {
   effectivePlan,
   type EffectivePlanUser,
 } from "@/lib/plan-entitlement";
-import { BOOSTED_CAMPAIGN_WHERE } from "@/lib/plan/boosted-campaigns";
 import { PLAN_BILLING_HREF } from "@/lib/plan/refusal-action";
 import { prisma } from "@/lib/prisma";
 
@@ -41,13 +40,16 @@ export async function redirectIfLiteEditingLocked(): Promise<void> {
     return;
   }
 
+  // ⛳ PLAN TIER ONLY, SO THERE IS NOTHING LEFT TO COUNT. Owner, 2026-08-27:
+  // *"the auto editing isnt restricted to boosted campaigns … its restricted to
+  // plan tier"*.
+  //
+  // This used to fall through to a `campaign.count({ ...BOOSTED_CAMPAIGN_WHERE })`
+  // and unlock editing for anyone holding a live boosted deal. That arm is gone
+  // (see `lib/editor/lite-editing-lock.ts`), which also removes a database
+  // round-trip from every render of a gated page.
   const plan = effectivePlan(user as EffectivePlanUser);
-  if (!isLiteEditingLocked(plan, false)) return;
-
-  const boostedCount = await prisma.campaign.count({
-    where: { userId, ...BOOSTED_CAMPAIGN_WHERE },
-  });
-  if (isLiteEditingLocked(plan, boostedCount > 0)) {
+  if (isLiteEditingLocked(plan)) {
     redirect(PLAN_BILLING_HREF);
   }
 }

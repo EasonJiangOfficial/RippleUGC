@@ -1,12 +1,20 @@
 /**
  * Editing lock — present in the nav, greyed, not clickable.
  *
- * Owner, 2026-08-17: a Boosted deal includes editing. A normal (API-only)
- * deal gates it. Lite cannot pick Boosted, so Lite stays gated. Pro / Max
- * already have Boosted on the plan (`isExternalHandoffPlan` — the same
- * predicate that enables the Boosted radio), so they unlock at the plan
- * layer. A live `fulfilment === BOOSTED` campaign is the other half, for
- * anyone who already has one.
+ * ⛳ PLAN TIER, AND ONLY PLAN TIER. Owner, 2026-08-27: *"the auto editing isnt
+ * restricted to boosted campaigns … its restricted to plan tier"*. Editing is
+ * `isExternalHandoffPlan` (Pro / Max) and nothing else.
+ *
+ * ⛔ THE OLD RULE, AND WHY IT IS GONE. Owner, 2026-08-17: "a Boosted deal
+ * includes editing … Lite cannot pick Boosted, so Lite stays gated." That
+ * carried a second arm: a live `fulfilment === BOOSTED` campaign also unlocked
+ * editing, whatever the plan.
+ *
+ * Its premise died on 2026-08-27, when joined UGC Deals became boostable and
+ * `allowBoosted` was deleted from the wizard. "Lite cannot pick Boosted" is no
+ * longer true, so the arm that assumed it had become a way for a Lite creator
+ * to buy a 30-credit boost and get a Pro-tier feature with it. The owner's
+ * correction closes that, and the boosted card no longer advertises editing.
  *
  * ⚠️ THIS IS NOT `proOnly`. `proOnly` HIDES the item and also excludes a
  * trial-funded account. Auto-editing is one of the trial's promised
@@ -34,15 +42,21 @@ export const LITE_EDITING_UPGRADE_TOOLTIP = "Upgrade to Pro or Max";
 export const LITE_EDITING_NAV_HREF = "/editing";
 
 /**
- * Locked when the creator cannot reach Boosted and has no live boosted deal.
+ * Locked when the creator's PLAN does not include editing.
+ *
  * ADMIN stays open (they run the marketplace). Unknown / missing plan stays
  * unlocked so the nav does not flash a false lock before plan loads.
+ *
+ * ⚠️ `hasActiveBoostedCampaign` IS ACCEPTED AND DELIBERATELY IGNORED. Owning a
+ * boosted deal no longer unlocks editing (see the module docblock). The
+ * parameter is kept so the ~6 call sites and the sidebar's client/server pair
+ * stay one signature while the rule settles; it must never become an arm of
+ * this predicate again without a newer owner instruction than 2026-08-27.
  */
 export function isLiteEditingLocked(
   plan: string | null | undefined,
-  hasActiveBoostedCampaign = false,
+  _hasActiveBoostedCampaign = false,
 ): boolean {
-  if (hasActiveBoostedCampaign) return false;
   if (!plan) return false;
   if (plan === "ADMIN") return false;
   return !isExternalHandoffPlan(plan as PrismaPlan);

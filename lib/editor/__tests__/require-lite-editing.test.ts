@@ -71,9 +71,12 @@ describe("redirectIfLiteEditingLocked", () => {
       trialDecisionMade: true,
     });
     await expectRedirect("/billing");
-    expect(mockCampaignCount).toHaveBeenCalledWith({
-      where: { userId: "lite-1", ...BOOSTED_CAMPAIGN_WHERE },
-    });
+    // ⛳ AND IT NEVER ASKS ABOUT BOOSTED DEALS. This used to assert the
+    // OPPOSITE — that a `campaign.count({ ...BOOSTED_CAMPAIGN_WHERE })` ran —
+    // because a live boosted deal used to unlock editing. Owner, 2026-08-27:
+    // plan tier alone. Asserting the absence keeps the removed database
+    // round-trip from creeping back with the rule attached to it.
+    expect(mockCampaignCount).not.toHaveBeenCalled();
   });
 
   it("redirects a Free creator with only normal deals to /billing", async () => {
@@ -87,7 +90,10 @@ describe("redirectIfLiteEditingLocked", () => {
     await expectRedirect("/billing");
   });
 
-  it("admits a Lite creator who already has a live boosted campaign", async () => {
+  it("REFUSES a Lite creator even with a live boosted campaign", async () => {
+    // ⛔ INVERTED 2026-08-27. Was "admits a Lite creator who already has a live
+    // boosted campaign". Owner: editing is restricted to plan tier, not to
+    // boosted deals — so buying a boost must not hand out a Pro feature.
     mockGetServerSession.mockResolvedValue({ user: { id: "lite-boosted" } });
     mockUserFindUnique.mockResolvedValue({
       plan: "LITE",
@@ -96,8 +102,7 @@ describe("redirectIfLiteEditingLocked", () => {
       trialDecisionMade: true,
     });
     mockCampaignCount.mockResolvedValue(1);
-    await expect(redirectIfLiteEditingLocked()).resolves.toBeUndefined();
-    expect(mockRedirect).not.toHaveBeenCalled();
+    await expectRedirect("/billing");
   });
 
   it.each(["PRO", "MAX", "ADMIN"] as const)(
