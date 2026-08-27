@@ -1099,6 +1099,21 @@ export interface BoostPreview {
   campaignId: string;
   /** Is this campaign boosted right now? */
   boosted: boolean;
+  /**
+   * The creator picked Boosted, but the boost has not been charged yet because
+   * the partner call is outstanding. `fulfilment` is still NORMAL.
+   *
+   * ⛳ WITHOUT THIS THE DEAL PAGE CONTRADICTS ITSELF. The page's own banner and
+   * its partner-run account cards read `isBoostPending` and say "set up as
+   * Boosted"; `BoostCampaignPanel` reads only `boosted` and so announced
+   * "Normal posting" with a "Boost this UGC Deal" button, on the same screen,
+   * for the same deal. Reported by the owner 2026-08-27.
+   *
+   * It is deliberately SEPARATE from `boosted` rather than folded into it:
+   * `boosted` means "live, charged, counting against the plan", and every money
+   * reader depends on that meaning staying exact.
+   */
+  boostPending: boolean;
   boostedAt: string | null;
   /** Live boosted campaigns this creator runs (this one included). */
   activeCount: number;
@@ -1167,6 +1182,7 @@ export async function previewCampaignBoost(input: {
     eligible,
     campaignId: input.campaignId,
     boosted: false,
+    boostPending: false,
     boostedAt: null,
     activeCount: 0,
     entitledCount: 0,
@@ -1258,6 +1274,10 @@ export async function previewCampaignBoost(input: {
       eligible,
       campaignId: campaign.id,
       boosted,
+      // Pending only while NOT yet boosted — once the charge lands,
+      // `boostRequestedAt` is cleared in the same statement that sets
+      // `fulfilment`, so the two can never both be true.
+      boostPending: !boosted && campaign.boostRequestedAt !== null,
       boostedAt: campaign.boostedAt ? campaign.boostedAt.toISOString() : null,
       activeCount: live.length,
       entitledCount: quote.entitledCount,

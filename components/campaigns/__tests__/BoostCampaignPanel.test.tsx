@@ -459,3 +459,47 @@ describe("⛔ the silences", () => {
     expect(err.textContent).toContain("40");
   });
 });
+
+describe("a PENDING boost never reads as Normal posting", () => {
+  it("says Boosted, explains the call, and does not offer to boost again", async () => {
+    // ⛳ THE OWNER'S REPORT, 2026-08-27: *"this is a boosted campaign yet it
+    // says normal posting"* — the deal page's own banner and its partner-run
+    // account cards said Boosted while THIS panel said "Normal posting" and
+    // offered a "Boost this UGC Deal" button, on the same screen.
+    //
+    // Cause: the panel read only `boosted`, which stays FALSE until the charge
+    // lands. A deal awaiting its partner call is `boostPending` with
+    // `fulfilment` still NORMAL, so every surface that read `boosted` alone
+    // announced the opposite of the truth.
+    fetchMock.mockImplementation(async () => ({
+      ok: true,
+      json: async () => preview({ boosted: false, boostPending: true }),
+    }));
+    render(<BoostCampaignPanel campaignId="c1" />);
+
+    expect(
+      await screen.findByRole("heading", { name: "Boosted" }),
+    ).toBeTruthy();
+    expect(screen.queryByText("Normal posting")).toBeNull();
+    // The outstanding thing is named, and it is named as the PARTNER's job —
+    // the creator cannot mark the call themselves.
+    expect(screen.getByText(/partner runs the call/i)).toBeTruthy();
+    // ⛔ And it must not invite a second boost on a deal already on its way.
+    expect(screen.queryByTestId("boost-offer-open")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Boost this/i })).toBeNull();
+  });
+
+  it("a LIVE boost still reads as boosted, so pending did not swallow it", async () => {
+    fetchMock.mockImplementation(async () => ({
+      ok: true,
+      json: async () => preview({ boosted: true, boostPending: false }),
+    }));
+    render(<BoostCampaignPanel campaignId="c1" />);
+
+    expect(
+      await screen.findByRole("heading", { name: "Boosted" }),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("boost-offer-open")).toBeNull();
+  });
+});
+

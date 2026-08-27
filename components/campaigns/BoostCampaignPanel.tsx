@@ -70,6 +70,8 @@ export interface BoostPreviewWire {
   eligible: boolean;
   campaignId: string;
   boosted: boolean;
+  /** Picked as Boosted, awaiting the partner call. `fulfilment` is still NORMAL. */
+  boostPending?: boolean;
   boostedAt: string | null;
   activeCount: number;
   entitledCount: number;
@@ -220,12 +222,24 @@ export function BoostCampaignPanel({
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <Zap className="h-4 w-4 shrink-0 text-themed-dim" aria-hidden="true" />
             <h2 className="text-heading-3 text-themed">
-              {preview.boosted ? "Boosted" : "Normal posting"}
+              {/* ⛳ A PENDING BOOST READS AS BOOSTED, NOT AS NORMAL. Owner,
+                  2026-08-27, on seeing both on one screen: *"this is a boosted
+                  campaign yet it says normal posting"*. The page's banner and
+                  its partner-run cards already said Boosted; this panel read
+                  only `boosted` (which stays false until the charge lands) and
+                  so contradicted them, and offered to boost a deal that was
+                  already on its way. */}
+              {preview.boosted || preview.boostPending ? "Boosted" : "Normal posting"}
             </h2>
-            {preview.boosted && <BoostedMark />}
+            {(preview.boosted || preview.boostPending) && <BoostedMark />}
           </div>
           <p className="mt-1.5 text-body-sm text-themed-muted">
-            {preview.boosted
+            {preview.boostPending && !preview.boosted
+              ? // Says WHAT IS OUTSTANDING, not what they bought: the money has
+                // not moved yet, and the creator cannot do the outstanding
+                // thing themselves — only a partner can mark the call.
+                "A Ripple partner runs the call, connects your accounts on it, and boosting starts from then."
+              : preview.boosted
               ? // ⛳ THE SHARED BENEFIT HEADLINE, not a local restatement. The
                 // sentence that used to sit here said "warmed up and posted by
                 // hand on the partner rail" — "partner rail" is OUR word for
@@ -327,7 +341,7 @@ export function BoostCampaignPanel({
       )}
 
       {/* ── THE OPT-IN. Nothing about boosting shows until this is clicked. ── */}
-      {preview.eligible && !preview.boosted && !boostOfferOpen && (
+      {preview.eligible && !preview.boosted && !preview.boostPending && !boostOfferOpen && (
         <div className="border-t border-[var(--hairline)] pt-4">
           <Button
             type="button"
@@ -344,6 +358,7 @@ export function BoostCampaignPanel({
       {/* ── THE CALL GATE, BEFORE THE CHARGE (owner 2026-08-15) ─────────── */}
       {preview.eligible &&
         !preview.boosted &&
+        !preview.boostPending &&
         boostOfferOpen &&
         preview.blockedReason === "PARTNER_CALL_REQUIRED" && (
         <div
@@ -404,6 +419,7 @@ export function BoostCampaignPanel({
       {/* ── OFF → ON ─────────────────────────────────────────────────────── */}
       {preview.eligible &&
         !preview.boosted &&
+        !preview.boostPending &&
         boostOfferOpen &&
         preview.blockedReason === null && (
         <div className="space-y-3 border-t border-[var(--hairline)] pt-4">

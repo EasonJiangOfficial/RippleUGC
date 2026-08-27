@@ -131,7 +131,27 @@ if (want.length) shared = shared.filter((t) => want.includes(t));
 // Prisma's own bookkeeping is per-database and must never be copied.
 shared = shared.filter((t) => t !== "_prisma_migrations");
 
-const colsFor = (rows: Col[], t: string) => rows.filter((c) => c.table_name === t);
+/**
+ * ⛔ pgvector COLUMNS ARE UNCOPYABLE AND MUST BE DROPPED FROM THE SELECT.
+ *
+ * `TrendVideo.embedding` is `Unsupported("vector(1536)")`. Prisma's raw query
+ * layer cannot deserialise that type, so naming it in the column list makes the
+ * WHOLE `SELECT` throw — and the catch below then reports the entire table as
+ * "unreadable on production, skipped".
+ *
+ * That is exactly how the inspiration library ended up empty on local: 6,493
+ * TrendVideo rows silently did not copy, and every child table then failed on a
+ * foreign key to a parent that was never there. The failure named the table but
+ * not the reason, which is why it went unnoticed.
+ *
+ * Dropping the column is the right trade: the embedding only powers semantic
+ * search, and a local database with the videos and no embeddings is far more
+ * useful than one with neither. The column keeps its schema default (NULL).
+ */
+const isUncopyableType = (c: Col) => c.udt_name === "vector";
+
+const colsFor = (rows: Col[], t: string) =>
+  rows.filter((c) => c.table_name === t && !isUncopyableType(c));
 const sharedColumns = new Map<string, Col[]>();
 for (const t of shared) {
   const p = new Set(colsFor(prodCols, t).map((c) => c.column_name));
