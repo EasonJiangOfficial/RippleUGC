@@ -195,11 +195,19 @@ export function SidebarCredits({
    * server-side from the versioned table the ledger charges against, so
    * appending a rate version moves this line with it.
    *
-   * The screen-reader string spells the nouns out; the visible one is a compact
-   * `Post 2 · Edit 4`, because this is a 240px rail and a sentence would wrap
-   * to three lines under a meter.
+   * ⛳ THE UNIT IS PART OF THE PRICE. This read `Post 2 · Edit 4` — bare
+   * numbers with nothing naming what they are — while it was an inline row on
+   * a 240px rail, where a sentence would have wrapped to three lines under the
+   * meter. Owner, 2026-08-26: "this should say the cost". That width argument
+   * died when the costs moved into a FLOATING popover, which is sized by its
+   * own content and not by the rail, so the unit fits and now ships.
+   *
+   * `credits()` rather than a hard-coded plural: a rate table can price an
+   * action at exactly 1, and "1 credits" reads as a bug to the person seeing it.
    */
-  const costs = `Post ${balance.postCostCredits} · Edit ${balance.editCostCredits}`;
+  const costs = `Post ${credits(balance.postCostCredits)} · Edit ${credits(
+    balance.editCostCredits,
+  )}`;
   const costsSpoken = `A premium post costs ${credits(
     balance.postCostCredits,
   )}, an edit costs ${credits(balance.editCostCredits)}`;

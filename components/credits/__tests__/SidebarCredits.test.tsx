@@ -12,6 +12,7 @@
  * credit figure is on screen" are different claims, and only the second is the
  * requirement.
  */
+import { credits } from "@/components/credits/use-credit-balance";
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, waitFor, cleanup, fireEvent } from "@testing-library/react";
 import { SidebarCredits } from "@/components/credits/SidebarCredits";
@@ -123,9 +124,15 @@ describe("metered (PRO/MAX)", () => {
   it("says what the next actions cost, read from the wire and not restated", () => {
     render(<SidebarCredits balance={METERED} />);
     const costs = screen.getByTestId("sidebar-credits-costs");
+    // The UNIT is part of the price — bare numbers name nothing. Pinned as
+    // "credit(s)" via the same helper the component uses, so a rate table that
+    // prices an action at exactly 1 cannot produce "1 credits".
     expect(costs.textContent).toContain(
-      `Post ${METERED.postCostCredits} · Edit ${METERED.editCostCredits}`,
+      `Post ${credits(METERED.postCostCredits)} · Edit ${credits(
+        METERED.editCostCredits,
+      )}`,
     );
+    expect(costs.textContent).toMatch(/credits?/);
   });
 
   it("moves with the rate table instead of pinning today's prices", () => {
@@ -135,7 +142,7 @@ describe("metered (PRO/MAX)", () => {
       <SidebarCredits balance={{ ...METERED, postCostCredits: 7, editCostCredits: 9 }} />,
     );
     expect(screen.getByTestId("sidebar-credits-costs").textContent).toContain(
-      "Post 7 · Edit 9",
+      "Post 7 credits · Edit 9 credits",
     );
   });
 
