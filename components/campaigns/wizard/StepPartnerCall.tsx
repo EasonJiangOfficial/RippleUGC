@@ -146,8 +146,10 @@ export function StepPartnerCall({
           </div>
         ) : loadFailed ? (
           <div className="flex flex-wrap items-center gap-3">
+            {/* Muted, not danger. Carrying on is always available. */}
             <p className="text-body-sm text-themed-muted">
-              We couldn&apos;t check your partner call just now.
+              We couldn&apos;t check your partner call just now. You can carry
+              on either way.
             </p>
             <Button size="sm" variant="secondary" onClick={() => void load()}>
               Try again
@@ -164,9 +166,12 @@ export function StepPartnerCall({
           </div>
         ) : (
           <>
+            {/* A "what happens next" note, not a refusal. No danger colour,
+                no error treatment: the red is what made this read as a wall. */}
             <p className="text-body-sm text-themed">
-              Book a partner call for this UGC Deal before boosting. The partner
-              connects the accounts on that call.
+              A Ripple partner runs the call for this UGC Deal, marks it, and
+              connects your accounts on it. Boosting starts once that happens.
+              You can carry on and finish setting the UGC Deal up now.
             </p>
             <div className="flex flex-wrap items-center gap-2">
               {preview?.partnerCallBookingUrl && (
@@ -196,13 +201,25 @@ export function StepPartnerCall({
       <StepActions
         primaryLabel="Continue"
         onPrimary={onNext}
-        // ⚠️ NO LONGER GATED ON `attested` (owner 2026-08-26). Only a partner
-        // can mark the call now, so gating Continue on it would strand the
-        // creator in the wizard forever. Finish still tries the boost and
-        // still gets PARTNER_CALL_REQUIRED back until the partner marks it;
-        // StepReview already offers "Finish without boosting" for exactly
-        // that class of refusal, so the deal gets created either way.
-        primaryDisabled={loading || loadFailed}
+        // ⛔ NEVER DISABLED. Owner 2026-08-27: *"how does it know i've booked
+        // the call? dont make it a gate to book a call on the flow"*. It
+        // cannot know: nothing in the product observes an external calendar,
+        // and since the same day only a PARTNER can mark the call. A step that
+        // demands something the app cannot verify, before letting someone
+        // finish, is a dead end by construction.
+        //
+        // Not gated on `loading` or `loadFailed` either: both of those are
+        // facts about OUR request, and neither is a reason to hold somebody's
+        // UGC Deal hostage.
+        //
+        // ⚠️ THE SERVER IS UNCHANGED. `PARTNER_CALL_REQUIRED` is still a real
+        // precondition inside `boostCampaign` (lib/plan/boosted-campaign-
+        // billing.ts) and still refuses the debit until
+        // `Campaign.partnerCallBookedAt` is set — which only
+        // POST /api/admin/partner-calls, behind the PARTNER_CALLS capability,
+        // can do. What moved is the WIZARD, not the charge: a deal can be
+        // created without the call, and cannot be BOOSTED without it.
+        primaryDisabled={false}
         onBack={onBack}
       />
     </motion.div>

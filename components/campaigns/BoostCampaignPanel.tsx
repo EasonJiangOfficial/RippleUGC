@@ -527,6 +527,40 @@ export function BoostCampaignPanel({
         </div>
       )}
 
+      {/* ── THE BOOKING LINK, ALWAYS ────────────────────────────────────────
+          Owner 2026-08-27: *"have the booking button always availble on the
+          page"* (of the UGC Deal page).
+
+          ⚠️ THIS DOES NOT UNDO THE OPT-IN, AND THE DISTINCTION IS THE POINT.
+          The earlier complaint (*"why is booking showing up on normal
+          campaigns, it should only be on boosted campaigns"*) was about a
+          NORMAL deal advertising a product it does not have: the benefit
+          bullets, the pricing and the charge button. All of that still sits
+          behind "Boost this UGC Deal" and none of it is repeated here. What
+          stands outside the opt-in is ONE quiet destination — a calendar link
+          — deliberately styled as a footnote rather than a second call to
+          action, and carrying no boosted claim of any kind.
+
+          Its own testid, NOT `boost-partner-call-book`: that one lives inside
+          the call-gated block and a test asserts it is absent before the
+          offer is opened. Two ids keep both properties assertable.
+
+          No URL configured ⇒ nothing rendered, never a dead link. */}
+      {preview.partnerCallBookingUrl && (
+        <div className="border-t border-[var(--hairline)] pt-3">
+          <a
+            href={preview.partnerCallBookingUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="boost-booking-link"
+            className="inline-flex items-center gap-1.5 text-control text-themed-dim transition-colors duration-state ease-state hover:text-themed"
+          >
+            <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
+            Open the booking calendar
+          </a>
+        </div>
+      )}
+
       {message && (
         <p data-testid="boost-error" className="text-body-sm text-[var(--color-danger)]">
           {message}

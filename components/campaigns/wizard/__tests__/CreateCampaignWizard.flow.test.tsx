@@ -587,6 +587,44 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
     ).toHaveLength(1);
   });
 
+  // ⛔ OWNER 2026-08-27: *"dont make it a gate to book a call on the flow"*.
+  // The UGC Deal must be creatable end to end with the call UNMARKED — which
+  // is the only state a creator can ever be in, since only a partner marks it.
+  // The BOOST is what waits, not the deal.
+  it("a boosted deal is created end to end with the call UNMARKED", async () => {
+    installFetch("PRO", async () =>
+      ({
+        ok: false,
+        status: 403,
+        json: async () => ({
+          error: "Book a partner call first",
+          reason: "PARTNER_CALL_REQUIRED",
+        }),
+      }) as Response,
+    );
+    const user = userEvent.setup();
+    render(<CreateCampaignWizardPage />);
+
+    // The partner-call step was walked THROUGH, not satisfied: nothing marked
+    // it, and `walkToReview` clicks Continue straight past it.
+    await walkToReview(user, "boosted");
+    expect(
+      calls.filter((c) => c.url === "/api/creator/partner-call" && c.method === "POST"),
+    ).toHaveLength(0);
+
+    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
+
+    // The boost is refused, and the explicit way through is offered.
+    const skip = await screen.findByRole("button", { name: /finish without boosting/i });
+    await user.click(skip);
+
+    // The deal exists and the creator lands on it.
+    await waitFor(() => expect(pushSpy).toHaveBeenCalledWith("/campaigns/new1"));
+    expect(
+      calls.filter((c) => c.url === "/api/campaigns" && c.method === "POST"),
+    ).not.toHaveLength(0);
+  });
+
   it("a PARTNER_CALL_REQUIRED finish is not reported as Couldn't boost", async () => {
     installFetch("PRO", async () =>
       ({

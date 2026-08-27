@@ -249,6 +249,73 @@ describe("boosting is ONE-WAY for a creator", () => {
   });
 });
 
+// ⛳ OWNER 2026-08-27: *"have the booking button always availble on the page"*
+// (of the UGC Deal page). The BOOST SALES MATERIAL stays behind the opt-in —
+// that was the earlier complaint and "a NORMAL deal says nothing about
+// boosting until it is asked to" below still proves it. What is always
+// reachable is the plain calendar link, which makes no boosted claim.
+describe("the booking calendar is always reachable", () => {
+  const BOOKING = "https://calendar.app.google/qxYquvptmbEYugkJA";
+
+  const states = [
+    ["a NORMAL deal, offer not opened", { blockedReason: null, partnerCallBookingUrl: BOOKING }],
+    [
+      "a deal blocked on the partner call",
+      {
+        blockedReason: "PARTNER_CALL_REQUIRED",
+        partnerCallRequired: true,
+        partnerCallBookingUrl: BOOKING,
+      },
+    ],
+    [
+      "a deal that is ALREADY boosted",
+      { boosted: true, activeCount: 1, blockedReason: null, partnerCallBookingUrl: BOOKING },
+    ],
+    [
+      "an INELIGIBLE plan",
+      { eligible: false, blockedReason: "PLAN_NOT_ELIGIBLE", partnerCallBookingUrl: BOOKING },
+    ],
+  ] as const;
+
+  for (const [name, over] of states) {
+    it(`is present on ${name}`, async () => {
+      fetchMock.mockResolvedValue({ ok: true, json: async () => preview(over) });
+      render(<BoostCampaignPanel campaignId="c1" />);
+
+      const link = await screen.findByTestId("boost-booking-link");
+      expect(link).toHaveAttribute("href", BOOKING);
+      expect(link).toHaveAttribute("target", "_blank");
+      expect(link.getAttribute("rel")).toContain("noopener");
+    });
+  }
+
+  it("renders NOTHING when no booking URL is configured — never a dead link", async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => preview({ partnerCallBookingUrl: null }),
+    });
+    render(<BoostCampaignPanel campaignId="c1" />);
+    await screen.findByText("Fulfilment");
+    expect(screen.queryByTestId("boost-booking-link")).toBeNull();
+  });
+
+  it("brings NO boosted sales material with it onto a normal deal", async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => preview({ blockedReason: null, partnerCallBookingUrl: BOOKING }),
+    });
+    render(<BoostCampaignPanel campaignId="c1" />);
+    await screen.findByTestId("boost-booking-link");
+
+    // The exact things the owner objected to seeing on a normal deal.
+    expect(screen.queryByTestId("boost-benefits")).toBeNull();
+    expect(screen.queryByTestId("boost-quote")).toBeNull();
+    expect(screen.queryByTestId("boost-partner-call")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Boost this campaign/i })).toBeNull();
+    expect(screen.queryByText(/warm/i)).toBeNull();
+  });
+});
+
 describe("⛔ the silences", () => {
   it("an INELIGIBLE plan is told why, not shown a dead button", async () => {
     await mountWith(preview({ eligible: false, blockedReason: "PLAN_NOT_ELIGIBLE" }));

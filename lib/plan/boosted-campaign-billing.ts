@@ -1110,7 +1110,15 @@ export async function previewCampaignBoost(input: {
       shortfallCredits,
       blockedReason,
       partnerCallRequired,
-      partnerCallBookingUrl: partnerCallRequired ? bookingUrl : null,
+      // ⛳ ALWAYS THE URL, NEVER GATED ON THE REFUSAL (owner 2026-08-27:
+      // *"have the booking button always availble on the page"*, of the UGC
+      // Deal page). This used to be `partnerCallRequired ? bookingUrl : null`,
+      // which made the deal page's booking link disappear the moment the call
+      // was marked or the deal was already boosted — exactly when a creator is
+      // most likely to need a second call. The GATE is `blockedReason` /
+      // `partnerCallRequired`; this field is a plain destination, and `null`
+      // here means "no booking URL is configured", nothing else.
+      partnerCallBookingUrl: bookingUrl,
     };
   } catch (err) {
     if (isBoostedBillingUnavailable(err)) {

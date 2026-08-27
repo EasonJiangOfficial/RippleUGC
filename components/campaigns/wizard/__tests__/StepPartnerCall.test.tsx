@@ -147,6 +147,55 @@ describe("StepPartnerCall", () => {
     expect(calls.some((c) => c.url.includes("/boost") && c.method === "POST")).toBe(false);
   });
 
+  // ⛔ THE OWNER'S QUESTION, AS A TEST (2026-08-27): *"how does it know i've
+  // booked the call? dont make it a gate to book a call on the flow"*. It
+  // cannot know, so this step must never be a wall. Continue stays live in
+  // every state this component can be in.
+  it("Continue is NEVER blocked, in any state", async () => {
+    const onNext = vi.fn();
+    render(
+      <StepPartnerCall campaign={campaign} onNext={onNext} onBack={vi.fn()} />,
+    );
+
+    // The call is UNMARKED — blockedReason is PARTNER_CALL_REQUIRED — and the
+    // creator can still leave the step.
+    await screen.findByTestId("create-step-partner-call-book");
+    const continueButton = screen.getByRole("button", { name: /^continue$/i });
+    expect(continueButton).toBeEnabled();
+    await userEvent.click(continueButton);
+    expect(onNext).toHaveBeenCalledTimes(1);
+  });
+
+  it("Continue survives a FAILED check — our request is not their problem", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: false, status: 500, json: async () => ({}) })) as unknown as typeof fetch,
+    );
+    const onNext = vi.fn();
+    render(
+      <StepPartnerCall campaign={campaign} onNext={onNext} onBack={vi.fn()} />,
+    );
+    await screen.findByText(/couldn't check your partner call/i);
+    const continueButton = screen.getByRole("button", { name: /^continue$/i });
+    expect(continueButton).toBeEnabled();
+    await userEvent.click(continueButton);
+    expect(onNext).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads as a what-happens-next note, not a refusal", async () => {
+    render(
+      <StepPartnerCall campaign={campaign} onNext={vi.fn()} onBack={vi.fn()} />,
+    );
+    const step = await screen.findByTestId("create-step-partner-call");
+    // No danger treatment anywhere on the step: the red is what made this
+    // read as a wall.
+    expect(step.querySelector("[class*='color-danger']")).toBeNull();
+    // And it names who does the marking, so nobody waits for a tick of their own.
+    expect(step.textContent).toMatch(/a ripple partner runs the call/i);
+    expect(step.textContent).toMatch(/boosting starts once that happens/i);
+    expect(step.textContent).toContain("UGC Deal");
+  });
+
   it("does not treat opening the calendar as an attestation", async () => {
     render(
       <StepPartnerCall campaign={campaign} onNext={vi.fn()} onBack={vi.fn()} />,
