@@ -24,6 +24,18 @@
  * whose "+ Add" rows hold but whose auto-created daily rows do not would be
  * worse than the bug.
  *
+ * ⚠️ THE LITERAL MOVED TO A NAMED CONSTANT. This file used to scan for
+ * `creatorRequireApproval: true`. All four minting paths now write
+ * `creatorRequireApproval: NEW_POST_REQUIRE_APPROVAL`
+ * (lib/posts/new-post-defaults.ts), and that module's own docblock says
+ * "Import it; never restate the literal, or the paths drift" — so the old
+ * substring is now the thing the codebase forbids, not the thing it wants.
+ * `app/api/posts/__tests__/new-post-approval-default.test.ts` owns the wider
+ * property (the constant is `true`, ALL FOUR paths import it, and none of them
+ * restates the literal) and asserts the NULL invariant behaviourally. What is
+ * left here, and what this file keeps, is the two seams that have no
+ * handler-level test of their own.
+ *
  * ⚠️ THIS IS A SOURCE SCAN over the two seams that have no handler-level test.
  * The third, `POST /api/posts/draft`, is asserted BEHAVIOURALLY (against the
  * real handler, on the object actually passed to `prisma.scheduledPost.create`)
@@ -35,6 +47,7 @@
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
+import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const read = (p: string) => fs.readFileSync(path.join(ROOT, p), "utf8");
@@ -48,22 +61,34 @@ describe("fresh creator planner rows hold approval by default", () => {
     expect(ENSURE_DAILY).toContain("createMany");
     expect(ENSURE_DAILY).toContain('creativePhase: "NOT_STARTED"');
 
-    expect(ENSURE_DAILY).toContain("creatorRequireApproval: true");
+    expect(ENSURE_DAILY).toContain("creatorRequireApproval: NEW_POST_REQUIRE_APPROVAL");
   });
 
   it("batch-planned rows set it", () => {
     expect(BATCH_PLAN).toContain("scheduledPost.create");
-    // Phase and status are one write (`...bornAs`). The default is still
-    // NOT_STARTED; POSTED is the one value that also moves status.
-    expect(BATCH_PLAN).toContain("...bornAs");
-    expect(BATCH_PLAN).toContain('phase ?? "NOT_STARTED"');
+    // The batch never mints an editor hold: a brand-new row cannot already be
+    // at an editor, so the phase is written flat rather than derived. (V2 spread
+    // a `...bornAs` helper here that mapped phase to status; the route that
+    // shipped writes both literally.)
+    expect(BATCH_PLAN).toContain('creativePhase: "NOT_STARTED"');
+    expect(BATCH_PLAN).toContain('status: "SCHEDULED"');
 
-    expect(BATCH_PLAN).toContain("creatorRequireApproval: true");
+    expect(BATCH_PLAN).toContain("creatorRequireApproval: NEW_POST_REQUIRE_APPROVAL");
   });
 
   it("neither seam writes a literal false — that would clobber, not default", () => {
     for (const src of [ENSURE_DAILY, BATCH_PLAN]) {
       expect(src).not.toContain("creatorRequireApproval: false");
+    }
+  });
+
+  it("GUARDS THE GUARD: the shared constant they import is still ON", () => {
+    // Without this, both scans above would stay green if someone flipped the
+    // constant to false — the whole point of hoisting it is that ONE edit moves
+    // every path, which cuts both ways.
+    expect(NEW_POST_REQUIRE_APPROVAL).toBe(true);
+    for (const src of [ENSURE_DAILY, BATCH_PLAN]) {
+      expect(src).toContain('from "@/lib/posts/new-post-defaults"');
     }
   });
 });

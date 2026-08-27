@@ -165,6 +165,14 @@ interface Post {
   ultraScriptDroppedAt?: string | null;
   referenceVideoId?: string | null;
   script?: string | null;
+  /**
+   * Staff-sheet handoff marker. PostCard shows "In progress" off THIS field,
+   * not off status — a handed-off row stays SCHEDULED until writeback — so the
+   * pill is invisible unless the list ships it AND the page passes it down.
+   * GET /api/campaigns/[id] ships it; guarded by
+   * __tests__/design/campaign-list-handoff-pill.test.ts.
+   */
+  publishHandoff?: string | null;
 }
 
 interface ConnectedAccount {
@@ -3146,6 +3154,7 @@ export default function CampaignDetailPage() {
                         ultraScriptDroppedAt={post.ultraScriptDroppedAt}
                         referenceVideoId={post.referenceVideoId}
                         script={post.script}
+                        publishHandoff={post.publishHandoff}
                       />
                     </motion.div>
                   ))

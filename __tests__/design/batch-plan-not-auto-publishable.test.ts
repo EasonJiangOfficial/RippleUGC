@@ -115,14 +115,40 @@ describe("the batch route mints nothing that could publish itself", () => {
     expect(src).not.toContain("publishJobId");
   });
 
-  it("declares hasTargets:false / willPublish:false on the intent it hands the seam", () => {
+  /**
+   * ⚠️ THE DECLARATION MOVED — IT DID NOT DIE.
+   *
+   * V2's batch route went through the shared scheduling seam
+   * (`createScheduledPostRow`, lib/scheduling/create.ts) and told it
+   * `hasTargets: false / willPublish: false`. The route that shipped writes
+   * its rows with `prisma.scheduledPost.create` directly and never calls that
+   * seam at all — so there is no intent object to declare anything ON, and a
+   * `hasTargets:\s*false` substring scan can only ever be red here.
+   *
+   * The GUARANTEE is unchanged and is asserted twice over: the case above
+   * proves this route mints no PostTarget and enqueues nothing, and the case
+   * below proves it abstains from the seam rather than lying to it. The
+   * declaration form is still guarded where it is actually used — see
+   * `willPublish: false` in app/api/posts/draft/route.ts, the sibling path
+   * that DOES hand the seam a targetless row.
+   */
+  it("abstains from the publish seam entirely — there is no intent to declare", () => {
     const src = code(BATCH_ROUTE);
-    expect(src).toMatch(/hasTargets:\s*false/);
-    expect(src).toMatch(/willPublish:\s*false/);
+    expect(src).not.toContain("@/lib/scheduling/create");
+    expect(src).not.toContain("createScheduledPostRow");
+    expect(src).not.toContain("resolvePublishDestination");
+    // …and it really is minting rows, so "no seam" is abstention, not a
+    // route that stopped creating anything.
+    expect(src).toContain("prisma.scheduledPost.create");
   });
 
-  it("GUARDS THE GUARD: the intent detector really can fire", () => {
-    expect(/hasTargets:\s*false/.test("hasTargets: false,")).toBe(true);
-    expect(/hasTargets:\s*false/.test("hasTargets: hasAny,")).toBe(false);
+  it("GUARDS THE GUARD: the sibling that DOES use the seam declares willPublish:false", () => {
+    // If this ever goes green-by-vacuum (the draft route stops using the seam
+    // too) the declaration form has no live consumer left and the note above
+    // needs rewriting rather than trusting.
+    const draft = code(read("app/api/posts/draft/route.ts"));
+    expect(draft).toContain("createScheduledPostRow");
+    expect(draft).toMatch(/willPublish:\s*false/);
+    expect(draft).toMatch(/hasTargets:\s*false/);
   });
 });
