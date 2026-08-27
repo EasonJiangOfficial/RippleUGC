@@ -401,13 +401,26 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
           here with a time axis; the queue snapshot rides beside it. All the
           same components, all the same data they already received — zero new
           chart code. */}
+      {/* NO `items-start` on THIS row, deliberately — the default `stretch` is
+          what gives the cell a definite height for `h-full` to resolve
+          against. Start-aligning here shrinks the cell to content and silently
+          turns the `h-full` below into a no-op. (Row two below DOES want
+          `items-start`, because there each card should end at its own
+          content.) */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <div className="lg:col-span-2">
-        <WorkspaceTrendChart
-          data={dashboard?.trend ?? []}
-          label={withPeriod("Edits completed", period)}
-          loading={loading}
-        />
+        {/* `[&>section]:h-full` makes the trend CARD fill its cell. Without it
+            the card stops at its own 220px chart while the queue card beside it
+            runs ~140px taller, and the row shows a slab of bare page between
+            them — loudest in dark, where it reads as a hole rather than
+            whitespace. `WorkspaceTrendChart` takes no `className`, and one
+            arbitrary variant here is cheaper than a prop on a component four
+            other dashboards render. */}
+        <div className="lg:col-span-2 [&>section]:h-full">
+          <WorkspaceTrendChart
+            data={dashboard?.trend ?? []}
+            label={withPeriod("Edits completed", period)}
+            loading={loading}
+          />
         </div>
         {/* ⚠️ NO `withPeriod` here, deliberately. The queue is a LIVE snapshot
             of what sits in EDITING right now — `lib/editor/dashboard.ts` scopes
@@ -422,7 +435,7 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
         />
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
         {dashboard?.editTimeDistribution && (
           <WorkspaceDistributionChart
             title={withPeriod("Edit time spread, net of breaks", period)}

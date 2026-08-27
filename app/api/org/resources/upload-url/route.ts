@@ -19,14 +19,18 @@ import { requireOrgLeader } from "@/lib/community/auth";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 import { routeHandler } from "@/lib/api/json-boundary";
+import { refuseStaffResourceWrite } from "@/app/api/org/resources/write-guard";
 import {
   createOrgResourceUploadTarget,
   uploadUrlSchema,
 } from "@/lib/org/resources";
 
 async function postHandler(req: NextRequest) {
-  const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
+  const { orgId, userId, teamRole, error } =
+    await requireOrgLeader({ allowStaff: true });
   if (error) return error;
+  const staffDenied = refuseStaffResourceWrite(teamRole);
+  if (staffDenied) return staffDenied;
 
   const disabled = await refuseHiddenNavFeature(orgId!, userId!, "resources");
   if (disabled) return disabled;

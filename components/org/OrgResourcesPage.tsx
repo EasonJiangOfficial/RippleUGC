@@ -3,6 +3,13 @@
 /**
  * Org Resources library — shared by brand and community leaders.
  * Folder tree + IMAGE / PDF / VIDEO / LINK items. Backed by /api/org/resources*.
+ *
+ * `readOnly` is the CONFINED STAFF view (mounted at /editor/resources). Owner,
+ * 2026-08-26: *"for editor resources they should be set by an admin, the editor
+ * themselves shouldn't be able to set resources"* … *"only view them and
+ * download stuff"*. It is presentation only — the authorization that makes it
+ * true lives on the server, in app/api/org/resources/write-guard.ts, which
+ * refuses every write verb for a STAFF seat whether or not a button exists.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -16,6 +23,7 @@ import {
   Trash2,
   Upload,
   Video,
+  Download,
   ExternalLink,
   ChevronRight,
 } from "lucide-react";
@@ -133,7 +141,11 @@ async function confirmDetach(res: Response, label: string): Promise<boolean> {
   );
 }
 
-export default function OrgResourcesPage() {
+export default function OrgResourcesPage({
+  readOnly = false,
+}: {
+  readOnly?: boolean;
+} = {}) {
   const [folderId, setFolderId] = useState<string | null>(null);
   const [contents, setContents] = useState<Contents | null>(null);
   const [loading, setLoading] = useState(true);
@@ -362,9 +374,13 @@ export default function OrgResourcesPage() {
             Resources
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Folders for images, PDFs, videos, and links.
+            {readOnly
+              ? "Materials your team has shared. Open or download anything here."
+              : "Folders for images, PDFs, videos, and links."}
           </p>
         </div>
+        {/* Authoring controls. A staff seat has none — see the docstring. */}
+        {!readOnly && (
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
@@ -410,6 +426,7 @@ export default function OrgResourcesPage() {
             }}
           />
         </div>
+        )}
       </div>
 
       <nav className="mb-4 flex flex-wrap items-center gap-1 text-sm text-muted-foreground">
@@ -542,7 +559,18 @@ export default function OrgResourcesPage() {
                   empty" describes something that doesn't exist. */}
               {/* Keyed on the LOADED contents, not the local folderId state, so
                   the copy always describes the rows actually on screen. */}
-              {contents.folderId === null ? (
+              {/* A staff seat cannot add anything, so an empty state offering
+                  "New folder" / "Upload a file" would describe a door that is
+                  locked at the server. Say who fills this instead. */}
+              {readOnly ? (
+                <>
+                  <p className="text-sm font-medium">Nothing here yet</p>
+                  <p className="mx-auto mt-1 max-w-sm text-sm text-muted-foreground">
+                    Your team will add materials here. Once they do, you can open
+                    and download them from this page.
+                  </p>
+                </>
+              ) : contents.folderId === null ? (
                 <>
                   <p className="text-sm font-medium">Your library is empty</p>
                   <p className="mx-auto mt-1 max-w-sm text-sm text-muted-foreground">
@@ -619,6 +647,7 @@ export default function OrgResourcesPage() {
                   </span>
                 </button>
               )}
+              {!readOnly && (
               <div className="flex shrink-0 gap-1">
                 {renamingId === f.id ? (
                   <button
@@ -652,6 +681,7 @@ export default function OrgResourcesPage() {
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
               </div>
+              )}
             </div>
           ))}
 
@@ -702,15 +732,38 @@ export default function OrgResourcesPage() {
                     {r.kind === "LINK" && r.url ? ` · ${r.url}` : ""}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  title="Delete"
-                  disabled={busy}
-                  onClick={() => void removeResource(r.id, r.title)}
-                  className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-destructive"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                {readOnly ? (
+                  // The one action a staff seat DOES have. The title link opens
+                  // the item; this is the explicit "get the file" affordance,
+                  // and it is absent for a LINK (nothing to download) or a
+                  // resource whose signed URL failed.
+                  r.kind !== "LINK" && r.downloadUrl ? (
+                    <a
+                      href={r.downloadUrl}
+                      // `download` is honoured only same-origin; the signed S3
+                      // URL is cross-origin, so target/rel keep the library
+                      // page from being navigated away from either way.
+                      download={r.filename ?? r.title}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={`Download ${r.title}`}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs hover:bg-muted"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Download
+                    </a>
+                  ) : null
+                ) : (
+                  <button
+                    type="button"
+                    title="Delete"
+                    disabled={busy}
+                    onClick={() => void removeResource(r.id, r.title)}
+                    className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-destructive"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
             );
           })}
