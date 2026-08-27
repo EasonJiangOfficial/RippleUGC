@@ -167,17 +167,49 @@ export function EditorTaxFormCard({
 
   return (
     <Card className="p-5 space-y-4">
-      <h2 className="text-lg font-semibold text-themed">Your tax form</h2>
+      {/* ═══ THE HEADER CARRIES THE STATUS (compacted 2026-08-27) ═════════════
+          Owner: *"compact the tax form compoentn"*. The "W-8BEN on file since
+          …" bordered box at the foot of the card was a whole block of padding
+          restating one fact, and the "no form yet" case was a second. Both are
+          now the one line beside the title — the first thing read, and the
+          answer to the only question an editor opens this card with: am I
+          done? ⚠️ "<label> on file" and "withdrawals stay blocked until it is"
+          are each still the DIRECT text of a single element, which is what the
+          component test matches on. */}
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 className="text-lg font-semibold text-themed">Your tax form</h2>
+        {tax.onFile ? (
+          <p className="text-xs font-medium text-[var(--color-success)]">
+            {tax.filedLabel} on file
+            {tax.filedAt
+              ? ` since ${new Date(tax.filedAt).toLocaleDateString()}`
+              : ""}
+          </p>
+        ) : (
+          <p className="text-xs text-themed-dim">
+            No form on file yet. You can keep earning, but withdrawals stay
+            blocked until it is.
+          </p>
+        )}
+      </div>
+
+      {tax.filedFormMismatch && (
+        <p className="text-xs text-[var(--color-warning)]">
+          You changed your answer to the US-person question since filing this.
+          Please upload the form that matches your new answer. The old one stays
+          on file for payments already made.
+        </p>
+      )}
 
       <p className="text-sm text-themed-muted">
-        {/* ⚠️ WHY, before WHAT. See the docblock. The 2026-08-27 trim kept every
-            load-bearing clause: the form is required BEFORE the first payment,
-            outside the US it is a W-8BEN, it certifies you are NOT a US person,
-            and it never reaches the IRS. Only the lead-in sentence went. */}
+        {/* ⚠️ WHY, before WHAT. See the docblock. Every load-bearing clause is
+            still here and still in ONE element: the form is required BEFORE
+            the first payment, outside the US it is a W-8BEN, it certifies you
+            are NOT a US person, and it never reaches the IRS. */}
         One signed form must be on file <strong>before</strong> your first
-        payment, not after. Outside the United States that form is a{" "}
-        <strong>W-8BEN</strong>, which certifies you are <em>not</em> a US
-        person. It is never sent to the IRS; Ripple just keeps it.
+        payment, not after. Outside the US that form is a{" "}
+        <strong>W-8BEN</strong>: it certifies you are <em>not</em> a US person,
+        is never sent to the IRS, and Ripple simply keeps it.
       </p>
 
       {!hasDestination && (
@@ -187,10 +219,13 @@ export function EditorTaxFormCard({
         </p>
       )}
 
-      {/* ── STEP 1: the ONE question ── */}
-      <div className="space-y-2">
+      {/* ── STEP 1: the ONE question, on ONE line with its answer ── */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <p className="text-sm font-medium text-themed">
-          Are you a US person? (a US citizen, a US resident, or a US company)
+          Are you a US person?{" "}
+          <span className="font-normal text-themed-muted">
+            (US citizen, US resident, or US company)
+          </span>
         </p>
         {/* ONE selector, in every state. It used to render two DIFFERENT UIs:
             two buttons while unanswered, then a read-only pill plus an
@@ -243,91 +278,113 @@ export function EditorTaxFormCard({
         </div>
       </div>
 
-      {/* ── STEP 2: the blank form, FROM THE IRS ── */}
-      {tax.forms.length > 0 && (
-        <div className="space-y-2">
-          <p className="text-sm font-medium text-themed">
-            Download the blank form, print it, sign it
-          </p>
-          <ul className="space-y-2">
-            {tax.forms.map((f) => (
-              <li
-                key={f.formType}
-                className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-3"
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <a
-                    href={f.blankFormUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-sm font-medium text-[var(--color-primary)] underline"
-                  >
-                    Form {f.label} (PDF, from the IRS)
-                  </a>
-                  <a
-                    href={f.instructionsUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-xs text-themed-muted underline"
-                  >
-                    Instructions
-                  </a>
-                </div>
-                <p className="mt-1 text-xs text-themed-dim">{f.who}</p>
-              </li>
-            ))}
-          </ul>
-          <p className="text-xs text-themed-dim">
-            {/* Honest about what these links are. */}
-            These open the IRS&apos;s own website. Ripple does not host or fill
-            in tax forms, and cannot give you tax advice.
-          </p>
-        </div>
-      )}
-
-      {/* ── STEP 3: send it back ── */}
-      {tax.usPerson !== null && (
-        <div className="space-y-2">
-          <p className="text-sm font-medium text-themed">
-            Upload your signed copy
-          </p>
-          {tax.allowedFormTypes.length > 1 && (
-            <div className="flex flex-wrap gap-2">
-              {tax.allowedFormTypes.map((t) => {
-                const link = tax.forms.find((f) => f.formType === t);
-                return (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => setFormType(t)}
-                    className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
-                      chosen === t
-                        ? "border-[var(--color-primary)] text-[var(--color-primary)]"
-                        : "border-themed text-themed-muted hover:text-themed"
-                    }`}
-                  >
-                    I am filing {link?.label ?? t}
-                  </button>
-                );
-              })}
+      {/* ═══ STEPS 2 AND 3, SIDE BY SIDE ═════════════════════════════════════
+          Get the form, then send it back — two short columns instead of two
+          tall stacked blocks, which is most of the height this card used to
+          spend. ⛔ `flex-1` on each column, NOT a 2-column grid: when only one
+          of the two is showing (an editor who has not answered the residency
+          question sees neither the links nor the upload), a fixed grid would
+          leave the empty half that the 2026-08-27 gap report was about. A lone
+          flex child takes the whole width instead. `flex-wrap` + a min width
+          stacks them below ~34rem, so this is also the mobile layout. */}
+      {(tax.forms.length > 0 || tax.usPerson !== null) && (
+        <div className="flex flex-wrap gap-x-6 gap-y-4">
+          {/* ── STEP 2: the blank form, FROM THE IRS ── */}
+          {tax.forms.length > 0 && (
+            <div className="min-w-[16rem] flex-1 space-y-2">
+              <p className="text-sm font-medium text-themed">
+                1 · Get the blank form and sign it
+              </p>
+              {/* The per-form bordered box went; the link, its instructions and
+                  who it is for are one line each. The BOX was the padding —
+                  every fact it held is still here. */}
+              <ul className="space-y-1.5">
+                {tax.forms.map((f) => (
+                  <li key={f.formType}>
+                    <a
+                      href={f.blankFormUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-sm font-medium text-[var(--color-primary)] underline"
+                    >
+                      Form {f.label} (PDF, from the IRS)
+                    </a>{" "}
+                    <a
+                      href={f.instructionsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-xs text-themed-muted underline"
+                    >
+                      Instructions
+                    </a>
+                    <span className="block text-xs text-themed-dim">
+                      {f.who}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <p className="text-xs text-themed-dim">
+                {/* Honest about what these links are. */}
+                These open the IRS&apos;s own website. Ripple does not host or
+                fill in tax forms, and cannot give you tax advice.
+              </p>
             </div>
           )}
-          <input
-            type="file"
-            aria-label="Upload your signed tax form"
-            accept="application/pdf,image/jpeg,image/png,image/heic"
-            disabled={busy}
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              // Reset so re-picking the same file fires onChange again.
-              e.target.value = "";
-              if (file) void upload(file);
-            }}
-            className="block w-full text-sm text-themed file:mr-3 file:rounded-lg file:border file:border-themed file:bg-[var(--surface-secondary)] file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-themed disabled:cursor-not-allowed disabled:opacity-50"
-          />
-          <p className="text-xs text-themed-dim">
-            A PDF, or a clear photo of the signed page (JPEG, PNG or HEIC).
-          </p>
+
+          {/* ── STEP 3: send it back ── */}
+          {tax.usPerson !== null && (
+            <div className="min-w-[16rem] flex-1 space-y-2">
+              <p className="text-sm font-medium text-themed">
+                2 · Upload your signed copy
+              </p>
+              {tax.allowedFormTypes.length > 1 && (
+                <div className="flex flex-wrap gap-2">
+                  {tax.allowedFormTypes.map((t) => {
+                    const link = tax.forms.find((f) => f.formType === t);
+                    return (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => setFormType(t)}
+                        className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                          chosen === t
+                            ? "border-[var(--color-primary)] text-[var(--color-primary)]"
+                            : "border-themed text-themed-muted hover:text-themed"
+                        }`}
+                      >
+                        I am filing {link?.label ?? t}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <input
+                type="file"
+                aria-label="Upload your signed tax form"
+                accept="application/pdf,image/jpeg,image/png,image/heic"
+                disabled={busy}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  // Reset so re-picking the same file fires onChange again.
+                  e.target.value = "";
+                  if (file) void upload(file);
+                }}
+                className="block w-full text-sm text-themed file:mr-3 file:rounded-lg file:border file:border-themed file:bg-[var(--surface-secondary)] file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-themed disabled:cursor-not-allowed disabled:opacity-50"
+              />
+              <p className="text-xs text-themed-dim">
+                {/* ⚠️ THE ACCEPTED FORMATS AND THE PRIVACY RULE, in the one
+                    place both are acted on. The privacy sentence used to sit in
+                    the bordered status box at the foot of the card; that box is
+                    gone, and this is where "uploading a new one replaces it"
+                    actually applies — beside the control that does the
+                    replacing. The clause "does not show it back to you" is
+                    unchanged, and is still the direct text of one element. */}
+                A PDF, or a clear photo of the signed page (JPEG, PNG or HEIC).
+                Ripple does not show it back to you: only staff can open it,
+                every open is recorded, and uploading a new one replaces it.
+              </p>
+            </div>
+          )}
         </div>
       )}
 
@@ -342,34 +399,6 @@ export function EditorTaxFormCard({
           />
           <span className="text-xs text-themed-dim">Working…</span>
         </div>
-      )}
-
-      {/* ── STATUS ── */}
-      {tax.onFile ? (
-        <div className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-3">
-          <p className="text-sm font-medium text-themed">
-            {tax.filedLabel} on file
-            {tax.filedAt ? ` since ${new Date(tax.filedAt).toLocaleDateString()}` : ""}
-            .
-          </p>
-          <p className="mt-1 text-xs text-themed-dim">
-            {/* Say why they cannot see it again. */}
-            Ripple does not show it back to you: only staff can open it, and
-            every open is recorded. Uploading a new one replaces it.
-          </p>
-          {tax.filedFormMismatch && (
-            <p className="mt-2 text-xs text-[var(--color-warning)]">
-              You changed your answer to the US-person question since filing
-              this. Please upload the form that matches your new answer. The
-              old one stays on file for payments already made.
-            </p>
-          )}
-        </div>
-      ) : (
-        <p className="text-xs text-themed-dim">
-          No form on file yet. You can keep earning, but withdrawals stay
-          blocked until it is.
-        </p>
       )}
     </Card>
   );

@@ -47,13 +47,23 @@
  * "fixed" the number would hide the server's refusal message, which is the only
  * place the real reason is written.
  *
- * ═══ THE LAYOUT IS THREE ROWS, NOT FOUR STACKED CARDS (owner 2026-08-27) ═══
+ * ═══ THE LAYOUT (owner 2026-08-27) ════════════════════════════════════════
  * *"redo the design and layout of the earnings page on eidtor sdie to be more
  * compact, theres unnessary text, theres some components tha tcan be in the
  * same row, also bring over the finance earnign claendar from creator side"*.
- *   1. balance + the ask   |  where you get paid
+ *   1. balance + the ask   |  where you get paid   (equal height, see below)
  *   2. the earnings calendar (the SHARED creator component, editor variant)
- *   3. withdrawal history  |  your tax form
+ *   3. withdrawal history   (full width)
+ *   4. your tax form        (full width)
+ *
+ * ⛔ ONLY PAIR CARDS WHOSE HEIGHTS ARE RELATED. Rows 3 and 4 were ONE row —
+ * a one-sentence history card beside a nine-block tax form — and the owner's
+ * reply was *"fix these weird gaps on the earnings page"*: the column under
+ * history was empty for the whole height of the tax form. Row 1 survives as a
+ * pair because both cards are short and it now stretches to a single bottom
+ * edge; rows 3 and 4 do not, because history GROWS and the tax form does not.
+ * A short card gets the full width instead of a partner it cannot match.
+ *
  * ⚠️ WHAT WAS CUT WAS PADDING, NEVER A FACT. The $10 floor, the shortfall, the
  * "requesting does not send money" sentence, the masking warning and the
  * "signed form BEFORE the first payment" rule all still render — each of them
@@ -347,7 +357,12 @@ export function EditorEarningsView() {
           and a Change button — a whole full-width card for that was the
           padding. It sits beside the balance because the two are read
           together: how much, and to where. */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
+      {/* ⚠️ NO `lg:items-start` (removed 2026-08-27). Owner: *"fix these weird
+          gaps on the earnings page"*. Start-aligning let the short destination
+          card keep its natural height and leave dead space beneath it to the
+          bottom of the taller balance card. The grid default (stretch) makes
+          the two columns the same height, so the row ends in one clean line. */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <Card className="p-5 space-y-3">
           <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
             <h2 className="text-lg font-semibold text-themed">
@@ -530,77 +545,90 @@ export function EditorEarningsView() {
           components/editor/EditorEarningsCalendar.tsx. */}
       <EditorEarningsCalendar />
 
-      {/* ═══ ROW 3: the two things you set up once ═══════════════════════════
-          History is usually empty and the tax form is a three-step flow, so the
-          narrow column holds the list and the wide one holds the work. */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[20rem_minmax(0,1fr)] lg:items-start">
-        {/* ⚠️ Radius 0, structural depth, no filled pill — see
-            docs/design/ripple-v2-visual-spec.md. Status is the dot+label recipe
-            (components/posts/BoostedMark.tsx), never colour alone: the word is
-            the signal, colour is the reinforcement. */}
-        <Card className="p-5 space-y-3">
-          <h2 className="text-lg font-semibold text-themed">Withdrawal history</h2>
-          {summary.history.length === 0 ? (
-            <p className="text-sm text-themed-muted">
-              No withdrawal requests yet.
-            </p>
-          ) : (
-            <div className="space-y-3">
-              {summary.history.map((row, i) => (
-                <div
-                  key={row.id}
-                  data-testid="editor-withdrawal-history-row"
-                  data-status={row.status}
-                  className={`flex flex-wrap items-start justify-between gap-2 ${
-                    i > 0 ? "border-t border-themed pt-3" : ""
-                  }`}
-                >
-                  <div className="flex flex-col gap-1">
+      {/* ═══ ROW 3: your withdrawal requests ═════════════════════════════════
+          ⛔ THIS USED TO SHARE A ROW WITH THE TAX FORM, AND THAT WAS THE WORST
+          GAP ON THE PAGE (owner, 2026-08-27: *"fix these weird gaps"*). A card
+          that is usually one sentence — "No withdrawal requests yet." — was
+          pinned beside a nine-block tax form, so the column under it was empty
+          for the whole height of the taller card. No column split can fix that:
+          the two cards have no relationship between their heights, and history
+          GROWS while the tax form does not.
+          So they are two full-width rows now. A full-width card cannot leave a
+          hole beside it, whatever it contains, and the ledger shape (status and
+          date left, amount right) is what a growing list wants anyway. */}
+      {/* ⚠️ Radius 0, structural depth, no filled pill — see
+          docs/design/ripple-v2-visual-spec.md. Status is the dot+label recipe
+          (components/posts/BoostedMark.tsx), never colour alone: the word is
+          the signal, colour is the reinforcement. */}
+      <Card className="p-5 space-y-3">
+        <h2 className="text-lg font-semibold text-themed">Withdrawal history</h2>
+        {summary.history.length === 0 ? (
+          <p className="text-sm text-themed-muted">
+            No withdrawal requests yet.
+          </p>
+        ) : (
+          <div className="space-y-3">
+            {summary.history.map((row, i) => (
+              <div
+                key={row.id}
+                data-testid="editor-withdrawal-history-row"
+                data-status={row.status}
+                className={`flex flex-wrap items-start justify-between gap-2 ${
+                  i > 0 ? "border-t border-themed pt-3" : ""
+                }`}
+              >
+                <div className="flex flex-col gap-1">
+                  <span
+                    className={`inline-flex w-fit items-center gap-1 rounded-sm border px-1.5 py-0.5 text-micro font-mono uppercase ${
+                      HISTORY_STATUS_TAG_CLASS[row.status] ??
+                      "border-themed text-themed-dim"
+                    }`}
+                  >
                     <span
-                      className={`inline-flex w-fit items-center gap-1 rounded-sm border px-1.5 py-0.5 text-micro font-mono uppercase ${
-                        HISTORY_STATUS_TAG_CLASS[row.status] ??
-                        "border-themed text-themed-dim"
+                      aria-hidden="true"
+                      className={`h-[7px] w-[7px] shrink-0 ${
+                        HISTORY_STATUS_DOT_CLASS[row.status] ?? "bg-themed-dim"
                       }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className={`h-[7px] w-[7px] shrink-0 ${
-                          HISTORY_STATUS_DOT_CLASS[row.status] ?? "bg-themed-dim"
-                        }`}
-                      />
-                      {row.statusLabel}
-                    </span>
-                    <p className="text-xs text-themed-dim">
-                      Requested {new Date(row.requestedAt).toLocaleDateString()}
-                      {row.status === "SETTLED" && row.settledAt
-                        ? ` · Paid by hand ${new Date(row.settledAt).toLocaleDateString()}`
-                        : ""}
-                      {row.status === "CANCELLED" && row.cancelledAt
-                        ? ` · Cancelled ${new Date(row.cancelledAt).toLocaleDateString()}`
-                        : ""}
-                    </p>
-                    {row.status === "CANCELLED" && row.cancelReason && (
-                      <p className="text-xs text-themed-dim">
-                        Reason: {row.cancelReason}
-                      </p>
-                    )}
-                  </div>
-                  <p className="font-mono tabular-nums text-sm text-themed">
-                    ${row.amountCredits}
+                    />
+                    {row.statusLabel}
+                  </span>
+                  <p className="text-xs text-themed-dim">
+                    Requested {new Date(row.requestedAt).toLocaleDateString()}
+                    {row.status === "SETTLED" && row.settledAt
+                      ? ` · Paid by hand ${new Date(row.settledAt).toLocaleDateString()}`
+                      : ""}
+                    {row.status === "CANCELLED" && row.cancelledAt
+                      ? ` · Cancelled ${new Date(row.cancelledAt).toLocaleDateString()}`
+                      : ""}
                   </p>
+                  {row.status === "CANCELLED" && row.cancelReason && (
+                    <p className="text-xs text-themed-dim">
+                      Reason: {row.cancelReason}
+                    </p>
+                  )}
                 </div>
-              ))}
-            </div>
-          )}
-        </Card>
+                <p className="font-mono tabular-nums text-sm text-themed">
+                  ${row.amountCredits}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
 
-        <EditorTaxFormCard
-          tax={tax}
-          hasDestination={summary.hasDestination}
-          onChanged={load}
-          onBanner={showBanner}
-        />
-      </div>
+      {/* ═══ ROW 4: the one-time setup, full width ═══════════════════════════
+          The tax form is the tallest thing on this page and the only one an
+          editor finishes once and never opens again, so it goes last and takes
+          the whole width. Full width is also what let it be COMPACTED (owner:
+          *"compact the tax form compoentn"*): at 20rem the "get the form" and
+          "send it back" steps could only stack, and stacked is what made it
+          tall. See EditorTaxFormCard.tsx. */}
+      <EditorTaxFormCard
+        tax={tax}
+        hasDestination={summary.hasDestination}
+        onChanged={load}
+        onBanner={showBanner}
+      />
     </div>
   );
 }
