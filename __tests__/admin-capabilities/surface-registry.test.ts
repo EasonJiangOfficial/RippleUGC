@@ -146,7 +146,7 @@ describe("the grant list", () => {
         "invoices.send",
         "manage.credits",
         "manage.destructive",
-        "manage.impersonate",
+        "editors.payout",
         "page:campaigns",
         "page:costs",
         "page:editors",
@@ -259,7 +259,6 @@ describe("tombstones — a grant string is never renamed or removed", () => {
       "page:escrow",
       "page:refresh-tags",
       "manage.credits",
-      "manage.impersonate",
       "manage.destructive",
       "boosted-accounts.attach",
       "boosted-accounts.unboost",
@@ -267,6 +266,7 @@ describe("tombstones — a grant string is never renamed or removed", () => {
       "settings.security",
       "settings.payouts",
       "invoices.send",
+      "editors.payout",
       "escrow.adjust",
     ]);
   });

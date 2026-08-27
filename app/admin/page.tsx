@@ -50,6 +50,7 @@ import AdminEditorCourseTab from "./components/AdminEditorCourseTab";
 import AdminEditorRoadmapTab from "./components/AdminEditorRoadmapTab";
 import AdminCreatorRoadmapTab from "./components/AdminCreatorRoadmapTab";
 import AdminEditorResourcesTab from "./components/AdminEditorResourcesTab";
+import { PORTFOLIO_BUILDER_ENABLED } from "@/lib/portfolio/builder-enabled";
 import { AdminNav, type AdminNavItem } from "./components/AdminNav";
 import { useAdminTab } from "@/lib/hooks/useAdminTab";
 import {
@@ -634,7 +635,14 @@ export default function AdminPage() {
     { id: "costs", label: "Costs", icon: DollarSign },
     { id: "invoices", label: "Invoices", icon: FileText },
     { id: "inspiration-content", label: "Inspiration", icon: Sparkles },
-    { id: "portfolio-builder", label: "Portfolio Builder", icon: LayoutTemplate },
+    // GATED ON THE KILL SWITCH. The old generated-static-site portfolio
+    // builder is retired (lib/portfolio/builder-enabled.ts, owner 2026-08-27),
+    // and the middleware 404s every one of its routes — so the tab was a live
+    // button leading to a screen where every panel errors. Flip
+    // PORTFOLIO_BUILDER_ENABLED back to true and the tab returns with it.
+    ...(PORTFOLIO_BUILDER_ENABLED
+      ? [{ id: "portfolio-builder" as const, label: "Portfolio Builder", icon: LayoutTemplate }]
+      : []),
     // TOMBSTONE (2026-08-14): the `ultra-managed` "Managed Creators" tab was
     // deleted with the Ripple-operated managed-creator program (owner: "VA and
     // editor service should be on brand and community side not ripple side").

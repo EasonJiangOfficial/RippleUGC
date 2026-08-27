@@ -38,7 +38,17 @@ import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 type Params = { params: Promise<{ proposalId: string }> };
 
 async function postHandler(_req: NextRequest, { params }: Params): Promise<NextResponse> {
-  const guard = await requireAdmin("page:escrow");
+  /**
+   * ⚠️ `escrow.adjust`, NOT `page:escrow`. This route EXECUTES the proposal:
+   * it posts the ADJUSTMENT ledger entry or performs the UNFREEZE. A proposal
+   * only exists because the amount was OVER ESCROW_MAX_ADJUSTMENT_CENTS, or
+   * was a positive credit onto a FROZEN account — i.e. the two riskiest money
+   * moves in the panel. Gating it on the READ grant inverted the two-man rule:
+   * creating the adjustment cost `escrow.adjust`, executing it cost nothing
+   * but the ability to look at the page. The second admin in "two-man" must
+   * hold at least as much as the first.
+   */
+  const guard = await requireAdmin("escrow.adjust");
   if (guard.error) return guard.error;
   const approverUserId = guard.userId!;
 

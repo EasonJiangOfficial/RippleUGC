@@ -89,9 +89,18 @@ export const ADMIN_SURFACES = {
     tabs: ["manage"],
     paths: [],
     // credits     — grant/refund real credits (1 credit = $1).
-    // impersonate — full "Log in as" act-as.
     // destructive — delete a user/brand, change a plan, set trial days.
-    actions: ["credits", "impersonate", "destructive"],
+    //
+    // ⚠️ `impersonate` IS DELIBERATELY GONE (retired 2026-08-27, tombstoned in
+    // RETIRED_ADMIN_GRANTS). It was a grant that did nothing but mint audit
+    // rows: /api/admin/impersonate admitted the holder and wrote a real
+    // AdminImpersonationSession row plus a signed cookie, but EVERY consumer
+    // of that cookie re-checks the actor's DB `adminRole === "ADMIN"`, so the
+    // act-as swap never happened. Fail-closed, but dishonest — the grant
+    // screen advertised a power nobody could use. Impersonation is the
+    // highest-blast-radius admin action there is, so the honest resolution is
+    // full-admin-only, not wiring a scoped path into it.
+    actions: ["credits", "destructive"],
     grantable: true,
   },
   campaigns: {
@@ -192,7 +201,12 @@ export const ADMIN_SURFACES = {
     group: "editors",
     tabs: ["editors"],
     paths: [],
-    actions: [],
+    // payout — settles an editor withdrawal request (money leaves, the editor
+    // is emailed) and sends an editor earning down a Wise/PayPal rail. The
+    // page grant alone is the READ half: the earnings table, the withdrawal
+    // queue, the tax-form status. Escrow and Invoices both got this split;
+    // Editors is the third money surface and was missed.
+    actions: ["payout"],
     grantable: true,
   },
   /**
@@ -283,14 +297,20 @@ export const ADMIN_GRANTS: readonly AdminGrant[] = [
  * Grant strings that once existed and must never be reused for something else.
  * Empty today; a retired id goes here, it never just disappears.
  */
-export const RETIRED_ADMIN_GRANTS: readonly string[] = [];
+export const RETIRED_ADMIN_GRANTS: readonly string[] = [
+  // Retired 2026-08-27. See the `manage` surface comment: it admitted a scoped
+  // admin to POST /api/admin/impersonate, which wrote an audit row and set a
+  // cookie that no consumer would ever honour for a non-full admin. Never
+  // reuse this string for anything else — a stored copy must keep meaning
+  // "nothing", not silently become a different power.
+  "manage.impersonate",
+];
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export type AdminGrant =
   | `page:${AdminSurfaceId}`
   | "manage.credits"
-  | "manage.impersonate"
   | "manage.destructive"
   | "boosted-accounts.attach"
   | "boosted-accounts.unboost"
@@ -298,6 +318,7 @@ export type AdminGrant =
   | "settings.security"
   | "settings.payouts"
   | "invoices.send"
+  | "editors.payout"
   | "escrow.adjust";
 
 // ─── Labels (total record — tsc forces an entry for every new grant) ──────────
@@ -323,7 +344,6 @@ export const ADMIN_GRANT_LABELS: Record<AdminGrant, string> = {
   "page:escrow": "Escrow",
   "page:refresh-tags": "Refresh tags",
   "manage.credits": "Grant and refund credits",
-  "manage.impersonate": 'Log in as another account',
   "manage.destructive": "Delete accounts, change plans and trials",
   "boosted-accounts.attach": "Attach and detach social accounts",
   "boosted-accounts.unboost": "Take a deal off the boosted rail",
@@ -331,6 +351,7 @@ export const ADMIN_GRANT_LABELS: Record<AdminGrant, string> = {
   "settings.security": "Alert recipients, booking links and Discord drops",
   "settings.payouts": "Payout rails, seat price and pay-cycle settings",
   "invoices.send": "Finalize and email a Stripe invoice",
+  "editors.payout": "Settle an editor withdrawal and send editor payouts",
   "escrow.adjust": "Adjust, freeze and repay a brand's escrow",
 };
 
@@ -361,7 +382,6 @@ export const GRANT_IS_SENSITIVE: Record<AdminGrant, boolean> = {
   "page:escrow": true,
   "page:refresh-tags": false,
   "manage.credits": true,
-  "manage.impersonate": true,
   "manage.destructive": true,
   "boosted-accounts.attach": false,
   "boosted-accounts.unboost": false,
@@ -369,6 +389,7 @@ export const GRANT_IS_SENSITIVE: Record<AdminGrant, boolean> = {
   "settings.security": true,
   "settings.payouts": true,
   "invoices.send": true,
+  "editors.payout": true,
   "escrow.adjust": true,
 };
 
@@ -433,6 +454,21 @@ export const LEGACY_CAPABILITY_ALIASES: Record<AdminCapability, readonly AdminGr
 // ─── Predicates ──────────────────────────────────────────────────────────────
 
 const GRANT_SET: ReadonlySet<string> = new Set(ADMIN_GRANTS);
+
+/**
+ * Is this `User.adminRole` value the FULL admin role?
+ *
+ * A ONE-LINE HELPER WITH A REASON: route-guard-map.test.ts fails any file under
+ * app/api/admin that spells `adminRole === "ADMIN"` itself, because a
+ * hand-rolled caller check is the exact bypass class that let two routes skip
+ * lib/admin-auth entirely. A route that legitimately inspects a TARGET's role
+ * as DATA (can this delete go ahead?) still needs the comparison, so it goes
+ * through here rather than being written out at the call site — the guard test
+ * keeps its teeth and the honest use has somewhere to live.
+ */
+export function isFullAdminRole(role: string | null | undefined): boolean {
+  return role === "ADMIN";
+}
 
 /** Narrowing guard. Anything not in ADMIN_GRANTS is not a grant. */
 export function isAdminGrant(value: unknown): value is AdminGrant {

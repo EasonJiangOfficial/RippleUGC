@@ -14,7 +14,7 @@ import {
 } from "@/lib/trial-gate";
 import { toNum } from "@/lib/money";
 import { startOfDay, subDays } from "date-fns";
-import { requireAdmin } from "@/lib/admin-auth";
+import { requireAdmin, callerAdminGrants } from "@/lib/admin-auth";
 import {
   ADMIN_OVERRIDE_SUBSCRIPTION_ID,
   cancelStripeSubscription,
@@ -93,6 +93,23 @@ function mapUserRow(
 export async function GET(_req: NextRequest) {
   const { error } = await requireAdmin("page:stats");
   if (error) return error;
+
+  /**
+   * ═══ `allUsers` IS THE MANAGE TAB'S DATASET, NOT A STAT ═════════════════
+   * This handler is gated on `page:stats`, but its response carried
+   * `posts.allUsers` — EVERY user's id, email, name, plan, `adminRole` and org
+   * affiliations. That made the owner's whole premise ("I don't want this
+   * admin to see the Users page at all") unenforceable: hiding the Manage tab
+   * hid a button, while the Stats tab handed over the same rows as JSON. It
+   * was also the enumeration step for picking a full admin to delete.
+   *
+   * `callerAdminGrants()` returns `null` for a FULL admin, so their response
+   * is byte-for-byte what it always was. A scoped admin gets the list only
+   * when they actually hold `page:manage`; otherwise the key stays present and
+   * empty — the shape never changes, so no client branches on its absence.
+   */
+  const callerGrants = await callerAdminGrants();
+  const canSeeAllUsers = callerGrants === null || callerGrants.includes("page:manage");
 
   const now = new Date();
   const oneDayAgo = subDays(now, 1);
@@ -437,7 +454,9 @@ export async function GET(_req: NextRequest) {
       failed: failedPosts,
       avgPerUser: avgPostsPerUser,
       topUsers: topUsers.map((u) => mapUserRow(u, affiliationsByUser)),
-      allUsers: allUsers.map((u) => mapUserRow(u, affiliationsByUser)),
+      allUsers: canSeeAllUsers
+        ? allUsers.map((u) => mapUserRow(u, affiliationsByUser))
+        : [],
     },
     publishing: {
       // How often TikTok's app-level posting cap (reached_active_user_cap) is
@@ -564,6 +583,26 @@ async function patchHandler(req: NextRequest) {
   if (plan !== undefined || trialDays !== undefined) {
     const destructive = await requireAdmin("manage.destructive");
     if (destructive.error) return destructive.error;
+  }
+
+  /**
+   * ═══ `plan: "ADMIN"` IS A THIRD ESCALATION DOOR ═════════════════════════
+   * `adminRole` is walled above by a bare requireAdmin(). `plan` was not, and
+   * the zod enum accepts "ADMIN" — which is not a billing tier, it is a power:
+   * `creditUnlimited` in lib/plan.ts makes the account never spend a credit,
+   * and it bypasses the trial gate and checkout. A scoped admin holding only
+   * `manage.destructive` could grant it to itself (or to a confederate) and
+   * take every paid feature for free, without ever touching `adminRole`.
+   *
+   * THE TIGHTER RULE, DELIBERATELY: a scoped admin may not set `plan: "ADMIN"`
+   * on ANYONE — not just not on itself. "Not on yourself" is trivially beaten
+   * with a second account, and there is no legitimate support reason to hand
+   * out unlimited credits from a delegated grant. Comping a customer uses
+   * LITE/PRO/MAX, which stay available. A full admin is unaffected.
+   */
+  if (plan === "ADMIN") {
+    const full = await requireAdmin();
+    if (full.error) return full.error;
   }
 
   const user = await prisma.user.findUnique({

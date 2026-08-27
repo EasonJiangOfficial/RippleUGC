@@ -20,7 +20,11 @@ import {
 type Params = { params: Promise<{ proposalId: string }> };
 
 async function postHandler(_req: NextRequest, { params }: Params): Promise<NextResponse> {
-  const guard = await requireAdmin("page:escrow");
+  // `escrow.adjust`, matching approve: resolving a proposal either way is the
+  // second half of the two-man rule and must cost the same grant the proposer
+  // paid. A rejecter who only holds the read grant could otherwise kill every
+  // pending break-glass adjustment.
+  const guard = await requireAdmin("escrow.adjust");
   if (guard.error) return guard.error;
   const rejectedByUserId = guard.userId!;
 

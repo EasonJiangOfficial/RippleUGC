@@ -17,7 +17,8 @@
  * only `adminRole === "ADMIN"`. This handler is still safe without its own
  * guard: it returns `impersonating: true` only for a claim that passes the
  * full trust chain, and a claim can only be MINTED by
- * app/api/admin/impersonate/route.ts, which asks for `manage.impersonate`. The
+ * app/api/admin/impersonate/route.ts, which is full-admin-only (a bare
+ * `requireAdmin()`; the `manage.impersonate` grant was retired). The
  * client hook treats any non-OK as "not impersonating".
  */
 import { NextResponse } from "next/server";

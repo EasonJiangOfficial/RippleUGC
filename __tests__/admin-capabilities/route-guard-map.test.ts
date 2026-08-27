@@ -15,6 +15,13 @@
  *
  * The FULL_ADMIN_ONLY allowlist is the other half: naming a file there is a
  * deliberate decision that no grant may ever reach it.
+ *
+ * ⚠️ THIS MAP ONLY PROVES A ROUTE NAMES THE GRANT THE MAP SAYS. It cannot tell
+ * you the CLASSIFICATION is right — it was green while `page:escrow` (a READ
+ * grant) executed the largest escrow adjustments in the product. The
+ * assignments themselves are asserted in
+ * `__tests__/admin-capabilities/grant-assignment.test.ts`, which refuses a
+ * scoped admin holding only the read grant at the money routes.
  */
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
@@ -33,6 +40,11 @@ const FULL_ADMIN_ONLY: Record<string, string> = {
     "Hand-invoked diagnostic with no UI and no owning tab.",
   "app/api/editor/creators/[id]/drive-watch/route.ts":
     "Editor route with an admin fallback; no admin tab owns it.",
+  "app/api/admin/impersonate/route.ts":
+    "Impersonation is the highest-blast-radius admin action. The old " +
+    "`manage.impersonate` grant admitted a scoped admin, wrote an audit row " +
+    "and a cookie, and then every consumer refused the swap anyway — a grant " +
+    "that minted audit rows and nothing else. Retired, not wired up.",
   "app/api/admin/impersonate/exit/route.ts":
     "NO guard by design — a demoted admin must still be able to clear the cookie.",
   "app/api/admin/impersonate/status/route.ts":
@@ -52,7 +64,6 @@ const ROUTE_GRANTS: Record<string, string[]> = {
   "app/api/admin/users/route.ts": ["manage.destructive"],
   "app/api/admin/brands/route.ts": ["manage.destructive"],
   "app/api/admin/credits/[userId]/route.ts": ["manage.credits"],
-  "app/api/admin/impersonate/route.ts": ["manage.impersonate"],
 
   // ── campaigns ────────────────────────────────────────────────────────────
   "app/api/admin/campaigns/route.ts": [
@@ -153,8 +164,9 @@ const ROUTE_GRANTS: Record<string, string[]> = {
 
   // ── editors ──────────────────────────────────────────────────────────────
   "app/api/admin/editors/route.ts": ["page:editors"],
-  "app/api/admin/editor-earnings/route.ts": ["page:editors"],
-  "app/api/admin/editor-withdrawals/route.ts": ["page:editors"],
+  // Money OUT is `editors.payout`; the queue and the tables are `page:editors`.
+  "app/api/admin/editor-earnings/route.ts": ["page:editors", "editors.payout"],
+  "app/api/admin/editor-withdrawals/route.ts": ["page:editors", "editors.payout"],
   "app/api/admin/editor-tax-forms/route.ts": ["page:editors"],
   "app/api/admin/edit-request-escalations/route.ts": ["page:editors"],
   "app/api/admin/edit-request-escalations/[id]/route.ts": ["page:editors"],
@@ -180,9 +192,16 @@ const ROUTE_GRANTS: Record<string, string[]> = {
 
   // ── escrow — the highest-risk surface in the panel ───────────────────────
   "app/api/admin/escrow/route.ts": ["page:escrow"],
-  "app/api/admin/escrow/[brandId]/route.ts": ["page:escrow"],
-  "app/api/admin/escrow/proposals/[proposalId]/approve/route.ts": ["page:escrow"],
-  "app/api/admin/escrow/proposals/[proposalId]/reject/route.ts": ["page:escrow"],
+  // GET is the read; PATCH flips `escrowEnabled`, which is a money control.
+  "app/api/admin/escrow/[brandId]/route.ts": ["page:escrow", "escrow.adjust"],
+  // ⚠️ These two USED to be classified `page:escrow`, and that was the bug the
+  // map pinned rather than caught: a proposal exists precisely because the
+  // amount was over ESCROW_MAX_ADJUSTMENT_CENTS or was a credit onto a FROZEN
+  // account, and approving it posts the ledger entry / performs the unfreeze.
+  // Creating the adjustment cost `escrow.adjust`; executing it cost the read
+  // grant. The two-man rule was inverted.
+  "app/api/admin/escrow/proposals/[proposalId]/approve/route.ts": ["escrow.adjust"],
+  "app/api/admin/escrow/proposals/[proposalId]/reject/route.ts": ["escrow.adjust"],
   "app/api/admin/escrow/[brandId]/adjust/route.ts": ["escrow.adjust"],
   "app/api/admin/escrow/[brandId]/debt/repay/route.ts": ["escrow.adjust"],
   "app/api/admin/escrow/[brandId]/freeze/route.ts": ["escrow.adjust"],

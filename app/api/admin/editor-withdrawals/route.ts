@@ -100,6 +100,7 @@ const decisionSchema = z.object({
 });
 
 async function postHandler(req: Request) {
+  // The READ half. SETTLE re-checks below on `editors.payout` — see there.
   const { userId, error } = await requireAdmin("page:editors");
   if (error) return error;
 
@@ -112,6 +113,23 @@ async function postHandler(req: Request) {
   }
 
   const { requestId, action, note } = parsed.data;
+
+  /**
+   * ⚠️ SETTLE MOVES MONEY. `settleEditorWithdrawalRequest` marks the request
+   * paid and emails the editor to say so; there is no undo and no provider
+   * call to reverse. Escrow and Invoices both split their money action out of
+   * the page grant and Editors did not, so `page:editors` — a grant whose
+   * whole point is "let this person see the editor queue" — was paying people.
+   *
+   * CANCEL deliberately stays on the page grant: it releases a request back to
+   * the editor's balance, moves nothing outward, and is the action support
+   * needs when a request is malformed.
+   */
+  if (action === "SETTLE") {
+    const payout = await requireAdmin("editors.payout");
+    if (payout.error) return payout.error;
+  }
+
   const result =
     action === "SETTLE"
       ? await settleEditorWithdrawalRequest(requestId, userId!, note ?? null)

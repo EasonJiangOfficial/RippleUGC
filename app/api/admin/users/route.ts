@@ -15,7 +15,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireAdmin } from "@/lib/admin-auth";
+import { requireAdmin, callerAdminGrants } from "@/lib/admin-auth";
+import { isFullAdminRole } from "@/lib/admin/surfaces";
 import { cancelStripeSubscription } from "@/lib/plan";
 import { restoreTrialAndClearFingerprints } from "@/lib/connected-account/trial-restore";
 import { routeHandler } from "@/lib/api/json-boundary";
@@ -91,6 +92,33 @@ async function deleteHandler(req: NextRequest) {
   const user = await prisma.user.findUnique({ where: { id } });
   if (!user) {
     return NextResponse.json({ error: "User not found." }, { status: 404 });
+  }
+
+  /**
+   * ═══ A SCOPED ADMIN MAY NOT DELETE A FULL ADMIN ══════════════════════════
+   * `manage.destructive` deletes users, and `assertUserDeletable` only refuses
+   * in-flight payouts — nothing looked at WHO the target was. So the holder of
+   * one delegated grant could enumerate the admins (they show up in the Manage
+   * list with `adminRole`) and delete them one by one. `POST /api/admin/admins`
+   * is full-admin-only BY DESIGN, so once the last full admin is gone nobody
+   * can ever grant or revoke a capability again — the permission model becomes
+   * permanently frozen with the attacker inside it. There is no recovery short
+   * of a seed script against the database.
+   *
+   * `callerAdminGrants()` returns `null` for a FULL admin, which is the only
+   * caller allowed through. It is used rather than an `adminRole === "ADMIN"`
+   * comparison on purpose: a hand-rolled role check under app/api/admin is the
+   * exact class of bypass route-guard-map.test.ts forbids.
+   */
+  if (isFullAdminRole(user.adminRole) && (await callerAdminGrants()) !== null) {
+    return NextResponse.json(
+      {
+        error:
+          "Only a full admin may delete a full admin. Ask an owner to remove " +
+          "their admin role first.",
+      },
+      { status: 403 },
+    );
   }
 
   // Refuse (409) BEFORE cancelling Stripe if money is still in flight.

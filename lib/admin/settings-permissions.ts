@@ -94,6 +94,42 @@ export const SETTINGS_FIELD_GRANT: Record<string, AdminGrant | null> = {
 };
 
 /**
+ * READ-SIDE TWIN OF `stripUnpermittedSettings`, over the SAME map.
+ *
+ * The GET on this route is any-of `["page:settings", "page:creator-roadmap"]`
+ * and used to return the whole SiteSettings row unfiltered — so the shipped
+ * "Content" preset, whose only settings-shaped grant is `page:creator-roadmap`,
+ * could read `opsAlertEmails` (who gets told when the platform breaks),
+ * `payoutLaunchAllowlist`, `brandSeatPriceUsd`, `partnerCallBookingUrl` and
+ * `brandCalendlyUrl`. The write path stripped those correctly; the read path
+ * handed them over. Per-field permissions that only bind on write are not
+ * per-field permissions.
+ *
+ * Returns a NEW object — the GET builds its own response body, and mutating
+ * `getSiteSettings()`'s value in place would poison its 30s cache.
+ *
+ * Same key policy as the write side, deliberately: a key that is NOT in
+ * `SETTINGS_FIELD_GRANT` is passed through (`costOverrides`, `id`, timestamps),
+ * and a guard test derives the classified key set from the zod schema so a new
+ * setting is red until it is classified. `null` means full admin only.
+ */
+export function filterUnreadableSettings<T extends Record<string, unknown>>(
+  row: T,
+  grants: readonly AdminGrant[] | null,
+): Partial<T> {
+  if (grants === null) return row;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(row)) {
+    if (Object.prototype.hasOwnProperty.call(SETTINGS_FIELD_GRANT, key)) {
+      const need = SETTINGS_FIELD_GRANT[key];
+      if (need === null || !grants.includes(need)) continue;
+    }
+    out[key] = value;
+  }
+  return out as Partial<T>;
+}
+
+/**
  * Delete every key `grants` may not write, IN PLACE, and return their names.
  *
  * `grants === null` means a FULL admin: nothing is stripped and the body is

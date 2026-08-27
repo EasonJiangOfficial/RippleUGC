@@ -121,7 +121,11 @@ const patchSchema = z.object({
 });
 
 async function patchHandler(req: NextRequest, { params }: Params): Promise<NextResponse> {
-  const guard = await requireAdmin("page:escrow");
+  // ⚠️ `escrow.adjust`, NOT `page:escrow`. Turning escrow OFF for a brand
+  // disables the whole hold-and-release money control for that account; it is
+  // a write on the money rail, not a read of it. The GET above keeps
+  // `page:escrow` — looking is the read grant, changing is not.
+  const guard = await requireAdmin("escrow.adjust");
   if (guard.error) return guard.error;
 
   const { brandId } = await params;

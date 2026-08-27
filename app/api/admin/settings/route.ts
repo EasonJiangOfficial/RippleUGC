@@ -9,7 +9,10 @@ import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
 import { callerAdminGrants, requireAdminAny } from "@/lib/admin-auth";
 import type { AdminGrant } from "@/lib/admin/surfaces";
-import { stripUnpermittedSettings } from "@/lib/admin/settings-permissions";
+import {
+  filterUnreadableSettings,
+  stripUnpermittedSettings,
+} from "@/lib/admin/settings-permissions";
 
 /**
  * SHARED ROUTE — the Settings tab AND the Creator Roadmap tab both write here.
@@ -226,10 +229,18 @@ export async function GET(_req: NextRequest) {
 
   const settings = await getSiteSettings();
   // brandSeatPriceUsd is a Decimal money column — serialize (audit P1-8).
-  return NextResponse.json({
-    ...settings,
-    brandSeatPriceUsd: toNum(settings.brandSeatPriceUsd),
-  });
+  //
+  // ⚠️ FILTERED BY THE SAME PER-FIELD MAP THE PATCH STRIPS WITH. This GET is
+  // reachable with `page:creator-roadmap` alone (the roadmap blob rides this
+  // route), and an unfiltered row handed that admin the ops alert recipients,
+  // the payout allowlist and the seat price. A full admin is untouched —
+  // `callerAdminGrants()` returns null for them and nothing is removed.
+  return NextResponse.json(
+    filterUnreadableSettings(
+      { ...settings, brandSeatPriceUsd: toNum(settings.brandSeatPriceUsd) },
+      await callerAdminGrants(),
+    ),
+  );
 }
 
 // ─── PATCH ───────────────────────────────────────────────────────────────────

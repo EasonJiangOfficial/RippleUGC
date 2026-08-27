@@ -152,7 +152,25 @@ export type CreditAdjustmentRefusal =
   /** Over CREDIT_ADJUSTMENT_MAX_CREDITS. Refused outright. */
   | "OVER_MAX"
   /** A negative adjustment larger than the balance. No overdraft, ever. */
-  | "INSUFFICIENT_CREDITS";
+  | "INSUFFICIENT_CREDITS"
+  /**
+   * ⚠️ THE ADMIN IS THE TARGET, AND THE ADMIN IS ONLY A SCOPED ADMIN.
+   *
+   * `manage.credits` is a DELEGATED grant — the whole point of the surface
+   * registry is that the owner can hand it to a partner or a support person
+   * without handing over the platform. Nothing compared the target id to the
+   * acting admin's id, so a holder of `page:manage` + `manage.credits` could
+   * book themselves any amount up to CREDIT_ADJUSTMENT_MAX_CREDITS, over and
+   * over, with a fresh `clientRef` each time. 1 credit = $1. That is not a
+   * privilege escalation into another feature; it is the feature paying out.
+   *
+   * A FULL admin adjusting their OWN balance is still allowed. That predates
+   * scoped admins, it is a real support move on the owner's own test account,
+   * and a full admin can already set their own plan to ADMIN (unlimited
+   * credits) anyway — refusing it here would buy nothing and break a working
+   * path. The escalation being closed is specifically the SCOPED one.
+   */
+  | "SELF_TARGET_NOT_PERMITTED";
 
 export type PostManualCreditAdjustmentResult =
   | {
@@ -305,6 +323,33 @@ export async function postManualCreditAdjustment(
     throw new InvalidCreditEntryError(
       `amountCredits must be a non-zero multiple of 0.5, got ${input.amountCredits}`,
     );
+  }
+
+  /**
+   * ═══ NOBODY DELEGATED PAYS THEMSELVES ═══════════════════════════════════
+   * See `SELF_TARGET_NOT_PERMITTED`. The check lives HERE and not in the route
+   * because this function is the single authority every caller of a manual
+   * adjustment routes through — a guard in `app/api/admin/credits/[userId]`
+   * would be correct today and stale the moment a second caller appears.
+   *
+   * The extra read only happens when the target IS the admin, so the ordinary
+   * path costs nothing. It FAILS CLOSED: an admin row that cannot be read is
+   * treated as not-a-full-admin.
+   */
+  if (input.userId === input.adminUserId) {
+    const actor = await client.user.findUnique({
+      where: { id: input.adminUserId },
+      select: { adminRole: true },
+    });
+    if (actor?.adminRole !== "ADMIN") {
+      return {
+        ok: false,
+        refusal: "SELF_TARGET_NOT_PERMITTED",
+        message:
+          "You cannot adjust your own credit balance. Ask a full admin to make " +
+          "this adjustment for you.",
+      };
+    }
   }
 
   // ⚠️ HOLDABILITY FIRST, BEFORE ANY ACCOUNT IS READ OR CREATED. A LITE, FREE

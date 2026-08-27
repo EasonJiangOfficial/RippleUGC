@@ -137,7 +137,11 @@ const payRailSchema = z.object({
 });
 
 async function postHandler(req: Request) {
-  const { error } = await requireAdmin("page:editors");
+  // POST here means "send this editor money down a Wise/PayPal rail NOW", so
+  // it takes the money action grant, not the page grant. GET (the earnings
+  // table) and PATCH (reinstate a FAILED row — pure bookkeeping, contacts no
+  // provider) stay on `page:editors`.
+  const { error } = await requireAdmin("editors.payout");
   if (error) return error;
 
   const parsed = payRailSchema.safeParse(await req.json().catch(() => null));
