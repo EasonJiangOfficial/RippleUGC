@@ -497,7 +497,10 @@ export async function GET(_req: NextRequest) {
 
 const updateUserSchema = z.object({
   userId: z.string().min(1),
-  plan: z.enum(["FREE", "PRO", "MAX", "ADMIN"]).optional(),
+  // LITE is Ripple V2's entry paid tier (see `enum Plan` in prisma/schema.prisma).
+  // It must stay in this z.enum, otherwise an admin comping a user to LITE 400s
+  // at validation instead of reaching the plan branch below.
+  plan: z.enum(["FREE", "LITE", "PRO", "MAX", "ADMIN"]).optional(),
   // adminRole is a separate field from `plan`: it controls /admin access AND
   // (as REVIEWER) direct Meta/TikTok provider routing — NOT a posting gate;
   // the user-level `canPostForUser` gate no longer exists and posting is
@@ -602,7 +605,12 @@ async function patchHandler(req: NextRequest) {
       updateData.stripePriceAmountCents = null;
       updateData.stripePriceInterval = null;
       updateData.planExpiresAt = null;
-    } else if (plan === "PRO" || plan === "MAX" || plan === "ADMIN") {
+    } else if (
+      plan === "LITE" ||
+      plan === "PRO" ||
+      plan === "MAX" ||
+      plan === "ADMIN"
+    ) {
       // Mark as admin-override so syncPlanFromStripe doesn't downgrade.
       updateData.stripeSubscriptionId = ADMIN_OVERRIDE_SUBSCRIPTION_ID;
     }
