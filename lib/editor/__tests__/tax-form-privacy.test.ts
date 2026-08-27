@@ -240,15 +240,59 @@ describe("⛔ the ONE exit has exactly ONE caller, and it is admin-gated and log
     expect(code).toMatch(/export const POST/);
   });
 
+  /**
+   * NARROWED (v2/catchup merge repair), and deliberately not weakened.
+   *
+   * This used to flag ANY `createSignedDownloadUrl` call under
+   * `app/api/editor`, on the assumption that no editor route legitimately
+   * signs a download. That stopped being true:
+   * `app/api/editor/posts/[id]/edit-assets/route.ts` signs short-lived GETs
+   * for `PostEditAsset.storagePath` — the CREATOR'S OWN CLIPS for a job the
+   * editor is assigned to, scoped by the assignment set. Those keys are in a
+   * different lane from `EditorTaxForm.formStoragePath` and always were.
+   *
+   * The invariant being guarded is unchanged: an editor route may not reach
+   * the tax-form document. The reveal function stays forbidden OUTRIGHT, and
+   * signing stays forbidden in any editor route that ALSO touches the
+   * tax-form lane — which is exactly the shape the real regression would take
+   * (somebody adds a "download my W-8BEN back" endpoint under app/api/editor).
+   * Both halves are proven non-vacuous in the case below.
+   */
+  const TAX_FORM_LANE = /formStoragePath|EDITOR_TAX_FORM_PREFIX|taxForm|tax-form/;
+
   it("⛔ no EDITOR-facing route can reach the reveal at all", () => {
-    const editorRoutes = walk(join(ROOT, "app/api/editor")).filter((f) =>
-      /revealEditorTaxFormForAdmin|createSignedDownloadUrl/.test(
-        stripComments(readFileSync(f, "utf8")),
-      ),
-    );
+    const editorRoutes = walk(join(ROOT, "app/api/editor")).filter((f) => {
+      const code = stripComments(readFileSync(f, "utf8"));
+      if (/revealEditorTaxFormForAdmin/.test(code)) return true;
+      return /createSignedDownloadUrl/.test(code) && TAX_FORM_LANE.test(code);
+    });
     expect(editorRoutes.map(rel)).toEqual([]);
     // Non-vacuity: there ARE editor routes to scan.
     expect(walk(join(ROOT, "app/api/editor")).length).toBeGreaterThan(5);
+  });
+
+  it("the narrowed scan can still fail — both halves match real text", () => {
+    // Half 1: the reveal name is a hit on its own, no lane word needed.
+    expect(/revealEditorTaxFormForAdmin/.test("revealEditorTaxFormForAdmin(")).toBe(
+      true,
+    );
+    // Half 2: signing INSIDE the tax-form lane is a hit.
+    const hypothetical =
+      "const u = await createSignedDownloadUrl(form.formStoragePath, 60);";
+    expect(
+      /createSignedDownloadUrl/.test(hypothetical) &&
+        TAX_FORM_LANE.test(hypothetical),
+    ).toBe(true);
+    // And the exemption is NARROW: the one editor route that legitimately
+    // signs a download carries no tax-form lane word at all.
+    const code = stripComments(
+      readFileSync(
+        join(ROOT, "app/api/editor/posts/[id]/edit-assets/route.ts"),
+        "utf8",
+      ),
+    );
+    expect(/createSignedDownloadUrl/.test(code)).toBe(true);
+    expect(TAX_FORM_LANE.test(code)).toBe(false);
   });
 });
 

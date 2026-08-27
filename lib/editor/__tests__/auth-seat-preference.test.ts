@@ -13,9 +13,17 @@
  * failure lib/team/seat-conflict.ts refuses to create, and this preference is
  * the other half of making its platform-org carve-out safe.
  *
- * The `brandTeamMember.findFirst` mock is WHERE-RESPECTING over a small
+ * The `brandTeamMember.findMany` mock is WHERE-RESPECTING over a small
  * in-memory table, so the preference is exercised as a query rather than
  * asserted as a call shape.
+ *
+ * ⚠️ MOCK REPAIR (v2/catchup). This stubbed `findFirst`, because `requireEditor`
+ * used to run TWO ordered `findFirst` queries (real org first, then any seat).
+ * It now runs ONE `findMany` over EVERY seat — the multi-seat resolution that
+ * fills `brandIds` / `headEditorBrandIds` and the per-seat student union — and
+ * picks the primary in memory with the same rule. The preference under test is
+ * unchanged; only the delegate the guard calls is. The fixtures below are
+ * untouched.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -28,7 +36,7 @@ interface Seat {
 }
 
 const state = vi.hoisted(() => ({ seats: [] as Seat[] }));
-const seatFindFirst = vi.hoisted(() => vi.fn());
+const seatFindMany = vi.hoisted(() => vi.fn());
 
 vi.mock("next-auth", () => ({
   getServerSession: vi.fn(async () => ({ user: { id: "ed-1" } })),
@@ -39,9 +47,14 @@ vi.mock("@/lib/admin/effective-user", () => ({
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    brandTeamMember: { findFirst: seatFindFirst },
+    brandTeamMember: { findMany: seatFindMany },
     // No assignments in these fixtures — the acting ORG is what is under test.
     editorAssignment: { findMany: vi.fn(async () => []) },
+    // The onboarding gate reads this. No profile row = "seated by TeamInvite
+    // before the table existed", which is every editor working today and is
+    // never blocked. See `editorOnboardingBlocks`.
+    editorProfile: { findUnique: vi.fn(async () => null) },
+    user: { findUnique: vi.fn(async () => null) },
   },
 }));
 
@@ -53,28 +66,34 @@ const BRAND = "org-brand";
 beforeEach(() => {
   vi.clearAllMocks();
   state.seats = [];
-  seatFindFirst.mockImplementation(
+  seatFindMany.mockImplementation(
     async ({
       where,
     }: {
       where: {
         userId?: string;
         role?: { in?: string[] };
-        brand?: { isPlatformOrg?: boolean };
+        brandId?: string;
       };
-    }) => {
-      const hits = state.seats
+    }) =>
+      state.seats
         .filter(
           (s) =>
             (where.userId === undefined || s.userId === where.userId) &&
             (where.role?.in === undefined || where.role.in.includes(s.role)) &&
-            // The whole point of the first query — honoured, not ignored.
-            (where.brand?.isPlatformOrg === undefined ||
-              s.isPlatformOrg === where.brand.isPlatformOrg),
+            // The "View as" seat fence. Absent for a real editor's own
+            // resolution — honoured, not ignored, when it is set.
+            (where.brandId === undefined || s.brandId === where.brandId),
         )
-        .sort((a, b) => a.invitedAt.getTime() - b.invitedAt.getTime());
-      return hits[0] ? { brandId: hits[0].brandId, role: hits[0].role } : null;
-    },
+        // `orderBy: [{ invitedAt: "asc" }, { id: "asc" }]` — OLDEST FIRST is
+        // what makes the platform-vs-real-org preference meaningful rather
+        // than incidental.
+        .sort((a, b) => a.invitedAt.getTime() - b.invitedAt.getTime())
+        .map((s) => ({
+          brandId: s.brandId,
+          role: s.role,
+          brand: { isPlatformOrg: s.isPlatformOrg },
+        })),
   );
 });
 

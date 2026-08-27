@@ -144,12 +144,27 @@ describe("the destination is a page, and it honours the link", () => {
   const read = (rel: string) =>
     readFileSync(path.join(process.cwd(), rel), "utf8");
 
-  it("/editing still resolves — it redirects instead of 404ing", () => {
+  it("/editing still resolves, and a creator with no way in lands on the planner", () => {
     // Old links are in inboxes and in pre-deploy Stripe success_urls; they
     // cannot be recalled, so the route may not simply be deleted.
+    //
+    // ⚠️ SUPERSEDED IMPLEMENTATION, SAME CONTRACT (v2/catchup merge repair).
+    // This asserted `redirect(` + `/posts/create` in the page itself, because
+    // /editing had been reduced to a redirect stub (2026-08-08, "editing stops
+    // being its own page"). Production REVERSED that on 2026-08-19 (#1367,
+    // "Bring back the creator Editing page, built on ScheduledPost") — the
+    // route now renders a real board. Both halves of what this case actually
+    // guards still hold, so both are still asserted, just where they now live:
+    //   · the route resolves — it renders a page, which is strictly better for
+    //     an old link than a redirect;
+    //   · a creator with no editing lands on the PLANNER, not a dead end —
+    //     `EDITING_FALLBACK_HREF` in the page's own server guard.
     const source = read("app/editing/page.tsx");
-    expect(source).toMatch(/redirect\(/);
-    expect(source).toMatch(/\/posts\/create/);
+    expect(source).toMatch(/export default async function EditingPage/);
+    expect(source).toMatch(/requireEditingAccess\(\)/);
+    const guard = read("app/editing/require-editing-access.ts");
+    expect(guard).toMatch(/EDITING_FALLBACK_HREF = "\/posts\/create"/);
+    expect(guard).toMatch(/redirect\(EDITING_FALLBACK_HREF\)/);
   });
 
   it("Auto Poster reads the ?post= parameter the link sets", () => {

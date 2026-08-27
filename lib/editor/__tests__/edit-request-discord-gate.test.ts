@@ -207,7 +207,14 @@ describe("anti-drift: every edit-request door routes through the one gate", () =
         readFileSync(f, "utf8"),
       );
     });
-    expect(gates.sort()).toEqual(["lib/editor/pool.ts", "lib/editor/requests.ts"]);
+    // TOMBSTONE (#1376, "Remove the ULTRA plan and the Ultra editor pool"):
+    // `acceptEditTask` in `lib/editor/pool.ts` WAS the second door. The whole
+    // Ultra EditTask pool — module, route and nav row — is deleted, so the
+    // list is now one entry. The anti-drift this case exists for is unchanged:
+    // it is an EXACT list, so a THIRD door appearing still fails it, and the
+    // per-file assertion below still proves the surviving door reads the one
+    // predicate rather than re-deriving "onboarded" from the step list.
+    expect(gates.sort()).toEqual(["lib/editor/requests.ts"]);
     for (const f of gates) {
       expect(
         readFileSync(f, "utf8"),

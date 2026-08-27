@@ -23,7 +23,7 @@ import { ShieldCheck } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { stashPendingInviteToken } from "@/lib/invites/pending-invite-storage";
 import { safeInternalPath } from "@/lib/safe-redirect";
-import { TRIAL_INCLUDES_SENTENCE } from "@/app/trial-copy";
+import { TRIAL_FREE_POSTS, TRIAL_INCLUDES_SENTENCE } from "@/app/trial-copy";
 import { SOLD_TIERS } from "@/lib/pricing-display";
 
 /** Mirrors the server's `min(8)` so the ordinary case never round-trips. */
@@ -273,15 +273,47 @@ export default function RegisterPage() {
             exit={{ opacity: 0, x: -20 }}
             transition={{ duration: 0.2 }}
           >
-            <AuthHeading title="Create your account">
-              {TRIAL_INCLUDES_SENTENCE}
-            </AuthHeading>
+            {/*
+              MERGE REPAIR (v2/catchup): the eyebrow and the tier line were
+              dropped when this heading was rewritten. Both are load-bearing —
+              the eyebrow is the only thing telling an editor arrival it is not
+              a creator sign-up, and the tier line is what stops "Choose Lite"
+              silently reading as Max on the very next screen.
+            */}
+            <AuthHeading
+              eyebrow={isEditorArrival ? "Editor sign-up" : "Creator sign-up"}
+              title="Create your account"
+              description={
+                isEditorArrival
+                  ? "One account, then apply for editor access on the next step"
+                  : requestedTierLabel
+                    ? `${requestedTierLabel} it is. Your first ${TRIAL_FREE_POSTS} videos are free on full Max, then you pick ${requestedTierLabel}`
+                    : TRIAL_INCLUDES_SENTENCE
+              }
+            />
 
             <AuthCard
               footer={
                 <>
                   Already have an account?{" "}
-                  <Link href="/login" className={AUTH_LINK}>
+                  {/*
+                    ⚠️ CARRY THE EDITOR DESTINATION. This was a bare `/login`,
+                    and it is the path MOST existing editors take: they arrive
+                    from /editors, see "Already have an account?", and click it
+                    WITHOUT ever submitting the form. The 409 bridge below only
+                    catches the ones who submit first, so fixing that alone left
+                    the ordinary route still dropping the callback and landing
+                    them on their default home with no way back to applying.
+                    Same literal as the 409 bridge — keep the two in step.
+                  */}
+                  <Link
+                    href={
+                      isEditorArrival
+                        ? "/login?callbackUrl=%2Fbecome-editor"
+                        : "/login"
+                    }
+                    className={AUTH_LINK}
+                  >
                     Sign in
                   </Link>
                 </>
@@ -342,12 +374,20 @@ export default function RegisterPage() {
                       keeps the original /enable-creator target.
                     */}
                     This email may already have an account.{" "}
-                    <Link href="/login?callbackUrl=%2Fenable-creator">
+                    <Link
+                      href={
+                        isEditorArrival
+                          ? "/login?callbackUrl=%2Fbecome-editor"
+                          : "/login?callbackUrl=%2Fenable-creator"
+                      }
+                    >
                       Sign in to continue
                     </Link>
                   </AuthNotice>
                 )}
-                {error && !emailTaken && <AuthNotice>{error}</AuthNotice>}
+                {error && !emailTaken && (
+                  <AuthNotice role="alert">{error}</AuthNotice>
+                )}
 
                 <Input
                   label="Full Name"
@@ -428,7 +468,7 @@ export default function RegisterPage() {
 
             <AuthCard>
               <form onSubmit={handleVerify} className="space-y-3">
-                {error && <AuthNotice>{error}</AuthNotice>}
+                {error && <AuthNotice role="alert">{error}</AuthNotice>}
 
                 <AuthCodeInput
                   aria-label="6-digit code"

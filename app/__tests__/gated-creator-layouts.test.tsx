@@ -4,13 +4,30 @@ import path from "node:path";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { redirectIfCreatorNavLocked } from "@/lib/creator/require-onboarding-nav";
 import { redirectIfLiteEditingLocked } from "@/lib/editor/require-lite-editing";
+import { requireEditingAccess } from "@/app/editing/require-editing-access";
+
+/** Records the ORDER the /editing gates run in. See that case below. */
+const gateOrder = vi.hoisted(() => [] as string[]);
 
 vi.mock("@/lib/creator/require-onboarding-nav", () => ({
   redirectIfCreatorNavLocked: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("@/lib/editor/require-lite-editing", () => ({
-  redirectIfLiteEditingLocked: vi.fn().mockResolvedValue(undefined),
+  redirectIfLiteEditingLocked: vi.fn(async () => {
+    gateOrder.push("lite-lock");
+  }),
+}));
+
+// The RELATIONSHIP half of /editing's access rule (assigned editor, or a job
+// in flight). Its own behaviour is covered by
+// app/editing/__tests__/require-editing-access.test.ts; stubbed here so this
+// file can assert the PAGE runs both gates, and in which order, without
+// standing up a session and a database.
+vi.mock("@/app/editing/require-editing-access", () => ({
+  requireEditingAccess: vi.fn(async () => {
+    gateOrder.push("editing-access");
+  }),
 }));
 
 vi.mock("@/lib/referral/settings", () => ({
@@ -86,19 +103,28 @@ describe("gated creator layouts call redirectIfCreatorNavLocked", () => {
     expect(redirectIfLiteEditingLocked).toHaveBeenCalledTimes(1);
   });
 
-  it("/editing page runs the Lite lock before the planner redirect", async () => {
+  /**
+   * ⚠️ SUPERSEDED DESTINATION, SAME GATE (v2/catchup merge repair). This used
+   * to assert the page THREW a redirect at `/posts/create`, because /editing
+   * had been reduced to a redirect stub. Production reversed that on
+   * 2026-08-19 (#1367) and /editing renders a real board again — so the page
+   * returns rather than throws, and the planner is now only where its guard
+   * sends a creator who has no editing (asserted in
+   * lib/editor/__tests__/creator-request-link.test.ts).
+   *
+   * What this case is FOR is untouched, and is the thing the merge actually
+   * broke: the PLAN gate must run on this surface, and it must run FIRST —
+   * "your plan does not include this" is a different and more useful answer
+   * than being bounced to the planner for having no editor.
+   */
+  it("/editing page runs the Lite lock FIRST, then the access gate", async () => {
+    gateOrder.length = 0;
     const { default: Page } = await import("@/app/editing/page");
-    let caught: unknown;
-    try {
-      await Page();
-    } catch (e) {
-      caught = e;
-    }
+    await Page();
+
     expect(redirectIfLiteEditingLocked).toHaveBeenCalledTimes(1);
-    expect(caught).toBeTruthy();
-    expect(String((caught as { digest?: string })?.digest ?? caught)).toMatch(
-      /posts\/create|NEXT_REDIRECT/,
-    );
+    expect(requireEditingAccess).toHaveBeenCalledTimes(1);
+    expect(gateOrder).toEqual(["lite-lock", "editing-access"]);
   });
 
   it("/video-feedback page is DISABLED (UI cleanup batch 2): it redirects to /posts/create and no longer runs the nav-lock gate", async () => {

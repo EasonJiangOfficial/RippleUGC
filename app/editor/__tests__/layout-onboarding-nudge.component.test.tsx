@@ -36,10 +36,26 @@ vi.mock("@/components/layout/WorkspaceShell", () => ({
 
 import EditorLayout from "@/app/editor/layout";
 
+/**
+ * STALE-FIXTURE REPAIR (v2/catchup). The nudge used to read `{ complete }`
+ * straight off the fetch; it now goes through
+ * `useEditorOnboardingRoadmap`, which VALIDATES the payload shape
+ * (`typeof complete === "boolean" && Array.isArray(steps)`) so a proxy/HTML
+ * error page cannot render as a roadmap. `/api/editor/onboarding` really does
+ * return `{ steps, complete, completedAt }`, so the contract is unchanged —
+ * only this hand-written stub was thinner than the real response.
+ *
+ * `steps` is added by DEFAULT, and a caller may still omit it deliberately to
+ * exercise the malformed-payload path.
+ */
 function mockOnboarding(body: unknown, ok = true) {
+  const payload =
+    body && typeof body === "object" && !("steps" in body)
+      ? { steps: [], ...body }
+      : body;
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => ({ ok, json: async () => body })),
+    vi.fn(async () => ({ ok, json: async () => payload })),
   );
 }
 
