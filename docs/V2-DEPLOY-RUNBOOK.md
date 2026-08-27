@@ -358,7 +358,32 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-`prisma/migrations/` on this branch has **110** migration directories (98 at this doc's
+⚠️ **UPDATED BY THE `v2/catchup` MERGE (2026-08-26) — RE-RUN §6's PRE-FLIGHT BEFORE
+DEPLOYING.** Merging `origin/main` brought ELEVEN production migration directories onto
+this branch (`20260818120000_course_kind_recorded_calls`,
+`20260818200000_org_editors_exclusive`,
+`20260818210000_auto_editing_toggle_and_editor_delivery`,
+`20260819174054_post_edit_assets`, `20260820030443_remove_ultra_plan_and_editor_pool`,
+`20260820180000_editor_workflow_and_identity`, `20260822120000_batch_operation`,
+`20260822130000_discord_member_provisioning`,
+`20260823120000_community_opportunity_image_url`,
+`20260823180000_banner_dismissal_per_user`, `20260824200000_user_marketplace_profile`).
+They shipped on `main`, so they are ALREADY APPLIED in production and are **not** added to
+the pending list below — which is why the total moved and the pending set did not.
+
+⛔ **AND THREE OF THEM COLLIDE WITH PENDING V2 MIGRATIONS.** `editor_workflow_and_identity`,
+`batch_operation` and `discord_member_provisioning` unconditionally `CREATE TABLE` /
+`CREATE INDEX` / `ADD COLUMN` for objects that EARLIER-timestamped, still-pending V2
+migrations also create (`20260730010000_editor_marketplace`,
+`20260815100000_editor_org_applications`,
+`20260814120000_editor_self_signup_and_batch_operation`,
+`20260803090000_discord_member_provisioning`). `prisma migrate deploy` applies unapplied
+migrations in lexicographic order, so the pending V2 ones run AFTER production already has
+those objects and will fail with "already exists". This MUST be resolved (idempotent DDL,
+or a squash/baseline) before this branch is deployed. Pinned by
+`prisma/__tests__/migration-apply-order.adversarial.test.ts`.
+
+`prisma/migrations/` on this branch has **121** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
