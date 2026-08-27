@@ -21,6 +21,8 @@
  */
 import { PrismaClient, type Plan } from "@prisma/client";
 import bcrypt from "bcryptjs";
+import { getOrCreatePlatformOrg } from "../lib/platform-org";
+import { EDITOR_TEAM_ROLE } from "../lib/editor/session";
 
 const db = new PrismaClient();
 const url = process.env.DATABASE_URL ?? "";
@@ -33,7 +35,39 @@ const PASSWORD = process.env.PASSWORD ?? "ripple123";
 const RESET = process.env.RESET === "1";
 const hash = await bcrypt.hash(PASSWORD, 10);
 
-type Spec = { email: string; name: string; plan: Plan; admin?: boolean };
+type Spec = {
+  email: string;
+  name: string;
+  plan: Plan;
+  admin?: boolean;
+  /**
+   * Mint an `EDITOR` seat in the Ripple platform org — the SAME seat
+   * `ensurePlatformEditorSeat` (lib/editor/provisioning.ts) mints on approval.
+   *
+   * ⚠️ THE SEAT IS THE WHOLE OF EDITOR IDENTITY. `sessionIsEditor`
+   * (lib/editor/session.ts), the middleware confinement (middleware.ts) and
+   * `requireEditor` (lib/editor/auth.ts) all read `BrandTeamMember.role`, and
+   * nothing else. An account named "Ed the Editor" with no seat is not an
+   * editor — it is a plain creator, and this seed shipped exactly that.
+   *
+   * Owner, 2026-08-27, logged into this account: shown "Choose your plan" with
+   * Lite/Pro/Max and "You have posted all 5 of your free videos" — *"these
+   * plans are for creators"*. That was the whole chain, and every hop was the
+   * app working as designed on a NON-editor:
+   *   /editor  → middleware finds no editor seat → redirect /dashboard
+   *   /dashboard → a shell-FULL creator route, so `AppLayout` mounts `TrialGate`
+   *   TrialGate → /api/user/plan says `needsDecision` (the FREE-plan wall,
+   *               `needsFreePlanUpgrade` — NOT the 5-post trial; this account
+   *               has no trial and has posted nothing)
+   *             → router.replace("/pricing/decide")
+   *
+   * ⛔ `isCreatorEnabled` IS DELIBERATELY NOT SET. That flag lifts the
+   * middleware confinement so a dual-account editor also gets the creator
+   * surfaces — which would put this FREE account back on a creator page and
+   * back behind the very wall this fixes. A seed editor is a PURE editor.
+   */
+  editorSeat?: boolean;
+};
 
 // ULTRA is absent on purpose: the owner has ruled that tier must not exist.
 // FREE is still here only because it still exists in the schema today; it goes
@@ -44,7 +78,7 @@ const BASE: Spec[] = [
   { email: "pro@ripple.local", name: "Pro Creator", plan: "PRO" },
   { email: "max@ripple.local", name: "Max Creator", plan: "MAX" },
   { email: "admin@ripple.local", name: "Admin", plan: "ADMIN", admin: true },
-  { email: "editor@ripple.local", name: "Ed the Editor", plan: "FREE" },
+  { email: "editor@ripple.local", name: "Ed the Editor", plan: "FREE", editorSeat: true },
 ];
 
 const extra: Spec[] = (process.env.ADD ?? "")
@@ -61,7 +95,13 @@ const extra: Spec[] = (process.env.ADD ?? "")
     };
   });
 
-const rows: Array<{ email: string; plan: string; credits: string; state: string }> = [];
+const rows: Array<{
+  email: string;
+  plan: string;
+  credits: string;
+  seat: string;
+  state: string;
+}> = [];
 
 for (const a of [...BASE, ...extra]) {
   const existing = await db.user.findUnique({
@@ -92,6 +132,15 @@ for (const a of [...BASE, ...extra]) {
     select: { id: true, email: true, plan: true },
   });
 
+  if (a.editorSeat) {
+    const platformOrg = await getOrCreatePlatformOrg(db);
+    await db.brandTeamMember.upsert({
+      where: { brandId_userId: { brandId: platformOrg.id, userId: user.id } },
+      create: { brandId: platformOrg.id, userId: user.id, role: EDITOR_TEAM_ROLE },
+      update: { role: EDITOR_TEAM_ROLE },
+    });
+  }
+
   let credits = "";
   if (a.plan === "PRO" || a.plan === "MAX") {
     const grant = a.plan === "MAX" ? 500 : 250;
@@ -111,6 +160,7 @@ for (const a of [...BASE, ...extra]) {
     email: user.email,
     plan: String(user.plan),
     credits,
+    seat: a.editorSeat ? "EDITOR" : "",
     state: existing ? "updated" : "created",
   });
 }
