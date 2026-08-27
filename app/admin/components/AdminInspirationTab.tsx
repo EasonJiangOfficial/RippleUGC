@@ -503,7 +503,7 @@ function NichesView({
 
       {/* List */}
       {niches.length === 0 ? (
-        <p className="text-sm text-themed-dim py-6 text-center">
+        <p className="text-sm text-themed-muted py-6 text-center">
           No niches yet. Add one above.
         </p>
       ) : (
@@ -1152,7 +1152,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
             <span>{addError}</span>
           </p>
         )}
-        <p className="text-label text-themed-dim">
+        <p className="text-label text-themed-muted">
           The creator does NOT need a Ripple account. Scraping runs in the
           background and may take a couple minutes. Refresh the list to see
           updated status.
@@ -1272,7 +1272,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
           <RippleLoader variant="drop" className="absolute" />
         </div>
       ) : creators.length === 0 ? (
-        <p className="text-sm text-themed-dim py-6 text-center">
+        <p className="text-sm text-themed-muted py-6 text-center">
           No creators yet. Add one above by URL or @handle.
         </p>
       ) : (() => {
@@ -1281,7 +1281,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
             : creators;
           if (visible.length === 0) {
             return (
-              <p className="text-sm text-themed-dim py-6 text-center">
+              <p className="text-sm text-themed-muted py-6 text-center">
                 No popular creators right now. Uncheck &ldquo;Popular only&rdquo; to
                 browse all scraped creators, or add one above.
               </p>
@@ -2527,7 +2527,7 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
         )}
       </div>
 
-      <p className="text-label leading-relaxed text-themed-dim">
+      <p className="text-label leading-relaxed text-themed-muted">
         This happens by itself once a day. The button just makes it happen now,
         which is worth it right after you add or approve creators. You can only
         press it once a minute. Everything else (transcribing new videos,
@@ -2572,7 +2572,7 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
                 </span>
               )}
             </div>
-            <p className="text-label text-themed-dim">
+            <p className="text-label text-themed-muted">
               Some scraped videos lose their playable file link. This re-fetches
               them; the ones whose posts were deleted get marked so we stop
               retrying. Nothing else runs this automatically.
@@ -2613,7 +2613,7 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
                 </span>
               )}
             </div>
-            <p className="text-label text-themed-dim">
+            <p className="text-label text-themed-muted">
               Copies a niche&apos;s popular-creator videos into the searchable
               trends index, so the AI assistant can quote them. Safe to run
               again: duplicates are skipped.
