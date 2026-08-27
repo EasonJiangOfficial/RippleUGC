@@ -249,7 +249,7 @@ describe("the first-run checklist never asks for something that cannot be done",
       />,
     );
     expect(
-      screen.getByRole("button", { name: /Set up a campaign/i }),
+      screen.getByRole("button", { name: /Set up a UGC deal/i }),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /Connect account/i }),

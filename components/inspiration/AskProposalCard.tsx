@@ -652,7 +652,15 @@ export function AskProposalCard({
   }
 
   return (
-    <div className="rounded-xl border border-themed surface-secondary p-3.5">
+    // `ask-proposal-card` / `ask-proposal-confirm` below are the two hooks
+    // `__tests__/AskPanel-proposal-marker` uses to prove the [[ripple-proposal]]
+    // marker is stripped from the prose AND summons this card. Production's
+    // rebuild of this component dropped them (the marker guard shipped on the
+    // V2 branch, against the older card); they are test hooks only.
+    <div
+      data-testid="ask-proposal-card"
+      className="rounded-xl border border-themed surface-secondary p-3.5"
+    >
       <p className="flex items-center gap-2 text-sm font-medium text-themed">
         <Sparkles className="h-4 w-4 text-themed-dim" aria-hidden />
         Add {count} {count === 1 ? "row" : "rows"} to your planner
@@ -816,6 +824,7 @@ export function AskProposalCard({
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
         <button
           type="button"
+          data-testid="ask-proposal-confirm"
           onClick={() => void confirm()}
           disabled={confirming || count === 0 || Boolean(data.blocked)}
           className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-[var(--color-primary)] px-3.5 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"

@@ -55,6 +55,11 @@ vi.mock("@/components/ImpersonationBanner", () => ({
   useImpersonation: () => ({ readOnly: false }),
 }));
 
+/** An ISO timestamp `n` days before now — see the note at its call site. */
+function daysAgo(n: number): string {
+  return new Date(Date.now() - n * 86_400_000).toISOString();
+}
+
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
 });
@@ -123,9 +128,15 @@ describe("Q17 — the three performance states, never conflated", () => {
           id: "pp-1",
           platform: "TIKTOK",
           username: "nova",
+          // RELATIVE, not two fixed dates. `ViewsOverTimeChart` opens on its
+          // 30d range and DROPS points older than `subDays(new Date(), 30)`,
+          // so the literals that used to sit here (2026-07-28 / 2026-07-30)
+          // silently became one point once the wall clock passed 2026-08-27
+          // and this case failed on `data-points` for a reason that has
+          // nothing to do with the panel. Days ago, so it can never age out.
           points: [
-            { capturedAt: "2026-07-28T00:00:00.000Z", views: 120 },
-            { capturedAt: "2026-07-30T00:00:00.000Z", views: 980 },
+            { capturedAt: daysAgo(3), views: 120 },
+            { capturedAt: daysAgo(1), views: 980 },
           ],
         },
       ],

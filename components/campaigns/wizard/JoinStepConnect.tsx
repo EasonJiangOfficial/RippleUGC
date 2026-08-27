@@ -909,25 +909,80 @@ export function JoinStepConnect({
               </div>
               <h3 className="font-semibold text-themed">{title}</h3>
             </div>
-            {linked.length > 0 && (
+            {/* Only ever claims what the commit will actually do. The old chip
+                said "Connected" whenever the creator owned ANY account on this
+                platform — including ones posting for other deals — which
+                read as "attached to this deal" and was never true. */}
+            {picked.length > 0 && (
               <span className="flex items-center gap-1 text-xs text-[var(--color-success)] font-medium">
-                <CheckCircle2 className="h-3.5 w-3.5" /> Connected
+                <CheckCircle2 className="h-3.5 w-3.5" /> Attaches on finish
               </span>
             )}
           </div>
           <div className="flex-1 space-y-2">
-            {linked.map((a) => (
-              <div
-                key={a.id}
-                className="p-3 rounded-xl surface-secondary border border-themed flex items-center gap-2"
-              >
-                <div className="w-1.5 h-1.5 rounded-full bg-[var(--color-success)]" />
-                <span className="text-sm text-themed-muted">{formatHandle(a.username)}</span>
-              </div>
-            ))}
+            {linked.map((a) => {
+              const boundElsewhere = a.campaignId !== null;
+              const isPicked = selectedIds.has(a.id);
+              if (boundElsewhere) {
+                return (
+                  <div
+                    key={a.id}
+                    data-testid={`account-in-use-${a.id}`}
+                    className="p-3 rounded-xl surface-secondary border border-themed flex flex-wrap items-center gap-x-2 gap-y-1 opacity-70"
+                  >
+                    <div className="w-1.5 h-1.5 rounded-full bg-[var(--glass-text-dim)]" />
+                    <span className="text-sm text-themed-muted">
+                      {formatHandle(a.username)}
+                    </span>
+                    <span className="ml-auto text-xs text-themed-dim">
+                      On {a.campaignName ?? "another deal"}
+                    </span>
+                  </div>
+                );
+              }
+              return (
+                <button
+                  key={a.id}
+                  type="button"
+                  role="checkbox"
+                  aria-checked={isPicked}
+                  onClick={() => toggleAccount(a)}
+                  className={`w-full p-3 rounded-xl surface-secondary border text-left flex flex-wrap items-center gap-x-2 gap-y-1 transition-colors ${
+                    isPicked
+                      ? "border-[var(--color-success)]"
+                      : "border-themed hover:border-[var(--border-strong)]"
+                  }`}
+                >
+                  <div
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      isPicked
+                        ? "bg-[var(--color-success)]"
+                        : "bg-[var(--glass-text-dim)]"
+                    }`}
+                  />
+                  <span className="text-sm text-themed-muted">
+                    {formatHandle(a.username)}
+                  </span>
+                  {/* Deliberately NOT the same string as the card chip above:
+                      the chip is the platform's verdict, this is one row's
+                      state, and two identical labels made "which of these four
+                      is actually going to attach?" unanswerable at a glance —
+                      the original complaint. */}
+                  <span className="ml-auto text-xs text-themed-dim">
+                    {isPicked ? "Will attach" : "Use here"}
+                  </span>
+                </button>
+              );
+            })}
             {linked.length === 0 && !busy && (
               <p className="text-sm text-themed-dim">
                 Connect the {title} account this UGC deal posts from.
+              </p>
+            )}
+            {linked.length > 0 && inUse.length === linked.length && !busy && (
+              <p className="text-sm text-themed-dim">
+                Every {title} account you have is already posting for another
+                deal. Connect another one to use it here.
               </p>
             )}
             {busy && (
@@ -960,7 +1015,7 @@ export function JoinStepConnect({
         icon={Share2}
         kicker="Step 6"
         title="Connect accounts"
-        sub="Link the accounts this UGC deal posts from. Connect now and they attach to your UGC deal the moment you finish, or skip and connect later."
+        sub="Pick which of your accounts this deal posts from, or connect a new one. Only the accounts you pick here attach when you finish. Anything already posting for another deal stays where it is."
       />
 
       {errorMsg && (
@@ -1005,8 +1060,9 @@ export function JoinStepConnect({
       </div>
 
       <p className="mt-4 text-xs text-themed-dim">
-        Connecting is optional. You can add or remove accounts anytime later
-        from the UGC deal page.
+        Picking is optional: you can add or remove accounts anytime later from
+        the UGC deal page. Nothing here is attached until you finish, and an
+        account posting for another deal is never moved.
       </p>
 
       {/* While a desktop-popup connect is in flight the opener stays

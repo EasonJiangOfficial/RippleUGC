@@ -276,12 +276,17 @@ describe("OrgCreatorsRoster · every card row wraps or ellipses, never clips", (
 
   it("ellipses a long deal chip inside the card instead of overflowing it", () => {
     renderRoster();
-    const chipText = screen.getByText(`${LONG_CAMPAIGN}: ${LONG_BRAND}`);
+    // EM DASH, not a colon. The V2 de-dash sweep (546d3b3fb, 2026-08-13) turned
+    // this chip's separator into ": ", and a063d855f (2026-08-26) deliberately
+    // restored the em dash while repairing this same catchup merge — that is
+    // the newest ruling on this string. The assertion is unchanged; only the
+    // separator moved.
+    const chipText = screen.getByText(`${LONG_CAMPAIGN} — ${LONG_BRAND}`);
     expect(tokens(chipText).has("truncate")).toBe(true);
     expect(tokens(chipText).has("min-w-0")).toBe(true);
     // The full value stays reachable on hover, since the visible text is cut.
     expect(chipText.parentElement!.getAttribute("title")).toBe(
-      `${LONG_CAMPAIGN}: ${LONG_BRAND}`,
+      `${LONG_CAMPAIGN} — ${LONG_BRAND}`,
     );
   });
 

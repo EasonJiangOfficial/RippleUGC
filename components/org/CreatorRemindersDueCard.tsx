@@ -182,7 +182,7 @@ export function CreatorRemindersDueCard({
         <BellRing className="h-4 w-4 text-[var(--color-primary)]" aria-hidden="true" />
         <span className="text-sm font-semibold text-themed">Check in on</span>
         <span
-          aria-label={`${reminders.length} reminders due`}
+          aria-label={`${reminders.length} reminders`}
           className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[var(--color-primary)] px-1 text-[10px] font-bold text-[var(--color-primary-foreground)]"
         >
           {reminders.length > 99 ? "99+" : reminders.length}

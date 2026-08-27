@@ -12,7 +12,7 @@
  * list that used to sit under the name is gone, because a creator with seven
  * connected accounts stacked seven @handle lines per row. `entry.accounts` is
  * carried by the payload and rendered by nobody here; `entry.image` IS
- * rendered, through the shared `components/ui/Avatar` plate. Rank #1 carries
+ * rendered, through the shared `components/ui/UserAvatar` frame. Rank #1 carries
  * the gold "top" chip; #2/#3 (and the rest) are neutral numbered chips. Long
  * lists collapse to `pageSize` rows (~15) with a "Show more" expander — purely
  * client-side, the caller already holds the full roster.
@@ -31,7 +31,6 @@
  * getting impersonation. Money- and email-free by type.
  */
 import { useState } from "react";
-import { Avatar } from "@/components/ui/Avatar";
 import {
   RankBadge,
   ViewAsButton,

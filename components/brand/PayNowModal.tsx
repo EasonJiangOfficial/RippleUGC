@@ -1,7 +1,7 @@
 "use client";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import Link from "next/link";
 import {
@@ -147,6 +147,9 @@ export const PayNowModal = ({ payment, onClose, onPaid, kind = "PAYMENT" }: PayN
   const toast = useToast();
   const [state, setState] = useState<ModalState>({ kind: "loading" });
   const [remindLoading, setRemindLoading] = useState(false);
+  // Guards the double-click: `remindLoading` is state, so a second click in the
+  // same tick still reads the stale `false`. A ref flips synchronously.
+  const remindInFlightRef = useRef(false);
   const armTimeout = useUnmountSafeTimeout();
 
   const loadData = useCallback(async (target: PayNowPaymentRecord) => {
@@ -233,13 +236,45 @@ export const PayNowModal = ({ payment, onClose, onPaid, kind = "PAYMENT" }: PayN
     onClose();
   };
 
-  const handleRemindCreator = () => {
+  /**
+   * A REAL send, not a 400ms fake. This button used to be a `setTimeout` that
+   * toasted "Reminder sent" and posted nothing — the creator was never
+   * reminded, and the brand had no way to tell. It POSTs
+   * `/api/brand/payments/:id/remind` (which dedupes server-side and reports it
+   * back), and refuses up-front in the two cases the route cannot serve:
+   * a detached payment with no creator, and one that is already paid.
+   */
+  const handleRemindCreator = async () => {
+    if (!payment || remindInFlightRef.current) return;
+    if (!payment.creatorId || !payment.creator) {
+      toast.error("This payment has no creator to remind.");
+      return;
+    }
+    if (payment.status === "SENT" || payment.status === "CONFIRMED") {
+      toast.error("This payment is already paid.");
+      return;
+    }
+    remindInFlightRef.current = true;
     setRemindLoading(true);
-    // TODO: wire to real notification endpoint — stub for now
-    armTimeout(() => {
-      toast.success("Reminder sent");
+    try {
+      const res = await fetch(`/api/brand/payments/${payment.id}/remind`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind }),
+      });
+      const body = (await res.json().catch(() => null)) as
+        | { error?: string; deduped?: boolean }
+        | null;
+      if (!res.ok) {
+        throw new Error(body?.error ?? "Couldn't send reminder");
+      }
+      toast.success(body?.deduped ? "Reminder already sent" : "Reminder sent");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Couldn't send reminder");
+    } finally {
+      remindInFlightRef.current = false;
       setRemindLoading(false);
-    }, 400);
+    }
   };
 
   const handleSend = async () => {
@@ -275,7 +310,7 @@ export const PayNowModal = ({ payment, onClose, onPaid, kind = "PAYMENT" }: PayN
       if (body?.reconciling === true) {
         setState({ kind: "reconciling", method });
         toast.info(
-          `Sent to ${method === "PAYPAL" ? "PayPal" : "Wise"} — confirming payout`,
+          `Sent to ${method === "PAYPAL" ? "PayPal" : "Wise"}, confirming payout`,
         );
         armTimeout(() => {
           onPaid();
@@ -732,7 +767,7 @@ function ReconcilingBody({ method }: { method: "PAYPAL" | "WISE" }) {
         <Clock className="h-7 w-7" />
       </motion.div>
       <p className="text-sm font-medium text-themed">
-        Sent to {rail} — confirming
+        Sent to {rail}, confirming
       </p>
       <p className="mt-1 max-w-xs text-center text-xs text-themed-muted">
         This payout is being reconciled. We&apos;ll confirm it once {rail} reports the

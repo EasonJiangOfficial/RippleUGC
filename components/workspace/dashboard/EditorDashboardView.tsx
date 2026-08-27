@@ -85,6 +85,9 @@ interface EditorReleaseStats {
 
 type EditorDashboardData = EditorDashboardResponse & {
   releaseStats?: EditorReleaseStats;
+  /** Cents earned in the SELECTED period — GET /api/editor/dashboard and
+   *  GET /api/editor/performance both return it. Drives the "Earned" tile. */
+  earnedCentsForPeriod?: number;
 };
 
 function formatAvgRevisions(value: number | null | undefined): string {
@@ -154,6 +157,13 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
   const [students, setStudents] = useState<EditorStudent[] | null>(null);
   const [hasOrgRelationship, setHasOrgRelationship] = useState(
     initialData?.hasOrgRelationship ?? false,
+  );
+  // NOT "30d" — this is whatever `period` is currently selected (7d/30d/90d).
+  // A prior version hardcoded the tile label to "Earned (30d)" while the VALUE
+  // correctly followed the selector, so a 7-day or 90-day figure rendered
+  // under a false "30d" label (caught in independent review).
+  const [earnedCentsForPeriod, setEarnedCentsForPeriod] = useState(
+    initialData?.earnedCentsForPeriod ?? 0,
   );
   const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState<string | null>(null);
@@ -239,6 +249,7 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
       setHasOrgRelationship(
         dash.hasOrgRelationship ?? videosData.hasOrgRelationship ?? false,
       );
+      setEarnedCentsForPeriod(dash.earnedCentsForPeriod ?? 0);
     } catch (e) {
       if (isStale()) return;
       setError(e instanceof Error ? e.message : "Something went wrong");
@@ -284,10 +295,24 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
         icon: CheckCircle2,
         colorClass: "text-[var(--color-success)]",
       },
+      // Every other tile is throughput; this is the one money figure an editor
+      // actually cares about, over the same window as the rest of the band.
+      // The label follows `period` (7d/30d/90d) and is NEVER hardcoded, because
+      // the VALUE already does (fetched with `?period=${period}`) — a fixed
+      // "30d" label lying about a 7- or 90-day figure is the exact bug review
+      // caught. `formatCredits` (1 credit = $1.00) rather than a second
+      // formatter. Dropped by the v2/catchup merge, which left its `DollarSign`
+      // and `formatCredits` imports behind unused.
+      {
+        label: withPeriod("Earned", period),
+        value: `$${formatCredits(earnedCentsForPeriod)}`,
+        icon: DollarSign,
+      },
     ];
-  }, [dashboard, hasOrgRelationship]);
+  }, [dashboard, hasOrgRelationship, earnedCentsForPeriod, period]);
 
-  const overviewColumns: 6 | 7 = overviewTiles.length === 7 ? 7 : 6;
+  // 7 or 8 tiles depending on the org gate (the Earned tile is unconditional).
+  const overviewColumns: 7 | 8 = overviewTiles.length === 8 ? 8 : 7;
 
   const activity = dashboard?.activity ?? [];
   const activityPageCount = Math.max(1, Math.ceil(activity.length / ACTIVITY_PAGE_SIZE));

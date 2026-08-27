@@ -40,14 +40,27 @@ export function AccountStatusIndicator({
   return (
     <div className="flex items-center gap-2">
       <div
-        className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-[var(--color-danger)]" : "bg-[var(--color-success)]"}`}
+        className={`w-1.5 h-1.5 rounded-full ${
+          !partnerManaged && expired
+            ? "bg-[var(--color-danger)]"
+            : "bg-[var(--color-success)]"
+        }`}
       />
       <span className="text-sm text-themed-muted">{usernameLabel}</span>
-      {expired && (
-        <div className="flex items-center gap-1 text-xs text-[var(--color-danger)]">
-          <ShieldAlert className="w-3 h-3" />
-          {reconnectBadgeLabel(provider)}
-        </div>
+      {/* A PARTNER handle is run by the Ripple team, not the creator: there is
+          no credential of theirs to expire and no reconnect they could do, so
+          `expired` is never surfaced on one. */}
+      {partnerManaged ? (
+        <span className="text-xs text-themed-muted">
+          Managed by the Ripple team
+        </span>
+      ) : (
+        expired && (
+          <div className="flex items-center gap-1 text-xs text-[var(--color-danger)]">
+            <ShieldAlert className="w-3 h-3" />
+            {reconnectBadgeLabel(provider)}
+          </div>
+        )
       )}
     </div>
   );

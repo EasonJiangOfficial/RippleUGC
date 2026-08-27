@@ -19,6 +19,7 @@ import {
   LogOut,
   Settings,
   CreditCard,
+  LifeBuoy,
   DollarSign,
   // Zap, // (hidden: auto-warmup feature disabled in UI — Engagement nav removed)
   ChevronUp,
@@ -48,6 +49,7 @@ import {
   // `ReferenceError: Film is not defined` at IMPORT time, which takes the whole
   // app shell down, not just one nav row.
   Film,
+  Scissors,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
@@ -63,6 +65,8 @@ import {
   resolveHomeWorkspace,
 } from "@/lib/team/workspace";
 import { toggleCreatorAccount } from "@/lib/creator/toggle-account";
+import { PLAN_BILLING_HREF } from "@/lib/plan/refusal-action";
+import { applyLiteEditingLock } from "@/lib/editor/lite-editing-lock";
 import { useToast } from "@/lib/toast-context";
 import { useUnreadAlerts } from "@/components/alerts/useUnreadAlerts";
 import { JoinDiscordCard } from "@/components/layout/JoinDiscordCard";
@@ -86,6 +90,22 @@ import {
   viewerStaffRoleFromMemberships,
 } from "@/lib/org/staff-role-visibility";
 import { CreatorProgramNav } from "@/components/layout/CreatorProgramNav";
+
+/**
+ * The plans that HAVE somewhere to upgrade to, and therefore get the sidebar
+ * upgrade entry. Ascending order matches `PLAN_TIERS` (lib/plan-tiers.ts).
+ *
+ * MAX and ADMIN are absent ON PURPOSE. MAX is the top billable tier and ADMIN
+ * is not a billing tier at all, so an "Upgrade" link on either is a permanent
+ * dead end — worse than no link, because it advertises something that does not
+ * exist. A NEW tier above MAX would have to be added here deliberately; that is
+ * the intended failure mode (no link) rather than a wrong link.
+ *
+ * `string[]` rather than `PlanTier[]` because `PlanData.plan` is the raw
+ * `/api/user/plan` payload, which is a string — including the ULTRA tombstone,
+ * which correctly matches nothing here.
+ */
+const UPGRADEABLE_PLANS: readonly string[] = ["FREE", "LITE", "PRO"];
 
 type CreatorNavItem = {
   name: string;
@@ -129,6 +149,26 @@ const creatorCoreNavigation: CreatorNavItem[] = [
   // (was third, after Analytics) — order-only swap, route/icon/proOnly gate
   // and the onboarding-lock condition below are unchanged for both items.
   { name: "Inspiration", href: "/inspiration", icon: Sparkles, proOnly: true },
+  // ═══ AUTO-EDITING's "Editing" row — the /auto-edit deliveries library ═════
+  // Owner, 2026-08-08: editing has no page of its own; requests are RAISED from
+  // the composer's Plan path and the planner row slideout. That STILL STANDS —
+  // nothing here adds a second raise surface. Owner, 2026-08-14 asked for what
+  // a per-row slideout can never be: *"add a editing page too showing all
+  // things editing in que… for the creator side, all the jobs htey sent out,
+  // the finished ones, ect"*. So this is an ADDITIVE list view over the same
+  // rows, including standalone jobs that sit on no planner row at all.
+  //
+  // ⚠️ POINTS AT `/auto-edit`, THE REAL PAGE. This is the AUTO-editing
+  // deliveries library — a different surface from the human-editor queue row
+  // (`editingNavItem` below), which is server-gated on having an assigned
+  // editor.
+  //
+  // ⚠️ DELIBERATELY NOT `proOnly`. `proOnly` HIDES the item and is filtered by
+  // `hasSoftwareFeatureAccess`, which EXCLUDES a trial-funded account —
+  // auto-editing is one of the trial's promised capabilities. LITE still SEES
+  // the row (owner 2026-08-17: grey it, do not hide) via `applyLiteEditingLock`
+  // once the plan loads.
+  { name: "Editing", href: "/auto-edit", icon: Scissors },
   // Owner 2026-08-24: *"rename dashboard to analytics"*. The label read
   // "Analytics" once before and was changed to "Dashboard" because /analytics
   // 404'd; that half is now fixed too — app/analytics/page.tsx redirects here,
@@ -332,6 +372,8 @@ interface PlanData {
   plan: string;
   planExpiresAt?: string | null;
   trialUser?: boolean;
+  /** Every SOLD tier including LITE — see `hasSoftwareFeatureAccess` below. */
+  softwareFeaturesAvailable?: boolean;
   trial?: {
     isTrialing: boolean;
     trialExpired: boolean;
@@ -553,6 +595,15 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     planData.plan === "MAX" ||
     planData.plan === "ADMIN" ||
     Boolean(planData.trial?.isTrialing);
+  // ⚠️ SEPARATE FROM `hasProAccess` ABOVE, ON PURPOSE (owner, 2026-08-15:
+  // "give LITE everything except boosted"). The SOFTWARE feature set —
+  // inspiration library, research agent, Drive batch import, auto-editing — is
+  // sold on every paid tier INCLUDING LITE, while `hasProAccess` is the
+  // narrower PRO/MAX/ADMIN tier test. Gating a `proOnly` nav row on
+  // `hasProAccess` greys the row out for a paying LITE subscriber whom the
+  // server would happily serve. `/api/user/plan` carries the field (see
+  // lib/plan.ts `softwareFeaturesAvailable`).
+  const hasSoftwareFeatureAccess = Boolean(planData.softwareFeaturesAvailable);
   // Coach-ONLY nav (provisioned coaching accounts with no creator life): the
   // org workspace nav everywhere — the org IS their home. The flavor pick is
   // the SAME deterministic home rule as the /login landing
@@ -615,11 +666,11 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     toast.success(
       result.sessionRefreshed
         ? placedOnMax
-          ? "Creator account added — you're on the MAX plan. Your creator tools are now in the sidebar."
-          : "Creator account added — your creator tools are now in the sidebar."
+          ? "Creator account added. You're on the MAX plan. Your creator tools are now in the sidebar."
+          : "Creator account added. Your creator tools are now in the sidebar."
         : placedOnMax
-          ? "Creator account added — you're on the MAX plan. It may take a few minutes to appear."
-          : "Creator account added — it may take a few minutes to appear.",
+          ? "Creator account added. You're on the MAX plan. It may take a few minutes to appear."
+          : "Creator account added. It may take a few minutes to appear.",
     );
   };
 
@@ -633,8 +684,11 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     // per-session item must not mutate a module-level constant.
     ...(showEditingNav ? [editingNavItem] : []),
   ]
-    .filter((item) => !item.proOnly || hasProAccess)
-    .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps, creatorRoadmap?.navRules));
+    .filter((item) => !item.proOnly || hasSoftwareFeatureAccess)
+    .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps, creatorRoadmap?.navRules))
+    // Auto-editing's plan gate: LITE/FREE keep the row but it is greyed and
+    // unclickable (owner 2026-08-17). A no-op for every other href.
+    .map((item) => applyLiteEditingLock(item, planData.plan, planLoaded));
 
   // Referrals (account-dropdown item, see referralsNavItem above): same
   // onboarding-roadmap gate ("plan" step, NAV_RULES["/referrals"]) the old nav
@@ -1082,7 +1136,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                             e.preventDefault();
                             // Hover has the native title tooltip; click/tap gets an
                             // explicit "what unlocks this" popup (mobile has no hover).
-                            toast.info(`${item.name} — ${lockReason}`);
+                            toast.info(`${item.name}: ${lockReason}`);
                           }
                         : onNavigate
                     }
@@ -1090,7 +1144,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                     title={locked ? lockReason : undefined}
                     aria-label={
                       locked
-                        ? `${item.name} — ${lockReason}`
+                        ? `${item.name}: ${lockReason}`
                         : collapsed
                           ? item.name
                           : undefined
@@ -1276,23 +1330,47 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
       {/* Plan CTAs — hidden in the icon rail (no room for the promo cards). */}
       {!collapsed && (
       <>
-      {/* Upgrade to Pro — only for genuine FREE creators. Trial users are on
-          MAX (effectivePlan) and get the "Stay Max" trial block below; expired
-          users get the "Choose your plan" block. Showing "Upgrade to Pro" to a
-          MAX trial user would contradict the trial CTA. Suppressed while the
-          org-workspace (coach) nav is active — coaching is an org-side role
-          with no plan, so creator plan CTAs would only confuse. */}
-      {!isBrand && !coachOnlyNav && userPlan === "FREE" && !isTrialUser && !trialExpired && (
+      {/* Upgrade — for any creator who HAS somewhere to upgrade TO, labelled
+          with the plan they are actually on (owner: "in their app they should
+          see on the sidebar an option to upgrade").
+
+          WHY IT IS NOT `userPlan === "FREE"` ANY MORE. The V2 launch migration
+          (prisma/migrations/20260814120000_v2_all_users_to_lite) moves every
+          non-paying account to LITE, so a FREE-only gate renders this for
+          almost nobody the day V2 ships.
+
+          VISIBILITY IS {@link UPGRADEABLE_PLANS} — FREE, LITE, PRO. MAX and
+          ADMIN are deliberately absent: a permanent dead "Upgrade" link on a
+          top-tier account is worse than no link. `planLoaded` is required
+          because `planData` defaults to FREE and this now PRINTS the plan — an
+          unloaded render would state a plan the user is not on.
+
+          Trial/expired/expiring users keep their own, more specific blocks
+          below ("Stay Max", "Choose your plan", "Regain Pro"); a second generic
+          upgrade CTA alongside one of those would contradict it. Suppressed
+          while the org-workspace (coach) nav is active — coaching is an
+          org-side role with no plan. */}
+      {!isBrand &&
+        !coachOnlyNav &&
+        planLoaded &&
+        !isTrialUser &&
+        !trialExpired &&
+        !isExpiring &&
+        UPGRADEABLE_PLANS.includes(userPlan) && (
         <div className="mx-3 mb-3">
+          <p className="mb-2 text-label font-medium text-themed-dim">
+            Current plan · {userPlan}
+          </p>
           {/* GHOST, not filled. Spec §6: one filled accent element per view,
               and the page's own primary action owns it — a permanently filled
               blue button in the chrome would out-shout every page it frames. */}
           <Link
             href="/pricing"
+            data-testid="sidebar-upgrade"
             className="flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-primary-tint bg-primary-tint px-3 py-2 text-control font-medium text-[var(--color-primary)] transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] lg:min-h-0"
           >
             <Sparkles className="h-3.5 w-3.5" />
-            Upgrade to Pro
+            Upgrade
           </Link>
         </div>
       )}
@@ -1401,6 +1479,33 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                 <Settings className="h-4 w-4" />
                 Settings
               </Link>
+              {/* Billing — `/billing` is the real plan page (billed amount,
+                  yearly↔monthly, portal). Checkout already refuses a downgrade
+                  with `nextHref: PLAN_BILLING_HREF`, so without this item a
+                  customer sent there had no way back to it in-app. Same
+                  element, classes and dismiss handler as Settings above: the
+                  menu is EXTENDED, never restyled. */}
+              <Link
+                href={PLAN_BILLING_HREF}
+                onClick={() => setMenuOpen(false)}
+                className="flex min-h-11 items-center gap-2.5 rounded-md px-2.5 py-2 text-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed lg:min-h-0"
+              >
+                <CreditCard className="h-4 w-4" />
+                Billing
+              </Link>
+              {/* Support (owner 2026-08-15): "in the menu that pops up if
+                  someone clicks the name in the nav bar should be a support
+                  page with faqs on what to do". Ungated on purpose: every role
+                  and plan can need help, and the page's Discord routing already
+                  handles the not-yet-linked case itself. */}
+              <Link
+                href="/support"
+                onClick={() => setMenuOpen(false)}
+                className="flex min-h-11 items-center gap-2.5 rounded-md px-2.5 py-2 text-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed lg:min-h-0"
+              >
+                <LifeBuoy className="h-4 w-4" />
+                Support
+              </Link>
               {showReferralsInMenu && referralsMenuItem && (
                 <Link
                   href={referralsMenuItem.locked ? "#" : referralsMenuItem.href}
@@ -1412,7 +1517,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                           // explicit "what unlocks this" popup (mobile has no
                           // hover) — same pattern as the locked nav items above.
                           toast.info(
-                            `${referralsMenuItem.name} — ${referralsMenuItem.lockReason ?? "Locked"}`,
+                            `${referralsMenuItem.name}: ${referralsMenuItem.lockReason ?? "Locked"}`,
                           );
                         }
                       : () => setMenuOpen(false)
