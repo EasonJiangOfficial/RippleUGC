@@ -73,7 +73,14 @@ vi.mock("@/lib/storage", () => ({
   deleteStorageObject: vi.fn(),
   getPublicUrl: vi.fn(),
 }));
-vi.mock("@/lib/plan", () => ({ canCreatePost: vi.fn(), EFFECTIVE_PLAN_SELECT: {} }));
+// PARTIAL. The route resolves the caller's EFFECTIVE plan now, and a
+// whole-module factory carrying two exports made every case 500 on a missing
+// `effectivePlan` before the editor hold — this file's actual subject — was
+// ever reached. Only `canCreatePost` stays pinned; everything else is real.
+vi.mock("@/lib/plan", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/plan")>()),
+  canCreatePost: vi.fn(),
+}));
 vi.mock("@/lib/approval/gate", () => ({ postNeedsApproval: vi.fn(() => false) }));
 vi.mock("@/lib/messaging", () => ({
   notifyApprovalRequest: vi.fn(async () => ({ sent: [], skipped: [], failed: [] })),

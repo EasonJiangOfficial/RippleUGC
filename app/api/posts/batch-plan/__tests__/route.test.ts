@@ -52,8 +52,29 @@ vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: async () => ({ allowed: true }),
 }));
 vi.mock("@/lib/feature-flags", () => ({ PLANNER_OPTIMISTIC_DRAFTS: true }));
-vi.mock("@/lib/plan", () => ({
-  remainingPostsToday: vi.fn(async () => store.remaining),
+/**
+ * ⚠️ `remainingPostsToday` ANSWERS AN ALLOWANCE OBJECT, NOT A SCALAR.
+ *
+ * On production it answered `number | null` and the route read it straight.
+ * `lib/plan.ts` now answers a `DailyPostAllowance` (`{limit, usedToday,
+ * remaining}`) and the route adapts it through `batchGateRemaining` — which is
+ * what turns an UNCAPPED plan's `Infinity` into the gate's `null`. `Infinity`
+ * is not `null`, and passing it straight through is how an uncapped plan gets
+ * quoted a finite cap.
+ *
+ * `store.remaining` keeps this file's original vocabulary (`null` = uncapped, a
+ * number = that many left) and is widened to the real shape here, so no case
+ * below changed meaning. `batchGateRemaining` is kept REAL via importOriginal
+ * rather than re-stated, so the day-cap cases cannot pass against a second copy
+ * of the rule they exist to pin.
+ */
+vi.mock("@/lib/plan", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/plan")>()),
+  remainingPostsToday: vi.fn(async () =>
+    store.remaining === null
+      ? { limit: Infinity, usedToday: 0, remaining: Infinity }
+      : { limit: store.remaining, usedToday: 0, remaining: store.remaining },
+  ),
 }));
 
 /**
