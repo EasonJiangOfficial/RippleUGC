@@ -44,10 +44,6 @@ import { CreatorTracker } from "@/components/org/CreatorTracker";
 import { CreatorsSectionHeader } from "@/components/org/CreatorsSectionHeader";
 import type { TrackerPhasePayload } from "@/lib/org/tracker";
 import type { OrgRosterCreator } from "@/lib/org/roster-row";
-import { motion } from "framer-motion";
-import { Eye, Video } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
-import { fmtCompact } from "@/components/leaderboard/format";
 
 /**
  * The roster row is the SHARED contract now (lib/org/roster-row.ts) — the SAME
@@ -256,36 +252,25 @@ export default function CommunityCreatorsPage() {
     }
   }, [pendingRemove, removingId, creators, toast, load]);
 
-  // Summary bar — Total Earnings intentionally DROPPED (CR-8). Money-free.
-  const stats = [
-    { label: "Creators", value: String(creators.length), icon: Users, color: "text-themed-dim" },
-    {
-      label: "Total Videos",
-      value: fmtCompact(creators.reduce((s, c) => s + c.videoCount, 0)),
-      icon: Video,
-      color: "text-themed-dim",
-    },
-    {
-      label: "Total Views",
-      value: fmtCompact(creators.reduce((s, c) => s + c.totalViews, 0)),
-      icon: Eye,
-      color: "text-themed-dim",
-    },
-  ];
-
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-heading-3 text-themed">
-          Your{" "}
-          <span className="text-themed-muted">
-            creators
-          </span>
-        </h1>
-        <p className="mt-1 text-sm text-themed-muted">
-          Every creator in your community, aggregated across all their brands.
-        </p>
-      </div>
+    <div className="space-y-12">
+      <PageHeader
+        title="Your creators"
+        description="Every creator in your community, aggregated across all their brands."
+      />
+
+      {/* Hero KPI band — the SAME component /brand/creators renders
+          (components/org/OrgCreatorsKpiRow), in the SAME place: directly under
+          the H1, ABOVE the invite surface. This page used to hand-roll its own
+          three tiles BELOW the invite card, under a different first label
+          ("Creators") and a different formatter, so the two sides opened
+          differently for no product reason.
+
+          MONEY-FREE (CR-8): `showEarnings` is deliberately NOT passed, which is
+          the SAME opt-in the roster below withholds — one flag, not two. The
+          band therefore renders the money-free subset (Total Creators / Total
+          Videos / Total Views) and cannot grow a "Total Paid" tile here. */}
+      <OrgCreatorsKpiRow creators={creators} />
 
       {/* Invite creators — code + link + email, plus the sent-invites list.
           The SAME card the brand roster renders (components/org/OrgInviteCreatorsCard),
@@ -301,87 +286,17 @@ export default function CommunityCreatorsPage() {
         />
       )}
 
-      <div className="surface-card p-0 overflow-hidden">
-        <div className="grid grid-cols-3 divide-x divide-[var(--glass-border)]">
-          {stats.map((stat, i) => {
-            const Icon = stat.icon;
-            return (
-              <motion.div
-                key={stat.label}
-                className="flex items-center gap-3 p-4"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ delay: i * 0.04 }}
-              >
-                <Icon className={`h-4 w-4 shrink-0 ${stat.color}`} />
-                <div className="min-w-0">
-                  <p className="text-micro truncate uppercase text-themed-muted">
-                    {stat.label}
-                  </p>
-                  <p className="nums text-body-sm text-themed">{stat.value}</p>
-                </div>
-              </motion.div>
-            );
-          })}
-        </div>
-      </div>
+      {/* Roster band: the shared section header (eyebrow + title + the
+          Roster | Tracker toggle) and the roster itself. Rendered whenever
+          members exist — NOT gated on `!loading` — so a refetch (an invite, a
+          Retry, a post-removal reconcile) keeps the roster, the invite card
+          and the KPI band on screen instead of blanking the whole page to a
+          loader. This page used to early-return a full-screen loader for the
+          ENTIRE route on every non-silent load; /brand/creators never did.
 
-      {/* Load failure — one toast already fired; offer a manual Retry instead
-          of auto-refetching. Only shown when we have no roster to display; a
-          failed background refetch keeps the previous roster on screen.
-          Mirrors /brand/creators. */}
-      {!loading && loadError && creators.length === 0 && (
-        <GlassCard>
-          <div className="flex flex-col items-center justify-center py-12 text-center">
-            <p className="mb-3 text-sm text-themed-muted">
-              Failed to load creators
-            </p>
-            <Button variant="secondary" size="sm" onClick={() => load()}>
-              <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-              Retry
-            </Button>
-          </div>
-        </GlassCard>
-      )}
-
-      {/* Empty state. The old copy ("creators … appear here automatically, no
-          approval needed") told the leader there was nothing to do, directly
-          under an invite card telling them to share a code — same
-          CTA-less contradiction the brand roster already fixed. */}
-      {!loading && !loadError && creators.length === 0 && (
-        <GlassCard>
-          <div className="flex flex-col items-center justify-center py-12 text-center">
-            <Users className="h-10 w-10 text-themed-dim mb-3" />
-            <h2 className="text-body-sm text-themed mb-1">
-              No creators yet
-            </h2>
-            <p className="mb-4 max-w-md text-sm text-themed-muted">
-              Share the invite code above or send an email invite to bring your
-              first creator into your community.
-            </p>
-            <Button
-              variant="secondary"
-              onClick={() => {
-                if (inviteCode) {
-                  navigator.clipboard.writeText(inviteCode);
-                  toast.success("Invite code copied");
-                }
-              }}
-              disabled={!inviteCode}
-            >
-              Copy Invite Code
-            </Button>
-          </div>
-        </GlassCard>
-      )}
-
-      {/* Roster | Tracker segmented toggle, plus the roster itself. Rendered
-          whenever members exist — NOT gated on `!loading` — so a refetch (an
-          invite, a Retry, a post-removal reconcile) keeps the roster, the
-          invite card and the summary bar on screen instead of blanking the
-          whole page to a loader. This page used to early-return a full-screen
-          loader for the ENTIRE route on every non-silent load; /brand/creators
-          never did. */}
+          The header used to be a BARE toggle here — no eyebrow, no title —
+          while /brand/creators announced "Creator performance" above the same
+          rows. One component now owns both. */}
       {creators.length > 0 && (
         <section className="space-y-5">
           <CreatorsSectionHeader view={view} onChange={setView} />
