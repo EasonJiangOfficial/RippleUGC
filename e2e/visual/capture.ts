@@ -2603,7 +2603,7 @@ const SURFACES: Surface[] = [
     settleMs: 400,
     action: async (page) => {
       await stageBatchClips(page, 6);
-      await page.getByTestId("batch-plan-continue").click();
+      await page.getByTestId("batch-continue").click();
       await page.waitForTimeout(300);
     },
   },
@@ -2615,7 +2615,7 @@ const SURFACES: Surface[] = [
     settleMs: 400,
     action: async (page) => {
       await stageBatchClips(page, 6);
-      await page.getByTestId("batch-plan-continue").click();
+      await page.getByTestId("batch-continue").click();
       await page.waitForTimeout(250);
       await page.getByTestId("batch-plan-run").click();
       await page.waitForTimeout(900);
@@ -2629,7 +2629,7 @@ const SURFACES: Surface[] = [
     settleMs: 400,
     action: async (page) => {
       await stageBatchClips(page, 6);
-      await page.getByTestId("batch-plan-continue").click();
+      await page.getByTestId("batch-continue").click();
       await page.waitForTimeout(250);
       await page.getByTestId("batch-plan-run").click();
       await page.getByTestId("batch-plan-retry").waitFor({ timeout: 10_000 });
@@ -2645,7 +2645,7 @@ const SURFACES: Surface[] = [
     settleMs: 400,
     action: async (page) => {
       await stageBatchClips(page, 6);
-      await page.getByTestId("batch-plan-continue").click();
+      await page.getByTestId("batch-continue").click();
       await page.waitForTimeout(250);
       await page.getByTestId("batch-plan-run").click();
       await page.getByTestId("batch-plan-summary").waitFor({ timeout: 10_000 });
@@ -2722,7 +2722,7 @@ const SURFACES: Surface[] = [
  */
 async function stageBatchClips(page: Page, count: number): Promise<void> {
   await page.setInputFiles(
-    '[data-testid="batch-plan-file-input"]',
+    '[data-testid="batch-file-input"]',
     Array.from({ length: count }, (_, i) => ({
       name: `clip-${String(i + 1).padStart(2, "0")}.webm`,
       mimeType: "video/webm",

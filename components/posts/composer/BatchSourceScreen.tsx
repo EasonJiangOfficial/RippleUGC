@@ -169,7 +169,7 @@ export function BatchSourceScreen({
   const videoCount = items.filter((it) => it.source).length;
 
   return (
-    <div className="space-y-5" data-testid="batch-plan-source">
+    <div className="space-y-5" data-testid="batch-source">
       {/* ⚠️ SUPPRESSED AS A STEP BODY — see `onNext`. Embedded, the composer
           has already written this step's title and hint one element up, and
           printing them again gave the merged material step the SAME sentence
@@ -202,7 +202,7 @@ export function BatchSourceScreen({
             key={value}
             type="button"
             role="tab"
-            data-testid={`batch-plan-tab-${value}`}
+            data-testid={`batch-tab-${value}`}
             aria-selected={source === value}
             onClick={() => onSource(value)}
             style={
@@ -233,7 +233,7 @@ export function BatchSourceScreen({
         <button
           type="button"
           onClick={onAddEmptyRow}
-          data-testid="batch-plan-new-row"
+          data-testid="batch-new-row"
           className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-themed px-3 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] hover:text-themed"
         >
           <Plus className="h-3.5 w-3.5" aria-hidden />
@@ -249,7 +249,7 @@ export function BatchSourceScreen({
             type="file"
             accept="video/*"
             multiple
-            data-testid="batch-plan-file-input"
+            data-testid="batch-file-input"
             className="hidden"
             onChange={(e) => {
               onAddFiles(e.target.files);
@@ -304,21 +304,24 @@ export function BatchSourceScreen({
           {scanError && (
             <p
               role="alert"
-              data-testid="batch-plan-scan-error"
+              data-testid="batch-scan-error"
               className="flex items-start gap-1.5 text-xs text-[var(--color-danger)]"
             >
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
               {scanError}
             </p>
           )}
-          <p className="text-xs text-themed-dim">
+          {/* The DECOY GUARD's anchor: this sentence is what stops a creator
+              reading a one-time scan as a watched folder. It carried no testid,
+              so the guard that exists to keep it on screen could not find it. */}
+          <p data-testid="batch-drive-scan-note" className="text-xs text-themed-dim">
             This pulls the videos in once. It does not watch the folder. The
             folder has to be shared with &quot;Anyone with the link&quot;.
           </p>
           {onOpenDriveAutoPost ? (
             <button
               type="button"
-              data-testid="batch-plan-drive-watch-cta"
+              data-testid="batch-drive-watch-cta"
               onClick={onOpenDriveAutoPost}
               className="text-xs text-[var(--color-primary)] underline-offset-2 hover:underline"
             >
@@ -338,7 +341,7 @@ export function BatchSourceScreen({
            read as an edge rather than as a rendering fault. Each row is static
            text and one button, so fifty of them cost one cheap render. */
         <ul
-          data-testid="batch-plan-staged"
+          data-testid="batch-staged"
           className="max-h-64 overflow-y-auto rounded-md border border-themed sm:max-h-[26rem]"
         >
           {items.map((item, i) => (
@@ -375,7 +378,7 @@ export function BatchSourceScreen({
       {blocked && (
         <p
           role="status"
-          data-testid="batch-plan-blocked"
+          data-testid="batch-blocked"
           className="rounded-md border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] px-3 py-2 text-[12px] text-themed"
           style={{
             backgroundColor: "color-mix(in srgb, var(--color-warning) 10%, transparent)",
@@ -404,7 +407,7 @@ export function BatchSourceScreen({
             type="button"
             onClick={onNext}
             disabled={items.length === 0 || blocked !== null}
-            data-testid="batch-plan-continue"
+            data-testid="batch-continue"
           >
             Continue
           </Button>

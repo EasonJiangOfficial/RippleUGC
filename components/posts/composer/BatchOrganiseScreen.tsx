@@ -135,12 +135,42 @@ export function stageBatchFiles(
 }
 
 export interface BatchOrganiseScreenProps {
-  readonly material: readonly StagedBatchFile[];
+  /**
+   * ⛳ `StagedMaterial`, NOT `StagedBatchFile` — this board never touches the
+   * `File`.
+   *
+   * It reads `storagePath`, `filename`, `kind` and `sizeBytes` and nothing
+   * else, and the extra required `file` on `StagedBatchFile` was describing its
+   * two ORIGINAL callers rather than this component's own need. Those callers
+   * (`NewVideoComposer`, `BatchSendToEditorPanel`) stage client-side through
+   * `stageBatchFiles`, which mints a PLACEHOLDER `storagePath: "staged-N"` and
+   * keeps the File to upload later — so for them the File is genuinely in hand.
+   *
+   * `BatchPlanPanel` is the third caller and it works the other way round: its
+   * material goes up through the ingredient presign handshake AT STAGING TIME,
+   * so what it holds is the SERVER'S key and there is no File left to carry.
+   * Both are legitimate; the board is indifferent, so the prop says so.
+   * `StagedBatchFile extends StagedMaterial`, so the first two callers are
+   * unchanged.
+   */
+  readonly material: readonly StagedMaterial[];
   readonly videos: readonly MaterialVideo[];
   /** Files the creator just dropped or picked. */
-  readonly onAdd: (files: readonly File[]) => void;
+  /**
+   * ⛳ OPTIONAL, AND ITS ABSENCE IS MEANINGFUL — the same idiom
+   * `BatchSourceScreenProps.onAddEmptyRow` already uses in this area.
+   *
+   * The composer and the send-to-editor panel stage files HERE, so the board is
+   * also their drop target. `BatchPlanPanel` stages on the screen BEFORE this
+   * one (its material is already uploaded through the ingredient presign
+   * handshake by the time the board opens), so it passes nothing and the
+   * add affordance is not rendered rather than rendered dead.
+   */
+  readonly onAdd?: (files: readonly File[]) => void;
   /** Take a file out of the tray entirely. */
-  readonly onRemove: (storagePath: string) => void;
+  /** Optional for the same reason as `onAdd` — a board that cannot add cannot
+   *  take back either; the tray owner does it. */
+  readonly onRemove?: (storagePath: string) => void;
   /** `null` sends it back to the pile. */
   readonly onAssign: (storagePath: string, videoId: string | null) => void;
   readonly onNewVideo: () => void;
@@ -151,7 +181,18 @@ export interface BatchOrganiseScreenProps {
    * a control that refuses with a blank space is the defect this area has
    * already shipped twice (lib/editor/send-clips-copy.ts).
    */
-  readonly blocked: string | null;
+  readonly blocked?: string | null;
+  /**
+   * The footer. Rendered ONLY when `onNext` is given.
+   *
+   * The composer and the send-to-editor panel own their own Back/Continue
+   * outside this board, so they pass neither and nothing is drawn.
+   * `BatchPlanPanel` has no footer of its own on this screen, so it passes both
+   * and the board draws one — disabled while `blocked`, which is what stops a
+   * batch with an empty video walking forward.
+   */
+  readonly onBack?: () => void;
+  readonly onNext?: () => void;
 }
 
 export function BatchOrganiseScreen({
@@ -162,7 +203,9 @@ export function BatchOrganiseScreen({
   onAssign,
   onNewVideo,
   onRemoveVideo,
-  blocked,
+  blocked = null,
+  onBack,
+  onNext,
 }: BatchOrganiseScreenProps) {
   /** The card the pointer is currently over, so the drop target is visible. */
   const [dragOver, setDragOver] = useState<string | null>(null);
@@ -176,7 +219,7 @@ export function BatchOrganiseScreen({
   const addFiles = useCallback(
     (list: FileList | null) => {
       if (!list || list.length === 0) return;
-      onAdd(Array.from(list));
+      onAdd?.(Array.from(list));
     },
     [onAdd],
   );
@@ -249,7 +292,7 @@ export function BatchOrganiseScreen({
         </select>
         <button
           type="button"
-          onClick={() => onRemove(path)}
+          onClick={() => onRemove?.(path)}
           aria-label={`Remove ${m.filename}`}
           className="shrink-0 rounded-md p-1 text-themed-dim transition-colors hover:bg-[var(--surface-hover)] hover:text-themed"
         >
@@ -453,6 +496,25 @@ export function BatchOrganiseScreen({
         >
           {blocked}
         </p>
+      )}
+
+      {onNext && (
+        <div className="flex items-center justify-between gap-3">
+          {onBack ? (
+            <Button variant="secondary" onClick={onBack}>
+              Back
+            </Button>
+          ) : (
+            <span />
+          )}
+          <Button
+            onClick={onNext}
+            disabled={blocked !== null}
+            data-batch-organised=""
+          >
+            Continue with {videos.length} video{videos.length === 1 ? "" : "s"}
+          </Button>
+        </div>
       )}
     </div>
   );

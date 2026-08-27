@@ -370,6 +370,16 @@ export async function runBatchPlan(
       });
       continue;
     }
+    // ⛳ A VIDEO GROUP HAS NOTHING TO SOURCE. Its material went to storage at
+    // STAGING time, through the ingredient presign handshake — see
+    // `BatchRunItem.assetPaths`, whose docblock already said this item skips
+    // phase 1. It carries no `File` and no `driveFileId`, so `resolveItemSource`
+    // would fall through to its Drive branch and fail every grouped video with
+    // "No Drive file id for this row". Straight to phase 2.
+    if (item.assetPaths && item.assetPaths.length > 0) {
+      sourced.set(item.ref, item);
+      continue;
+    }
     onProgress?.({ ref: item.ref, phase: "sourcing", pct: 0 });
     const result = await resolveItemSource(
       item,
@@ -444,6 +454,10 @@ export async function runBatchPlan(
             // deal, and a brand deal there flips `postNeedsApproval` onto its
             // brand branch — away from the creator's own hold.
             ...(i.campaignId !== undefined ? { campaignId: i.campaignId } : {}),
+            ...(i.autoEdit ? { autoEdit: true } : {}),
+            // The organiser's grouping. Absent on every auto-edit-OFF batch, so
+            // that payload is byte-for-byte what it was before this field.
+            ...(i.assetPaths?.length ? { assetPaths: [...i.assetPaths] } : {}),
           })),
         }),
         signal,

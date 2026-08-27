@@ -106,6 +106,7 @@ import {
   newMaterialVideo,
   removeMaterialVideo,
   type MaterialVideo,
+  materialBoardBlockedReason,
   type StagedMaterial,
 } from "@/lib/planner/material-groups";
 import {
@@ -732,7 +733,26 @@ export function BatchPlanPanel({
       }));
     }
 
-    return items.map((item, i) => ({
+    // ⛳ `StagedItem.source` IS OPTIONAL, AND THIS PANEL STILL CANNOT HOLD ONE
+    // WITHOUT IT. The field went optional so the COMPOSER's tray could hold a
+    // row with nothing attached (owner, 2026-08-23: *"for batching flow dont
+    // make the person uplaod a videos or a video"* — see StagedItem's own
+    // docblock). This panel is the other caller: every item it holds was minted
+    // by `addFiles` (`source: "upload"`) or by the Drive scan
+    // (`source: "drive"`), and it does not render `onAddEmptyRow`, which is the
+    // only control that mints one without a source.
+    //
+    // So the filter STATES that invariant instead of assuming it — and it is a
+    // filter rather than a `?? "upload"` on purpose: defaulting would relabel a
+    // Drive item as an upload and send `runPlanItem` looking for a `File` that
+    // was never there. Dropping an impossible item is the safe direction; the
+    // day cap and the quote both read this same list, so a dropped item is not
+    // quoted for either.
+    return items
+      .filter((it): it is StagedItem & { source: BatchSource } =>
+        Boolean(it.source),
+      )
+      .map((item, i) => ({
       ref: item.ref,
       source: item.source,
       filename: item.filename,
@@ -869,6 +889,7 @@ export function BatchPlanPanel({
             onAssign={assign}
             onNewVideo={addVideo}
             onRemoveVideo={removeVideo}
+            blocked={materialBoardBlockedReason(videos)}
             onBack={() => setScreen("source")}
             onNext={() => setScreen("plan")}
           />
