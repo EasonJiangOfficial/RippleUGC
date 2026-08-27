@@ -40,12 +40,11 @@ export const ADMIN_TABS = [
   "invoices",
   "inspiration-content",
   "portfolio-builder",
-  // TOMBSTONE (2026-08-14): the `ultra-managed` slug (the Managed Creators tab)
-  // was removed with the Ripple-operated managed-creator program. A persisted
-  // preference still holding it now falls back to the default tab. The slug is
-  // deliberately not spelled as a quoted literal here — a guard test asserts it
-  // appears nowhere in this file. See
-  // lib/__tests__/ripple-managed-creator-program-stays-deleted.test.ts.
+  // TOMBSTONE (2026-08-14): the managed-creator tab slug was removed with the
+  // Ripple-operated managed-creator program. A persisted preference still
+  // holding it now falls back to the default tab. The slug is deliberately not
+  // spelled here at all — guard tests assert the word appears nowhere in this
+  // file. See lib/__tests__/ripple-managed-creator-program-stays-deleted.test.ts.
   "editors",
   // Ripple's own editor-training course (owner 2026-08-14). Authored here,
   // watched at /editor/course.

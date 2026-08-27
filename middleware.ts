@@ -534,6 +534,11 @@ export async function middleware(req: NextRequest) {
         !isAuthApi &&
         !adminActingAs &&
         !isTeamInviteAcceptSurface &&
+        // The per-user Discord identity link (see isDiscordLinkSurface above):
+        // the ONLY writer of User.discordUserId, needed by EVERY confined
+        // editor, flagged or not. Dropping this clause 403s the editor payout
+        // gate and the onboarding Discord step into a permanent dead end.
+        !isDiscordLinkSurface &&
         !editorCreatorExempt &&
         !isStaffOrgContentApi(pathname)
       ) {
@@ -631,6 +636,8 @@ export async function middleware(req: NextRequest) {
         !isVaSurface &&
         !isAuthApi &&
         !adminActingAs &&
+        // Same identity-link exemption as the editor block above.
+        !isDiscordLinkSurface &&
         !vaCreatorExempt &&
         !isStaffOrgContentApi(pathname)
       ) {

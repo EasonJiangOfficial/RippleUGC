@@ -3,7 +3,7 @@
  * "is this creator's post fulfilled by Ripple staff?"
  *
  * ═══ WHY THIS FILE REPLACED lib/ultra/managed.ts ═══════════════════════════
- * It used to answer that question with `effectivePlan(user) === "ULTRA"`, and
+ * It used to answer that question with `effectivePlan(user) === ULTRA`, and
  * exported an `ULTRA_MANAGED_PLAN` constant that a dozen Prisma `where` clauses
  * referenced. Spec Q17 deleted the ULTRA tier: its entitlements are now
  * implemented in PRO and MAX. Applying that LITERALLY here — swapping the plan
@@ -113,7 +113,7 @@ export function isVaManagedCreator(
  *
  * ═══ THE BUG THIS CLOSES ═══════════════════════════════════════════════════
  * Splitting entitlement from membership (above) removed an expiry that nobody
- * noticed was there. The OLD gate was `effectivePlan(user) === "ULTRA"`, so a
+ * noticed was there. The OLD gate was `effectivePlan(user) === ULTRA`, so a
  * creator whose plan lapsed fell out of the managed chain on the very next
  * request — the gate SELF-REVOKED. Replacing it with a bare `VaAssignment`
  * lookup made membership permanent: a creator whose plan lapses to FREE kept
@@ -132,7 +132,7 @@ export function isVaManagedCreator(
  *   ENTITLEMENT — effectivePlan ∈ PRO-tier ({@link hasManagedFulfilmentEntitlement})
  *
  * This RESTORES the old self-revoking property; it is not new policy. There is
- * deliberately NO grace window — the `plan === "ULTRA"` gate had none, and this
+ * deliberately NO grace window — the `plan === ULTRA` gate had none, and this
  * change is a restoration, not a redesign.
  *
  * ═══ WHAT THIS GATE MUST NOT BE USED FOR ═══════════════════════════════════
@@ -146,8 +146,8 @@ export function isVaManagedCreator(
  * it does not tear down the assignment, so a creator who re-subscribes resumes
  * without being re-onboarded. Row teardown stays the exclusive business of the
  * two routes that own it (app/api/brand/team/va-assignments — the ORG-side
- * owner surface — and app/api/admin/ultra/va-assignments). A third,
- * app/api/admin/ultra/creators/[id]/brand, was deleted on 2026-08-14 with the
+ * owner surface — and the admin ultra va-assignments route). A third, the
+ * admin ultra creators/[id]/brand route, was deleted on 2026-08-14 with the
  * Ripple-operated managed-creator program.
  *
  * ═══ WHY THERE IS NO COMBINED PRISMA `where` ═══════════════════════════════
@@ -219,7 +219,7 @@ export interface ManagedFulfilmentUser extends ManagedCreator {
  *
  * ADMIN passes (it is the unlimited operator tier, and `PRO_TIER_PLANS` admits
  * it everywhere else in the tree — denying it only here would break staff
- * accounts on the roster). LITE and FREE do not. A residual `ULTRA` tombstone
+ * accounts on the roster). LITE and FREE do not. A residual ULTRA tombstone
  * resolves to MAX via `planTierFromDb` and passes, which is the intended spec-Q5
  * migration behaviour.
  */
@@ -250,7 +250,7 @@ export function hasManagedFulfilmentEntitlement(
 
   // ⚠️ DELIBERATELY `isProTierPlan(effectivePlan(...))`, NOT
   // `isProTierFeatureEligible` (2026-08-15). The four VA-request ADMISSION
-  // sites (app/api/ultra/va-invites/**, app/api/admin/ultra/va-assignments)
+  // sites (the deleted ultra va-invites and admin va-assignments routes)
   // were fixed to route through `isProTierFeatureEligible` — which excludes
   // trial-funded accounts — because they were wrongly handing a free-trial
   // user a NEW human VA. THIS function is not an admission site: it is the

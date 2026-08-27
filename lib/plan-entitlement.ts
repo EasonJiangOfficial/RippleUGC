@@ -43,7 +43,7 @@ import {
 export type Plan = PlanTier;
 
 /**
- * The RAW database plan — the Prisma enum, which still carries the `ULTRA`
+ * The RAW database plan — the Prisma enum, which still carries the ULTRA
  * tombstone that spec Q17 removed from the product (see lib/plan-tiers.ts).
  */
 export type DbPlan = PrismaPlan;
@@ -89,7 +89,7 @@ export interface EffectivePlanUser {
   /**
    * The RAW column value, not a narrowed {@link Plan}. Typed as the Prisma enum
    * on purpose: every caller feeds this straight out of `prisma.user.findX`, and
-   * the column can still legally hold the `ULTRA` tombstone (spec Q17). Making
+   * the column can still legally hold the ULTRA tombstone (spec Q17). Making
    * callers pre-narrow would have pushed a `planTierFromDb` call to ~30 sites;
    * narrowing HERE, inside `effectivePlan`, keeps the tombstone contained to the
    * one function whose entire job is resolving a plan.
@@ -131,7 +131,7 @@ export function effectivePlan(user: EffectivePlanUser): Plan {
   // THE NARROWING BOUNDARY (spec Q17). `user.plan` is the raw column and may
   // still hold the ULTRA tombstone; `plan` is the app-level tier and cannot.
   // Everything below — and every caller — sees only the narrowed value, which
-  // is what makes `=== "ULTRA"` a compile error across the rest of the tree.
+  // is what makes `=== ULTRA` a compile error across the rest of the tree.
   const plan = planTierFromDb(user.plan);
   // ADMIN is an operator-granted tier, never trial-downgraded — pass it through
   // as-is. (ULTRA used to be passed through here too, for the same reason; the
@@ -296,9 +296,9 @@ export function isSoftwareFeaturePlan(plan: Plan): boolean {
  * — `isTrialFunded` is false the moment a real `stripeSubscriptionId` exists.
  *
  * ═══ THE VA INCIDENT (2026-08-15) ══════════════════════════════════════════
- * The four VA-request ADMISSION sites (app/api/ultra/va-invites/route.ts,
- * .../[token]/route.ts, .../[token]/accept/route.ts, and
- * app/api/admin/ultra/va-assignments/route.ts) all inlined
+ * The four VA-request ADMISSION sites (the since-deleted ultra va-invites
+ * route, its [token] and [token]/accept children, and the admin
+ * ultra va-assignments route) all inlined
  * `isProTierPlan(effectivePlan(user))` — a raw plan-name check — instead of
  * this predicate, which the docblock above did NOT list the VA under at the
  * time. `effectivePlan` resolves any active, undecided trial to `"MAX"`, so

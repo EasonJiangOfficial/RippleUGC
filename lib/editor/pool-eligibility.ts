@@ -2,7 +2,7 @@
  * lib/editor/pool-eligibility.ts — WHO GETS INTO THE EDITOR POOL, AND HOW.
  *
  * THE SINGLE SOURCE OF TRUTH for the plan gate that used to be spelled
- * `plan: "ULTRA"` in five places. Owner spec Q12.1: "Stop getting it to only
+ * `plan: ULTRA` in five places. Owner spec Q12.1: "Stop getting it to only
  * Ultra and allow it for Pro and Max users."
  *
  * ═══ THE TRAP, AND WHY IT IS NOT WHAT IT LOOKS LIKE ════════════════════════

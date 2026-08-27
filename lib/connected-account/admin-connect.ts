@@ -56,7 +56,7 @@
  * rather than silently retrying (see `adminConnectAccountToCampaign`'s own
  * docblock). No `prisma/schema.prisma` change was needed or made: Serializable
  * isolation is an existing, already-used pattern in this codebase (see
- * `lib/db/tx-conflict.ts`, `app/api/admin/ultra/staff/route.ts` for the same
+ * `lib/db/tx-conflict.ts`, and the deleted admin ultra staff route for the same
  * "Serializable tx + catch P2034 + 409" shape).
  *
  * `adminDetachAccountFromCampaign` had the SAME shape of bug (a stale read

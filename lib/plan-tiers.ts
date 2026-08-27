@@ -5,10 +5,10 @@
  * Before it, FOUR modules each declared their own hand-written copy of the
  * Prisma `Plan` enum:
  *
- *   lib/plan.ts:40                      "FREE"|"LITE"|"PRO"|"MAX"|"ULTRA"|"ADMIN"
- *   lib/plan-features.ts:23             "FREE"|"LITE"|"PRO"|"MAX"|"ULTRA"|"ADMIN"
+ *   lib/plan.ts:40                      "FREE"|"LITE"|"PRO"|"MAX"|ULTRA|"ADMIN"
+ *   lib/plan-features.ts:23             "FREE"|"LITE"|"PRO"|"MAX"|ULTRA|"ADMIN"
  *   lib/creator/onboarding-roadmap-shared.ts:15  (as `CreatorPlan`)
- *   lib/stripe.ts:61                    "FREE"|"PRO"|"MAX"|"ULTRA"|"ADMIN"  ← ALREADY DRIFTED
+ *   lib/stripe.ts:61                    "FREE"|"PRO"|"MAX"|ULTRA|"ADMIN"  ← ALREADY DRIFTED
  *
  * The fourth had silently gone stale: it was missing `LITE`. It survived
  * `tsc --noEmit` only because it had zero importers — i.e. the drift guard was
@@ -28,7 +28,7 @@
  *     tier it maps to is a compile error IN THIS FILE, naming the missing key.
  *
  * ═══ WHY THE MAP IS NOT THE IDENTITY (spec Q17) ════════════════════════════
- * `PLAN_TIERS` is deliberately a STRICT SUBSET of the Prisma enum. `ULTRA` was
+ * `PLAN_TIERS` is deliberately a STRICT SUBSET of the Prisma enum. ULTRA was
  * deleted as a product tier (spec Q17) but survives in the Postgres enum as an
  * unreachable tombstone, because Postgres cannot `ALTER TYPE … DROP VALUE` in
  * place. So the two lists can no longer be the same list, and the relationship
@@ -37,7 +37,7 @@
  *   every DB plan  →  exactly one app tier        (PRISMA_PLAN_TO_TIER)
  *   ULTRA          →  MAX                          (spec Q5 migration target)
  *
- * The payoff is that `plan === "ULTRA"` is now a COMPILE ERROR anywhere the
+ * The payoff is that `plan === ULTRA` is now a COMPILE ERROR anywhere the
  * static type is `PlanTier` — which is how ULTRA's ~1150 references were made
  * mechanically findable instead of grep-findable.
  *
@@ -67,7 +67,7 @@ import type { Plan as PrismaPlan } from "@prisma/client";
  * MAX   — 500 credits/month (spec Q7). Scheduled posts hand off (spec Q4).
  * ADMIN — staff/operator tier. Unlimited; never a billing tier.
  *
- * `ULTRA` is ABSENT ON PURPOSE — spec Q17 deleted it as a product tier and
+ * ULTRA is ABSENT ON PURPOSE — spec Q17 deleted it as a product tier and
  * re-implemented its entitlements in PRO and MAX. It still exists in the
  * Postgres enum as a tombstone; see {@link PRISMA_PLAN_TO_TIER}.
  */
@@ -96,7 +96,7 @@ export type PlanTier = (typeof PLAN_TIERS)[number];
  * error here, naming the tier. Exported (rather than a throwaway local) so it
  * is unmistakably load-bearing and no cleanup pass deletes it as dead code.
  *
- * ⚠️ THERE IS NO `ULTRA` ROW ANY MORE, AND THAT IS DELIBERATE (2026-08-26).
+ * ⚠️ THERE IS NO ULTRA ROW ANY MORE, AND THAT IS DELIBERATE (2026-08-26).
  * This record used to carry `ULTRA: "MAX"` as a tombstone translation for a
  * legacy byte in the column. Owner ruling: *"ultra tier shouldn't exist
  * anywhere"*, and the value was dropped from the Postgres enum after a
@@ -121,7 +121,7 @@ export const PRISMA_PLAN_TO_TIER: Readonly<Record<PrismaPlan, PlanTier>> =
  * {@link PlanTier} union.
  *
  * Call this at the boundary — immediately after reading `User.plan` — so that
- * everything downstream holds a `PlanTier`. `plan === "ULTRA"` is now a compile
+ * everything downstream holds a `PlanTier`. `plan === ULTRA` is now a compile
  * error on BOTH sides: the tier is gone from the Prisma enum as well as from
  * this union.
  *
