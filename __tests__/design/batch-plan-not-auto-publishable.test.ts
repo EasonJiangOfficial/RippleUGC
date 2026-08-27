@@ -116,30 +116,46 @@ describe("the batch route mints nothing that could publish itself", () => {
   });
 
   /**
-   * ⚠️ THE DECLARATION MOVED — IT DID NOT DIE.
+   * ⚠️ THE DECLARATION IS BACK — THIS CASE WAS INVERTED ONCE, AND IS INVERTED
+   * BACK (V2 catch-up, 2026-08-26).
    *
-   * V2's batch route went through the shared scheduling seam
-   * (`createScheduledPostRow`, lib/scheduling/create.ts) and told it
-   * `hasTargets: false / willPublish: false`. The route that shipped writes
-   * its rows with `prisma.scheduledPost.create` directly and never calls that
-   * seam at all — so there is no intent object to declare anything ON, and a
-   * `hasTargets:\s*false` substring scan can only ever be red here.
+   * It used to assert `hasTargets: false / willPublish: false` on the intent
+   * V2's route hands `createScheduledPostRow`. When the production re-port
+   * briefly replaced that route with one writing rows through a bare
+   * `prisma.scheduledPost.create`, there was no intent object left to declare
+   * anything ON, so the case was rewritten to assert ABSTENTION from the seam.
    *
-   * The GUARANTEE is unchanged and is asserted twice over: the case above
-   * proves this route mints no PostTarget and enqueues nothing, and the case
-   * below proves it abstains from the seam rather than lying to it. The
-   * declaration form is still guarded where it is actually used — see
-   * `willPublish: false` in app/api/posts/draft/route.ts, the sibling path
-   * that DOES hand the seam a targetless row.
+   * V2's route is restored and imports `@/lib/scheduling/create` again, so
+   * abstention is now false and the original, stronger form is the true one:
+   * the route does not merely avoid the seam, it goes THROUGH the seam and
+   * tells it the truth. Declaring is better than abstaining — `hasTargets` and
+   * `willPublish` are read by lib/scheduling/hooks.ts and
+   * lib/scheduling/destination.ts, so a route that lied here would arm the
+   * publish rail while this file's sibling case still saw no `postTarget`.
+   *
+   * THE GUARANTEE NEVER MOVED across either inversion, and is still asserted
+   * twice over: the case above proves this route mints no PostTarget and
+   * enqueues nothing; this one proves the intent it hands the seam says the
+   * same thing.
    */
-  it("abstains from the publish seam entirely — there is no intent to declare", () => {
+  it("declares hasTargets:false / willPublish:false to the publish seam", () => {
     const src = code(BATCH_ROUTE);
-    expect(src).not.toContain("@/lib/scheduling/create");
-    expect(src).not.toContain("createScheduledPostRow");
-    expect(src).not.toContain("resolvePublishDestination");
-    // …and it really is minting rows, so "no seam" is abstention, not a
-    // route that stopped creating anything.
-    expect(src).toContain("prisma.scheduledPost.create");
+    // It really does go through the seam — otherwise the two scans below would
+    // pass vacuously on a route that declares nothing at all.
+    expect(src).toContain("createScheduledPostRow");
+    expect(src).toMatch(/origin:\s*"BATCH_PLAN"/);
+    expect(src).toMatch(/hasTargets:\s*false/);
+    expect(src).toMatch(/willPublish:\s*false/);
+    // …and it really is minting rows.
+    expect(src).toContain("scheduledPost.create");
+  });
+
+  it("GUARDS THE GUARD: the declaration scans can fail on a lying intent", () => {
+    // Without this, a typo in either regex would make the case above green
+    // against a route that declares `willPublish: true`.
+    expect(/willPublish:\s*false/.test('{ willPublish: true }')).toBe(false);
+    expect(/hasTargets:\s*false/.test('{ hasTargets: true }')).toBe(false);
+    expect(/willPublish:\s*false/.test('{ willPublish: false }')).toBe(true);
   });
 
   it("GUARDS THE GUARD: the sibling that DOES use the seam declares willPublish:false", () => {

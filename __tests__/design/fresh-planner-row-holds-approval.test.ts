@@ -66,12 +66,30 @@ describe("fresh creator planner rows hold approval by default", () => {
 
   it("batch-planned rows set it", () => {
     expect(BATCH_PLAN).toContain("scheduledPost.create");
-    // The batch never mints an editor hold: a brand-new row cannot already be
-    // at an editor, so the phase is written flat rather than derived. (V2 spread
-    // a `...bornAs` helper here that mapped phase to status; the route that
-    // shipped writes both literally.)
-    expect(BATCH_PLAN).toContain('creativePhase: "NOT_STARTED"');
-    expect(BATCH_PLAN).toContain('status: "SCHEDULED"');
+
+    /**
+     * ⚠️ THE PHASE SCAN WAS RE-EXPRESSED (V2 catch-up, 2026-08-26), NOT DROPPED.
+     *
+     * It used to look for the two flat literals `creativePhase: "NOT_STARTED"`
+     * and `status: "SCHEDULED"` in the create payload, because the production
+     * re-port of this route wrote both by hand. V2's route is restored and
+     * derives them TOGETHER from one source — `phaseRow(phase)`, spread into the
+     * payload as `...bornAs` — so the flat literals are gone and a substring
+     * scan for them can only be red.
+     *
+     * The property is unchanged and the derived form is the stronger one: a row
+     * with no phase is still born NOT_STARTED / SCHEDULED, and `phaseRow` also
+     * closes the case the flat literals got WRONG — a POSTED row must be born
+     * PUBLISHED, not SCHEDULED, or the planner mints a row that can double-post.
+     * So this asserts the derivation and its default rather than the literals.
+     */
+    expect(BATCH_PLAN).toContain("...bornAs");
+    expect(BATCH_PLAN).toMatch(/const bornAs = phaseRow\(/);
+    // The default: no phase from the client ⇒ NOT_STARTED ⇒ SCHEDULED.
+    expect(BATCH_PLAN).toMatch(/phase \?\? "NOT_STARTED"/);
+    expect(BATCH_PLAN).toMatch(
+      /creativePhase === "POSTED" \? "PUBLISHED" : "SCHEDULED"/,
+    );
 
     expect(BATCH_PLAN).toContain("creatorRequireApproval: NEW_POST_REQUIRE_APPROVAL");
   });

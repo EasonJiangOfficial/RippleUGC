@@ -96,6 +96,7 @@ import { requireSession } from "@/lib/session";
 import { requireSoftwareFeatureUser } from "@/lib/plan";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { linkReferenceVideo } from "@/lib/posts/reference-video";
+import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
 import {
   claimAskProposal,
   markAskProposalApplied,
@@ -1774,7 +1775,15 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
                 // hardens the concern __tests__/design/batch-plan-not-auto-
                 // publishable.test.ts exists for: a planned row that somehow
                 // acquires targets is now held rather than published.
-                creatorRequireApproval: true,
+                // ⛔ THE SHARED CONSTANT, NEVER THE LITERAL. This read
+                // `creatorRequireApproval: true` after the catch-up merge
+                // restored V2's route over the hoisted form. Four minting paths
+                // share this default (lib/posts/new-post-defaults.ts); a
+                // restated literal is how they drift apart, and it is the exact
+                // drift `__tests__/design/fresh-planner-row-holds-approval.test.ts`
+                // and app/api/posts/__tests__/new-post-approval-default.test.ts
+                // both exist to refuse.
+                creatorRequireApproval: NEW_POST_REQUIRE_APPROVAL,
                 ...(item.videoId ? { videoId: item.videoId } : {}),
                 ...(rowCampaignId ? { campaignId: rowCampaignId } : {}),
                 // Stamp from the campaign, same as POST /api/posts.

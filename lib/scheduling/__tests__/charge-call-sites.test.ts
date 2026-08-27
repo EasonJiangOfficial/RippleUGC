@@ -52,16 +52,23 @@ const ALL_ORIGINS: readonly ScheduleOrigin[] = [
   // was retired. Same rule: the ScheduleOrigin value stays in
   // lib/scheduling/types.ts for persisted rows; this list drops it.
   //
-  // TOMBSTONE (V2 merge): "BATCH_PLAN" had a live creation site on the V2
-  // branch, inside V2's 1,751-line app/api/posts/batch-plan/route.ts. That
-  // route was RE-PORTED for production without the credit rail, and its
-  // docblock states the decision plainly: "`lib/scheduling/*` is NOT imported
-  // and is NOT ported: it existed to route a credit charge across eight
-  // row-creators so the charge could not drift. There is no charge here, so the
-  // rows are written directly." BATCH_PLAN is not chargeable (see the
-  // "every chargeable origin is now live" case below), so no charge is skipped.
-  // Same rule as the two tombstones above: the ScheduleOrigin value stays in
-  // lib/scheduling/types.ts for persisted rows; this list drops it.
+  // ⛳ TOMBSTONE RETRACTED (V2 catch-up, 2026-08-26). A tombstone here briefly
+  // dropped "BATCH_PLAN", on the reading that the re-ported production
+  // batch-plan route wrote its rows with a bare `prisma.scheduledPost.create`
+  // and never touched this layer. That reading expired the moment V2's route
+  // was restored: app/api/posts/batch-plan/route.ts imports
+  // `@/lib/scheduling/create` again and goes through the seam with
+  // `origin: "BATCH_PLAN"`. The origin is BACK IN THE LIST because the sweep's
+  // whole claim is "every live creation site is classified" — a live site
+  // whose origin this list does not name is precisely the miss it exists to
+  // catch, and leaving the tombstone would have made the sweep red for the
+  // right reason and then been silenced for the wrong one.
+  //
+  // BATCH_PLAN is FREE, not merely uncharged: it is absent from
+  // CHARGEABLE_SCHEDULE_ORIGINS (lib/scheduling/hooks.ts) and its intent passes
+  // `hasTargets: false, willPublish: false`, so the "every chargeable origin is
+  // now live" case below still holds and no charge is skipped by its return.
+  "BATCH_PLAN",
   "PLANNER_DAILY_ROWS",
   "EDIT_REQUEST_DELIVERY",
 ];

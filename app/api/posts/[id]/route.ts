@@ -3972,6 +3972,26 @@ async function patchHandler(
         /* job may be gone/active — publishJobId mismatch guard aborts it */
       }
     }
+
+    /**
+     * ⛳ THE THIRD EXIT — RESTORED, for the same reason as the cancel above.
+     * A re-hold disarms the MACHINE rail completely (targets demoted to
+     * PENDING_APPROVAL, `publishJobId` nulled, the BullMQ job removed) and left
+     * the HUMAN rail fully armed: staff still held a live, blank-status
+     * instruction to publish a post that is now sitting in front of an approver.
+     * Disarming one rail and not the other is worse than disarming neither,
+     * because the machine half is the half anyone watching would check.
+     *
+     * Placed AFTER the locked demote commits, so a re-hold that 409s (a
+     * concurrent /approve released the row, or a target is already publishing)
+     * never retracts a row that is still legitimately live.
+     */
+    await retractStaffSheetRow(
+      id,
+      post.publishHandoff,
+      "this post went back for approval and is on hold.",
+    );
+
     if (!isTutorialPost) {
       const heldCampaign = updated.campaignId
         ? await prisma.campaign.findUnique({
@@ -4860,6 +4880,26 @@ async function patchHandler(
     } catch (err) {
       console.warn(`[posts] Failed to cancel the reminder job on status=CANCELLED for ${id}:`, err);
     }
+
+    /**
+     * ⛳ THE FIRST EXIT — RESTORED. The catch-up merge kept the video-detach and
+     * hard-delete call sites (see `retractStaffSheetRow`'s docblock, which names
+     * FOUR) and dropped this one, so a creator could cancel a post that had
+     * already been handed to the partner's staff Sheet and the row stayed LIVE
+     * with a blank Ripple-status cell. A human then publishes, to a real
+     * audience, a post the creator withdrew. Exactly the asymmetry the boosted
+     * refund above was restored for, on the same status transition.
+     *
+     * Best-effort, never fatal: refusing here would leave the creator unable to
+     * call their own post off. `retractStaffSheetRow` alerts CRITICAL on
+     * failure, so it is never silent, and `handoff == null` short-circuits so an
+     * ordinary cancel still pays no Google round-trip.
+     */
+    await retractStaffSheetRow(
+      id,
+      post.publishHandoff,
+      "the creator cancelled this post.",
+    );
 
     /**
      * ⛳ SAME MONEY AS DELETE — RESTORED. Cancelling a boosted post left the

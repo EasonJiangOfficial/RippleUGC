@@ -33,6 +33,11 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
+import fs from "node:fs";
+import path from "node:path";
+
+/** Repo root — the snap-module tombstone below checks the real tree on disk. */
+const ROOT = path.resolve(__dirname, "..", "..", "..");
 
 const store = vi.hoisted(() => ({ seq: 0, order: [] as string[] }));
 
@@ -278,7 +283,33 @@ describe("POST /api/posts — publish-enqueue sequence (VA-grid managed)", () =>
     snapMocks.isVaGridManaged.mockReturnValue(true);
   });
 
-  it("uses the SNAPPED slot for the delay and the reminder", async () => {
+  /**
+   * ⛔ TOMBSTONE + INVERSION (2026-08-26). This case was
+   * "uses the SNAPPED slot for the delay and the reminder", and it pinned
+   * `{ delay: 3h, jobId }` plus `enqueuePostReminder(_, SNAP_SLOT)` — i.e. that
+   * a VA-grid-managed create scheduled against the SNAP's slot, not the raw
+   * client time.
+   *
+   * ⚠️ THE PROPERTY DIED WITH THE PATH, AND IT WAS NOT THIS BRANCH THAT KILLED
+   * IT. `#1376 Remove the ULTRA plan and the Ultra editor pool` deleted
+   * `lib/ultra/snap-schedule.ts` outright, along with `createManagedUltraPost`
+   * and the route's managed-create branch. `isVaGridManaged` survived the move
+   * to lib/va/managed-creator.ts and has ZERO production consumers today. There
+   * is no snap left to snap to, so "the enqueue uses the snapped slot" is not a
+   * claim that can be true or false any more — it has no subject.
+   *
+   * ⚠️ IT PASSED FOR A YEAR FOR THE WRONG REASON, WHICH IS WHY IT IS INVERTED
+   * RATHER THAN DELETED. `snapMocks` mocks `@/lib/ultra/snap-schedule` — a
+   * module that no longer exists — so `isVaGridManaged.mockReturnValue(true)` in
+   * the beforeEach above steers nothing at all. This describe block has been
+   * exercising the ORDINARY create path under a managed-sounding name.
+   *
+   * So the assertion is inverted into the fact that is now load-bearing: the
+   * route enqueues at the creator's OWN time, and no snap module gets a vote.
+   * If a snap is ever reintroduced, this case is what says so out loud instead
+   * of quietly re-describing itself.
+   */
+  it("TOMBSTONE: there is no snap — the enqueue uses the creator's own time", async () => {
     const res = await POST(req());
     expect(res.status).toBe(201);
 
@@ -286,11 +317,19 @@ describe("POST /api/posts — publish-enqueue sequence (VA-grid managed)", () =>
     expect(queueMocks.postQueueAdd.mock.calls[0]).toEqual([
       "publish-post",
       { scheduledPostId: "post-1" },
-      { delay: 3 * 60 * 60 * 1000, jobId: expectedJobId },
+      { delay: TWO_HOURS, jobId: expectedJobId },
     ]);
 
+    // The reminder gets the same raw slot, not SNAP_SLOT.
     const [, remindAt] = queueMocks.enqueuePostReminder.mock.calls[0];
-    expect((remindAt as Date).getTime()).toBe(SNAP_SLOT.getTime());
+    expect((remindAt as Date).toISOString()).toBe(SCHEDULED_ISO);
+    expect((remindAt as Date).getTime()).not.toBe(SNAP_SLOT.getTime());
+
+    // GUARD THE GUARD: the snap really is unreachable, not merely unused on
+    // this input. If either of these ever fires, the route grew a managed path
+    // again and the tombstone above is what needs rewriting — not this line.
+    expect(snapMocks.createManagedUltraPost).not.toHaveBeenCalled();
+    expect(fs.existsSync(path.join(ROOT, "lib/ultra/snap-schedule.ts"))).toBe(false);
   });
 
   // TOMBSTONE + INVERSION (2026-08-08): "mints VaWarmupTask rows AFTER the VA
