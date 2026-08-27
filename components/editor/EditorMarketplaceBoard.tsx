@@ -67,7 +67,6 @@ import {
   ExternalLink,
   Film,
   FileVideo,
-  Flag,
   Globe,
   Hourglass,
   Inbox,
@@ -80,6 +79,7 @@ import {
   UserX,
   X,
 } from "lucide-react";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/shadcn/avatar";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Modal } from "@/components/ui/Modal";
@@ -110,8 +110,18 @@ import {
   safeExternalHref,
   toPlayerPlatform,
 } from "@/lib/planner/reference-video";
+import {
+  Countdown,
+  formatDuration,
+  urgencyOf,
+  URGENCY_EDGE,
+  type DeadlineUrgency,
+} from "@/components/editor/JobCountdown";
 import { cn } from "@/lib/utils";
 import { editorPayCreditsLabel } from "@/lib/editor/earnings";
+
+export { urgencyOf, formatDuration };
+export type { DeadlineUrgency };
 
 /**
  * Tag: 1px current-colour border, 2px radius, transparent fill, mono caps.
@@ -147,6 +157,14 @@ export interface EditorRequestDto {
   id: string;
   creatorUserId: string;
   creatorName: string | null;
+  /**
+   * The creator's avatar. OPTIONAL here — exactly as `referenceVideoType` is,
+   * and for its stated reason: nine harness fixtures and the board tests
+   * construct these literals by hand, and a required field would break every
+   * one of them for a decoration. Absent/null ⇒ the byline falls back to
+   * initials, which is what `AvatarFallback` is for.
+   */
+  creatorImage?: string | null;
   brandId: string | null;
   title: string | null;
   caption: string | null;
@@ -695,7 +713,13 @@ export function EditorMarketplaceBoard({
   return (
     <div
       data-testid="editor-marketplace"
-      className="mx-auto flex w-full max-w-4xl flex-col gap-6 p-4 sm:p-6"
+      // ⚠️ NO `max-w-*` AND NO PADDING OF ITS OWN. Owner, 2026-08-27: *"I dont
+      // like the emtpy space around around the right and left that arent
+      // used"*. `AppShellFrame` already gives every page
+      // `mx-auto max-w-[1600px] px-4 … 2xl:px-20`; this used to cap the queue
+      // at 896px INSIDE that and double the gutter on top of it. A queue wants
+      // the width.
+      className="flex w-full flex-col gap-6"
     >
       <PageHeader
         title="Editing marketplace"
@@ -739,6 +763,7 @@ export function EditorMarketplaceBoard({
             emptyTitle="No open jobs right now"
             emptyText="New requests appear here the moment a creator sends one, and the first editor to claim one owns it."
             emptyIsPoster
+            twoUp
           >
             {available.map((r) => (
               <PoolRow
@@ -965,17 +990,23 @@ export function EditorClaimedJobsPanel({
           </Link>
         </div>
       ) : (
-        rows.map((r) => (
-          <ClaimedRow
-            key={r.id}
-            request={r}
-            now={clock}
-            state={rowState[r.id] ?? {}}
-            onOpen={() => setOpenJobId(r.id)}
-            onRelease={() => setIssue({ id: r.id, mode: "release" })}
-            onEscalate={() => setIssue({ id: r.id, mode: "escalate" })}
-          />
-        ))
+        // Two-across from `xl`, for the same reason the open pool is (see
+        // `Section`'s `twoUp`): on one column a wide viewport puts ~700px of
+        // nothing between the text and the Deliver button — the exact dead
+        // space the owner reported, just wider now that the board no longer
+        // caps itself at 896px.
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+          {rows.map((r) => (
+            <ClaimedRow
+              key={r.id}
+              request={r}
+              now={clock}
+              state={rowState[r.id] ?? {}}
+              onOpen={() => setOpenJobId(r.id)}
+              onRelease={() => setIssue({ id: r.id, mode: "release" })}
+            />
+          ))}
+        </div>
       )}
 
       {issueJob && issue && (
@@ -1473,6 +1504,7 @@ function Section({
   emptyText,
   emptyTitle,
   emptyIsPoster = false,
+  twoUp = false,
   children,
 }: {
   testId: string;
@@ -1487,12 +1519,31 @@ function Section({
   /** Render the empty state as the display surface rather than a quiet card.
    *  At most ONE section per page may set this — see the call site. */
   emptyIsPoster?: boolean;
+  /**
+   * Lay the rows out two-across from `xl`.
+   *
+   * ⚠️ THIS IS HALF OF THE WIDTH FIX, NOT A DECORATION. Dropping the board's
+   * own `max-w-4xl` gave the queue the full 1600px frame — and on a single
+   * column that immediately re-created the defect the owner reported the FIRST
+   * time ("a lot of dead horizontal space between the text block and the
+   * button"), just wider: a 120px poster, a short title, and ~700px of nothing
+   * before the Claim button. Two columns spend the width on MORE JOBS instead
+   * of on more gap, which is also the answer to *"it'll just be a bigg que
+   * stacked on top of eachother"*.
+   *
+   * Retrospective sections (lapsed) stay one column: they are context, and
+   * two columns of history competes with the live pool above it.
+   */
+  twoUp?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <section data-testid={testId} className="flex flex-col gap-3">
       <div>
-        <h2 className="font-mono text-micro uppercase text-themed-muted">
+        {/* `text-label`, not `text-micro`: the section that owns the page must
+            not be the smallest type on it (owner, 2026-08-27, on the whole
+            editor surface reading flat). */}
+        <h2 className="font-mono text-label uppercase text-themed-muted">
           {title} <span className="tabular-nums">({count})</span>
         </h2>
         {subtitle && (
@@ -1512,6 +1563,8 @@ function Section({
             <span>{emptyText}</span>
           </div>
         )
+      ) : twoUp ? (
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">{children}</div>
       ) : (
         children
       )}
@@ -1552,8 +1605,31 @@ function RowShell({
       data-testid={testId}
       onClick={onClick}
       className={cn(
-        "surface-card flex flex-col gap-3 p-4 sm:p-5",
-        onClick && "cursor-pointer",
+        // Owner, 2026-08-27: *"redo the desing of this card it looks
+        // cramped"*. One step up on the padding, and the card's own children
+        // step their gaps up with it.
+        "surface-card flex flex-col gap-4 p-5 sm:p-6",
+        // ── THE HOVER, COPIED FROM THE PLANNER ROW ──────────────────────────
+        // Owner, 2026-08-27: *"when an editor hovers over the job card there
+        // should be an effect just like if a creator hovered over a
+        // plnanerrow"*.
+        //
+        // Lifted verbatim from `components/posts/PostPlannerTable.tsx:3313-3327`
+        // (`data-testid="planner-row"`): `group` + `transition-colors` +
+        // `hover:bg-[var(--surface-hover)]`. Same token, same transition, so
+        // the two surfaces cannot drift into two different ideas of "hovered".
+        //
+        // ⚠️ NOT `duration-state` / `ease-state`. Those exist (globals.css:64)
+        // but the planner row does NOT use them — it takes Tailwind's default
+        // `transition-colors`. The instruction was to copy the planner row, and
+        // copying it means copying its timing too.
+        //
+        // ⚠️ ONLY AN INTERACTIVE ROW LIGHTS UP, which is also the planner's own
+        // rule: a card with no `onClick` opens nothing, and a hover affordance
+        // on it promises a click that does nothing. `group` is bound to the
+        // same condition so a non-interactive card cannot reveal
+        // `group-hover:` children either.
+        onClick && "group cursor-pointer transition-colors hover:bg-[var(--surface-hover)]",
         className,
       )}
     >
@@ -1584,6 +1660,16 @@ function stopAnd(run: () => void) {
  * "no ingredients attached" is kept as an explicit, honest phrase rather than
  * being hidden — a card that silently omits it reads as "unknown".
  */
+/** First letters of the creator's name, for the byline avatar's fallback.
+ *  Same shape as the editor jobs list's copy — two components, one convention. */
+function initialsOf(name: string | null): string {
+  const base = (name ?? "").trim();
+  if (!base) return "?";
+  const parts = base.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return base.slice(0, 2).toUpperCase();
+}
+
 function RequestHeading({
   request,
   prominent = false,
@@ -1602,12 +1688,31 @@ function RequestHeading({
       >
         {request.title || request.caption || "Untitled edit request"}
       </p>
-      <p className="mt-1 truncate text-body-sm text-themed-muted">
-        {request.creatorName ?? "A Ripple creator"}
-        {request.assetCount > 0
-          ? ` · ${request.assetCount} ingredient${request.assetCount === 1 ? "" : "s"}`
-          : " · no ingredients attached"}
-      </p>
+      {/* A REAL BYLINE, not a grey line of text. Owner, 2026-08-27: *"it
+          shoudnt say max creator it should have the creator name with their
+          profile picture"*. "Max Creator" was never a placeholder — it is the
+          creator's actual `User.name` — so the fix is the missing avatar, not
+          the name. Same Avatar/AvatarFallback/initialsOf shape the editor's
+          own jobs list already uses.
+
+          "no ingredients attached" stays an explicit phrase: a card that
+          silently omits it reads as "unknown". */}
+      <div className="mt-1.5 flex min-w-0 items-center gap-2">
+        <Avatar className="h-6 w-6 shrink-0">
+          {request.creatorImage ? (
+            <AvatarImage src={request.creatorImage} alt="" />
+          ) : null}
+          <AvatarFallback>{initialsOf(request.creatorName)}</AvatarFallback>
+        </Avatar>
+        <p className="min-w-0 truncate text-body-sm text-themed-muted">
+          <span className="font-medium text-themed">
+            {request.creatorName ?? "A Ripple creator"}
+          </span>
+          {request.assetCount > 0
+            ? ` · ${request.assetCount} ingredient${request.assetCount === 1 ? "" : "s"}`
+            : " · no ingredients attached"}
+        </p>
+      </div>
     </div>
   );
 }
@@ -1855,7 +1960,12 @@ function JobThumb({
       onClick={stopAnd(onOpen)}
       data-testid="editor-job-thumb"
       aria-label={`Open ${reference.title}`}
-      className="group relative aspect-[9/16] w-14 shrink-0 overflow-hidden border border-[var(--hairline)] bg-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)] sm:w-[4.5rem]"
+      // Owner, 2026-08-27: *"the card needs more pacing for the refernce
+      // video"*. This docblock has always called the poster "the primary
+      // information on the card" while rendering it at 56px — the smallest
+      // thing on the row. 120px / 144px at 9:16 is 213px / 256px tall, which
+      // is a poster you can actually judge a video from.
+      className="group relative aspect-[9/16] w-[7.5rem] shrink-0 overflow-hidden border border-[var(--hairline)] bg-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)] sm:w-[9rem]"
     >
       <PostThumbnail
         src={reference.posterUrl}
@@ -1868,10 +1978,16 @@ function JobThumb({
           </span>
         }
       />
-      {/* A play affordance, only where playing is actually possible. */}
+      {/* A play affordance, only where playing is actually possible.
+          ⚠️ PERSISTENT, NOT HOVER-ONLY. Hover does not exist on touch, so the
+          old `opacity-0 group-hover:opacity-100` scrim meant a phone editor
+          was never told the poster plays. It brightens on hover/focus instead
+          of appearing. */}
       {reference.playable && (
-        <span className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
-          <Play className="h-4 w-4 fill-white text-white" aria-hidden="true" />
+        <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-black/55 transition-colors duration-state ease-state group-hover:bg-black/80 group-focus-visible:bg-black/80">
+            <Play className="h-4 w-4 fill-white text-white" aria-hidden="true" />
+          </span>
         </span>
       )}
     </button>
@@ -1914,101 +2030,14 @@ function ReferenceLine({
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// THE COUNTDOWN — ONE COMPONENT, BOTH CLOCKS, ESCALATING
+// THE COUNTDOWN lives in components/editor/JobCountdown.tsx
 // ═══════════════════════════════════════════════════════════════════════════
-
-/**
- * ═══ TIME PRESSURE HAS TO LOOK LIKE TIME PRESSURE ══════════════════════════
- * Owner: the deadline *"should read as time pressure"*, and a job with 23h left
- * and one with 40m left *"currently look identical"*. They did: both rendered
- * at `text-micro` in the muted tone, and only a single 4-hour threshold changed
- * the colour.
- *
- * Three bands now, and the escalation is SIZE + WEIGHT as well as colour — a
- * colour-only alarm is invisible to a colour-blind editor and nearly invisible
- * in a glanced-at list either way:
- *
- *   normal  > 4h        micro mono, muted.
- *   warn    1h – 4h     warn token, stepped up to body copy, semibold.
- *   danger  ≤ 1h / past danger token, same step-up, plus a 2px inset edge on
- *                       the whole card so the row reads as urgent from the
- *                       scroll position, not just from the corner.
- *
- * Both tokens are the existing semantic ones (warn: Day #8A5A00 5.68:1 / Night
- * #E2C14B 11.34:1; danger: Day #BE123C 6.02:1 / Night #F26D7E 6.89:1). No new
- * colour is introduced.
- *
- * ⚠️ ONE COMPONENT FOR BOTH CLOCKS, deliberately. "Left to claim" and "to
- * deliver" are the same fact — how long until this job is taken away from you —
- * and they were previously two separate renderings that escalated differently
- * (the claim clock had a 4h threshold; the delivery clock had none at all and
- * sat in Klein until it was already past due). A second countdown is how they
- * drift apart again.
- */
-export type DeadlineUrgency = "normal" | "warn" | "danger";
-
-export function urgencyOf(remainingMs: number | null): DeadlineUrgency {
-  if (remainingMs === null) return "normal";
-  if (remainingMs <= 3600_000) return "danger";
-  if (remainingMs < 4 * 3600_000) return "warn";
-  return "normal";
-}
-
-const URGENCY_TEXT: Record<DeadlineUrgency, string> = {
-  normal: "text-themed-muted",
-  warn: "text-[var(--color-warning)]",
-  danger: "text-[var(--color-danger)]",
-};
-
-/** The card's 2px status edge. Must be an inset box-shadow, never a
- *  `border-l-2` — `.surface-card` sets the border SHORTHAND from a later
- *  `@layer utilities` rule and would silently overwrite it. */
-const URGENCY_EDGE: Record<DeadlineUrgency, string> = {
-  normal: "",
-  warn: "shadow-[inset_2px_0_0_var(--color-warning)]",
-  danger: "shadow-[inset_2px_0_0_var(--color-danger)]",
-};
-
-function Countdown({
-  testId,
-  remainingMs,
-  kind,
-}: {
-  testId: string;
-  remainingMs: number | null;
-  kind: "claim" | "deliver";
-}) {
-  const urgency = urgencyOf(remainingMs);
-  const label =
-    remainingMs === null
-      ? kind === "claim"
-        ? "Claim window unknown"
-        : "In progress"
-      : remainingMs <= 0
-        ? kind === "claim"
-          ? "Claim window closed: this is about to expire"
-          : "Past due: this returns to the pool"
-        : `${formatDuration(remainingMs)} ${kind === "claim" ? "left to claim" : "to deliver"}`;
-
-  return (
-    <span
-      data-testid={testId}
-      data-urgency={urgency}
-      className={cn(
-        // `max-w-full`, no `shrink-0`: the past-due labels are full sentences
-        // and this sits in a flex row beside a `min-w-0` heading. Held at
-        // max-content width they ran straight off the card edge at 390px — the
-        // page did not scroll, the label was simply cut in half.
-        "inline-flex max-w-full items-center gap-1.5 font-mono uppercase tabular-nums",
-        urgency === "normal" ? "text-micro" : "text-body-sm font-semibold",
-        URGENCY_TEXT[urgency],
-      )}
-    >
-      <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-      {label}
-    </span>
-  );
-}
+//
+// `DeadlineUrgency`, `urgencyOf`, `URGENCY_EDGE`, `Countdown` and
+// `formatDuration` moved out of this file on 2026-08-27 so the jobs QUEUE can
+// group its rows by the same verdict that colours a card's rail. Re-exported
+// here unchanged so existing importers (tests, the visual fixtures) do not
+// move.
 
 // ═══════════════════════════════════════════════════════════════════════════
 // ROWS
@@ -2066,18 +2095,20 @@ function PoolRow({
       onClick={onOpen}
       className={URGENCY_EDGE[urgencyOf(remaining)]}
     >
-      <div className="flex gap-3 sm:gap-4">
+      {/* THREE ROWS, NOT FIVE EQUAL SIBLINGS (owner, 2026-08-27: the card
+          *"looks cramped"*):
+            1  title + creator byline      PRIMARY, nothing else touches it
+            2  reference · schedule · re-offered   SECONDARY, one wrap group
+            3  countdown | ghost  primary  the decision row
+          The countdown MOVED out of the title row into row 3: time-left is the
+          fact that decides whether you press the button, so it belongs beside
+          the button. It also stops competing with the title, and stops the
+          390px wrap that forced `max-w-full` on the past-due sentences. */}
+      <div className="flex gap-4 sm:gap-5">
         <JobThumb reference={reference} onOpen={onOpen} />
 
-        <div className="flex min-w-0 flex-1 flex-col gap-2">
-          <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
-            <RequestHeading request={request} prominent />
-            <Countdown
-              testId="editor-claim-deadline"
-              remainingMs={remaining}
-              kind="claim"
-            />
-          </div>
+        <div className="flex min-w-0 flex-1 flex-col gap-3">
+          <RequestHeading request={request} prominent />
 
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <ReferenceLine reference={reference} onOpen={onOpen} />
@@ -2102,10 +2133,13 @@ function PoolRow({
               help an editor decide whether to take the job, and ten unclamped
               briefs would bury the ten Claim buttons. The FULL text is in the
               slide-out — see `CreatorBrief`. */}
+          {/* `line-clamp-2`, not 3: this is a preview to help an editor decide
+              whether to take the job, and the FULL text is one click away in
+              the slide-out (`CreatorBrief`). */}
           {request.notes && (
             <p
               data-testid="editor-pool-notes"
-              className="surface-secondary line-clamp-3 whitespace-pre-wrap px-3 py-2 text-body-sm text-themed-muted"
+              className="surface-secondary line-clamp-2 whitespace-pre-wrap px-3 py-2 text-body-sm text-themed-muted"
             >
               {request.notes}
             </p>
@@ -2113,7 +2147,13 @@ function PoolRow({
 
           {/* The action row: the controls end the content column instead of
               floating to the card's right edge. */}
-          <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="mt-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pt-2">
+            <Countdown
+              testId="editor-claim-deadline"
+              remainingMs={remaining}
+              kind="claim"
+            />
+            <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               size="sm"
@@ -2160,6 +2200,7 @@ function PoolRow({
                 "Claim this job"
               )}
             </Button>
+            </div>
           </div>
         </div>
       </div>
@@ -2252,7 +2293,6 @@ function ClaimedRow({
   state,
   onOpen,
   onRelease,
-  onEscalate,
 }: {
   request: EditorRequestDto;
   now: Date;
@@ -2260,8 +2300,6 @@ function ClaimedRow({
   onOpen: () => void;
   /** Open the hand-back dialog. Quiet by design — it must not rival Deliver. */
   onRelease: () => void;
-  /** Open the same dialog in escalate mode. */
-  onEscalate: () => void;
 }) {
   const remaining = useMemo(
     () => msUntil(request.deliveryDeadlineAt, now),
@@ -2275,22 +2313,11 @@ function ClaimedRow({
       onClick={onOpen}
       className={URGENCY_EDGE[urgencyOf(remaining)]}
     >
-      <div className="flex gap-3 sm:gap-4">
+      <div className="flex gap-4 sm:gap-5">
         <JobThumb reference={reference} onOpen={onOpen} />
 
-        <div className="flex min-w-0 flex-1 flex-col gap-2">
-          <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
-            <RequestHeading request={request} prominent />
-            {/* The SAME countdown component as the pool card. It was a separate
-                rendering that sat in Klein until it was already past due, so a
-                job with 40 minutes left looked exactly like one with a day and
-                a half. */}
-            <Countdown
-              testId="editor-delivery-deadline"
-              remainingMs={remaining}
-              kind="deliver"
-            />
-          </div>
+        <div className="flex min-w-0 flex-1 flex-col gap-3">
+          <RequestHeading request={request} prominent />
 
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <ReferenceLine reference={reference} onOpen={onOpen} />
@@ -2303,7 +2330,17 @@ function ClaimedRow({
           <ScheduledLine request={request} now={now} />
           <BindingDeadline request={request} now={now} />
 
-          <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="mt-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pt-2">
+            {/* The SAME countdown component as the pool card, in the same
+                place. It was a separate rendering that sat in Klein until it
+                was already past due, so a job with 40 minutes left looked
+                exactly like one with a day and a half. */}
+            <Countdown
+              testId="editor-delivery-deadline"
+              remainingMs={remaining}
+              kind="deliver"
+            />
+            <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               size="sm"
@@ -2316,10 +2353,23 @@ function ClaimedRow({
                 the brief
               </span>
             </Button>
-            {/* THE TWO QUIET EXITS. Ghost styling, plain text, no icon weight:
-                delivering is the job, and these two are what you do when you
-                cannot. Both open the same dialog. `stopAnd` keeps the click off
-                the row, which would open the slide-out underneath. */}
+            {/* THE ONE QUIET EXIT. Ghost styling, plain text, no icon weight:
+                delivering is the job, and this is what you do when you cannot.
+                `stopAnd` keeps the click off the row, which would open the
+                slide-out underneath.
+
+                ⛔ "Flag request" WAS HERE AND IS GONE. Owner, 2026-08-27:
+                *"remove the flag request ubutton I dont even know what that
+                is"*. It was a ghost `Button` opening the SAME dialog as Hand
+                back in `escalate` mode.
+
+                Only the BUTTON was removed. `escalate` stays a live `IssueMode`,
+                `EDITOR_ESCALATION_REASONS` stays, `POST
+                /api/editor/requests/{id}/escalate` stays, and the admin triage
+                surfaces (`EscalationInbox`, `AdminEditEscalationQueue`) keep
+                reading that data. Deleting the backend is a separate decision
+                the owner has not made — see this change's report for exactly
+                what is now unreachable from the editor UI. */}
             <div className="flex flex-wrap items-center gap-1">
               <Button
                 type="button"
@@ -2330,17 +2380,6 @@ function ClaimedRow({
               >
                 <span className="inline-flex items-center gap-1.5">
                   <Undo2 className="h-3.5 w-3.5" aria-hidden="true" /> Hand back
-                </span>
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                data-testid="editor-escalate-open"
-                onClick={stopAnd(onEscalate)}
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <Flag className="h-3.5 w-3.5" aria-hidden="true" /> Flag request
                 </span>
               </Button>
             </div>
@@ -2366,6 +2405,7 @@ function ClaimedRow({
                 </span>
               </Button>
             )}
+            </div>
           </div>
         </div>
       </div>
@@ -3314,16 +3354,6 @@ function msUntil(iso: string | null, now: Date): number | null {
   return t - now.getTime();
 }
 
-/** `36h` / `4h 20m` / `18m`. Deliberately coarse — a to-the-second countdown on
- *  a 24-hour window is noise, and it would make every screenshot non-reproducible. */
-export function formatDuration(ms: number): string {
-  const totalMinutes = Math.max(0, Math.floor(ms / 60_000));
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  if (hours >= 24) return `${Math.floor(hours / 24)}d ${hours % 24}h`;
-  if (hours > 0) return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
-  return `${minutes}m`;
-}
 
 /**
  * An absolute instant in the VIEWER's zone, with the zone named.

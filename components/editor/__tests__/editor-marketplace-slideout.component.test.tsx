@@ -470,11 +470,21 @@ describe("5 — losing the race is a normal outcome, not a failure", () => {
  */
 describe("the deadline reads as time pressure", () => {
   it("bands by how much time is actually left", () => {
-    expect(urgencyOf(23 * HOUR)).toBe("normal");
+    // The old single `normal` band SPLIT into `unknown` + `ok` when the
+    // countdown gained its green/amber/red ladder (components/editor/
+    // JobCountdown.tsx). NO THRESHOLD MOVED — the <=1h and <4h boundaries below
+    // are the same instants they always were; only the healthy band's NAME
+    // changed, and "no clock at all" stopped sharing it.
+    expect(urgencyOf(23 * HOUR)).toBe("ok");
     expect(urgencyOf(3 * HOUR)).toBe("warn");
     expect(urgencyOf(40 * 60 * 1000)).toBe("danger");
     expect(urgencyOf(-HOUR)).toBe("danger");
-    expect(urgencyOf(null)).toBe("normal");
+    // ⚠️ AN ABSENT CLOCK IS NEVER GREEN. "Claim window unknown" is not "plenty
+    // of time", and painting it in the healthy colour is a claim we cannot
+    // support. This is the whole reason the band had to split rather than
+    // simply gain a colour, so it is asserted both ways.
+    expect(urgencyOf(null)).toBe("unknown");
+    expect(urgencyOf(null)).not.toBe("ok");
   });
 
   it("a 40-minute job and a 23-hour job do NOT render identically", () => {
@@ -488,12 +498,22 @@ describe("the deadline reads as time pressure", () => {
     });
 
     const [calm, urgent] = screen.getAllByTestId("editor-claim-deadline");
-    expect(calm.getAttribute("data-urgency")).toBe("normal");
+    expect(calm.getAttribute("data-urgency")).toBe("ok");
     expect(urgent.getAttribute("data-urgency")).toBe("danger");
-    // Not a colour swap alone: the urgent one is stepped up in size and weight
-    // too, because a colour-only alarm is invisible to a colour-blind editor.
+    // Not a colour swap alone — a colour-only alarm is invisible to a
+    // colour-blind editor. The escalation is carried by the FILL and the icon
+    // swap (Clock -> AlertTriangle), which is why the two class strings differ.
     expect(calm.className).not.toBe(urgent.className);
+    // ⚠️ BUT NOT BY SIZE. Owner: the countdown was *"too small"*. The healthy
+    // state used to render at `text-micro` muted grey — the smallest type on
+    // the card — and only the urgent one was stepped up. Both bands now sit at
+    // `text-body-sm font-semibold`, so the calm state can never shrink back to
+    // the size that produced the report.
+    expect(calm.className).toContain("font-semibold");
     expect(urgent.className).toContain("font-semibold");
+    expect(calm.className).toContain("text-body-sm");
+    expect(urgent.className).toContain("text-body-sm");
+    expect(calm.className).not.toContain("text-micro");
   });
 
   it("uses the SAME countdown on an active job's delivery clock", () => {
