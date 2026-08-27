@@ -174,6 +174,7 @@ let totalRows = 0;
 let totalSkipped = 0;
 const perTable: Array<{ table: string; copied: number; skipped: number }> = [];
 const blanked = new Set<string>();
+const firstError = new Map<string, string>();
 
 for (const table of ordered) {
   const cols = sharedColumns.get(table) ?? [];
@@ -251,9 +252,23 @@ for (const table of ordered) {
             ...names.map((n) => row[n]),
           );
           copied++;
-        } catch {
-          // A missing parent, or a unique clash with a locally-seeded row.
-          // Neither is worth aborting a 149-table copy for.
+        } catch (e) {
+          // A missing parent, a unique clash with a locally-seeded row, or an
+          // enum value the local schema does not have. Never worth aborting a
+          // 149-table copy — but ALWAYS worth reporting, because "198 skipped"
+          // with no reason is not actionable.
+          if (!firstError.has(table)) {
+            firstError.set(
+              table,
+              String((e as { message?: string })?.message ?? e)
+                .split("\n")
+                .map((l) => l.trim())
+                .filter(Boolean)
+                .slice(0, 3)
+                .join(" | ")
+                .slice(0, 180),
+            );
+          }
           skipped++;
         }
       }
@@ -270,6 +285,10 @@ for (const table of ordered) {
 perTable.sort((a, b) => b.copied - a.copied);
 console.table(perTable.slice(0, 25));
 console.log(`\ncopied ${totalRows} rows, skipped ${totalSkipped}`);
+if (firstError.size) {
+  console.log("\nwhy rows were skipped (first failure per table):");
+  for (const [t, msg] of firstError) console.log(`  ${t}: ${msg}`);
+}
 console.log(
   `credentials blanked in: ${blanked.size ? [...blanked].join(", ") : "(none present)"}`,
 );
