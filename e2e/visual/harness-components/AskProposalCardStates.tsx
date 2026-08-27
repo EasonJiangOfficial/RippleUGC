@@ -54,17 +54,17 @@ const CASES: readonly {
   {
     id: "pending",
     title: "pending",
-    note: "The blast radius, before the click. Count, campaign, dates, price, then every row.",
+    note: "The blast radius, before the click. Count, the named UGC deal, the schedule span, then every row. No price: there is no charge on main.",
   },
   {
     id: "pending-scheduled",
     title: "pending (the agent set a schedule)",
-    note: "Timing states the real stored start date and rate, not the now+1h fallback. Both are what the confirm door will write.",
+    note: "The Schedule row is the span of the instants the press posts back, read off the rows themselves — it cannot drift from what the confirm door writes.",
   },
   {
     id: "pending-posted",
-    title: "pending (already posted off platform)",
-    note: "Stage says Posted, above the button, with the one-sentence warning that Ripple will not post these.",
+    title: "pending (the blob carries phase POSTED)",
+    note: "Deliberately identical to `pending`. Main has no write path for a per-row phase, so the card renders NO Stage row and NO 'already posted' warning — a warning the backend does not honour is a lie. See AskProposalCard's docblock.",
   },
   {
     id: "applying",
@@ -183,15 +183,12 @@ function Case({
       <h2 className="font-mono text-micro uppercase text-themed-dim">{title}</h2>
       <p className="text-xs leading-relaxed text-themed-muted">{note}</p>
       <div ref={hostRef}>
-        {/* ⚠️ `campaignNames` IS NOT PASSED, AND THAT IS A REPORTED GAP, NOT A
-            CHOICE. V2's AskProposalCard rendered a summary block — Campaign /
-            Schedule / Stage rows — and took a `campaignId -> name` map to fill
-            the first. Production's card is a different, simpler layout with no
-            summary block and no such prop, and the catch-up merge kept
-            production's. Reconstructing those rows blind is a design change,
-            not a merge repair, so the harness stops claiming to render them.
-            HARNESS_CAMPAIGN_NAMES is still imported by the fixtures below. */}
-        <AskProposalCard proposalId={id} />
+{/* ⛳ `campaignNames` IS PASSED AGAIN (2026-08-26). V2's summary
+            block was restored on production's layout: UGC deal + Schedule.
+            The third V2 row, `Stage`, was NOT rebuilt — no write path on main
+            carries a per-row phase, so it would render one value forever and
+            its warning sentence would be false. See the card's docblock. */}
+        <AskProposalCard proposalId={id} campaignNames={HARNESS_CAMPAIGN_NAMES} />
       </div>
     </section>
   );
