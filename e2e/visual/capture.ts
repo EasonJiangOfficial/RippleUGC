@@ -2560,8 +2560,9 @@ const SURFACES: Surface[] = [
   // The REAL `BatchPlanPanel` behind stubbed `BatchRunDeps`, driven through
   // its own controls. The states that matter here are the ones a single happy
   // screenshot would hide: fifty staged rows (is it a usable list or a wall?),
-  // the whole-batch refusal (ONE sentence, never fifty), a run in flight, and
-  // a finished run with a retry.
+  // the over-long batch answered ONCE for the whole batch (never fifty-one
+  // errors), the day-cap warning with its shortfall, a run in flight, and a
+  // finished run with a retry.
   {
     slug: "batch-plan-source-empty",
     path: "/review/harness/batch-plan-panel",
@@ -2582,20 +2583,29 @@ const SURFACES: Surface[] = [
     action: (page) => stageBatchClips(page, 50),
   },
   {
-    // ⛳ 51 — ONE sentence for the whole batch, and a dead Continue, BEFORE a
-    // single byte moves. Never fifty-one errors.
-    slug: "batch-plan-refused-too-many",
+    // ⛳ 51 — the bound applied to the WHOLE batch, BEFORE a single byte moves.
+    // The shipped panel does not refuse the batch, it KEEPS 50 and says once
+    // that the extras were dropped. Never fifty-one errors either way, and the
+    // frame worth looking at is whether "50 videos staged." reads as a
+    // deliberate answer rather than as files silently going missing.
+    slug: "batch-plan-source-overflow-truncated",
     path: "/review/harness/batch-plan-panel",
     settleMs: 400,
     action: (page) => stageBatchClips(page, 51),
   },
   {
-    // The other refusal: a creator with two posts left staging five. Same
-    // shape, different reason, and the reason carries the shortfall.
-    slug: "batch-plan-refused-day-cap",
+    // The day cap: a creator with two posts left staging five. It is a WARNING
+    // on the plan screen, not a refusal on the source screen, so the shot has
+    // to walk one step further in — and it carries the shortfall ("the last 3
+    // won't be planned today"), which is the number to act on.
+    slug: "batch-plan-cap-warning",
     path: "/review/harness/batch-plan-panel?gate=capped",
     settleMs: 400,
-    action: (page) => stageBatchClips(page, 5),
+    action: async (page) => {
+      await stageBatchClips(page, 5);
+      await page.getByTestId("batch-continue").click();
+      await page.waitForTimeout(300);
+    },
   },
   {
     slug: "batch-plan-review-times",
@@ -2617,7 +2627,7 @@ const SURFACES: Surface[] = [
       await stageBatchClips(page, 6);
       await page.getByTestId("batch-continue").click();
       await page.waitForTimeout(250);
-      await page.getByTestId("batch-plan-run").click();
+      await page.locator("[data-batch-run]").click();
       await page.waitForTimeout(900);
     },
   },
@@ -2631,8 +2641,8 @@ const SURFACES: Surface[] = [
       await stageBatchClips(page, 6);
       await page.getByTestId("batch-continue").click();
       await page.waitForTimeout(250);
-      await page.getByTestId("batch-plan-run").click();
-      await page.getByTestId("batch-plan-retry").waitFor({ timeout: 10_000 });
+      await page.locator("[data-batch-run]").click();
+      await page.getByTestId("batch-retry").waitFor({ timeout: 10_000 });
       await page.waitForTimeout(300);
     },
   },
@@ -2647,8 +2657,13 @@ const SURFACES: Surface[] = [
       await stageBatchClips(page, 6);
       await page.getByTestId("batch-continue").click();
       await page.waitForTimeout(250);
-      await page.getByTestId("batch-plan-run").click();
-      await page.getByTestId("batch-plan-summary").waitFor({ timeout: 10_000 });
+      await page.locator("[data-batch-run]").click();
+      // ⚠️ NOT `batch-summary` — that testid is live DURING the run too
+      // ("N of M done."), so waiting on it screenshots the first frame of a
+      // run instead of its result. Done only exists once the run is over.
+      await page
+        .getByRole("button", { name: "Done" })
+        .waitFor({ timeout: 10_000 });
       await page.waitForTimeout(700);
     },
   },
