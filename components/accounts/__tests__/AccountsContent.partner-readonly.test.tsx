@@ -168,8 +168,16 @@ describe("AccountsContent — empty list stays today's copy", () => {
     installFetch([]);
     render(<AccountsContent hideHeading />);
 
+    // ⛳ THE COPY IS TWO LINES, NOT ONE SENTENCE. This asserted the pre-#1437
+    // string "No accounts connected yet. Connect an account to get started.".
+    // The Linear/Notion redesign split it into a heading plus a supporting
+    // line, and this file arrived on the merge still pinning the old wording —
+    // the assertion, not the component, is what went stale. The PROPERTY under
+    // test is unchanged and is what the three checks below actually secure:
+    // the ordinary empty state, never the boosted one.
+    expect(await screen.findByText("No accounts connected yet")).toBeTruthy();
     expect(
-      await screen.findByText("No accounts connected yet. Connect an account to get started."),
+      screen.getByText(/Connect Instagram, TikTok, YouTube or Facebook/),
     ).toBeTruthy();
     expect(screen.queryByTestId("boosted-accounts-empty")).toBeNull();
     expect(screen.queryByText(/onboarding call/i)).toBeNull();
@@ -185,9 +193,8 @@ describe("AccountsContent — boosted empty list does not say Connect", () => {
     render(<AccountsContent hideHeading />);
 
     expect(await screen.findByTestId("boosted-accounts-empty")).toBeTruthy();
-    expect(
-      screen.queryByText("No accounts connected yet. Connect an account to get started."),
-    ).toBeNull();
+    // Same copy update as above: the ordinary empty state must be ABSENT here.
+    expect(screen.queryByText("No accounts connected yet")).toBeNull();
     expect(screen.queryByTestId("connect-account-trigger")).toBeNull();
   });
 });

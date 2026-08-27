@@ -480,16 +480,35 @@ describe("leaderboard parity · source-derived (from the tree)", () => {
 
   it("PROVES the shared stripper is the reason the scan sees the campaign board", () => {
     // Regression pin for the bug this file shipped with. The naive two-pass
-    // regex stripper eats CampaignCreatorLeaderboard.tsx from its `//` comment
-    // containing `components/leaderboard/*` onward; the shared scanner does
-    // not. If this file ever goes back to the regex form, this fails LOUDLY
-    // instead of the ratchets quietly passing on a blinded scan.
-    const rel = "components/campaigns/CampaignCreatorLeaderboard.tsx";
-    const naive = readFileSync(path.join(REPO_ROOT, rel), "utf8")
+    // regex stripper runs its BLOCK pass first, so a LINE comment whose prose
+    // contains the characters `/*` reads as a block opener and eats every byte
+    // of real code up to the next `*/`. If this file ever goes back to the
+    // regex form, this fails LOUDLY instead of the ratchets quietly passing on
+    // a blinded scan.
+    //
+    // ⛳ THE DEMONSTRATION IS SELF-CONTAINED NOW. It used to point at
+    // CampaignCreatorLeaderboard.tsx, whose `//` comment happened to contain
+    // `components/leaderboard/*`. That comment has since been reworded, so the
+    // "bug" half started passing on the naive stripper too — a guard whose
+    // failure mode is a neighbouring file's prose is a guard that retires
+    // itself silently. The input class is spelled out here instead, and the
+    // REAL file is still asserted below so the live scan stays proven.
+    const poisoned = [
+      "// see components/leaderboard/*",
+      "function RankBadge() { return null; }",
+      "/* an ordinary block comment */",
+    ].join("\n");
+    const naive = poisoned
       .replace(/\/\*[\s\S]*?\*\//g, "")
       .replace(/(^|[^:])\/\/.*$/gm, "$1");
     expect(naive).not.toMatch(/function\s+RankBadge\b/); // the bug…
-    expect(sourceOf(rel)).toMatch(/function\s+RankBadge\b/); // …and the fix
+    expect(stripComments(poisoned)).toMatch(/function\s+RankBadge\b/); // …and the fix
+
+    // …and the shared scanner really does see the campaign board's own badge
+    // in the tree, which is what every ratchet below depends on.
+    expect(
+      sourceOf("components/campaigns/CampaignCreatorLeaderboard.tsx"),
+    ).toMatch(/function\s+RankBadge\b/);
   });
 
   it("leaves the COMMUNITY pair with no RankBadge of its own — it imports the shared one", () => {
