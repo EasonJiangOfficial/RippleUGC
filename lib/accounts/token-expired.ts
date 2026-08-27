@@ -64,7 +64,7 @@ import { addHours, isBefore } from "date-fns";
 import type { Platform } from "@prisma/client";
 import { holdsPlaceholderToken } from "@/lib/providers/placeholder-token";
 import { providerSupportsPlatform } from "@/lib/providers/platform-support";
-import { isRetiredProvider } from "@/lib/providers/types";
+import { isProviderName, isRetiredProvider } from "@/lib/providers/types";
 
 export function isAccountTokenExpired(account: {
   provider: string;
@@ -73,6 +73,24 @@ export function isAccountTokenExpired(account: {
   needsReauthAt: Date | null;
 }): boolean {
   if (isRetiredProvider(account.provider)) return true;
+  // ─── AN ACCOUNT WITH NO API RAIL HAS NO TOKEN TO EXPIRE ──────────────────
+  //
+  // A PARTNER row is a boosted/partner-managed HANDLE: a partner posts to it on
+  // the creator's behalf, and Ripple holds no credential for it at all. It is
+  // deliberately absent from `ProviderName`, so it is not "a provider whose
+  // matrix entry is missing" — it is not an API provider in the first place.
+  //
+  // Without this branch the support-matrix check below reads that absence as
+  // "forbidden pair" and calls the row expired, which paints a false
+  // "Reconnect your Instagram account" banner across every page for a creator
+  // whose only fault is owning a boosted account. `ReconnectAccountsBanner`
+  // filters purely on `tokenExpired`, so there is no downstream exemption to
+  // save it. Found 2026-08-26 while seeding local onboarding accounts.
+  //
+  // ⚠️ This must stay ABOVE the matrix check and BELOW the retired check: a
+  // retired provider DID have a rail and genuinely needs a reconnect, so its
+  // `true` still wins.
+  if (!isProviderName(account.provider)) return false;
   // Forbidden by the support matrix => PROVIDER_PLATFORM_MISMATCH on every
   // publish and every sync, forever. The stored credential may be perfectly
   // fresh, which is exactly why `tokenExpiresAt` cannot catch this and the
