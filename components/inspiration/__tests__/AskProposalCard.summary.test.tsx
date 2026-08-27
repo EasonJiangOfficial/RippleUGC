@@ -13,11 +13,17 @@
  *   3. THE SCHEDULE ROW IS THE SPAN OF THE INSTANTS THE PRESS SENDS, and it
  *      follows the tick boxes — un-ticking the last row must move the end of
  *      the span, or the summary is describing a batch nobody is confirming.
- *   4. ⛔ THERE IS NO STAGE ROW, AND NO "ALREADY POSTED" WARNING. V2 had both.
- *      Restoring the sentence without the write path behind it would promise a
- *      permanence main does not implement — see the guard at the bottom, which
- *      fails the DAY the write path grows a phase again, so the row and its
- *      sentence come back together or not at all.
+ *   4. THE STAGE ROW AND ITS "ALREADY POSTED" WARNING ARE BACK (2026-08-26).
+ *      They were dropped because the write path carried no phase, under a
+ *      pair-or-neither guard that promised to fail "the DAY the write path
+ *      grows a phase again". That day arrived: the catch-up merge restored
+ *      `creativePhase` on the confirm door's body and V2's `phaseRow` helper
+ *      with it, the guard failed as designed, and the row and the sentence came
+ *      back TOGETHER, as it required. The guard at the bottom now stands the
+ *      other way round and pins the pair from the other side.
+ *   5. THE CARD SENDS THE STAGE IT SHOWS. The row would be a lie in the
+ *      opposite direction if the card printed "Posted" over a confirm body that
+ *      carries no phase, so the body is asserted here, not just the pixels.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
@@ -165,44 +171,93 @@ describe("the schedule row", () => {
   });
 });
 
-describe("⛔ no stage row, and no warning the write path does not honour", () => {
-  it("renders no stage row and no 'already posted' sentence, even when the read door serves a phase", async () => {
-    // A blob carrying `phase: "POSTED"` is representable — the field still
-    // exists on `AskAddProposal` — so the card is fed the worst case.
+describe("the stage row, and the warning the write path DOES honour", () => {
+  it("names the stage the rows land in, for an ordinary proposal", async () => {
+    // No phase served. `worker/inspiration-ask.ts` still never sets one, so
+    // this is today's common case, and the column default is what the door
+    // will write.
+    fetchMock.mockResolvedValue(json(200, proposal(null)));
+    render(<AskProposalCard proposalId="p1" />);
+
+    const row = await screen.findByTestId("ask-proposal-phase");
+    expect(row.textContent).toBe("Not started");
+    // ⛳ AND NO WARNING. The consequence sentence is gated to POSTED alone: a
+    // warning shown beside every stage is a warning nobody reads by the third
+    // time. This negative is non-vacuous — the sibling case below renders the
+    // very same testid from the very same card.
+    expect(screen.queryByTestId("ask-proposal-phase-consequence")).toBeNull();
+  });
+
+  it("warns, in one sentence above the button, that a POSTED batch cannot be undone", async () => {
     fetchMock.mockResolvedValue(
       json(200, { ...proposal(null), phase: "POSTED" }),
     );
-    const { container } = render(<AskProposalCard proposalId="p1" />);
+    render(<AskProposalCard proposalId="p1" />);
 
-    await screen.findByTestId("ask-proposal-summary");
-    expect(screen.queryByTestId("ask-proposal-phase")).toBeNull();
+    expect((await screen.findByTestId("ask-proposal-phase")).textContent).toBe(
+      "Posted",
+    );
+    const note = screen.getByTestId("ask-proposal-phase-consequence");
+    // The PROPERTY, not two strings matching: the creator is told BOTH that
+    // Ripple will not post these, AND that it is irreversible. Either half
+    // alone leaves them able to press without knowing what they lose.
+    expect(note.textContent).toMatch(/will not post them for you/i);
+    expect(note.textContent).toMatch(/cannot be undone/i);
+    // ABOVE THE BUTTON and never behind a toggle, and announced as a note
+    // rather than left as a quiet grey line.
+    expect(note.getAttribute("role")).toBe("note");
+    const confirmBtn = screen.getByTestId("ask-proposal-confirm");
     expect(
-      screen.queryByTestId("ask-proposal-phase-consequence"),
-    ).toBeNull();
-    const text = container.textContent ?? "";
-    expect(text).not.toMatch(/already posted/i);
-    expect(text).not.toMatch(/cannot be undone/i);
-    expect(text).not.toMatch(/\bstage\b/i);
+      note.compareDocumentPosition(confirmBtn) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("SENDS the stage it shows, so the warning describes the press", async () => {
+    fetchMock.mockImplementation((url: string) =>
+      Promise.resolve(
+        String(url).includes("/api/posts/batch-plan")
+          ? json(200, { outcomes: [] })
+          : json(200, { ...proposal(null), phase: "POSTED" }),
+      ),
+    );
+    render(<AskProposalCard proposalId="p1" />);
+
+    await screen.findByTestId("ask-proposal-phase");
+    await userEvent.click(screen.getByTestId("ask-proposal-confirm"));
+
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find((c) =>
+        String(c[0]).includes("/api/posts/batch-plan"),
+      );
+      expect(call).toBeTruthy();
+      // ⛔ The row is read off `data.phase` and so is this. A card that printed
+      // "Posted" over a body carrying no phase would be the SAME lie the 08-26
+      // ruling refused, merely inverted: the door would mint NOT_STARTED.
+      expect(JSON.parse(String(call![1]!.body)).creativePhase).toBe("POSTED");
+    });
   });
 
   /**
-   * ⛳ THE PAIR-OR-NEITHER GUARD. The Stage row was dropped because NOTHING on
-   * main carries a per-row phase to the planner: the confirm door mints one
-   * literal value. The day someone gives that door a phase, this test fails and
-   * points them at the row and the sentence that must come back with it —
-   * rather than the row quietly staying missing for another merge.
+   * ⛳ THE PAIR-OR-NEITHER GUARD, NOW STANDING THE OTHER WAY ROUND.
+   *
+   * It used to pin that the confirm door minted ONE literal phase, and promised
+   * to fail the day that changed so the row and its sentence would come back
+   * together. That day was 2026-08-26 and they did. It now pins the write path
+   * the restored row depends on, so the row cannot outlive it: if the door ever
+   * stops taking a phase, or `phaseRow` goes, this fails and points at the row
+   * and the sentence that must go WITH it.
    */
-  it("the confirm door still mints ONE literal phase, which is why there is nothing to show", () => {
+  it("the confirm door takes a phase and resolves it through phaseRow, which is what the row describes", () => {
     const route = readFileSync(
       join(process.cwd(), "app/api/posts/batch-plan/route.ts"),
       "utf8",
     );
-    expect(route).toContain('creativePhase: "NOT_STARTED"');
-    // No phase reaches the door from its body. `phaseRow` — V2's helper that
-    // made POSTED mint `status: "PUBLISHED"` and made it permanent — is not
-    // here either. If either changes, restore the Stage row AND
-    // `phaseConsequence` (V2's wording is in the card's docblock).
-    expect(route).not.toMatch(/creativePhase:\s*z\./);
-    expect(route).not.toContain("phaseRow");
+    // A phase reaches the door from its BODY.
+    expect(route).toMatch(/creativePhase:\s*z\./);
+    // …and `phaseRow` — V2's helper — is what turns POSTED into
+    // `status: "PUBLISHED"`, which is the permanence the sentence promises.
+    expect(route).toContain("phaseRow");
+    expect(route).toMatch(/status:\s*creativePhase === "POSTED" \? "PUBLISHED"/);
   });
 });

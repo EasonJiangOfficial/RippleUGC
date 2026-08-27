@@ -320,7 +320,9 @@ describe("CommunityCreatorsPage · phase replaces the attached-accounts row", ()
 
     const row = await screen.findByLabelText("Phase and UGC deals for Alice");
     expect(within(row).getByLabelText("Set phase for Alice")).toBeTruthy();
-    expect(within(row).getByText("Spring Drop — Acme")).toBeTruthy();
+    // Parenthesised separator, per the copy guard (d4c5faf74). Unchanged
+    // property: phase control and deal chip share ONE labelled row.
+    expect(within(row).getByText("Spring Drop (Acme)")).toBeTruthy();
   });
 
   it("does not navigate the card when the phase picker is clicked", async () => {

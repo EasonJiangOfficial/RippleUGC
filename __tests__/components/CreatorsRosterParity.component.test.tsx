@@ -467,7 +467,11 @@ describe("Creator-roster parity · both PAGES render the same roster, money asid
         w.queryByRole("button", { name: /show connected accounts/i }),
       ).toBeNull();
       expect(w.getByRole("link", { name: /^Portfolio/ })).toBeTruthy();
-      expect(w.getByText("Campaign — Brand")).toBeTruthy();
+      // "Campaign (Brand)", not "Campaign — Brand": the copy guard
+      // (__tests__/copy/no-emdash-ui.test.ts) took the em dash the catch-up
+      // merge reintroduced back out in d4c5faf74. The parity property is
+      // untouched — BOTH lenses render the deal chip.
+      expect(w.getByText("Campaign (Brand)")).toBeTruthy();
       expect(w.getByRole("button", { name: /analytics/i })).toBeTruthy();
 
       // Brand-table affordances.

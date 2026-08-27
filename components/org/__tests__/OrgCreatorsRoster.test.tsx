@@ -811,7 +811,14 @@ describe("OrgCreatorsRoster · phase is set by org staff", () => {
     });
     const row = screen.getByLabelText("Phase and UGC deals for Alice");
     expect(within(row).getByLabelText("Set phase for Alice")).toBeTruthy();
-    expect(within(row).getByText("Spring Drop — Acme")).toBeTruthy();
+    // SEPARATOR, 2026-08-26: "Deal — Brand" became "Deal (Brand)". The
+    // catch-up merge reintroduced the em dash and the copy guard
+    // (__tests__/copy/no-emdash-ui.test.ts, ALLOWED frozen and empty) took it
+    // back out in d4c5faf74, choosing parentheses for the aside. The property
+    // asserted is unchanged and is NOT the punctuation: the deal chip is
+    // INSIDE the labelled assignment row, beside the phase control, on ONE
+    // row. Only the string moved.
+    expect(within(row).getByText("Spring Drop (Acme)")).toBeTruthy();
   });
 });
 
@@ -874,9 +881,16 @@ describe("OrgCreatorsRoster · About, portfolio and deals", () => {
         }),
       ],
     });
-    expect(screen.getByText("C1 — B1")).toBeTruthy();
-    expect(screen.getByText("C3 — B3")).toBeTruthy();
-    expect(screen.queryByText("C4 — B4")).toBeNull();
+    // Separator re-expressed to the parenthesised form (see the assignment-row
+    // case above). The property is the COLLAPSE, not the punctuation: the
+    // first three deals render and the fourth does not.
+    expect(screen.getByText("C1 (B1)")).toBeTruthy();
+    expect(screen.getByText("C3 (B3)")).toBeTruthy();
+    // ⚠️ NEGATIVE ASSERTION, KEPT HONEST. This must fail if the cap is lifted,
+    // so it is paired with the "+1 more" count below AND written in the SAME
+    // rendered form as the two positives above — a query for a string the card
+    // can no longer emit in any state would pass vacuously and guard nothing.
+    expect(screen.queryByText("C4 (B4)")).toBeNull();
     expect(screen.getByText("+1 more")).toBeTruthy();
   });
 
