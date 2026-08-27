@@ -108,18 +108,29 @@ describe("what each plan includes (owner, 2026-08-08)", () => {
     expect(INCLUDED_BOOSTED_CAMPAIGNS.MAX).toBe(3);
   });
 
-  it("LITE, FREE and ADMIN include NONE", () => {
+  it("LITE and FREE include NONE", () => {
     expect(INCLUDED_BOOSTED_CAMPAIGNS.LITE).toBe(0);
     expect(INCLUDED_BOOSTED_CAMPAIGNS.FREE).toBe(0);
-    expect(INCLUDED_BOOSTED_CAMPAIGNS.ADMIN).toBe(0);
+  });
+
+  it("ADMIN is UNLIMITED — Ripple's own staff tier", () => {
+    // Owner, 2026-08-26: "admin should be able to create unlimited boosted
+    // campaigns". ADMIN used to be 0 alongside FREE/LITE, on the reasoning that
+    // the tier "does not buy partner campaigns" — true, but the conclusion was
+    // backwards: staff need to CREATE them without a purchase.
+    expect(INCLUDED_BOOSTED_CAMPAIGNS.ADMIN).toBe(Infinity);
   });
 
   it("covers EVERY tier — a new plan cannot default to an unbudgeted number", () => {
     // Derived from the tree, so adding a tier to PLAN_TIERS without deciding its
     // inclusion fails here instead of rendering NaN on a dashboard.
     for (const tier of PLAN_TIERS) {
-      expect(Number.isInteger(INCLUDED_BOOSTED_CAMPAIGNS[tier]), tier).toBe(true);
-      expect(INCLUDED_BOOSTED_CAMPAIGNS[tier], tier).toBeGreaterThanOrEqual(0);
+      const n = INCLUDED_BOOSTED_CAMPAIGNS[tier];
+      // A finite count must be a whole number; Infinity is the explicit
+      // "unlimited" value (ADMIN) and is the ONLY non-integer allowed. NaN and
+      // undefined still fail both branches, which is what this guards.
+      expect(Number.isInteger(n) || n === Infinity, tier).toBe(true);
+      expect(n, tier).toBeGreaterThanOrEqual(0);
     }
     expect(Object.keys(INCLUDED_BOOSTED_CAMPAIGNS).sort()).toEqual([...PLAN_TIERS].sort());
   });
@@ -132,7 +143,11 @@ describe("what each plan includes (owner, 2026-08-08)", () => {
     // miss.
     expect(Object.keys($Enums.Plan)).not.toContain("ULTRA");
     for (const plan of Object.keys($Enums.Plan) as (keyof typeof $Enums.Plan)[]) {
-      expect(Number.isInteger(includedBoostedCampaigns(plan)), plan).toBe(true);
+      const n = includedBoostedCampaigns(plan);
+      // Total over the whole enum, never a Record miss. ADMIN is Infinity
+      // (unlimited, owner 2026-08-26), so integer-OR-Infinity is the real
+      // property; `undefined` and `NaN` still fail, which is the point.
+      expect(Number.isInteger(n) || n === Infinity, plan).toBe(true);
     }
   });
 });

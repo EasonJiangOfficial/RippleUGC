@@ -221,10 +221,26 @@ export const BOOSTED_CAMPAIGN_MARGIN_CENTS =
  * unbudgeted zero — or, worse, an unbudgeted `undefined` that arithmetic turns
  * into `NaN` and a dashboard renders blank.
  *
- * FREE / LITE / ADMIN are 0 for the same structural reason they cannot reach the
- * premium rail at all (lib/plan/publish-routing.ts). LITE's 0 is the owner's
- * words — *"lite is only limited to api posting"* — and ADMIN's is the honest
- * "this tier does not buy partner campaigns", not a restriction.
+ * FREE / LITE are 0 for the same structural reason they cannot reach the premium
+ * rail at all (lib/plan/publish-routing.ts). LITE's 0 is the owner's words —
+ * *"lite is only limited to api posting"*.
+ *
+ * ⛳ ADMIN IS `Infinity` — owner, 2026-08-26: *"admin should be able to create
+ * unlimited boosted campaigns"*. It previously read 0 with a comment calling
+ * that "the honest 'this tier does not buy partner campaigns'". That reasoning
+ * was about BUYING; ADMIN is Ripple's own staff tier and needs to create
+ * partner campaigns without a purchase, which is the opposite conclusion from
+ * the same premise.
+ *
+ * `Infinity` is this file's neighbour idiom for unlimited — see
+ * `PLAN_LIMITS[*].campaigns` in lib/plan-features.ts, which is `Infinity` for
+ * the same "costs Ripple nothing to allow" reason.
+ *
+ * ⚠️ `Infinity` DOES NOT SURVIVE JSON — it serialises to `null`. Any route that
+ * ships this number to a client must map it explicitly, the way
+ * `batchGateRemaining` does for the day cap. Do not let it serialise by
+ * accident: a client doing `?? 0` on the far side would then show an admin
+ * zero included campaigns, which is exactly backwards.
  */
 export const INCLUDED_BOOSTED_CAMPAIGNS: Readonly<Record<PlanTier, number>> =
   Object.freeze({
@@ -232,7 +248,7 @@ export const INCLUDED_BOOSTED_CAMPAIGNS: Readonly<Record<PlanTier, number>> =
     LITE: 0,
     PRO: 1,
     MAX: 3,
-    ADMIN: 0,
+    ADMIN: Infinity,
   });
 
 /** How many boosted campaigns this plan's price already covers (PRO 1, MAX 3). */
