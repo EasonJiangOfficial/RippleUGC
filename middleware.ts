@@ -89,6 +89,62 @@ export async function middleware(req: NextRequest) {
 
   const { pathname } = req.nextUrl;
 
+  // ── /api/oauth/** — never hand a DOCUMENT to something that is not mid-flow ─
+  //
+  // Google Safe Browsing flagged rippleugc.com "Deceptive pages" twice. The
+  // first trigger (a password form at the end of a `?code=`-bearing URL) is
+  // fixed — sessionExpiredResponse now 302s to the form-less /auth/notice.
+  // THIS is the second, still-live one: `popupCloseOrRedirect`
+  // (lib/oauth-callback.ts) answers with a full text/html document whose inline
+  // <script> navigates the visitor, returned FROM the callback URL itself. A
+  // credential-bearing URL that replies with a script-driven page is the
+  // phishing-kit shape the classifier matches. Safe Browsing carries no
+  // cookies and no OAuth params, so it landed in that HTML branch every time.
+  //
+  // robots.txt `Disallow: /api/` and the X-Robots-Tag on /api/:path*
+  // (next.config.ts) do NOT help: Safe Browsing is a SECURITY crawler and
+  // ignores both. They only keep the INDEXING crawler out — worth having, not
+  // a fix for this.
+  //
+  // A genuine callback always carries `code`, or `error`, or — for Post for
+  // Me's hosted Quickstart, which strips per-request query params — the
+  // short-lived oauth_transport / pfm_return cookies its own start route
+  // stamped on the redirect 15 minutes earlier. Anything with none of the
+  // three is a crawler or a stray direct visit, and gets a bare text/plain 404:
+  // no script, no redirect, no HTML. Real users mid-flow are unaffected in
+  // every transport.
+  //
+  // It lives HERE rather than in each route so a callback added later inherits
+  // it by path, and so the bare /api/oauth/ path — which has no route file and
+  // was itself in Google's flagged sample — stops rendering the Next 404
+  // document. Guarded by __tests__/oauth-callback-crawler-guard.test.ts.
+  const notFound = () =>
+    new NextResponse("Not Found", {
+      status: 404,
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        // next.config.ts already puts X-Robots-Tag on /api/:path*, but that
+        // config only decorates responses Next itself produces — a middleware
+        // short-circuit like this one never passes through it. Repeat it here
+        // so EVERY /api/oauth/** response is noindex. Defence in depth for the
+        // INDEXING crawler only; it does not move Safe Browsing.
+        "X-Robots-Tag": "noindex, nofollow",
+      },
+    });
+  if (pathname === "/api/oauth" || pathname === "/api/oauth/") return notFound();
+  if (/^\/api\/oauth\/.+\/callback$/.test(pathname)) {
+    const midFlow =
+      req.nextUrl.searchParams.has("code") ||
+      req.nextUrl.searchParams.has("error") ||
+      // Cookie names inlined, not imported: lib/oauth-pfm-return.ts pulls in
+      // @prisma/client types, which have no business in the Edge bundle.
+      // (Sources: lib/oauth-transport.ts OAUTH_TRANSPORT_COOKIE, and
+      // lib/oauth-pfm-return.ts COOKIE.)
+      req.cookies.has("oauth_transport") ||
+      req.cookies.has("pfm_return");
+    if (!midFlow) return notFound();
+  }
+
   // The current request as a RELATIVE in-app path, for the `callbackUrl` on
   // every "you must sign in first" bounce below.
   //
