@@ -3,7 +3,7 @@
  * (full act-as) session.
  *
  * Authorization & guards:
- *  1. Caller must be an ADMIN via `requireAdmin()` — the exact guard every
+ *  1. Caller must be an ADMIN via `requireAdmin("manage.impersonate")` — the exact guard every
  *     admin route uses (middleware additionally gates /api/admin/* on the
  *     token's adminRole). requireAdmin never swaps, so this always sees the
  *     REAL admin.
@@ -41,7 +41,7 @@ const bodySchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  const { userId: adminId, error } = await requireAdmin();
+  const { userId: adminId, error } = await requireAdmin("manage.impersonate");
   if (error) return error;
 
   // No nesting (admin-in-admin): a live act-as session must be exited first.

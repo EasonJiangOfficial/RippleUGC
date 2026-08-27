@@ -14,7 +14,7 @@ import { routeHandler } from "@/lib/api/json-boundary";
 import { listAdminEditEscalations } from "@/lib/editor/admin-queue";
 
 async function getHandler(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:editors");
   if (error) return error;
 
   const openParam = req.nextUrl.searchParams.get("open");

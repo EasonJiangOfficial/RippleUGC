@@ -15,7 +15,11 @@ import {
   ADMIN_IMPERSONATION_COOKIE,
   verifyAdminImpersonationToken,
 } from "@/lib/admin/impersonation-cookie";
-import { hasAnyAdminCapability } from "@/lib/admin/capabilities";
+import {
+  adminSurfaceForPath,
+  grantedSurfaces,
+  hasAnyAdminGrant,
+} from "@/lib/admin/surfaces";
 import {
   resolveLoginRedirect,
   type AccountHomeUser,
@@ -780,12 +784,39 @@ export async function middleware(req: NextRequest) {
     // database, so a route that did not opt in still 403s for them.
     if (
       (token.adminRole as string | undefined) !== "ADMIN" &&
-      !hasAnyAdminCapability(token.adminCapabilities)
+      !hasAnyAdminGrant(token.adminCapabilities)
     ) {
       if (isAdminPage) {
         return NextResponse.redirect(new URL("/dashboard", req.url));
       }
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    /**
+     * ── WALL 1: PER-PAGE, for a SCOPED admin (owner 2026-08-27) ─────────────
+     * Owner: *"pages as a higher level thing in case I dont want some admins to
+     * see certain pages entirely"*.
+     *
+     * Before this, ANY holder of ANY capability could type
+     * /admin/escrow/<brandId> and load the break-glass adjustment UI. The
+     * writes 403'd, but the shell rendered, and that is exactly the thing the
+     * owner asked to be able to switch off.
+     *
+     * DENIAL-ONLY, and the token is a HINT, never authority: a page that gets
+     * past here still has its own server guard (app/admin/escrow/layout.tsx)
+     * and every route behind it re-reads the row. An UNCLAIMED /admin path
+     * (`adminSurfaceForPath` → null) denies, so a new standalone admin page
+     * ships full-admin-only rather than open.
+     *
+     * `/api/admin` deliberately gets NO path→surface rule here — the routes are
+     * the authority and they are gated one by one.
+     */
+    if (isAdminPage && (token.adminRole as string | undefined) !== "ADMIN") {
+      const surface = adminSurfaceForPath(pathname);
+      const allowed = grantedSurfaces(token.adminCapabilities);
+      if (pathname !== "/admin" && (surface === null || !allowed.includes(surface))) {
+        return NextResponse.redirect(new URL("/admin", req.url));
+      }
     }
   }
 

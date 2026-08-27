@@ -18,7 +18,7 @@
  *
  * Returns { queued: true, candidatePool: <number-of-null-mediaUrl-rows> }.
  *
- * Admin-only via requireAdmin(). Rate-limited 1/minute per admin so an
+ * Admin-only via requireAdmin("page:inspiration-content"). Rate-limited 1/minute per admin so an
  * accidental double-click doesn't pile up duplicate scrape pressure.
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -34,7 +34,7 @@ const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
 
 export async function POST(req: NextRequest) {
-  const { userId, error } = await requireAdmin();
+  const { userId, error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   const rl = await checkRateLimit(

@@ -73,7 +73,7 @@ export interface AdminEditorTaxFormDto {
 }
 
 async function getHandler() {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:editors");
   if (error) return error;
 
   const rows = await listEditorTaxFormSummaries();
@@ -104,7 +104,7 @@ const retrieveSchema = z.object({
 });
 
 async function postHandler(req: Request) {
-  const { userId, error } = await requireAdmin();
+  const { userId, error } = await requireAdmin("page:editors");
   if (error) return error;
 
   const parsed = retrieveSchema.safeParse(await req.json().catch(() => null));

@@ -8,7 +8,7 @@
  * and active user counts over the selected time range.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { isAdminAuthenticated } from "@/lib/admin-auth";
+import { requireAdmin } from "@/lib/admin-auth";
 import { EFFECTIVE_PLAN_SELECT, effectivePlan, type EffectivePlanUser } from "@/lib/plan";
 import {
   BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
@@ -209,10 +209,11 @@ async function fetchBoostedCampaignCost(): Promise<BoostedCampaignRollup> {
 }
 
 export async function GET(req: NextRequest) {
-  const isAdmin = await isAdminAuthenticated();
-  if (!isAdmin) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  // Was `isAdminAuthenticated()` — a hand-rolled full-admin check that
+  // `requireAdmin` could never gate (owner 2026-08-27: admins need per-page
+  // permissions). Same surface as the Stats tab that reads it.
+  const { error } = await requireAdmin("page:stats");
+  if (error) return error;
 
   const rangeParam = req.nextUrl.searchParams.get("range") ?? "30";
   const range = VALID_RANGES.has(rangeParam) ? Number(rangeParam) : 30;

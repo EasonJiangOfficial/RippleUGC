@@ -27,7 +27,7 @@
  *
  * Returns `{ queued: true, scope: "all" | <creatorId> }` on success.
  *
- * Admin-only via requireAdmin(). Rate-limited 1/minute per admin so an
+ * Admin-only via requireAdmin("page:inspiration-content"). Rate-limited 1/minute per admin so an
  * accidental double-click can't pile up two simultaneous tick jobs.
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -37,7 +37,7 @@ import { popularCreatorDailySyncQueue } from "@/lib/queue";
 import { checkRateLimit } from "@/lib/rate-limit";
 
 export async function POST(req: NextRequest) {
-  const { userId, error } = await requireAdmin();
+  const { userId, error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   const rl = await checkRateLimit(`admin-sync-popular-creators:${userId}`, {

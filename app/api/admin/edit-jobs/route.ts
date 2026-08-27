@@ -72,7 +72,7 @@ function isStatusFilter(value: string | null): value is EditJobStatusFilter {
 }
 
 export async function GET(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:edit-jobs");
   if (error) return error;
 
   const raw = new URL(req.url).searchParams.get("status");

@@ -25,7 +25,7 @@ const DEFAULT_LEDGER_LIMIT = 50;
 type Params = { params: Promise<{ brandId: string }> };
 
 async function getHandler(req: NextRequest, { params }: Params): Promise<NextResponse> {
-  const guard = await requireAdmin();
+  const guard = await requireAdmin("page:escrow");
   if (guard.error) return guard.error;
 
   const { brandId } = await params;
@@ -121,7 +121,7 @@ const patchSchema = z.object({
 });
 
 async function patchHandler(req: NextRequest, { params }: Params): Promise<NextResponse> {
-  const guard = await requireAdmin();
+  const guard = await requireAdmin("page:escrow");
   if (guard.error) return guard.error;
 
   const { brandId } = await params;

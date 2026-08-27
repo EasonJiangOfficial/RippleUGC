@@ -43,7 +43,7 @@ function toDto(row: Awaited<ReturnType<typeof getReferralProgramSettings>>): Ref
 }
 
 export async function GET(_req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:referrals");
   if (error) return error;
 
   const settings = await getReferralProgramSettings();
@@ -51,7 +51,7 @@ export async function GET(_req: NextRequest) {
 }
 
 async function patchHandler(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:referrals");
   if (error) return error;
 
   const body = await req.json().catch(() => ({}));

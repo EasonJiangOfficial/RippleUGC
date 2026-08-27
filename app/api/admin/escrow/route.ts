@@ -42,7 +42,7 @@ import { isProposalExpired } from "@/lib/escrow/proposal";
 const RECENT_ACTIVITY_LIMIT = 30;
 
 async function getHandler(_req: NextRequest): Promise<NextResponse> {
-  const guard = await requireAdmin();
+  const guard = await requireAdmin("page:escrow");
   if (guard.error) return guard.error;
 
   const [brands, recentActivity, pendingProposals] = await Promise.all([

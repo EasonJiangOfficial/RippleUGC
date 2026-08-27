@@ -38,7 +38,7 @@ const patchSchema = z.object({
 });
 
 export async function GET() {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:portfolio-builder");
   if (error) return error;
 
   const settings = await getPortfolioSettings();
@@ -46,7 +46,7 @@ export async function GET() {
 }
 
 async function patchHandler(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:portfolio-builder");
   if (error) return error;
 
   const body = await req.json().catch(() => ({}));

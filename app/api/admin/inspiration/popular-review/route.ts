@@ -23,7 +23,7 @@ import { listPopularReviewQueue } from "@/lib/inspiration/popular-review-queue";
 import { routeHandler } from "@/lib/api/json-boundary";
 
 async function getHandler() {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   const queue = await listPopularReviewQueue();

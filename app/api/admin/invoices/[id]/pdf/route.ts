@@ -28,7 +28,7 @@ import { invoiceToRenderData } from "@/lib/invoice/invoice-serialize";
 type Params = { params: Promise<{ id: string }> };
 
 export async function GET(_req: NextRequest, { params }: Params) {
-  const auth = await requireAdmin();
+  const auth = await requireAdmin("page:invoices");
   if (auth.error) return auth.error;
   const { id } = await params;
 

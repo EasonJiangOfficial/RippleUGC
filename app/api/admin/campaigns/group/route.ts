@@ -107,7 +107,7 @@ const schema = z
   .strict();
 
 export async function POST(req: NextRequest) {
-  const auth = await requireAdmin();
+  const auth = await requireAdmin("page:campaigns");
   if (auth.error) return auth.error;
 
   let body: unknown;

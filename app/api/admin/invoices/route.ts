@@ -24,7 +24,7 @@ import { serializeInvoice } from "@/lib/invoice/invoice-serialize";
 const MAX_NUMBER_ATTEMPTS = 5;
 
 export async function GET(req: NextRequest) {
-  const auth = await requireAdmin();
+  const auth = await requireAdmin("page:invoices");
   if (auth.error) return auth.error;
 
   const { searchParams } = new URL(req.url);
@@ -51,7 +51,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await requireAdmin();
+  const auth = await requireAdmin("page:invoices");
   if (auth.error) return auth.error;
 
   let body: unknown;

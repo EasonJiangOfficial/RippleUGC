@@ -38,7 +38,7 @@ export interface BoostedCampaignListItem {
 }
 
 export async function GET() {
-  const { error } = await requireAdmin("BOOSTED_CAMPAIGNS");
+  const { error } = await requireAdmin("page:boosted-accounts");
   if (error) return error;
 
   try {

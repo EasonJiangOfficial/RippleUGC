@@ -19,7 +19,7 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { routeHandler } from "@/lib/api/json-boundary";
 
 async function postHandler(req: NextRequest) {
-  const { userId, error } = await requireAdmin();
+  const { userId, error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   const rl = await checkRateLimit(`admin-sync-group-inspiration:${userId}`, {

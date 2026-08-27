@@ -31,6 +31,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 import { GET, POST } from "@/app/api/admin/admins/route";
+import { PARTNER_PRESET } from "@/lib/admin/surfaces";
 
 function req(body: unknown) {
   return new Request("http://localhost/api/admin/admins", {
@@ -113,6 +114,21 @@ describe("a FULL admin grants and revokes", () => {
     }));
   });
 
+  /**
+   * ⚠️ THE STORED VOCABULARY CHANGED, THE CONTRACT DID NOT.
+   *
+   * Owner (2026-08-27): *"these partner admin accounts need to have toggles and
+   * management for all admin pages and toggles"* + *"pages as a higher level
+   * thing in case I dont want some admins to see certain pages entirely"*.
+   *
+   * The column now stores SURFACE GRANTS (`page:<surface>` / `<surface>.<action>`,
+   * lib/admin/surfaces.ts) instead of the three flat capability strings. The
+   * three legacy strings remain VALID INPUT and are expanded at read time by
+   * `sanitizeGrants`, which is what these two cases now assert — the reach is
+   * identical, only the spelling on disk is new. Every security property below
+   * (403 writes nothing, no self-grant, unknown dropped, empty is the revoke,
+   * an omitted field stays out of `data`) is unchanged.
+   */
   it("grants the partner preset by email", async () => {
     const res = await POST(
       req({
@@ -127,11 +143,10 @@ describe("a FULL admin grants and revokes", () => {
       expect.objectContaining({ where: { email: "partner@example.com" } }),
     );
     const body = (await res.json()) as { admin: { capabilities: string[] } };
-    expect(body.admin.capabilities.sort()).toEqual([
-      "BOOSTED_CAMPAIGNS",
-      "PARTNER_CALLS",
-      "SOCIAL_ACCOUNTS",
-    ]);
+    // The legacy trio expands to exactly the PARTNER preset — same reach.
+    expect(body.admin.capabilities.sort()).toEqual(
+      [...PARTNER_PRESET].sort(),
+    );
   });
 
   it("DROPS an unrecognised capability instead of storing it", async () => {
@@ -140,8 +155,31 @@ describe("a FULL admin grants and revokes", () => {
     );
     expect(userUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ adminCapabilities: ["PARTNER_CALLS"] }),
+        data: expect.objectContaining({ adminCapabilities: ["page:partner-calls"] }),
       }),
+    );
+  });
+
+  it("cannot store a grant for the Admins page itself, even by hand", async () => {
+    await POST(
+      req({
+        userId: "partner-1",
+        capabilities: ["page:admins", "page:partner-calls"],
+      }),
+    );
+    expect(userUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ adminCapabilities: ["page:partner-calls"] }),
+      }),
+    );
+  });
+
+  it("an ORPHAN action (no page grant) is dropped, so switching a page off is one edit", async () => {
+    await POST(
+      req({ userId: "partner-1", capabilities: ["escrow.adjust", "settings.payouts"] }),
+    );
+    expect(userUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ adminCapabilities: [] }) }),
     );
   });
 

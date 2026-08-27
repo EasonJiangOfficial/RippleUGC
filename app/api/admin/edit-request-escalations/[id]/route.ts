@@ -18,7 +18,7 @@ const decideSchema = z.object({
 type Params = { params: Promise<{ id: string }> };
 
 async function postHandler(req: NextRequest, { params }: Params) {
-  const { userId, error } = await requireAdmin();
+  const { userId, error } = await requireAdmin("page:editors");
   if (error) return error;
 
   const { id } = await params;

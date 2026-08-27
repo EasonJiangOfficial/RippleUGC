@@ -14,7 +14,7 @@
  *
  * Returns { queued: <number-of-pending-videos> }.
  *
- * Admin-only via requireAdmin(). Rate-limited to 1 call/min per admin so an
+ * Admin-only via requireAdmin("page:inspiration-content"). Rate-limited to 1 call/min per admin so an
  * accidental double-click doesn't enqueue duplicate batch ticks.
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -24,7 +24,7 @@ import { popularCreatorEnrichQueue } from "@/lib/queue";
 import { checkRateLimit } from "@/lib/rate-limit";
 
 export async function POST(req: NextRequest) {
-  const { userId, error } = await requireAdmin();
+  const { userId, error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   const rl = await checkRateLimit(`admin-bulk-enrich-creators:${userId}`, {

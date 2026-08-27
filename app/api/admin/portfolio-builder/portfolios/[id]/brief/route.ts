@@ -23,7 +23,7 @@ import { routeHandler } from "@/lib/api/json-boundary";
 type Params = { params: Promise<{ id: string }> };
 
 export async function GET(_req: NextRequest, { params }: Params) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:portfolio-builder");
   if (error) return error;
 
   const { id } = await params;
@@ -62,7 +62,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
 }
 
 async function putHandler(req: NextRequest, { params }: Params) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:portfolio-builder");
   if (error) return error;
 
   const { id } = await params;

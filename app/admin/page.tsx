@@ -4,7 +4,6 @@ import { useState, useEffect, useCallback } from "react";
 import { useSession } from "next-auth/react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
-  Lock,
   Users,
   Settings,
   Shield,
@@ -44,7 +43,7 @@ import AdminEditJobQueue from "./components/AdminEditJobQueue";
 import AdminBoostedAccountsTab from "./components/AdminBoostedAccountsTab";
 import AdminPartnerCallsTab from "./components/AdminPartnerCallsTab";
 import { AdminAdminsTab } from "./components/AdminAdminsTab";
-import { scopedAdminTabs } from "@/lib/admin/capabilities";
+import { sanitizeGrants, scopedAdminTabs, type AdminGrant } from "@/lib/admin/surfaces";
 import AdminEditorsTab from "./components/AdminEditorsTab";
 import AdminEditorCourseTab from "./components/AdminEditorCourseTab";
 import AdminEditorRoadmapTab from "./components/AdminEditorRoadmapTab";
@@ -60,7 +59,7 @@ import {
 // ─── Page ────────────────────────────────────────────────────────────────────
 
 export default function AdminPage() {
-  const { data: sessionData } = useSession();
+  const { data: sessionData, status: sessionStatus } = useSession();
   const currentUserId = (sessionData?.user as { id?: string } | undefined)?.id ?? null;
   // ── SCOPED ADMINS (owner 2026-08-26) ────────────────────────────────────
   // A partner account is not a full admin and must not be shown forty tabs it
@@ -69,22 +68,33 @@ export default function AdminPage() {
   const sessionAdminRole =
     (sessionData?.user as { adminRole?: string } | undefined)?.adminRole ?? null;
   const isFullAdmin = sessionAdminRole === "ADMIN";
-  const allowedTabs = isFullAdmin
-    ? null
-    : scopedAdminTabs(
-        (sessionData?.user as { adminCapabilities?: unknown } | undefined)
-          ?.adminCapabilities,
-      );
-  const [authenticated, setAuthenticated] = useState(false);
-  const [password, setPassword] = useState("");
-  const [authError, setAuthError] = useState("");
-  const [authLoading, setAuthLoading] = useState(false);
+  const rawGrants = (
+    sessionData?.user as { adminCapabilities?: unknown } | undefined
+  )?.adminCapabilities;
+  const grants = sanitizeGrants(rawGrants);
+  const allowedTabs = isFullAdmin ? null : scopedAdminTabs(rawGrants);
+  /**
+   * ── THE PASSWORD GATE IS GONE (owner 2026-08-27) ─────────────────────────
+   * It made the whole scoped-admin feature unreachable. `authenticated` only
+   * ever became true from a 200 on `GET /api/admin` (full admin only) or from
+   * `POST /api/admin` — an endpoint that was DELETED and is a permanent 405.
+   * So a partner passed middleware, landed here, and sat at "Invalid password"
+   * forever while every line of the scoped-tab code below was dead.
+   *
+   * Access is now read off the session: full admin, or at least one grant.
+   * This is VISIBILITY ONLY — middleware already redirected anyone else, and
+   * every route re-checks with `requireAdmin(...)` against the row.
+   */
+  const canSeeAdmin = isFullAdmin || grants.length > 0;
+  const can = (g: AdminGrant): boolean => isFullAdmin || grants.includes(g);
 
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [settings, setSettings] = useState<SiteSettingsData | null>(null);
   const [settingsForm, setSettingsForm] = useState<SiteSettingsData | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  // Settings the server refused to write for this admin (see handleSaveSettings).
+  const [droppedSettings, setDroppedSettings] = useState<string[]>([]);
   // Active tab is sourced from the URL (`?tab=<slug>`) so refreshes don't
   // bounce the user back to Stats. The hook owns the allowlist + history
   // strategy (router.replace, not push) — see lib/hooks/useAdminTab.ts.
@@ -198,10 +208,11 @@ export default function AdminPage() {
       if (res.ok) {
         const data = await res.json();
         setStats(data);
-        setAuthenticated(true);
       }
+      // A scoped admin without `page:stats` gets a 403 here and that is
+      // correct — they simply have no stats. It is not an auth failure.
     } catch {
-      // Not authenticated
+      // ignore
     }
   }, []);
 
@@ -218,52 +229,28 @@ export default function AdminPage() {
     }
   }, []);
 
-  useEffect(() => {
-    loadStats();
-  }, [loadStats]);
+  // Each loader is gated on the grant its route actually asks for, so a scoped
+  // admin fires no 403-ing requests on mount.
+  const canStats = can("page:stats");
+  const canSettings = can("page:settings") || can("page:creator-roadmap");
+  const canManage = can("page:manage");
 
   useEffect(() => {
-    if (authenticated) {
-      loadSettings();
-      loadUsageData();
-    }
-  }, [authenticated, loadSettings, loadUsageData]);
+    if (canStats) loadStats();
+  }, [canStats, loadStats]);
+
+  useEffect(() => {
+    if (canSettings) loadSettings();
+  }, [canSettings, loadSettings]);
+
+  useEffect(() => {
+    if (canStats) loadUsageData();
+  }, [canStats, loadUsageData]);
 
   // Reload usage when range changes
   useEffect(() => {
-    if (authenticated) {
-      loadUsageData(usageRange);
-    }
-  }, [usageRange, authenticated, loadUsageData]);
-
-  // ─── Login handler ─────────────────────────────────────────────────────────
-
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError("");
-    setAuthLoading(true);
-
-    try {
-      const res = await fetch("/api/admin", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password }),
-      });
-
-      if (!res.ok) {
-        setAuthError("Invalid password");
-        return;
-      }
-
-      setAuthenticated(true);
-      setPassword("");
-      loadStats();
-    } catch {
-      setAuthError("Connection error");
-    } finally {
-      setAuthLoading(false);
-    }
-  };
+    if (canStats) loadUsageData(usageRange);
+  }, [usageRange, canStats, loadUsageData]);
 
   // ─── Settings save ─────────────────────────────────────────────────────────
 
@@ -283,6 +270,16 @@ export default function AdminPage() {
         const data = await res.json();
         setSettings(data);
         setSettingsForm(data);
+        /**
+         * The server STRIPS the settings this admin may not write rather than
+         * refusing the whole form (the Save button PATCHes every field). Say so
+         * out loud — a silent partial save is how an operator ends up believing
+         * a payout rail is off when it is not.
+         */
+        const dropped = Array.isArray((data as { droppedKeys?: unknown }).droppedKeys)
+          ? ((data as { droppedKeys: string[] }).droppedKeys)
+          : [];
+        setDroppedSettings(dropped);
         setSaveSuccess(true);
         setTimeout(() => setSaveSuccess(false), 3000);
       }
@@ -598,71 +595,29 @@ export default function AdminPage() {
   }, [stats]);
 
   useEffect(() => {
-    if (authenticated && effectiveTab === "manage") {
+    if (canManage && effectiveTab === "manage") {
       loadCreatorList();
     }
-  }, [authenticated, effectiveTab, loadCreatorList]);
+  }, [canManage, effectiveTab, loadCreatorList]);
 
-  // ─── Password gate ─────────────────────────────────────────────────────────
+  // ─── Access ────────────────────────────────────────────────────────────────
 
-  if (!authenticated) {
+  // Never flash the nav before the session resolves.
+  if (sessionStatus === "loading") {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[var(--background)] p-4">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ type: "spring", stiffness: 400, damping: 30 }}
-          className="w-full max-w-sm"
-        >
-          {/* RIPPLE x LINEAR: one framed panel, no 56px icon plate, no serif
-              display italic. The lock glyph beside the field is the only
-              ornament, and it labels the input rather than repeating the
-              title. */}
-          <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-            <div className="mb-5">
-              <h1 className="text-heading-3 text-themed [&_em]:font-medium [&_em]:not-italic">
-                <em>Admin</em> Panel
-              </h1>
-              <p className="text-caption mt-1 text-themed-muted">
-                Enter the admin password to continue
-              </p>
-            </div>
-
-            <form onSubmit={handleLogin} className="space-y-4">
-              <div className="relative">
-                <Lock className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-themed-dim" />
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Password"
-                  className="glass-input text-control h-11 w-full px-3 pl-9 focus:outline-none"
-                  autoFocus
-                />
-              </div>
-
-              {authError && (
-                <p
-                  role="alert"
-                  className="text-caption rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-center text-[var(--color-danger)]"
-                >
-                  {authError}
-                </p>
-              )}
-
-              <button
-                type="submit"
-                disabled={authLoading || !password}
-                className="glass-button-primary text-control h-11 w-full font-medium transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
-              >
-                {authLoading ? "Verifying…" : "Unlock"}
-              </button>
-            </form>
-          </div>
-        </motion.div>
+        <div
+          role="status"
+          aria-label="Loading admin panel"
+          className="h-8 w-8 animate-spin rounded-full border-2 border-themed border-t-transparent"
+        />
       </div>
     );
   }
+
+  // Middleware already redirected anyone who may not be here; this is the
+  // client-side belt to that braces.
+  if (!canSeeAdmin) return null;
 
   // ─── Admin dashboard ───────────────────────────────────────────────────────
 
@@ -761,6 +716,25 @@ export default function AdminPage() {
           activeTab={effectiveTab}
           onSelect={handleSelectTab}
         />
+
+        {droppedSettings.length > 0 && (
+          <p
+            role="status"
+            data-testid="admin-settings-dropped"
+            className="text-caption rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-[var(--color-danger)]"
+          >
+            Saved, but you do not have permission to change:{" "}
+            {droppedSettings.join(", ")}. Those settings were left as they were.
+          </p>
+        )}
+
+        {/* A partner admin sees a short strip and should know why, rather than
+            wondering what happened to the other fifteen screens. */}
+        {!isFullAdmin && (
+          <p className="text-caption text-themed-muted">
+            Partner admin — you see the screens you have permission for.
+          </p>
+        )}
 
         <AnimatePresence mode="wait">
           {effectiveTab === "manage" ? (

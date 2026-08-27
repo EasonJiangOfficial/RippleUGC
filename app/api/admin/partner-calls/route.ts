@@ -65,7 +65,7 @@ export interface PartnerCallQueueRow {
 const MAX_ROWS = 200;
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
-  const { error } = await requireAdmin("PARTNER_CALLS");
+  const { error } = await requireAdmin("page:partner-calls");
   if (error) return error;
 
   const status = req.nextUrl.searchParams.get("status");
@@ -153,7 +153,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
  * read-then-write race.
  */
 export async function POST(req: NextRequest): Promise<NextResponse> {
-  const { error } = await requireAdmin("PARTNER_CALLS");
+  const { error } = await requireAdmin("page:partner-calls");
   if (error) return error;
 
   const body = (await req.json().catch(() => null)) as {

@@ -16,6 +16,16 @@ import { NextRequest, NextResponse } from "next/server";
 const adminAuthMock = vi.hoisted(() => ({ requireAdmin: vi.fn() }));
 vi.mock("@/lib/admin-auth", () => ({
   requireAdmin: (...a: unknown[]) => adminAuthMock.requireAdmin(...a),
+  /**
+   * Owner 2026-08-27 ("pages as a higher level thing"): a shared admin route
+   * now asks for ANY of several grants, and the settings handler resolves the
+   * caller's grants once to decide which FIELDS it may write. Both route
+   * through the same pass/fail decision this file already makes, so every
+   * assertion below is unchanged — this is mock plumbing, not a relaxation.
+   * `callerAdminGrants` → null means "full admin", i.e. nothing is stripped.
+   */
+  requireAdminAny: (...a: unknown[]) => adminAuthMock.requireAdmin(...a),
+  callerAdminGrants: async () => null,
 }));
 
 // ─── Site-settings mock (GET path) ────────────────────────────────────────────

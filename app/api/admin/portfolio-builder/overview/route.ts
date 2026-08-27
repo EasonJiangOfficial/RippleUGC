@@ -56,7 +56,7 @@ const JOB_STATUSES: PortfolioJobStatus[] = [
 ];
 
 export async function GET() {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:portfolio-builder");
   if (error) return error;
 
   const [portfolioTotal, portfolioGroups, jobGroups, failedJobs] =

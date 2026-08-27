@@ -31,7 +31,7 @@ import {
 } from "@/lib/editor/escalation";
 
 async function getHandler(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:editors");
   if (error) return error;
 
   const rawScope = req.nextUrl.searchParams.get("scope");

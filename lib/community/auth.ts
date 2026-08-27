@@ -200,7 +200,7 @@ async function resolvePlatformOrgForAdmin(): Promise<OrgLeaderSuccess | null> {
   // has ALREADY been refused, so its only jobs are "upgrade an admin" or "stay
   // out of the way" — turning someone else's clean 401/403 into a 500 (a
   // missing request scope, a session-store blip) is never acceptable.
-  const { userId, error } = await requireAdmin().catch(() => ({
+  const { userId, error } = await requireAdmin("page:editor-training").catch(() => ({
     userId: null,
     error: true as const,
   }));
@@ -273,7 +273,7 @@ export async function requireOrgLeader({
   // requireOrgSession REFUSAL — exactly the owner-reported bug (an admin
   // session that also resolves to "UGM" never sees Ripple's own course or
   // roadmap). The header is only a HINT: `resolvePlatformOrgForAdmin`
-  // independently re-checks `requireAdmin()`, so a non-admin sending it gains
+  // independently re-checks `requireAdmin("page:editor-training")`, so a non-admin sending it gains
   // nothing and falls through to the ordinary resolution below unaffected.
   //
   // ⚠️ RESTORED 2026-08-26. Both helpers survived the catch-up merge; only this

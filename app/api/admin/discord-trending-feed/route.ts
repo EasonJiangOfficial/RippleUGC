@@ -27,7 +27,7 @@
  *           this row's `enabled` value — see worker/trending-drops.ts's
  *           kill-switch check.
  *
- * Auth: requireAdmin() — same gate as every sibling app/api/admin/* route,
+ * Auth: requireAdmin("settings.security") — same gate as every sibling app/api/admin/* route,
  * NOT requireBrandSession (this is not an org-scoped surface).
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -72,7 +72,7 @@ function serializeConfig(
 }
 
 export async function GET(): Promise<NextResponse> {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("settings.security");
   if (error) return error;
 
   const membership = getDiscordMembershipConfig();
@@ -122,7 +122,7 @@ function isUniqueViolation(err: unknown): boolean {
 }
 
 export async function PUT(req: NextRequest): Promise<NextResponse> {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("settings.security");
   if (error) return error;
 
   const membership = getDiscordMembershipConfig();

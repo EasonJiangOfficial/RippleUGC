@@ -17,7 +17,7 @@
  * authenticate and is never part of the response. Env vars come back as
  * `{ name, set }` — presence only.
  *
- * Auth: requireAdmin(), same gate as every sibling app/api/admin/* route.
+ * Auth: requireAdmin("page:settings"), same gate as every sibling app/api/admin/* route.
  */
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
@@ -28,7 +28,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:settings");
   if (error) return error;
 
   const report = await runDiscordHealthChecks();

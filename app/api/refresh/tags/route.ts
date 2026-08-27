@@ -20,7 +20,7 @@ import { listUserRefreshTags } from "@/lib/refresh/tag-queries";
 import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 
 export async function GET() {
-  const { error: adminError } = await requireAdmin();
+  const { error: adminError } = await requireAdmin("page:refresh-tags");
   if (adminError) return adminError;
 
   const { actingUserId: userId, impersonating, error } = await resolveActingUserId();
@@ -56,7 +56,7 @@ export async function GET() {
 }
 
 async function postHandler(req: NextRequest) {
-  const { error: adminError } = await requireAdmin();
+  const { error: adminError } = await requireAdmin("page:refresh-tags");
   if (adminError) return adminError;
 
   const { actingUserId: userId, error } = await resolveActingUserId();

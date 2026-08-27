@@ -32,7 +32,7 @@ const postSchema = z.object({
 });
 
 async function postHandler(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("manage.destructive");
   if (error) return error;
 
   const body = await req.json().catch(() => null);
@@ -78,7 +78,7 @@ async function postHandler(req: NextRequest) {
 }
 
 async function deleteHandler(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("manage.destructive");
   if (error) return error;
 
   const { searchParams } = new URL(req.url);

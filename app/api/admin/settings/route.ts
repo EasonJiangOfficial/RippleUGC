@@ -7,7 +7,20 @@ import { z } from "zod";
 import { getSiteSettings, invalidateSettingsCache } from "@/lib/site-settings";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
-import { requireAdmin } from "@/lib/admin-auth";
+import { callerAdminGrants, requireAdminAny } from "@/lib/admin-auth";
+import type { AdminGrant } from "@/lib/admin/surfaces";
+import { stripUnpermittedSettings } from "@/lib/admin/settings-permissions";
+
+/**
+ * SHARED ROUTE — the Settings tab AND the Creator Roadmap tab both write here.
+ * Reaching the route is any-of; WHICH FIELDS you may actually write is decided
+ * per key in lib/admin/settings-permissions.ts, because this endpoint takes the
+ * whole hydrated form in one save.
+ */
+const SETTINGS_ROUTE_GRANTS: readonly AdminGrant[] = [
+  "page:settings",
+  "page:creator-roadmap",
+];
 import { toNum } from "@/lib/money";
 import { normaliseEmail } from "@/lib/email/outbox";
 import { routeHandler } from "@/lib/api/json-boundary";
@@ -89,7 +102,7 @@ const opsAlertEmailsSchema = z
     return out.join(", "); // whitespace-only input canonicalizes to "" (clear)
   });
 
-const patchSchema = z.object({
+export const patchSchema = z.object({
   prePostScrollMin: z.number().int().min(1).max(60).optional(),
   postPostScrollMin: z.number().int().min(1).max(60).optional(),
   maxFreeRefreshes: z.number().int().min(0).max(100).optional(),
@@ -208,7 +221,7 @@ const patchSchema = z.object({
 // ─── GET ─────────────────────────────────────────────────────────────────────
 
 export async function GET(_req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdminAny(SETTINGS_ROUTE_GRANTS);
   if (error) return error;
 
   const settings = await getSiteSettings();
@@ -222,7 +235,7 @@ export async function GET(_req: NextRequest) {
 // ─── PATCH ───────────────────────────────────────────────────────────────────
 
 async function patchHandler(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdminAny(SETTINGS_ROUTE_GRANTS);
   if (error) return error;
 
   const body = await req.json().catch(() => ({}));
@@ -254,6 +267,24 @@ async function patchHandler(req: NextRequest) {
    * share this route — are not dragged into it.
    */
   const rawBody = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
+
+  /**
+   * ── PER-FIELD PERMISSIONS (owner 2026-08-27) ────────────────────────────
+   * Runs on the RAW body — BEFORE the roadmap handshake below, BEFORE zod, and
+   * BEFORE the `wisePayoutsEnabled → wiseAutoBatchEnabled` normalisation
+   * further down (that legacy alias would otherwise be a bypass straight to
+   * the Wise rail). `rawBody` is the same object as `body`, so the deletions
+   * are what zod parses.
+   *
+   * A FULL ADMIN is untouched: `callerAdminGrants()` returns null for them and
+   * nothing is stripped, so their save is byte-for-byte what it always was.
+   *
+   * We STRIP rather than 400 because "Save settings" PATCHes the whole
+   * hydrated form; rejecting the body would make the tab unusable for every
+   * scoped admin. The dropped names come back so the UI can say so out loud.
+   */
+  const droppedKeys = stripUnpermittedSettings(rawBody, await callerAdminGrants());
+
   if (Object.prototype.hasOwnProperty.call(rawBody, "creatorRoadmapOverrides")) {
     if (!Object.prototype.hasOwnProperty.call(rawBody, "creatorRoadmapOverridesBaseline")) {
       return NextResponse.json(
@@ -402,6 +433,10 @@ async function patchHandler(req: NextRequest) {
   return NextResponse.json({
     ...updated,
     brandSeatPriceUsd: toNum(updated.brandSeatPriceUsd),
+    // Names of the fields this caller was not allowed to write. Empty for a
+    // full admin. A silent partial save is how an operator ends up believing a
+    // payout rail is off when it is not.
+    droppedKeys,
   });
 }
 

@@ -114,7 +114,7 @@ type Params = { params: Promise<{ id: string }> };
  * most common one, with matching/total counts so the admin sees the spread.
  */
 export async function GET(_req: NextRequest, { params }: Params) {
-  const auth = await requireAdmin();
+  const auth = await requireAdmin("page:campaigns");
   if (auth.error) return auth.error;
   const { id } = await params;
 
@@ -204,7 +204,7 @@ function mostCommonHashtags(
 }
 
 export async function PATCH(req: NextRequest, { params }: Params) {
-  const auth = await requireAdmin();
+  const auth = await requireAdmin("page:campaigns");
   if (auth.error) return auth.error;
   const { id } = await params;
 
@@ -524,7 +524,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 }
 
 export async function DELETE(_req: NextRequest, { params }: Params) {
-  const auth = await requireAdmin();
+  const auth = await requireAdmin("page:campaigns");
   if (auth.error) return auth.error;
   const { id } = await params;
 

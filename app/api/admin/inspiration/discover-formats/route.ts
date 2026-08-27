@@ -11,7 +11,7 @@
  * Returns { scheduled: true } on success — the worker logs candidates and
  * publish results to stdout, where the admin can audit them.
  *
- * Admin-only via requireAdmin(). Rate-limited to 1 call/min so an accidental
+ * Admin-only via requireAdmin("page:inspiration-content"). Rate-limited to 1 call/min so an accidental
  * double-click doesn't pile on enqueues.
  */
 import { NextResponse } from "next/server";
@@ -20,7 +20,7 @@ import { formatDiscoveryQueue } from "@/lib/queue";
 import { checkRateLimit } from "@/lib/rate-limit";
 
 export async function POST() {
-  const { userId, error } = await requireAdmin();
+  const { userId, error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   const rl = await checkRateLimit(`admin-discover-formats:${userId}`, {

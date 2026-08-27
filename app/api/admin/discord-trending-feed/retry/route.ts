@@ -14,7 +14,7 @@ import { enqueueTrendDelivery } from "@/lib/queue";
 export const runtime = "nodejs";
 
 export async function POST(): Promise<NextResponse> {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("settings.security");
   if (error) return error;
 
   const config = await prisma.discordTrendingFeedConfig.findFirst({ where: { brandId: null } });

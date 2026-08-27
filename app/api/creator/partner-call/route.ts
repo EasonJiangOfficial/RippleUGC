@@ -16,7 +16,7 @@
  * ═══ 2026-08-26 — THE WRITE MOVED FROM THE CREATOR TO THE PARTNER ══════════
  * Owner, verbatim: *"on the creator side you cant mark the call as booked from
  * creator side, the admin partner can only do that"*. Both write verbs below
- * now sit behind `requireAdmin("PARTNER_CALLS")`. The creator keeps the READ
+ * now sit behind `requireAdmin("page:partner-calls")`. The creator keeps the READ
  * and keeps the booking link; what they lost is the ability to tick it off.
  *
  * ═══ 2026-08-15 — THE BOOKING IS NOW PER-CAMPAIGN ══════════════════════════
@@ -304,7 +304,7 @@ export async function GET(): Promise<NextResponse> {
  * it gets a clean 403 rather than a silent success.
  */
 export async function POST(req: NextRequest): Promise<NextResponse> {
-  const gate = await requireAdmin("PARTNER_CALLS");
+  const gate = await requireAdmin("page:partner-calls");
   if (gate.error) return gate.error;
 
   const { userId, error } = await requireSession();
@@ -380,7 +380,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
  */
 export async function DELETE(req: NextRequest): Promise<NextResponse> {
   // Same gate as POST: the undo of a partner statement is a partner statement.
-  const gate = await requireAdmin("PARTNER_CALLS");
+  const gate = await requireAdmin("page:partner-calls");
   if (gate.error) return gate.error;
 
   const { userId, error } = await requireSession();

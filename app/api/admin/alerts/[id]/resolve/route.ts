@@ -19,7 +19,7 @@ interface Params {
 }
 
 async function postHandler(_req: NextRequest, ctx: Params): Promise<NextResponse> {
-  const guard = await requireAdmin();
+  const guard = await requireAdmin("page:system-health");
   if (guard.error) return guard.error;
 
   const { id } = await ctx.params;

@@ -6,7 +6,7 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { readAllHeartbeats } from "@/lib/worker-heartbeat";
 
 export async function GET(_req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:stats");
   if (error) return error;
 
   const heartbeats = await readAllHeartbeats();

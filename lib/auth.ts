@@ -9,7 +9,12 @@ import { verifyCredentials, type VerifiedUser } from "@/lib/auth/credentials";
 import { passesTwoFactorGate } from "@/lib/auth/authorize-gate";
 import { isTokenRevoked } from "@/lib/auth/session-revocation";
 import { normaliseEmail } from "@/lib/email/outbox";
-import { sanitizeCapabilities } from "@/lib/admin/capabilities";
+// Grants are SANITISED at every hop (lib/admin/surfaces.ts). The token field
+// keeps its name `adminCapabilities` so no session shape changes and nobody is
+// forced to re-log-in; legacy capability strings on the row are expanded here.
+// The token is a HINT for edge middleware, never the authority — every route
+// re-reads the row.
+import { sanitizeGrants } from "@/lib/admin/surfaces";
 
 /**
  * Redirect target returned from the `signIn` callback when the Google-linking
@@ -312,7 +317,7 @@ export const authOptions: NextAuthOptions = {
         // Scoped admin privileges — carried so middleware.ts (edge, no Prisma)
         // can let a partner account reach /admin at all. NOT the authority:
         // every capability-gated route re-reads the row (lib/admin-auth.ts).
-        token.adminCapabilities = sanitizeCapabilities(
+        token.adminCapabilities = sanitizeGrants(
           (user as { adminCapabilities?: unknown }).adminCapabilities,
         );
         token.onboardingCompleted = (user as { onboardingCompleted?: boolean }).onboardingCompleted ?? false;
@@ -384,7 +389,7 @@ export const authOptions: NextAuthOptions = {
             if (fresh) {
               token.role = fresh.role;
               token.adminRole = fresh.adminRole ?? "USER";
-              token.adminCapabilities = sanitizeCapabilities(
+              token.adminCapabilities = sanitizeGrants(
                 fresh.adminCapabilities,
               );
               token.orgType = fresh.orgType;
@@ -466,7 +471,7 @@ export const authOptions: NextAuthOptions = {
           token.adminRole = dbUser.adminRole ?? "USER";
           // Immediate refresh on the `update` trigger, so granting or revoking
           // a capability reaches middleware on the very next request.
-          token.adminCapabilities = sanitizeCapabilities(dbUser.adminCapabilities);
+          token.adminCapabilities = sanitizeGrants(dbUser.adminCapabilities);
           token.onboardingCompleted = dbUser.onboardingCompleted;
           token.orgType = dbUser.orgType;
           token.isCoachingAccount = dbUser.isCoachingAccount;
@@ -566,7 +571,7 @@ export const authOptions: NextAuthOptions = {
         u.adminRole = (token.adminRole as string) ?? "USER";
         // Always sanitised on the way out: a hand-edited row or an old token
         // can only ever yield capabilities this build actually recognises.
-        u.adminCapabilities = sanitizeCapabilities(token.adminCapabilities);
+        u.adminCapabilities = sanitizeGrants(token.adminCapabilities);
         u.orgType = (token.orgType as string) ?? "BRAND";
         u.onboardingCompleted = (token.onboardingCompleted as boolean) ?? false;
         // Coaching-account provenance (team-invite auto-provisioned). Tokens

@@ -48,7 +48,7 @@ const STATUSES: PortfolioBrandStatus[] = ["PENDING", "APPROVED", "REJECTED"];
 // ─── GET ─────────────────────────────────────────────────────────────────────
 
 export async function GET(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:portfolio-builder");
   if (error) return error;
 
   const sourceParam = req.nextUrl.searchParams.get("source");
@@ -97,7 +97,7 @@ const createSchema = z.object({
 });
 
 async function postHandler(req: NextRequest) {
-  const { userId, error } = await requireAdmin();
+  const { userId, error } = await requireAdmin("page:portfolio-builder");
   if (error) return error;
 
   const body = await req.json().catch(() => null);
@@ -190,7 +190,7 @@ const updateSchema = z
   });
 
 async function patchHandler(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:portfolio-builder");
   if (error) return error;
 
   const body = await req.json().catch(() => null);
@@ -265,7 +265,7 @@ export const PATCH = routeHandler("admin/portfolio-builder/brands PATCH", patchH
 // ─── DELETE ──────────────────────────────────────────────────────────────────
 
 async function deleteHandler(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:portfolio-builder");
   if (error) return error;
 
   const id = req.nextUrl.searchParams.get("id");

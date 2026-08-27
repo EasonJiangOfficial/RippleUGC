@@ -34,7 +34,7 @@
  *
  * ═══ GUARD ═════════════════════════════════════════════════════════════════
  *
- * `requireAdmin()` — the same guard the tab's other write already goes through
+ * `requireAdmin("page:creator-roadmap")` — the same guard the tab's other write already goes through
  * (`PATCH /api/admin/settings`). Deliberately NOT `requireOrgLeader()`: this
  * writes platform-wide content, and every real org leader passes that one.
  */
@@ -55,7 +55,7 @@ import {
 const schema = z.object({ title: z.string().min(1).max(200) });
 
 async function postHandler(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:creator-roadmap");
   if (error) return error;
 
   const parsed = schema.safeParse(await req.json().catch(() => null));

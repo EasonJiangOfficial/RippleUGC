@@ -14,7 +14,7 @@
  *
  * Returns { seeded: <upserts>, skipped: <missing-niche-on-creator>, nicheId }.
  *
- * Admin-only via requireAdmin(). Rate-limited to 1 call/min per admin.
+ * Admin-only via requireAdmin("page:inspiration-content"). Rate-limited to 1 call/min per admin.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
@@ -27,7 +27,7 @@ import {
 } from "@/lib/inspiration/thumbnail-mirror";
 
 export async function POST(req: NextRequest) {
-  const { userId, error } = await requireAdmin();
+  const { userId, error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   const rl = await checkRateLimit(`admin-seed-trend-from-creators:${userId}`, {

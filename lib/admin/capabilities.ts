@@ -99,29 +99,15 @@ export function hasAnyAdminCapability(raw: unknown): boolean {
 }
 
 /**
- * Which admin tabs a capability makes usable. A SCOPED admin sees only these;
- * a FULL admin sees the whole strip and never consults this map.
+ * ═══ SUPERSEDED BY lib/admin/surfaces.ts (owner 2026-08-27) ════════════════
+ * Owner: *"pages as a higher level thing in case I dont want some admins to
+ * see certain pages entirely"*. The tab map that used to live here is now
+ * DERIVED from the surface registry (`scopedAdminTabs` in surfaces.ts), so
+ * there is no second map to drift out of step with the pages.
  *
- * This is a VISIBILITY hint, not the security boundary — every route behind
- * every tab still checks for itself. Hiding a tab a partner would only get a
- * 403 from is a usability decision; it is not what keeps them out.
- *
- * Slugs are from lib/admin/admin-tabs.ts. Typed as `string` here rather than
- * importing `AdminTab` so the tab list can keep importing nothing.
+ * The three capability STRINGS above are kept byte-identical and stay valid
+ * forever: they are expanded at read time by `LEGACY_CAPABILITY_ALIASES`, so
+ * an already-issued JWT and an already-stored row keep working with no data
+ * migration. `sanitizeCapabilities` is now a legacy-string helper used only
+ * inside `sanitizeGrants`; it is no longer the reader of the column.
  */
-export const ADMIN_CAPABILITY_TABS: Record<AdminCapability, readonly string[]> = {
-  // Both halves of the Boosted Accounts screen: it lists boosted deals AND
-  // attaches accounts to them, so either capability makes the tab worth showing.
-  BOOSTED_CAMPAIGNS: ["boosted-accounts"],
-  SOCIAL_ACCOUNTS: ["boosted-accounts"],
-  PARTNER_CALLS: ["partner-calls"],
-};
-
-/** Every tab slug a scoped admin holding `raw` should see, de-duplicated. */
-export function scopedAdminTabs(raw: unknown): string[] {
-  const seen = new Set<string>();
-  for (const cap of sanitizeCapabilities(raw)) {
-    for (const tab of ADMIN_CAPABILITY_TABS[cap]) seen.add(tab);
-  }
-  return [...seen];
-}

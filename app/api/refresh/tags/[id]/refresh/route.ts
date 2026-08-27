@@ -12,7 +12,7 @@ type Params = { params: Promise<{ id: string }> };
 
 async function postHandler(_req: NextRequest, { params }: Params) {
   // Admin-only — the user-side tag UI was removed; see tags/route.ts (FIX 5).
-  const { error: adminError } = await requireAdmin();
+  const { error: adminError } = await requireAdmin("page:refresh-tags");
   if (adminError) return adminError;
 
   const { userId, error } = await requireSoftwareFeatureUser();

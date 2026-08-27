@@ -31,7 +31,7 @@ const YOUTUBE_SCRAPER_PENDING_MESSAGE =
 // ─── GET — Stats ────────────────────────────────────────────────────────────
 
 export async function GET(_req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   const [totalCreators, totalVideos, recentlyScraped, withErrors] =
@@ -116,7 +116,7 @@ export async function GET(_req: NextRequest) {
 // the admin AND mark the row with a scrapeError so the next cron/bulk-refresh
 // pass picks it up. The DB row is intentionally kept (idempotent retry).
 export async function PUT(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   let body: unknown;
@@ -223,7 +223,7 @@ export async function PUT(req: NextRequest) {
 // ─── PATCH — Sync individual creator (enqueue rescrape) ─────────────────────
 
 export async function PATCH(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   let body: unknown;
@@ -286,7 +286,7 @@ export async function PATCH(req: NextRequest) {
 // ─── DELETE — Delete specific creator or clean up broken records ────────────
 
 export async function DELETE(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   // Try to parse body for targeted deletion
@@ -413,7 +413,7 @@ export async function DELETE(req: NextRequest) {
 // ─── POST — Bulk Refresh ────────────────────────────────────────────────────
 
 export async function POST(_req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   const settings = await getSiteSettings();

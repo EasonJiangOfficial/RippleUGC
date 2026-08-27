@@ -82,7 +82,7 @@ const schema = z.object({ targetMasterId: z.string().min(1) }).strict();
 type Params = { params: Promise<{ id: string }> };
 
 export async function POST(req: NextRequest, { params }: Params) {
-  const auth = await requireAdmin();
+  const auth = await requireAdmin("page:campaigns");
   if (auth.error) return auth.error;
   const { id } = await params;
 

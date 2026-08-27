@@ -9,7 +9,7 @@
  * stamped; two endpoints would be two places for "reviewed" to drift.
  *
  * ═══ TWO INDEPENDENT ADMIN CHECKS, ON PURPOSE ══════════════════════════════
- * `requireAdmin()` here (session `adminRole`), AND a second re-verification
+ * `requireAdmin("page:editors")` here (session `adminRole`), AND a second re-verification
  * against `User.adminRole` IN THE DATABASE inside `lib/editor/provisioning.ts`.
  * The second is not redundant: it is what makes the rule hold for a FUTURE
  * caller — a script, a worker job, another route — that forgets this guard.
@@ -47,7 +47,7 @@ const reviewSchema = z
   });
 
 async function getHandler() {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:editors");
   if (error) return error;
 
   const profiles = await prisma.editorProfile.findMany({
@@ -86,7 +86,7 @@ async function getHandler() {
 }
 
 async function postHandler(req: Request) {
-  const { userId: actorUserId, error } = await requireAdmin();
+  const { userId: actorUserId, error } = await requireAdmin("page:editors");
   if (error) return error;
 
   const parsed = reviewSchema.safeParse(await req.json().catch(() => null));

@@ -11,7 +11,7 @@ import { routeHandler } from "@/lib/api/json-boundary";
 import { listAdminEditJobs } from "@/lib/editor/admin-queue";
 
 async function getHandler(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:edit-jobs");
   if (error) return error;
 
   const status = req.nextUrl.searchParams.get("status");

@@ -74,9 +74,14 @@ describe("GET /api/admin/costs/per-user — auth", () => {
     mocks.prisma.user.findUnique.mockResolvedValueOnce({ adminRole: "USER" });
     const res = await GET(req());
     expect(res.status).toBe(403);
+    // The route now goes through `requireAdmin("page:costs")` instead of its
+    // own hand-rolled adminRole check (owner 2026-08-27: admin pages need
+    // per-page permissions), so the SAME fresh read also selects the grant
+    // column. The property under test — it re-queries the DB rather than
+    // trusting the session — is unchanged.
     expect(mocks.prisma.user.findUnique).toHaveBeenCalledWith({
       where: { id: "u-demoted" },
-      select: { adminRole: true },
+      select: { adminRole: true, adminCapabilities: true },
     });
   });
 

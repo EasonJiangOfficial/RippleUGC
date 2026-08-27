@@ -13,7 +13,7 @@ type Params = { params: Promise<{ id: string }> };
 
 async function patchHandler(req: NextRequest, { params }: Params) {
   // Admin-only — the user-side tag UI was removed; see tags/route.ts (FIX 5).
-  const { error: adminError } = await requireAdmin();
+  const { error: adminError } = await requireAdmin("page:refresh-tags");
   if (adminError) return adminError;
 
   const { actingUserId: userId, error } = await resolveActingUserId();
@@ -64,7 +64,7 @@ export const PATCH = routeHandler("refresh/tags/[id] PATCH", patchHandler);
 
 async function deleteHandler(_req: NextRequest, { params }: Params) {
   // Admin-only — the user-side tag UI was removed; see tags/route.ts (FIX 5).
-  const { error: adminError } = await requireAdmin();
+  const { error: adminError } = await requireAdmin("page:refresh-tags");
   if (adminError) return adminError;
 
   const { actingUserId: userId, error } = await resolveActingUserId();

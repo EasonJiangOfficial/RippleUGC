@@ -56,7 +56,7 @@ export interface AdminEditorEarningRow {
 }
 
 async function getHandler() {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:editors");
   if (error) return error;
 
   const [rows, trialSubsidy] = await Promise.all([
@@ -137,7 +137,7 @@ const payRailSchema = z.object({
 });
 
 async function postHandler(req: Request) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:editors");
   if (error) return error;
 
   const parsed = payRailSchema.safeParse(await req.json().catch(() => null));
@@ -182,7 +182,7 @@ const reinstateSchema = z.object({
 });
 
 async function patchHandler(req: Request) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:editors");
   if (error) return error;
 
   const parsed = reinstateSchema.safeParse(await req.json().catch(() => null));

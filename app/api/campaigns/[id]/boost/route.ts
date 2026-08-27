@@ -180,7 +180,7 @@ export async function POST(_req: Request, { params }: Params) {
  * a readable 403, not a 500 and not a silent no-op.
  */
 export async function DELETE(_req: Request, { params }: Params) {
-  const { error } = await requireAdmin("BOOSTED_CAMPAIGNS");
+  const { error } = await requireAdmin("boosted-accounts.unboost");
   if (error) {
     // 401 (no session at all) passes through unchanged; a 403 gets the reason
     // a creator actually needs to read.

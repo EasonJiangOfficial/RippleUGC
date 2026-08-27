@@ -69,7 +69,7 @@ import {
 type Params = { params: Promise<{ userId: string }> };
 
 async function getHandler(_req: NextRequest, { params }: Params) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("manage.credits");
   if (error) return error;
 
   const { userId } = await params;
@@ -140,7 +140,7 @@ const adjustSchema = z.object({
 });
 
 async function postHandler(req: NextRequest, { params }: Params) {
-  const { userId: adminUserId, error } = await requireAdmin();
+  const { userId: adminUserId, error } = await requireAdmin("manage.credits");
   if (error) return error;
 
   const { userId } = await params;

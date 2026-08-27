@@ -34,7 +34,7 @@ const updateSchema = z.object({
 });
 
 export async function GET() {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:portfolio-builder");
   if (error) return error;
 
   const brands = await prisma.portfolioBrand.findMany({
@@ -46,7 +46,7 @@ export async function GET() {
 }
 
 async function postHandler(req: NextRequest) {
-  const { userId, error } = await requireAdmin();
+  const { userId, error } = await requireAdmin("page:portfolio-builder");
   if (error) return error;
 
   const body = await req.json().catch(() => null);
@@ -88,7 +88,7 @@ async function postHandler(req: NextRequest) {
 export const POST = routeHandler("admin/portfolio-brands POST", postHandler);
 
 async function patchHandler(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:portfolio-builder");
   if (error) return error;
 
   const body = await req.json().catch(() => null);
@@ -130,7 +130,7 @@ async function patchHandler(req: NextRequest) {
 export const PATCH = routeHandler("admin/portfolio-brands PATCH", patchHandler);
 
 async function deleteHandler(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:portfolio-builder");
   if (error) return error;
 
   const id = req.nextUrl.searchParams.get("id");

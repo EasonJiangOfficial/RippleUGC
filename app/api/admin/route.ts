@@ -91,7 +91,7 @@ function mapUserRow(
 // ─── GET — return stats ──────────────────────────────────────────────────────
 
 export async function GET(_req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:stats");
   if (error) return error;
 
   const now = new Date();
@@ -531,7 +531,7 @@ const updateUserSchema = z.object({
 );
 
 async function patchHandler(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:manage");
   if (error) return error;
 
   const body = await parseJsonBody(req);
@@ -541,6 +541,30 @@ async function patchHandler(req: NextRequest) {
   }
 
   const { userId, plan, adminRole, emailOnOpsAlerts, onboardingCompleted, trialDays } = parsed.data;
+
+  /**
+   * ═══ THE SECOND ESCALATION DOOR ═════════════════════════════════════════
+   * `POST /api/admin/admins` is the obvious one and is full-admin-only. THIS
+   * handler is the other one: it writes `adminRole`, and it is wired into BOTH
+   * the Manage tab and the innocuous-looking STATS tab (handleToggleAdminRole
+   * in app/admin/page.tsx). A scoped admin who could reach it could make
+   * itself a full admin and the whole permission model would be decorative.
+   *
+   * So `page:manage` gets you the screen, and NOTHING MORE than the screen:
+   * the two dangerous field groups re-check BEFORE any write, and the
+   * adminRole check is a BARE `requireAdmin()` — full admin only, forever.
+   */
+  if (adminRole !== undefined) {
+    const full = await requireAdmin();
+    if (full.error) return full.error;
+  }
+  // Changing a plan or granting trial days is a money decision, and deleting
+  // is irreversible; both sit behind the same destructive grant as
+  // /api/admin/users DELETE.
+  if (plan !== undefined || trialDays !== undefined) {
+    const destructive = await requireAdmin("manage.destructive");
+    if (destructive.error) return destructive.error;
+  }
 
   const user = await prisma.user.findUnique({
     where: { id: userId },

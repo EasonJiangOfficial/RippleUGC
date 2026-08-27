@@ -182,7 +182,7 @@ async function loadCampaignAndCreatorAccounts(campaignId: string): Promise<{
 }
 
 async function getHandler(_req: Request, { params }: Params) {
-  const { error } = await requireAdmin("SOCIAL_ACCOUNTS");
+  const { error } = await requireAdmin("boosted-accounts.attach");
   if (error) return error;
 
   const { id: campaignId } = await params;
@@ -223,7 +223,7 @@ async function getHandler(_req: Request, { params }: Params) {
 }
 
 async function postHandler(req: Request, { params }: Params) {
-  const { userId: adminUserId, error } = await requireAdmin("SOCIAL_ACCOUNTS");
+  const { userId: adminUserId, error } = await requireAdmin("boosted-accounts.attach");
   if (error) return error;
 
   const { id: campaignId } = await params;
@@ -310,7 +310,7 @@ async function postHandler(req: Request, { params }: Params) {
  * see but never act on from this screen.
  */
 async function deleteHandler(req: Request, { params }: Params) {
-  const { userId: adminUserId, error } = await requireAdmin("SOCIAL_ACCOUNTS");
+  const { userId: adminUserId, error } = await requireAdmin("boosted-accounts.attach");
   if (error) return error;
 
   const { id: campaignId } = await params;

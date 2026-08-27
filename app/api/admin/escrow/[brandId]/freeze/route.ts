@@ -25,7 +25,7 @@ const freezeSchema = z.object({
 });
 
 async function postHandler(req: NextRequest, { params }: Params): Promise<NextResponse> {
-  const guard = await requireAdmin();
+  const guard = await requireAdmin("escrow.adjust");
   if (guard.error) return guard.error;
   const adminUserId = guard.userId!;
 

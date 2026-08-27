@@ -21,7 +21,7 @@ const IN_FLIGHT_PAYOUT_MESSAGE =
   "This brand has in-flight payouts: money is still moving to creators or being collected/held. Settle or cancel those pay cycles before deleting the brand.";
 
 async function postHandler(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("manage.destructive");
   if (error) return error;
 
   const body = await req.json().catch(() => ({}));
@@ -102,7 +102,7 @@ async function postHandler(req: NextRequest) {
 export const POST = routeHandler("admin/brands POST", postHandler);
 
 async function deleteHandler(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("manage.destructive");
   if (error) return error;
 
   const { searchParams } = new URL(req.url);

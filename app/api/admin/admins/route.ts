@@ -24,10 +24,15 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import {
-  ADMIN_CAPABILITIES,
-  sanitizeCapabilities,
-  type AdminCapability,
-} from "@/lib/admin/capabilities";
+  ADMIN_GRANTS,
+  ADMIN_GRANT_LABELS,
+  ADMIN_GRANT_PRESETS,
+  ADMIN_SURFACES,
+  ADMIN_SURFACE_IDS,
+  GRANT_IS_SENSITIVE,
+  sanitizeGrants,
+  type AdminGrant,
+} from "@/lib/admin/surfaces";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -38,7 +43,7 @@ export interface AdminAccountRow {
   readonly name: string | null;
   /** "ADMIN" for a full admin; anything else is a scoped one. */
   readonly adminRole: string;
-  readonly capabilities: readonly AdminCapability[];
+  readonly capabilities: readonly AdminGrant[];
 }
 
 const postSchema = z.object({
@@ -73,11 +78,32 @@ export async function GET(): Promise<NextResponse> {
     email: u.email,
     name: u.name,
     adminRole: u.adminRole,
-    capabilities: sanitizeCapabilities(u.adminCapabilities),
+    capabilities: sanitizeGrants(u.adminCapabilities),
   }));
 
   return NextResponse.json(
-    { admins, allCapabilities: ADMIN_CAPABILITIES },
+    {
+      admins,
+      /**
+       * The grant screen renders whatever the registry holds, so adding a
+       * surface needs zero edits here or in the component. `capabilities` keeps
+       * its key name: the column, the token field and this payload all still
+       * say "capabilities", only the VOCABULARY inside changed (owner
+       * 2026-08-27: *"pages as a higher level thing"*).
+       */
+      allCapabilities: ADMIN_GRANTS,
+      grantLabels: ADMIN_GRANT_LABELS,
+      grantSensitive: GRANT_IS_SENSITIVE,
+      presets: ADMIN_GRANT_PRESETS,
+      surfaces: ADMIN_SURFACE_IDS.filter((id) => ADMIN_SURFACES[id].grantable).map(
+        (id) => ({
+          id,
+          label: ADMIN_SURFACES[id].label,
+          group: ADMIN_SURFACES[id].group,
+          actions: ADMIN_SURFACES[id].actions.map((a) => `${id}.${a}`),
+        }),
+      ),
+    },
     { status: 200, headers: { "Cache-Control": "no-store" } },
   );
 }
@@ -112,10 +138,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   }
 
   // Anything unrecognised in the request is DROPPED, never stored. A future
-  // capability name typed by hand grants nothing rather than sitting in the
-  // column waiting for a build that understands it.
+  // grant name typed by hand grants nothing rather than sitting in the column
+  // waiting for a build that understands it. `sanitizeGrants` also drops
+  // `page:admins` (ungrantable — no grant may unlock this file) and any action
+  // whose page grant is absent, so neither is storable even from curl.
   const nextCapabilities =
-    capabilities === undefined ? undefined : sanitizeCapabilities(capabilities);
+    capabilities === undefined ? undefined : sanitizeGrants(capabilities);
 
   const updated = await prisma.user.update({
     where: { id: target.id },
@@ -133,7 +161,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         email: updated.email,
         name: updated.name,
         adminRole: updated.adminRole,
-        capabilities: sanitizeCapabilities(updated.adminCapabilities),
+        capabilities: sanitizeGrants(updated.adminCapabilities),
       } satisfies AdminAccountRow,
     },
     { status: 200, headers: { "Cache-Control": "no-store" } },

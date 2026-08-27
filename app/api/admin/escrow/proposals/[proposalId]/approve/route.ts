@@ -38,7 +38,7 @@ import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 type Params = { params: Promise<{ proposalId: string }> };
 
 async function postHandler(_req: NextRequest, { params }: Params): Promise<NextResponse> {
-  const guard = await requireAdmin();
+  const guard = await requireAdmin("page:escrow");
   if (guard.error) return guard.error;
   const approverUserId = guard.userId!;
 

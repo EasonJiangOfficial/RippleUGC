@@ -24,7 +24,7 @@ import {
 type Ctx = { params: Promise<{ id: string }> };
 
 async function patchHandler(req: NextRequest, ctx: Ctx) {
-  const { userId, error } = await requireAdmin();
+  const { userId, error } = await requireAdmin("page:editors");
   if (error) return error;
 
   const { id } = await ctx.params;

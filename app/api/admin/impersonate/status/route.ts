@@ -12,9 +12,13 @@
  * `impersonating: true` ONLY for a genuine live session. The REAL session is
  * resolved directly (getServerSession) — the claim binds to the real admin.
  *
- * Note: middleware additionally gates /api/admin/* on the token's adminRole,
- * so non-admin pollers get a 403 before reaching this handler — the client
- * hook treats any non-OK as "not impersonating".
+ * Note: middleware's /api/admin wall is COARSE — since scoped admins exist
+ * (lib/admin/surfaces.ts) it admits anyone holding at least one grant, not
+ * only `adminRole === "ADMIN"`. This handler is still safe without its own
+ * guard: it returns `impersonating: true` only for a claim that passes the
+ * full trust chain, and a claim can only be MINTED by
+ * app/api/admin/impersonate/route.ts, which asks for `manage.impersonate`. The
+ * client hook treats any non-OK as "not impersonating".
  */
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
