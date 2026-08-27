@@ -153,6 +153,26 @@ function installStubFetch(spec: CaseSpec) {
       });
     }
     if (url.includes("/api/user/plan")) return jsonResponse({ isPro: true });
+    // ⛳ A METERED BALANCE, so the 2026-08-27 cost disclosure actually paints.
+    // Owner: *"you need to mention the cost of editing in all these surfaces
+    // involvign sendign clips to be edited into a vieo"* — the send control
+    // now carries the price on its label and the sentence under it, and both
+    // are READ from this payload (`editCostCredits` is `priceCredits("EDIT",
+    // 1)` server-side). A harness that stubs `{}` here renders neither and
+    // proves nothing about the copy.
+    if (url.includes("/api/credits/balance")) {
+      return jsonResponse({
+        metered: true,
+        plan: "PRO",
+        balanceCredits: 38,
+        monthlyAllotmentCredits: 60,
+        postCostCredits: 0.5,
+        editCostCredits: 4,
+        accountStatus: "ACTIVE",
+        currentCycleKey: "2026-08",
+        lowBalance: false,
+      });
+    }
     if (url.includes(`/api/posts/${POST_ID}`)) return jsonResponse(post);
     return jsonResponse({});
   }) as typeof fetch;
