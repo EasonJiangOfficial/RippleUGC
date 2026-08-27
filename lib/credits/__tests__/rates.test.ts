@@ -102,7 +102,7 @@ describe("credit rate table — the owner's prices (v3, 2026-08-12 per-platform 
     expect(priceCredits("EDIT", 1)).toBe(4);
     expect(priceCredits("EDIT", 3)).toBe(12);
     // BOOSTED_CAMPAIGN: priced per campaign per month, not per platform.
-    expect(priceCredits("BOOSTED_CAMPAIGN", 1)).toBe(50);
+    expect(priceCredits("BOOSTED_CAMPAIGN", 1)).toBe(30);
   });
 
   it("defaults unitCount to 1", () => {
@@ -114,28 +114,48 @@ describe("credit rate table — the owner's prices (v3, 2026-08-12 per-platform 
     expect(priceCredits("EDIT", 3)).toBe(12);
   });
 
-  it("prices an EXTRA boosted campaign at 50 credits per month — UNCHANGED", () => {
-    expect(priceCredits("BOOSTED_CAMPAIGN", 1)).toBe(50);
+  it("prices an EXTRA boosted campaign at 30 credits per month", () => {
+    // Owner ruling 2026-08-26: "for extra boosted campaigns make it 30".
+    // Was 50. The v2 figure is frozen at 50 below — see the history tests.
+    expect(priceCredits("BOOSTED_CAMPAIGN", 1)).toBe(30);
   });
 
-  it("⚠️ 50 AND NOT 25: a boosted campaign at cost would be the worst thing a credit can buy", () => {
-    // A boosted campaign costs the owner $25/month. Pricing it at 25 credits
+  it("⚠️ ABOVE COST, NEVER AT IT: a boosted campaign at 25 would be the worst thing a credit can buy", () => {
+    // A boosted campaign costs the owner $25/month. Pricing it AT 25 credits
     // ($25 at $1.00/credit) is exactly break-even — and because credits are
-    // FUNGIBLE, that makes it strictly the worst use of a credit in the whole
-    // table. Pricing the thing the owner most wants sold at zero margin is the
-    // trap this pins.
+    // FUNGIBLE, that makes it strictly the worst use of a credit in the table.
+    // Pricing the thing the owner most wants sold at zero margin is the trap
+    // this pins, and the floor it pins is the COST, not any particular price.
+    //
+    // The price moved 50 → 30 on 2026-08-26 (owner: "for extra boosted
+    // campaigns make it 30"). That is a deliberate thinning of the margin, so
+    // this test now asserts the invariant rather than the figure: still above
+    // cost, and no longer the best-margin thing to sell.
     const CREDIT_CENTS = 100;
     const CAMPAIGN_COST_CENTS_PER_MONTH = 2500;
-    const charged = priceCredits("BOOSTED_CAMPAIGN", 1) * CREDIT_CENTS;
-    expect(charged).toBe(5000);
-    expect(charged - CAMPAIGN_COST_CENTS_PER_MONTH).toBe(2500);
+    const credits = priceCredits("BOOSTED_CAMPAIGN", 1);
+    const charged = credits * CREDIT_CENTS;
+
+    expect(credits).toBe(30);
+    expect(charged).toBeGreaterThan(CAMPAIGN_COST_CENTS_PER_MONTH);
+    expect(charged - CAMPAIGN_COST_CENTS_PER_MONTH).toBe(500); // $5/month
+
     // Margin PER CREDIT, the comparison that matters when credits are fungible.
-    const perCredit = (chargedCents: number, costCents: number, credits: number) =>
-      (chargedCents - costCents) / credits;
-    expect(perCredit(5000, 2500, 50)).toBe(50); // boosted campaign — the best
-    expect(perCredit(50, 20, 0.5)).toBe(60); // premium post, per platform
-    expect(perCredit(400, 350, 4)).toBe(12.5); // edit — the worst
-    expect(perCredit(2500, 2500, 25)).toBe(0); // …what break-even would have been
+    const perCredit = (chargedCents: number, costCents: number, c: number) =>
+      (chargedCents - costCents) / c;
+    const boosted = perCredit(charged, CAMPAIGN_COST_CENTS_PER_MONTH, credits);
+    const premiumPost = perCredit(50, 20, 0.5);
+    const edit = perCredit(400, 350, 4);
+
+    expect(boosted).toBeCloseTo(16.67, 1); // was 50 at the old price
+    expect(premiumPost).toBe(60);
+    expect(edit).toBe(12.5);
+
+    // The ordering CHANGED with the price and that is the point worth pinning:
+    // boosted is now mid-table, not the best thing to sell.
+    expect(boosted).toBeLessThan(premiumPost);
+    expect(boosted).toBeGreaterThan(edit);
+    expect(perCredit(2500, 2500, 25)).toBe(0); // …what break-even would be
   });
 
   it("⚠️ THE PER-PLATFORM RATE IS LOAD-BEARING: a CONSTANT 60% margin at every fan-out", () => {
@@ -224,14 +244,21 @@ describe("credit rate table — versioning (a historical charge must stay explai
     expect(creditRateTable(3).rates).toEqual({
       EDIT: 4,
       PREMIUM_POST: 0.5,
-      BOOSTED_CAMPAIGN: 50,
+      BOOSTED_CAMPAIGN: 30,
     });
   });
 
-  it("EDIT and BOOSTED_CAMPAIGN did NOT move across v2 → v3 — only PREMIUM_POST's shape changed", () => {
-    // Unlike the rejected redenomination draft, v3 touches exactly one price.
+  it("EDIT did not move across v2 → v3; BOOSTED_CAMPAIGN did, and v2 keeps its own figure", () => {
     expect(priceCredits("EDIT", 1, 2)).toBe(priceCredits("EDIT", 1, 3));
-    expect(priceCredits("BOOSTED_CAMPAIGN", 1, 2)).toBe(priceCredits("BOOSTED_CAMPAIGN", 1, 3));
+
+    // BOOSTED_CAMPAIGN moved 50 → 30 (owner, 2026-08-26). The versioned table
+    // exists exactly so that change cannot reach a v2 ledger row: an invoice
+    // already raised at 50 must still reprice to 50 forever.
+    expect(priceCredits("BOOSTED_CAMPAIGN", 1, 2)).toBe(50);
+    expect(priceCredits("BOOSTED_CAMPAIGN", 1, 3)).toBe(30);
+    expect(priceCredits("BOOSTED_CAMPAIGN", 1, 2)).not.toBe(
+      priceCredits("BOOSTED_CAMPAIGN", 1, 3),
+    );
   });
 
   it("refuses an unregistered rate version rather than silently falling back to current", () => {

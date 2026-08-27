@@ -696,8 +696,13 @@ describe("⛳ A SHORT BALANCE AT RENEWAL — suspend, and SAY SO", () => {
       type: "BOOSTED_CAMPAIGN_SUSPENDED",
     });
     // The numbers a creator needs to act are IN the message, not implied.
+    // Derived from PRICE, not written out: this literal was "40" when a boost
+    // cost 50 credits, and it silently became wrong the moment the owner moved
+    // the price to 30 on 2026-08-26. The SHORTFALL is the fact under test —
+    // price minus the balance they actually hold.
+    const SHORTFALL = PRICE - 10; // 10 is the balance funded above
     expect(notified.calls[0].body).toContain(String(PRICE));
-    expect(notified.calls[0].body).toContain("40");
+    expect(notified.calls[0].body).toContain(String(SHORTFALL));
     expect(await balanceOf("u1")).toBe(10);
   });
 

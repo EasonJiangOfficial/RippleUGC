@@ -15,7 +15,8 @@
  *      rows, so all 195 land on the free side);
  *   2. PRO includes 1 and MAX includes 3 — real money, subtracted before the
  *      credits in the margin arithmetic;
- *   3. an extra one costs 50 credits, NOT 25, because 25 would be break-even;
+ *   3. an extra one costs 30 credits (owner 2026-08-26, was 50) — never 25,
+ *      because 25 is exactly Ripple's own cost and would be break-even;
  *   4. LITE can never have one, whatever it buys.
  *
  * ⚠️ 2026-08-09 — THE SECOND HALF LANDED. This header used to end at "no
@@ -153,20 +154,25 @@ describe("what each plan includes (owner, 2026-08-08)", () => {
 });
 
 describe("⚠️ 50 CREDITS AND NOT 25 — the most load-bearing number here", () => {
-  it("an extra boosted campaign costs 50 credits per month", () => {
-    expect(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH).toBe(50);
+  it("an extra boosted campaign costs 30 credits per month", () => {
+    // Owner, 2026-08-26: "for extra boosted campaigns make it 30". Was 50.
+    expect(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH).toBe(30);
     // Read from the versioned rate table, never re-typed — so the price a
     // customer is quoted and the price a future charge debits are one number.
     expect(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH).toBe(priceCredits("BOOSTED_CAMPAIGN"));
   });
 
-  it("costs Ripple $25/month and therefore RETURNS $25/month", () => {
+  it("costs Ripple $25/month and returns $5/month at the current price", () => {
+    // The COST is the fixed fact; the margin follows the price. At 30 credits
+    // the spread is $5/month per campaign — thinner than the $25 the old 50
+    // carried. `toBeGreaterThan(0)` is the invariant that must never break:
+    // if the partner's cost ever rises past the price, this is what fails.
     expect(BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH).toBe(2500);
-    expect(BOOSTED_CAMPAIGN_MARGIN_CENTS).toBe(2500);
+    expect(BOOSTED_CAMPAIGN_MARGIN_CENTS).toBe(500);
     expect(BOOSTED_CAMPAIGN_MARGIN_CENTS).toBeGreaterThan(0);
   });
 
-  it("at 25 credits it would be BREAK-EVEN, and the worst thing a credit can buy", () => {
+  it("stays above cost at 30, and is no longer the best-margin thing to sell", () => {
     // Credits are FUNGIBLE, which is why the comparison that matters is margin
     // PER CREDIT and not margin per action. At 25 a boost would return $0 per
     // credit — pricing the thing the owner most wants sold at zero margin.
@@ -183,9 +189,14 @@ describe("⚠️ 50 CREDITS AND NOT 25 — the most load-bearing number here", (
     // retired flat "$1.20/post" figure. See lib/credits/rates.ts's header.
     const premiumPost = perCredit(priceCredits("PREMIUM_POST"), 20);
 
-    expect(boost).toBe(50);
+    // 30 credits, $25 cost => $5 spread over 30 credits = ~16.67c per credit.
+    // At the old 50 this was 50c and led the table; it is now MID-table.
+    expect(boost).toBeCloseTo(16.67, 1);
     expect(premiumPost).toBe(60);
     expect(edit).toBe(12.5);
+    expect(boost).toBeGreaterThan(0); // never at or below cost
+    expect(boost).toBeLessThan(premiumPost);
+    expect(boost).toBeGreaterThan(edit);
     // ⚠️ ORDER FLIPPED 2026-08-12, AND IT NO LONGER MATTERS WHICH ONE LEADS.
     // PREMIUM_POST's per-credit margin is now CONSTANT at 60% (rates.ts's
     // "FAN-OUT" section), ahead of BOOSTED_CAMPAIGN's 50% — through v2 boost

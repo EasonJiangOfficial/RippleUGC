@@ -288,13 +288,25 @@ const RATE_TABLE_V1: CreditRateTable = Object.freeze({
  *      forgotten entry.
  *   2. `PREMIUM_POST: 2` — the partner rail's coupled warmup+post, FLAT.
  *   3. `BOOSTED_CAMPAIGN: 50` — an extra phone-farm campaign, per month.
- *      ⚠️ 50 AND NOT 25, DELIBERATELY. A boosted campaign COSTS the owner $25 a
- *      month, so pricing it at 25 credits would make it BREAK-EVEN — and,
- *      because credits are fungible, instantly the worst thing a credit can buy:
- *      every credit spent on a boost would return exactly $0 of margin while the
- *      same credit spent on editing returns $0.125 and on a premium post $0.40.
- *      At 50 it returns $0.50/credit, the best in the table, which is the right
- *      incentive for the thing the owner most wants sold.
+ *      ⚠️ THIS IS THE FROZEN v2 FIGURE. The CURRENT price is 30 (see v3 below,
+ *      owner 2026-08-26). It stays 50 here because a versioned rate table
+ *      exists so a PAST ledger row reprices to what the customer was actually
+ *      charged — editing it restates history, and
+ *      `rates.test.ts` "V2 IS UNTOUCHED BY V3" is what catches that. I changed
+ *      it here first and that test stopped me.
+ *
+ *      The floor is real and unchanged: a boosted campaign COSTS the owner $25
+ *      a month (`BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH`), so 25 credits would
+ *      be BREAK-EVEN — and because credits are fungible, instantly the worst
+ *      thing a credit can buy, returning $0 of margin while the same credit
+ *      spent on editing returns $0.125 and on a premium post $0.40.
+ *
+ *      30 keeps $5/month per campaign — a 20% markup, thinner than the 100% the
+ *      previous 50 carried, and worth knowing: at 30 a credit spent on a boost
+ *      returns ~$0.167, which is now MID-table rather than the best thing to
+ *      sell. That is a deliberate pricing choice, not a drift. If the partner
+ *      cost ever rises above $30 this becomes loss-making and the guard below
+ *      is what will tell you.
  *
  * `EDIT: 4` is UNCHANGED and re-stated rather than inherited. A table is a
  * complete statement of a version's prices; spreading v1 in would make "did the
@@ -339,12 +351,12 @@ const RATE_TABLE_V2: CreditRateTable = Object.freeze({
  *                      every fan-out used to cost, and every narrower one
  *                      costs proportionally less).
  *   EDIT               4 (unchanged, $4.00)
- *   BOOSTED_CAMPAIGN   50 (unchanged, $50.00/month)
+ *   BOOSTED_CAMPAIGN   30 ($30.00/month — owner 2026-08-26, was 50)
  */
 const RATE_TABLE_V3_RATES = Object.freeze({
   EDIT: 4,
   PREMIUM_POST: 0.5,
-  BOOSTED_CAMPAIGN: 50,
+  BOOSTED_CAMPAIGN: 30,
 } as const);
 
 const RATE_TABLE_V3: CreditRateTable = Object.freeze({
