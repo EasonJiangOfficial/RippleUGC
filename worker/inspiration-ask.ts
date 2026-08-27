@@ -68,16 +68,20 @@ import {
 // TYPE ONLY — the runtime shape of a citation is never re-derived here, and a
 // value import would defeat the ask.ts stub the worker's suite installs.
 import type { AskCitationSource } from "@/lib/inspiration/ask";
-// The enum mirror, so the tool's `enum` list and the coercion cannot drift.
-import { CREATIVE_PHASES, type CreativePhase } from "@/lib/planner/creative-phase";
+// ⚠️ MERGE RESIDUE REMOVED 2026-08-26. This import block used to also pull in
+// `CREATIVE_PHASES` / `CreativePhase` and `normalizeProposalSchedule` /
+// `normalizeProposalPhase` / `AskProposalSchedule` — V2's `startDate` and
+// `phase` tool arms. The merge kept those imports while taking THIS file's
+// body from production, where the tool has neither argument (instants are
+// computed once at mint time; see PROPOSAL_LEAD_HOURS in ask-proposal.ts), so
+// every one of them was unreferenced. They are gone rather than left as a
+// false advertisement that the arms exist. The normalisers themselves still
+// live in lib/inspiration/ask-proposal.ts with their own suite and no caller.
 import {
   createAskProposal,
   createAskRemovalProposal,
-  normalizeProposalSchedule,
-  normalizeProposalPhase,
   MAX_ASK_PROPOSAL_ROWS,
   MAX_ASK_PROPOSAL_PER_DAY,
-  type AskProposalSchedule,
   type AskProposalReferenceType,
   type AskRemovalItem,
 } from "@/lib/inspiration/ask-proposal";
