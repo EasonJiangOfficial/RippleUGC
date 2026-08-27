@@ -122,6 +122,35 @@ console.log(`read ${users.length} production users (read-only)`);
 // `brandId` is a self-reference: a BRAND seat points at its org, another User
 // row. Insert everything with it NULL, then link in a second pass, so row
 // ordering can never violate the constraint.
+// ⚠️ THE COLLISION IS ON EMAIL, NOT ID.
+//
+// This local database was seeded with hand-made accounts under the owner's real
+// addresses, so those rows carry the SAME email as production under a DIFFERENT
+// cuid. `ON CONFLICT ("id")` never sees them, and the insert dies on the email
+// unique index instead (23505). Production is the source of truth for an account
+// that exists in both, so the local stand-in is removed first — id and all — and
+// the production row lands whole. Local-only seeds (max@ripple.local and
+// friends) are untouched, because no production row claims their address.
+const incomingEmails = users
+  .map((u) => (u.email == null ? null : String(u.email)))
+  .filter((e): e is string => Boolean(e));
+const incomingIds = users.map((u) => String(u.id));
+const displaced = await local.$queryRawUnsafe<{ id: string; email: string }[]>(
+  `SELECT id, email FROM "User"
+   WHERE email = ANY($1::text[]) AND NOT (id = ANY($2::text[]))`,
+  incomingEmails,
+  incomingIds,
+);
+for (const d of displaced) {
+  await local.$executeRawUnsafe(`DELETE FROM "User" WHERE id = $1`, d.id);
+}
+if (displaced.length) {
+  console.log(
+    `replaced ${displaced.length} seeded stand-in(s) with the real row: ` +
+      displaced.map((d) => d.email).join(", "),
+  );
+}
+
 const brandLinks: Array<{ id: string; brandId: string }> = [];
 let written = 0;
 let passworded = 0;
