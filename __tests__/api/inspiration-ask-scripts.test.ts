@@ -129,9 +129,14 @@ function script(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** The job the route actually enqueued. */
+function enqueuedJob(): Record<string, any> {
+  return captured.jobs[captured.jobs.length - 1]!;
+}
+
 /** The context the route actually enqueued. */
 function enqueuedContext(): Record<string, any> {
-  return captured.jobs[captured.jobs.length - 1]!.context;
+  return enqueuedJob().context;
 }
 
 beforeEach(() => {
@@ -152,7 +157,9 @@ describe("⛳ transcripts and the act grant are PRO/MAX only", () => {
     await route.POST(ask("pull the scripts for @lj_tradez"));
 
     const ctx = enqueuedContext();
-    expect(ctx.canPropose).toBe(true);
+    // The act grant rides on the JOB, not the context — the worker reads
+    // `job.data.canPropose` (worker/inspiration-ask.ts).
+    expect(enqueuedJob().canPropose).toBe(true);
     expect(ctx.scriptNote).toContain("so here is the thing");
   });
 
@@ -162,7 +169,7 @@ describe("⛳ transcripts and the act grant are PRO/MAX only", () => {
     await route.POST(ask("pull the scripts for @lj_tradez"));
 
     const ctx = enqueuedContext();
-    expect(ctx.canPropose).toBe(false);
+    expect(enqueuedJob().canPropose).toBe(false);
     expect(ctx.scriptNote).toBeUndefined();
     // ⛳ AND THE QUERY NEVER RAN. "LITE gets no script retrieval" has to mean
     // the read does not happen, not that its result is filtered afterwards.
