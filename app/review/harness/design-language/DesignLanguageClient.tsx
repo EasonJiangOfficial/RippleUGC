@@ -777,7 +777,7 @@ export function DesignLanguageClient({
                 <span className="dl-micro dl-faint-t">r-0</span>
               </div>
               <div style={{ textAlign: "center" }}>
-                <div style={{ width: 64, height: 20, border: "1px solid var(--dl-border)", borderRadius: 2 }} />
+                <div style={{ width: 64, height: 20, border: "1px solid var(--dl-border)", borderRadius: "var(--radius-badge)" }} />
                 <span className="dl-micro dl-faint-t">r-2</span>
               </div>
               <div style={{ textAlign: "center" }}>

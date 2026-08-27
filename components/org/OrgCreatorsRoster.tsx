@@ -81,7 +81,7 @@ import { UserAvatar } from "@/components/ui/UserAvatar";
  * a handle is case-bearing.
  */
 const CHIP =
-  "inline-flex items-center gap-1 rounded-[2px] border border-current px-1.5 py-0.5 font-mono text-mono-data text-themed-muted";
+  "inline-flex items-center gap-1 rounded-sm border border-current px-1.5 py-0.5 font-mono text-mono-data text-themed-muted";
 
 /** Which org's roster this is — drives ONLY the detail href and the noun. */
 export type OrgRosterKind = "brand" | "community";

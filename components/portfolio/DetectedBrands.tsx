@@ -133,7 +133,7 @@ export function DetectedBrands({
             onClick={() => void add(brand)}
             /* Tag variant, not a pill: 1px border, 2px radius, transparent
                fill (spec § Components → Status). */
-            className="flex h-6 items-center gap-1.5 rounded-[2px] border border-[var(--border-strong)] px-2 text-xs font-medium text-themed transition-colors duration-state ease-state hover:border-[var(--color-primary)] hover:text-[var(--color-primary)] disabled:opacity-50"
+            className="flex h-6 items-center gap-1.5 rounded-sm border border-[var(--border-strong)] px-2 text-xs font-medium text-themed transition-colors duration-state ease-state hover:border-[var(--color-primary)] hover:text-[var(--color-primary)] disabled:opacity-50"
           >
             {copying === brand.brandUserId ? (
               <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />

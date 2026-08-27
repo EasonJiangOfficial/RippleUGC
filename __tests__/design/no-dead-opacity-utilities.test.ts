@@ -84,24 +84,14 @@ const DEAD_OPACITY = new RegExp(
 /**
  * Files left dead on purpose. Every entry names WHY, because "why" is what
  * tells the next person whether they may delete the entry.
+ *
+ * EMPTY, and that is the point — the ratchet worked. The one entry it ever
+ * held (app/page.tsx, five sites owned by a parallel V2.1 lane) is gone: the
+ * landing page that shipped no longer carries any of them, and the
+ * stale-entry case below is what forced the removal rather than letting the
+ * ceiling rot in place.
  */
-const KNOWN_DEAD = [
-  // ── Owned by another agent while this sweep ran ─────────────────────────
-  // app/page.tsx was checked out by a parallel unit of the V2.1 work and was
-  // explicitly off-limits to this one; editing it would have clobbered
-  // in-flight work. FIVE dead sites, all verified by reading the file, none
-  // load-bearing (each element still has a compiling paint, so nothing is
-  // invisible today):
-  //   :1832 :1846 :1903 :1912  `border border-[var(--color-primary)]/40` on a
-  //       row that also carries a live `bg-[var(--sel)]` fill — the row is
-  //       visible, it just has the default border colour instead of a blue one.
-  //   :2233  `bg-[var(--color-primary)]/40` on a 4x0.5px calendar tick in a
-  //       decorative landing-page mockup — the tick is invisible, and it is one
-  //       of three identical decorative marks.
-  // DELETE THIS ENTRY once that lane lands: replace each with
-  // `color-mix(in_srgb,var(--color-primary)_40%,transparent)`.
-  "app/page.tsx",
-];
+const KNOWN_DEAD: string[] = [];
 
 const EXCLUDED_DIR_SEGMENTS = new Set([
   "node_modules",
@@ -221,8 +211,25 @@ describe("dead CSS — the three load-bearing sites stay fixed", () => {
     ["components/campaigns/wizard/CreateWizardChrome.tsx", "the sticky wizard header"],
   ] as const;
 
-  it.each(FIXED)("%s paints %s with a color-mix that actually compiles", (rel) => {
+  /**
+   * ⚠️ THIS PINS THE PROPERTY, NOT ONE SPELLING OF THE FIX.
+   *
+   * It used to demand the `color-mix(... N%, transparent)` form specifically.
+   * Two of the three sites have since been fixed the OTHER honest way — a flat
+   * opaque `bg-[var(--background)]` on the sticky bar — which is strictly
+   * stronger for a bar whose whole job is to stop content scrolling through it,
+   * and which the original defect (no fill at all) is equally cured by. Pinning
+   * the translucent spelling turned the better fix into a failure.
+   *
+   * What must hold is that each site paints with a class Tailwind actually
+   * EMITS. Both forms below do; the slash-alpha form does not, and is rejected
+   * here per-file as well as by the repo-wide scan above.
+   */
+  it.each(FIXED)("%s paints %s with a fill that actually compiles", (rel) => {
     const source = codeOnly(readFileSync(path.join(REPO_ROOT, rel), "utf8"));
-    expect(source).toMatch(/bg-\[color-mix\(in_srgb,var\(--(background|foreground)\)_\d+%,transparent\)\]/);
+    expect(source).toMatch(
+      /bg-\[(?:color-mix\(in_srgb,var\(--(?:background|foreground)\)_\d+%,transparent\)|var\(--(?:background|foreground)\))\]/,
+    );
+    expect(DEAD_OPACITY.test(source)).toBe(false);
   });
 });
