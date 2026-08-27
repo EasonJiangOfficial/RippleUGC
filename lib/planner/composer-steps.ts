@@ -661,7 +661,21 @@ export function canAdvance(step: ComposerStepId, state: ComposerState): boolean 
      * never fire.
      */
     case "clips":
-      return (state.referenceGaps?.length ?? 0) === 0;
+      // ⛳ TWO RULES ON ONE STEP, AND BOTH ARE REAL. The merge kept only the
+      // first; the second is V2's and its cases are still in
+      // __tests__/lib/planner/composer-steps.test.ts.
+      //
+      //   1. REFERENCE GAPS — a clip going to an editor needs a reference to
+      //      work from, so a gap blocks and the sentence names the videos.
+      //   2. THE PAIRING — material and the editor toggle are ONE decision, so
+      //      the step is done when they say the same thing (`⇔`, not
+      //      implication). Editor on with an empty tray is a request nobody can
+      //      fill; files staged with the editor off is footage that will never
+      //      be sent.
+      return (
+        (state.referenceGaps?.length ?? 0) === 0 &&
+        state.autoEdit === state.assetCount > 0
+      );
     /**
      * ⛳ THE LIST IS NEVER EMPTY, so there is nothing here to block on. It is
      * seeded with one video and the remove control is hidden at one — a
@@ -701,7 +715,14 @@ export function blockedReason(
     // name the control that clears it is a dead end.
     case "clips": {
       const gaps = state.referenceGaps ?? [];
-      if (gaps.length === 0) return null;
+      if (gaps.length === 0) {
+        // The pairing half. Two different disagreements, two different
+        // sentences — a shared "clips step incomplete" would tell the creator
+        // nothing about which way to move.
+        return state.autoEdit
+          ? "Add at least one file for the editor, or turn editing off."
+          : "Turn editing on to send these files, or remove them.";
+      }
       // Names the videos, so the fix is a specific one rather than a hunt.
       const which = gaps.length <= 3 ? gaps.join(", ") : `${gaps.length} videos`;
       const one = gaps.length === 1;

@@ -22,6 +22,7 @@
 import { Check, ChevronDown, Film } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
+import { formatHandle } from "@/lib/platform-display";
 import {
   TikTokPostSettings,
   DEFAULT_TIKTOK_SETTINGS,
@@ -44,6 +45,9 @@ import {
 } from "@/components/ui/PlatformIcon";
 import type { ComposerAccount } from "@/components/posts/composer/NewVideoComposer";
 
+/** Stable empty default — a fresh `[]` per render would re-trigger memo deps. */
+const EMPTY_ACCOUNTS: ReadonlyArray<ComposerAccount> = [];
+
 export function PlatformGlyph({ platform }: { readonly platform: string }) {
   const cls = "w-4 h-4";
   switch (platform.toUpperCase()) {
@@ -54,7 +58,7 @@ export function PlatformGlyph({ platform }: { readonly platform: string }) {
     case "YOUTUBE":
       return <YouTubeIcon className={cls} />;
     case "FACEBOOK":
-      return <FacebookIcon className={`${cls} text-[#1877F2]`} />;
+      return <FacebookIcon className={`${cls} text-[var(--chart-facebook)]`} />;
     default:
       return <Film className={`${cls} text-themed-dim`} />;
   }
@@ -63,6 +67,9 @@ export function PlatformGlyph({ platform }: { readonly platform: string }) {
 export function PlatformsStep({
   hasCampaigns,
   accounts,
+  accountGroups,
+  emptyNote,
+  staleAccounts = EMPTY_ACCOUNTS,
   accountIds,
   onToggleAccount,
   onConnectAccounts,
@@ -80,6 +87,26 @@ export function PlatformsStep({
 }: {
   readonly hasCampaigns: boolean;
   readonly accounts: ReadonlyArray<ComposerAccount>;
+  /**
+   * The same accounts, under their UGC deal. One group means one heading worth
+   * nothing, so the heading is dropped at that count — see the render.
+   */
+  readonly accountGroups?: ReadonlyArray<{
+    readonly id: string;
+    readonly name: string | null;
+    readonly accounts: ReadonlyArray<ComposerAccount>;
+  }>;
+  /** Shown INSTEAD of the generic empty state when the reason is "no UGC deal
+   *  has been picked yet" — a different and more actionable fact. */
+  readonly emptyNote?: string;
+  /**
+   * Cannot publish. Rendered disabled, with the reason and a way out.
+   *
+   * OPTIONAL because `BatchPostPanel` has no stale-account concept of its own;
+   * absent means "none", which is what it rendered before this component was
+   * shared.
+   */
+  readonly staleAccounts?: ReadonlyArray<ComposerAccount>;
   readonly accountIds: ReadonlyArray<string>;
   readonly onToggleAccount: (id: string) => void;
   readonly onConnectAccounts: () => void;
@@ -102,6 +129,10 @@ export function PlatformsStep({
     React.SetStateAction<Record<string, InstagramSettings>>
   >;
 }) {
+  // ⛳ ONE FLAT GROUP when the caller has no grouping of its own. The heading is
+  // dropped at a single group (see the render), so this is the same flat list
+  // `BatchPostPanel` rendered before this component was shared.
+  const groups = accountGroups ?? [{ id: "", name: null, accounts }];
   const hasAdvanced =
     tiktokSelected.length + youtubeSelected.length + instagramSelected.length >
     0;
@@ -114,27 +145,53 @@ export function PlatformsStep({
       {accounts.length === 0 ? (
         <div className="rounded-xl border border-dashed border-themed px-4 py-8 text-center">
           <p className="text-sm text-themed-muted">
-            {hasCampaigns
-              ? "No live accounts on this campaign yet."
-              : "Create a campaign first, then connect an account to it."}
+            {/* ⛳ "NO DEAL PICKED" IS A DIFFERENT FACT from "no accounts", and
+                the fix is different too, so it gets its own sentence and no
+                Connect button. Offering "Connect an account" to someone whose
+                real problem is an unset deal is a false affordance. */}
+            {emptyNote
+              ? emptyNote
+              : staleAccounts.length > 0
+                ? staleAccounts.length === 1
+                  ? "This UGC deal's account needs to be reconnected before Ripple can publish to it."
+                  : `All ${staleAccounts.length} accounts on this UGC deal need to be reconnected before Ripple can publish to them.`
+                : hasCampaigns
+                  ? "No live accounts on this UGC deal yet."
+                  : "Create a UGC deal first, then connect an account to it."}
           </p>
           {/* Connecting an account IS the fix in both branches now: the
               campaign is chosen before this screen exists, so the old
               "pick a campaign above" case — where offering a connect would
               have been a false affordance (§2.1) — can no longer occur. */}
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            className="mt-3"
-            onClick={onConnectAccounts}
-          >
-            Connect an account
-          </Button>
+          {!emptyNote && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="mt-3"
+              onClick={onConnectAccounts}
+            >
+              {staleAccounts.length > 0 ? "Reconnect" : "Connect an account"}
+            </Button>
+          )}
         </div>
       ) : (
-        <div className="space-y-2">
-          {accounts.map((a) => {
+        /* ⛳ GROUPED BY UGC DEAL — owner: *"sort these better by ugc deal"*.
+           The deal is a heading, not a subtitle repeated on every row. At ONE
+           group the heading says nothing the step does not already imply, so
+           it is dropped and this renders as the flat list it always was. */
+        <div className="space-y-4">
+          {groups.map((group) => (
+            <div key={group.id || "no-deal"} className="space-y-2">
+              {groups.length > 1 && (
+                <p
+                  data-testid={`composer-account-group-${group.id || "none"}`}
+                  className="px-1 text-xs font-medium uppercase tracking-wide text-themed-dim"
+                >
+                  {group.name ?? "No UGC deal"}
+                </p>
+              )}
+              {group.accounts.map((a) => {
             const selected = accountIds.includes(a.id);
             return (
               <button
@@ -145,15 +202,18 @@ export function PlatformsStep({
                 className={`flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-left transition-all ${
                   selected
                     ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]"
-                    : "border-themed bg-black/5 hover:bg-black/10 dark:bg-white/5 dark:hover:bg-white/10"
+                    : "border-themed bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)]"
                 }`}
               >
                 <PlatformGlyph platform={a.platform} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium text-themed">
-                    @{a.username}
+                    {formatHandle(a.username)}
                   </span>
-                  <span className="block text-xs capitalize text-themed-dim">
+                  {/* ⚠️ NO DEAL ON THE ROW ANY MORE — it is the heading above.
+                      Printing it on every row was the thing that made the list
+                      hard to read in the first place. */}
+                  <span className="block truncate text-xs capitalize text-themed-dim">
                     {a.platform.toLowerCase()}
                   </span>
                 </span>
@@ -162,7 +222,43 @@ export function PlatformsStep({
                 )}
               </button>
             );
-          })}
+              })}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Dead accounts, shown rather than hidden. Disabled, so they cannot
+          become a publishing target, but named — "my account disappeared" is
+          a worse failure than "my account says why it is unavailable". */}
+      {accounts.length > 0 && staleAccounts.length > 0 && (
+        <div className="space-y-2">
+          {staleAccounts.map((a) => (
+            <div
+              key={a.id}
+              data-testid="composer-stale-account"
+              aria-disabled
+              className="flex w-full items-center gap-3 rounded-xl border border-dashed border-themed px-4 py-3 text-left opacity-60"
+            >
+              <PlatformGlyph platform={a.platform} />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-medium text-themed">
+                  {formatHandle(a.username)}
+                </span>
+                <span className="block text-xs text-themed-dim">
+                  Needs reconnect before it can publish
+                </span>
+              </span>
+            </div>
+          ))}
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={onConnectAccounts}
+          >
+            Reconnect
+          </Button>
         </div>
       )}
 
@@ -180,7 +276,7 @@ export function PlatformsStep({
             type="button"
             onClick={onToggleAdvanced}
             aria-expanded={advancedOpen}
-            className="flex w-full items-center gap-2 rounded-xl px-4 py-3 text-left text-sm font-medium text-themed transition-colors hover:bg-black/[0.03] dark:hover:bg-white/[0.04]"
+            className="flex w-full items-center gap-2 rounded-xl px-4 py-3 text-left text-sm font-medium text-themed transition-colors hover:bg-[var(--surface-hover)]"
           >
             <span className="flex-1">Advanced settings</span>
             <ChevronDown
