@@ -114,6 +114,9 @@ const prismaMock = vi.hoisted(() => ({
     ),
   },
   publicCreatorVideo: { findMany: vi.fn(async () => []) },
+  // The unplan tool's removal candidates. Empty: this suite is the ADD path,
+  // and `listRemovableRows` runs on every canPropose ask now.
+  scheduledPost: { findMany: vi.fn(async () => []) },
   campaign: {
     findMany: vi.fn(async (args: { where: unknown }) => {
       db.campaignQueries.push(args.where);
@@ -139,12 +142,14 @@ vi.mock("@/lib/inspiration/ask", () => ({
   buildAskUserPrompt: (q: string) => `user prompt: ${q}`,
   classifyAskModelTier: classifyAskModelTierMock,
   ASK_EMPTY_CORPUS_NOTE: "EMPTY",
+  ASK_LINK_ONLY_NOTE: "LINK_ONLY",
 }));
 
 vi.mock("@/lib/inspiration/ask-links", () => ({
   resolveUserVideoLinks: vi.fn(async () => ({ items: [], failures: [] })),
   formatUserVideoBlock: vi.fn(() => "block"),
   buildLinkNote: vi.fn(() => null as string | null),
+  userVideoCitations: vi.fn(() => []),
 }));
 
 const meterUsageMock = vi.hoisted(() => vi.fn().mockResolvedValue({ ok: true }));
@@ -160,7 +165,9 @@ vi.stubGlobal("fetch", fetchMock);
 // The REAL store runs in this suite (`@/lib/inspiration/ask-proposal` is not
 // mocked), so this is the same ceiling the tool clamps against — asserted, not
 // re-typed as a literal that could drift.
-const { MAX_ASK_PROPOSAL_PER_DAY } = await import("@/lib/inspiration/ask-proposal");
+const { MAX_ASK_PROPOSAL_PER_DAY, proposalSchedule } = await import(
+  "@/lib/inspiration/ask-proposal"
+);
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -191,13 +198,23 @@ function job(
     data: {
       askQueryId: "ask-1",
       question: "plan these for me",
+      /**
+       * ⛳ THE GRANT LIVES ON THE JOB, NOT ON THE RETRIEVAL CONTEXT.
+       *
+       * `canPropose` is set by `POST /api/inspiration/ask` behind
+       * `requireMaxUser()` and rides on `InspirationAskJobData` itself
+       * (lib/queue.ts) — it is an ENTITLEMENT, not a property of what
+       * retrieval found, and the worker reads `job.data.canPropose`. This
+       * suite used to nest it inside `context`, where the worker never looks,
+       * so every case here silently ran as an un-granted ask.
+       */
+      canPropose: true,
       ...rest,
       context: {
         citations: citations(),
         videoBlocks: ["[1] a", "[2] b", "[3] c"],
         contextBlocks: ["[1] a", "[2] b", "[3] c"],
         widened: false,
-        canPropose: true,
         ...context,
       },
     },
@@ -237,6 +254,26 @@ function mockToolThenAnswer(args: unknown, answer = "Here are the videos.") {
 /** The body of the Nth `fetch` the worker made. */
 function requestBody(n: number): Record<string, unknown> {
   return JSON.parse(fetchMock.mock.calls[n]![1].body as string);
+}
+
+/** The tool result the worker handed back to the model on round 2. */
+function toolOutput(): Record<string, unknown> {
+  const followUp = requestBody(1).input as Array<Record<string, string>>;
+  return JSON.parse(
+    followUp.find((i) => i.type === "function_call_output")!.output,
+  ) as Record<string, unknown>;
+}
+
+/** `propose_planner_rows` exactly as it was offered on round 1, if it was. */
+function proposeToolOffered() {
+  const tools = requestBody(0).tools as
+    | Array<{
+        name?: string;
+        description?: string;
+        parameters?: { properties?: Record<string, unknown> };
+      }>
+    | undefined;
+  return tools?.find((t) => t.name === "propose_planner_rows");
 }
 
 /** The single proposal the real store wrote, parsed back out of Redis. */
@@ -306,10 +343,16 @@ describe("propose_planner_rows", () => {
     expect(proposal).not.toBeNull();
     expect(proposal.userId).toBe("creator-1");
     expect(proposal.items).toHaveLength(2);
-    expect(proposal.items.map((i: { videoId: string }) => i.videoId)).toEqual([
-      "trend-1",
-      "trend-3",
-    ]);
+    // ⛳ `referenceType` + `referenceId`, not V2's bare `videoId`: ONE shape
+    // now covers both corpora (TrendVideo and PublicCreatorVideo) and a
+    // pasted link, so there is no second attach door. The IDS are still the
+    // ones the citations carried — the model named positions, never ids.
+    expect(
+      proposal.items.map((i: { referenceId: string }) => i.referenceId),
+    ).toEqual(["trend-1", "trend-3"]);
+    expect(
+      proposal.items.map((i: { referenceType: string }) => i.referenceType),
+    ).toEqual(["TREND_VIDEO", "TREND_VIDEO"]);
     // Refs are minted `${proposalId}:${i}` BY THE STORE — the model never
     // supplies one, which is why a client cannot re-point a confirmation.
     expect(proposal.items.map((i: { ref: string }) => i.ref)).toEqual([
@@ -394,7 +437,6 @@ describe("propose_planner_rows", () => {
           videoBlocks: ["[1] a", "[2] b"],
           contextBlocks: ["[1] a", "[2] b"],
           widened: false,
-          canPropose: true,
         },
       }),
     );
@@ -432,13 +474,13 @@ describe("propose_planner_rows", () => {
       status: 200,
       text: async () => JSON.stringify({ output_text: "Answer.", usage: {} }),
     });
-    await runJob(job({ context: { canPropose: false } }));
+    await runJob(job({ canPropose: false }));
 
     expect(requestBody(0).tools).toBeUndefined();
     expect(fetchMock).toHaveBeenCalledTimes(1); // and no second round trip
   });
 
-  it("does NOT offer the tool when there is nothing cited to propose from", async () => {
+  it("does NOT offer the ADD tool when there is nothing cited to propose from — but unplan stays on the table", async () => {
     fetchMock.mockResolvedValue({
       ok: true,
       status: 200,
@@ -451,13 +493,24 @@ describe("propose_planner_rows", () => {
           videoBlocks: [],
           contextBlocks: [],
           widened: false,
-          canPropose: true,
         },
       }),
     );
 
-    expect(requestBody(0).tools).toBeUndefined();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // ⛳ THE GRANT IS NOW PER TOOL, NOT PER ASK. `propose_planner_rows` still
+    // needs something to attach — handing the model a tool whose every call
+    // would be refused buys nothing but a wasted round trip, which is the
+    // property this case has always pinned.
+    const names = (requestBody(0).tools as Array<{ name?: string }>).map(
+      (t) => t.name,
+    );
+    expect(names).not.toContain("propose_planner_rows");
+    // …and `unplan_planner_rows` is granted anyway, deliberately: withholding
+    // it on an empty printed list is how the model learned to answer "I can
+    // only propose new rows" to a clear/detach question. An empty list is an
+    // honest tool RESULT, not a missing capability.
+    expect(names).toContain("unplan_planner_rows");
+    expect(fetchMock).toHaveBeenCalledTimes(1); // and still no second round trip
   });
 
   // ═════════════════════════════════════════════════════════════════════════
@@ -562,6 +615,12 @@ describe("propose_planner_rows", () => {
     expect(db.campaignQueries[0]).toMatchObject({
       userId: "creator-1",
       archivedAt: null,
+      // ⛳ AND NOT A MASTER. An admin-owned group TEMPLATE with the same name
+      // is not a deal of theirs: the planner builds its deal <select> from
+      // `GET /api/campaigns`, which excludes masters, so a master id renders
+      // as a value that is not among its own options and groups as
+      // uncategorized. This is the one write path that used to miss the rule.
+      isMaster: false,
     });
   });
 
@@ -582,20 +641,30 @@ describe("propose_planner_rows", () => {
   });
 
   // ═════════════════════════════════════════════════════════════════════════
-  // THE SCHEDULE — REPORTED HONESTLY IN BOTH DIRECTIONS
+  // THE CADENCE — AND THE START DAY THAT IS NO LONGER THE MODEL'S TO PROMISE
   //
-  // ⚠️ THIS BLOCK REPLACED A TEST THAT PINNED `scheduleApplied: false`
-  // UNCONDITIONALLY. That was never a property worth keeping — it WAS the gap:
-  // the tool took a start date and a per-day rate and applied neither, and the
-  // assertion existed only to stop the ANSWER promising what the button would
-  // not do. The proposal now carries the schedule and `expandProposalItems`
-  // writes it, so the property that matters is the one below — `scheduleApplied`
-  // is true exactly when the confirm door will really honour it, and the
-  // refusal branch is still pinned, immediately after.
+  // ⚠️ RE-EXPRESSED AGAINST THE MERGED FLOW (2026-08-26), NOT WEAKENED.
   //
-  // ⛳ DATES ARE COMPUTED, NEVER LITERALS. The test this replaced said
-  // "2026-09-01", which silently becomes a PAST date on 2026-09-02 and would
-  // have flipped the suite onto the other branch without anyone touching it.
+  // V2 gave the tool a `startDate` and a `phase` argument, normalised them out
+  // of untrusted model JSON (`normalizeProposalSchedule` /
+  // `normalizeProposalPhase`) and stored them on the blob for the confirm door
+  // to expand. Production went the other way and won the merge: the INSTANTS
+  // are computed once when the proposal is minted (`proposalSchedule`,
+  // lib/inspiration/ask-proposal.ts) and stored per item, so the card prints
+  // the real dates and the confirm door sends exactly those — there is no
+  // second expansion left to disagree with what the creator was shown.
+  //
+  // ⛳ THE GUARANTEE THOSE CASES HELD IS UNCHANGED AND IS STILL PINNED BELOW:
+  // the answer must never promise a schedule the Confirm button will not
+  // honour. It is now a STRUCTURAL property instead of a refusal sentence —
+  // there is no `startDate` field for the model to put a day-promise in, and
+  // no `phase` field for it to stamp a stage on the creator's rows with. What
+  // survives as a real dial is `perDay`, still clamped and never refused, and
+  // the clamp is now observable where it actually matters: in the instants the
+  // door will schedule.
+  //
+  // ⛳ DATES ARE STILL COMPUTED, NEVER LITERALS — see `daysOut`. A pinned
+  // "2026-09-01" silently becomes a PAST date on 2026-09-02.
   // ═════════════════════════════════════════════════════════════════════════
 
   /** A `YYYY-MM-DD` `n` days from now. Negative is in the past. */
@@ -604,88 +673,91 @@ describe("propose_planner_rows", () => {
     return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
   }
 
-  it("stores a usable start date and rate, and tells the model it may say so", async () => {
-    const startDate = daysOut(7);
-    mockToolThenAnswer({ refs: [1], startDate, perDay: 3 });
+  it("gives the model NO start day to promise, and schedules real future instants instead", async () => {
+    // A model that tries anyway — this is the V2 argument, sent at the merged
+    // tool. It must not become a stored promise.
+    mockToolThenAnswer({ refs: [1], startDate: daysOut(7), perDay: 3 });
     await runJob(job());
 
-    // On the BLOB — the only copy the confirm door reads.
-    expect(storedProposal().schedule).toEqual({ startDate, perDay: 3 });
+    const tool = proposeToolOffered()!;
+    expect(Object.keys(tool.parameters!.properties!)).not.toContain("startDate");
+    expect(tool.description).toMatch(/do not promise a specific start day/i);
 
-    const followUp = requestBody(1).input as Array<Record<string, string>>;
-    const output = JSON.parse(
-      followUp.find((i) => i.type === "function_call_output")!.output,
-    );
-    expect(output.scheduleApplied).toBe(true);
-    expect(output.schedule).toEqual({ startDate, perDay: 3 });
-    expect(output.note).toContain(startDate);
+    // ⛔ The undeclared argument is IGNORED, never stored — and the rows still
+    // carry real instants, all of them in the future, which is the only copy
+    // the card prints and the confirm door sends.
+    const proposal = storedProposal();
+    expect(proposal.schedule ?? null).toBeNull();
+    expect(proposal.items).toHaveLength(1);
+    expect(
+      new Date(proposal.items[0].scheduledAt).getTime(),
+    ).toBeGreaterThan(Date.now());
+
+    // …and the model is told the same thing inside the round trip it was
+    // going to spend anyway, so its prose cannot contradict the card.
+    const output = toolOutput();
+    expect(output.ok).toBe(true);
+    expect(output.note).toMatch(/do not promise a start day/i);
   });
 
-  it("refuses a PAST start date, stores none, and forbids the promise", async () => {
-    mockToolThenAnswer({ refs: [1], startDate: daysOut(-1), perDay: 3 });
-    await runJob(job());
+  it("carries perDay through to the real instants, and clamps an absurd one rather than refusing the schedule", async () => {
+    /** Run the tool with `perDay` and report the gap between the two rows. */
+    async function storedGap(perDay: number): Promise<number> {
+      kv.clear();
+      fetchMock.mockReset();
+      mockToolThenAnswer({ refs: [1, 2], perDay });
+      await runJob(job());
+      const times = (
+        storedProposal().items as Array<{ scheduledAt: string }>
+      ).map((i) => new Date(i.scheduledAt).getTime());
+      expect(times).toHaveLength(2);
+      return times[1]! - times[0]!;
+    }
+    /** What the REAL scheduler produces for that rate — never a literal. */
+    function expectedGap(perDay: number): number {
+      const t = proposalSchedule(2, perDay).map((iso) =>
+        new Date(iso).getTime(),
+      );
+      return t[1]! - t[0]!;
+    }
 
-    // ⛔ The rows are still proposed. Only the SCHEDULE is refused, and it is
-    // refused rather than clamped forward onto a day nobody asked for.
-    expect(storedProposal().items).toHaveLength(1);
-    expect(storedProposal().schedule).toBeNull();
+    expect(await storedGap(1)).toBe(expectedGap(1));
+    expect(await storedGap(4)).toBe(expectedGap(4));
+    // A faster cadence is a genuinely tighter spacing, not a rounding.
+    expect(expectedGap(4)).toBeLessThan(expectedGap(1));
 
-    const followUp = requestBody(1).input as Array<Record<string, string>>;
-    const output = JSON.parse(
-      followUp.find((i) => i.type === "function_call_output")!.output,
-    );
-    expect(output.scheduleApplied).toBe(false);
-    expect(output.schedule).toBeNull();
-    expect(output.note).toMatch(/not a future date/i);
-    expect(output.note).toMatch(/do not promise/i);
+    // ⛳ CLAMPED, NOT REFUSED. A rate is not a promise about a named day, so
+    // 999 becomes the cap and the whole schedule still stands — the rows are
+    // stored, spaced at the cap, and never stacked onto one instant.
+    expect(await storedGap(999)).toBe(expectedGap(MAX_ASK_PROPOSAL_PER_DAY));
+    expect(expectedGap(MAX_ASK_PROPOSAL_PER_DAY)).toBeGreaterThan(0);
+    expect(expectedGap(MAX_ASK_PROPOSAL_PER_DAY)).toBeLessThan(expectedGap(1));
   });
 
-  it("clamps an absurd perDay rather than refusing the whole schedule", async () => {
-    const startDate = daysOut(7);
-    mockToolThenAnswer({ refs: [1], startDate, perDay: 999 });
-    await runJob(job());
-
-    // A rate is not a promise about a named day, so it is capped, not refused —
-    // and the capped value is what is stored, shown and scheduled.
-    expect(storedProposal().schedule).toEqual({
-      startDate,
-      perDay: MAX_ASK_PROPOSAL_PER_DAY,
-    });
-  });
-
-  it("stores a named phase and tells the model the stage that was actually kept", async () => {
+  it("gives the model NO stage to stamp on the creator's rows", async () => {
+    // Covers all three V2 phase cases at once, because the merged tool has no
+    // `phase` arm for them to differ on: a named stage, a garbage stage and an
+    // omitted stage now all land the same way — as no stage at all.
     mockToolThenAnswer({ refs: [1], phase: "POSTED" });
     await runJob(job());
 
-    expect(storedProposal().phase).toBe("POSTED");
-    const followUp = requestBody(1).input as Array<Record<string, string>>;
-    const output = JSON.parse(
-      followUp.find((i) => i.type === "function_call_output")!.output,
+    expect(Object.keys(proposeToolOffered()!.parameters!.properties!)).not.toContain(
+      "phase",
     );
-    expect(output.phase).toBe("POSTED");
-    expect(output.note).toMatch(/POSTED/i);
-    expect(output.note).toMatch(/already published/i);
-  });
 
-  it("clamps garbage phase to NOT_STARTED and still stores the rows", async () => {
-    mockToolThenAnswer({ refs: [1], phase: "SHIPPED" });
-    await runJob(job());
+    // The rows are still proposed — an undeclared argument is ignored, not a
+    // refusal — and the blob carries NO stage, so the planner shows its own
+    // default rather than one the model wrote.
+    const proposal = storedProposal();
+    expect(proposal.items).toHaveLength(1);
+    expect(proposal.phase ?? null).toBeNull();
 
-    expect(storedProposal().items).toHaveLength(1);
-    expect(storedProposal().phase).toBe("NOT_STARTED");
-    const followUp = requestBody(1).input as Array<Record<string, string>>;
-    const output = JSON.parse(
-      followUp.find((i) => i.type === "function_call_output")!.output,
-    );
+    const output = toolOutput();
     expect(output.ok).toBe(true);
-    expect(output.phase).toBe("NOT_STARTED");
-    expect(output.note).not.toMatch(/SHIPPED/);
-  });
-
-  it("omitting phase stores NOT_STARTED", async () => {
-    mockToolThenAnswer({ refs: [1] });
-    await runJob(job());
-    expect(storedProposal().phase).toBe("NOT_STARTED");
+    // ⛔ And the model is never told a stage was kept, so it cannot tell the
+    // creator their rows were marked as already published.
+    expect(output.note).not.toMatch(/POSTED/i);
+    expect(output.phase).toBeUndefined();
   });
 
   // ═════════════════════════════════════════════════════════════════════════
