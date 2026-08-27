@@ -154,6 +154,14 @@ export interface BatchRunArgs {
   readonly batchRunId: string;
   /** The batch's default UGC deal. A row may override it — see `campaignId`. */
   readonly campaignId?: string;
+  /**
+   * The ONE reference link the whole batch's edit requests carry. Sent only
+   * when at least one item is marked for editing; the route requires it then
+   * and ignores it otherwise (`EditRequest.referenceVideoId` is NOT NULL).
+   */
+  readonly referenceVideoId?: string;
+  /** The batch's ONE brief for the editors. Sent with the reference or not at all. */
+  readonly notes?: string;
   readonly deps: BatchRunDeps;
   readonly onProgress?: (p: BatchRunProgress) => void;
   /** Reports each item's final outcome as it is known, not only at the end. */
@@ -333,6 +341,8 @@ export async function runBatchPlan(
     items,
     batchRunId,
     campaignId,
+    referenceVideoId,
+    notes,
     deps,
     onProgress,
     onOutcome,
@@ -411,6 +421,16 @@ export async function runBatchPlan(
           // ⛳ Constant across every retry of this run — see `batchRunId`.
           batchRunId,
           ...(campaignId ? { campaignId } : {}),
+          // Sent only when something is actually marked for editing, so a plain
+          // batch's payload is byte-for-byte what it was before this existed.
+          ...(referenceVideoId && toPlan.some((i) => i.autoEdit)
+            ? { referenceVideoId }
+            : {}),
+          // The brief rides with the reference: both are meaningless without an
+          // editor, and the route ignores them when nothing is marked.
+          ...(notes?.trim() && toPlan.some((i) => i.autoEdit)
+            ? { notes: notes.trim() }
+            : {}),
           items: toPlan.map((i) => ({
             ref: i.ref,
             ...(i.videoId ? { videoId: i.videoId } : {}),
