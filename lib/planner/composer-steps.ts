@@ -421,7 +421,10 @@ export const COMPOSER_STEP_TITLES: Record<ComposerStepId, string> = {
   reference: "Start from a reference",
   videos: "Which videos are you making?",
   clips: "Clips for your editor",
-  caption: "What does this post say?",
+  // ⛳ NAMES THE TWO FIELDS. Owner, 2026-08-27: *"What does the psot say?
+  // doesnt amek sense it should say 'choose a caption and hashtags'"*. The old
+  // title was a riddle about the screen rather than an instruction for it.
+  caption: "Choose a caption and hashtags",
   platforms: "Where should it post?",
   schedule: "When should it go out?",
 };

@@ -64,6 +64,33 @@ function stubServer(editors: Editor[], defaultEditorUserId: string | null) {
           }),
         };
       }
+      // ⚠️ THE READS THIS AREA MAKES ARE NOT PATCHES, AND THE CATCH-ALL USED
+      // TO SWALLOW THEM. `RawClipsArea` asks two questions on mount — the row
+      // (`GET /api/posts/[id]`) and its editing request
+      // (`GET /api/posts/[id]/edit-request`) — because a job already out at an
+      // editor must replace this whole section rather than keep offering the
+      // send (owner, 2026-08-27). Falling through to the recorder answered
+      // BOTH with `creativePhase: "EDITING"`, i.e. "these clips are already
+      // gone", so the area correctly rendered "Awaiting final video" and this
+      // file's picker assertions had nothing to find.
+      //
+      // Answering them honestly is the fix. Nothing about the picker changed:
+      // FILMING with no request is a post that has NOT been handed off, which
+      // is the state every test in this file is written about.
+      if (init?.method === undefined || init.method === "GET") {
+        if (String(url).includes("/edit-request")) {
+          return { ok: true, json: async () => ({ gate: null, request: null }) };
+        }
+        return {
+          ok: true,
+          json: async () => ({
+            creativePhase: "FILMING",
+            videoId: null,
+            editedVideoId: null,
+            assets: [],
+          }),
+        };
+      }
       patches.push(JSON.parse(String(init?.body ?? "{}")));
       return { ok: true, json: async () => ({ creativePhase: "EDITING" }) };
     }),

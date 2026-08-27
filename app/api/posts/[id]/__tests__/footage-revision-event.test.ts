@@ -44,6 +44,15 @@ const {
       postRevisionEvent: {
         create: vi.fn(),
       },
+      // ⚠️ ADDED 2026-08-27 WITH THE CANCEL, NOT TO MAKE A TEST PASS.
+      // The pool branch now counts this post's ALREADY-CANCELLED requests so
+      // the deterministic `clientKey` can advance after a cancel (a permanent
+      // key made a cancelled row un-re-sendable, which stranded the creator's
+      // refunded credits). Zero here is the ordinary first send: same key, same
+      // one-debit collapse this file's neighbouring case already covers.
+      editRequest: {
+        count: vi.fn().mockResolvedValue(0),
+      },
       postTarget: {
         findMany: vi.fn(),
         count: vi.fn(),
@@ -88,6 +97,15 @@ vi.mock("@/lib/plan", () => ({
 // lib/editor/__tests__/marketplace-requests.ts.
 vi.mock("@/lib/editor/requests", () => ({
   createEditRequest: createEditRequestMock,
+  // The four-value lifecycle. The route reads `CANCELLED` for the attempt
+  // count above; omitting it here made the module's export undefined and the
+  // route 500'd on a property of undefined, which is a mock gap, not a bug.
+  EDIT_REQUEST_STATUS: {
+    AVAILABLE: "AVAILABLE",
+    CLAIMED: "CLAIMED",
+    DELIVERED: "DELIVERED",
+    CANCELLED: "CANCELLED",
+  },
   // `lib/editor/pool-eligibility.ts` re-exports this list and `isPoolEligiblePlan`
   // reads it. Leave it out and the plan gate throws instead of refusing.
   EDIT_REQUEST_ELIGIBLE_PLANS: ["PRO", "MAX", "ADMIN"],

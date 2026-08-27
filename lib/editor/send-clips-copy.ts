@@ -186,3 +186,66 @@ export function rawClipsAreaHint(editorName: string | null | undefined): string 
   }
   return "Not cut yet. Hand the footage to your editor and the finished video comes back onto this post.";
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// AFTER THE SEND — "AWAITING FINAL VIDEO"
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Owner, 2026-08-27, verbatim: *"when I say sent to editors the whole section
+ * should transform to 'awaiting final video' with good ui right now im able to
+ * hit send clips to editor multiple times, also make sure to change this in the
+ * plannign flow too aswell as the slideout, also mention how it'll be back
+ * within 24 hours"*.
+ *
+ * ═══ WHY THE COPY LIVES HERE AND THE CLOCK DOES NOT ════════════════════════
+ * The 24-hour sentence is NOT written here. It is `EDITOR_DELIVERY_PROMISE` in
+ * `lib/editor/windows.ts`, derived from `EDIT_REQUEST_DELIVERY_WINDOW_MS` — the
+ * constant the sweep actually measures against. This module states WHERE the
+ * clips are; that one states HOW LONG, and it keeps the load-bearing half of
+ * the owner's earlier instruction: the clock starts when an editor TAKES the
+ * job, not when the creator presses send. A second hand-written "back in 24
+ * hours" here is exactly how a promise starts outliving the timeout behind it.
+ *
+ * ⚠️ THE SECTION IS REPLACED, NOT APPENDED TO. `RawClipsArea` renders this
+ * INSTEAD OF `ClipsHandoffPanel` and its send control, which is what makes the
+ * repeat press the owner reported impossible on every surface that mounts the
+ * card: there is no button in the DOM to press. Hiding only the button would
+ * leave a live drop zone feeding a job already gone.
+ */
+export const AWAITING_FINAL_VIDEO_TITLE = "Awaiting final video";
+
+/** Where the clips went, naming the destination when there is one. */
+export function awaitingFinalVideoNote(
+  destinationName: string | null | undefined,
+): string {
+  const name = destinationName?.trim();
+  return name
+    ? `Your clips are with ${name}. Nothing else to do here: the finished video comes back onto this post.`
+    : "Your clips are with your editor. Nothing else to do here: the finished video comes back onto this post.";
+}
+
+/** Has anybody picked it up yet? Two different waits, said differently. */
+export const AWAITING_CLAIMED_NOTE = "An editor has taken this job and is cutting it now.";
+export const AWAITING_UNCLAIMED_NOTE = "No editor has taken the job yet.";
+
+/**
+ * ⚠️ THE CANCEL IS AVAILABLE-ONLY, AND THAT IS THE SERVER'S RULE, NOT A UI
+ * PREFERENCE. `cancelEditRequestByCreator` (lib/editor/requests.ts) does an
+ * atomic CAS on `status = AVAILABLE AND editorUserId IS NULL`; once an editor
+ * has claimed it the update matches nothing and the route answers 409. So the
+ * button is offered on exactly the state the server accepts, and this sentence
+ * is what stands in its place otherwise. Widening the button without widening
+ * that CAS would be an enabled control the server refuses.
+ */
+export const CANCEL_JOB_LABEL = "Cancel job";
+export const CANCEL_JOB_CONFIRM_LABEL = "Yes, cancel it";
+export const CANCEL_JOB_BLOCKED_NOTE =
+  "An editor has already taken this job, so it can no longer be cancelled. Ask for changes once the cut comes back.";
+
+/** What cancelling does, said BEFORE it is done. */
+export function cancelJobConfirmNote(refundCredits: number | null): string {
+  return refundCredits && refundCredits > 0
+    ? `This takes the job back from the editors and returns your ${refundCredits} credit${refundCredits === 1 ? "" : "s"}. Your clips stay on this post.`
+    : "This takes the job back from the editors. Your clips stay on this post.";
+}

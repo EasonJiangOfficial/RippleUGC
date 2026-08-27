@@ -143,6 +143,8 @@ import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { Toggle } from "@/components/ui/Toggle";
 import { ClipsHandoffPanel } from "@/components/posts/ClipsHandoffPanel";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
+import { AwaitingFinalVideoCard } from "@/components/posts/AwaitingFinalVideoCard";
+import { useAwaitingEditor } from "@/components/posts/use-awaiting-editor";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
 import {
   canSeeAutoEditingUi,
@@ -386,6 +388,7 @@ export function NewVideoComposer({
    *  Plan-path fallback note. One fetch (a provider is mounted above on
    *  /posts/create; the hook fetches for itself anywhere else). */
   const clipsAccess = useSendClipsAccess();
+
   /** POSTING_PAUSED, from the shell provider. Closes the Post path and the
    * final "Schedule it" submit; the Plan path stays open. */
   const postingPausedNow = usePostingPaused();
@@ -661,6 +664,19 @@ export function NewVideoComposer({
 
   // ─── Collected values ─────────────────────────────────────────────────────
   const [postId, setPostId] = useState<string | null>(null);
+  /**
+   * ⛳ HAS THIS DRAFT ALREADY GONE TO AN EDITOR? (owner, 2026-08-27: *"when I
+   * say sent to editors the whole section should transform to 'awaiting final
+   * video' … also make sure to change this in the plannign flow too"*.)
+   *
+   * The SAME hook the planner slide-out's `RawClipsArea` uses, so the two
+   * flows cannot disagree about whether a job is out. It has to be here rather
+   * than inside the clips step's JSX because a hook cannot live under a
+   * `step === "clips"` condition; the answer is simply unused on every other
+   * step. A draft with no row yet (`postId === null`) reports "not awaiting"
+   * without fetching anything.
+   */
+  const clipsEditing = useAwaitingEditor(postId, clipsAccess.editorName ?? null);
   const [videoId, setVideoId] = useState<string | null>(null);
   const [videoName, setVideoName] = useState<string>("");
   const [caption, setCaption] = useState("");
@@ -3610,7 +3626,7 @@ export function NewVideoComposer({
               they never see a clips hand-off on this surface at all. That is
               the standing rule and it is enforced in the step list, which is
               the only place that cannot be forgotten at a call site. */}
-          {step === "clips" && batch && (
+          {step === "clips" && batch && !clipsEditing.awaiting && (
             <div className="space-y-4">
               {/* ── AUTO EDITING, ON BY DEFAULT ──────────────────────────
                   Owner, 2026-08-23: *"for this step I already told you
@@ -3731,7 +3747,30 @@ export function NewVideoComposer({
             />
           )}
 
-          {step === "clips" && !batch && (
+          {/* ── THE WHOLE CLIPS SECTION, REPLACED ONCE THE JOB IS OUT ────
+              Owner, 2026-08-27: *"when I say sent to editors the whole section
+              should transform to 'awaiting final video' … right now im able to
+              hit send clips to editor multiple times, also make sure to change
+              this in the plannign flow too aswell as the slideout"*.
+
+              This is the "plannign flow" half. It renders INSTEAD OF the upload
+              area, the hand-off panel, the send control AND the editor toggle
+              below, because every one of those is an offer to start a job that
+              has already started. Guarded on server state (`useAwaitingEditor`
+              reads the row and its `EditRequest`), never on a local "I pressed
+              send" flag, so a refresh shows the same thing. */}
+          {step === "clips" && clipsEditing.awaiting && (
+            <AwaitingFinalVideoCard
+              claimed={clipsEditing.claimed}
+              destinationName={clipsEditing.destinationName}
+              creditsCharged={clipsEditing.creditsCharged}
+              deadlineLabel={clipsEditing.deadlineLabel}
+              onCancel={clipsEditing.cancel}
+              cancelling={clipsEditing.cancelling}
+            />
+          )}
+
+          {step === "clips" && !batch && !clipsEditing.awaiting && (
             <UploadArea
               testId="composer-clips-step-area"
               title={RAW_CLIPS_AREA_TITLE}
@@ -3874,7 +3913,7 @@ export function NewVideoComposer({
               lib/planner/composer-steps.ts. It blocks ONLY when the toggle and
               the tray disagree; with the toggle off (the default) a creator
               still walks straight past, exactly as before. */}
-          {step === "clips" && (
+          {step === "clips" && !clipsEditing.awaiting && (
             <ComposerAssetsStep
               gate={editGate}
               hasReferenceVideo={reference !== null}
@@ -3940,7 +3979,7 @@ export function NewVideoComposer({
                         }
                         rows={2}
                         maxLength={2200}
-                        placeholder="Say something about this video…"
+                        placeholder="Enter a caption for your video"
                         aria-label={`Caption for ${item.label}`}
                         data-testid={`composer-caption-${item.ref}`}
                         className="max-h-40 w-full resize-none overflow-y-auto rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
@@ -4015,7 +4054,7 @@ export function NewVideoComposer({
                   onChange={(e) => setCaption(e.target.value)}
                   rows={1}
                   maxLength={2200}
-                  placeholder="Say something about this video…"
+                  placeholder="Enter a caption for your video"
                   aria-label="Caption"
                   className="max-h-52 w-full resize-none overflow-y-auto rounded-xl border border-themed bg-[var(--surface-secondary)] px-4 py-3 text-sm text-themed placeholder:text-themed-dim transition-all focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
                 />

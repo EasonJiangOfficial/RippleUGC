@@ -354,7 +354,8 @@ export function EditingJobsList({
    * reload cannot leave a stale copy of the post on screen.
    */
   const [openId, setOpenId] = useState<string | null>(null);
-  const openPost = rows.find((r) => r.id === openId)?.detail ?? null;
+  const openRow = rows.find((r) => r.id === openId) ?? null;
+  const openPost = openRow?.detail ?? null;
 
   useEffect(() => {
     if (openId !== null && openPost == null) setOpenId(null);
@@ -518,6 +519,13 @@ export function EditingJobsList({
         open={openPost !== null}
         onClose={() => setOpenId(null)}
         assetsEndpoint={assetsEndpoint}
+        /* ⛳ THE SAME ACTIONS THE ROW SHOWS, IN THE DRAWER (owner, 2026-08-27:
+           *"also put cancel job options in slidout, editing page job slideout
+           and component"*). `renderRowActions` is already the surface's
+           statement of what a viewer may do to a job, so the drawer reuses it
+           rather than growing a parallel set that could offer a cancel the row
+           refuses, or refuse one the row offers. */
+        actions={openRow ? renderRowActions?.(openRow) : null}
       />
     </div>
   );

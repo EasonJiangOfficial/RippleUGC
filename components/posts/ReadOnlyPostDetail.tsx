@@ -47,6 +47,27 @@ export interface ReadOnlyPostDetailProps {
    * with an assignment; the endpoint re-checks that anyway and is the authority.
    */
   readonly assetsEndpoint?: (postId: string) => string;
+  /**
+   * ⛳ THE ONE WRITE PATH THIS OTHERWISE READ-ONLY DRAWER CARRIES, AND IT IS
+   * THE CALLER'S, NOT THIS COMPONENT'S.
+   *
+   * Owner, 2026-08-27: *"also put cancel job options in slidout, editing page
+   * job slideout and component, and the planning flow"*. The drawer had none:
+   * a creator could open a job, read every fact about it and have no way to
+   * take it back without closing the drawer and finding the row again.
+   *
+   * It is a SLOT rather than a `onCancel` prop on purpose. `/editing` already
+   * renders exactly this set of per-job controls beside the row
+   * (`EditingQueueView`'s `RowActions` — accept, ask for changes, pull it
+   * back, send), each with its own gating, its own copy and its own server
+   * route. Threading a second cancel through here would be a second way to
+   * cancel one job, which is how a refund path and a charge path drift apart.
+   * The caller hands the SAME node down, so the drawer and the row can never
+   * offer different actions for one job.
+   *
+   * Absent, the drawer is exactly as read-only as it was.
+   */
+  readonly actions?: React.ReactNode;
 }
 
 const STATE_LABEL: Record<ViewerEditorState, { label: string; className: string }> = {
@@ -105,6 +126,7 @@ export function ReadOnlyPostDetail({
   open,
   onClose,
   assetsEndpoint,
+  actions,
 }: ReadOnlyPostDetailProps) {
   // Keep the last post so SlideoutPanel can finish its slide-out exit after
   // the caller clears `post` (same retain pattern as AddToPlannerSlideout).
@@ -153,6 +175,12 @@ export function ReadOnlyPostDetail({
     >
       {rendered ? (
       <div className="space-y-5">
+        {/* WHAT THE VIEWER CAN DO, ABOVE THE FACTS. The decision this drawer
+            was opened to take should not be below a video, a caption, a script
+            and two file trays. */}
+        {actions ? (
+          <div data-testid="read-only-post-detail-actions">{actions}</div>
+        ) : null}
         {/* Uploaded video — playable, read-only. */}
         <div>
           <SectionLabel>Video</SectionLabel>

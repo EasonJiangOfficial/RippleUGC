@@ -22,6 +22,10 @@
  * both screens' names are pinned here from the OTHER direction: no card on
  * either screen may answer to a selector another card already uses.
  */
+// ⛳ The caption step title changed 2026-08-27 (owner: *"What does the psot
+// say? doesnt amek sense it should say 'choose a caption and hashtags'"*).
+// These cases navigate BY that title, so they follow it; what each one
+// asserts about the step is unchanged.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -343,7 +347,7 @@ describe("Post asks how many too", () => {
     await user.click(screen.getByRole("button", { name: /^Continue$/ }));
     await user.click(await screen.findByRole("button", { name: /^Continue$/ }));
     expect(
-      await screen.findByRole("heading", { name: /What does this post say\?/i }),
+      await screen.findByRole("heading", { name: /Choose a caption and hashtags/i }),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("heading", { name: /Add each video.s file/i }),

@@ -54,9 +54,10 @@
  * yet", which the creator can fix from where they are standing. It no longer
  * holds for "you have no editor", which they cannot.
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { Scissors } from "lucide-react";
 import { ClipsHandoffPanel } from "@/components/posts/ClipsHandoffPanel";
+import { AwaitingFinalVideoCard } from "@/components/posts/AwaitingFinalVideoCard";
 import {
   RAW_CLIPS_AREA_TITLE,
   RIPPLE_POOL_LABEL,
@@ -65,6 +66,7 @@ import {
 } from "@/lib/editor/send-clips-copy";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
 import { isOutAtEditor, hasUnacceptedEdit } from "@/lib/posts/editor-hold";
+import { useAwaitingEditor } from "@/components/posts/use-awaiting-editor";
 
 /** The three ScheduledPost columns that decide whether editing is finished. */
 export interface FinalVideoRow {
@@ -124,46 +126,23 @@ export function RawClipsArea({
   const access = useSendClipsAccess();
 
   /**
-   * null = not known yet. Rendering the block and then pulling it away is the
-   * flash the owner complained about, so an unknown answer renders nothing.
+   * ⚠️ ONE READ OF THE ROW, NOT TWO. This used to hold its own
+   * `/api/posts/[id]` fetch for `hasFinalVideo`; `useAwaitingEditor` reads the
+   * same row for the same reason (the named-editor rail lives in
+   * `creativePhase`), so the row comes back from the hook and the second
+   * request is gone.
    *
-   * ponytail: this reads the post itself rather than taking the state as a
-   * prop. `PlannerSlideout` already holds `creativePhase`, `videoId` and
-   * `editedVideoId` on its `ExistingPost` and could pass them for free — but it
-   * is a large shared file under concurrent edit. Thread the props and delete
-   * this fetch when that file is quiet.
+   * `null` = not known yet, and the card renders NOTHING then. Showing the
+   * block and pulling it away is the flash the owner complained about, and it
+   * is the same rule that keeps a half-loaded answer from flashing an uploader
+   * over a job that has already gone to an editor.
    */
-  const [finalVideo, setFinalVideo] = useState<boolean | null>(
-    postId ? null : false,
-  );
-
-  useEffect(() => {
-    // No post row yet (a fresh draft) — nothing can be final, so never fetch.
-    if (!postId) {
-      setFinalVideo(false);
-      return;
-    }
-    let cancelled = false;
-    void (async () => {
-      try {
-        const res = await fetch(`/api/posts/${postId}`);
-        if (!res.ok) {
-          // FAIL OPEN. This block is the only route to send clips to an editor;
-          // a flaky read must not remove it. The worst case is the block
-          // showing on a finished post, which is what it did before this fix.
-          if (!cancelled) setFinalVideo(false);
-          return;
-        }
-        const post = (await res.json()) as FinalVideoRow;
-        if (!cancelled) setFinalVideo(hasFinalVideo(post));
-      } catch {
-        if (!cancelled) setFinalVideo(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [postId]);
+  const editing = useAwaitingEditor(postId, access.editorName ?? null);
+  const finalVideo = editing.loading
+    ? null
+    : editing.post
+      ? hasFinalVideo(editing.post)
+      : false;
 
   if (access.status !== "ready") return null;
   // No assigned editor, or the creator switched auto editing off. Either way
@@ -172,6 +151,28 @@ export function RawClipsArea({
     return null;
   // The post is finished with editing, or we do not know yet.
   if (postId !== undefined && finalVideo !== false) return null;
+
+  // THE WHOLE SECTION, REPLACED. Not the heading plus a notice under a live
+  // drop zone: the heading names an upload that is no longer the thing to do.
+  //
+  // Owner, 2026-08-27: *"when I say sent to editors the whole section should
+  // transform to 'awaiting final video' … right now im able to hit send clips
+  // to editor multiple times"*. Both halves are one edit: the uploader, the
+  // file list and the send control are `children` and the panel below, and
+  // this branch renders NEITHER. There is no button left to press twice and no
+  // drop zone still feeding a job that has already gone.
+  if (editing.awaiting) {
+    return (
+      <AwaitingFinalVideoCard
+        claimed={editing.claimed}
+        destinationName={editing.destinationName}
+        creditsCharged={editing.creditsCharged}
+        deadlineLabel={editing.deadlineLabel}
+        onCancel={editing.cancel}
+        cancelling={editing.cancelling}
+      />
+    );
+  }
 
   return (
     <section

@@ -22,6 +22,10 @@
  *      `lib/planner/material-groups.ts`, whose own rules are pinned in
  *      `__tests__/lib/planner/material-groups.test.ts`.
  */
+// ⛳ The caption step title changed 2026-08-27 (owner: *"What does the psot
+// say? doesnt amek sense it should say 'choose a caption and hashtags'"*).
+// These cases navigate BY that title, so they follow it; what each one
+// asserts about the step is unchanged.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -416,7 +420,7 @@ describe("the shape of both flows", () => {
       // editor who has to cut toward it.
       "Set up each video",
       "Sort your clips into videos",
-      "What does this post say?",
+      "Choose a caption and hashtags",
       "Where should they post?",
       "When should they go out?",
     ]);
@@ -1477,7 +1481,7 @@ describe("the Post batch still publishes", () => {
       expect(screen.getByTestId("batch-queue-when-video-2")).toBeTruthy(),
     );
     await user.click(advance()); // -> caption
-    expect(heading()).toBe("What does this post say?");
+    expect(heading()).toBe("Choose a caption and hashtags");
 
     // Video 1 has a reference, so its caption arrives prefilled from it.
     expect(

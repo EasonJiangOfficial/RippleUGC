@@ -17,6 +17,10 @@
  * Plus the dependency that made the reorder worth doing at all: the campaign's
  * default hashtags still seed the box, and still never overwrite typed text.
  */
+// ⛳ The caption step title changed 2026-08-27 (owner: *"What does the psot
+// say? doesnt amek sense it should say 'choose a caption and hashtags'"*).
+// These cases navigate BY that title, so they follow it; what each one
+// asserts about the step is unchanged.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -396,9 +400,9 @@ describe("caption and hashtags are ONE step", () => {
     renderComposer(TWO);
     await choosePath(user, "Plan");
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
-    await advanceTo(user, "What does this post say?");
+    await advanceTo(user, "Choose a caption and hashtags");
 
-    expect(stepHeading()).toBe("What does this post say?");
+    expect(stepHeading()).toBe("Choose a caption and hashtags");
     expect(screen.getByLabelText("Caption")).toBeTruthy();
     expect(screen.getByLabelText("Hashtags")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Continue" })).toHaveLength(1);
@@ -435,7 +439,7 @@ describe("caption and hashtags are ONE step", () => {
     expect(seen).toEqual([
       "Which UGC deal is this for?",
       "Start from a reference",
-      "What does this post say?",
+      "Choose a caption and hashtags",
       "Where should it post?",
       "When should it go out?",
     ]);
@@ -501,7 +505,7 @@ describe("campaign default hashtags still seed, and still never overwrite typing
   ) {
     await choosePath(user, "Plan");
     await user.click(screen.getByRole("radio", { name: campaignName }));
-    await advanceTo(user, "What does this post say?");
+    await advanceTo(user, "Choose a caption and hashtags");
   }
 
   it("seeds from the campaign chosen in step ①", async () => {
@@ -554,7 +558,7 @@ describe("campaign default hashtags still seed, and still never overwrite typing
     );
 
     await choosePath(user, "Plan"); // campaign is remembered
-    await advanceTo(user, "What does this post say?");
+    await advanceTo(user, "Choose a caption and hashtags");
     expect(
       (screen.getByLabelText("Hashtags") as HTMLInputElement).value,
     ).toBe("#glowskincare #grwm");
@@ -702,7 +706,7 @@ describe("the caption field starts small and grows", () => {
     await choosePath(user, "Plan");
     // Walk to the caption step by its heading rather than a fixed number of
     // clicks: the flow's LENGTH is data-dependent and nothing may assume it.
-    while (stepHeading() !== "What does this post say?") {
+    while (stepHeading() !== "Choose a caption and hashtags") {
       await user.click(continueButton());
     }
 

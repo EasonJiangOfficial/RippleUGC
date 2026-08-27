@@ -5,7 +5,7 @@
  * post slideout to PATCH /api/posts/[id] { footageAction: "HAND_OFF" }.
  * Owner: copy names the editor; Lite/FREE with no assignment is disabled.
  */
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Send } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
@@ -17,6 +17,7 @@ import {
   sendClipsToEditorLabel,
 } from "@/lib/editor/send-clips-copy";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
+import { EDITOR_DELIVERY_PROMISE } from "@/lib/editor/windows";
 import { useHasEditAssets } from "@/components/posts/ClipsHandoffPanel";
 import { canSendClipsToEditor } from "@/lib/posts/editor-hold";
 
@@ -65,6 +66,22 @@ export function SendClipsToEditorButton({
   const toast = useToast();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /**
+   * ⚠️ A REF, NOT THE `pending` STATE, AND BOTH ARE KEPT.
+   *
+   * `setPending(true)` does not change `pending` until the next render, and the
+   * `disabled` attribute only lands on the DOM after that render. Two clicks
+   * inside one frame therefore both read `pending === false` and both fire.
+   * The ref flips SYNCHRONOUSLY, inside the first handler, so the second press
+   * returns before it reaches `fetch`. `pending` stays because it is what makes
+   * the control LOOK busy; this is what makes it BE busy.
+   *
+   * The server is still the authority — `createEditRequest`'s deterministic
+   * `clientKey` id collapses a duplicate pool send into one request and one
+   * 4-credit debit — but a client that can fire twice is a client that shows
+   * two toasts and races two responses for one action.
+   */
+  const inFlight = useRef(false);
 
   // ── WHICH editor gets these clips ─────────────────────────────────────────
   //
@@ -114,7 +131,8 @@ export function SendClipsToEditorButton({
     // notifies every assigned editor, which is the pre-2026-08-19 behaviour
     // and still correct. A POOL send always HAS an id, because the pool option
     // is itself a destination entry.
-    if (!access.allowed || pending) return;
+    if (!access.allowed || pending || inFlight.current) return;
+    inFlight.current = true;
     setPending(true);
     setError(null);
     try {
@@ -179,12 +197,21 @@ export function SendClipsToEditorButton({
       const sentTo = toPool
         ? RIPPLE_POOL_LABEL
         : (selected?.name ?? access.editorName);
+      // ⛳ THE TOAST NAMES THE 24 HOURS (owner, 2026-08-27: *"also for the
+      // toast notificatoin mention 24 hours aswell"*), and it names them with
+      // `EDITOR_DELIVERY_PROMISE` — the SAME sentence the composer's toggle
+      // card and the awaiting card render, derived from
+      // `EDIT_REQUEST_DELIVERY_WINDOW_MS`, the constant the sweep measures
+      // against. A second hand-written "back in 24 hours" here is how a promise
+      // outlives the timeout behind it, and this repo has already shipped that
+      // exact drift once (72h enforced, 24h promised, for a week).
       toast.success(
-        sentTo ? `Clips sent to ${sentTo}.` : "Clips sent to your editor.",
+        `${sentTo ? `Clips sent to ${sentTo}.` : "Clips sent to your editor."} ${EDITOR_DELIVERY_PROMISE}`,
       );
     } catch {
       setError("Network error. Try again.");
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   }, [
