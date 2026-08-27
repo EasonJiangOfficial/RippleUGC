@@ -123,7 +123,18 @@ const NOT_YET_CONVERTED = [
   // biggest remaining cluster (~136 hits) and the highest-leverage next target,
   // since every one is a shared primitive with hundreds of consumers.
   "components/ui/Toggle.tsx",
-  "app/admin/plan-cycle.ts",
+  // `components/credits/CreditBalanceCard.tsx` also CAME OFF (2026-08-26,
+  // the creator-page sweep): its `bg-blue-500/15` / `amber-500` plates are
+  // color-mix of --color-primary / --color-warning now. Two sweeps landed
+  // in the same hour and each removed a different entry; both removals
+  // stand, because this list may only ever shrink.
+  // `app/admin/plan-cycle.ts` CAME OFF this list (2026-08-26, the admin design
+  // sweep). Its four plan badges were `bg-red-500/20 text-red-300` and
+  // siblings — a 300-step ink chosen for a dark page, so in Day every badge
+  // was a pale label on a pale tint. All four are the semantic tokens now
+  // (danger / primary / warning / success) in the color-mix tinted form, so
+  // they re-theme and they match the hue the rest of the product spends on
+  // that meaning. The ratchet only turns one way.
 
   // ── Solid `bg-` fills whose label colour is a contrast decision ─────────
   // A tinted background (alpha ≤ 25%) is a safe mechanical rename; a SOLID
@@ -240,9 +251,17 @@ const NOT_YET_CONVERTED = [
   "app/admin/components/AdminFeedbackTab.tsx",
   // TODO(contrast): same hover-tint loss in Day
   "app/admin/components/invoices/InvoiceFormModal.tsx",
-  "app/admin/components/portfolio-builder/PortfolioDetail.tsx",
-  // TODO(contrast): another private toggle copy — bg-white thumb with no ring, the same invisible OFF switch that EscrowAutoTopupCard had
-  "app/admin/escrow/page.tsx",
+  // `app/admin/components/portfolio-builder/PortfolioDetail.tsx` CAME OFF this
+  // list (2026-08-26, the admin design sweep). Its only offenders were two
+  // `bg-black/40` <pre> blocks holding the build stdout/stderr, with
+  // `text-themed` ink on them — a black plate under near-black type on a Day
+  // card, i.e. the build log was unreadable in the light theme. Both are
+  // `--surface-secondary` with a hairline now.
+  // `app/admin/escrow/page.tsx` CAME OFF this list (2026-08-26, the admin
+  // design sweep). Its only offender was that private toggle copy — a
+  // `bg-white` thumb with no ring, the same invisible OFF switch
+  // EscrowAutoTopupCard had. It renders the shared `components/ui/Toggle`
+  // now, which carries the ring that gives the off state an edge.
   "app/community/dashboard/charts/ContentSection.tsx",
   "app/fable/guide/page.tsx",
   // TODO(contrast): in Night every marketing CTA (Get Started, the pricing buy button, contact submit) goes blank on hover — 2.19:1 — and the TikTok glyph in the account mockup vanishes into a white dot

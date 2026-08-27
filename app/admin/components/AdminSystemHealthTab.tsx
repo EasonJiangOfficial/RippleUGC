@@ -480,7 +480,7 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
                   onClick={() =>
                     onDrill({ severity: ["CRITICAL"], sources: [], state: "open" })
                   }
-                  className="text-[11px] inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] transition font-mono tabular-nums"
+                  className="text-label inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] transition font-mono tabular-nums"
                 >
                   <AlertOctagon className="h-3 w-3" />
                   {summary.openCritical} open critical
@@ -493,7 +493,7 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
                       state: "open",
                     })
                   }
-                  className="text-[11px] inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] hover:bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] transition font-mono tabular-nums"
+                  className="text-label inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] hover:bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] transition font-mono tabular-nums"
                 >
                   <Activity className="h-3 w-3" />
                   {summary.activeAnomalyCount} active{" "}
@@ -541,7 +541,7 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
         <div className="flex items-center gap-2 mb-4">
           <Activity className="h-4 w-4 text-themed-dim" />
           <h3 className="text-caption text-themed">Error rate</h3>
-          <span className="text-[11px] text-themed-dim">occurrences / hour</span>
+          <span className="text-label text-themed-dim">occurrences / hour</span>
         </div>
         {rateHasData ? (
           <ResponsiveContainer width="100%" height={220}>
@@ -596,7 +596,7 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
         <div className="flex items-center gap-2 mb-4">
           <BarChart3 className="h-4 w-4 text-themed-dim" />
           <h3 className="text-caption text-themed">Error areas</h3>
-          <span className="text-[11px] text-themed-dim">by source · click to filter the feed</span>
+          <span className="text-label text-themed-dim">by source · click to filter the feed</span>
         </div>
         {topSources.length > 0 ? (
           <ResponsiveContainer width="100%" height={Math.max(140, topSources.length * 34)}>
@@ -642,11 +642,11 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
           <div className="flex items-center gap-2">
             <Layers className="h-4 w-4 text-themed-dim" />
             <h3 className="text-caption text-themed">Error types</h3>
-            <span className="text-[11px] text-themed-dim">click a row to drill into the feed</span>
+            <span className="text-label text-themed-dim">click a row to drill into the feed</span>
           </div>
           <button
             onClick={() => setTypeSort((s) => (s === "count" ? "lastSeenAt" : "count"))}
-            className="text-[11px] inline-flex items-center gap-1.5 px-2 py-1 rounded-md border border-[var(--glass-border)] text-themed-muted hover:text-themed transition"
+            className="text-label inline-flex items-center gap-1.5 px-2 py-1 rounded-md border border-[var(--glass-border)] text-themed-muted hover:text-themed transition"
           >
             <ArrowUpDown className="h-3 w-3" />
             Sort: {typeSort === "count" ? "Count" : "Last seen"}
@@ -656,7 +656,7 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
-                <tr className="text-[10px] uppercase tracking-wide text-themed-dim border-b border-[var(--glass-border)]">
+                <tr className="text-micro uppercase text-themed-dim border-b border-[var(--glass-border)]">
                   <th className="text-left font-medium py-2 pr-3">Source · Code</th>
                   <th className="text-left font-medium py-2 pr-3">Sev</th>
                   <th className="text-right font-medium py-2 pr-3">Count</th>
@@ -684,12 +684,12 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
                     >
                       <td className="py-2 pr-3">
                         <div className="font-mono text-themed-dim">{t.source}</div>
-                        <div className="font-mono text-[10px] uppercase tracking-wide text-themed-dim">
+                        <div className="font-mono text-micro uppercase text-themed-dim">
                           {t.code}
                         </div>
                       </td>
                       <td className="py-2 pr-3">
-                        <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${meta.tone}`}>
+                        <span className={`text-micro px-1.5 py-0.5 rounded-full ${meta.tone}`}>
                           {meta.label}
                         </span>
                       </td>
@@ -766,21 +766,21 @@ function AlertRowCard({
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-xs font-mono text-themed-dim">{r.source}</span>
-            <span className="text-[10px] uppercase tracking-wide font-mono text-themed-dim">
+            <span className="text-micro uppercase font-mono text-themed-dim">
               {r.code}
             </span>
             {r.occurrenceCount > 1 && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--surface-secondary)] text-themed-muted font-mono tabular-nums">
+              <span className="text-micro px-1.5 py-0.5 rounded-full bg-[var(--surface-secondary)] text-themed-muted font-mono tabular-nums">
                 ×{r.occurrenceCount}
               </span>
             )}
             {r.reopenCount > 0 && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] font-mono tabular-nums">
+              <span className="text-micro px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] font-mono tabular-nums">
                 reopened ×{r.reopenCount}
               </span>
             )}
             {isResolved && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]">
+              <span className="text-micro px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]">
                 resolved
               </span>
             )}
@@ -788,7 +788,7 @@ function AlertRowCard({
           <div className="text-xs text-themed line-clamp-2 mt-0.5">
             {r.message}
           </div>
-          <div className="text-[10px] text-themed-dim mt-0.5">
+          <div className="text-micro text-themed-dim mt-0.5">
             first {formatRelative(r.firstSeenAt)} · last {formatRelative(r.lastSeenAt)}
             {r.entityType && r.entityId && (
               <>
@@ -808,27 +808,27 @@ function AlertRowCard({
       {expanded && (
         <div className="border-t border-[var(--glass-border)] px-3 py-3 space-y-3 bg-[var(--surface-secondary)]">
           {r.contextTruncated && (
-            <div className="text-[10px] text-[var(--color-warning)] flex items-center gap-1">
+            <div className="text-micro text-[var(--color-warning)] flex items-center gap-1">
               <AlertTriangle className="h-3 w-3" />
               Context was redacted + truncated for size: original payload exceeded the 16 KB cap.
             </div>
           )}
           <details>
-            <summary className="text-[10px] font-mono text-themed-dim cursor-pointer flex items-center gap-1">
+            <summary className="text-micro font-mono text-themed-dim cursor-pointer flex items-center gap-1">
               <ChevronRight className="h-3 w-3" />
               context
             </summary>
-            <pre className="text-[10px] text-themed font-mono whitespace-pre-wrap break-all max-h-64 overflow-y-auto bg-[var(--surface-hover)] rounded p-2 mt-1">
+            <pre className="text-micro text-themed font-mono whitespace-pre-wrap break-all max-h-64 overflow-y-auto bg-[var(--surface-hover)] rounded p-2 mt-1">
               {JSON.stringify(r.context, null, 2)}
             </pre>
           </details>
           {Array.isArray(r.recentOccurrences) && r.recentOccurrences.length > 0 && (
             <details>
-              <summary className="text-[10px] font-mono text-themed-dim cursor-pointer flex items-center gap-1">
+              <summary className="text-micro font-mono text-themed-dim cursor-pointer flex items-center gap-1">
                 <ChevronRight className="h-3 w-3" />
                 recent occurrences
               </summary>
-              <ul className="text-[10px] text-themed font-mono mt-1 space-y-0.5">
+              <ul className="text-micro text-themed font-mono mt-1 space-y-0.5">
                 {(r.recentOccurrences as { at: string; excerpt: string }[]).map((e, i) => (
                   <li key={`${e.at}-${i}`}>
                     <span className="text-themed-dim">{e.at}</span> {e.excerpt}
@@ -852,7 +852,7 @@ function AlertRowCard({
                 Resolve
               </button>
             ) : (
-              <span className="text-[10px] text-themed-dim">
+              <span className="text-micro text-themed-dim">
                 Will auto-reopen if the same failure mode fires again.
               </span>
             )}
@@ -951,32 +951,32 @@ export function AlertGroupCard({
               <SourceIcon className="h-3 w-3 text-themed-dim" />
               {group.source}
             </span>
-            <span className="text-[10px] uppercase tracking-wide font-mono text-themed-dim">
+            <span className="text-micro uppercase font-mono text-themed-dim">
               {group.code}
             </span>
           </div>
           <div className="flex items-center gap-2 flex-wrap mt-1">
             {/* The headline number: distinct alerts folded into this one line. */}
-            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--surface-secondary)] text-themed font-mono tabular-nums">
+            <span className="text-micro px-1.5 py-0.5 rounded-full bg-[var(--surface-secondary)] text-themed font-mono tabular-nums">
               {group.alertCount} {group.alertCount === 1 ? "alert" : "alerts"}
             </span>
-            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--surface-secondary)] text-themed-muted font-mono tabular-nums">
+            <span className="text-micro px-1.5 py-0.5 rounded-full bg-[var(--surface-secondary)] text-themed-muted font-mono tabular-nums">
               ×{group.occurrenceCount.toLocaleString()}
             </span>
             {fullyResolved ? (
-              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]">
+              <span className="text-micro px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]">
                 resolved
               </span>
             ) : (
               stateFilter === "all" &&
               group.openCount < group.alertCount && (
-                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] font-mono tabular-nums">
+                <span className="text-micro px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] font-mono tabular-nums">
                   {group.openCount} open
                 </span>
               )
             )}
           </div>
-          <div className="text-[10px] text-themed-dim mt-0.5">
+          <div className="text-micro text-themed-dim mt-0.5">
             first {formatRelative(group.firstSeenAt)} · last{" "}
             {formatRelative(group.lastSeenAt)}
           </div>

@@ -176,7 +176,7 @@ export default function AdminEditEscalationQueue() {
               <li
                 key={row.id}
                 data-testid={`admin-edit-escalation-${row.id}`}
-                className="border border-themed p-4"
+                className="rounded-xl border border-themed p-4"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
@@ -238,7 +238,7 @@ export default function AdminEditEscalationQueue() {
                 </dl>
 
                 <p className="mt-3 text-sm text-themed">
-                  <span className="text-xs font-medium uppercase tracking-wide text-themed-dim">
+                  <span className="text-micro font-medium uppercase text-themed-dim">
                     Why{" "}
                   </span>
                   {reason}
@@ -248,7 +248,7 @@ export default function AdminEditEscalationQueue() {
                 )}
                 {row.job.latestRevision && (
                   <p className="mt-2 text-sm text-themed-muted">
-                    <span className="text-xs font-medium uppercase tracking-wide text-themed-dim">
+                    <span className="text-micro font-medium uppercase text-themed-dim">
                       Latest revision{" "}
                     </span>
                     Round {row.job.latestRevision.revisionNumber}:{" "}

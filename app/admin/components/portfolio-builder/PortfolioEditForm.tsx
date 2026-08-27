@@ -97,7 +97,7 @@ export default function PortfolioEditForm({
     <div className="space-y-4">
       <BackBtn onCancel={onCancel} />
       <div className="mx-auto max-w-xl px-1">
-        <p className="text-xs uppercase tracking-wide text-[var(--color-primary)]">
+        <p className="text-micro uppercase text-[var(--color-primary)]">
           Admin · edit full settings
         </p>
         <p className="mt-1 text-sm text-themed-muted">

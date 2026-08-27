@@ -505,7 +505,7 @@ export default function AdminEditorsTab() {
                 dropping it back would crush the pills again. */}
             <table className="w-full min-w-[820px] text-sm">
               <thead>
-                <tr className="border-b border-themed text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
+                <tr className="border-b border-themed text-left text-micro font-medium uppercase text-themed-dim">
                   <th className="py-2 pr-4">Editor</th>
                   <th className="w-px py-2 pr-4">Scope</th>
                   <th className="w-px py-2 pr-4">Status</th>
@@ -716,7 +716,7 @@ export default function AdminEditorsTab() {
                     {hasApplication && open && (
                       <tr className="border-b border-themed last:border-0">
                         <td colSpan={6} className="bg-black/5 px-4 py-4 dark:bg-white/5">
-                          <p className="mb-3 text-xs font-medium uppercase tracking-wide text-themed-dim">
+                          <p className="mb-3 text-micro font-medium uppercase text-themed-dim">
                             {row.user.name || row.user.email}&apos;s application
                           </p>
                           <EditorApplicationSummary
@@ -897,7 +897,7 @@ function EditorTaxFormsSection() {
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b border-themed text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
+              <tr className="border-b border-themed text-left text-micro font-medium uppercase text-themed-dim">
                 <th className="py-2 pr-4">Editor</th>
                 <th className="py-2 pr-4">US person?</th>
                 <th className="py-2 pr-4">Form on file</th>
@@ -1146,7 +1146,7 @@ function EditorWithdrawalsSection() {
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b border-themed text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
+              <tr className="border-b border-themed text-left text-micro font-medium uppercase text-themed-dim">
                 <th className="py-2 pr-4">Editor</th>
                 <th className="py-2 pr-4">Amount</th>
                 <th className="py-2 pr-4">PayPal</th>
@@ -1441,7 +1441,7 @@ function EditorEarningsSection() {
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b border-themed text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
+              <tr className="border-b border-themed text-left text-micro font-medium uppercase text-themed-dim">
                 <th className="py-2 pr-4">Editor</th>
                 <th className="py-2 pr-4">Amount</th>
                 <th className="py-2 pr-4">Recorded</th>

@@ -66,20 +66,30 @@ export function adminPlanCycleTitle(currentPlan: string): string {
 /**
  * Badge colours per plan. Shared so the Manage and Stats tabs cannot disagree
  * about what a tier looks like — they already had two different MAX styles.
+ *
+ * The four tiers were raw Tailwind palette (`bg-red-500/20 text-red-300` and
+ * friends), which by construction cannot flip with the theme: a 300-step ink
+ * is picked to sit on a dark page, so in Day every one of these badges was a
+ * pale label on a pale tint. They are the semantic tokens now, in the tinted
+ * form this repo already uses everywhere (Tailwind 3.4 cannot put a
+ * slash-alpha on a `var()`, so the alpha is spelled with color-mix — see
+ * __tests__/design/opacity-modifier-on-var-is-dead-css.test.ts). Four
+ * distinguishable tones, and each one is the SAME hue the rest of the product
+ * spends on that meaning.
  */
 export function adminPlanBadgeClass(plan: string): string {
   switch (plan) {
     case "ADMIN":
-      return "bg-red-500/20 text-red-300";
+      return "bg-[color-mix(in_srgb,var(--color-danger)_14%,transparent)] text-[var(--color-danger)]";
     case "MAX":
-      return "bg-blue-500/20 text-blue-400";
+      return "bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] text-[var(--color-primary)]";
     case "PRO":
-      return "bg-amber-500/20 text-amber-300";
+      return "bg-[color-mix(in_srgb,var(--color-warning)_14%,transparent)] text-[var(--color-warning)]";
     case "LITE":
-      return "bg-teal-500/20 text-teal-300";
+      return "bg-[color-mix(in_srgb,var(--color-success)_14%,transparent)] text-[var(--color-success)]";
     default:
       // FREE, and any legacy value — deliberately the same muted style, because
       // an unrecognised plan is not something to dress up.
-      return "bg-zinc-500/20 text-themed-muted";
+      return "bg-[var(--surface-secondary)] text-themed-muted";
   }
 }

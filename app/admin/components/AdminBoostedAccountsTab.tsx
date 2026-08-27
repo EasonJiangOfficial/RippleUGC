@@ -91,7 +91,7 @@ interface CampaignDetail {
   creatorAccounts: CreatorAccountRow[];
 }
 
-const labelCls = "block text-[10px] font-medium uppercase tracking-wider text-themed-dim mb-1";
+const labelCls = "block text-micro font-medium uppercase text-themed-dim mb-1";
 function inputCls(extra = ""): string {
   return `w-full rounded-lg border border-themed bg-transparent px-2.5 py-1.5 text-sm text-themed placeholder:text-themed-dim ${extra}`;
 }
@@ -331,7 +331,7 @@ export default function AdminBoostedAccountsTab() {
         {campaignsUnavailable && (
           <div
             data-testid="campaigns-unavailable-banner"
-            className="mb-4 flex gap-2.5 border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_6%,transparent)] p-3.5 text-sm text-themed"
+            className="mb-4 flex gap-2.5 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_6%,transparent)] p-3.5 text-sm text-themed"
           >
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--color-warning)]" />
             <div>
@@ -377,7 +377,7 @@ export default function AdminBoostedAccountsTab() {
                 }`}
               >
                 <span className="truncate max-w-[160px]">{c.name}</span>
-                <span className="text-[10px] uppercase tracking-wide text-themed-dim">
+                <span className="text-micro uppercase text-themed-dim">
                   {c.ownerLabel}
                 </span>
                 {c.needsAttach === true && (
@@ -389,7 +389,7 @@ export default function AdminBoostedAccountsTab() {
                 {c.needsAttach === null && (
                   <span
                     title="Can't tell if an account is attached (attach state unreadable)"
-                    className="text-[10px] text-themed-dim shrink-0"
+                    className="text-micro text-themed-dim shrink-0"
                   >
                     ?
                   </span>
@@ -416,7 +416,7 @@ export default function AdminBoostedAccountsTab() {
                   {detail.campaignName ?? "(campaign not found)"}
                 </h3>
                 <span
-                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide ${
+                  className={`px-1.5 py-0.5 rounded-full text-micro font-medium uppercase ${
                     detail.connectMode === "ADMIN_CONTROLLED"
                       ? "bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--color-primary)]"
                       : "bg-black/5 dark:bg-white/5 text-themed-dim"
@@ -425,14 +425,14 @@ export default function AdminBoostedAccountsTab() {
                   {detail.connectMode === "ADMIN_CONTROLLED" ? "Admin-controlled" : "Creator-connected"}
                 </span>
                 {!detail.determined && (
-                  <span className="text-[10px] uppercase tracking-wide text-themed-dim">
+                  <span className="text-micro uppercase text-themed-dim">
                     (unable to confirm, falls back to creator-connected)
                   </span>
                 )}
               </div>
 
               {detail.unavailable && (
-                <div className="flex gap-2.5 border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_6%,transparent)] p-3 text-sm text-themed">
+                <div className="flex gap-2.5 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_6%,transparent)] p-3 text-sm text-themed">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--color-warning)]" />
                   <p className="text-xs text-themed-muted">
                     Boosted detection is unavailable in this environment (see the banner
@@ -446,7 +446,7 @@ export default function AdminBoostedAccountsTab() {
               )}
 
               {detail.hasStaleAdminConnections && (
-                <div className="flex gap-2.5 border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_6%,transparent)] p-3 text-sm text-themed">
+                <div className="flex gap-2.5 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_6%,transparent)] p-3 text-sm text-themed">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--color-warning)]" />
                   <p className="text-xs text-themed-muted">
                     This campaign holds a live admin-connected account but is no longer
@@ -460,7 +460,7 @@ export default function AdminBoostedAccountsTab() {
               <div className="border-t border-themed pt-4">
                 <p className={labelCls}>Attach an account</p>
                 {!canAttach && (
-                  <p className="mb-2 text-[11px] text-themed-dim">
+                  <p className="mb-2 text-label text-themed-dim">
                     {detail.unavailable
                       ? "Disabled: boosted detection is unavailable in this environment."
                       : "Disabled: this campaign is not boosted, so its accounts are the creator's to connect."}
@@ -481,7 +481,7 @@ export default function AdminBoostedAccountsTab() {
                   </select>
                 </div>
                 {attachMode === "partner-handle" && selectedOwnerLabel && (
-                  <p className="mb-2 text-[11px] text-themed-muted">
+                  <p className="mb-2 text-label text-themed-muted">
                     Linking for <span className="font-medium text-themed">{selectedOwnerLabel}</span>
                     . Type the public handle twice. Capitals must match. Never
                     a password: the login handover happens on the call.
@@ -624,7 +624,7 @@ export default function AdminBoostedAccountsTab() {
                   <div className="overflow-x-auto">
                     <table className="w-full text-sm">
                       <thead>
-                        <tr className="text-left text-[10px] uppercase tracking-wider text-themed-dim">
+                        <tr className="text-left text-micro uppercase text-themed-dim">
                           <th className="pb-1.5 pr-3">Account</th>
                           <th className="pb-1.5 pr-3">Connected by</th>
                           <th className="pb-1.5 pr-3">When</th>
@@ -654,7 +654,7 @@ export default function AdminBoostedAccountsTab() {
                               <td className="py-1.5 pr-3 text-themed-muted">{c.note ?? "—"}</td>
                               <td className="py-1.5 pr-3">
                                 <span
-                                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide ${
+                                  className={`px-1.5 py-0.5 rounded-full text-micro font-medium uppercase ${
                                     live
                                       ? "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]"
                                       : "bg-black/5 dark:bg-white/5 text-themed-dim"

@@ -101,7 +101,7 @@ export function ProposalQueue({
                     <span className="font-semibold text-themed">{p.brandName}</span>
                   )}
                   {p.action === "UNFREEZE" ? (
-                    <span className="flex items-center gap-1 rounded-full bg-[var(--surface-secondary)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-themed-muted">
+                    <span className="flex items-center gap-1 rounded-full bg-[var(--surface-secondary)] px-2 py-0.5 text-micro font-bold uppercase text-themed-muted">
                       <Snowflake className="h-3 w-3" />
                       Unfreeze
                     </span>
@@ -118,7 +118,7 @@ export function ProposalQueue({
                     </span>
                   )}
                   {p.expired && (
-                    <span className="rounded-full bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--color-danger)]">
+                    <span className="rounded-full bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-2 py-0.5 text-micro font-bold uppercase text-[var(--color-danger)]">
                       Expired
                     </span>
                   )}

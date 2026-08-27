@@ -36,7 +36,7 @@ export function EntryTypeBadge({ type }: { type: string }) {
   const style = ENTRY_TYPE_STYLES[type] ?? "bg-[var(--surface-secondary)] text-themed-muted";
   return (
     <span
-      className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${style}`}
+      className={`rounded-full px-2 py-0.5 text-micro font-bold uppercase ${style}`}
     >
       {type.replace(/_/g, " ")}
     </span>
@@ -46,7 +46,7 @@ export function EntryTypeBadge({ type }: { type: string }) {
 export function StatusBadge({ status }: { status: "ACTIVE" | "FROZEN" }) {
   return (
     <span
-      className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+      className={`rounded-full px-2 py-0.5 text-micro font-bold uppercase ${
         status === "ACTIVE"
           ? "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]"
           : "bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)]"

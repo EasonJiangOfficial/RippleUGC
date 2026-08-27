@@ -171,7 +171,7 @@ export function AdminDiscordHealthCard({
       {error ? (
         <p
           data-testid="discord-health-error"
-          className="border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] p-3 text-xs text-themed"
+          className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] p-3 text-label text-themed"
         >
           {error} Nothing below was refreshed, so it may be out of date.
         </p>
@@ -180,7 +180,7 @@ export function AdminDiscordHealthCard({
       {!report ? (
         <p
           data-testid="discord-health-idle"
-          className="border border-themed bg-[var(--surface-secondary)] p-3 text-xs text-themed-muted"
+          className="rounded-lg border border-themed bg-[var(--surface-secondary)] p-3 text-label text-themed-muted"
         >
           Not run yet. These checks call Discord live, so they only run when you
           ask for them.
@@ -190,7 +190,7 @@ export function AdminDiscordHealthCard({
           {report.rateLimited ? (
             <p
               data-testid="discord-health-rate-limited"
-              className="border border-[color-mix(in_srgb,var(--color-warning)_35%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] p-3 text-xs text-themed"
+              className="rounded-lg border border-[color-mix(in_srgb,var(--color-warning)_35%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] p-3 text-label text-themed"
             >
               Discord rate limited part of this run. The rows it could not
               answer read &quot;cannot tell&quot;, not &quot;fail&quot;. Wait a

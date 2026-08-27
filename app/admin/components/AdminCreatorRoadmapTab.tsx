@@ -34,9 +34,14 @@
  * behind `requireAdmin()`, already in the impersonation route classification.
  * A new route would have bought nothing but a second auth surface to get wrong.
  *
- * V2.1 visual language, matched to the roadmap builder next door: radius 0,
- * hairline cards, mono micro-caps labels, typographic status (7px square dot),
- * no filled pills, no `animate-spin`.
+ * Visual language: the CURRENT radius vocabulary (12 card / 8 control — see
+ * __tests__/radius-vocabulary-guard.test.ts), hairline cards, mono micro-caps
+ * labels, typographic status (7px square dot), no filled pills, no
+ * `animate-spin`. It was authored while `--radius` was globally collapsed to
+ * 0, so every box here spelled no `rounded-*` at all; when the vocabulary was
+ * restored these surfaces kept square corners while the rest of the product
+ * moved on. Controls take `text-control`, not `text-body-sm` — a control sits
+ * BELOW the content it acts on.
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -81,16 +86,16 @@ import { adminPlatformScopeHeader } from "@/lib/community/admin-platform-scope";
 // ─── V2.1 recipe constants, spelled the same way the roadmap builder spells
 //     them (app/community/roadmap/page.tsx) so the two tabs read as siblings
 //     rather than as two products. ────────────────────────────────────────────
-const CARD = "border border-[var(--hairline)] bg-[var(--surface)]";
+const CARD = "rounded-xl border border-[var(--hairline)] bg-[var(--surface)]";
 const INPUT = "glass-input h-9 w-full px-3 text-body-sm";
 const MICRO = "font-mono text-micro uppercase text-themed-muted";
 const HELP = "text-body-sm text-themed-muted";
 const BTN_PRIMARY =
-  "inline-flex h-9 items-center gap-1.5 border border-[var(--accent-fill-border)] bg-[var(--color-primary)] px-4 text-body-sm font-medium text-[var(--color-primary-foreground)] transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)] active:translate-y-px disabled:opacity-50";
+  "inline-flex h-9 items-center gap-1.5 rounded-md border border-[var(--accent-fill-border)] bg-[var(--color-primary)] px-4 text-control font-medium text-[var(--color-primary-foreground)] transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)] active:translate-y-px disabled:opacity-50";
 const BTN_SECONDARY =
-  "inline-flex h-9 items-center gap-1.5 border border-[var(--border-strong)] px-3 text-body-sm text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] active:translate-y-px disabled:opacity-50";
+  "inline-flex h-9 items-center gap-1.5 rounded-md border border-[var(--border-strong)] px-3 text-control text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] active:translate-y-px disabled:opacity-50";
 const ICON_BTN =
-  "inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-themed-muted transition-colors duration-state ease-state hover:text-themed disabled:opacity-30 disabled:hover:text-themed-muted";
+  "inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md text-themed-muted transition-colors duration-state ease-state hover:text-themed disabled:opacity-30 disabled:hover:text-themed-muted";
 
 /** One outbound link on a lesson — the `resources` JSON array's element shape. */
 interface LessonLink {
@@ -1155,7 +1160,7 @@ function StepMaterial({
           {error !== null && (
             <p
               role="alert"
-              className="border border-[var(--color-danger)] px-3 py-2 text-body-sm text-[var(--color-danger)]"
+              className="rounded-md border border-[var(--color-danger)] px-3 py-2 text-body-sm text-[var(--color-danger)]"
             >
               {error}
             </p>

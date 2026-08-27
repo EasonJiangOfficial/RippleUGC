@@ -261,7 +261,7 @@ export default function AdminCostsPerUserSection() {
   return (
     <div className="rounded-xl border border-themed bg-[var(--surface)] p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="text-caption text-themed uppercase tracking-wider">
+        <h3 className="text-micro text-themed uppercase">
           Per-User Usage &amp; Cost
         </h3>
         {/* Each label stays glued to its own control when the row wraps —
@@ -339,11 +339,11 @@ export default function AdminCostsPerUserSection() {
               : `All users: ${data.totalUsers} user${data.totalUsers === 1 ? "" : "s"}`}
           </span>
           <span className="flex items-baseline gap-4 text-sm">
-            <span className="text-themed-dim text-xs uppercase tracking-wider">Est. cost</span>
+            <span className="text-themed-dim text-micro uppercase">Est. cost</span>
             <span className="font-semibold tabular-nums text-themed">
               {formatCents(data.selectionCostCents)}
             </span>
-            <span className="text-themed-dim text-xs uppercase tracking-wider">MRR</span>
+            <span className="text-themed-dim text-micro uppercase">MRR</span>
             <span className="font-semibold tabular-nums text-[var(--color-success)]">
               {formatCents(data.selectionMrrCents)}
             </span>
@@ -563,7 +563,7 @@ function SortableHeader({
       scope="col"
       aria-sort={active ? (dir === "desc" ? "descending" : "ascending") : "none"}
       title={title}
-      className={`p-0 text-xs font-medium uppercase tracking-wider whitespace-nowrap ${
+      className={`p-0 text-micro font-medium uppercase whitespace-nowrap ${
         sticky ? `sticky ${sticky === "left" ? "left-0" : "right-0"} z-10 bg-[var(--surface)]` : ""
       }`}
     >

@@ -264,7 +264,7 @@ function AdminReferralsAnalyticsSection() {
           <div className="overflow-x-auto">
             <table className="w-full min-w-[640px] text-left text-sm">
               <thead>
-                <tr className="border-b border-themed text-xs uppercase tracking-wide text-themed-dim">
+                <tr className="border-b border-themed text-micro uppercase text-themed-dim">
                   <th className="pb-2 pr-4 font-medium">Referrer</th>
                   <th className="pb-2 pr-4 font-medium">Clicks</th>
                   <th className="pb-2 pr-4 font-medium">Signups</th>
@@ -349,7 +349,7 @@ function AdminReferralsAnalyticsSection() {
         <div className="overflow-x-auto rounded-xl border border-themed bg-[var(--surface)]">
           <table className="w-full min-w-[960px] text-left text-sm">
             <thead>
-              <tr className="border-b border-themed bg-[var(--surface-secondary)] text-xs uppercase tracking-wide text-themed-dim">
+              <tr className="border-b border-themed bg-[var(--surface-secondary)] text-micro uppercase text-themed-dim">
                 <th className="px-4 py-3 font-medium">Referrer</th>
                 <th className="px-4 py-3 font-medium">Referred</th>
                 <th className="px-4 py-3 font-medium">Status</th>
