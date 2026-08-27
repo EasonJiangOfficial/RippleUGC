@@ -9,6 +9,7 @@ import {
   isCreatorBootstrapApiPath,
   isPortfolioMakerGatedPath,
 } from "@/lib/creator/api-prefixes";
+import { PORTFOLIO_BUILDER_ENABLED } from "@/lib/portfolio/builder-enabled";
 import { IMPERSONATION_COOKIE } from "@/lib/community/cookie";
 import {
   ADMIN_IMPERSONATION_COOKIE,
@@ -248,14 +249,17 @@ export async function middleware(req: NextRequest) {
   // loosened.
   const isCreatorBootstrapApi = isCreatorBootstrapApiPath(pathname);
 
-  // ── Feature B (Portfolio Maker) gate ────────────────────────────────────────
-  // Portfolio Maker ships dark until its infrastructure is provisioned
-  // (Railway worker, Vercel token, Claude credential, wildcard DNS, Stripe
-  // price). Set PORTFOLIO_MAKER_ENABLED=true to expose the public tool.
-  if (
-    isPortfolioMakerGatedPath(pathname) &&
-    process.env.PORTFOLIO_MAKER_ENABLED !== "true"
-  ) {
+  // ── Portfolio Builder kill switch ───────────────────────────────────────────
+  // OWNER, 2026-08-27: *"comment out the whole portoflio builder code now
+  // theres a differnet ripple portofolio feaure"*. The OLD generated-static-site
+  // builder (the maker tool, its API, its admin screens, the keep-it-live relay)
+  // is retired here in ONE place. Nothing is deleted and no rows are touched —
+  // flip PORTFOLIO_BUILDER_ENABLED in lib/portfolio/builder-enabled.ts to
+  // bring it all back.
+  //
+  // This deliberately replaces the old `PORTFOLIO_MAKER_ENABLED` env read: an
+  // env var set on one deploy target would silently un-retire the feature.
+  if (!PORTFOLIO_BUILDER_ENABLED && isPortfolioMakerGatedPath(pathname)) {
     return new NextResponse("Not Found", { status: 404 });
   }
 

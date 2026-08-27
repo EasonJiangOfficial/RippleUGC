@@ -286,9 +286,21 @@ export function isCreatorBootstrapApiPath(pathname: string): boolean {
 }
 
 /**
- * Paths the Portfolio Maker kill switch 404s unless PORTFOLIO_MAKER_ENABLED
- * is true. The in-app editor at `/api/portfolio/profile` is exempt — that
- * route is the shareable-portfolio settings API, not the generated-site maker.
+ * Paths the Portfolio Builder kill switch 404s while
+ * `PORTFOLIO_BUILDER_ENABLED` is false (lib/portfolio/builder-enabled.ts).
+ *
+ * OWNER, 2026-08-27: *"comment out the whole portoflio builder code now theres
+ * a differnet ripple portofolio feaure"*. The OLD generated-static-site builder
+ * is retired, so its ADMIN surface is listed here too — it used to be reachable
+ * even with the maker dark. Nothing is deleted: flip the switch to re-expose.
+ *
+ * EXEMPT, because they are the DIFFERENT, still-live Ripple portfolio feature
+ * (the marketplace CreatorPublicProfile, not a generated site):
+ *   - `/api/portfolio/profile`  the in-app portfolio settings API
+ *   - `/dashboard/portfolio`    that editor's page (never matched here)
+ *   - `/portfolio/<slug>`       the public creator portfolio page
+ * Only `/portfolio/<id>/keep` inside that namespace is builder-owned: it is the
+ * relay a DEPLOYED static site's trial banner links back to.
  */
 export function isPortfolioMakerGatedPath(pathname: string): boolean {
   if (
@@ -299,6 +311,15 @@ export function isPortfolioMakerGatedPath(pathname: string): boolean {
   }
   return (
     pathname.startsWith("/portfolio-maker") ||
-    pathname.startsWith("/api/portfolio")
+    pathname.startsWith("/api/portfolio") ||
+    // Retired 2026-08-27 — the builder's admin screens and their APIs.
+    pathname === "/admin/portfolios" ||
+    pathname === "/admin/portfolio-brands" ||
+    pathname.startsWith("/api/admin/portfolios") ||
+    pathname.startsWith("/api/admin/portfolio-brands") ||
+    pathname.startsWith("/api/admin/portfolio-builder") ||
+    // Retired 2026-08-27 — `/portfolio/<id>/keep`, and ONLY that. The rest of
+    // the `/portfolio/` namespace is the new public portfolio page.
+    /^\/portfolio\/[^/]+\/keep\/?$/.test(pathname)
   );
 }
