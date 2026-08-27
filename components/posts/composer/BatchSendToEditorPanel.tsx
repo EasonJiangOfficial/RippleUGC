@@ -365,6 +365,18 @@ export function BatchSendToEditorEntry({
 
   // A one-tick flicker, not a state.
   if (access.status === "loading") return null;
+  // ⛔ DELIBERATELY `hasAssignedEditor`, NOT `access.allowed` — the one
+  // surface that did NOT widen on 2026-08-27.
+  //
+  // The batch rail is `footageAction: "HAND_OFF"` per row, and a hand-off to a
+  // NAMED editor is free (the org employs them). Ripple's pool is not free: an
+  // `EditRequest` costs 4 credits, charged in `createEditRequest`. Admitting
+  // pool-eligible creators here would send N jobs to Ripple's editors for 0
+  // credits while the single-post path charges 4 — the exact free-versus-paid
+  // asymmetry this repo already shipped once through batch send-to-editors.
+  //
+  // Batch-to-pool is a real feature (N charges, one quote, one refund path)
+  // and it is NOT this change. Until it exists, batch stays the org rail.
   if (!canSeeAutoEditingUi(access.hasAssignedEditor, access.autoEditingEnabled))
     return null;
 

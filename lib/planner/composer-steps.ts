@@ -359,8 +359,9 @@ export interface ComposerFlowOptions {
   /**
    * May this creator hand raw clips to an editor right now?
    *
-   * `canSeeAutoEditingUi(hasAssignedEditor, autoEditingEnabled)` — an AND of
-   * "an editor is assigned" and "the creator's own auto-editing switch is on".
+   * `canSeeAutoEditingUi(canUseEditing, autoEditingEnabled)` — an AND of the
+   * server's eligibility answer (an assigned editor OR a pool-eligible plan,
+   * owner 2026-08-27) and the creator's own auto-editing switch.
    * Optional and defaulting FALSE so a caller that has not resolved it yet
    * shows today's flow rather than a step that leads nowhere.
    */

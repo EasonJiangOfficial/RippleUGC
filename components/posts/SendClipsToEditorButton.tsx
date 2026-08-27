@@ -10,6 +10,8 @@ import { Send } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
 import {
+  RIPPLE_POOL_LABEL,
+  RIPPLE_POOL_TARGET,
   canSeeAutoEditingUi,
   sendClipsRefusalReason,
   sendClipsToEditorLabel,
@@ -73,19 +75,46 @@ export function SendClipsToEditorButton({
   // (planner row, slide-out, Plan clips step, /posts/[id]), so the choice lives
   // here and every surface gets it for free.
   //
+  // ⚠️ AND "RIPPLE EDITORS" IS ONE OF THE CHOICES (owner, 2026-08-27):
+  // *"you as the creator should be able to submit videos to either your
+  // assigned editor or to Ripple editors"*. It is a DESTINATION in the SAME
+  // picker, not a second control — one list, one press, so the creator never
+  // has to work out which of two send buttons applies to them.
+  //
   // `null` means "whatever the server pre-selected" — derived, not copied into
   // state, so a late-arriving access payload does not need a sync effect and
   // cannot leave a stale id selected.
   const [picked, setPicked] = useState<string | null>(null);
+  /**
+   * Every destination this creator has, in the order the picker shows them:
+   * their assigned editors first (the org rail), Ripple's pool last (ours).
+   *
+   * `access.poolEligible` is the SERVER's plan answer, never re-derived here.
+   */
+  const destinations: ReadonlyArray<{ id: string; label: string }> = [
+    ...access.editors.map((e) => ({
+      id: e.userId,
+      label: e.name ?? "Your editor",
+    })),
+    ...(access.poolEligible
+      ? [{ id: RIPPLE_POOL_TARGET, label: RIPPLE_POOL_LABEL }]
+      : []),
+  ];
   const selectedId =
-    picked && access.editors.some((e) => e.userId === picked)
+    picked && destinations.some((d) => d.id === picked)
       ? picked
-      : access.defaultEditorUserId;
+      : (access.defaultEditorUserId ?? destinations[0]?.id ?? null);
+  const toPool = selectedId === RIPPLE_POOL_TARGET;
   const selected =
     access.editors.find((e) => e.userId === selectedId) ?? null;
 
   const run = useCallback(async () => {
-    if (!access.allowed || !access.hasAssignedEditor || pending) return;
+    // ⚠️ NOT `!selectedId`. A legacy payload can report `hasAssignedEditor`
+    // with an EMPTY `editors` list; the field is then omitted and the server
+    // notifies every assigned editor, which is the pre-2026-08-19 behaviour
+    // and still correct. A POOL send always HAS an id, because the pool option
+    // is itself a destination entry.
+    if (!access.allowed || pending) return;
     setPending(true);
     setError(null);
     try {
@@ -118,8 +147,11 @@ export function SendClipsToEditorButton({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           footageAction: "HAND_OFF",
-          // The server re-checks this against the EditorAssignment row and
-          // notifies ONLY this editor. Omitted when nothing is assigned.
+          // The server re-checks a NAMED editor against the EditorAssignment
+          // row and notifies only them. The `RIPPLE_POOL_TARGET` sentinel is
+          // re-checked against the POOL PLAN GATE instead and takes the
+          // EditRequest rail (4 credits, charged there). Same field, one
+          // shared constant, so the two can never be spelled differently.
           ...(selectedId ? { handOffEditorUserId: selectedId } : {}),
         }),
       });
@@ -135,12 +167,18 @@ export function SendClipsToEditorButton({
         );
         return;
       }
+      // A POOL send does NOT move the row: its state is reported by the
+      // request, not by `creativePhase` (see the route's HAND_OFF branch), so
+      // pushing "EDITING" into the caller here would be a lie the planner then
+      // renders. The server echoes the row's real phase either way.
       onUpdated?.({
-        creativePhase: data.creativePhase ?? "EDITING",
+        creativePhase: data.creativePhase ?? (toPool ? "NOT_STARTED" : "EDITING"),
         editorState: data.editorState,
         footageApprovedAt: data.footageApprovedAt ?? null,
       });
-      const sentTo = selected?.name ?? access.editorName;
+      const sentTo = toPool
+        ? RIPPLE_POOL_LABEL
+        : (selected?.name ?? access.editorName);
       toast.success(
         sentTo ? `Clips sent to ${sentTo}.` : "Clips sent to your editor.",
       );
@@ -151,10 +189,10 @@ export function SendClipsToEditorButton({
     }
   }, [
     access.allowed,
-    access.hasAssignedEditor,
     access.editorName,
     selected,
     selectedId,
+    toPool,
     ensurePostId,
     onUpdated,
     pending,
@@ -173,7 +211,8 @@ export function SendClipsToEditorButton({
   //     predicate in lib/posts/editor-hold.ts, which owns the editor round
   //     trip's relationship to the post lifecycle;
   //   · the access fetch has not landed yet — a one-tick flicker, not a state;
-  //   · no assigned editor, or auto-editing switched off (owner 2026-08-21 —
+  //   · no DESTINATION at all (no assigned editor and not pool-eligible), or
+  //     auto-editing switched off (owner 2026-08-21, narrowed 2026-08-27 —
   //     see the guard below, and lib/editor/send-clips-copy.ts).
   //
   // It is still NOT gated on `hasVideo`, and that stays. The owner's 2026-08-18
@@ -185,12 +224,18 @@ export function SendClipsToEditorButton({
   if (!canSendClipsToEditor({ status, creativePhase })) return null;
   if (access.status === "loading") return null;
 
-  // ⚠️ NO ASSIGNED EDITOR RENDERS NOTHING. Owner, 2026-08-21: *"make sure if
+  // ⚠️ NO DESTINATION RENDERS NOTHING. Owner, 2026-08-21: *"make sure if
   // theres no editors assigned to creators htey dont see a place to submit
   // clips for videos to be edited across all surfaces"*. This used to be a
   // DISABLED button carrying `SEND_CLIPS_NO_EDITOR_REASON` as visible text —
   // "dont see" makes that wrong, because a greyed control with a sentence
   // beside it is still seeing it.
+  //
+  // ⚠️ THE INPUT CHANGED ON 2026-08-27, THE RULE DID NOT. It reads the
+  // SERVER's `access.allowed` (`canUseEditing` — an assignment OR a
+  // pool-eligible plan) instead of `access.hasAssignedEditor`, because a
+  // pool-eligible creator with no assignment DOES have somewhere to send
+  // clips: Ripple's editors. Hiding is still the answer when there is nowhere.
   //
   // This is THE choke point for that instruction: the planner slide-out, the
   // Plan flow's clips step, /posts/[id] and the /editing submit panel all
@@ -201,7 +246,7 @@ export function SendClipsToEditorButton({
   //
   // It also covers the creator's own auto-editing switch, which used to be
   // checked one line above: `canSeeAutoEditingUi` is the AND of both.
-  if (!canSeeAutoEditingUi(access.hasAssignedEditor, access.autoEditingEnabled))
+  if (!canSeeAutoEditingUi(access.allowed, access.autoEditingEnabled))
     return null;
 
   // Only the has-no-clips-yet refusal can reach here now, and it still
@@ -214,17 +259,20 @@ export function SendClipsToEditorButton({
   const disabled = pending || reason !== null;
   const label = pending
     ? "Sending…"
-    : selected
-      ? sendClipsToEditorLabel(selected.name)
-      : access.label;
+    : toPool
+      ? sendClipsToEditorLabel(RIPPLE_POOL_LABEL)
+      : selected
+        ? sendClipsToEditorLabel(selected.name)
+        : access.label;
 
-  // ONE assigned editor is not a choice, it is friction: the button already
-  // carries their name. The picker appears only from two upwards. Zero is the
-  // untouched disabled control with its visible reason.
+  // ONE destination is not a choice, it is friction: the button already
+  // carries its name ("Send clips to Dana", "Send clips to Ripple editors").
+  // The picker appears only from two upwards. Zero cannot reach here — the
+  // guard above already returned null.
   const picker =
-    access.editors.length > 1 ? (
+    destinations.length > 1 ? (
       <label className="flex flex-col gap-1">
-        <span className="sr-only">Choose the editor</span>
+        <span className="sr-only">Choose where these clips go</span>
         <select
           value={selectedId ?? ""}
           disabled={pending}
@@ -233,9 +281,9 @@ export function SendClipsToEditorButton({
           data-testid="send-clips-editor-picker"
           className="min-h-8 rounded-md border border-themed bg-transparent px-2 py-1 text-xs text-themed disabled:opacity-50"
         >
-          {access.editors.map((e) => (
-            <option key={e.userId} value={e.userId}>
-              {e.name ?? "Your editor"}
+          {destinations.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.label}
             </option>
           ))}
         </select>

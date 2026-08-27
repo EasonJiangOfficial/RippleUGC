@@ -129,8 +129,8 @@ export async function GET() {
   // TWO access reads, because they answer two different questions and merging
   // them is the defect this route was corrected for.
   //
-  //   `resolveEditingPageAccess` — MAY THEY OPEN THIS PAGE. Any creator in an
-  //       org that employs an editor, assigned or not (owner, 2026-08-19).
+  //   `resolveEditingPageAccess` — MAY THEY OPEN THIS PAGE. An assigned
+  //       editor, a pool-eligible plan, or a job in flight (owner, 2026-08-27).
   //       `visible` drives BOTH the page guard and the sidebar row, which reads
   //       this exact field, so the row and the page cannot disagree.
   //
@@ -300,6 +300,10 @@ export async function GET() {
     editorName: access.editorName,
     // What the page needs to know to offer the ASK instead of the hand-off.
     hasAssignedEditor: access.hasAssignedEditor,
+    // ⚠️ AND WHETHER RIPPLE'S POOL IS A DESTINATION (owner, 2026-08-27).
+    // Without it the page would show "ask your org for an editor" to a Pro
+    // creator who can already send work to Ripple's editors today.
+    poolEligible: access.poolEligible,
     orgs: pageAccess.orgs,
     rows,
   });

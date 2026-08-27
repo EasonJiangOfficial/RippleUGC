@@ -126,6 +126,19 @@ export const POOL_GATE_SITES = Object.freeze({
   B3: "lib/drive/ready-attach.ts (inherits B2)",
   B4: "lib/editor/pool-mint.ts notifyPoolEditors brand-null hole (pre-existing; EditRequest fan-out has none)",
   B5: "lib/editor/stale-nudge.ts brand-null alert exclusion (EditRequest uses the Q14 sweep instead)",
+  // ── E. THE CREATOR-FACING DOORS INTO THE POOL (added 2026-08-27) ─────────
+  // Owner: *"on v2 though it doesnt matter if you have an assigned editor vs
+  // not, you as the creator should be able to submit videos to either your
+  // assigned editor or to Ripple editors"*. Before this, the pool was reachable
+  // only from the slideout's own request panel; these are the surfaces that now
+  // also offer it, and every one of them resolves `isPoolEligiblePlan` through
+  // `canUseEditing` rather than asking a plan question of its own.
+  E1: "lib/editor/editing-access.ts canUseEditing — THE single eligibility predicate (assignment OR pool-eligible plan)",
+  E2: "lib/editor/editing-page-access.ts resolveEditingPageAccess `visible` — the /editing page's pool arm",
+  E3: "app/api/posts/[id]/route.ts HAND_OFF `RIPPLE_POOL_TARGET` — routes a pool send onto createEditRequest, where the 4 credits are charged",
+  E4: "components/posts/SendClipsToEditorButton.tsx — 'Ripple editors' as a destination in the shared picker",
+  // ⛔ AND THE ONE THAT DELIBERATELY DID NOT WIDEN.
+  E5: "components/posts/composer/BatchSendToEditorPanel.tsx — org rail ONLY: batch HAND_OFF is free and has no pool charge point",
 } as const);
 
 /**

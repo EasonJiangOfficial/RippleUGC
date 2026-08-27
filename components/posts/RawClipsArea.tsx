@@ -11,9 +11,17 @@
  *
  * ⚠️ It hides on THREE inputs:
  *
- * 1. NO ASSIGNED EDITOR. Owner, 2026-08-21: *"make sure if theres no editors
+ * 1. NO DESTINATION. Owner, 2026-08-21: *"make sure if theres no editors
  *    assigned to creators htey dont see a place to submit clips for videos to
  *    be edited across all surfaces"*.
+ *
+ *    ⚠️ THE INPUT WAS NARROWED ON 2026-08-27, THE RULE WAS NOT. Owner: *"it
+ *    doesnt matter if you have an assigned editor vs not, you as the creator
+ *    should be able to submit videos to either your assigned editor or to
+ *    Ripple editors"*. So the guard reads the SERVER's `access.allowed`
+ *    (`canUseEditing` — an assignment OR a pool-eligible plan), not
+ *    `access.hasAssignedEditor`. A pool-eligible creator with no assignment
+ *    has somewhere to send clips and therefore gets the card.
  *
  *    ⚠️ THIS REVERSES WHAT THIS DOCBLOCK USED TO SAY. It read: *"It must NOT
  *    hide on a missing assigned editor … the control inside still renders,
@@ -51,6 +59,7 @@ import { Scissors } from "lucide-react";
 import { ClipsHandoffPanel } from "@/components/posts/ClipsHandoffPanel";
 import {
   RAW_CLIPS_AREA_TITLE,
+  RIPPLE_POOL_LABEL,
   canSeeAutoEditingUi,
   rawClipsAreaHint,
 } from "@/lib/editor/send-clips-copy";
@@ -159,7 +168,7 @@ export function RawClipsArea({
   if (access.status !== "ready") return null;
   // No assigned editor, or the creator switched auto editing off. Either way
   // the whole card goes, not just the control inside it — see the docblock.
-  if (!canSeeAutoEditingUi(access.hasAssignedEditor, access.autoEditingEnabled))
+  if (!canSeeAutoEditingUi(access.allowed, access.autoEditingEnabled))
     return null;
   // The post is finished with editing, or we do not know yet.
   if (postId !== undefined && finalVideo !== false) return null;
@@ -178,8 +187,14 @@ export function RawClipsArea({
             the choice is the picker below, and naming one editor in the
             heading while the picker names another is the contradiction this
             avoids. One editor still gets named. */}
+        {/* With no assigned editor at all the destination IS Ripple's pool,
+            so name it — "your editor" would be a stranger the creator does
+            not have. */}
         {rawClipsAreaHint(
-          access.editors.length > 1 ? null : access.editorName,
+          access.editors.length > 1
+            ? null
+            : (access.editorName ??
+              (access.poolEligible ? RIPPLE_POOL_LABEL : null)),
         )}
       </p>
       {postId === undefined ? (

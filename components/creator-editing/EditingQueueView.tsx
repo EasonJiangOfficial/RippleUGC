@@ -73,6 +73,13 @@ interface QueuePayload {
   readonly editorName: string | null;
   /** FALSE until the org assigns someone. Decides send vs ask, never the page. */
   readonly hasAssignedEditor: boolean;
+  /**
+   * Their plan reaches Ripple's editor pool (owner, 2026-08-27). With NO
+   * assignment this is what turns the page from "ask your org for an editor"
+   * into a working submit surface — the send control inside `RawClipsArea`
+   * carries "Ripple editors" as its destination.
+   */
+  readonly poolEligible: boolean;
   readonly orgs: ReadonlyArray<{ readonly id: string; readonly name: string }>;
   readonly rows: readonly EditingQueueRow[];
 }
@@ -81,6 +88,8 @@ const EMPTY: QueuePayload = {
   visible: true,
   editorName: null,
   hasAssignedEditor: false,
+  // Fail closed while the payload is unknown.
+  poolEligible: false,
   orgs: [],
   rows: [],
 };
@@ -715,7 +724,12 @@ export function EditingQueueView() {
         {/* The way in sits ABOVE the queue on purpose. The owner asked for a
             page a creator can submit from, and a send control under three
             sections of history is a control nobody finds on a full account. */}
-        {impersonating ? null : data.hasAssignedEditor ? (
+        {/* ⚠️ `|| poolEligible` (owner, 2026-08-27). A creator with no
+            assignment but a pool-eligible plan gets the SUBMIT panel, not the
+            ask: their destination is Ripple's editors and it works today. The
+            ask card survives for the creator who has neither — an unassigned
+            FREE creator in an org that employs editors. */}
+        {impersonating ? null : data.hasAssignedEditor || data.poolEligible ? (
           <SubmitPanel editorName={editorName} onSent={() => void load()} />
         ) : data.orgs.length > 0 ? (
           <AskForEditorCard orgs={data.orgs} />
@@ -736,7 +750,9 @@ export function EditingQueueView() {
             <p className="mx-auto mt-2 max-w-md text-caption leading-relaxed text-themed-muted">
               {data.hasAssignedEditor
                 ? `Drop your clips in above and send them to ${who}. You will see who has it, how long they have had it, and the finished cut the moment it comes back.`
-                : "You do not have an editor right now. Once your org assigns you one, send your clips from here and follow every job on this page."}
+                : data.poolEligible
+                  ? "Drop your clips in above and send them to Ripple editors. You will see who has it, how long they have had it, and the finished cut the moment it comes back."
+                  : "You do not have an editor right now. Once your org assigns you one, send your clips from here and follow every job on this page."}
             </p>
             <Link
               href="/posts/create"

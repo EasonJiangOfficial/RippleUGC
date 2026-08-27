@@ -1124,8 +1124,12 @@ export function NewVideoComposer({
       // everywhere again: no assignment, no clips surface of any kind.
       autoEditingAvailable:
         clipsAccess.status === "ready" &&
+        // `allowed` = an assignment OR a pool-eligible plan (owner,
+        // 2026-08-27). The clips step mounts SendClipsToEditorButton, which
+        // now carries "Ripple editors" as a destination, so a pool-eligible
+        // creator with no assignment has a working step.
         canSeeAutoEditingUi(
-          clipsAccess.hasAssignedEditor,
+          clipsAccess.allowed,
           clipsAccess.autoEditingEnabled,
         ),
       // Swaps the `campaign` step for the `videos` step — see
@@ -1209,6 +1213,8 @@ export function NewVideoComposer({
   const batchCanHandOff =
     batch &&
     path === "plan" &&
+    // ⛔ `hasAssignedEditor`, not `allowed`: the BATCH hand-off has no pool
+    // rail and no charge point — see BatchSendToEditorPanel's guard.
     canSeeAutoEditingUi(
       clipsAccess.hasAssignedEditor,
       clipsAccess.autoEditingEnabled,
@@ -4800,7 +4806,7 @@ function CampaignStep({
 function PlanFlowEditorHandoffNote() {
   const access = useSendClipsAccess();
   if (access.status !== "ready") return null;
-  if (!canSeeAutoEditingUi(access.hasAssignedEditor, access.autoEditingEnabled))
+  if (!canSeeAutoEditingUi(access.allowed, access.autoEditingEnabled))
     return null;
   return (
     <p

@@ -1,19 +1,42 @@
 /**
  * WHO SEES `/editing`.
  *
- * ═══ THE RULE, 2026-08-21 ══════════════════════════════════════════════════
- * An ASSIGNED EDITOR, or an editing job already in flight. Nothing else.
+ * ═══ THE RULE, 2026-08-27 ══════════════════════════════════════════════════
+ * An ASSIGNED EDITOR, a POOL-ELIGIBLE PLAN, or an editing job already in
+ * flight. Nothing else.
  *
- * Owner, 2026-08-21, verbatim: *"make sure if theres no editors assigned to
- * creators htey dont see a place to submit clips for videos to be edited
- * across all surfaces and also dont see the editing page"*.
+ * ── Ruling 1, owner 2026-08-19 (SUPERSEDED) ───────────────────────────────
+ * *"right now only for people assigned an editor does it show up undo that"* —
+ * the page was widened from "assigned an editor" to "in an org that employs
+ * one", so an unassigned creator could open it and ASK for an editor.
  *
- * ⚠️ THIS SUPERSEDES THE RULING THIS FILE WAS WRITTEN FOR. It was built to
- * WIDEN the page from "assigned an editor" to "in an org that employs one"
- * (owner, 2026-08-19: *"right now only for people assigned an editor does it
- * show up undo that"*), so an unassigned creator could open it and ASK for an
- * editor. That is now explicitly reversed: they do not see the page at all.
- * Do not re-widen `visible` to `orgHasEditors` without a newer instruction.
+ * ── Ruling 2, owner 2026-08-21 (SUPERSEDED IN PART) ───────────────────────
+ * *"make sure if theres no editors assigned to creators htey dont see a place
+ * to submit clips for videos to be edited across all surfaces and also dont
+ * see the editing page"*. That reversed ruling 1: belonging to an org that
+ * employs editors stopped being enough on its own, and `visible` became
+ * `hasAssignedEditor || hasInFlightEditing`.
+ *
+ * ── Ruling 3, owner 2026-08-27 (CURRENT) ──────────────────────────────────
+ * *"on v2 though it doesnt matter if you have an assigned editor vs not, you
+ * as the creator should be able to submit videos to either your assigned
+ * editor or to Ripple editors"*.
+ *
+ * ⚠️ WHAT RULING 3 CHANGES, AND WHAT IT DOES NOT. It adds ONE arm —
+ * `poolEligible`, `isPoolEligiblePlan(effectivePlan)` — because a creator who
+ * can send work to Ripple's editors needs the page that tracks it. It does
+ * NOT restore ruling 1: `orgHasEditors` is still not an arm, because being
+ * near an editor is still not having one. A FREE or LITE creator with no
+ * assignment still does not see this page.
+ *
+ * `poolEligible` is the SAME predicate `canUseEditing`
+ * (lib/editor/editing-access.ts) and the `EditRequest` plan gate use — one
+ * list, `EDIT_REQUEST_ELIGIBLE_PLANS`, owned by lib/editor/requests.ts.
+ *
+ * ⚠️ AN EMPTY QUEUE IS A LEGITIMATE STATE, NOT A REASON TO BOUNCE. A
+ * pool-eligible creator who has sent nothing yet opens the page and gets the
+ * empty copy plus the submit panel. Redirecting them would be the "hidden
+ * entry point strands the creator" defect in a new costume.
  *
  * `orgHasEditors` and `orgs` are still COMPUTED and still returned — the queue
  * route reports them, and `POST /api/creator/editing-queue/request-editor`
@@ -46,10 +69,15 @@
  * EDITOR or HEAD_EDITOR seat, the same role set every other editor query on
  * main uses (lib/editor/pool-mint.ts, lib/editor/exclusivity.ts).
  *
- * ⚠️ ULTRA / POOL IS NOT INVOLVED. Owner, 2026-08-19: *"pool editing shouldnt
- * be on production right now"*, and production carries 0 EditTask rows and 0
- * Ultra users. This file reads team seats and assignments only.
+ * ⚠️ THE OLD "POOL IS NOT INVOLVED" NOTE IS GONE, DELIBERATELY. It read:
+ * *"Owner, 2026-08-19: 'pool editing shouldnt be on production right now', and
+ * production carries 0 EditTask rows and 0 Ultra users. This file reads team
+ * seats and assignments only."* Ruling 3 above reverses it for the plan arm.
+ * The `EditTask` / ULTRA planner pool it was actually about is still not
+ * involved — the rail is `EditRequest`.
  */
+import { EFFECTIVE_PLAN_SELECT, effectivePlan } from "@/lib/plan";
+import { isPoolEligiblePlan } from "@/lib/editor/pool-eligibility";
 import { prisma } from "@/lib/prisma";
 import {
   EDITOR_HOLD_PHASE,
@@ -73,6 +101,12 @@ export interface EditingPageAccess {
   readonly orgHasEditors: boolean;
   /** An editor is assigned to them, so they may actually hand posts off. */
   readonly hasAssignedEditor: boolean;
+  /**
+   * Their plan reaches Ripple's editor pool (owner, 2026-08-27) — the SECOND
+   * destination, and the second arm of `visible`. `isPoolEligiblePlan` of the
+   * EFFECTIVE plan, so a lapsed trial that still stores MAX reads as FREE.
+   */
+  readonly poolEligible: boolean;
   /** That editor's display name, when there is one. */
   readonly editorName: string | null;
   /** The orgs with editors, so the page can name who the ask goes to. */
@@ -84,6 +118,7 @@ export const NO_EDITING_ACCESS: EditingPageAccess = {
   hasInFlightEditing: false,
   orgHasEditors: false,
   hasAssignedEditor: false,
+  poolEligible: false,
   editorName: null,
   orgs: [],
 };
@@ -97,7 +132,7 @@ export const NO_EDITING_ACCESS: EditingPageAccess = {
 export async function resolveEditingPageAccess(
   creatorUserId: string,
 ): Promise<EditingPageAccess> {
-  const [campaigns, assignment, holdCandidates] = await Promise.all([
+  const [campaigns, assignment, holdCandidates, user] = await Promise.all([
     prisma.campaign.findMany({
       where: { userId: creatorUserId, brandId: { not: null } },
       select: { brandId: true },
@@ -131,9 +166,17 @@ export async function resolveEditingPageAccess(
       take: 200,
       select: { creativePhase: true, videoId: true, editedVideoId: true },
     }),
+    // The EFFECTIVE plan, never `User.plan`: 135 of production's 140 MAX rows
+    // are trial-created and a lapsed trial still STORES MAX. A missing row
+    // resolves to null, which `isPoolEligiblePlan` fails CLOSED on.
+    prisma.user.findUnique({
+      where: { id: creatorUserId },
+      select: EFFECTIVE_PLAN_SELECT,
+    }),
   ]);
 
   const hasAssignedEditor = assignment !== null;
+  const poolEligible = isPoolEligiblePlan(user ? effectivePlan(user) : null);
   const editorName = assignment?.editor.name?.trim() || null;
   const hasInFlightEditing = holdCandidates.some(
     (row) => isOutAtEditor(row) || hasUnacceptedEdit(row),
@@ -150,9 +193,10 @@ export async function resolveEditingPageAccess(
     return {
       ...NO_EDITING_ACCESS,
       hasAssignedEditor,
+      poolEligible,
       hasInFlightEditing,
       editorName,
-      visible: hasAssignedEditor || hasInFlightEditing,
+      visible: hasAssignedEditor || poolEligible || hasInFlightEditing,
     };
   }
 
@@ -169,13 +213,15 @@ export async function resolveEditingPageAccess(
 
   const orgHasEditors = orgs.length > 0;
   return {
-    // ⚠️ `orgHasEditors` is NOT an arm of this OR any more (owner 2026-08-21 —
-    // see the module docblock). Being in an org that employs editors is not
-    // being assigned one, and only the assignment opens this page now.
-    visible: hasAssignedEditor || hasInFlightEditing,
+    // ⚠️ `orgHasEditors` is STILL NOT an arm of this OR (owner 2026-08-21;
+    // unchanged by 2026-08-27 — see the module docblock). Being in an org that
+    // employs editors is not being assigned one. The arms are: an assignment,
+    // a pool-eligible plan, or a job already in flight.
+    visible: hasAssignedEditor || poolEligible || hasInFlightEditing,
     hasInFlightEditing,
     orgHasEditors,
     hasAssignedEditor,
+    poolEligible,
     editorName,
     orgs,
   };

@@ -26,21 +26,39 @@ function row(editorUserId: string, name: string | null, brandId: string) {
 }
 
 /**
- * ⚠️ UPDATED 2026-08-21. These used to pin the OLD ruling, *"Owner: Pro/Max OR
- * org-assigned editor"* — a PRO creator with no assignment was ALLOWED. The
- * owner superseded it: *"make sure if theres no editors assigned to creators
- * htey dont see a place to submit clips for videos to be edited across all
- * surfaces and also dont see the editing page"*. An assigned editor is now
- * required and a plan tier is not a substitute, so the expectations flipped
- * because the RULE changed, not because the code regressed.
+ * ⚠️ THREE RULINGS HAVE PASSED THROUGH THIS DESCRIBE. ALL THREE RECORDED.
+ *
+ * 1. ORIGINAL: *"Owner: Pro/Max OR org-assigned editor"* — a PRO creator with
+ *    no assignment was ALLOWED.
+ * 2. 2026-08-21: *"make sure if theres no editors assigned to creators htey
+ *    dont see a place to submit clips for videos to be edited across all
+ *    surfaces and also dont see the editing page"*. The plan arm was deleted;
+ *    these cases were rewritten to pin "an assignment and NOTHING else".
+ * 3. ⚠️ 2026-08-27, CURRENT: *"on v2 though it doesnt matter if you have an
+ *    assigned editor vs not, you as the creator should be able to submit
+ *    videos to either your assigned editor or to Ripple editors"*. The plan
+ *    arm is back, as POOL eligibility (`EDIT_REQUEST_ELIGIBLE_PLANS`).
+ *
+ * The (2) cases below are RE-EXPRESSED onto (3), not deleted: each one that
+ * asserted "a plan never opens this" now asserts WHICH plans open it and, just
+ * as importantly, which still do not. Nothing is weakened — the FREE/LITE
+ * refusals and the fail-closed null case are all still here, and they are the
+ * half of (2) that survives (3) unchanged.
  */
 describe("canUseEditing", () => {
-  it("REFUSES a PRO or MAX creator with no assigned editor (the 2026-08-21 change)", () => {
-    expect(canUseEditing("PRO", false)).toBe(false);
-    expect(canUseEditing("MAX", false)).toBe(false);
-    expect(canUseEditing("ADMIN", false)).toBe(false);
+  // INVERTED from "REFUSES a PRO or MAX creator with no assigned editor (the
+  // 2026-08-21 change)". Ruling (3) is precisely the reversal of that
+  // sentence, so the case is kept as its mirror rather than deleted — the
+  // property is still under test, with the opposite expectation and the
+  // instruction that flipped it named.
+  it("ADMITS a PRO, MAX or ADMIN creator with no assigned editor — the pool is their destination (2026-08-27)", () => {
+    expect(canUseEditing("PRO", false)).toBe(true);
+    expect(canUseEditing("MAX", false)).toBe(true);
+    expect(canUseEditing("ADMIN", false)).toBe(true);
   });
 
+  // UNCHANGED BY (3), AND THAT IS THE POINT. FREE is not in
+  // EDIT_REQUEST_ELIGIBLE_PLANS, so widening the rule did not open it.
   it("blocks FREE with no assigned editor", () => {
     expect(canUseEditing("FREE", false)).toBe(false);
   });
@@ -49,13 +67,32 @@ describe("canUseEditing", () => {
     expect(canUseEditing("FREE", true)).toBe(true);
   });
 
-  it("reads the assignment and NOTHING else — every plan agrees", () => {
-    for (const plan of ["FREE", "PRO", "MAX", "ADMIN"] as const) {
+  // RE-EXPRESSED from "reads the assignment and NOTHING else — every plan
+  // agrees". That property is DEAD: ruling (3) makes the plan matter again,
+  // and saying so plainly is better than quietly dropping the case. What
+  // replaces it is the exact shape of the new rule — an OR, with the pool arm
+  // enumerated and every non-eligible plan still refused.
+  it("is an OR: an assignment, or a pool-eligible plan — and nothing else", () => {
+    // The assignment arm alone still opens it for EVERY plan.
+    for (const plan of ["FREE", "LITE", "PRO", "MAX", "ADMIN"] as const) {
       expect(canUseEditing(plan, true)).toBe(true);
-      expect(canUseEditing(plan, false)).toBe(false);
     }
-    expect(canUseEditing(null, true)).toBe(true);
+    // The plan arm alone opens it for exactly the pool-eligible list.
+    expect(canUseEditing("PRO", false)).toBe(true);
+    expect(canUseEditing("MAX", false)).toBe(true);
+    expect(canUseEditing("ADMIN", false)).toBe(true);
+    // ...and for nobody else. LITE is excluded by the owner's own
+    // "Do not include LITE" on the pool list.
+    expect(canUseEditing("FREE", false)).toBe(false);
+    expect(canUseEditing("LITE", false)).toBe(false);
+  });
+
+  // FAILS CLOSED. An absent or unresolved plan must never open the pool.
+  it("fails closed on an unknown or absent plan", () => {
+    expect(canUseEditing(null, false)).toBe(false);
     expect(canUseEditing(undefined, false)).toBe(false);
+    // The assignment arm is unaffected by an unreadable plan.
+    expect(canUseEditing(null, true)).toBe(true);
   });
 });
 
@@ -86,11 +123,13 @@ describe("resolveSendClipsAccess", () => {
     expect(access.label).toBe("Send clips to Sam");
   });
 
-  // ⚠️ WAS "unlocks Pro and uses the fallback when no editor name is known".
-  // The plan no longer unlocks anything (owner 2026-08-21) — only the
-  // assignment does. The FALLBACK LABEL half of the old assertion is kept,
-  // because that part did not change.
-  it("REFUSES Pro with no assignment, and still uses the fallback label", async () => {
+  // ⚠️ THE THIRD TITLE THIS CASE HAS HAD, AND THE SECOND REVERSAL.
+  // It began as "unlocks Pro and uses the fallback when no editor name is
+  // known"; 2026-08-21 made it "REFUSES Pro with no assignment"; 2026-08-27
+  // restores the unlock, this time on POOL eligibility rather than on a bare
+  // tier. The FALLBACK LABEL half has been true throughout all three and is
+  // still asserted here.
+  it("unlocks Pro with no assignment via the POOL, and still uses the fallback label", async () => {
     mockFindUnique.mockResolvedValue({
       plan: "PRO",
       trialEndsAt: null,
@@ -98,9 +137,19 @@ describe("resolveSendClipsAccess", () => {
       trialDecisionMade: true,
     });
     const access = await resolveSendClipsAccess("c1");
-    expect(access.allowed).toBe(false);
+    expect(access.allowed).toBe(true);
+    expect(access.poolEligible).toBe(true);
+    // ⚠️ STILL FALSE. The pool is not an assignment, and every surface that
+    // needs to tell them apart (the picker, the "ask your org" card) reads
+    // this field, not `allowed`.
     expect(access.hasAssignedEditor).toBe(false);
     expect(access.label).toBe("Upload clips to your editor");
+  });
+
+  it("reports poolEligible: false for FREE, so the pool option never appears", async () => {
+    const access = await resolveSendClipsAccess("c1");
+    expect(access.allowed).toBe(false);
+    expect(access.poolEligible).toBe(false);
   });
 
   it("unlocks a PRO creator the moment an editor is assigned", async () => {

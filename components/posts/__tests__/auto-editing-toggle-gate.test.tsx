@@ -44,12 +44,29 @@ vi.mock("@/components/ImpersonationBanner", () => ({
  */
 function stubServer(opts: {
   hasAssignedEditor: boolean;
+  /**
+   * Their plan reaches Ripple's editor pool (owner, 2026-08-27). Defaults
+   * FALSE, so every case written before that ruling keeps testing exactly the
+   * creator it was written about.
+   */
+  poolEligible?: boolean;
   /** Omit entirely to simulate a payload that predates the column. */
   autoEditing?: boolean;
 }) {
+  const poolEligible = opts.poolEligible === true;
   const sendClips = {
-    allowed: true,
+    // ⚠️ `allowed` IS `canUseEditing` AND IS DERIVED HERE, NOT HARD-CODED.
+    // It used to be a literal `true`, which was harmless while the client
+    // gated on `hasAssignedEditor` and actively misleading once it started
+    // gating on `allowed` (2026-08-27): a stub that says "refused, but
+    // allowed" cannot test either rule.
+    allowed: opts.hasAssignedEditor || poolEligible,
     hasAssignedEditor: opts.hasAssignedEditor,
+    poolEligible,
+    editors: opts.hasAssignedEditor
+      ? [{ userId: "ed-sam", name: "Sam", brandId: "b1" }]
+      : [],
+    defaultEditorUserId: opts.hasAssignedEditor ? "ed-sam" : null,
     editorName: opts.hasAssignedEditor ? "Sam" : null,
     label: opts.hasAssignedEditor
       ? "Send clips to Sam"
@@ -144,13 +161,20 @@ describe("the rendered control", () => {
     expect(screen.queryByTestId("send-clips-refusal-reason")).toBeNull();
   });
 
-  // ⚠️ WAS "NO assigned editor + toggle ON: still no clips, AND IT SAYS WHY",
-  // asserting a disabled button plus `SEND_CLIPS_NO_EDITOR_REASON` on screen.
-  // Owner, 2026-08-21: *"make sure if theres no editors assigned to creators
-  // htey dont see a place to submit clips for videos to be edited across all
-  // surfaces"*. Both inputs now behave the same way: GONE, not greyed.
-  it("NO assigned editor + toggle ON: GONE, not greyed with a reason (2026-08-21)", async () => {
-    stubServer({ hasAssignedEditor: false, autoEditing: true });
+  // ⚠️ TWO RULINGS, BOTH RECORDED.
+  //   · originally "NO assigned editor + toggle ON: still no clips, AND IT
+  //     SAYS WHY" — a disabled button plus `SEND_CLIPS_NO_EDITOR_REASON`;
+  //   · 2026-08-21 (*"…dont see a place to submit clips…"*) made it GONE;
+  //   · 2026-08-27 (*"…either your assigned editor or to Ripple editors"*)
+  //     NARROWED WHO IT APPLIES TO. "GONE, not greyed" is unchanged — but only
+  //     for a creator with NO destination at all, which is what the (now
+  //     explicit) `poolEligible: false` pins.
+  it("NO destination + toggle ON: GONE, not greyed with a reason (2026-08-21)", async () => {
+    stubServer({
+      hasAssignedEditor: false,
+      poolEligible: false,
+      autoEditing: true,
+    });
     renderButton();
     await screen.findByText("ready");
     expect(screen.queryByTestId("send-clips-to-editor")).toBeNull();
@@ -158,10 +182,60 @@ describe("the rendered control", () => {
     expect(screen.queryByText(SEND_CLIPS_NO_EDITOR_REASON)).toBeNull();
   });
 
-  it("NO assigned editor + toggle OFF: nothing at all", async () => {
-    stubServer({ hasAssignedEditor: false, autoEditing: false });
+  it("NO destination + toggle OFF: nothing at all", async () => {
+    stubServer({
+      hasAssignedEditor: false,
+      poolEligible: false,
+      autoEditing: false,
+    });
     renderButton();
     await screen.findByText("ready");
     expect(screen.queryByTestId("send-clips-to-editor")).toBeNull();
+  });
+
+  // THE COUNTERPART THE 2026-08-21 CASES COULD NOT EXPRESS. No assignment, but
+  // a pool-eligible plan IS a destination — and the control names it in the
+  // owner's own words.
+  it("NO assigned editor but POOL-ELIGIBLE: the control is offered, named 'Ripple editors' (2026-08-27)", async () => {
+    stubServer({
+      hasAssignedEditor: false,
+      poolEligible: true,
+      autoEditing: true,
+    });
+    renderButton();
+    const btn = await screen.findByTestId("send-clips-to-editor");
+    expect(btn.textContent).toContain("Send clips to Ripple editors");
+    // ONE destination is not a choice: no picker until there are two.
+    expect(screen.queryByTestId("send-clips-editor-picker")).toBeNull();
+  });
+
+  // The switch still overrides eligibility — a preference, not authorization.
+  it("POOL-ELIGIBLE + toggle OFF: still nothing", async () => {
+    stubServer({
+      hasAssignedEditor: false,
+      poolEligible: true,
+      autoEditing: false,
+    });
+    renderButton();
+    await screen.findByText("ready");
+    expect(screen.queryByTestId("send-clips-to-editor")).toBeNull();
+  });
+
+  // BOTH destinations: the picker appears, and Ripple's pool is one of its
+  // options rather than a second control (owner, 2026-08-27).
+  it("an assigned editor AND the pool: one picker, both destinations", async () => {
+    stubServer({
+      hasAssignedEditor: true,
+      poolEligible: true,
+      autoEditing: true,
+    });
+    renderButton();
+    const picker = (await screen.findByTestId(
+      "send-clips-editor-picker",
+    )) as HTMLSelectElement;
+    expect([...picker.options].map((o) => o.textContent)).toEqual([
+      "Sam",
+      "Ripple editors",
+    ]);
   });
 });

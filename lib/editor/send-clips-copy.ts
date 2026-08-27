@@ -44,6 +44,21 @@ export const SEND_CLIPS_NO_EDITOR_REASON =
 export const SEND_CLIPS_NO_VIDEO_REASON =
   "Attach your clips to this post first, then send them to your editor.";
 
+/**
+ * NO DESTINATION AT ALL — no assigned editor AND not pool-eligible.
+ *
+ * The `PATCH /api/posts/[id]` HAND_OFF 403 (2026-08-27). It replaced
+ * `SEND_CLIPS_NO_EDITOR_REASON` there because that sentence became a LIE for
+ * the creator who now hits this: a FREE or LITE creator is refused on their
+ * PLAN, and telling them to ask their admin for an assignment sends them to
+ * chase something that would not unblock the pool either.
+ *
+ * `SEND_CLIPS_NO_EDITOR_REASON` above is untouched and still correct where it
+ * is still used: the client-side "you have no editor yet" explanation.
+ */
+export const SEND_CLIPS_NO_DESTINATION_REASON =
+  "Editing is on the Pro and Max plans. Upgrade, or ask your community admin to assign you an editor.";
+
 export function sendClipsRefusalReason(opts: {
   readonly hasAssignedEditor: boolean;
   readonly hasVideo: boolean;
@@ -56,29 +71,39 @@ export function sendClipsRefusalReason(opts: {
 /**
  * ── WHO SEES ANY CLIP-SUBMISSION SURFACE AT ALL ───────────────────────────
  *
- * Owner, 2026-08-21, verbatim: *"make sure if theres no editors assigned to
- * creators htey dont see a place to submit clips for videos to be edited
- * across all surfaces and also dont see the editing page"*.
+ * ═══ THREE RULINGS. ALL RECORDED. THE NEWEST WINS ═════════════════════════
  *
- * ⚠️ THIS SUPERSEDES THE RULE THIS DOCBLOCK USED TO CARRY. It said, in as
- * many words, *"It decides ENABLED-vs-EXPLAINED, never RENDERED-vs-BLANK …
- * a refused creator still sees the control and is told why. Rendering nothing
- * is the defect this area has shipped twice."* That was the older ruling
- * (2026-08-18). It no longer holds for the no-editor case: "dont see" means
- * the DOM carries nothing, and a greyed control with a sentence beside it is
- * still seeing it. Every caller now returns `null` on a false answer here,
- * and `RawClipsArea` collapses its whole card so no hollow shell is left.
+ * 1. Owner, 2026-08-18: *"It decides ENABLED-vs-EXPLAINED, never
+ *    RENDERED-vs-BLANK … a refused creator still sees the control and is told
+ *    why."* Superseded by (2) for the no-destination case only.
  *
- * The "explain, don't blank" rule SURVIVES for every other refusal — most of
- * all `SEND_CLIPS_NO_VIDEO_REASON`, where the creator HAS an editor and can
- * fix the problem from where they are standing. Do not generalise this change
- * into "hide everything that is refused".
+ * 2. Owner, 2026-08-21, verbatim: *"make sure if theres no editors assigned to
+ *    creators htey dont see a place to submit clips for videos to be edited
+ *    across all surfaces and also dont see the editing page"*. "dont see"
+ *    means the DOM carries nothing, so every caller returns `null` on a false
+ *    answer here and `RawClipsArea` collapses its whole card.
+ *
+ * 3. ⚠️ Owner, 2026-08-27, verbatim: *"on v2 though it doesnt matter if you
+ *    have an assigned editor vs not, you as the creator should be able to
+ *    submit videos to either your assigned editor or to Ripple editors"*.
+ *    This SUPERSEDES (2)'s *input*, not its *shape*. Hiding is still the
+ *    answer when there is no destination — but "no assigned editor" is no
+ *    longer the same thing as "no destination", because a pool-eligible
+ *    creator's destination is the Ripple editor pool.
+ *
+ * The "explain, don't blank" rule of (1) SURVIVES for every other refusal —
+ * most of all `SEND_CLIPS_NO_VIDEO_REASON`, where the creator HAS a
+ * destination and can fix the problem from where they are standing. Do not
+ * generalise the hiding into "hide everything that is refused".
  *
  * ── The two inputs, and why they are still an AND ─────────────────────────
  *
- * 1. `hasAssignedEditor` — the EditorAssignment row. Same fact the SERVER
- *    authorizes on (`canUseEditing`, lib/editor/editing-access.ts, which as
- *    of 2026-08-21 is exactly this fact and no longer admits a plan tier).
+ * 1. `canUseEditing` — ⚠️ THE SERVER'S ANSWER, OFF THE WIRE
+ *    (`SendClipsAccess.allowed`), NOT a fact the client re-derives. It used to
+ *    be `hasAssignedEditor`, a copy of the server's one-armed rule; the rule
+ *    now has two arms (assignment OR pool-eligible plan) and a copy of a
+ *    two-armed rule is a copy that drifts. Passing the answer instead of the
+ *    inputs is what keeps ONE predicate in ONE place.
  * 2. `autoEditingEnabled` — the creator's own switch. Owner, 2026-08-18:
  *    *"have auto editing as a toggle thats on by defualt, if they turn it off
  *    uploading clips disapears"*.
@@ -88,21 +113,45 @@ export function sendClipsRefusalReason(opts: {
  *
  * It lives HERE rather than beside `canUseEditing` because that module
  * imports `@/lib/prisma` and is therefore server-only; this file has no
- * imports at all and is safe in a client bundle. It is NOT a second
- * eligibility rule — it is `canUseEditing`'s exact fact ANDed with one
- * preference, so it still strictly implies it and the UI can never offer
- * what the server would refuse.
+ * imports at all and is safe in a client bundle.
  *
  * `autoEditingEnabled` DEFAULTS to true so an unmigrated caller (or a payload
  * that predates the column) keeps today's behaviour instead of silently
  * hiding the feature — the column itself defaults true for the same reason.
+ *
+ * ⚠️ `canUseEditing` has NO default and must never get one: it is an
+ * authorization answer, and an unread payload must fail CLOSED. Callers guard
+ * on `access.status === "ready"` before reaching here.
  */
 export function canSeeAutoEditingUi(
-  hasAssignedEditor: boolean,
+  canUseEditing: boolean,
   autoEditingEnabled: boolean = true,
 ): boolean {
-  return hasAssignedEditor && autoEditingEnabled;
+  return canUseEditing && autoEditingEnabled;
 }
+
+/**
+ * ── RIPPLE'S OWN EDITOR POOL, AS A DESTINATION ────────────────────────────
+ *
+ * Owner, 2026-08-27: *"…submit videos to either your assigned editor or to
+ * Ripple editors"*. "Ripple editors" is the owner's own name for the pool and
+ * is what the picker shows; it is NOT a user id, so it can never collide with
+ * one (an `EditorAssignment.editorUserId` is a cuid2 and never contains ":").
+ *
+ * The pool is a genuinely different RAIL, not a different recipient on the
+ * same one:
+ *   · a NAMED editor is an org's employee, reached by `footageAction:
+ *     "HAND_OFF"`, and costs the creator nothing — the org pays them;
+ *   · RIPPLE EDITORS are ours, reached by an `EditRequest`
+ *     (lib/editor/requests.ts), and cost 4 credits charged at submit inside
+ *     `createEditRequest`'s own transaction.
+ * `PATCH /api/posts/[id]` routes on this value and takes the second rail, so
+ * a pool send can never be raised free. See that route's HAND_OFF branch.
+ */
+export const RIPPLE_POOL_TARGET = "ripple:pool";
+
+/** The owner's words. The label in the destination picker. */
+export const RIPPLE_POOL_LABEL = "Ripple editors";
 
 /**
  * ── Two areas, not one control ────────────────────────────────────────────
