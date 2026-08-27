@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { TRIAL_INCLUDES_SENTENCE, TRIAL_LIMIT_SENTENCE } from "@/app/trial-copy";
 import { useRouter } from "next/navigation";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Toggle } from "@/components/ui/Toggle";
 import { Check, ChevronLeft, X } from "lucide-react";
 import Link from "next/link";
@@ -352,7 +352,13 @@ function PricingPageInner() {
               >
                 {loading === c.tier ? (
                   <>
-                    <Spinner size="sm" />
+                    <RippleLoader
+                      variant="inline"
+                      hideLabel
+                      color="current"
+                      label="Redirecting to checkout"
+                      size={14}
+                    />
                     Redirecting...
                   </>
                 ) : (

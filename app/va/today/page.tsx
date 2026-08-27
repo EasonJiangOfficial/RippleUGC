@@ -12,7 +12,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CalendarDays, Flame, List as ListIcon } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { VaRunsheetHero } from "@/components/va/VaRunsheetHero";
 import { VaRunsheetList } from "@/components/va/VaRunsheetList";
 import { VaRunsheetAgenda } from "@/components/va/VaRunsheetAgenda";
@@ -67,7 +67,7 @@ export default function VaTodayPage() {
   if (runsheet === null) {
     return (
       <div className="flex min-h-[40vh] items-center justify-center">
-        <Spinner />
+        <RippleLoader variant="inline" label="Loading" size={28} />
       </div>
     );
   }

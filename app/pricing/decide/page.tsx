@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { TRIAL_ENDED_HEADLINE } from "@/app/trial-copy";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Toggle } from "@/components/ui/Toggle";
 import { Table, type TableColumn } from "@/components/ui/Table";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
@@ -141,14 +141,9 @@ export default function PricingDecidePage() {
   );
 
   if (confirming) {
-    return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-4 px-4">
-        <Spinner size="lg" />
-        <p className="text-[13px] text-[var(--text-muted)]">
-          Confirming your subscription...
-        </p>
-      </div>
-    );
+    // variant="drop" is itself the full-page state (fixed inset-0 on the
+    // themed ground), so it needs no centering wrapper of its own.
+    return <RippleLoader variant="drop" label="Confirming your subscription" />;
   }
 
   // Order: Lite (left) · Pro (middle) · Max (right) — ascending, matching
@@ -344,7 +339,13 @@ export default function PricingDecidePage() {
               >
                 {action === c.key ? (
                   <>
-                    <Spinner size="sm" />
+                    <RippleLoader
+                      variant="inline"
+                      hideLabel
+                      color="current"
+                      label="Redirecting to checkout"
+                      size={14}
+                    />
                     Redirecting...
                   </>
                 ) : (

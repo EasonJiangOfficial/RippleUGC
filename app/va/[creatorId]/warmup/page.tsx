@@ -22,7 +22,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowLeft, Flame } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { WarmupTaskRow, type WarmupTaskDto } from "@/components/va/WarmupTaskRow";
 
 // ─── API response shape (mirrors app/api/va/creators/[id]/warmup/route.ts) ────
@@ -103,7 +103,7 @@ export default function VaCreatorWarmupPage() {
   if (data === null) {
     return (
       <div className="flex min-h-[40vh] items-center justify-center">
-        <Spinner />
+        <RippleLoader variant="inline" label="Loading" size={28} />
       </div>
     );
   }
