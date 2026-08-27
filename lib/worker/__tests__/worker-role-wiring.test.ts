@@ -255,7 +255,19 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // above removed it with the Ultra pool. Its handler rides the ORG-SIDE
     // EditTask marketplace, which the owner ruled must live; only the Ripple-
     // operated mint sibling was Ultra's.
-    expect(cronLineIdxs.length).toBe(51);
+    //
+    // 51 -> 50 (2026-08-26, the in-app warmup deletion). NOT a warmup cron:
+    // all three of those went in the 2026-08-08 deletion long before this
+    // branch. What went here is a DUPLICATE "discord-member-provision" cron.
+    // The catch-up merge had pasted a second, byte-for-byte equivalent copy
+    // (same lock name, same 9-minute TTL, same sweep call, differing only in
+    // whitespace and one log separator) into the slot the deleted
+    // "va-warmup-queue" cron vacated, leaving the warmup section header on top
+    // of it — which is why worker/__tests__/cron-nesting.test.ts recorded it as
+    // a "retry sibling". It never was one. Both copies took the same lock, so
+    // the sweep did not double-run; the cost was a redundant registration and
+    // a lock contention every ten minutes. The canonical copy remains.
+    expect(cronLineIdxs.length).toBe(50);
   });
 
   it("does not register the retired Outstand reconcile cron", () => {

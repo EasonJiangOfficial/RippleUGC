@@ -168,7 +168,25 @@ describe("worker — no cron is registered inside another cron's callback (#76)"
     // ⛔ THE ONE STILL MISSING is "facebook-metrics-refresh" ("0 */6 * * *",
     // role `enrich`): its handler depends on `lib/apify/*`, which the merge
     // deleted wholesale, so restoring it is an Apify-subsystem decision rather
-    // than a merge repair. When that lands this becomes 52.
-    expect(sites.length).toBe(51);
+    // than a merge repair. When that lands this becomes 51.
+    //
+    // 51 -> 50 (2026-08-26, the in-app warmup deletion). The note above
+    // describes the merge as having added "discord-member-provision" AND ITS
+    // RETRY SIBLING (both "*/10 * * * *"). There was no retry sibling. The two
+    // blocks were the SAME CRON pasted twice: same lock name
+    // (`safeWithCronLock("discord-member-provision", 9 * 60 * 1000)`), same
+    // `runDiscordMemberProvisioningSweep()` call, same log fields — differing
+    // only in whitespace and one log separator (". stopped:" vs " — stopped:").
+    // The merge had pasted the copy into the slot the `va-warmup-queue` cron
+    // vacated, leaving the warmup header sitting on top of it, which is how it
+    // came to be read as a second, distinct cron.
+    //
+    // Because both took the SAME lock, the sweep never actually double-ran —
+    // the duplicate cost a redundant registration and a lock contention every
+    // ten minutes, not duplicate Discord writes. The duplicate is removed; the
+    // canonical copy (the one that also files an ops alert on an early stop)
+    // stays. No warmup cron is involved in this delta: all three warmup crons
+    // were already gone at 50 -> 47 above.
+    expect(sites.length).toBe(50);
   });
 });
