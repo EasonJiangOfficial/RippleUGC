@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Flame, Percent, Users } from "lucide-react";
+import { Users } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { AssignedPersonGrid } from "@/components/workspace/AssignedPersonGrid";
@@ -10,20 +10,27 @@ import { WorkspacePeriodTabs } from "@/components/workspace/dashboard/WorkspaceP
 import { WorkspaceOverviewTiles } from "@/components/workspace/dashboard/WorkspaceOverviewTiles";
 import type { WorkspacePeriod } from "@/lib/workspace/period";
 
+/**
+ * TOMBSTONE (2026-08-26): every row carried `warmupCompleted` /
+ * `warmupTodayDone` / `warmupTodayTotal` — rendered as "Warmups done" and
+ * "Today completion" tiles and as two per-VA stat lines — and the page
+ * described itself as "Warmup throughput and assigned creators for every VA".
+ * All of them were `WarmupTask` counts and went with the in-app warmup
+ * product; `getOrgVasOverview` no longer returns them, so leaving the JSX
+ * would have rendered `0` / `NaN%`. This mirrors the same strip already
+ * applied to LeaderVaDetailView.
+ *
+ * The VIEW ITSELF STAYS: it is the org's VA ROSTER — who the seats are and how
+ * many creators each is assigned — and it is the only way a leader reaches the
+ * per-VA drill-down. That is team management, not warming.
+ * See lib/posts/warmup-gate.ts.
+ */
 interface VaRow {
   userId: string;
   name: string | null;
   email: string;
   image: string | null;
-  warmupCompleted: number;
-  warmupTodayDone: number;
-  warmupTodayTotal: number;
   assignedCreators: number;
-}
-
-function formatRate(done: number, total: number): string {
-  if (total <= 0) return "—";
-  return `${Math.round((done / total) * 100)}%`;
 }
 
 export interface LeaderVaOverviewViewProps {
@@ -72,32 +79,16 @@ export function LeaderVaOverviewView({
 
   const totals = useMemo(() => {
     const rows = vas ?? [];
-    const todayTotal = rows.reduce((n, r) => n + r.warmupTodayTotal, 0);
-    const todayDone = rows.reduce((n, r) => n + r.warmupTodayDone, 0);
     return {
       vas: rows.length,
-      warmups: rows.reduce((n, r) => n + r.warmupCompleted, 0),
       creators: rows.reduce((n, r) => n + r.assignedCreators, 0),
-      todayRate: formatRate(todayDone, todayTotal),
     };
   }, [vas]);
 
   const tiles = useMemo(
     () => [
       { label: "VAs", value: totals.vas, icon: Users },
-      {
-        label: "Warmups done",
-        value: totals.warmups,
-        icon: Flame,
-        colorClass: "text-[var(--color-warning)]",
-      },
       { label: "Assigned creators", value: totals.creators, icon: Users },
-      {
-        label: "Today completion",
-        value: totals.todayRate,
-        icon: Percent,
-        colorClass: "text-[var(--color-success)]",
-      },
     ],
     [totals],
   );
@@ -110,22 +101,7 @@ export function LeaderVaOverviewView({
         email: v.email,
         image: v.image,
         href: `${pageBase}/${v.userId}`,
-        stats: [
-          {
-            label: "warmups done",
-            value: v.warmupCompleted,
-            icon: Flame,
-          },
-          {
-            label: "today",
-            value:
-              v.warmupTodayTotal > 0
-                ? `${v.warmupTodayDone}/${v.warmupTodayTotal}`
-                : "—",
-            icon: Flame,
-          },
-          { label: "creators", value: v.assignedCreators, icon: Users },
-        ],
+        stats: [{ label: "creators", value: v.assignedCreators, icon: Users }],
       })),
     [vas, pageBase],
   );
@@ -142,7 +118,7 @@ export function LeaderVaOverviewView({
     <div className="space-y-6">
       {hideHeader ? (
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <h2 className="text-caption text-themed">VA activity</h2>
+          <h2 className="text-caption text-themed">VA roster</h2>
           <WorkspacePeriodTabs value={period} onChange={setPeriod} />
         </div>
       ) : (
@@ -159,7 +135,7 @@ export function LeaderVaOverviewView({
           </p>
           <PageHeader
             title="VA overview"
-            description="Warmup throughput and assigned creators for every VA."
+            description="Assigned creators for every VA."
             actions={<WorkspacePeriodTabs value={period} onChange={setPeriod} />}
           />
         </div>
