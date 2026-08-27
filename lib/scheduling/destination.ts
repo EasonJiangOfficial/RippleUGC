@@ -319,7 +319,7 @@ export async function resolvePublishDestination(
   let plan: PlanTier;
   if (intent.plan != null) {
     // ⚠️ NARROWED, NOT TRUSTED AS-IS. `ScheduleIntent.plan` is the PRISMA enum,
-    // which still carries the `ULTRA` tombstone spec Q17 left in Postgres;
+    // which still carries the ULTRA tombstone spec Q17 left in Postgres;
     // `PlanTier` does not. `planTierFromDb` is the SAME narrowing
     // `effectivePlanForHandoff` applies on the reload path below, so a threaded
     // plan and a reloaded one resolve identically — which is the whole point of

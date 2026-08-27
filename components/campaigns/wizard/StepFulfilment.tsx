@@ -50,10 +50,10 @@ export function StepFulfilment({
       <StepHeading
         icon={Rocket}
         kicker="Step 1"
-        title="Choose your campaign type"
+        title="Choose your UGC Deal type"
         sub={
           allowBoosted
-            ? "Every campaign starts as normal or boosted. This decides how posts go out; you can switch it later from the campaign page."
+            ? "Every UGC Deal starts as normal or boosted. This decides how posts go out; you can switch it later from the UGC Deal page."
             : "This joined campaign uses the program's posting rail. You can boost a campaign you create yourself."
         }
       />

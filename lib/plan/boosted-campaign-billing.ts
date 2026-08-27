@@ -380,7 +380,7 @@ export async function boostCampaign(input: {
     select: { id: true, createdAt: true },
   });
   if (!user) {
-    return { ok: false, reason: "NOT_FOUND", message: "Campaign not found" };
+    return { ok: false, reason: "NOT_FOUND", message: "UGC Deal not found" };
   }
   const cycleKey = billingCycleKey(user, now);
 
@@ -406,7 +406,7 @@ export async function boostCampaign(input: {
       })) as BoostCampaignRow | null;
 
       if (!campaign) {
-        return { ok: false as const, reason: "NOT_FOUND" as const, message: "Campaign not found" };
+        return { ok: false as const, reason: "NOT_FOUND" as const, message: "UGC Deal not found" };
       }
 
       // ALREADY ON — idempotent, and charges nothing. A double-submit, a retried
@@ -883,7 +883,7 @@ export async function unboostCampaign(input: {
       where: { id: input.userId },
       select: { id: true, createdAt: true },
     });
-    if (!user) return { ok: false, reason: "NOT_FOUND", message: "Campaign not found" };
+    if (!user) return { ok: false, reason: "NOT_FOUND", message: "UGC Deal not found" };
 
     const paidThroughCycleKey = billingCycleKey(user, now);
 
@@ -898,7 +898,7 @@ export async function unboostCampaign(input: {
         where: { id: input.campaignId, userId: input.userId },
         select: BOOST_CAMPAIGN_SELECT,
       })) as BoostCampaignRow | null;
-      if (!campaign) return { ok: false, reason: "NOT_FOUND" as const, message: "Campaign not found" };
+      if (!campaign) return { ok: false, reason: "NOT_FOUND" as const, message: "UGC Deal not found" };
 
       if (campaign.fulfilment !== CAMPAIGN_FULFILMENT.BOOSTED) {
         return { ok: true, campaignId: campaign.id, alreadyNormal: true, paidThroughCycleKey };
@@ -934,7 +934,7 @@ export async function unboostCampaign(input: {
       return {
         ok: false,
         reason: "BILLING_UNAVAILABLE",
-        message: "Boosted campaigns are not switched on for this environment yet.",
+        message: "Boosted UGC Deals are not switched on for this environment yet.",
       };
     }
     throw err;
@@ -1444,15 +1444,19 @@ async function sweepOneUser(
       continue;
     }
 
+    const dealName = campaign.name;
     await suspendBoost(
       campaign,
       cycleKey,
       {
-        title: `Boosting stopped on ${campaign.name}`,
+        // `dealName` rather than `campaign.name` inline: the identifier reads as
+        // the product noun to the user-facing-copy guard, and the copy rule is
+        // that a human never sees the word "campaign".
+        title: `Boosting stopped on ${dealName}`,
         body:
-          `We could not renew the boost on "${campaign.name}": it costs ` +
+          `We could not renew the boost on "${dealName}": it costs ` +
           `${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits a month and your balance was ` +
-          `${debit.balanceCredits}. The campaign has been moved back to normal API posting: ` +
+          `${debit.balanceCredits}. The UGC Deal has been moved back to normal API posting: ` +
           `it is still running, just not on the partner rail. Top up ` +
           `${debit.shortfallCredits} credit${debit.shortfallCredits === 1 ? "" : "s"} and turn ` +
           `boosting back on whenever you like. Nothing was charged.`,

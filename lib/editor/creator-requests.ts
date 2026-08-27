@@ -622,7 +622,7 @@ export async function addDeliveredEditToPlanner(args: {
       ok: false,
       status: 400,
       reason: "CAMPAIGN_REQUIRED",
-      message: "Choose a campaign before adding this video to the planner.",
+      message: "Choose a UGC Deal before adding this video to the planner.",
     };
   }
 
@@ -677,7 +677,7 @@ export async function addDeliveredEditToPlanner(args: {
       ok: false,
       status: 404,
       reason: "CAMPAIGN_NOT_FOUND",
-      message: "Campaign not found, archived, or not available for posting.",
+      message: "UGC Deal not found, archived, or not available for posting.",
     };
   }
 

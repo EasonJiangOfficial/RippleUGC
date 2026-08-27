@@ -123,8 +123,8 @@ export default function AdminPartnerCallsTab() {
             Partner calls
           </h2>
           <p className="text-muted-foreground mt-1 text-sm">
-            Boosted campaigns that are paid for but have no account attached yet. One row per
-            campaign. Each needs its own call.
+            Boosted UGC Deals that are paid for but have no account attached yet. One row per
+            UGC Deal. Each needs its own call.
           </p>
         </div>
         <button
@@ -147,10 +147,10 @@ export default function AdminPartnerCallsTab() {
           <div className="flex items-start gap-3">
             <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[var(--warning-fill)]" aria-hidden="true" />
             <div className="text-sm">
-              <p className="font-medium">Boosted campaigns are not switched on here yet.</p>
+              <p className="font-medium">Boosted UGC Deals are not switched on here yet.</p>
               <p className="text-muted-foreground mt-1">
-                The <code>Campaign.fulfilment</code> and{" "}
-                <code>Campaign.partnerCallBookedAt</code> migrations have not been applied to this
+                The <code>{"Campaign.fulfilment"}</code> and{" "}
+                <code>{"Campaign.partnerCallBookedAt"}</code> migrations have not been applied to this
                 database, so there is nothing to queue. This is not an error and the list below is
                 not evidence that nobody is waiting.
               </p>
@@ -272,7 +272,7 @@ export default function AdminPartnerCallsTab() {
           })}
           {truncated && (
             <p className="text-muted-foreground p-2 text-center text-xs">
-              Showing the 200 longest-waiting campaigns. There are more.
+              Showing the 200 longest-waiting UGC Deals. There are more.
             </p>
           )}
         </div>

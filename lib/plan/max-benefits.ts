@@ -200,7 +200,7 @@ export const MAX_ONLY_BENEFITS: readonly MaxBenefit[] = Object.freeze([
   },
   {
     id: "planner-runway",
-    label: "Four times the planner runway: 120 open slots per campaign, not 30",
+    label: "Four times the planner runway: 120 open slots per UGC Deal, not 30",
     enforcedAt: "lib/posts/ensure-daily-rows.ts (plannerRunwayRows)",
     marginalCost: "none",
     purchasable: false,

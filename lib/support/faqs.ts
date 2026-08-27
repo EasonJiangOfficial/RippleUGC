@@ -126,11 +126,11 @@ export function buildSupportFaqs(): readonly SupportFaqSection[] {
     },
     {
       id: "campaigns",
-      title: "Campaigns and posting",
+      title: "UGC Deals and posting",
       items: [
         {
           id: "normal-vs-boosted",
-          question: "What is the difference between a normal and a boosted campaign?",
+          question: "What is the difference between a normal and a boosted UGC Deal?",
           answer: [
             "Normal: posts go out through the API, automatically. Free, and unlimited, on every plan.",
             // Verbatim from lib/plan/boosted-campaigns.ts — same split the
@@ -140,7 +140,7 @@ export function buildSupportFaqs(): readonly SupportFaqSection[] {
             ...BOOSTED_BENEFIT_POINTS,
             `Both go out on your own connected accounts. Boosting is ${meteredPlans.join(" and ")} only, and it is the part that spends credits.`,
           ],
-          link: { href: "/campaigns", label: "Go to your campaigns" },
+          link: { href: "/campaigns", label: "Go to your UGC Deals" },
         },
       ],
     },

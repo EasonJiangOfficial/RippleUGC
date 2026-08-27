@@ -121,7 +121,7 @@ function ItemCard({
               <select
                 value={campaignId}
                 onChange={(e) => setCampaignId(e.target.value)}
-                aria-label="Campaign"
+                aria-label="UGC Deal"
                 className="rounded-lg border border-themed bg-transparent px-2 py-1.5 text-xs text-themed"
                 data-testid="auto-edit-campaign-picker"
               >
@@ -142,7 +142,7 @@ function ItemCard({
             </div>
           ) : (
             <span className="text-xs text-themed-dim">
-              Create a campaign to add this to the planner.
+              Create a UGC Deal to add this to the planner.
             </span>
           )}
         </div>

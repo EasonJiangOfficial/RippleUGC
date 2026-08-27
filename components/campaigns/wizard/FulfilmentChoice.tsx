@@ -97,15 +97,15 @@ export function FulfilmentChoice({
         <p className="mt-1 text-sm text-themed-muted">{PLAN_RAILS_SUMMARY}</p>
         {!allowBoosted && (
           <p className="mt-2 text-sm text-themed" data-testid="join-replica-rail-note">
-            A campaign you join stays on the program&apos;s posting rail.
-            Boosting is only for campaigns you create.
+            A UGC Deal you join stays on the program&apos;s posting rail.
+            Boosting is only for UGC Deals you create.
           </p>
         )}
       </div>
 
       <div
         role="radiogroup"
-        aria-label="Campaign fulfilment"
+        aria-label="UGC Deal fulfilment"
         className={allowBoosted ? "grid gap-3 sm:grid-cols-2" : "grid gap-3"}
       >
         <label
@@ -220,7 +220,7 @@ export function FulfilmentChoice({
                 className="text-xs text-[var(--color-warning)]"
                 data-testid="boosted-ineligible"
               >
-                Your plan doesn&apos;t include boosted campaigns. Upgrade to Pro
+                Your plan doesn&apos;t include boosted UGC Deals. Upgrade to Pro
                 or Max to have your accounts warmed up and your posts sent for
                 you.
               </p>

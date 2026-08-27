@@ -1226,7 +1226,7 @@ export function DriveAutoPostSettings({
                       {driveCampaign.defaultHashtags?.trim() || "None set"}
                     </p>
                     <p className="text-xs text-themed-dim">
-                      Set by the brand for this campaign. Every video this folder
+                      Set by the brand for this UGC Deal. Every video this folder
                       schedules uses these.
                     </p>
                   </div>

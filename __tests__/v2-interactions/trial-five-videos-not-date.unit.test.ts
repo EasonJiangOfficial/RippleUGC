@@ -160,8 +160,14 @@ describe("the trial is 5 videos, not a date", () => {
     const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
     expect(src).toMatch(/TRIAL_FREE_POSTS = 5/);
     expect(src).toMatch(/THERE IS NO CLOCK/);
+    // The gate returns a COUNT comparison against TRIAL_FREE_POSTS. The count
+    // itself is `budgetSpent`, pinned on the next line — the caller-supplied
+    // `trialPostsPublished`, else a live count of settled rows. (It used to be
+    // `?? 0` inline; the merge kept production's richer fallback, which is a
+    // superset, so both halves are pinned rather than the old single line.)
+    expect(code).toMatch(/return budgetSpent\(user\) >= TRIAL_FREE_POSTS/);
     expect(code).toMatch(
-      /return \(user\.trialPostsPublished \?\? 0\) >= TRIAL_FREE_POSTS/,
+      /return user\.trialPostsPublished \?\? countTrialPostsPublished\(user\)/,
     );
     expect(code).not.toMatch(/trialEndsAt\s*[<>=]=?\s*now/);
     expect(code).not.toMatch(/now\s*[<>=]=?\s*.*trialEndsAt/);

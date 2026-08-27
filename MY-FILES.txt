@@ -1,9 +1,0 @@
-__tests__/api/ask-proposal-state-route.test.ts
-__tests__/api/batch-plan-confirm-door.test.ts
-__tests__/api/batch-plan-material-groups.test.ts
-__tests__/api/batch-plan-route-idempotency.test.ts
-__tests__/api/inspiration-ask-niche.test.ts
-__tests__/api/inspiration-ask-scripts.test.ts
-__tests__/api/portfolio-keep.test.ts
-__tests__/api/portfolio-webhook-payment.test.ts
-__tests__/api/posts-route-batch-idempotency.test.ts

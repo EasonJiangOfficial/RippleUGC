@@ -634,7 +634,7 @@ function QueueDetail({
               <select
                 value={campaignId}
                 onChange={(e) => setCampaignId(e.target.value)}
-                aria-label="Campaign"
+                aria-label="UGC Deal"
                 data-testid="queue-campaign-picker"
                 className="border border-[var(--hairline)] bg-transparent px-2 py-1.5 text-body-sm text-themed"
               >
@@ -655,7 +655,7 @@ function QueueDetail({
             </>
           ) : (
             <span className="text-body-sm text-themed-dim">
-              Create a campaign to add this to the planner.
+              Create a UGC Deal to add this to the planner.
             </span>
           ))}
 

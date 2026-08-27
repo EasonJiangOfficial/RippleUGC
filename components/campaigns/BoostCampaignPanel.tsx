@@ -295,7 +295,7 @@ export function BoostCampaignPanel({
 
       {preview.eligible && preview.blockedReason === "ARCHIVED" && (
         <p className="text-body-sm text-themed-muted">
-          This campaign is archived. Restore it to boost it.
+          This UGC Deal is archived. Restore it to boost it.
         </p>
       )}
 
@@ -304,7 +304,7 @@ export function BoostCampaignPanel({
       {preview.eligible && preview.blockedReason === "TRIAL_BOOST_CAP" && (
         <div>
           <p data-testid="boost-trial-cap" className="text-body-sm text-themed-muted">
-            Your trial includes 1 boosted campaign. Upgrade to Pro or Max to
+            Your trial includes 1 boosted UGC Deal. Upgrade to Pro or Max to
             boost more.
           </p>
           {/* Same refusal class as PLAN_NOT_ELIGIBLE above — a plan change is
@@ -350,7 +350,7 @@ export function BoostCampaignPanel({
             </ul>
           </div>
           <p className="text-body-sm text-themed">
-            Book a partner call for this campaign before boosting. The partner
+            Book a partner call for this UGC Deal before boosting. The partner
             connects the accounts on that call.
           </p>
           <div className="flex flex-wrap items-center gap-2">
@@ -417,14 +417,14 @@ export function BoostCampaignPanel({
           <p data-testid="boost-quote" className="text-body-sm text-themed">
             {preview.chargeCredits === 0 ? (
               <>
-                Boosting this campaign is{" "}
+                Boosting this UGC Deal is{" "}
                 <span className="font-mono tabular-nums">included</span> in your
                 plan, {preview.remainingIncluded} of {preview.entitledCount} still
                 free.
               </>
             ) : (
               <>
-                You have used every boosted campaign your plan includes, so this
+                You have used every boosted UGC Deal your plan includes, so this
                 one costs{" "}
                 <span className="font-mono tabular-nums">
                   {preview.chargeCredits}

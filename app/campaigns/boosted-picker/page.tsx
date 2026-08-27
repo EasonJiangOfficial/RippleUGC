@@ -79,7 +79,7 @@ function DeadEnd({
           data-testid="picker-back"
           className="text-body-sm text-themed-muted underline hover:text-themed"
         >
-          Go to campaigns
+          Go to UGC Deals
         </Link>
       </div>
     </div>
@@ -122,7 +122,7 @@ export default function BoostedSlotPickerPage() {
       const body: PickerData = await res.json();
       setData(body);
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "Could not load your campaigns.");
+      setLoadError(err instanceof Error ? err.message : "Could not load your UGC Deals.");
     } finally {
       setLoading(false);
     }
@@ -212,7 +212,7 @@ export default function BoostedSlotPickerPage() {
     return (
       <div className="flex min-h-[50vh] flex-col items-center justify-center gap-4 px-4 text-center">
         <p className="text-body-sm text-themed-muted">
-          We couldn&apos;t load your campaigns. {loadError}
+          We couldn&apos;t load your UGC Deals. {loadError}
         </p>
         <Button variant="secondary" size="sm" onClick={() => void load()}>
           Try again
@@ -231,15 +231,15 @@ export default function BoostedSlotPickerPage() {
           <h1 className="text-heading-3 text-themed">
             {confirmedCount === 0
               ? "No changes made"
-              : `${confirmedCount} campaign${confirmedCount === 1 ? "" : "s"} boosted`}
+              : `${confirmedCount} UGC Deal${confirmedCount === 1 ? "" : "s"} boosted`}
           </h1>
           <p className="text-body-sm text-themed-muted">
             {confirmedCount === 0 ? (
-              "Every campaign is still on normal API posting. You can boost a campaign any time from its own page."
+              "Every UGC Deal is still on normal API posting. You can boost a UGC Deal any time from its own page."
             ) : (
               <>
-                Boosted campaigns are posted by a Ripple partner. You booked the
-                call for these campaigns. The partner attaches the accounts on
+                Boosted UGC Deals are posted by a Ripple partner. You booked the
+                call for these UGC Deals. The partner attaches the accounts on
                 that call. Nothing posts on that rail until the accounts are
                 attached.
               </>
@@ -253,7 +253,7 @@ export default function BoostedSlotPickerPage() {
               </Button>
             )}
             <Button size="sm" variant="secondary" onClick={() => router.push("/campaigns")}>
-              Go to campaigns
+              Go to UGC Deals
             </Button>
           </div>
         </div>
@@ -264,7 +264,7 @@ export default function BoostedSlotPickerPage() {
   if (!data.available) {
     return (
       <DeadEnd testId="picker-unavailable">
-        Boosted campaigns are not switched on for this environment yet.
+        Boosted UGC Deals are not switched on for this environment yet.
       </DeadEnd>
     );
   }
@@ -272,8 +272,8 @@ export default function BoostedSlotPickerPage() {
   if (!data.eligible) {
     return (
       <DeadEnd upgrade testId="picker-ineligible">
-        Your plan doesn&apos;t include any free boosted campaigns. Upgrade to
-        Pro or Max to get one included, or boost a campaign for{" "}
+        Your plan doesn&apos;t include any free boosted UGC Deals. Upgrade to
+        Pro or Max to get one included, or boost a UGC Deal for{" "}
         {BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits a month from its own page.
       </DeadEnd>
     );
@@ -337,8 +337,8 @@ export default function BoostedSlotPickerPage() {
       {normalCampaigns.length === 0 ? (
         <div className={`${CARD} p-5 text-body-sm text-themed-muted`}>
           {alreadyBoosted.length > 0
-            ? "Every one of your campaigns is already boosted."
-            : "You don't have any campaigns yet. Create one, then come back here to make it boosted, or boost it directly from its own page once it exists."}
+            ? "Every one of your UGC Deals is already boosted."
+            : "You don't have any UGC Deals yet. Create one, then come back here to make it boosted, or boost it directly from its own page once it exists."}
         </div>
       ) : (
         <div className="mb-6 flex flex-col gap-2">

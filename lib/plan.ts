@@ -79,7 +79,7 @@ export type { PlanTier } from "@/lib/plan-tiers";
 export type Plan = import("@/lib/plan-tiers").PlanTier;
 
 /**
- * The RAW database plan — the Prisma enum, which still carries the `ULTRA`
+ * The RAW database plan — the Prisma enum, which still carries the ULTRA
  * tombstone that spec Q17 removed from the product (see lib/plan-tiers.ts).
  *
  * Re-exported here so the many modules that already import plan types from this
