@@ -232,7 +232,10 @@ export function SidebarCredits({
   }
 
   return (
-    <div className={cn(FRAME, "px-4 py-3")} data-testid="sidebar-credits">
+    <div
+      className={cn(FRAME, "group/credits relative px-4 py-3")}
+      data-testid="sidebar-credits"
+    >
       <div className="flex items-center justify-between gap-2">
         <span className={LABEL}>Credits</span>
         {status && (
@@ -277,16 +280,38 @@ export function SidebarCredits({
         </div>
       )}
 
-      {/* WHAT THE NEXT ACTIONS COST — rendered even when FROZEN. A frozen
-          account still needs to know the prices it will face when the hold
-          lifts, and this is a price list, not an offer to sell. */}
-      <p
-        className="mt-2 font-mono text-label leading-none nums text-themed-dim"
+      {/* WHAT THE NEXT ACTIONS COST — a HOVER POPOVER, not a third line.
+          Owner, 2026-08-26: "make it so the costs show up in a translucent
+          black popup on a hover effect, make this more minimal". At rest the
+          rail now carries balance, meter and the one action; the price list
+          appears over the card only while pointing at it.
+
+          Still rendered when FROZEN: a frozen account needs the prices it will
+          face when the hold lifts, and this is a price list, not an offer.
+
+          ⚠️ ACCESSIBILITY IS NOT OPTIONAL HERE. A CSS-only `group-hover` popup
+          is invisible to a keyboard and to a screen reader, so the same text
+          stays in the DOM unconditionally as `sr-only`, and the popover also
+          shows on `focus-within`. The `sr-only` copy is the one that carries
+          the spoken sentence; the visible chip is `aria-hidden`.
+
+          `pointer-events-none` so the popover can never sit between the cursor
+          and the top-up button underneath it. */}
+      <div
+        aria-hidden="true"
         data-testid="sidebar-credits-costs"
+        className={cn(
+          "pointer-events-none absolute inset-x-2 bottom-full z-20 mb-1.5",
+          "rounded-md bg-[color-mix(in_srgb,#000_82%,transparent)] px-2.5 py-1.5",
+          "font-mono text-label leading-none nums text-white",
+          "opacity-0 shadow-lg backdrop-blur-sm",
+          "transition-opacity duration-state ease-state",
+          "group-hover/credits:opacity-100 group-focus-within/credits:opacity-100",
+        )}
       >
-        <span aria-hidden="true">{costs}</span>
-        <span className="sr-only">{costsSpoken}</span>
-      </p>
+        {costs}
+      </div>
+      <span className="sr-only">{costsSpoken}</span>
 
       {frozen ? (
         <p className="mt-2 text-label text-themed-muted">
