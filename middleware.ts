@@ -259,6 +259,46 @@ export async function middleware(req: NextRequest) {
     (pathname === "/api/oauth/discord/link" ||
       pathname === "/api/oauth/discord/link/callback");
 
+  // ── The REFERENCE VIDEO an editor is being asked to edit (2026-08-27) ──────
+  //
+  // ⛔ THIS WAS A DEAD END, NOT A DEGRADED EXPERIENCE — same class as the
+  // Discord link above. Owner: *"for some reason when I load the eidtor
+  // marketplace adn the job it doesnt load therefernce video and the details"*.
+  // Three symptoms, ONE gate: an editor is confined to
+  // /editor|/api/editor|/api/auth, and the marketplace job card + slide-out
+  // read the reference from OUTSIDE that surface, so all three 403'd at the
+  // edge and never reached their handlers:
+  //   · components/inspiration/VideoInsightsPanel.tsx  → .../insights
+  //     ⇒ the modal rendered "Couldn't load video details" on every job.
+  //   · components/inspiration/InlineVideoPlayer.tsx   → .../play (probe +
+  //     stream) ⇒ the reference could never be played inline, which is the
+  //     entire basis on which an editor decides to claim a job.
+  //   · components/editor/EditorMarketplaceBoard.tsx `readReference()` mints
+  //     /api/thumbnail as the poster's `healUrl` ⇒ a dead poster could never
+  //     self-heal, so the card's primary information stayed blank.
+  //
+  // ⚠️ GET ONLY, AND THREE PATHS MATCHED WHOLE. Deliberately NOT a bare
+  // `/api/inspiration` prefix: that namespace also carries WRITE routes
+  // (saving, library curation) which must stay 403'd for a confined editor,
+  // and a prefix match would have opened every one of them.
+  //
+  // Why opening these three is safe: app/api/inspiration/video/[id]/insights
+  // (and its /play sibling) are `requireSession()`-gated, NOT plan-gated, so
+  // nothing paid leaks — any signed-in account already reaches them. They are
+  // read-only, they take no org or brand context, and they return public
+  // platform metadata about a video the editor has already been handed as the
+  // brief for a job.
+  //
+  // Exempted HERE rather than in lib/creator/api-prefixes.ts because
+  // `editorCreatorExempt` additionally requires `token.isCreatorEnabled ===
+  // true`, which a plain editor never has — the allowlist there would not have
+  // fixed this for the editors who actually hit it.
+  const isInspirationReadSurface =
+    req.method === "GET" &&
+    (/^\/api\/inspiration\/video\/[^/]+\/insights$/.test(pathname) ||
+      /^\/api\/inspiration\/video\/[^/]+\/play$/.test(pathname) ||
+      pathname === "/api/thumbnail");
+
   // ── Creator-surface detection (hoisted) ─────────────────────────────────────
   // The set of creator routes is computed ONCE up here so all three role gates
   // below can reference it: the creator-route wall (which ejects a role=BRAND
@@ -605,6 +645,10 @@ export async function middleware(req: NextRequest) {
         // editor, flagged or not. Dropping this clause 403s the editor payout
         // gate and the onboarding Discord step into a permanent dead end.
         !isDiscordLinkSurface &&
+        // The reference video + its details (see isInspirationReadSurface
+        // above). Without this the editor marketplace cannot show the one
+        // thing a claim decision rests on.
+        !isInspirationReadSurface &&
         !editorCreatorExempt &&
         !isStaffOrgContentApi(pathname)
       ) {

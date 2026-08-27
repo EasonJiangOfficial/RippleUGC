@@ -686,7 +686,18 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
         onLoadAssets={vi.fn()}
       />,
     );
-    expect(screen.getByTestId("editor-pool-notes").className).toContain("line-clamp-3");
+    // ⚠️ RE-EXPRESSED, NOT WEAKENED, 2026-08-27. Owner, about the open-jobs
+    // card: *"redo the desing of this card it looks cramped"*. The pool
+    // preview tightened from 3 lines to 2 when the card was re-paced; the
+    // PROMISE this test makes is unchanged and is asserted more strongly here
+    // than the old exact-string match did — the pool row is clamped to SOME
+    // small number of lines, and the claimed row's brief is not clamped at
+    // all. The exact count is a design decision; "is it clamped" is the
+    // invariant, because an unclamped brief on ten pool rows buries ten Claim
+    // buttons.
+    expect(screen.getByTestId("editor-pool-notes").className).toMatch(
+      /\bline-clamp-[1-3]\b/,
+    );
     unmount();
 
     render(

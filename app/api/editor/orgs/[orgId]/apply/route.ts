@@ -1,4 +1,15 @@
 /**
+ * ⛔ NO UI CALLS THIS ANY MORE (2026-08-27), AND THAT IS DELIBERATE — DO NOT
+ * "FIX" IT BY RESTORING THE BROWSE LIST. Owner: *"get rid of this on the join
+ * team page, there is no such thing as an open org"*. Nothing in the repo
+ * writes `User.openToEditorApplications`, production has zero orgs with it
+ * true and zero EditorOrgApplication rows, so this endpoint could only ever
+ * answer an empty list. The route is left on disk (it enforces its own auth
+ * and is harmless) rather than deleted, because the org-side ACCEPT half in
+ * lib/editor/org-applications.ts is still referenced. See
+ * components/editor/EditorOrgsView.tsx for the full argument.
+ */
+/**
  * POST /api/editor/orgs/[orgId]/apply — an editor applies to join an org.
  *
  * EDITOR-ONLY (requireEditor()). Writes ONLY an EditorOrgApplication row

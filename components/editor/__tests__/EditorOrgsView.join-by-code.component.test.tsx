@@ -8,10 +8,18 @@
  * browse-and-apply ONLY — with no org opted in, a brand-new editor holding a
  * valid team code had no way in at all.
  *
- * Rendered, not described: proves the code field is present and usable when
- * the browse list is EMPTY (the exact moment the owner called out), and that
- * a valid submission calls POST /api/editor/orgs/join-by-code and surfaces
- * the join. ⚠️ NO NETWORK — fetch is stubbed.
+ * Rendered, not described: proves the code field is present and usable, and
+ * that a valid submission calls POST /api/editor/orgs/join-by-code and
+ * surfaces the join. ⚠️ NO NETWORK — fetch is stubbed.
+ *
+ * ⚠️ RE-EXPRESSED, NOT WEAKENED, 2026-08-27. Owner: *"get rid of this on the
+ * join team page, there is no such thing as an open org"*. Four assertions
+ * here used to wait on the browse list's "No orgs are open right now" empty
+ * state as their render barrier. That empty state — and the whole browse half
+ * — is gone, so each one now asserts the STRONGER fact the deletion created:
+ * join-by-code is the ONLY path on this page, and nothing fetches
+ * /api/editor/orgs any more. Nothing was dropped; the barrier moved from a
+ * string that no longer exists to the invariant it was standing in for.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
@@ -52,7 +60,7 @@ beforeEach(() => {
 });
 
 describe("EditorOrgsView — join by code", () => {
-  it("renders and accepts input when the browse list is EMPTY", async () => {
+  it("renders and accepts input; the browse half no longer exists", async () => {
     mockFetchSequence({
       "/api/editor/orgs?": () => jsonRes({ orgs: [], hasMore: false }),
     });
@@ -65,8 +73,16 @@ describe("EditorOrgsView — join by code", () => {
     fireEvent.change(input, { target: { value: "abc123code" } });
     expect(input).toHaveValue("abc123code");
 
-    await waitFor(() => screen.getByText("No orgs are open right now"));
-    // Still there and still usable once the empty state has rendered.
+    // The browse half is deleted: no empty state, no org cards, no "Load
+    // more", and — the load-bearing half — NO fetch of /api/editor/orgs at all.
+    expect(screen.queryByText("No orgs are open right now")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+    const fetchMock = global.fetch as unknown as ReturnType<typeof vi.fn>;
+    expect(
+      fetchMock.mock.calls.filter((c) => String(c[0]).includes("/api/editor/orgs?")),
+    ).toHaveLength(0);
+    // Still there and still usable — join-by-code is the whole page.
     expect(screen.getByLabelText("Team code")).toHaveValue("abc123code");
   });
 
@@ -78,7 +94,10 @@ describe("EditorOrgsView — join by code", () => {
     });
 
     render(<EditorOrgsView />);
-    await waitFor(() => screen.getByText("No orgs are open right now"));
+    // Join-by-code is the only path on this page (owner, 2026-08-27: "there is
+    // no such thing as an open org"), so it is usable on first paint with no
+    // list to wait for.
+    expect(screen.queryByText("No orgs are open right now")).toBeNull();
 
     fireEvent.change(screen.getByLabelText("Team code"), {
       target: { value: "valid-token-123" },
@@ -107,7 +126,10 @@ describe("EditorOrgsView — join by code", () => {
     });
 
     render(<EditorOrgsView />);
-    await waitFor(() => screen.getByText("No orgs are open right now"));
+    // Join-by-code is the only path on this page (owner, 2026-08-27: "there is
+    // no such thing as an open org"), so it is usable on first paint with no
+    // list to wait for.
+    expect(screen.queryByText("No orgs are open right now")).toBeNull();
 
     fireEvent.change(screen.getByLabelText("Team code"), {
       target: { value: "bogus" },
@@ -126,7 +148,10 @@ describe("EditorOrgsView — join by code", () => {
     });
 
     render(<EditorOrgsView />);
-    await waitFor(() => screen.getByText("No orgs are open right now"));
+    // Join-by-code is the only path on this page (owner, 2026-08-27: "there is
+    // no such thing as an open org"), so it is usable on first paint with no
+    // list to wait for.
+    expect(screen.queryByText("No orgs are open right now")).toBeNull();
 
     fireEvent.change(screen.getByLabelText("Team code"), {
       target: { value: "some-code" },

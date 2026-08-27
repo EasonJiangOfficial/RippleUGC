@@ -441,7 +441,14 @@ export function EditingJobsList({
 
   return (
     <div data-testid="editing-jobs">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* ═══ STICKY, BECAUSE THE QUEUE IS LONG ════════════════════════════
+          Owner, 2026-08-27: *"im just imaginging more and more jobs it'll just
+          be a bigg que stacked on top of eachother"*. The filter chips carry
+          the only counts on the page and used to scroll away at about row 8,
+          so the moment the queue got long enough to need filtering, the filter
+          was off-screen. `z-10` clears the cards; the background is the page's
+          own so rows do not show through. */}
+      <div className="sticky top-0 z-10 -mx-1 flex flex-wrap items-center justify-between gap-2 bg-[var(--background)] px-1 py-2">
         <div
           role="tablist"
           aria-label="Filter editing jobs"
@@ -479,7 +486,7 @@ export function EditingJobsList({
 
       <p
         data-testid="editing-jobs-summary"
-        className="mt-2 text-caption text-themed-muted"
+        className="mt-1 text-caption text-themed-muted"
       >
         {yours === 0
           ? "Nothing is waiting on you right now."
@@ -494,7 +501,31 @@ export function EditingJobsList({
           Nothing under {JOB_FILTER_LABEL[filter].toLowerCase()}.
         </p>
       ) : (
-        <ul className="mt-3 space-y-2">
+        /* ═══ TWO COLUMNS FROM `xl` ═══════════════════════════════════════
+           The editor pages no longer cap themselves at 896px (see
+           EditorMarketplaceBoard's root), so a wide screen has the room for
+           two columns — which halves the scroll on exactly the "big queue"
+           the owner is picturing, and uses the width they said was wasted.
+           One column below `xl`, unchanged.
+
+           ⚠️ NO INDEX IN THE `key`, and the container is never remounted
+           between polls. `/editor/jobs` silently refetches every 15s; an
+           index-based key (or a conditionally-swapped container) makes every
+           tick tear down and rebuild the list, which jumps the scroll position
+           out from under whoever is reading it.
+
+           ── Deliberately NOT done here, and why ────────────────────────────
+           · URGENCY GROUP HEADERS. This list is driven by a user-controlled
+             `Sort` (NEEDS_YOU / NEWEST / OLDEST) and none of the three is a
+             deadline sort, so bands would repeat down the page under two of
+             them — a header a card can contradict is worse than no header.
+             The per-card rail below already answers "how urgent is this" at a
+             glance, which is the fact that was actually missing.
+           · CONVERGING THE RAIL ON `URGENCY_EDGE`. `JobRow`'s rail is the FORM
+             half of the STATE encoding (see the comment at its own site), not
+             a clock. Repainting it by deadline would delete the state signal
+             to add one this list already prints in words. */
+        <ul className="mt-3 grid grid-cols-1 gap-2 xl:grid-cols-2">
           {visible.map((row) => (
             <JobRow
               key={row.id}

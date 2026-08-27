@@ -69,6 +69,10 @@ export interface EditorRequestRow {
   id: string;
   creatorUserId: string;
   creatorName: string | null;
+  /** The creator's avatar, so the job card can carry a real byline. Owner,
+   *  2026-08-27: *"it shoudnt say max creator it should have the creator name
+   *  with their profile picture"*. */
+  creatorImage: string | null;
   brandId: string | null;
   campaignId: string | null;
   title: string | null;
@@ -167,7 +171,12 @@ const SELECT = {
   deliveryNote: true,
   reclaimCount: true,
   createdAt: true,
-  creator: { select: { name: true } },
+  // ⚠️ A FIELD WHITELIST, NOT AN `include`. `image` joined `name` on
+  // 2026-08-27 for the job card's byline; it is the SAME CLASS OF FACT as the
+  // name already exposed here — the public identity the creator presents to
+  // the editor they are hiring — and nothing else about the creator crosses
+  // this boundary. Adding a field here is a deliberate act, never a default.
+  creator: { select: { name: true, image: true } },
   // The creator's intended publish instant, one join away via the planner link.
   // A nested `select` (not `include`) so the field whitelist discipline this
   // module's docblock describes still holds across the relation: an editor gets
@@ -199,7 +208,7 @@ type Row = {
   deliveryNote: string | null;
   reclaimCount: number;
   createdAt: Date;
-  creator?: { name: string | null } | null;
+  creator?: { name: string | null; image?: string | null } | null;
   scheduledPost?: { scheduledAt: Date | null } | null;
   _count?: { assets: number } | null;
 };
@@ -209,6 +218,7 @@ function toRow(r: Row, viewerUserId: string): EditorRequestRow {
     id: r.id,
     creatorUserId: r.creatorUserId,
     creatorName: r.creator?.name ?? null,
+    creatorImage: r.creator?.image ?? null,
     brandId: r.brandId,
     campaignId: r.campaignId,
     title: r.title,
