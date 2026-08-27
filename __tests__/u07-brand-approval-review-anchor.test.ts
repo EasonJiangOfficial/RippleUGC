@@ -30,6 +30,8 @@
  * are doubles; the Discord bot is live in a customer's server and is never
  * reached (no ApprovalRecord and no CampaignMessaging row exists in the store).
  */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const store = vi.hoisted(() => ({
@@ -44,7 +46,6 @@ const store = vi.hoisted(() => ({
 }));
 
 const queueAdd = vi.hoisted(() => vi.fn(async (..._a: any[]) => {}));
-const dispatchUltra = vi.hoisted(() => vi.fn(async (_a: any) => ({ ok: true }) as any));
 
 vi.mock("@/lib/prisma", () => {
   const matchWhere = (row: any, where: any) =>
@@ -104,11 +105,22 @@ vi.mock("@/lib/email/outbox", () => ({
   enqueueEmail: async () => ({ outboxId: "ob-1", deduped: false }),
   normaliseEmail: (e: string) => e.trim().toLowerCase(),
 }));
-// The managed-creator dispatch choke point: a THIRD arm of the handler, which
-// owns its own claim in lib/ultra/dispatch.ts (not editable in this unit).
-vi.mock("@/lib/ultra/dispatch", () => ({
-  dispatchUltraPost: (a: any) => dispatchUltra(a),
-}));
+// ⛳ THE THIRD ARM IS GONE, AND THIS MOCK WENT WITH IT.
+//
+// `lib/ultra/dispatch.ts` held `dispatchUltraPost`, a separate choke point that
+// owned its own claim for VA-managed creators. PR #1376 ("Remove the ULTRA plan
+// and the Ultra editor pool", commit 8ad24a334) deleted the whole module; it is
+// absent on `origin/main` too, so this is shipped intent and not merge damage.
+//
+// Mocking a module that no longer exists is INERT — vitest wires the factory to
+// nothing, the spy is never called, and the case that asserted it silently
+// tested the mock instead of the product. Removed rather than kept as decoration.
+//
+// ⚠️ Do NOT read `lib/__tests__/ultra-plan-tier-stays-deleted.test.ts` as saying
+// this module must survive. Its prose ("the managed-service feature area keeps
+// its internal name") predates #1376 and describes the TIER deletion only. The
+// column `ultraScriptDroppedAt` is what that guard actually protects, and it is
+// still here — a physical column rename was the thing judged not worth the risk.
 
 import { handleApprovalDecision } from "@/lib/messaging";
 import { firstUnmetGate, EDIT_GATE } from "@/lib/posts/edit-gates";
@@ -153,8 +165,6 @@ beforeEach(() => {
   store.targets.length = 0;
   store.staleRead = null;
   queueAdd.mockClear();
-  dispatchUltra.mockClear();
-  dispatchUltra.mockImplementation(async () => ({ ok: true }));
   process.env.NEXTAUTH_URL = "https://app.rippleugc.test";
 });
 
@@ -185,19 +195,38 @@ describe("U07 — an authenticated brand APPROVAL anchors the decision to the cu
     ).toBe(EDIT_GATE.BRAND_APPROVAL);
   });
 
-  it("stamps the anchor on the VA-managed dispatch arm too", async () => {
-    seedHeldPost("post-ultra", { user: MANAGED_USER, campaignId: "camp-1" });
-    // Dispatch owns the claim on this arm; stand in for it exactly.
-    dispatchUltra.mockImplementation(async ({ postId }: any) => {
-      Object.assign(store.posts.get(postId), { status: "SCHEDULED", publishJobId: "job-ultra" });
-      return { ok: true };
-    });
+  it("stamps the anchor for a VA-managed creator, now on the ORDINARY arm", async () => {
+    // The property this case has always guarded is that a VA-MANAGED creator is
+    // not a hole in the anchor: their approval must stamp `reviewDecidedVideoId`
+    // exactly like anyone else's, so a later video swap is still caught.
+    //
+    // What changed is only WHICH arm carries it. It used to assert
+    // `dispatchUltraPost` was called; that module was deleted with the Ultra
+    // editor pool (#1376), so a managed creator now takes the same path as
+    // everybody else. The anchor is the product requirement; the arm was an
+    // implementation detail, and asserting a deleted one proved nothing.
+    seedHeldPost("post-managed", { user: MANAGED_USER, campaignId: "camp-1" });
 
-    const res = await handleApprovalDecision("post-ultra", null, "APPROVED", "brand-1", "Acme");
+    const res = await handleApprovalDecision("post-managed", null, "APPROVED", "brand-1", "Acme");
 
     expect(res.success).toBe(true);
-    expect(dispatchUltra).toHaveBeenCalled();
-    expect(store.posts.get("post-ultra").reviewDecidedVideoId).toBe(APPROVED_CUT);
+    const row = store.posts.get("post-managed");
+    expect(row.reviewDecidedVideoId).toBe(APPROVED_CUT);
+    // Same live-publish guarantee the ordinary case above pins, so "managed"
+    // cannot quietly become a state that approves without scheduling.
+    expect(row.status).toBe("SCHEDULED");
+    expect(row.publishJobId).toEqual(expect.any(String));
+    // And the swap-detection predicate still fires off that anchor.
+    expect(
+      row.reviewDecidedVideoId != null && SWAPPED_CUT !== row.reviewDecidedVideoId,
+    ).toBe(true);
+  });
+
+  it("there is no separate managed-creator dispatch arm any more", () => {
+    // The removal, inverted into its own guard: the same pattern this suite uses
+    // elsewhere. If `lib/ultra/dispatch` ever comes back, the case above starts
+    // testing the wrong arm silently, and this fails loudly instead.
+    expect(existsSync(join(process.cwd(), "lib", "ultra", "dispatch.ts"))).toBe(false);
   });
 
   it("refuses the claim outright when the cut was swapped under the read", async () => {

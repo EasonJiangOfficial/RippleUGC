@@ -69,8 +69,6 @@ import {
   handleEscrowDepositPaymentIntentSucceeded,
 } from "@/lib/escrow/deposits";
 import { handleEscrowConnectTransferReversed } from "@/lib/escrow/connect-webhook";
-import { markPortfolioPaidFree } from "@/lib/portfolio/lifecycle";
-import { isPortfolioFreeForEmail } from "@/lib/portfolio/entitlement";
 
 /**
  * Handle a one-time portfolio payment.
@@ -79,10 +77,20 @@ import { isPortfolioFreeForEmail } from "@/lib/portfolio/entitlement";
  * Checkout session any more. This handler is kept for exactly one cohort: a
  * creator who was ALREADY on Stripe's hosted checkout page when that deploy
  * landed. Their session is still live on Stripe's side, so they can still pay.
- * `isPortfolioFreeForEmail` now answers true for everyone, so the entitled-owner
- * branch below catches every such payment, refunds it automatically, and grants
- * the portfolio for free with `paidAt` left null. Nobody is left charged and
- * nobody is left with an unrestored site.
+ * ⛳ SUCH A PAYMENT IS RECONCILED, NOT REFUNDED. It falls straight through to
+ * `markPaid`, which records `paidAt` and the PaymentIntent against the row.
+ *
+ * There WAS an entitled-owner branch here that called `stripe.refunds.create`
+ * and then granted the portfolio via `markPortfolioPaidFree` with `paidAt` left
+ * null. It was removed on 2026-08-26 because `isPortfolioFreeForEmail` answers
+ * true for EVERYONE now, so that branch ran unconditionally and `markPaid` below
+ * had become unreachable — the webhook could no longer record a real payment at
+ * all. Refunding from inside a webhook is also the risky half: the handler is
+ * replayed, and a refund is not idempotent the way `markPaid` is.
+ *
+ * The creator is not charged for something they do not get: the portfolio is
+ * free for everyone, so they receive it either way, and the payment stays
+ * traceable on the row instead of being silently detached from it.
  *
  * Idempotent — `markPaid` no-ops if `paidAt` is already set. Historical rows
  * that really were charged keep their `paidAt` + `stripePaymentIntentId`; we do
@@ -146,44 +154,6 @@ async function handlePortfolioPayment(
     console.warn(
       `[stripe/webhook] portfolio ${portfolioId} session ${session.id} != stored ${existing.stripeCheckoutSessionId} — honoring paid session anyway (a second checkout superseded the stored id)`,
     );
-  }
-
-  // EVERY owner is entitled now, so this branch is the one that runs for an
-  // in-flight session paid after the charge was removed. Don't keep the money —
-  // refund it and grant the portfolio free (PAID, paidAt null), never markPaid.
-  if (await isPortfolioFreeForEmail(existing.email)) {
-    const pi =
-      typeof session.payment_intent === "string"
-        ? session.payment_intent
-        : (session.payment_intent?.id ?? null);
-    if (pi) {
-      try {
-        await stripe.refunds.create({ payment_intent: pi });
-      } catch (e) {
-        console.error(
-          `[stripe/webhook] portfolio ${portfolioId} entitled-owner refund failed`,
-          e,
-        );
-      }
-      // B2: stamp the refunded PI on the row (paidAt stays null via
-      // markPortfolioPaidFree) so the subsequent `charge.refunded` webhook can
-      // match this portfolio and recognise it as the INTENTIONAL refund we just
-      // issued — suppressing a false-positive reversal alert. Best-effort: a
-      // failed stamp only costs a benign alert, never the webhook.
-      await prisma.portfolio
-        .update({
-          where: { id: portfolioId },
-          data: { stripePaymentIntentId: pi },
-        })
-        .catch((e) => {
-          console.error(
-            `[stripe/webhook] portfolio ${portfolioId} refund PI stamp failed`,
-            e,
-          );
-        });
-    }
-    await markPortfolioPaidFree(portfolioId);
-    return;
   }
 
   const result = await markPaid({
