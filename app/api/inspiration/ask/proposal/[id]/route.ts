@@ -41,7 +41,7 @@
  */
 import { NextResponse } from "next/server";
 
-import { requireMaxUser, remainingPostsToday } from "@/lib/plan";
+import { batchGateRemaining, requireMaxUser, remainingPostsToday } from "@/lib/plan";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import {
   readAskProposal,
@@ -125,7 +125,7 @@ export async function GET(
   }
 
   const offer = evaluateBatchPlan(
-    { remainingPostsToday: await remainingPostsToday(userId!) },
+    { remainingPostsToday: batchGateRemaining(await remainingPostsToday(userId!)) },
     // Every proposed row is a row to FILM: no video is attached, so none of
     // them consumes day-cap quota. See the honest note in the docblock.
     proposal.items.map((i) => ({ ref: i.ref, hasVideo: false })),

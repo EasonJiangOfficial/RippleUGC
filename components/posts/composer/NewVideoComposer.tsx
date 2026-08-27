@@ -2792,7 +2792,9 @@ export function NewVideoComposer({
   // `loadEditGate` is itself idempotent (a ref lock), so a re-render of the
   // same step cannot re-fetch.
   useEffect(() => {
-    if (step === "assets") void loadEditGate();
+    // ⬅️ The step id is "clips" (lib/planner/composer-steps.ts); "assets" was
+    // its V2 name. The COMPONENT keeps its name — only the id was renamed.
+    if (step === "clips") void loadEditGate();
   }, [step, loadEditGate]);
 
   // ─── Reference picker ─────────────────────────────────────────────────────
@@ -3854,7 +3856,7 @@ export function NewVideoComposer({
               lib/planner/composer-steps.ts. It blocks ONLY when the toggle and
               the tray disagree; with the toggle off (the default) a creator
               still walks straight past, exactly as before. */}
-          {step === "assets" && (
+          {step === "clips" && (
             <ComposerAssetsStep
               gate={editGate}
               hasReferenceVideo={reference !== null}

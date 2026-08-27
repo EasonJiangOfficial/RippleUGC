@@ -38,11 +38,11 @@ async function handlePost(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
   }
 
   try {
-    const application = await applyToOrg(
-      guard.userId,
-      orgId,
-      parsed.data.message?.length ? parsed.data.message : null,
-    );
+    const application = await applyToOrg({
+      editorUserId: guard.userId,
+      brandId: orgId,
+      note: parsed.data.message?.length ? parsed.data.message : null,
+    });
     return NextResponse.json({ application }, { status: 201 });
   } catch (err) {
     if (isOrgApplicationHttpError(err)) {

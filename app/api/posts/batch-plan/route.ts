@@ -47,7 +47,7 @@ import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { remainingPostsToday } from "@/lib/plan";
+import { batchGateRemaining, remainingPostsToday } from "@/lib/plan";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { PLANNER_OPTIMISTIC_DRAFTS } from "@/lib/feature-flags";
 import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
@@ -281,7 +281,7 @@ export async function POST(req: NextRequest) {
       const offer = evaluateBatchPlan(
         {
           remainingPostsToday: needsDayCap
-            ? await remainingPostsToday(userId!)
+            ? batchGateRemaining(await remainingPostsToday(userId!))
             : null,
         },
         newItems.map((i) => ({ ref: i.ref, hasVideo: Boolean(i.videoId) })),

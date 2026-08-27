@@ -230,7 +230,10 @@ describe("admin manages the editor course", () => {
       teamRole: "OWNER",
       error: null,
     });
-    await listCourses();
+    // GET reads `?kind=` off the request (production), so it takes one.
+    await listCourses(
+      new NextRequest("http://localhost/api/community/courses"),
+    );
     expect(prismaMock.course.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { brandId: CUSTOMER_ORG } }),
     );

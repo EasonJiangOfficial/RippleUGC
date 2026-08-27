@@ -495,6 +495,21 @@ export interface DailyPostAllowance {
  * A missing user is `remaining: 0`, matching `canCreatePost`'s fail-CLOSED
  * `{ allowed: false }` for the same input.
  */
+/**
+ * The batch gate's view of an allowance: how many more fit today, or `null`
+ * when the plan is uncapped.
+ *
+ * `BatchHandoffGate.remainingPostsToday` (lib/planner/batch-handoff.ts) is
+ * `number | null`, and `Infinity` is not `null` — passing the raw
+ * {@link DailyPostAllowance} through, or `remaining` unguarded, is how an
+ * uncapped plan gets quoted a finite cap. One function so the two call sites
+ * (`POST /api/posts/batch-plan`, `GET /api/inspiration/ask/proposal/[id]`)
+ * cannot disagree, and a third cannot get it wrong.
+ */
+export function batchGateRemaining(a: DailyPostAllowance): number | null {
+  return Number.isFinite(a.remaining) ? a.remaining : null;
+}
+
 export async function remainingPostsToday(
   userId: string,
 ): Promise<DailyPostAllowance> {

@@ -177,7 +177,7 @@ describe("③ THE SKIP PATH — the step is finishable without an editor", () =>
     // ticked and the uploader is locked, so OFF + empty, which `canAdvance`
     // treats as agreement. This is the assertion that rules out the dead end.
     expect(
-      canAdvance("assets", {
+      canAdvance("clips", {
         campaignId: "c1",
         videoId: null,
         caption: "",

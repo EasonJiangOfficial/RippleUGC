@@ -1,0 +1,22 @@
+fix(merge): app/api + review/composer call sites catch up to production
+
+- lib/inspiration/ask-proposal.ts: readAskProposal now returns the narrower
+  AskProposalRead. "applying"/"applied" are CLAIM states that live in the
+  separate applied-marker key and only claimAskProposal consults it, so the
+  wide union forced GET /api/inspiration/ask/proposal/[id] to narrow four
+  states to reach the two that can occur.
+- lib/plan.ts: added batchGateRemaining(), the one place a DailyPostAllowance
+  becomes the batch gate's number-or-null. Infinity is not null, so passing
+  `remaining` unguarded quotes an uncapped plan a finite cap. Both call sites
+  (batch-plan route, ask-proposal route) now use it.
+- app/review/harness/dossier/real-data.ts + e2e/visual/fixtures/public-review.ts:
+  approveSpendsCredits added to the PublicReviewView fixtures.
+- components/posts/composer: the composer step id is "clips" on production
+  ("assets" was its V2 name); NewVideoComposer's two comparisons and the
+  lite-editing test's canAdvance call follow it. The COMPONENT keeps its name.
+- app/api/va/creators/[id]/stats: getVaCreatorStats is per (va, creator) now —
+  it was being called with the creator alone, i.e. unscoped.
+- app/api/editor/orgs/[orgId]/apply: applyToOrg takes one params object.
+- Two test call sites: resolveDriveImportFolderId lost its isUltra argument
+  with the tier (the `false` those cases passed IS the current behaviour), and
+  the courses GET reads ?kind= so it needs a request.

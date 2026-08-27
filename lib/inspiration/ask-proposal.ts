@@ -290,6 +290,22 @@ export type AskProposalLookup =
   | { status: "applied"; summary: AskProposalSummary };
 
 /**
+ * What a plain READ can answer: the store has this proposal, or it does not.
+ *
+ * ⛳ NARROWER THAN {@link AskProposalLookup} ON PURPOSE. `applying` / `applied`
+ * are CLAIM states — they live in the separate applied-marker key and only
+ * `claimAskProposal` ever consults it. Returning the wide union from
+ * `readAskProposal` forced its one caller (`GET /api/inspiration/ask/proposal/
+ * [id]`) to narrow four states to reach the two that can actually occur, which
+ * is how the merge left that route destructuring `proposal` off a union that
+ * might not have one.
+ */
+export type AskProposalRead = Extract<
+  AskProposalLookup,
+  { status: "expired" | "pending" }
+>;
+
+/**
  * The one sentence every dead-proposal path says, so a creator who waited too
  * long reads the same thing whichever door they knocked on.
  *
@@ -430,7 +446,7 @@ export async function createAskProposal(input: {
 export async function readAskProposal(
   proposalId: string,
   userId: string,
-): Promise<AskProposalLookup> {
+): Promise<AskProposalRead> {
   try {
     const raw = await sharedRedis().get(key(proposalId));
     if (!raw) return { status: "expired" };

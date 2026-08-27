@@ -20,7 +20,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
-  const { creatorIds, error } = await requireVa();
+  const { vaUserId, creatorIds, error } = await requireVa();
   if (error) return error;
 
   if (!creatorIds.includes(id)) {
@@ -32,7 +32,8 @@ export async function GET(
       where: { id },
       select: { id: true, name: true, email: true },
     }),
-    getVaCreatorStats(id),
+    // Scoped to the ACTING VA — the counts are per (va, creator), not global.
+    getVaCreatorStats(vaUserId!, id),
   ]);
 
   if (!creator) {

@@ -211,8 +211,9 @@ describe("the hazard the backfill exists for is unchanged", () => {
     // the remediation exists stays legible from the route that lost it.
     expect(
       resolveDriveImportFolderId(
+        // ⬅️ The `isUltra` second argument is gone with the tier; the `false`
+        // this case passed IS what the one-argument function now always does.
         { folderId: "raw-inbox-id", rawFolderId: null, readyFolderId: null },
-        false,
       ),
     ).toBe("raw-inbox-id");
     // After the backfill, the same row fail-closes.
@@ -223,7 +224,6 @@ describe("the hazard the backfill exists for is unchanged", () => {
           rawFolderId: "raw-inbox-id",
           readyFolderId: null,
         },
-        false,
       ),
     ).toBeNull();
   });

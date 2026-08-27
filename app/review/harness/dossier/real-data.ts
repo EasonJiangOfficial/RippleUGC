@@ -39,6 +39,9 @@ const LAUNCHPOINT: PublicReviewView = {
   thumbnailUrl: `${CDN}/thumbs/cmr2nzff10000l204x0cbm1ch/dtss5wn5198hwrlhy93uamjm.jpg`,
   submittedFeedback: null,
   reference: null,
+  // Neither of these real posts is on the boosted rail, so Approve costs the
+  // creator nothing. See PublicReviewView#approveSpendsCredits.
+  approveSpendsCredits: false,
 };
 
 /**
@@ -78,6 +81,9 @@ const PHRASLY: PublicReviewView = {
     likeCount: 416,
     commentCount: 7,
   },
+  // Neither of these real posts is on the boosted rail, so Approve costs the
+  // creator nothing. See PublicReviewView#approveSpendsCredits.
+  approveSpendsCredits: false,
 };
 
 /** Every state this candidate can render, keyed by `?state=`. */
