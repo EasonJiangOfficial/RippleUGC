@@ -114,29 +114,16 @@ export interface EditorDashboardResponse {
   revisionDistribution?: WorkspaceDistribution;
 }
 
-/**
- * The wire shape of `GET /api/va/dashboard`.
+/*
+ * TOMBSTONE (2026-08-26): `VaDashboardOverview` + `VaDashboardResponse` — the
+ * wire shape of `GET /api/va/dashboard` — stood here.
  *
- * ⚠️ A V2 TOMBSTONE STOOD HERE claiming these types died with the in-app warmup
- * product on 2026-08-08. They did not: `app/api/va/dashboard/route.ts` still
- * answers with this exact shape and `lib/va/leader-overview.ts` still computes
- * the warmup counters, so removing the contract only cost `VaDashboardView` its
- * types. Auto-warmup is live — do not tombstone these again.
+ * ⚠️ A PREVIOUS TOMBSTONE HERE WAS OVERWRITTEN with "Auto-warmup is live — do
+ * not tombstone these again". That note conflated TWO different things that
+ * share the word. Auto-warmup IS live: the partner's phone farm warms boosted
+ * accounts off-platform. These TYPES were not that — `warmupCompleted` /
+ * `warmupTodayDone` / `warmupTodayTotal` / `completionRate` were counted off
+ * `prisma.warmupTask`, the IN-APP warmup product's table, which the owner
+ * ordered deleted. The route and the model are both gone now.
+ * See lib/posts/warmup-gate.ts.
  */
-export interface VaDashboardOverview {
-  warmupCompleted: number;
-  warmupTodayDone: number;
-  warmupTodayTotal: number;
-  assignedCreators: number;
-  upcomingPosts: number;
-  completionRate: number | null;
-}
-
-export interface VaDashboardResponse {
-  period: WorkspacePeriod;
-  overview: VaDashboardOverview;
-  trend: WorkspaceTrendPoint[];
-  byCreator: WorkspacePersonRow[];
-  todayQueue: WorkspaceQueueBar[];
-  activity: WorkspaceActivityItem[];
-}

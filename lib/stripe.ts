@@ -127,37 +127,28 @@ const LEGACY_LITE_IDS = parseLegacyIds(process.env.STRIPE_PRICE_LEGACY_LITE);
 const LEGACY_PRO_IDS = parseLegacyIds(process.env.STRIPE_PRICE_LEGACY_PRO);
 const LEGACY_MAX_IDS = parseLegacyIds(process.env.STRIPE_PRICE_LEGACY_MAX);
 
-/**
- * VA-warmup ADD-ON price ids (VA product, #172). The add-on is a SEPARATE
- * Stripe subscription bought by an org, distinct from the plan subscription.
- * Env-driven ONLY (no hardcoded ids):
- *   STRIPE_WARMUP_PRICE_ID          (monthly — required to sell the add-on)
- *   STRIPE_WARMUP_YEARLY_PRICE_ID   (yearly — optional)
- *   STRIPE_WARMUP_PRICE_LEGACY      (comma-separated retired ids — optional)
- * Empty-string fallbacks keep types string and never crash at import; a missing
- * id surfaces a clear error in the warmup-checkout route.
+/*
+ * TOMBSTONE (2026-08-26): `WARMUP_ADDON` (STRIPE_WARMUP_PRICE_ID /
+ * STRIPE_WARMUP_YEARLY_PRICE_ID / STRIPE_WARMUP_PRICE_LEGACY) and
+ * `isWarmupPriceId` stood here. They priced the VA-warmup PAID ADD-ON — a
+ * separate Stripe subscription bought per-org, gating `WarmupEntitlement`,
+ * sold from `/api/stripe/warmup-checkout` and routed by the webhook to
+ * activate/deactivate handlers. The whole add-on went with the in-app warmup
+ * product (0 active subscriptions, 0 rows, 0 revenue when it was deleted).
+ * The webhook branch that called `isWarmupPriceId` was already gone — see the
+ * `subscriptionPriceId` tombstone in app/api/stripe/webhook/route.ts — which
+ * left these exports with NO production caller at all.
+ *
+ * ⚠️ Several webhook tests still pass `isWarmupPriceId: () => false` in their
+ * `vi.mock("@/lib/stripe")` factories. That is inert (a factory may name keys
+ * the real module lacks) and is left alone deliberately: those tests are about
+ * plan-price routing, not warmup, and rewriting eight mock factories to prove
+ * a deleted symbol stays deleted is the guard's job, not theirs.
+ *
+ * Warming is now the partner's phone farm, billed WITH the post as one action
+ * on the premium credit rail — no separate subscription. See
+ * lib/posts/warmup-gate.ts and lib/credits/rates.ts.
  */
-export const WARMUP_ADDON = {
-  monthlyPriceId: process.env.STRIPE_WARMUP_PRICE_ID ?? "",
-  yearlyPriceId: process.env.STRIPE_WARMUP_YEARLY_PRICE_ID ?? "",
-} as const;
-
-const LEGACY_WARMUP_IDS = parseLegacyIds(process.env.STRIPE_WARMUP_PRICE_LEGACY);
-
-/**
- * Is this Stripe price id the VA-warmup add-on's price? Used by the webhook to
- * route warmup-subscription events to the entitlement handlers (NEVER to
- * activatePro/deactivatePro, which map plan tiers). An empty env id can never
- * match a real Stripe price ("" is never a live price id).
- */
-export function isWarmupPriceId(priceId: string | null | undefined): boolean {
-  if (!priceId) return false;
-  return (
-    priceId === WARMUP_ADDON.monthlyPriceId ||
-    priceId === WARMUP_ADDON.yearlyPriceId ||
-    LEGACY_WARMUP_IDS.includes(priceId)
-  );
-}
 
 /**
  * Explicit allowlist: is this Stripe price id a self-serve LITE, PRO or MAX

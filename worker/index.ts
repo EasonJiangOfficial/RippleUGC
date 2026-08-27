@@ -269,8 +269,6 @@ import { runWeeklyGoalReminders } from "./weekly-goal-reminders";
 import { runCreatorReminderEmails } from "./creator-reminder-emails";
 import { runDailyDiscordDigest } from "./daily-discord-digest";
 import { runDiscordMemberProvisioningSweep } from "./discord-member-provision";
-import { generateDailyWarmupTasks } from "@/lib/va/warmup-queue";
-import { markMissedWarmupTasks } from "@/lib/va/warmup-missed-sweep";
 import { runBackfillMirrorThumbnails } from "@/scripts/backfill-mirror-thumbnails";
 
 import {
@@ -2575,42 +2573,23 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
   });
 });
 
-// ─── VA daily warmup queue — runs daily at 08:15 UTC ─────────────────────────
-// Generates the day's HUMAN-in-the-loop warmup checklist: one WarmupTask per
-// (assigned creator's IG/TikTok account, UTC day). Idempotent — createMany
-// skipDuplicates against @@unique([connectedAccountId, day]) means a re-run, or
-// a second worker replica winning the cron-lock race, never double-creates.
+// ─── TOMBSTONE (2026-08-26): the VA daily warmup-queue cron lived here ───────
+// `15 8 * * *` under the `warmup` role, cron-locked as "va-warmup-queue". It
+// called `generateDailyWarmupTasks` to mint one `WarmupTask` per (assigned
+// creator's IG/TikTok account, UTC day) — the HUMAN-in-the-loop daily warmup
+// checklist worked off `/va/warmup`. It went with the in-app warmup product;
+// there is no WarmupTask table any more. Warming is the partner's phone farm
+// now: off-platform, no rows here. See lib/posts/warmup-gate.ts.
 //
-// This is a RECONCILER, not an event handler: Discord has no outbound webhook
-// for a member join, and the only push path (the GUILD_MEMBER_ADD gateway
-// event) needs a persistent WebSocket that cannot live on Vercel, would need a
-// new dependency here, would be duplicated across worker replicas, and loses
-// events across a deploy. A sweep is idempotent by construction, self-heals
-// after downtime and detects departures for free — at the cost of up to one
-// tick of latency. Full reasoning in worker/discord-member-provision.ts.
-//
-// Fail-closed: with DISCORD_COMMUNITY_GUILD_ID / DISCORD_COMMUNITY_STAFF_ROLE_IDS
-// unset (their state in EVERY environment today) this is a logged no-op that
-// touches neither Discord nor the database.
-if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
-  void safeWithCronLock("discord-member-provision", 9 * 60 * 1000, async () => {
-    const summary = await runDiscordMemberProvisioningSweep();
-    // Quiet by default: an unconfigured deployment must not print a line every
-    // ten minutes forever, and a tick with nothing to do is not news.
-    if (
-      summary.provisioned > 0 ||
-      summary.failed > 0 ||
-      summary.departed > 0
-    ) {
-      console.log(
-        `[cron] discord provisioning: ${summary.provisioned} provisioned, ` +
-          `${summary.alreadyProvisioned} already, ${summary.failed} failed, ` +
-          `${summary.departed} departed (${summary.seen} member(s) seen)` +
-          (summary.stoppedReason ? ` — stopped: ${summary.stoppedReason}` : ""),
-      );
-    }
-  });
-});
+// ⚠️ WHAT WAS ACTUALLY SITTING HERE, and why this note is longer than a
+// tombstone needs to be: the v2/catchup merge did not leave this slot empty —
+// it pasted a VERBATIM SECOND COPY of the `discord-member-provision` cron
+// under the warmup header above. Two identical `*/10 * * * *` schedules were
+// being registered, both calling `runDiscordMemberProvisioningSweep`. They
+// contend on the same `safeWithCronLock("discord-member-provision")` so the
+// sweep did not actually double-run, but the duplicate is why the cron count
+// in worker/__tests__/cron-nesting.test.ts drifted. The canonical copy is the
+// one ~30 lines above this comment; only the duplicate was removed.
 
 // ─── Alert cleanup cron — runs daily at 03:30 UTC ────────────────────────
 // Prunes old SystemAlert rows according to per-severity TTL + the soft total-

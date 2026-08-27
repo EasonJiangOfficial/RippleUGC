@@ -1,12 +1,19 @@
 /**
  * Per-creator stats for a VA's assigned creator page.
- * MONEY-FREE: warmup counts + account/post counts only.
+ *
+ * MONEY-FREE: account/post counts only.
+ *
+ * TOMBSTONE (2026-08-26): this also returned `warmupTodayDone` /
+ * `warmupTodayTotal`, counted off `prisma.warmupTask` for the current
+ * `warmupDayIndex()`. Both were the in-app warmup product's daily VA checklist
+ * and went with it; what is left — how many accounts the creator has connected
+ * and how many posts they have coming up — is ROSTER data the VA seat needs to
+ * manage its assigned creators, and is unrelated to warming.
+ * See lib/posts/warmup-gate.ts.
  */
 import { prisma } from "@/lib/prisma";
 import { startOfDay } from "date-fns";
-import { warmupDayIndex } from "@/lib/va/warmup-queue";
 
-const COMPLETED_STATUSES = ["DONE", "QA_PASSED"] as const;
 const UPCOMING_STATUSES = [
   "SCHEDULED",
   "PENDING_APPROVAL",
@@ -14,24 +21,17 @@ const UPCOMING_STATUSES = [
 ] as const;
 
 export interface VaCreatorStats {
-  warmupTodayDone: number;
-  warmupTodayTotal: number;
   connectedAccounts: number;
   upcomingPosts: number;
 }
 
 export async function getVaCreatorStats(
-  vaUserId: string,
+  _vaUserId: string,
   creatorUserId: string,
 ): Promise<VaCreatorStats> {
-  const day = warmupDayIndex();
   const todayStart = startOfDay(new Date());
 
-  const [todayTasks, connectedAccounts, upcomingPosts] = await Promise.all([
-    prisma.warmupTask.findMany({
-      where: { vaUserId, day, creatorUserId },
-      select: { status: true },
-    }),
+  const [connectedAccounts, upcomingPosts] = await Promise.all([
     prisma.connectedAccount.count({
       where: { userId: creatorUserId },
     }),
@@ -44,14 +44,5 @@ export async function getVaCreatorStats(
     }),
   ]);
 
-  const warmupTodayDone = todayTasks.filter((t) =>
-    (COMPLETED_STATUSES as readonly string[]).includes(t.status),
-  ).length;
-
-  return {
-    warmupTodayDone,
-    warmupTodayTotal: todayTasks.length,
-    connectedAccounts,
-    upcomingPosts,
-  };
+  return { connectedAccounts, upcomingPosts };
 }

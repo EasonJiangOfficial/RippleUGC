@@ -1,48 +1,46 @@
 "use client";
 
+/**
+ * The VA workspace home tiles + assigned-creator roster.
+ *
+ * TOMBSTONE (2026-08-26): this view was built around the in-app warmup
+ * product. It fetched `/api/va/dashboard` (falling back to
+ * `/api/va/performance`) for `warmupCompleted` / `warmupTodayDone` /
+ * `warmupTodayTotal` / `completionRate`, and rendered a "Warmups done" tile, a
+ * "Today x/y" tile, a completion-rate tile, a "Warmups completed" trend chart,
+ * a "Today's queue" bar pair footered "Open warmup queue" -> `/va/warmup`, and
+ * a recent-warmup activity feed. Every one of those was a `WarmupTask` count.
+ * Both endpoints and the queue page are gone, so the panels would have
+ * rendered zeroes behind a 404.
+ *
+ * The VIEW ITSELF STAYS. What is left is ROSTER data the VA seat needs to
+ * manage the creators assigned to it — who they are, what they have connected,
+ * what they have scheduled — read from `/api/va/creators`, which is unrelated
+ * to warming. `VaShiftCard` also stays: it renders the VA's SHIFT PROFILE,
+ * which shapes the posting grid (`warmupPreMin` / `warmupPostMin` slot
+ * spacing) and is scheduling, not the deleted product.
+ *
+ * Auto-warmup is still a live PRODUCT — the partner's phone farm warms boosted
+ * accounts off-platform. It just has no tasks, counters or queue in this repo.
+ * See lib/posts/warmup-gate.ts.
+ */
+
 import { useCallback, useEffect, useMemo, useState } from "react";
-import dynamic from "next/dynamic";
 import { useSession } from "next-auth/react";
-import {
-  CalendarClock,
-  Flame,
-  Link2,
-  Percent,
-  Users,
-} from "lucide-react";
+import { CalendarClock, Link2, Users } from "lucide-react";
 import { Spinner } from "@/components/ui/Spinner";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { AssignedPersonGrid } from "@/components/workspace/AssignedPersonGrid";
-import type { WorkspacePeriod } from "@/lib/workspace/period";
-import { WorkspacePeriodTabs } from "./WorkspacePeriodTabs";
 import { WorkspaceOverviewTiles } from "./WorkspaceOverviewTiles";
-import { WorkspacePersonBreakdown } from "./WorkspacePersonBreakdown";
-import { WorkspaceActivityFeed } from "./WorkspaceActivityFeed";
-import { WorkspaceQueueBars } from "./WorkspaceQueueBars";
 import { VaShiftCard } from "./VaShiftCard";
-import type { VaDashboardResponse } from "./types";
 import { greeting } from "./format";
 import {
   greetingNameForPreview,
   usePreviewRoleStatus,
 } from "@/lib/org/use-preview-role-status";
 
-const WorkspaceTrendChart = dynamic(
-  () =>
-    import("./WorkspaceTrendChart").then((m) => m.WorkspaceTrendChart),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="surface-card flex h-[280px] items-center justify-center rounded-2xl">
-        <Spinner size="md" />
-      </div>
-    ),
-  },
-);
-
 interface VaAccount {
   id: string;
-  autoWarmup: boolean;
   cookieLinked: boolean;
 }
 
@@ -55,139 +53,51 @@ interface VaCreator {
   upcomingCount: number;
 }
 
-function formatRate(rate: number | null | undefined): string {
-  if (rate == null || !Number.isFinite(rate)) return "—";
-  return `${Math.round(rate * 100)}%`;
-}
-
-export interface VaDashboardViewProps {
-  initialData?: VaDashboardResponse | null;
-}
-
-export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
+export function VaDashboardView() {
   const { data: session } = useSession();
-  const [period, setPeriod] = useState<WorkspacePeriod>("30d");
-  const [dashboard, setDashboard] = useState<VaDashboardResponse | null>(initialData);
   const [creators, setCreators] = useState<VaCreator[] | null>(null);
-  const [loading, setLoading] = useState(!initialData);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [dashRes, creatorsRes] = await Promise.all([
-        fetch(`/api/va/dashboard?period=${period}`),
-        fetch("/api/va/creators"),
-      ]);
-
-      let dash: VaDashboardResponse | null = null;
-      if (dashRes.ok) {
-        dash = (await dashRes.json()) as VaDashboardResponse;
-      } else if (dashRes.status !== 404) {
-        throw new Error(`Dashboard failed (${dashRes.status})`);
-      }
-
-      if (!creatorsRes.ok) throw new Error(`Failed to load creators (${creatorsRes.status})`);
-      const creatorsData = (await creatorsRes.json()) as { creators?: VaCreator[] };
-      const creatorList = creatorsData.creators ?? [];
-
-      if (!dash) {
-        const perfRes = await fetch(`/api/va/performance?period=${period}`);
-        if (!perfRes.ok) throw new Error(`Failed to load performance (${perfRes.status})`);
-        const perfData = (await perfRes.json()) as {
-          performance?: {
-            warmupCompleted: number;
-            warmupTodayTotal: number;
-            warmupTodayDone: number;
-            assignedCreators: number;
-          };
-        };
-        const p = perfData.performance;
-        const todayTotal = p?.warmupTodayTotal ?? 0;
-        const todayDone = p?.warmupTodayDone ?? 0;
-        dash = {
-          period,
-          overview: {
-            warmupCompleted: p?.warmupCompleted ?? 0,
-            warmupTodayDone: todayDone,
-            warmupTodayTotal: todayTotal,
-            assignedCreators: p?.assignedCreators ?? creatorList.length,
-            upcomingPosts: creatorList.reduce((n, c) => n + c.upcomingCount, 0),
-            completionRate: todayTotal > 0 ? todayDone / todayTotal : null,
-          },
-          trend: [],
-          byCreator: creatorList.map((c) => ({
-            id: c.id,
-            name: c.name,
-            email: c.email,
-            image: c.image,
-            count: c.accounts.length,
-            href: `/va/${c.id}`,
-          })),
-          // Progress, not status: what is done takes the accent and what is
-          // left takes the neutral rung. Green/amber read as pass/warn on a
-          // queue where "remaining" is simply the rest of the day.
-          todayQueue: [
-            { label: "Done", count: todayDone, colorClass: "bg-[var(--color-primary)]" },
-            {
-              label: "Remaining",
-              count: Math.max(0, todayTotal - todayDone),
-              colorClass: "bg-[var(--surface-hover)]",
-            },
-          ],
-          activity: [],
-        };
-      }
-
-      setDashboard(dash);
-      setCreators(creatorList);
+      const res = await fetch("/api/va/creators");
+      if (!res.ok) throw new Error(`Failed to load creators (${res.status})`);
+      const data = (await res.json()) as { creators?: VaCreator[] };
+      setCreators(data.creators ?? []);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong");
     } finally {
       setLoading(false);
     }
-  }, [period]);
+  }, []);
 
   useEffect(() => {
-    if (initialData) return;
     void load();
-  }, [load, initialData]);
+  }, [load]);
 
   const overviewTiles = useMemo(() => {
-    const o = dashboard?.overview;
-    const todayTotal = o?.warmupTodayTotal ?? 0;
-    const todayDone = o?.warmupTodayDone ?? 0;
+    const rows = creators ?? [];
     return [
+      { label: "Assigned", value: rows.length, icon: Users },
       {
-        label: "Warmups done",
-        value: o?.warmupCompleted ?? 0,
-        icon: Flame,
+        label: "Connected accounts",
+        value: rows.reduce((n, c) => n + c.accounts.length, 0),
+        icon: Link2,
       },
-      {
-        label: "Today",
-        value: todayTotal > 0 ? `${todayDone}/${todayTotal}` : "—",
-        icon: Flame,
-      },
-      { label: "Assigned", value: o?.assignedCreators ?? 0, icon: Users },
       {
         label: "Upcoming posts",
-        value: o?.upcomingPosts ?? 0,
+        value: rows.reduce((n, c) => n + c.upcomingCount, 0),
         icon: CalendarClock,
       },
-      {
-        label: "Completion rate",
-        value: formatRate(o?.completionRate ?? null),
-        icon: Percent,
-        colorClass: "text-[var(--color-success)]",
-      },
     ];
-  }, [dashboard]);
+  }, [creators]);
 
   const people = useMemo(
     () =>
       (creators ?? []).map((c) => {
-        const warmupOn = c.accounts.filter((a) => a.autoWarmup).length;
         const linked = c.accounts.filter((a) => a.cookieLinked).length;
         return {
           id: c.id,
@@ -197,16 +107,19 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
           href: `/va/${c.id}`,
           stats: [
             { label: "connected accounts", value: c.accounts.length, icon: Link2 },
-            { label: "upcoming posts", value: c.upcomingCount, icon: CalendarClock },
-            ...(warmupOn > 0
-              ? [{ label: "on auto-warmup", value: warmupOn, icon: Flame }]
-              : []),
+            {
+              label: "upcoming posts",
+              value: c.upcomingCount,
+              icon: CalendarClock,
+            },
             ...(linked < c.accounts.length && c.accounts.length > 0
-              ? [{
-                  label: "need cookie link",
-                  value: c.accounts.length - linked,
-                  icon: Link2,
-                }]
+              ? [
+                  {
+                    label: "need cookie link",
+                    value: c.accounts.length - linked,
+                    icon: Link2,
+                  },
+                ]
               : []),
           ],
         };
@@ -228,7 +141,7 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
     );
   }
 
-  if (loading && !dashboard) {
+  if (loading && !creators) {
     return (
       <div className="flex min-h-[40vh] items-center justify-center">
         <Spinner />
@@ -240,39 +153,12 @@ export function VaDashboardView({ initialData = null }: VaDashboardViewProps) {
     <div className="space-y-6">
       <PageHeader
         title={`${greeting()}, ${displayName.split(" ")[0]}`}
-        description="Warmup progress and creator assignments for today."
-        actions={<WorkspacePeriodTabs value={period} onChange={setPeriod} />}
+        description="Your creator assignments for today."
       />
 
-      <WorkspaceOverviewTiles tiles={overviewTiles} loading={loading} columns={6} />
+      <WorkspaceOverviewTiles tiles={overviewTiles} loading={loading} columns={3} />
 
       <VaShiftCard />
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <WorkspaceTrendChart
-          data={dashboard?.trend ?? []}
-          label="Warmups completed"
-          color="var(--chart-1)"
-          loading={loading}
-        />
-        <WorkspacePersonBreakdown
-          title="By creator"
-          rows={dashboard?.byCreator ?? []}
-          loading={loading}
-          emptyMessage="No assigned creators yet"
-        />
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <WorkspaceQueueBars
-          title="Today's queue"
-          bars={dashboard?.todayQueue ?? []}
-          loading={loading}
-          footerHref="/va/warmup"
-          footerLabel="Open warmup queue"
-        />
-        <WorkspaceActivityFeed items={dashboard?.activity ?? []} loading={loading} />
-      </div>
 
       <div>
         <h2 className="text-body-sm mb-4 text-themed">Your creators</h2>
