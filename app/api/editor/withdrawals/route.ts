@@ -229,6 +229,10 @@ async function postHandler(req: Request) {
       // it" must be visible rather than silent. The editor's request is
       // committed either way — this is diagnostics, not a status they act on.
       ownerPingedOnDiscord: notified.discordPinged,
+      // The NON-PII nudge in the editor's own channel (owner 2026-08-27:
+      // *"ping me in their discord chanel"*). Diagnostics, like the two above —
+      // the request is committed whether or not any of the three landed.
+      editorChannelPinged: notified.editorChannelPinged,
       ...summaryBody(summary),
     },
     { status: 201 },

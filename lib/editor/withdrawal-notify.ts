@@ -53,10 +53,30 @@
  * that an operator names explicitly, with NO default and NO fallback. All of
  * that lives in `lib/discord/owner-alert.ts`; this file only decides WHEN.
  *
+ * ═══ AND A SECOND, NON-PII PING IN THE EDITOR'S OWN CHANNEL (2026-08-27) ═══
+ * Owner: *"when the editor hits request _____ it should ping me in their
+ * discord chanel and show their paypal email to pay them out"*.
+ *
+ * ⛔ THE SPLIT, AND WHY IT IS A SPLIT. The PayPal address stays in the
+ * owner-only channel, exactly where it is. What goes into the EDITOR'S OWN
+ * channel is the fact and the amount and nothing else — because the owner does
+ * not need the address in that room to act: `/paid`
+ * (lib/discord/commands/paid.ts) already settles the request from inside that
+ * very channel, and it resolves the editor FROM the channel. The alternative —
+ * relaxing `memberVisibleReason` in lib/discord/owner-alert.ts so the PII ping
+ * could target a member channel — puts a real payout address one wrong
+ * userId→channelId resolution away from a stranger's room, for information the
+ * owner does not need there. Not worth it. That guard is untouched.
+ *
+ * ⚠️ A BRAND-NEW EDITOR HAS NO CHANNEL YET (`provisionedAt` is null until the
+ * next 10-minute sweep). Then this ping is SKIPPED, reported, and nothing else
+ * changes: the owner-channel ping and the email have already fired.
+ *
  * ⚠️ NOTHING IN THIS FILE MOVES MONEY, and it imports no payout rail.
  */
 import { enqueueEmail } from "@/lib/email/outbox";
 import { pingOwnerAboutWithdrawal } from "@/lib/discord/owner-alert";
+import { postToUserChannel } from "@/lib/discord/user-channel";
 import { adminRecipients } from "@/lib/admin-recipients";
 import { notifyAdminsInApp } from "@/lib/notify-admins";
 import { createNotification } from "@/lib/notification-service";
@@ -97,6 +117,32 @@ export interface NotifyOwnerOfWithdrawalResult {
   readonly discordPinged: boolean;
   /** Present when `discordPinged` is false — why not. */
   readonly discordReason?: string;
+  /**
+   * Whether the NON-PII nudge landed in the editor's OWN channel. A third
+   * independent path, reported for the same reason the other two are.
+   */
+  readonly editorChannelPinged: boolean;
+  /** Present when `editorChannelPinged` is false — why not. */
+  readonly editorChannelReason?: string;
+}
+
+/**
+ * The editor-channel message. PURE and exported so a test can assert what is in
+ * it — and, more to the point, assert what is NOT.
+ *
+ * ⛔ NO PAYPAL ADDRESS, NO EMAIL. This room is readable by the editor. The
+ * amount and the request id are facts the editor already knows (they typed the
+ * first and own the second), and the owner needs both to run `/paid` here.
+ */
+export function buildEditorChannelWithdrawalNudge(input: {
+  amountCredits: string;
+  requestId: string;
+}): string {
+  return (
+    `**Withdrawal request**: $${input.amountCredits}.\n` +
+    "Run `/paid` in this channel to settle it.\n" +
+    `Request: \`${input.requestId.replace(/[^A-Za-z0-9_-]/g, "")}\``
+  );
 }
 
 /**
@@ -131,6 +177,8 @@ export async function notifyOwnerOfWithdrawalRequest(
       // just be a second copy of a log line he cannot act on.
       discordPinged: false,
       discordReason: "DESTINATION_UNREADABLE",
+      editorChannelPinged: false,
+      editorChannelReason: "DESTINATION_UNREADABLE",
     };
   }
 
@@ -138,7 +186,7 @@ export async function notifyOwnerOfWithdrawalRequest(
   // (see lib/discord/owner-alert.ts) and never blocks the email: they are
   // independent paths to the same owner, and one being misconfigured must not
   // cost him the other.
-  const [recipients, discord] = await Promise.all([
+  const [recipients, discord, editorChannel] = await Promise.all([
     adminRecipients().catch(() => [] as string[]),
     pingOwnerAboutWithdrawal({
       requestId: input.requestId,
@@ -150,10 +198,30 @@ export async function notifyOwnerOfWithdrawalRequest(
       amountCents: input.amountCents,
       amountCredits: formatCredits(input.amountCents),
     }),
+    // ⛔ NO PII. See the header's split. Never throws; a missing channel is a
+    // reported skip, never a failed withdrawal.
+    postToUserChannel(
+      input.editorUserId,
+      buildEditorChannelWithdrawalNudge({
+        amountCredits: formatCredits(input.amountCents),
+        requestId: input.requestId,
+      }),
+      // Same idempotency nonce as the owner ping: a re-send of the same request
+      // is rejected by Discord itself, not merely unlikely.
+      input.requestId,
+    ),
   ]);
-  const discordOutcome = discord.sent
-    ? { discordPinged: true as const }
-    : { discordPinged: false as const, discordReason: discord.reason };
+  const discordOutcome = {
+    ...(discord.sent
+      ? { discordPinged: true as const }
+      : { discordPinged: false as const, discordReason: discord.reason }),
+    ...(editorChannel.sent
+      ? { editorChannelPinged: true as const }
+      : {
+          editorChannelPinged: false as const,
+          editorChannelReason: editorChannel.reason,
+        }),
+  };
 
   // The in-app notification is raised regardless of the email outcome — it is
   // the fallback signal when no recipient address resolves. Best-effort by
