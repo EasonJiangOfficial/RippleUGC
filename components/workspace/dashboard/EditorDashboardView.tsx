@@ -123,7 +123,7 @@ function ReleaseStatCard({ stats }: { stats: EditorReleaseStats }) {
       data-decided={stats.decided}
       className="surface-card flex flex-col gap-1 p-4 sm:max-w-md"
     >
-      <p className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-themed-dim">
+      <p className="flex items-center gap-2 font-mono text-micro uppercase text-themed-muted">
         <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         Handed back ({windowLabel})
       </p>
@@ -142,7 +142,7 @@ function ReleaseStatCard({ stats }: { stats: EditorReleaseStats }) {
           </p>
         </>
       )}
-      <p className="text-xs text-themed-dim">
+      <p className="text-caption text-themed-dim">
         This one card always covers the {windowLabel}. It does not follow the
         period selector above.
       </p>
@@ -369,7 +369,7 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
           <h1 className="text-heading-3 text-themed">
             {greeting()}, {displayName.split(" ")[0]}
           </h1>
-          <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
+          <p className="mt-1 text-body-sm text-themed-muted">
             Your editing workspace: throughput and queue at a glance.
           </p>
         </div>
