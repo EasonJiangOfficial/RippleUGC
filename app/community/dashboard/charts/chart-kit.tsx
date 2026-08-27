@@ -690,12 +690,29 @@ interface SegmentedGroupProps<T extends string> {
  * Calendar/Bars switch, and the Campaigns views/earnings re-sort), each with
  * its own `surface-secondary p-0.5` tray and a `shadow-sm` active chip.
  *
- * V2.1: the same control `ui/Tabs variant="segmented"` renders — Klein fill on
- * the active segment, a load-bearing `--border-strong` frame, radius 0, micro
- * mono caps, no shadow. It is deliberately NOT built on `ui/Tabs`: these are
- * toggle BUTTONS (`role="group"` + `aria-pressed`), not a tablist switching
- * panels, and two of the three need the `disabled` dim that `ui/Tabs` has no
- * prop for. See the unit report for that primitive gap.
+ * ⚠️ THE 2026-08-26 CATCH-UP MERGE REGRESSED THIS, AND THIS RESTORES IT.
+ * Generalising the three copies into one control was right; taking the V2.1
+ * draft's LOOK with it was not. `origin/main`'s `WindowToggle` — the control
+ * this replaced, and still the reference — renders the tray:
+ *
+ *     flex items-center gap-1 rounded-lg surface-secondary p-0.5
+ *     active:  bg-[var(--surface)] text-themed shadow-sm
+ *     idle:    text-themed-muted hover:text-themed
+ *
+ * The merge brought the V2.1 draft instead: a `--border-strong` frame,
+ * hairline `divide-x`, radius 0, and the active segment filled with saturated
+ * Klein. That is the same drift the owner reported on /campaigns/[id], and
+ * production has since settled the question in two other places —
+ * `SegmentedTabs` in components/dashboard/RangeControls.tsx (#1460) and
+ * `AdminSegmented` in app/admin/components/AdminPrimitives.tsx (#1437) both
+ * render the tray. A filter is not the one chromatic action on a view.
+ *
+ * Production's classes are restored verbatim; only `text-xs` becomes the named
+ * `text-control` role (same 12px) that `typography-hierarchy` polices.
+ *
+ * Still deliberately NOT built on `ui/Tabs`: these are toggle BUTTONS
+ * (`role="group"` + `aria-pressed`), not a tablist switching panels, and two
+ * of the three need the `disabled` dim `ui/Tabs` has no prop for.
  */
 export function SegmentedGroup<T extends string>({
   label,
@@ -709,7 +726,7 @@ export function SegmentedGroup<T extends string>({
     <div
       role="group"
       aria-label={label}
-      className={`inline-flex divide-x divide-[var(--border-strong)] border border-[var(--border-strong)] transition-opacity duration-state ease-state ${
+      className={`inline-flex items-center gap-1 rounded-lg surface-secondary p-0.5 transition-opacity duration-state ease-state ${
         disabled ? "pointer-events-none opacity-60" : ""
       } ${className}`}
     >
@@ -722,9 +739,9 @@ export function SegmentedGroup<T extends string>({
             type="button"
             aria-pressed={active}
             onClick={() => onChange(o.value)}
-            className={`nums inline-flex items-center gap-1.5 px-3.5 py-1.5 text-control transition-colors duration-state ease-state ${
+            className={`nums inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-control font-medium transition-colors duration-state ease-state focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] ${
               active
-                ? "bg-[var(--accent-fill)] text-[var(--accent-fill-label)]"
+                ? "bg-[var(--surface)] text-themed shadow-sm"
                 : "text-themed-muted hover:text-themed"
             }`}
           >

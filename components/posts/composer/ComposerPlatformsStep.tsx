@@ -144,7 +144,7 @@ export function PlatformsStep({
           scoped, so this step is purely "which accounts". */}
       {accounts.length === 0 ? (
         <div className="rounded-xl border border-dashed border-themed px-4 py-8 text-center">
-          <p className="text-sm text-themed-muted">
+          <p className="text-body-sm text-themed-muted">
             {/* ⛳ "NO DEAL PICKED" IS A DIFFERENT FACT from "no accounts", and
                 the fix is different too, so it gets its own sentence and no
                 Connect button. Offering "Connect an account" to someone whose
@@ -186,7 +186,7 @@ export function PlatformsStep({
               {groups.length > 1 && (
                 <p
                   data-testid={`composer-account-group-${group.id || "none"}`}
-                  className="px-1 text-xs font-medium uppercase tracking-wide text-themed-dim"
+                  className="px-1 font-mono text-micro uppercase text-themed-dim"
                 >
                   {group.name ?? "No UGC deal"}
                 </p>
@@ -207,13 +207,13 @@ export function PlatformsStep({
               >
                 <PlatformGlyph platform={a.platform} />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium text-themed">
+                  <span className="block truncate text-body-sm font-medium text-themed">
                     {formatHandle(a.username)}
                   </span>
                   {/* ⚠️ NO DEAL ON THE ROW ANY MORE — it is the heading above.
                       Printing it on every row was the thing that made the list
                       hard to read in the first place. */}
-                  <span className="block truncate text-xs capitalize text-themed-dim">
+                  <span className="block truncate text-caption capitalize text-themed-dim">
                     {a.platform.toLowerCase()}
                   </span>
                 </span>
@@ -242,10 +242,10 @@ export function PlatformsStep({
             >
               <PlatformGlyph platform={a.platform} />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium text-themed">
+                <span className="block truncate text-body-sm font-medium text-themed">
                   {formatHandle(a.username)}
                 </span>
-                <span className="block text-xs text-themed-dim">
+                <span className="block text-caption text-themed-dim">
                   Needs reconnect before it can publish
                 </span>
               </span>
@@ -276,7 +276,7 @@ export function PlatformsStep({
             type="button"
             onClick={onToggleAdvanced}
             aria-expanded={advancedOpen}
-            className="flex w-full items-center gap-2 rounded-xl px-4 py-3 text-left text-sm font-medium text-themed transition-colors hover:bg-[var(--surface-hover)]"
+            className="flex w-full items-center gap-2 rounded-xl px-4 py-3 text-left text-body-sm font-medium text-themed transition-colors hover:bg-[var(--surface-hover)]"
           >
             <span className="flex-1">Advanced settings</span>
             <ChevronDown

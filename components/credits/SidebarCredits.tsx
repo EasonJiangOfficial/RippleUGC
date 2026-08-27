@@ -47,6 +47,29 @@
  * mount re-reads. What NEITHER may do is render a 0: the fail-zero lie tells a
  * creator with a full balance that they cannot post.
  *
+ * ═══ IT IS CHROME, SO IT SITS BELOW THE NAV — NOT ABOVE IT ════════════════
+ * Owner, 2026-08-26, on the rail: *"looks too chunky"*. It was: a 17px mono
+ * figure at font-medium, a full-bleed square saturated-blue meter, a 15px blue
+ * text link, and four raw pixel sizes (10/11/15/17) that belonged to no scale.
+ * Nothing in the rail around it is that loud, so a passive status readout
+ * out-ranked the navigation it hangs under.
+ *
+ * Every size here now comes from the rail's OWN vocabulary, read off
+ * components/layout/Sidebar.tsx rather than invented:
+ *   • nav rows and the account name — `text-control` (1160, 1633)
+ *   • card headings, meta and inline links — `text-label` (1382, 1414, 1443)
+ *   • the inline blue link, verbatim — `text-label font-medium
+ *     text-[var(--color-primary)] … hover:opacity-80` (1394)
+ *   • the initials chip — `text-micro` (1625)
+ * So the figure drops 17px→`text-control`, level with a nav row, and keeps its
+ * rank through INK (full `text-themed` against muted neighbours) rather than
+ * through size. That is the Linear discipline the redesign is built on.
+ *
+ * The meter keeps production's `h-1` geometry (components/portfolio/
+ * FormStepper.tsx:290) and gains the `rounded-full` track and fill that
+ * components/community/LessonAttachmentSlot.tsx:90 uses — which is what stops
+ * a 100%-filled bar reading as a slab in a 240px rail.
+ *
  * ═══ FROZEN IS NOT A SHORTFALL ═════════════════════════════════════════════
  * A frozen account gets the danger treatment and NO top-up button, matching
  * CreditBalanceCard: money does not lift an operator freeze, so selling credits
@@ -72,7 +95,7 @@ export interface SidebarCreditsProps {
 
 /** Shared frame: a hairline rule separating the readout from the nav above. */
 const FRAME = "border-t border-[var(--hairline)]";
-const LABEL = "text-[11px] font-semibold text-themed-dim";
+const LABEL = "text-label font-medium text-themed-dim";
 
 export function SidebarCredits({
   balance: provided,
@@ -90,7 +113,7 @@ export function SidebarCredits({
     <Link
       href="/credits"
       data-testid="sidebar-credits-topup"
-      className="mt-2 flex items-center gap-1 text-body-sm font-medium text-[var(--link)] transition-colors duration-state ease-state hover:underline"
+      className="mt-2 flex items-center gap-1 text-label font-medium text-[var(--color-primary)] transition-colors duration-state ease-state hover:opacity-80"
     >
       <Plus className="h-3 w-3 shrink-0" aria-hidden="true" />
       Get more credits
@@ -119,7 +142,7 @@ export function SidebarCredits({
       <div className={cn(FRAME, "px-4 py-3")} data-testid="sidebar-credits">
         <span className={LABEL}>Credits</span>
         <p
-          className="mt-1.5 font-mono text-[15px] leading-none text-themed"
+          className="mt-1.5 font-mono text-control leading-none text-themed"
           data-testid="sidebar-credits-amount"
         >
           Unlimited
@@ -132,11 +155,11 @@ export function SidebarCredits({
             role: there is no max to announce, so a screen reader gets the
             "Unlimited" text above instead of a meaningless 100%. */}
         <div
-          className="mt-2 h-1 w-full overflow-hidden bg-[var(--surface-hover)]"
+          className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[var(--surface-hover)]"
           aria-hidden="true"
           data-testid="sidebar-credits-meter-unlimited"
         >
-          <div className="h-full w-full bg-[var(--link)]" />
+          <div className="h-full w-full rounded-full bg-[var(--link)]" />
         </div>
         {topUpButton}
       </div>
@@ -196,7 +219,7 @@ export function SidebarCredits({
           aria-hidden="true"
         />
         <span
-          className="font-mono text-[10px] leading-none nums text-themed-muted"
+          className="font-mono text-micro leading-none nums text-themed-muted"
           data-testid="sidebar-credits-amount"
         >
           {balance.balanceCredits}
@@ -225,13 +248,13 @@ export function SidebarCredits({
 
       <div className="mt-1.5 flex items-baseline justify-between gap-2">
         <p
-          className="font-mono text-[17px] font-medium leading-none nums text-themed"
+          className="font-mono text-control leading-none nums text-themed"
           data-testid="sidebar-credits-amount"
         >
           {credits(balance.balanceCredits)}
         </p>
         {allotment && (
-          <span className="font-mono text-[11px] leading-none nums text-themed-dim">
+          <span className="font-mono text-label leading-none nums text-themed-dim">
             / {allotment}
           </span>
         )}
@@ -239,7 +262,7 @@ export function SidebarCredits({
 
       {allotment && (
         <div
-          className="mt-2 h-1 w-full overflow-hidden bg-[var(--surface-hover)]"
+          className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[var(--surface-hover)]"
           role="progressbar"
           aria-valuemin={0}
           aria-valuemax={allotment}
@@ -248,7 +271,7 @@ export function SidebarCredits({
           data-testid="sidebar-credits-meter"
         >
           <div
-            className="h-full transition-[width] duration-state ease-state"
+            className="h-full rounded-full transition-[width] duration-state ease-state"
             style={{ width: `${filled}%`, background: tone }}
           />
         </div>
@@ -258,7 +281,7 @@ export function SidebarCredits({
           account still needs to know the prices it will face when the hold
           lifts, and this is a price list, not an offer to sell. */}
       <p
-        className="mt-2 font-mono text-[11px] leading-none nums text-themed-dim"
+        className="mt-2 font-mono text-label leading-none nums text-themed-dim"
         data-testid="sidebar-credits-costs"
       >
         <span aria-hidden="true">{costs}</span>
@@ -266,7 +289,7 @@ export function SidebarCredits({
       </p>
 
       {frozen ? (
-        <p className="mt-2 text-body-sm text-themed-muted">
+        <p className="mt-2 text-label text-themed-muted">
           Nothing can be scheduled while this account is on hold.
         </p>
       ) : (

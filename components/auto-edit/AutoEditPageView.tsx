@@ -306,12 +306,12 @@ export function AutoEditPageView({
               text was eaten in the server render, while jsdom kept it, so the
               unit test passed and only the screenshot caught it. A single string
               cannot lose a space. */}
-          <p className="text-sm text-themed leading-relaxed">
+          <p className="text-body-sm text-themed leading-relaxed">
             {`Editor requests are on Pro and Max. Having an editor cut a video costs ${gate.requiredCredits} credits, and your plan doesn't include credits — so nothing can be sent from here yet. Planning and posting your own videos carries on as normal.`}
           </p>
           <a
             href="/pricing"
-            className="mt-3 inline-block text-xs font-medium text-[var(--link)] hover:text-[var(--color-primary-hover)]"
+            className="mt-3 inline-block text-caption font-medium text-[var(--link)] hover:text-[var(--color-primary-hover)]"
           >
             See plans
           </a>
@@ -323,7 +323,7 @@ export function AutoEditPageView({
   return (
     <div className="mx-auto max-w-3xl px-4 py-8" data-testid="auto-edit-page">
       <h1 className="text-heading-3 font-semibold text-themed">Editing</h1>
-      <p className="mt-1 text-sm text-themed-muted">
+      <p className="mt-1 text-body-sm text-themed-muted">
         Every video you have sent to a Ripple editor: what they are working on,
         what has come back, and what needs you.
       </p>
@@ -335,7 +335,7 @@ export function AutoEditPageView({
             type="button"
             onClick={() => setTab(t)}
             data-testid={`auto-edit-tab-${t}`}
-            className={`rounded-lg px-4 py-1.5 text-xs font-medium transition-colors ${
+            className={`rounded-lg px-4 py-1.5 text-caption font-medium transition-colors ${
               tab === t
                 ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
                 : "text-themed-muted hover:text-themed"
@@ -423,7 +423,7 @@ function CreatorCancelDialog({
   return (
     <Modal isOpen onClose={onClose} title="Withdraw this request?">
       <div className="flex flex-col gap-5">
-        <p className="text-sm leading-relaxed text-themed-muted">
+        <p className="text-body-sm leading-relaxed text-themed-muted">
           <span className="font-medium text-themed">{title}</span> will be
           withdrawn and any credits it is holding go back to your balance.
           Telling us why is optional: both buttons below withdraw it. Close
@@ -431,13 +431,13 @@ function CreatorCancelDialog({
         </p>
 
         <fieldset className="flex flex-col gap-2">
-          <legend className="mb-2 text-xs font-medium uppercase tracking-wide text-themed-dim">
+          <legend className="mb-2 font-mono text-micro uppercase text-themed-dim">
             Why? (optional)
           </legend>
           {CREATOR_CANCEL_REASONS.map((opt) => (
             <label
               key={opt.code}
-              className={`flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2 text-sm transition-colors ${
+              className={`flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2 text-body-sm transition-colors ${
                 code === opt.code
                   ? "border-[var(--color-primary)] text-themed"
                   : "border-themed text-themed-muted hover:text-themed"
@@ -464,11 +464,11 @@ function CreatorCancelDialog({
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <label
               htmlFor="creator-cancel-note"
-              className="text-xs font-medium uppercase tracking-wide text-themed-dim"
+              className="font-mono text-micro uppercase text-themed-dim"
             >
               {noteRequired ? "Tell us what happened (required)" : "Anything to add? (optional)"}
             </label>
-            <span className="text-xs tabular-nums text-themed-dim">
+            <span className="text-caption tabular-nums text-themed-dim">
               {note.length}/{EDIT_REQUEST_ISSUE_NOTE_MAX}
             </span>
           </div>
@@ -479,7 +479,7 @@ function CreatorCancelDialog({
             maxLength={EDIT_REQUEST_ISSUE_NOTE_MAX}
             onChange={(e) => setNote(e.target.value)}
             data-testid="creator-cancel-note"
-            className="glass-input w-full resize-none px-3 py-2 text-sm"
+            className="glass-input w-full resize-none px-3 py-2 text-body-sm"
           />
         </div>
 

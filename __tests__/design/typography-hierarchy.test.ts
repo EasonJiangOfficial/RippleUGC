@@ -45,10 +45,15 @@ const SCAN_ROOTS = ["app", "components"];
  * caps run (`font-mono text-micro uppercase`) on a quiet non-interactive
  * column label, which is the CORRECT V2 idiom and not a control at all. The
  * stale-entry case below is what forced the removal.
+ *
+ * CreatorsViewToggle came off 2026-08-26 too, and the list is now EMPTY. Its
+ * `font-mono text-micro uppercase` was the V2.1 draft segmented look that the
+ * catch-up merge put back over production's tray; restoring production's
+ * `capitalize` cells took the caps with it. Again the stale-entry case forced
+ * the removal. Do not re-add: an entry here may never be added to make a red
+ * test green.
  */
-const CONTROL_CAPS_ALLOWLIST = new Set<string>([
-  "components/org/CreatorsViewToggle.tsx",
-]);
+const CONTROL_CAPS_ALLOWLIST = new Set<string>([]);
 
 /**
  * `uppercase` on the hex INPUT normalises the user's typed value (#aabbcc ->

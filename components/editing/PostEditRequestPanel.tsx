@@ -235,7 +235,7 @@ export function PostEditRequestPanel({
 
   return (
     <div data-testid="post-edit-request">
-      <label className="block text-xs font-medium text-themed-dim mb-1.5">
+      <label className="block text-caption font-medium text-themed-dim mb-1.5">
         Editor request
       </label>
 
@@ -287,12 +287,12 @@ export function PostEditRequestPanel({
               there but is PRESERVED in jsdom, so a unit test passes while the
               shipped page is wrong. Caught by a screenshot on the sibling copy
               in ComposerAssetsStep; fixed identically here. */}
-          <p className="text-sm text-themed leading-relaxed">
+          <p className="text-body-sm text-themed leading-relaxed">
             {`Having an editor cut this costs ${gate.requiredCredits} credits, and your plan doesn't include credits. Planning and posting this video yourself carries on as normal.`}
           </p>
           <a
             href="/pricing"
-            className="mt-2 inline-block text-xs font-medium text-[var(--link)] hover:text-[var(--color-primary-hover)]"
+            className="mt-2 inline-block text-caption font-medium text-[var(--link)] hover:text-[var(--color-primary-hover)]"
           >
             See plans
           </a>
@@ -395,7 +395,7 @@ export function PostEditRequestPanel({
                 <button
                   type="button"
                   onClick={() => setComposerOpen(false)}
-                  className="text-xs text-themed-dim hover:text-themed"
+                  className="text-caption text-themed-dim hover:text-themed"
                 >
                   Cancel
                 </button>
@@ -406,7 +406,7 @@ export function PostEditRequestPanel({
                     is left afterwards. Q8: never rendered for a non-metered
                     plan, which is why it stays inside the same guard. */}
                 {gate?.creditMetered && (
-                  <span className="ml-auto text-xs text-themed-dim">
+                  <span className="ml-auto text-caption text-themed-dim">
                     {credits(gate.balanceCredits)} left
                   </span>
                 )}
@@ -438,7 +438,7 @@ function PlannerRemakeForm({
         type="button"
         onClick={() => setOpen(true)}
         data-testid="post-edit-request-open-remake"
-        className="mt-3 text-xs font-medium text-[var(--link)] hover:underline"
+        className="mt-3 text-caption font-medium text-[var(--link)] hover:underline"
       >
         Ask for changes
       </button>
@@ -459,9 +459,9 @@ function PlannerRemakeForm({
         onChange={(e) => setNote(e.target.value)}
         rows={4}
         data-testid="post-edit-request-remake-note"
-        className="w-full border border-[var(--hairline)] bg-transparent p-2 text-sm text-themed focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-primary)]"
+        className="w-full border border-[var(--hairline)] bg-transparent p-2 text-body-sm text-themed focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-primary)]"
       />
-      <p className="mt-1 text-xs text-themed-dim">
+      <p className="mt-1 text-caption text-themed-dim">
         Revisions are free, and there is no limit on how many you can ask for.
       </p>
       <div className="mt-2 flex items-center gap-2">
@@ -480,7 +480,7 @@ function PlannerRemakeForm({
         <button
           type="button"
           onClick={() => setOpen(false)}
-          className="text-xs text-themed-dim hover:text-themed"
+          className="text-caption text-themed-dim hover:text-themed"
         >
           Cancel
         </button>
@@ -534,9 +534,9 @@ function RequestState({
           {meta.label}
         </span>
       </div>
-      <p className="text-sm text-themed leading-relaxed">{meta.note(request)}</p>
+      <p className="text-body-sm text-themed leading-relaxed">{meta.note(request)}</p>
 
-      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-themed-dim">
+      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-themed-dim">
         <span>{credits(request.assets.length, "ingredient")}</span>
         {request.state === "AVAILABLE" && (
           <span className="inline-flex items-center gap-1">
@@ -563,7 +563,7 @@ function RequestState({
           delivery existed but not what was in it. */}
       {request.deliveryNote && (
         <p
-          className="mt-3 border-l-2 border-themed pl-3 text-sm text-themed-muted italic"
+          className="mt-3 border-l-2 border-themed pl-3 text-body-sm text-themed-muted italic"
           data-testid="post-edit-request-delivery-note"
         >
           {request.deliveryNote}
@@ -578,7 +578,7 @@ function RequestState({
       <a
         href="/auto-edit"
         data-testid="post-edit-request-view-deliveries"
-        className="mt-3 inline-block text-xs font-medium text-[var(--link)] hover:text-[var(--color-primary-hover)]"
+        className="mt-3 inline-block text-caption font-medium text-[var(--link)] hover:text-[var(--color-primary-hover)]"
       >
         View all your deliveries →
       </a>
@@ -600,14 +600,14 @@ function RequestState({
             onClick={onWithdraw}
             disabled={busy}
             data-testid="post-edit-request-withdraw"
-            className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-themed-dim hover:text-[var(--color-danger)] disabled:opacity-50"
+            className="mt-3 inline-flex items-center gap-1.5 text-caption font-medium text-themed-dim hover:text-[var(--color-danger)] disabled:opacity-50"
           >
             <Trash2 className="w-3.5 h-3.5" />
             Withdraw and refund
           </button>
         ) : !canMutate ? (
           <span
-            className="mt-3 block text-xs text-themed-dim"
+            className="mt-3 block text-caption text-themed-dim"
             data-testid="post-edit-request-withdraw-readonly"
           >
             {VIEWING_READONLY}
@@ -621,7 +621,7 @@ function RequestState({
           this row's own — there is nothing for the creator to choose. */}
       {landedHere && (
         <p
-          className="mt-3 text-sm text-[var(--color-success)]"
+          className="mt-3 text-body-sm text-[var(--color-success)]"
           data-testid="post-edit-request-landed"
         >
           The editor&apos;s cut is on this post.
@@ -640,7 +640,7 @@ function RequestState({
               Put the finished cut on this post
             </Button>
             {!campaignId && (
-              <p className="mt-2 text-xs text-themed-dim">
+              <p className="mt-2 text-caption text-themed-dim">
                 Pick a UGC Deal for this post first: it decides where the video
                 publishes.
               </p>
@@ -648,7 +648,7 @@ function RequestState({
           </div>
         ) : (
           <span
-            className="mt-3 block text-xs text-themed-dim"
+            className="mt-3 block text-caption text-themed-dim"
             data-testid="post-edit-request-add-readonly"
           >
             You are viewing this account, so you cannot put this cut on the post.
@@ -664,7 +664,7 @@ function RequestState({
           />
         ) : (
           <span
-            className="mt-3 block text-xs text-themed-dim"
+            className="mt-3 block text-caption text-themed-dim"
             data-testid="post-edit-request-remake-readonly"
           >
             You are viewing this account, so you cannot ask for changes.
@@ -676,7 +676,7 @@ function RequestState({
         !request.addedScheduledPostId &&
         postHasVideo && (
           <p
-            className="mt-3 text-xs text-themed-dim"
+            className="mt-3 text-caption text-themed-dim"
             data-testid="post-edit-request-video-occupied"
           >
             This post already has a video, so the editor&apos;s cut was not put

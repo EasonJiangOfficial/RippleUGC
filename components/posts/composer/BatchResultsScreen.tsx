@@ -81,7 +81,7 @@ export function BatchResultsScreen({
         </h2>
         <p
           data-testid="batch-summary"
-          className="mt-1 text-sm text-themed-muted"
+          className="mt-1 text-body-sm text-themed-muted"
         >
           {running ? `${outcomes.length} of ${items.length} done.` : summaryLine}
         </p>

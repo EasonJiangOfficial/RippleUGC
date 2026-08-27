@@ -69,9 +69,9 @@ export function LateChoiceCard({
       className="mt-3 border border-themed p-3"
       data-testid="late-choice-card"
     >
-      <p className="text-sm font-medium text-themed">{LATE_CHOICE_COPY.heading}</p>
-      <p className="mt-1 text-sm text-themed-muted">{LATE_CHOICE_COPY.note}</p>
-      <p className="mt-1 text-xs text-themed-dim">
+      <p className="text-body-sm font-medium text-themed">{LATE_CHOICE_COPY.heading}</p>
+      <p className="mt-1 text-body-sm text-themed-muted">{LATE_CHOICE_COPY.note}</p>
+      <p className="mt-1 text-caption text-themed-dim">
         {lateChoiceIgnoredNote(deliveryDeadlineAt)}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
@@ -93,8 +93,8 @@ export function LateChoiceCard({
           {LATE_CHOICE_COPY.refund.label}
         </Button>
       </div>
-      <p className="mt-2 text-xs text-themed-dim">{LATE_CHOICE_COPY.repool.note}</p>
-      <p className="text-xs text-themed-dim">{LATE_CHOICE_COPY.refund.note}</p>
+      <p className="mt-2 text-caption text-themed-dim">{LATE_CHOICE_COPY.repool.note}</p>
+      <p className="text-caption text-themed-dim">{LATE_CHOICE_COPY.refund.note}</p>
     </div>
   );
 }
