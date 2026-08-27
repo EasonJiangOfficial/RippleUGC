@@ -19,6 +19,17 @@ vi.mock("@/lib/editor/editing-access", () => ({
   resolveSendClipsAccess: (...args: unknown[]) => mockResolveSendClips(...args),
 }));
 
+// The route reads the day allowance as a NUMBER for the batch hand-off (see the
+// `remainingPostsToday` comment on the route). It is a REAL `lib/plan` call
+// with prisma reads of its own, and this file's prisma stub carries only
+// `user.findUnique`, so it is stubbed here rather than left to crash on a plan
+// it was never given. Its VALUE is not this file's subject.
+const mockRemainingPostsToday = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/plan", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/plan")>()),
+  remainingPostsToday: (...args: unknown[]) => mockRemainingPostsToday(...args),
+}));
+
 import { GET } from "../route";
 
 beforeEach(() => {
@@ -26,6 +37,11 @@ beforeEach(() => {
   mockRequireSession.mockResolvedValue({ userId: "c1", error: null });
   mockFindUnique.mockResolvedValue({ role: "CREATOR" });
   mockGetRoster.mockResolvedValue({ orgs: [] });
+  mockRemainingPostsToday.mockResolvedValue({
+    limit: 3,
+    usedToday: 0,
+    remaining: 3,
+  });
   mockResolveSendClips.mockResolvedValue({
     allowed: false,
     hasAssignedEditor: false,

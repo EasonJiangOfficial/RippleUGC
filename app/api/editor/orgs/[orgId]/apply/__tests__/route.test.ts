@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   getServerSession: vi.fn(),
   findFirst: vi.fn(),
   findMany: vi.fn(),
+  seatFindMany: vi.fn(),
   applyToOrg: vi.fn(),
 }));
 
@@ -18,7 +19,16 @@ vi.mock("next-auth", () => ({ getServerSession: mocks.getServerSession }));
 vi.mock("@/lib/auth", () => ({ authOptions: { providers: [] } }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    brandTeamMember: { findFirst: mocks.findFirst },
+    // `requireEditor` resolves EVERY editor seat with ONE `findMany` (multi-seat
+    // support) rather than the single `findFirst` this file was written
+    // against. `seatFindMany` DERIVES the seat list from the same `findFirst`
+    // value each case already sets, so every case still expresses exactly the
+    // seat it always did: `null` stays a genuine non-editor, a seat stays a
+    // seat. See the beforeEach.
+    brandTeamMember: {
+      findFirst: mocks.findFirst,
+      findMany: mocks.seatFindMany,
+    },
     editorAssignment: { findMany: mocks.findMany },
   },
 }));
@@ -42,6 +52,24 @@ function req(body?: unknown) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // One seat, shaped as `requireEditor` selects it. `platform-org` is the
+  // Ripple pool seat the cases already name; every other id is a real org, and
+  // that distinction is what `hasOrgRelationship` reads.
+  mocks.seatFindMany.mockImplementation(async () => {
+    const seat = (await mocks.findFirst()) as
+      | { brandId: string; role: string }
+      | null
+      | undefined;
+    return seat
+      ? [
+          {
+            brandId: seat.brandId,
+            role: seat.role,
+            brand: { isPlatformOrg: seat.brandId === "platform-org" },
+          },
+        ]
+      : [];
+  });
 });
 
 describe("POST /api/editor/orgs/[orgId]/apply", () => {
@@ -77,7 +105,11 @@ describe("POST /api/editor/orgs/[orgId]/apply", () => {
 
     expect(res.status).toBe(201);
     expect(body.application.status).toBe("PENDING");
-    expect(mocks.applyToOrg).toHaveBeenCalledWith("editor-1", "org-1", "hi");
+    expect(mocks.applyToOrg).toHaveBeenCalledWith({
+      editorUserId: "editor-1",
+      brandId: "org-1",
+      note: "hi",
+    });
   });
 
   it("treats a missing body as an empty apply (message optional)", async () => {
@@ -94,7 +126,11 @@ describe("POST /api/editor/orgs/[orgId]/apply", () => {
 
     const res = await POST(req(undefined), ctx);
     expect(res.status).toBe(201);
-    expect(mocks.applyToOrg).toHaveBeenCalledWith("editor-1", "org-1", null);
+    expect(mocks.applyToOrg).toHaveBeenCalledWith({
+      editorUserId: "editor-1",
+      brandId: "org-1",
+      note: null,
+    });
   });
 
   it("maps already_member from the lib layer to 409", async () => {
