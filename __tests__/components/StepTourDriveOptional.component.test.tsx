@@ -77,7 +77,7 @@ function renderTour() {
 /** Visit every panel and return the union of all text the creator can read. */
 function allPanelText(): string {
   let text = "";
-  for (const title of ["Your campaign page", "The Auto Poster", "Google Drive", "Finances"]) {
+  for (const title of ["Your UGC deal page", "The Auto Poster", "Google Drive", "Finances"]) {
     fireEvent.click(screen.getByRole("button", { name: title }));
     text += " " + (document.body.textContent ?? "");
   }
@@ -144,7 +144,7 @@ describe("StepTour — Drive is optional, and the tour never says otherwise", ()
     fireEvent.click(screen.getByRole("button", { name: /^Next/ }));
     expect(screen.getByRole("heading", { name: "Finances", level: 3 })).toBeInTheDocument();
     // Finances is the LAST panel, so the wizard can be completed from here.
-    expect(screen.getByRole("button", { name: /Go to your campaign/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Go to your UGC deal/ })).toBeInTheDocument();
     expect(openSpy).not.toHaveBeenCalled();
   });
 

@@ -74,36 +74,16 @@ describe("emptyStatusRowAriaLabel", () => {
   });
 });
 
-describe("date-section naming (FLAT planner)", () => {
-  // RE-POINTED (V2 epic catch-up, 2026-08-10): these cases pinned "Add new
-  // post in …", the copy this control carried in the epic. Production #1278
-  // renamed it to "Add row" on the owner's own words ("what happened to add
-  // row button … it was there in previous versions of ripple"), and that
-  // rename is what merged in. The copy moved; the RULE these cases exist for —
-  // the flat view names the DATE section, the phase view falls back to the
-  // phase — is unchanged and still asserted in both directions.
-  it("names the DATE section when one is supplied, not the phase", () => {
-    // The flat planner groups by date and never shows a creative phase, so
-    // "Add row in Not started section" would name something the user cannot
-    // see. The row still lands in NOT_STARTED — only the label changes.
-    expect(emptyStatusRowAriaLabel("NOT_STARTED", "Up next")).toBe(
-      "Add row in Up next section",
-    );
-    expect(emptyStatusRowAriaLabel("NOT_STARTED", "This week")).toBe(
-      "Add row in This week section",
-    );
-  });
-
-  it("falls back to the phase label when no section is supplied", () => {
-    // The phase-grouped view passes no section and must be unchanged.
-    expect(emptyStatusRowAriaLabel("FILMING")).toBe(
-      "Add row in Filming section",
-    );
-    expect(emptyStatusRowAriaLabel("FILMING", undefined)).toBe(
-      "Add row in Filming section",
-    );
-  });
-});
+/*
+ * REMOVED (V2 catch-up merge): a `date-section naming (FLAT planner)` describe
+ * that asserted the SAME two rules as `emptyStatusRowAriaLabel` above — the
+ * flat view names the DATE section, the phase view falls back to the phase —
+ * but against the superseded "Add row in …" copy. The owner retired that word
+ * on 2026-08-23 ("no one knows what a row is"), which this file pins in both
+ * directions, so keeping the epic's copy made the file assert "Add row" and
+ * "never say row" at once. No coverage was lost: every case it held is
+ * asserted above, verbatim, with the current copy.
+ */
 
 describe("THE FLAT PLANNER RENDERS A QUICK-ADD AT ALL", () => {
   /**
