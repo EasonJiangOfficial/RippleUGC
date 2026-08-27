@@ -46,6 +46,10 @@ import { loadEffectivePlan } from "@/lib/credits/effective-plan";
 import { writeScheduledPostToHandoffSheet } from "@/lib/sheets/handoff-writer";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { sendApprovalDecisionEmail } from "@/lib/email/approval-decision";
+import {
+  isPostingPaused,
+  POSTING_PAUSED_MESSAGE,
+} from "@/lib/posting/maintenance";
 import * as discord from "./discord";
 import * as slack from "./slack";
 import { normalizeRejectReason } from "./decision";
@@ -584,6 +588,21 @@ export async function handleApprovalDecision(
       newScheduledAt = scheduledTimePassed
         ? new Date(Date.now() + APPROVAL_PUBLISH_BUFFER_MS)
         : null;
+    }
+
+    // POSTING MAINTENANCE MODE: refuse an APPROVE before the atomic
+    // PENDING_APPROVAL → SCHEDULED claim. The post stays PENDING_APPROVAL and
+    // fully decidable — nothing is cancelled, rejected or lost — so the brand
+    // simply approves again once posting is back on. Every caller surfaces
+    // `error` to the user (the approve routes map it to a 4xx `{error}`), so
+    // this is a legible refusal, not a silent no-op. REJECT is unaffected.
+    //
+    // ⚠️ RESTORED IN THE V2 MERGE. The merge took the branch side of this
+    // function, which predates the maintenance switch, so a brand approve
+    // minted a publish job while posting was paused. Pinned by
+    // lib/posting/__tests__/maintenance.test.ts.
+    if (isPostingPaused()) {
+      return { success: false, error: POSTING_PAUSED_MESSAGE };
     }
 
     // ⛳ V2 DESTINATION SEAM (spec Q4) — BYPASS SITE 4 of 4, CLOSED.

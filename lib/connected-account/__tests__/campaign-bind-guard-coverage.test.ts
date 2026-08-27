@@ -49,6 +49,14 @@ const JUSTIFIED_WITHOUT_GUARD: Record<string, string> = {
   "lib/remove-creator.ts":
     "Operator removes the creator wholesale. Same reasoning as campaign-delete: the " +
     "owning side is going away, and this is not a creator-reachable path.",
+  "lib/accounts/retire-superseded.ts":
+    "Not a re-point and not a detach. On a reconnect it CARRIES THE SAME campaign " +
+    "forward from a superseded row to its survivor — same user, same normalized " +
+    "@handle — and only when `survivor.campaignId` is null, so it can adopt an " +
+    "orphaned link but can never move an account onto a DIFFERENT campaign or off " +
+    "one. The retirement write itself stamps `disconnectedAt` ONLY and deliberately " +
+    "leaves `campaignId` in place (clearing it was a real money bug, 2026-08-20: " +
+    "both pay paths scope the earnings basis by `connectedAccount.campaign.brandId`).",
   "lib/campaign/attach-wizard-accounts.ts":
     "Structurally out of reach. It only ever writes onto the REPLICA the join wizard " +
     "just created (masterCampaignId non-null ⇒ campaignConnectMode returns " +

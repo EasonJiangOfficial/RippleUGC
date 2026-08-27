@@ -643,6 +643,33 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/webhooks/sapient/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/webhooks/slack/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/webhooks/wise/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+
+  // ── ADDED IN THE V2 MERGE (the tree gained 25 routes) ────────────────────
+  "app/api/admin/discord-health/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
+  "app/api/admin/discord-trending-feed/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
+  "app/api/admin/discord-trending-feed/retry/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/admin/edit-request-escalations/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
+  "app/api/admin/edit-request-escalations/[id]/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/admin/edit-requests/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
+  "app/api/admin/editor-earnings/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
+  "app/api/admin/editor-tax-forms/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
+  "app/api/admin/editor-withdrawals/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
+  "app/api/discord/auto-edit-gate/route.ts": "exempt: session-user's OWN auto-edit gate (requireSession self-scope; not resolveActingUserId)", // GET reads assertAutoEditingAllowed for the SESSION user id only (no id in path or query); carries no connected-account or platform-post data
+  "app/api/editor/orgs/[orgId]/apply/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/editor/payout-account/route.ts": "exempt: editor role surface (middleware-confined; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
+  "app/api/editor/requests/route.ts": "exempt: editor role surface (middleware-confined; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
+  "app/api/editor/requests/[id]/assets/route.ts": "exempt: editor role surface (middleware-confined; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
+  "app/api/editor/requests/[id]/claim/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/editor/requests/[id]/deliver/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/editor/requests/[id]/escalate/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/editor/requests/[id]/performance/route.ts": "exempt: editor role surface (middleware-confined; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
+  "app/api/editor/requests/[id]/release/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/editor/requests/[id]/upload-url/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/editor/tax-form/route.ts": "exempt: editor role surface (middleware-confined; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
+  "app/api/editor/tax-form/upload-url/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/org/editor-applications/[id]/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/stripe/warmup-checkout/route.ts": "mutation-only (middleware-blocked)", // ⚠️ RESURRECTED BY THE V2 MERGE. This is the warmup paid add-on's Stripe checkout, one of the SIXTEEN entries the tombstone at the top of this file says came out with the in-app warmup product. It is classified here only so this bijection is not blocked; the route itself should be DELETED, not kept. See lib/posts/warmup-gate.ts.
+  "app/api/va/dashboard/route.ts": "exempt: VA role surface (middleware-confined; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
 };
 
 /** The three fixed (non-"exempt") class literals, for the sentinel's validity check. */
