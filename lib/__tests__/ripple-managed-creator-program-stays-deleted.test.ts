@@ -161,12 +161,34 @@ describe("the Ripple-operated managed-creator program stays deleted", () => {
     ).toBe(false);
   });
 
-  it("the global pool-mint sweep is gone but its per-creator sibling is kept", () => {
-    const src = readFileSync(at("lib/editor/pool-mint.ts"), "utf8");
-    expect(src).not.toMatch(/export\s+async\s+function\s+mintPoolTasksForOpenUltraRows/);
-    // The per-creator mint is wired into the shared Drive tick via
-    // lib/editor/raw-footage-signal.ts, which serves the LIVE editing
-    // marketplace. Removing it is a separate, larger decision.
-    expect(src).toMatch(/export\s+async\s+function\s+mintOpenUltraRowsForCreator/);
+  // ⚠️ WIDENED (merge repair). This used to read lib/editor/pool-mint.ts and
+  // assert only the GLOBAL sweep was gone while the per-creator sibling
+  // (`mintOpenUltraRowsForCreator`, reached from lib/editor/raw-footage-signal.ts)
+  // stayed. PR #1376 ("Remove the ULTRA plan and the Ultra editor pool") then
+  // took the LARGER decision that comment deferred: both files are gone, and so
+  // is lib/ultra/. The owner's standing ruling is that no ULTRA surface may come
+  // back, so the assertion is now that the whole mint stays deleted — which is
+  // strictly stronger than what it replaced, not weaker.
+  it.each([
+    "lib/editor/pool-mint.ts",
+    "lib/editor/raw-footage-signal.ts",
+    "lib/ultra/dispatch.ts",
+  ])("%s stays deleted (#1376 removed the Ultra editor pool)", (rel) => {
+    expect(
+      existsSync(at(rel)),
+      `${rel} came back. The Ultra plan and the Ultra editor pool were removed in ` +
+        `#1376 and the owner's ruling is that no ULTRA surface returns.`,
+    ).toBe(false);
+  });
+
+  it("no source file still exports the Ultra pool mint", () => {
+    // The path guard above only catches the ORIGINAL filenames; this catches the
+    // same functions reappearing under a new name.
+    for (const rel of ["lib/editor/pool-eligibility.ts"]) {
+      const src = readFileSync(at(rel), "utf8");
+      expect(src).not.toMatch(
+        /export\s+async\s+function\s+mint(PoolTasksForOpenUltraRows|OpenUltraRowsForCreator)/,
+      );
+    }
   });
 });
