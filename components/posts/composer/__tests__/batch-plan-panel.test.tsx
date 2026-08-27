@@ -120,7 +120,7 @@ function renderPanel(
 
 /** Stage `n` files through the real input, exactly as the browser would. */
 function stage(n: number) {
-  const input = screen.getByTestId("batch-plan-file-input") as HTMLInputElement;
+  const input = screen.getByTestId("batch-file-input") as HTMLInputElement;
   fireEvent.change(input, {
     target: { files: Array.from({ length: n }, (_, i) => videoFile(`clip-${i + 1}.mp4`)) },
   });
@@ -140,13 +140,13 @@ describe("⛳ the whole batch is refused as ONE thing, before any upload starts"
     // question the creator never asked and hide the rule that refused it.
     expect(screen.getByText("51 videos staged.")).toBeTruthy();
 
-    const refusals = screen.getAllByTestId("batch-plan-blocked");
+    const refusals = screen.getAllByTestId("batch-blocked");
     expect(refusals).toHaveLength(1);
     expect(refusals[0].textContent).toContain("at most 50");
     expect(refusals[0].textContent).toContain("Take out 1");
 
     expect(
-      (screen.getByTestId("batch-plan-continue") as HTMLButtonElement).disabled,
+      (screen.getByTestId("batch-continue") as HTMLButtonElement).disabled,
     ).toBe(true);
     // ⛳ NOT ONE BYTE MOVED.
     expect(realUpload).not.toHaveBeenCalled();
@@ -162,11 +162,11 @@ describe("⛳ the whole batch is refused as ONE thing, before any upload starts"
       />,
     );
     stage(2);
-    expect(screen.getByTestId("batch-plan-blocked").textContent).toContain(
+    expect(screen.getByTestId("batch-blocked").textContent).toContain(
       "Checking how many you can plan today",
     );
     expect(
-      (screen.getByTestId("batch-plan-continue") as HTMLButtonElement).disabled,
+      (screen.getByTestId("batch-continue") as HTMLButtonElement).disabled,
     ).toBe(true);
   });
 });
@@ -177,7 +177,7 @@ describe("⛳ the day cap refuses the batch with a shortfall", () => {
     renderPanel({ remainingPostsToday: 2 });
     stage(5);
 
-    const refusals = screen.getAllByTestId("batch-plan-blocked");
+    const refusals = screen.getAllByTestId("batch-blocked");
     expect(refusals).toHaveLength(1);
     const text = refusals[0].textContent ?? "";
     expect(text).toContain("You can post 2 more videos today");
@@ -191,9 +191,9 @@ describe("⛳ the day cap refuses the batch with a shortfall", () => {
   it("a batch that fits is not refused", () => {
     renderPanel({ remainingPostsToday: 5 });
     stage(5);
-    expect(screen.queryByTestId("batch-plan-blocked")).toBeNull();
+    expect(screen.queryByTestId("batch-blocked")).toBeNull();
     expect(
-      (screen.getByTestId("batch-plan-continue") as HTMLButtonElement).disabled,
+      (screen.getByTestId("batch-continue") as HTMLButtonElement).disabled,
     ).toBe(false);
   });
 });
@@ -203,7 +203,7 @@ describe("⛳ the review step shows the times spreadSchedule returns", () => {
   it("every row's time is the one the real function produces", () => {
     renderPanel();
     stage(3);
-    fireEvent.click(screen.getByTestId("batch-plan-continue"));
+    fireEvent.click(screen.getByTestId("batch-continue"));
 
     fireEvent.change(screen.getByTestId("start-at"), {
       target: { value: "2026-09-01T09:00" },
@@ -272,7 +272,7 @@ describe("⛳ a retry reuses the SAME batchRunId", () => {
     });
 
     stage(2);
-    fireEvent.click(screen.getByTestId("batch-plan-continue"));
+    fireEvent.click(screen.getByTestId("batch-continue"));
     fireEvent.click(screen.getByTestId("batch-plan-run"));
 
     const retryButton = await screen.findByTestId("batch-plan-retry");
@@ -329,7 +329,7 @@ describe("⛳ a retry reuses the SAME batchRunId", () => {
     });
 
     stage(1);
-    fireEvent.click(screen.getByTestId("batch-plan-continue"));
+    fireEvent.click(screen.getByTestId("batch-continue"));
     fireEvent.click(screen.getByTestId("batch-plan-run"));
     await waitFor(() => expect(runIds).toHaveLength(1));
 
