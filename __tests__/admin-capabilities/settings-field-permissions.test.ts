@@ -40,8 +40,10 @@ vi.mock("@/lib/site-settings", () => ({
 const upsert = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/prisma", () => ({ prisma: { siteSettings: { upsert } } }));
 
+import fs from "node:fs";
+import path from "node:path";
 import { NextRequest } from "next/server";
-import { PATCH, patchSchema } from "@/app/api/admin/settings/route";
+import { PATCH } from "@/app/api/admin/settings/route";
 import {
   SETTINGS_FIELD_GRANT,
   stripUnpermittedSettings,
@@ -68,8 +70,26 @@ beforeEach(() => {
   }));
 });
 
-/** The keys `patchSchema` actually accepts, read off the schema itself. */
-const SCHEMA_KEYS = Object.keys(patchSchema.shape);
+/**
+ * The keys `patchSchema` actually accepts, read off the schema DECLARATION.
+ *
+ * Source-parsed rather than imported because a Next `route.ts` may not carry a
+ * named export that is not an HTTP verb — exporting the schema turns
+ * `npx tsc --noEmit` red as soon as a dev server compiles the route
+ * (app/__tests__/page-module-export-surface.test.ts). The property that matters
+ * is unchanged: a field added to the schema and not classified is a red test.
+ */
+const SCHEMA_KEYS = (() => {
+  const src = fs.readFileSync(
+    path.join(process.cwd(), "app/api/admin/settings/route.ts"),
+    "utf8",
+  );
+  const start = src.indexOf("const patchSchema = z.object({");
+  expect(start, "patchSchema declaration moved or was renamed").toBeGreaterThan(-1);
+  const body = src.slice(start, src.indexOf("\n});", start));
+  // Top-level keys only: two-space indent inside the z.object literal.
+  return [...body.matchAll(/^ {2}([A-Za-z_][A-Za-z0-9_]*):/gm)].map((m) => m[1]);
+})();
 
 describe("the field map is TOTAL over the schema", () => {
   it("a NEW setting is a red test until it is classified", () => {

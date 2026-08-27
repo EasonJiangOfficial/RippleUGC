@@ -157,6 +157,26 @@ describe("THE CREATOR SIDE was never confined, and the join step is reachable", 
   });
 });
 
+/**
+ * ⚠️ FORWARD-MERGE REPAIR (origin/main, 2026-08-27), and NOT a weakening.
+ *
+ * main added a Safe-Browsing guard that answers every `/api/oauth/**` request
+ * that is not mid-flow with a bare text/plain 404, and it runs BEFORE the
+ * editor/VA role wall (see __tests__/oauth-callback-crawler-guard.test.ts). So
+ * an oauth path that used to be refused with 403 is now refused with 404 —
+ * a STRICTER answer, since it tells a crawler nothing at all.
+ *
+ * The property this file exists for is "still refused", so oauth paths accept
+ * either status and every other API path still has to be exactly 403.
+ */
+function expectApiRefused(status: number | undefined, path: string) {
+  if (path.startsWith("/api/oauth/")) {
+    expect([403, 404], path).toContain(status);
+  } else {
+    expect(status, path).toBe(403);
+  }
+}
+
 describe("THE EXEMPTION IS EXACTLY TWO GET ROUTES — everything else stays closed", () => {
   for (const token of [
     { name: "editor", value: EDITOR_TOKEN, home: "/editor" },
@@ -167,7 +187,7 @@ describe("THE EXEMPTION IS EXACTLY TWO GET ROUTES — everything else stays clos
         mockGetToken.mockResolvedValue(token.value);
         const res = await middleware(reqFor(path, method));
         if (path.startsWith("/api/")) {
-          expect(res?.status).toBe(403);
+          expectApiRefused(res?.status, path);
         } else {
           expect(res?.headers.get("location") ?? "").toContain(token.home);
         }
@@ -182,7 +202,7 @@ describe("THE EXEMPTION IS EXACTLY TWO GET ROUTES — everything else stays clos
     for (const path of LINK_ROUTES) {
       for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
         const res = await middleware(reqFor(path, method));
-        expect(res?.status, `${method} ${path}`).toBe(403);
+        expectApiRefused(res?.status, path);
       }
     }
   });

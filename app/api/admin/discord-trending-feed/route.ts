@@ -27,7 +27,9 @@
  *           this row's `enabled` value — see worker/trending-drops.ts's
  *           kill-switch check.
  *
- * Auth: requireAdmin("settings.security") — same gate as every sibling app/api/admin/* route,
+ * Auth: requireAdmin("settings.security") — this posts content into third-party
+ * Discord servers under Ripple's bot, so it sits behind the security action of
+ * the Settings surface rather than the page grant,
  * NOT requireBrandSession (this is not an org-scoped surface).
  */
 import { NextRequest, NextResponse } from "next/server";

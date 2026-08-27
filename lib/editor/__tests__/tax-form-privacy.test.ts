@@ -233,7 +233,17 @@ describe("⛔ the ONE exit has exactly ONE caller, and it is admin-gated and log
     const code = stripComments(
       readFileSync(join(ROOT, "app/api/admin/editor-tax-forms/route.ts"), "utf8"),
     );
-    expect(code).toMatch(/requireAdmin\(\)/);
+    /**
+     * NARROWED, not weakened (owner 2026-08-27: *"these partner admin accounts
+     * need to have toggles and management for all admin pages"*). This route
+     * moved from full-admin-only to `requireAdmin("page:editors")` — a full
+     * admin, or a scoped admin explicitly granted the Editors page. That grant
+     * is marked SENSITIVE (it reaches editor payouts and W-9 / W-8 tax PII) and
+     * is in no preset, so nobody holds it by accident, and
+     * __tests__/admin-capabilities/money-default-deny.test.ts asserts that an
+     * admin holding every OTHER grant is still refused.
+     */
+    expect(code).toMatch(/requireAdmin\("page:editors"\)/);
     // ⚠️ THE PAIR. Retrieval without a log is a read nobody can account for.
     expect(code).toMatch(/recordEditorTaxFormAccess\s*\(/);
     // And the retrieval is a POST, so middleware 403s it under a view-as cookie.

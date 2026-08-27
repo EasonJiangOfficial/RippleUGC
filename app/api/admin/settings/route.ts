@@ -102,7 +102,7 @@ const opsAlertEmailsSchema = z
     return out.join(", "); // whitespace-only input canonicalizes to "" (clear)
   });
 
-export const patchSchema = z.object({
+const patchSchema = z.object({
   prePostScrollMin: z.number().int().min(1).max(60).optional(),
   postPostScrollMin: z.number().int().min(1).max(60).optional(),
   maxFreeRefreshes: z.number().int().min(0).max(100).optional(),

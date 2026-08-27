@@ -2,7 +2,8 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { useSession } from "next-auth/react";
-import { motion, AnimatePresence } from "framer-motion";
+import { AnimatePresence } from "framer-motion";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
   Users,
   Settings,
@@ -606,11 +607,7 @@ export default function AdminPage() {
   if (sessionStatus === "loading") {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[var(--background)] p-4">
-        <div
-          role="status"
-          aria-label="Loading admin panel"
-          className="h-8 w-8 animate-spin rounded-full border-2 border-themed border-t-transparent"
-        />
+        <RippleLoader label="Loading admin panel" />
       </div>
     );
   }
@@ -732,7 +729,7 @@ export default function AdminPage() {
             wondering what happened to the other fifteen screens. */}
         {!isFullAdmin && (
           <p className="text-caption text-themed-muted">
-            Partner admin — you see the screens you have permission for.
+            Partner admin: you see the screens you have permission for.
           </p>
         )}
 

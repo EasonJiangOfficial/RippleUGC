@@ -17,7 +17,8 @@
  * authenticate and is never part of the response. Env vars come back as
  * `{ name, set }` — presence only.
  *
- * Auth: requireAdmin("page:settings"), same gate as every sibling app/api/admin/* route.
+ * Auth: requireAdmin("page:settings") — a full admin, or a scoped admin granted
+ * the Settings page (lib/admin/surfaces.ts). Read-only, so no action grant.
  */
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";

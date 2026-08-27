@@ -35,6 +35,11 @@
  *    its baseline key is stripped with it so the 400/409 path stays coherent.
  */
 
+// ponytail: the Settings TAB still renders every group to a scoped admin; the
+// server strips what they may not write and the panel toasts `droppedKeys`, so
+// nothing saves silently. Hide the groups per grant if partners start filing
+// "the toggle did nothing" — it needs a `can(grant)` prop threaded through all
+// 14 SettingsGroup call sites in AdminSettingsTab.tsx.
 import type { AdminGrant } from "@/lib/admin/surfaces";
 
 /**

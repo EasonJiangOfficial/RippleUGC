@@ -9,7 +9,19 @@ const mockInvalidate = vi.hoisted(() => vi.fn());
 const mockGetSiteSettings = vi.hoisted(() => vi.fn());
 const mockUpsert = vi.hoisted(() => vi.fn());
 
-vi.mock("@/lib/admin-auth", () => ({ requireAdmin: mockRequireAdmin }));
+vi.mock("@/lib/admin-auth", () => ({
+  requireAdmin: mockRequireAdmin,
+  /**
+   * Owner 2026-08-27 ("pages as a higher level thing"): the settings route is
+   * shared by two tabs, so it asks for ANY of several grants, and it resolves
+   * the caller's grants once to decide which FIELDS it may write. Both route
+   * through the same pass/fail decision this file already makes, so every
+   * assertion below is unchanged. `callerAdminGrants` → null means "full
+   * admin", i.e. nothing is stripped.
+   */
+  requireAdminAny: mockRequireAdmin,
+  callerAdminGrants: async () => null,
+}));
 vi.mock("@/lib/site-settings", () => ({
   getSiteSettings: mockGetSiteSettings,
   invalidateSettingsCache: mockInvalidate,
