@@ -121,11 +121,9 @@ describe("CommunityLeaderboardPage · Top members list", () => {
     );
 
     // Window control intact.
-    // Now the shared `ui/Tabs` segmented control → `role="tab"`, not a bare
-    // button. Same three options, same labels.
-    expect(screen.getByRole("tab", { name: "7 days" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "30 days" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "All time" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "7 days" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "30 days" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "All time" })).toBeInTheDocument();
 
     // Medal treatment on the full list.
     const badges = screen.getAllByTestId("lb-rank-badge");
