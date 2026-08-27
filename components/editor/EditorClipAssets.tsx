@@ -159,7 +159,7 @@ function IncomingAssets({ endpoint }: { readonly endpoint: string }) {
 
   if (assets.length === 0) {
     return (
-      <p className="text-xs text-[var(--glass-text-muted)]" data-testid="editor-assets-empty">
+      <p className="text-caption text-themed-muted" data-testid="editor-assets-empty">
         No extra files on this one. The creator sent the video only.
       </p>
     );
@@ -184,10 +184,10 @@ function IncomingAssets({ endpoint }: { readonly endpoint: string }) {
                 aria-hidden
               />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-medium text-themed">
+                <p className="truncate text-body-sm font-medium text-themed">
                   {asset.filename}
                 </p>
-                <p className="text-[11px] text-[var(--glass-text-muted)]">
+                <p className="font-mono text-micro tabular-nums text-themed-muted">
                   {LABEL[asset.kind] ?? "File"} · {formatBytes(asset.sizeBytes)}
                 </p>
               </div>
@@ -199,13 +199,13 @@ function IncomingAssets({ endpoint }: { readonly endpoint: string }) {
                   rel="noopener noreferrer"
                   data-testid="editor-clip-asset-download"
                   aria-label={`Download ${asset.filename}`}
-                  className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-md border border-themed px-2 text-[11px] font-medium text-themed hover:text-[var(--color-primary)]"
+                  className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-md border border-themed px-2 text-control text-themed-muted transition-colors hover:text-[var(--color-primary)]"
                 >
                   <Download className="h-3.5 w-3.5" aria-hidden />
                   Download
                 </a>
               ) : (
-                <span className="text-[11px] text-[var(--glass-text-muted)]">
+                <span className="text-caption text-themed-muted">
                   Link unavailable
                 </span>
               )}
@@ -213,7 +213,7 @@ function IncomingAssets({ endpoint }: { readonly endpoint: string }) {
           );
         })}
       </ul>
-      <p className="text-[11px] text-[var(--glass-text-muted)]">
+      <p className="font-mono text-micro tabular-nums text-themed-muted">
         {assets.length} {assets.length === 1 ? "file" : "files"} · {formatBytes(total)}
       </p>
     </div>
@@ -311,11 +311,11 @@ function DeliveryTray({ endpoint }: { readonly endpoint: string }) {
 
   return (
     <div className="flex flex-col gap-1.5" data-testid="editor-delivery-tray">
-      <p className="text-xs font-medium text-themed">Files you delivered</p>
+      <p className="text-body-sm font-medium text-themed">Files you delivered</p>
 
       {rows.length === 0 ? (
         <p
-          className="text-[11px] text-[var(--glass-text-muted)]"
+          className="text-caption text-themed-muted"
           data-testid="editor-deliveries-empty"
         >
           Nothing sent back yet. Add the cut and anything that goes with it.
@@ -336,10 +336,10 @@ function DeliveryTray({ endpoint }: { readonly endpoint: string }) {
                   aria-hidden
                 />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-xs font-medium text-themed">
+                  <p className="truncate text-body-sm font-medium text-themed">
                     {row.filename}
                   </p>
-                  <p className="text-[11px] text-[var(--glass-text-muted)]">
+                  <p className="font-mono text-micro tabular-nums text-themed-muted">
                     Round {row.revisionNumber + 1} · {formatBytes(row.sizeBytes)}
                     {row.uploadedAt ? null : " · did not finish"}
                   </p>
@@ -350,7 +350,7 @@ function DeliveryTray({ endpoint }: { readonly endpoint: string }) {
                   disabled={busy !== null}
                   data-testid="editor-delivery-remove"
                   aria-label={`Remove ${row.filename}`}
-                  className="inline-flex min-h-9 shrink-0 items-center rounded-md border border-themed px-2 text-[11px] font-medium text-themed hover:text-[var(--color-danger)] disabled:opacity-50"
+                  className="inline-flex min-h-9 shrink-0 items-center rounded-md border border-themed px-2 text-control text-themed-muted transition-colors hover:text-[var(--color-danger)] disabled:opacity-50"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden />
                 </button>
@@ -363,12 +363,12 @@ function DeliveryTray({ endpoint }: { readonly endpoint: string }) {
       {busy ? (
         <div className="flex items-center gap-2" data-testid="editor-delivery-busy">
           <RippleLoader variant="inline" label="WORKING" size={16} />
-          <span className="truncate text-[11px] text-[var(--glass-text-muted)]">
+          <span className="truncate text-caption text-themed-muted">
             {busy}
           </span>
         </div>
       ) : (
-        <label className="inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-md border border-themed px-2.5 py-2 text-[11px] font-medium text-themed hover:text-[var(--color-success)]">
+        <label className="inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-md border border-themed px-2.5 py-2 text-control text-themed transition-colors hover:text-[var(--color-success)]">
           <UploadCloud className="h-3.5 w-3.5" aria-hidden />
           Add delivery files
           <input
@@ -385,7 +385,7 @@ function DeliveryTray({ endpoint }: { readonly endpoint: string }) {
       )}
 
       {problem ? (
-        <p className="text-[11px] text-[var(--color-danger)]" data-testid="editor-delivery-error">
+        <p className="text-caption text-[var(--color-danger)]" data-testid="editor-delivery-error">
           {problem}
         </p>
       ) : null}

@@ -34,10 +34,10 @@ import {
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="grid grid-cols-1 gap-0.5 sm:grid-cols-[9.5rem_1fr] sm:gap-3">
-      <dt className="font-mono text-micro uppercase leading-5 text-themed-dim">
+      <dt className="font-mono text-micro uppercase leading-5 text-themed-muted">
         {label}
       </dt>
-      <dd className="min-w-0 break-words text-sm text-themed">{children}</dd>
+      <dd className="min-w-0 break-words text-body-sm text-themed">{children}</dd>
     </div>
   );
 }
@@ -52,7 +52,7 @@ export function EditorApplicationSummary({
 }) {
   if (!answers) {
     return (
-      <p data-testid={testId} className="text-sm text-themed-muted">
+      <p data-testid={testId} className="text-body-sm text-themed-muted">
         No application on file. This editor was added directly by an admin.
       </p>
     );
@@ -91,7 +91,7 @@ export function EditorApplicationSummary({
         {rejected > 0 && (
           // Silently dropping them would make the list look shorter than what
           // the applicant sent, and the reviewer would never know.
-          <p className="mt-1 text-xs text-[var(--color-warning)]">
+          <p className="mt-1 text-caption text-[var(--color-warning)]">
             {rejected} link{rejected === 1 ? " was" : "s were"} not http(s) and
             {rejected === 1 ? " is" : " are"} not shown.
           </p>

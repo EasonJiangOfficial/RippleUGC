@@ -94,7 +94,7 @@ export default function EditorOnboardingPage() {
           <h1 className="text-body-sm text-themed">
             You are all set
           </h1>
-          <p className="mt-2 text-sm text-themed-muted">
+          <p className="mt-2 text-body-sm text-themed-muted">
             Your onboarding is finished. Your queue is open.
           </p>
           <Button className="mt-5" onClick={() => router.replace(EDITOR_HOME)}>
@@ -110,7 +110,7 @@ export default function EditorOnboardingPage() {
       <h1 className="text-body-sm text-themed">
         Before your first job
       </h1>
-      <p className="mt-2 text-sm text-themed-muted">
+      <p className="mt-2 text-body-sm text-themed-muted">
         Four short things. Read them once and your queue opens.
       </p>
 
@@ -120,13 +120,13 @@ export default function EditorOnboardingPage() {
             <div className="flex items-start gap-3">
               <span
                 aria-hidden="true"
-                className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--surface-secondary)] text-xs font-medium text-themed-muted"
+                className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--surface-secondary)] font-mono text-micro tabular-nums text-themed-muted"
               >
                 {index + 1}
               </span>
               <div>
                 <h2 className="text-caption text-themed">{step.title}</h2>
-                <p className="mt-1 text-sm leading-relaxed text-themed-muted">
+                <p className="mt-1 text-body-sm leading-relaxed text-themed-muted">
                   {step.body}
                 </p>
               </div>
@@ -136,7 +136,7 @@ export default function EditorOnboardingPage() {
       </ol>
 
       {error ? (
-        <p role="alert" className="mt-4 text-sm text-[var(--color-danger)]">
+        <p role="alert" className="mt-4 text-body-sm text-[var(--color-danger)]">
           {error}
         </p>
       ) : null}

@@ -64,10 +64,10 @@ export function EditorPayoutDestinationCard({
 
   return (
     <Card className="p-6 space-y-3">
-      <h2 className="text-lg font-semibold text-themed">Where you get paid</h2>
+      <h2 className="text-heading-3 text-themed">Where you get paid</h2>
       {masked && !editing ? (
         <div className="flex flex-wrap items-center gap-3">
-          <span className="rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-1.5 text-sm text-themed">
+          <span className="surface-secondary border border-themed px-3 py-1.5 font-mono text-mono-data text-themed">
             {masked}
           </span>
           <button
@@ -76,7 +76,7 @@ export function EditorPayoutDestinationCard({
               setEditing(true);
               setEmailInput("");
             }}
-            className="rounded-lg border border-themed px-3 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:text-themed"
+            className="rounded-lg border border-themed px-3 py-1.5 text-control text-themed-muted transition-colors hover:text-themed"
           >
             Change
           </button>
@@ -86,7 +86,7 @@ export function EditorPayoutDestinationCard({
           <div className="flex-1 min-w-[240px]">
             <label
               htmlFor="editor-paypal-email"
-              className="mb-1 block text-xs font-medium text-themed-muted"
+              className="mb-1 block font-mono text-micro uppercase text-themed-muted"
             >
               Your PayPal email
             </label>
@@ -97,13 +97,13 @@ export function EditorPayoutDestinationCard({
               onChange={(e) => setEmailInput(e.target.value)}
               placeholder="you@example.com"
               required
-              className="h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed"
+              className="glass-input h-10 w-full px-3 text-body-sm text-themed"
             />
           </div>
           <button
             type="submit"
             disabled={saving || !emailInput.trim()}
-            className="inline-flex h-10 items-center gap-1.5 rounded-lg glass-button-primary px-4 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex h-10 items-center gap-1.5 rounded-lg glass-button-primary px-4 text-control disabled:cursor-not-allowed disabled:opacity-50"
           >
             {saving && (
               <RippleLoader variant="inline" hideLabel color="current" label="Saving" size={14} />
@@ -114,14 +114,14 @@ export function EditorPayoutDestinationCard({
             <button
               type="button"
               onClick={() => setEditing(false)}
-              className="h-10 rounded-lg border border-themed px-3 text-sm font-medium text-themed-muted"
+              className="h-10 rounded-lg border border-themed px-3 text-control text-themed-muted transition-colors hover:text-themed"
             >
               Cancel
             </button>
           )}
         </form>
       )}
-      <p className="text-xs text-themed-dim">
+      <p className="text-caption text-themed-muted">
         {/* The mask is shown even to its owner; the domain is what makes it
             recognisable without putting the whole address on screen. */}
         Only ever shown partly hidden, including to you. Make sure it is the

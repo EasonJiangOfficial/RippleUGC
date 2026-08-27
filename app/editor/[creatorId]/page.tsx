@@ -113,12 +113,12 @@ export default function EditorStudentPlannerPage() {
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-3">
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--surface-secondary)] text-sm font-semibold text-themed">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--surface-secondary)] text-body-sm font-medium text-themed">
           {initials(student.name, student.email)}
         </div>
         <div className="min-w-0">
           <h1 className="truncate text-heading-3 text-themed">{label}</h1>
-          <p className="truncate text-xs text-[var(--glass-text-muted)]">
+          <p className="truncate text-caption text-themed-muted">
             {student.email}
           </p>
         </div>

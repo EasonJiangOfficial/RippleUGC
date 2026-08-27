@@ -221,7 +221,7 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
       </p>
 
       {configs.length === 0 ? (
-        <p className="text-sm text-themed-muted">
+        <p className="text-body-sm text-themed-muted">
           This creator has no Drive-watched UGC deals yet.
         </p>
       ) : (

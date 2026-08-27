@@ -75,7 +75,7 @@ export function BecomeEditorCard({
         <div className="mb-3 inline-flex h-10 w-10 items-center justify-center border border-[color-mix(in_srgb,var(--link)_25%,transparent)] bg-[color-mix(in_srgb,var(--link)_10%,transparent)]">
           <Scissors size={20} className="text-[var(--link)]" />
         </div>
-        <h1 className="text-2xl font-bold tracking-tight text-themed">
+        <h1 className="text-heading-2 text-themed">
           {BECOME_EDITOR_HEADINGS[state]}
         </h1>
       </div>
@@ -91,7 +91,7 @@ export function BecomeEditorCard({
 
         {state === "none" && (
           <div className="space-y-5" data-testid="become-editor-apply">
-            <p className="text-sm leading-relaxed text-themed-muted">
+            <p className="text-body-sm leading-relaxed text-themed-muted">
               Editors on Ripple take editing jobs from creators across the whole
               platform. Answer these and a person reads it by hand, usually
               within a day. You can join a specific brand or community later, on
@@ -109,7 +109,7 @@ export function BecomeEditorCard({
 
         {state === "pending" && (
           <div className="space-y-4" data-testid="become-editor-pending">
-            <div className="flex items-start gap-2 text-sm text-themed">
+            <div className="flex items-start gap-2 text-body-sm text-themed">
               <Clock
                 size={18}
                 className="mt-0.5 shrink-0 text-[var(--color-warning)]"
@@ -148,7 +148,7 @@ export function BecomeEditorCard({
                 <button
                   type="button"
                   onClick={() => setEditing(true)}
-                  className="inline-flex h-10 w-full items-center justify-center gap-2 border border-[var(--border-strong)] bg-[var(--surface)] text-sm font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] active:translate-y-px"
+                  className="inline-flex h-10 w-full items-center justify-center gap-2 border border-[var(--border-strong)] bg-[var(--surface)] text-control text-themed transition-colors hover:bg-[var(--surface-hover)] active:translate-y-px"
                 >
                   <Pencil size={14} aria-hidden />
                   Change my answers
@@ -166,7 +166,7 @@ export function BecomeEditorCard({
 
         {state === "approved" && (
           <div className="space-y-4" data-testid="become-editor-approved">
-            <div className="flex items-start gap-2 text-sm text-themed">
+            <div className="flex items-start gap-2 text-body-sm text-themed">
               <CheckCircle2
                 size={18}
                 className="mt-0.5 shrink-0 text-[var(--color-success)]"
@@ -194,7 +194,7 @@ export function BecomeEditorCard({
         */}
         {state === "revoked" && (
           <div className="space-y-4" data-testid="become-editor-revoked">
-            <div className="flex items-start gap-2 text-sm text-themed">
+            <div className="flex items-start gap-2 text-body-sm text-themed">
               <Ban size={18} className="mt-0.5 shrink-0 text-themed-dim" />
               <p>
                 Editor access on this account is switched off. If you think that

@@ -7,7 +7,7 @@ export default function HeadEditorAssignmentsPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-heading-3 text-themed">Student assignments</h1>
-        <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
+        <p className="mt-1 text-body-sm text-themed-muted">
           Assign creators to editors on your team.
         </p>
       </div>

@@ -80,7 +80,7 @@ function Question({
         </span>
         <label
           htmlFor={htmlFor}
-          className="flex-1 text-left text-sm font-medium text-themed"
+          className="flex-1 text-left text-body-sm font-medium text-themed"
         >
           {label}
         </label>
@@ -91,11 +91,11 @@ function Question({
         ) : null}
       </div>
       {help ? (
-        <p className="mb-2 text-xs leading-relaxed text-themed-muted">{help}</p>
+        <p className="mb-2 text-caption leading-relaxed text-themed-muted">{help}</p>
       ) : null}
       {children}
       {error ? (
-        <p role="alert" className="mt-1.5 text-xs font-medium text-[var(--color-danger)]">
+        <p role="alert" className="mt-1.5 text-caption font-medium text-[var(--color-danger)]">
           {error}
         </p>
       ) : null}
@@ -124,7 +124,7 @@ function Select({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className={cn(
-          "glass-input h-11 w-full appearance-none px-3 pr-9 text-sm",
+          "glass-input h-11 w-full appearance-none px-3 pr-9 text-body-sm",
           invalid &&
             "border-[color-mix(in_srgb,var(--color-danger)_60%,transparent)]",
         )}
@@ -246,10 +246,10 @@ export function EditorApplicationForm({
           email" is answered without a second source of truth for it. */}
       <div
         data-testid="become-editor-account-email"
-        className="flex items-start gap-2.5 border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3"
+        className="flex items-start gap-2.5 border border-[var(--hairline)] surface-secondary p-3"
       >
         <Mail size={15} aria-hidden className="mt-0.5 shrink-0 text-themed-muted" />
-        <p className="text-xs leading-relaxed text-themed-muted">
+        <p className="text-caption leading-relaxed text-themed-muted">
           We reply to{" "}
           <span className="break-all font-mono text-themed">
             {accountEmail ?? "your Ripple account email"}
@@ -292,7 +292,7 @@ export function EditorApplicationForm({
                     )
                   }
                   className={cn(
-                    "glass-input h-11 w-full pl-9 pr-3 text-sm",
+                    "glass-input h-11 w-full pl-9 pr-3 text-body-sm",
                     errors.portfolioUrls &&
                       "border-[color-mix(in_srgb,var(--color-danger)_60%,transparent)]",
                   )}
@@ -351,7 +351,7 @@ export function EditorApplicationForm({
               <label
                 key={o.value}
                 className={cn(
-                  "flex cursor-pointer items-center gap-2.5 border px-3 py-2.5 text-sm transition-colors",
+                  "flex cursor-pointer items-center gap-2.5 border px-3 py-2.5 text-control transition-colors",
                   checked
                     ? "border-[var(--link)] bg-[color-mix(in_srgb,var(--link)_8%,transparent)] text-themed"
                     : "border-[var(--border-strong)] text-themed-muted hover:bg-[var(--surface-hover)]",
@@ -377,14 +377,14 @@ export function EditorApplicationForm({
             maxLength={60}
             onChange={(e) => setSoftwareOther(e.target.value)}
             className={cn(
-              "glass-input mt-2 h-11 w-full px-3 text-sm",
+              "glass-input mt-2 h-11 w-full px-3 text-body-sm",
               errors.softwareOther &&
                 "border-[color-mix(in_srgb,var(--color-danger)_60%,transparent)]",
             )}
           />
         )}
         {errors.softwareOther ? (
-          <p role="alert" className="mt-1.5 text-xs font-medium text-[var(--color-danger)]">
+          <p role="alert" className="mt-1.5 text-caption font-medium text-[var(--color-danger)]">
             {errors.softwareOther}
           </p>
         ) : null}
@@ -462,7 +462,7 @@ export function EditorApplicationForm({
           autoComplete="off"
           onChange={(e) => setDiscord(e.target.value)}
           className={cn(
-            "glass-input h-11 w-full px-3 text-sm",
+            "glass-input h-11 w-full px-3 text-body-sm",
             errors.discordHandle &&
               "border-[color-mix(in_srgb,var(--color-danger)_60%,transparent)]",
           )}
@@ -483,7 +483,7 @@ export function EditorApplicationForm({
           value={niches}
           maxLength={200}
           onChange={(e) => setNiches(e.target.value)}
-          className="glass-input h-11 w-full px-3 text-sm"
+          className="glass-input h-11 w-full px-3 text-body-sm"
         />
       </Question>
 
@@ -495,7 +495,7 @@ export function EditorApplicationForm({
           value={timezone}
           maxLength={64}
           onChange={(e) => setTimezone(e.target.value)}
-          className="glass-input h-11 w-full px-3 text-sm"
+          className="glass-input h-11 w-full px-3 text-body-sm"
         />
       </Question>
 
@@ -512,7 +512,7 @@ export function EditorApplicationForm({
           value={notes}
           maxLength={1000}
           onChange={(e) => setNotes(e.target.value)}
-          className="glass-input w-full resize-y px-3 py-2.5 text-sm"
+          className="glass-input w-full resize-y px-3 py-2.5 text-body-sm"
         />
         <p className="mt-1 text-right font-mono text-micro text-themed-dim">
           {notes.length}/1000
@@ -523,12 +523,12 @@ export function EditorApplicationForm({
         <Button
           type="submit"
           variant="primary"
-          className="h-11 w-full text-sm"
+          className="h-11 w-full text-control"
           isLoading={working}
         >
           {initialAnswers ? "Update my application" : "Send my application"}
         </Button>
-        <p className="mt-2 text-center text-xs text-themed-muted">
+        <p className="mt-2 text-center text-caption text-themed-muted">
           Every application is read by a person. Nothing here is public.
         </p>
       </div>

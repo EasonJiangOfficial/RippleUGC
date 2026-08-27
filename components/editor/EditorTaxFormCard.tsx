@@ -81,7 +81,7 @@ export function EditorTaxFormCard({
   if (!tax) {
     return (
       <Card className="p-6">
-        <p className="text-sm text-themed-muted">
+        <p className="text-body-sm text-themed-muted">
           Could not load your tax form status. Refresh to try again.
         </p>
       </Card>
@@ -167,9 +167,9 @@ export function EditorTaxFormCard({
 
   return (
     <Card className="p-6 space-y-4">
-      <h2 className="text-lg font-semibold text-themed">Your tax form</h2>
+      <h2 className="text-heading-3 text-themed">Your tax form</h2>
 
-      <p className="text-sm text-themed-muted">
+      <p className="text-body-sm text-themed-muted">
         {/* ⚠️ WHY, before WHAT. See the docblock. */}
         Before Ripple can pay you, we have to keep one signed form on file. If
         you are outside the United States that form is a{" "}
@@ -180,7 +180,7 @@ export function EditorTaxFormCard({
       </p>
 
       {!hasDestination && (
-        <p className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4 text-sm text-themed-muted">
+        <p className="surface-secondary border border-themed p-4 text-body-sm text-themed-muted">
           Add your PayPal email above first: the tax question is part of
           setting up where you get paid.
         </p>
@@ -188,7 +188,7 @@ export function EditorTaxFormCard({
 
       {/* ── STEP 1: the ONE question ── */}
       <div className="space-y-2">
-        <p className="text-sm font-medium text-themed">
+        <p className="text-body-sm font-medium text-themed">
           Are you a US person? (a US citizen, a US resident, or a US company)
         </p>
         {/* ONE selector, in every state. It used to render two DIFFERENT UIs:
@@ -226,7 +226,7 @@ export function EditorTaxFormCard({
                 // state for nothing.
                 disabled={busy || !hasDestination || selected}
                 onClick={() => void answer(opt.value)}
-                className={`inline-flex h-10 items-center rounded-lg border px-4 text-sm font-medium transition-colors disabled:cursor-not-allowed ${
+                className={`inline-flex h-10 items-center rounded-lg border px-4 text-control transition-colors disabled:cursor-not-allowed ${
                   selected
                     ? // Selected stays FULLY opaque even though it is disabled —
                       // the generic disabled:opacity-50 would fade the chosen
@@ -245,21 +245,21 @@ export function EditorTaxFormCard({
       {/* ── STEP 2: the blank form, FROM THE IRS ── */}
       {tax.forms.length > 0 && (
         <div className="space-y-2">
-          <p className="text-sm font-medium text-themed">
+          <p className="text-body-sm font-medium text-themed">
             Download the blank form, print it, sign it
           </p>
           <ul className="space-y-2">
             {tax.forms.map((f) => (
               <li
                 key={f.formType}
-                className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-3"
+                className="surface-secondary border border-themed p-3"
               >
                 <div className="flex flex-wrap items-center gap-2">
                   <a
                     href={f.blankFormUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-sm font-medium text-[var(--color-primary)] underline"
+                    className="text-control font-medium text-[var(--color-primary)] underline"
                   >
                     Form {f.label} (PDF, from the IRS)
                   </a>
@@ -267,16 +267,16 @@ export function EditorTaxFormCard({
                     href={f.instructionsUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-xs text-themed-muted underline"
+                    className="text-control text-themed-muted underline hover:text-themed transition-colors"
                   >
                     Instructions
                   </a>
                 </div>
-                <p className="mt-1 text-xs text-themed-dim">{f.who}</p>
+                <p className="mt-1 text-caption text-themed-muted">{f.who}</p>
               </li>
             ))}
           </ul>
-          <p className="text-xs text-themed-dim">
+          <p className="text-caption text-themed-muted">
             {/* Honest about what these links are. */}
             These open the IRS&apos;s own website. Ripple does not host or fill
             in tax forms, and cannot give you tax advice. If you are unsure how
@@ -289,7 +289,7 @@ export function EditorTaxFormCard({
       {/* ── STEP 3: send it back ── */}
       {tax.usPerson !== null && (
         <div className="space-y-2">
-          <p className="text-sm font-medium text-themed">
+          <p className="text-body-sm font-medium text-themed">
             Upload your signed copy
           </p>
           {tax.allowedFormTypes.length > 1 && (
@@ -301,7 +301,7 @@ export function EditorTaxFormCard({
                     key={t}
                     type="button"
                     onClick={() => setFormType(t)}
-                    className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                    className={`rounded-lg border px-3 py-1.5 text-control transition-colors ${
                       chosen === t
                         ? "border-[var(--color-primary)] text-[var(--color-primary)]"
                         : "border-themed text-themed-muted hover:text-themed"
@@ -324,9 +324,9 @@ export function EditorTaxFormCard({
               e.target.value = "";
               if (file) void upload(file);
             }}
-            className="block w-full text-sm text-themed file:mr-3 file:rounded-lg file:border file:border-themed file:bg-[var(--surface-secondary)] file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-themed disabled:cursor-not-allowed disabled:opacity-50"
+            className="block w-full text-body-sm text-themed file:mr-3 file:rounded-lg file:border file:border-themed file:bg-[var(--surface-secondary)] file:px-3 file:py-1.5 file:text-control file:text-themed disabled:cursor-not-allowed disabled:opacity-50"
           />
-          <p className="text-xs text-themed-dim">
+          <p className="text-caption text-themed-muted">
             A PDF, or a clear photo of the signed page (JPEG, PNG or HEIC).
           </p>
         </div>
@@ -341,26 +341,26 @@ export function EditorTaxFormCard({
             label="Working"
             size={14}
           />
-          <span className="text-xs text-themed-dim">Working…</span>
+          <span className="text-caption text-themed-muted">Working…</span>
         </div>
       )}
 
       {/* ── STATUS ── */}
       {tax.onFile ? (
-        <div className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4">
-          <p className="text-sm font-medium text-themed">
+        <div className="surface-secondary border border-themed p-4">
+          <p className="text-body-sm font-medium text-themed">
             {tax.filedLabel} on file
             {tax.filedAt ? ` since ${new Date(tax.filedAt).toLocaleDateString()}` : ""}
             .
           </p>
-          <p className="mt-1 text-xs text-themed-dim">
+          <p className="mt-1 text-caption text-themed-muted">
             {/* Say why they cannot see it again. */}
             Ripple keeps this form private and does not show it back to you:
             only Ripple staff can open it, and every time one does it is
             recorded. Uploading a new one replaces it.
           </p>
           {tax.filedFormMismatch && (
-            <p className="mt-2 text-xs text-[var(--color-warning)]">
+            <p className="mt-2 text-caption text-[var(--color-warning)]">
               You changed your answer to the US-person question since filing
               this. Please upload the form that matches your new answer. The
               old one stays on file for payments already made.
@@ -368,7 +368,7 @@ export function EditorTaxFormCard({
           )}
         </div>
       ) : (
-        <p className="text-xs text-themed-dim">
+        <p className="text-caption text-themed-muted">
           No form on file yet. You can keep earning, but withdrawals stay
           blocked until it is.
         </p>

@@ -301,7 +301,7 @@ export function EditorEarningsView() {
   if (!summary) {
     return (
       <Card className="p-6">
-        <p className="text-sm text-themed-muted">
+        <p className="text-body-sm text-themed-muted">
           Could not load your earnings. Refresh to try again.
         </p>
       </Card>
@@ -318,7 +318,7 @@ export function EditorEarningsView() {
       {banner && (
         <div
           role="alert"
-          className={`px-4 py-3 rounded-xl text-sm font-medium ${
+          className={`px-4 py-3 rounded-xl text-body-sm font-medium ${
             banner.startsWith("Error")
               ? "bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)]"
               : "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]"
@@ -329,25 +329,25 @@ export function EditorEarningsView() {
       )}
 
       <Card className="p-6 space-y-3">
-        <h2 className="text-lg font-semibold text-themed">Available to withdraw</h2>
+        <h2 className="text-heading-3 text-themed">Available to withdraw</h2>
         <div>
           {/* BOTH units, always. */}
-          <p className="text-3xl font-semibold text-themed">
+          <p className="text-heading-1 text-themed">
             ${summary.availableCredits}
           </p>
-          <p className="text-sm text-themed-dim">
+          <p className="text-body-sm text-themed-muted">
             {summary.availableCredits} credits · 1 credit = $1.00
           </p>
         </div>
 
         {summary.shortfallCents > 0 ? (
-          <p className="text-sm text-themed-muted">
+          <p className="text-body-sm text-themed-muted">
             You need <strong>${credits(summary.minimumCents)}</strong> (
             {credits(summary.minimumCents)} credits) to withdraw,{" "}
             <strong>${credits(summary.shortfallCents)}</strong> more to go.
           </p>
         ) : (
-          <p className="text-sm text-themed-muted">
+          <p className="text-body-sm text-themed-muted">
             You are over the ${credits(summary.minimumCents)} minimum.
           </p>
         )}
@@ -363,9 +363,9 @@ export function EditorEarningsView() {
             data-testid="editor-withdrawal-discord-gate"
             data-discord-reason={summary.discord.reason}
             data-user-actionable={summary.discord.userActionable ? "true" : "false"}
-            className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4"
+            className="surface-secondary border border-themed p-4"
           >
-            <p className="text-sm text-themed">{summary.discord.message}</p>
+            <p className="text-body-sm text-themed">{summary.discord.message}</p>
             {/* ⛔ THE HREF IS NOT ALWAYS joinUrl (fixed 2026-08-14).
                 The server sends `joinUrl` (the guild invite) on EVERY outcome,
                 including `not_linked`, whose actionLabel is "Connect Discord".
@@ -384,7 +384,7 @@ export function EditorEarningsView() {
                 {...(summary.discord.reason === "not_linked"
                   ? {}
                   : { target: "_blank", rel: "noopener noreferrer" })}
-                className="mt-3 inline-flex h-9 items-center rounded-lg glass-button-primary px-3 text-sm font-medium"
+                className="mt-3 inline-flex h-9 items-center rounded-lg glass-button-primary px-3 text-control"
               >
                 {summary.discord.actionLabel}
               </a>
@@ -401,17 +401,17 @@ export function EditorEarningsView() {
              second. */
           <div
             data-testid="editor-withdrawal-open-request"
-            className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4"
+            className="surface-secondary border border-themed p-4"
           >
             <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-full bg-[color-mix(in_srgb,var(--color-warning)_18%,transparent)] px-2 py-0.5 text-xs font-medium text-[var(--color-warning)]">
+              <span className="rounded-full bg-[color-mix(in_srgb,var(--color-warning)_18%,transparent)] px-2 py-0.5 text-caption font-medium text-[var(--color-warning)]">
                 {summary.openRequest.statusLabel}
               </span>
-              <p className="text-sm font-medium text-themed">
+              <p className="text-body-sm font-medium text-themed">
                 You have asked for ${summary.openRequest.amountCredits}.
               </p>
             </div>
-            <p className="mt-1 text-xs text-themed-dim">
+            <p className="mt-1 text-caption text-themed-muted">
               Requested{" "}
               {new Date(summary.openRequest.requestedAt).toLocaleDateString()} ·
               going to {summary.openRequest.paypalEmailMasked}. Ripple pays this
@@ -419,7 +419,7 @@ export function EditorEarningsView() {
               {summary.openRequest.statusLabel.toLowerCase()} until someone marks
               it paid.
             </p>
-            <p className="mt-2 text-xs text-themed-dim">
+            <p className="mt-2 text-caption text-themed-muted">
               {/* The honest arithmetic: what is held back, and what is left. */}
               ${summary.openRequest.amountCredits} of your balance is held for
               this request, so ${summary.availableCredits} is available. You can
@@ -432,7 +432,7 @@ export function EditorEarningsView() {
             <div className="min-w-[160px]">
               <label
                 htmlFor="editor-withdrawal-amount"
-                className="mb-1 block text-xs font-medium text-themed-muted"
+                className="mb-1 block font-mono text-micro uppercase text-themed-muted"
               >
                 How much (credits)
               </label>
@@ -447,14 +447,14 @@ export function EditorEarningsView() {
                 onChange={(e) => setAmountInput(e.target.value)}
                 disabled={!summary.canRequest || requesting}
                 aria-describedby="editor-withdrawal-amount-hint"
-                className="h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed disabled:cursor-not-allowed disabled:opacity-50"
+                className="glass-input h-10 w-full px-3 text-body-sm text-themed disabled:cursor-not-allowed disabled:opacity-50"
               />
             </div>
             <button
               type="button"
               onClick={() => void requestWithdrawal(amount)}
               disabled={!summary.canRequest || requesting || amount.trim() === ""}
-              className="inline-flex h-10 items-center gap-1.5 rounded-lg glass-button-primary px-4 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex h-10 items-center gap-1.5 rounded-lg glass-button-primary px-4 text-control disabled:cursor-not-allowed disabled:opacity-50"
             >
               {requesting && (
                 <RippleLoader variant="inline" hideLabel color="current" label="Requesting" size={14} />
@@ -466,7 +466,7 @@ export function EditorEarningsView() {
             </button>
             <p
               id="editor-withdrawal-amount-hint"
-              className="w-full text-xs text-themed-dim"
+              className="w-full text-caption text-themed-muted"
             >
               Up to ${summary.availableCredits}, at least $
               {credits(summary.minimumCents)}. Two decimal places, no more.
@@ -474,7 +474,7 @@ export function EditorEarningsView() {
           </div>
         )}
 
-        <p className="text-xs text-themed-dim">
+        <p className="text-caption text-themed-muted">
           {/* ⚠️ Say it plainly. An editor who reads "withdraw" as "sending"
               will chase a payment that was never scheduled. */}
           Requesting does not send money. It tells Ripple you want paying;
@@ -487,9 +487,9 @@ export function EditorEarningsView() {
           (components/posts/BoostedMark.tsx), never colour alone: the word is
           the signal, colour is the reinforcement. */}
       <Card className="p-6 space-y-3">
-        <h2 className="text-lg font-semibold text-themed">Withdrawal history</h2>
+        <h2 className="text-heading-3 text-themed">Withdrawal history</h2>
         {summary.history.length === 0 ? (
-          <p className="text-sm text-themed-muted">
+          <p className="text-body-sm text-themed-muted">
             No withdrawal requests yet. Ask to be paid above and it will show up
             here.
           </p>
@@ -519,7 +519,7 @@ export function EditorEarningsView() {
                     />
                     {row.statusLabel}
                   </span>
-                  <p className="text-xs text-themed-dim">
+                  <p className="text-caption text-themed-muted">
                     Requested {new Date(row.requestedAt).toLocaleDateString()}
                     {row.status === "SETTLED" && row.settledAt
                       ? ` · Paid by hand ${new Date(row.settledAt).toLocaleDateString()}`
@@ -529,12 +529,12 @@ export function EditorEarningsView() {
                       : ""}
                   </p>
                   {row.status === "CANCELLED" && row.cancelReason && (
-                    <p className="text-xs text-themed-dim">
+                    <p className="text-caption text-themed-muted">
                       Reason: {row.cancelReason}
                     </p>
                   )}
                 </div>
-                <p className="font-mono tabular-nums text-sm text-themed">
+                <p className="font-mono text-mono-data tabular-nums text-themed">
                   ${row.amountCredits}
                 </p>
               </div>

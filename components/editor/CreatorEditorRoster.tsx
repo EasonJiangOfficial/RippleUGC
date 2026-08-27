@@ -136,7 +136,7 @@ export function CreatorEditorRoster({
                         {label}
                       </span>
                       {editor.assignedToYou ? (
-                        <span className="rounded-full bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-success)]">
+                        <span className="rounded-full bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] px-2 py-0.5 font-mono text-micro uppercase text-[var(--color-success)]">
                           Assigned to you
                         </span>
                       ) : null}

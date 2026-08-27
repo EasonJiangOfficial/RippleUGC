@@ -144,7 +144,7 @@ export function EscalationInbox(props: EscalationInboxProps) {
           <AlertTriangle className="mt-0.5 shrink-0 h-4 w-4 text-themed-dim" />
           <div>
             <h2 className="text-body-sm text-themed">Escalations</h2>
-            <p className="text-xs text-themed-muted">
+            <p className="text-caption text-themed-muted">
               {isAdmin
                 ? "Editing jobs that need Ripple to step in."
                 : "Editing jobs that need a person to step in."}
@@ -165,7 +165,7 @@ export function EscalationInbox(props: EscalationInboxProps) {
                 aria-selected={active}
                 onClick={() => setStatus(value)}
                 data-testid={`escalation-filter-${value ?? "ALL"}`}
-                className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                className={`rounded-full border px-3 py-1 text-control transition-colors ${
                   active
                     ? "border-[var(--color-primary)] text-[var(--color-primary)]"
                     : "border-themed text-themed-muted hover:text-themed"
@@ -192,13 +192,13 @@ export function EscalationInbox(props: EscalationInboxProps) {
           <RippleLoader variant="inline" hideLabel label="Loading escalations" />
         </div>
       ) : failed && items.length === 0 ? (
-        <p className="py-8 text-center text-sm text-themed-muted">
+        <p className="py-8 text-center text-body-sm text-themed-muted">
           Ripple could not load the escalations. Refresh to try again.
         </p>
       ) : items.length === 0 ? (
         <div className="flex flex-col items-center gap-2 py-8 text-center">
           <Inbox className="h-6 w-6 text-themed-muted" />
-          <p className="text-sm text-themed-muted">
+          <p className="text-body-sm text-themed-muted">
             Nothing to look at. Every editing job is on track.
           </p>
         </div>
@@ -220,10 +220,10 @@ export function EscalationInbox(props: EscalationInboxProps) {
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold text-themed">
+                    <p className="text-body-sm font-medium text-themed">
                       {REASON_LABEL[item.reason] ?? item.reason}
                     </p>
-                    <p className="mt-0.5 text-xs text-themed-muted">
+                    <p className="mt-0.5 text-caption text-themed-muted">
                       {whoLabel(item)}
                       {item.revisionNumber !== null
                         ? ` · round ${item.revisionNumber}`
@@ -240,7 +240,7 @@ export function EscalationInbox(props: EscalationInboxProps) {
                     <Badge variant={STATUS_BADGE[rowStatus]}>
                       {STATUS_LABEL[rowStatus]}
                     </Badge>
-                    <span className="flex items-center gap-1 text-xs text-themed-muted">
+                    <span className="flex items-center gap-1 font-mono text-micro tabular-nums text-themed-muted">
                       <Clock className="h-3 w-3" />
                       {ageLabel(item.createdAt)}
                     </span>
@@ -248,12 +248,12 @@ export function EscalationInbox(props: EscalationInboxProps) {
                 </div>
 
                 {item.note ? (
-                  <p className="mt-2 whitespace-pre-wrap text-xs text-themed-muted">
+                  <p className="mt-2 whitespace-pre-wrap text-body-sm text-themed-muted">
                     {item.note}
                   </p>
                 ) : null}
                 {closed && item.resolutionNote ? (
-                  <p className="mt-2 whitespace-pre-wrap text-xs text-themed-muted">
+                  <p className="mt-2 whitespace-pre-wrap text-body-sm text-themed-muted">
                     Outcome: {item.resolutionNote}
                   </p>
                 ) : null}
@@ -305,7 +305,7 @@ export function EscalationInbox(props: EscalationInboxProps) {
                   )}
                   <a
                     href={`/posts/${item.scheduledPostId}`}
-                    className="self-center text-xs font-medium text-[var(--color-primary)] hover:underline"
+                    className="self-center text-control font-medium text-[var(--color-primary)] hover:underline"
                   >
                     Open the post
                   </a>

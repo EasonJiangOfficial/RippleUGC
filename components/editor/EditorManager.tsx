@@ -172,7 +172,7 @@ export function EditorManager({
       {!hideHeader && (
         <div>
           <h1 className="text-heading-3 text-themed">Video editors</h1>
-          <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
+          <p className="mt-1 text-body-sm text-themed-muted">
             Invite an editor and assign the students whose editing videos they
             work on. An editor only ever sees their assigned students&apos;
             videos in the editing phase, never money.
@@ -186,7 +186,7 @@ export function EditorManager({
       )}
 
       {error && (
-        <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-4 py-2 text-sm text-[var(--color-danger)]">
+        <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-4 py-2 text-body-sm text-[var(--color-danger)]">
           {error}
         </div>
       )}
@@ -204,19 +204,19 @@ export function EditorManager({
               placeholder="editor@email.com"
               value={inviteEmail}
               onChange={(e) => setInviteEmail(e.target.value)}
-              className="flex-1 rounded-md border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed outline-none focus:border-[var(--color-primary)]"
+              className="glass-input flex-1 px-3 py-2 text-body-sm text-themed"
             />
             <input
               type="text"
               placeholder="Name (optional)"
               value={inviteName}
               onChange={(e) => setInviteName(e.target.value)}
-              className="rounded-md border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed outline-none focus:border-[var(--color-primary)] sm:w-48"
+              className="glass-input px-3 py-2 text-body-sm text-themed sm:w-48"
             />
             <button
               type="submit"
               disabled={busy}
-              className="rounded-md bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition-opacity hover:bg-[var(--color-primary-hover)] disabled:opacity-50"
+              className="rounded-md bg-[var(--color-primary)] px-4 py-2 text-control text-[var(--color-primary-foreground)] transition-opacity hover:bg-[var(--color-primary-hover)] disabled:opacity-50"
             >
               Invite
             </button>
@@ -229,7 +229,7 @@ export function EditorManager({
           <h2 className="text-caption text-themed">
             Student editor preferences
           </h2>
-          <p className="text-xs text-[var(--glass-text-muted)]">
+          <p className="text-caption text-themed-muted">
             Legacy saved preferences (if any). Editors are assigned by leaders, not chosen by creators.
           </p>
           <ul className="space-y-1.5">
@@ -240,7 +240,7 @@ export function EditorManager({
               return (
                 <li
                   key={student.userId}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg surface-secondary px-3 py-2 text-xs"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg surface-secondary px-3 py-2 text-caption"
                 >
                   <span className="font-medium text-themed">
                     {student.name ?? student.email}
@@ -259,7 +259,7 @@ export function EditorManager({
       {/* Editor roster + assignments */}
       {(data?.editors ?? []).length === 0 ? (
         <GlassCard className="py-8 text-center">
-          <p className="text-sm text-[var(--glass-text-muted)]">
+          <p className="text-body-sm text-themed-muted">
             {hideInvite
               ? "No editors yet. Invite one on the Roster tab to get started."
               : "No editors yet. Invite one above to get started."}
@@ -281,14 +281,14 @@ export function EditorManager({
               <GlassCard key={editor.userId} className="space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-themed">
+                    <p className="truncate text-body-sm font-medium text-themed">
                       {editor.name ?? editor.email}
                     </p>
-                    <p className="truncate text-xs text-[var(--glass-text-muted)]">
+                    <p className="truncate text-caption text-themed-muted">
                       {editor.email}
                     </p>
                   </div>
-                  <span className="text-xs text-[var(--glass-text-dim)]">
+                  <span className="font-mono text-micro uppercase text-themed-muted">
                     {myStudentIds.length} student
                     {myStudentIds.length === 1 ? "" : "s"}
                   </span>
@@ -297,7 +297,7 @@ export function EditorManager({
                 {/* Assigned students */}
                 <div className="flex flex-wrap gap-2">
                   {myStudentIds.length === 0 ? (
-                    <span className="text-xs text-[var(--glass-text-muted)]">
+                    <span className="text-caption text-themed-muted">
                       No students assigned.
                     </span>
                   ) : (
@@ -306,7 +306,7 @@ export function EditorManager({
                       return (
                         <span
                           key={sid}
-                          className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-themed ${
+                          className={`flex items-center gap-1 rounded-lg px-2 py-1 text-control text-themed ${
                             s?.preferredEditorUserId === editor.userId
                               ? "bg-[var(--surface-secondary)] ring-1 ring-[var(--border-strong)]"
                               : "bg-[var(--surface-secondary)]"
@@ -343,7 +343,7 @@ export function EditorManager({
                         e.target.value = "";
                         if (v) void assign(editor.userId, v);
                       }}
-                      className="rounded-lg border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed outline-none"
+                      className="glass-input px-2 py-1 text-control text-themed"
                     >
                       <option value="" disabled>
                         Assign a student…

@@ -121,14 +121,14 @@ export function EditorJobAlertCard() {
             what flex-wrap is here for. Desktop is unchanged — flex-1 still
             grows past the basis whenever there is room. */}
         <div className="min-w-0 flex-1 basis-64">
-          <p className="text-base font-semibold text-themed">{headline}</p>
-          <p className="mt-0.5 text-xs text-themed-muted">{detail}</p>
+          <p className="text-body font-medium text-themed">{headline}</p>
+          <p className="mt-0.5 text-caption text-themed-muted">{detail}</p>
         </div>
 
         {openJobs > 0 && !atCap ? (
           <Link
             href="/editor/marketplace"
-            className="shrink-0 rounded-lg border border-themed px-3 py-2 text-sm font-medium text-themed transition-colors hover:bg-[var(--surface-hover)]"
+            className="shrink-0 rounded-lg border border-themed px-3 py-2 text-control text-themed transition-colors hover:bg-[var(--surface-hover)]"
           >
             Open the marketplace
           </Link>
@@ -136,7 +136,7 @@ export function EditorJobAlertCard() {
       </div>
 
       <label className="mt-4 flex items-center justify-between gap-4 border-t border-themed pt-4">
-        <span className="text-xs text-themed-muted">
+        <span className="text-body-sm text-themed-muted">
           Email me when a new job is posted
         </span>
         <input
