@@ -4860,6 +4860,66 @@ async function patchHandler(
     } catch (err) {
       console.warn(`[posts] Failed to cancel the reminder job on status=CANCELLED for ${id}:`, err);
     }
+
+    /**
+     * ⛳ SAME MONEY AS DELETE — RESTORED. Cancelling a boosted post left the
+     * PREMIUM_POST debit in place, so the creator paid 0.5 credits per platform
+     * for a video nobody will ever publish. The DELETE half of this rule
+     * survived the catch-up merge and the CANCEL half did not, which is how the
+     * asymmetry hid: deleting a boosted post refunded, cancelling the identical
+     * post did not.
+     *
+     * ⛔ NOT A SECOND REFUND PATH. It is the SAME call the delete path makes:
+     * `targetCount: 0, onPremiumRail: false` reconciles THIS POST's cost to
+     * zero. Scoped to (SCHEDULED_POST, postId), so it can never claw back the
+     * campaign's monthly BOOSTED_CAMPAIGN fee.
+     *
+     * ⛔ FAILS CLOSED. The post is already CANCELLED and unpublishable. If the
+     * ledger write fails, answer 502 so the client retries — a retried cancel
+     * on a CANCELLED row is a no-op on status and a fixpoint on the ledger.
+     *
+     * ⚠️ THE FREEZE OWNS THE OTHER HALF. A cancel inside the 3-hour boosted
+     * window is refused above and never reaches here: that post is still going
+     * out, so it stays charged.
+     *
+     * Gated on `post.premiumRail` (the row as READ, not `updated`) so an
+     * ordinary cancel pays no User read and no transaction.
+     */
+    if (post.premiumRail) {
+      const cancelPlan = await requestEffectivePlan();
+      try {
+        await prisma.$transaction((tx) =>
+          reconcilePremiumPostCharge({
+            tx,
+            userId: post.userId,
+            plan: cancelPlan,
+            postId: id,
+            targetCount: 0,
+            onPremiumRail: false,
+            origin: "CREATOR_API",
+          }),
+        );
+      } catch (err) {
+        console.error(
+          `[posts] FAILED to refund the boosted credits for ${id} on cancel; the post is ` +
+            `CANCELLED and the refund is retryable:`,
+          err,
+        );
+        publishPostEvent(id, { status: "CANCELLED" });
+        return NextResponse.json(
+          {
+            error:
+              "This post has been cancelled and will not publish, but we could not " +
+              "return its boosted credits yet. Retry the cancel in a few minutes — " +
+              "you will not be charged for a post that never goes out.",
+            reason: "boosted-refund-failed",
+            cancelled: true,
+            status: "CANCELLED",
+          },
+          { status: 502 },
+        );
+      }
+    }
   }
 
   // Notify SSE subscribers of the update. Include creativePhase so the
