@@ -18,6 +18,12 @@ import {
   type InviteLandingBrand,
   type InviteLandingCampaign,
 } from "@/components/invites/InviteLandingCard";
+import {
+  DEFAULT_ACCENT_PIGMENT,
+  accentFillLabel,
+  contrastRatio,
+  PRIMARY_TEXT_CONTRAST_FLOOR,
+} from "@/lib/brand-theme";
 
 function brand(colors: InviteLandingBrand["brandColors"]): InviteLandingBrand {
   return {
@@ -81,14 +87,22 @@ describe("InviteLandingCard · raw-hex text contrast", () => {
   it("no brand color set: falls back to the accent fill, with a contrast-safe label", () => {
     render(<InviteLandingCard {...baseProps} brand={brand(null)} />);
 
-    expect(monogram()).toHaveStyle({
-      background: "#3791E3",
-      color: "#000000",
-    });
-    expect(registerCta()).toHaveStyle({
-      background: "#3791E3",
-      color: "#000000",
-    });
+    // ⛳ DERIVED, NOT COPIED. This asserted the literals "#3791E3"/"#000000"
+    // until 2026-08-26 — V2's sky fill and its dark label. The catch-up merge
+    // moved the shipped accent to production's #0a66ed, and a test holding its
+    // own copy of a palette value goes red on a legitimate palette change while
+    // proving nothing about the property it is named for.
+    const fill = DEFAULT_ACCENT_PIGMENT;
+    const label = accentFillLabel(fill);
+    expect(monogram()).toHaveStyle({ background: fill, color: label });
+    expect(registerCta()).toHaveStyle({ background: fill, color: label });
+
+    // The name of this case is "contrast-safe", so check the CONTRAST, which
+    // the two lines above cannot: they would pass for any label the component
+    // and the helper happened to agree on, including an unreadable one.
+    expect(contrastRatio(label, fill)).toBeGreaterThanOrEqual(
+      PRIMARY_TEXT_CONTRAST_FLOOR,
+    );
   });
 
   it("authenticated non-brand primary action button also gets the computed color, not hardcoded white", () => {
