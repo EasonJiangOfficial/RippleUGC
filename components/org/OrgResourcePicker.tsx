@@ -62,7 +62,7 @@ export function OrgResourcePicker({
           {selected.map((r) => (
             <li
               key={r.id}
-              className="flex items-center justify-between gap-2 rounded-lg border border-themed px-2.5 py-1.5 text-sm text-themed"
+              className="flex items-center justify-between gap-2 rounded-lg border border-themed px-2.5 py-1.5 text-body-sm text-themed"
             >
               <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate">
                 <KindIcon kind={r.kind} />
@@ -102,7 +102,7 @@ export function OrgResourcePicker({
         // A disabled "No resources in library yet" dropdown was a dead end —
         // no route out of it. Link straight to the library for this surface
         // (fix scoped to whichever org owns the current route).
-        <p className="rounded-lg border border-dashed border-themed px-3 py-2 text-sm text-themed-muted">
+        <p className="rounded-lg border border-dashed border-themed px-3 py-2 text-body-sm text-themed-muted">
           No resources in library yet.{" "}
           <Link
             href={libraryHref}
@@ -126,7 +126,7 @@ export function OrgResourcePicker({
                 ? "Attach another resource"
                 : "Attach a resource"
           }
-          className="w-full rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+          className="glass-input w-full px-3 py-2 text-body-sm text-themed focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
         >
           <option value="">
             {available.length > 0 ? "Attach a resource…" : "No more resources to attach"}

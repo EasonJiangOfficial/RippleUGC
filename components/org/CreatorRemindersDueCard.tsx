@@ -180,10 +180,10 @@ export function CreatorRemindersDueCard({
     <Card className="p-4" data-testid="creator-reminders-due">
       <div className="flex items-center gap-2.5">
         <BellRing className="h-4 w-4 text-[var(--color-primary)]" aria-hidden="true" />
-        <span className="text-sm font-semibold text-themed">Check in on</span>
+        <span className="text-body-sm font-semibold text-themed">Check in on</span>
         <span
           aria-label={`${reminders.length} reminders`}
-          className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[var(--color-primary)] px-1 text-[10px] font-bold text-[var(--color-primary-foreground)]"
+          className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[var(--color-primary)] px-1 font-mono text-micro tabular-nums font-bold text-[var(--color-primary-foreground)]"
         >
           {reminders.length > 99 ? "99+" : reminders.length}
         </span>
@@ -192,7 +192,7 @@ export function CreatorRemindersDueCard({
         {reminders.map((r) => (
           <li
             key={r.id}
-            className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm text-themed-muted"
+            className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-body-sm text-themed-muted"
           >
             <span
               aria-hidden="true"
@@ -206,11 +206,11 @@ export function CreatorRemindersDueCard({
             </Link>
             <span aria-hidden>·</span>
             <span className="min-w-0 flex-1 break-words">{r.body}</span>
-            <span className="shrink-0 text-xs text-themed-dim">
+            <span className="shrink-0 text-caption text-themed-muted">
               set by {reminderAuthorLabel(r)}
             </span>
             <span aria-hidden>·</span>
-            <span className="shrink-0 text-xs text-themed-dim">
+            <span className="shrink-0 text-caption text-themed-muted">
               {dueLabel(r.dueOn, today)}
             </span>
             <span className="flex shrink-0 items-center gap-1">
@@ -225,7 +225,7 @@ export function CreatorRemindersDueCard({
                 onClick={() =>
                   void act(r, { done: true }, "Could not complete that")
                 }
-                className="rounded-lg border border-themed px-2 py-0.5 text-xs font-medium text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-40"
+                className="rounded-lg border border-themed px-2 py-0.5 text-control font-medium text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-40"
               >
                 Complete
               </button>
@@ -240,7 +240,7 @@ export function CreatorRemindersDueCard({
                   )
                 }
                 title="Show this again tomorrow"
-                className="rounded-lg border border-themed px-2 py-0.5 text-xs font-medium text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-40"
+                className="rounded-lg border border-themed px-2 py-0.5 text-control font-medium text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-40"
               >
                 Snooze
               </button>

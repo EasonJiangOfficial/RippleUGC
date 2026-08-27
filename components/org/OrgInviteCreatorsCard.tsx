@@ -352,7 +352,7 @@ export function OrgInviteCreatorsCard({
         <div>
           <label className={LABEL_CLASS}>Invite Code</label>
           <div className="flex flex-wrap items-center gap-2">
-            <code className="min-w-0 flex-1 truncate rounded-lg border border-themed bg-[var(--surface-hover)] px-4 py-2.5 font-mono text-sm text-themed-muted">
+            <code className="min-w-0 flex-1 truncate rounded-lg border border-themed bg-[var(--surface-hover)] px-4 py-2.5 font-mono text-mono-data text-themed-muted">
               {inviteCode ?? "—"}
             </code>
             <Button
@@ -393,7 +393,7 @@ export function OrgInviteCreatorsCard({
           <div className="mt-4">
             <label className={LABEL_CLASS}>Invite Link</label>
             <div className="flex flex-wrap items-center gap-2">
-              <div className="min-w-0 flex-1 truncate rounded-lg border border-themed bg-[var(--surface-hover)] px-4 py-2.5 font-mono text-sm text-themed-muted">
+              <div className="min-w-0 flex-1 truncate rounded-lg border border-themed bg-[var(--surface-hover)] px-4 py-2.5 font-mono text-mono-data text-themed-muted">
                 {inviteLink}
               </div>
               <Button
@@ -433,12 +433,12 @@ export function OrgInviteCreatorsCard({
             </Button>
           </form>
           {inviteError && (
-            <p className="mt-2 text-sm text-[var(--color-danger)]">
+            <p className="mt-2 text-body-sm text-[var(--color-danger)]">
               {inviteError}
             </p>
           )}
           {inviteSuccess && (
-            <p className="mt-2 text-sm text-[var(--color-success)]">
+            <p className="mt-2 text-body-sm text-[var(--color-success)]">
               {inviteSuccess}
             </p>
           )}

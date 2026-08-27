@@ -63,7 +63,7 @@ function formatBytes(n: number | null): string {
 }
 
 function KindIcon({ kind }: { kind: ResourceKind }) {
-  const cls = "h-4 w-4 shrink-0 text-muted-foreground";
+  const cls = "h-4 w-4 shrink-0 text-themed-muted";
   switch (kind) {
     case "IMAGE":
       return <ImageIcon className={cls} />;
@@ -361,7 +361,7 @@ export default function OrgResourcesPage() {
             <FolderOpen className="h-6 w-6" />
             Resources
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <p className="mt-1 text-body-sm text-themed-muted">
             Folders for images, PDFs, videos, and links.
           </p>
         </div>
@@ -373,7 +373,7 @@ export default function OrgResourcesPage() {
               setShowNewFolder(true);
               setShowLinkForm(false);
             }}
-            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5 text-sm hover:bg-muted disabled:opacity-50"
+            className="glass-button inline-flex items-center gap-1.5 px-3 py-1.5 text-control text-themed disabled:opacity-50"
           >
             <FolderPlus className="h-4 w-4" />
             New folder
@@ -385,7 +385,7 @@ export default function OrgResourcesPage() {
               setShowLinkForm(true);
               setShowNewFolder(false);
             }}
-            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5 text-sm hover:bg-muted disabled:opacity-50"
+            className="glass-button inline-flex items-center gap-1.5 px-3 py-1.5 text-control text-themed disabled:opacity-50"
           >
             <Plus className="h-4 w-4" />
             Add link
@@ -394,7 +394,7 @@ export default function OrgResourcesPage() {
             type="button"
             disabled={busy}
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 rounded-md bg-foreground px-3 py-1.5 text-sm text-background hover:opacity-90 disabled:opacity-50"
+            className="glass-button-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-control disabled:opacity-50"
           >
             <Upload className="h-4 w-4" />
             Upload
@@ -412,11 +412,11 @@ export default function OrgResourcesPage() {
         </div>
       </div>
 
-      <nav className="mb-4 flex flex-wrap items-center gap-1 text-sm text-muted-foreground">
+      <nav className="mb-4 flex flex-wrap items-center gap-1 text-control text-themed-muted">
         <button
           type="button"
           onClick={() => setFolderId(null)}
-          className="hover:text-foreground"
+          className="hover:text-themed transition-colors"
         >
           All resources
         </button>
@@ -426,7 +426,7 @@ export default function OrgResourcesPage() {
             <button
               type="button"
               onClick={() => setFolderId(c.id)}
-              className="hover:text-foreground"
+              className="hover:text-themed transition-colors"
             >
               {c.name}
             </button>
@@ -435,7 +435,7 @@ export default function OrgResourcesPage() {
       </nav>
 
       {error && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-body-sm text-destructive">
           <p>{error}</p>
           {/* A failed load used to leave the page blank with a browser reload
               as the only recovery. */}
@@ -443,7 +443,7 @@ export default function OrgResourcesPage() {
             type="button"
             disabled={busy || loading}
             onClick={() => void reload(folderId)}
-            className="shrink-0 rounded-md border border-destructive/40 px-2.5 py-1 text-xs font-medium hover:bg-destructive/10 disabled:opacity-50"
+            className="shrink-0 rounded-md border border-destructive/40 px-2.5 py-1 text-control font-medium hover:bg-destructive/10 disabled:opacity-50"
           >
             Try again
           </button>
@@ -451,7 +451,7 @@ export default function OrgResourcesPage() {
       )}
 
       {showNewFolder && (
-        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-md border border-border p-3">
+        <div className="mb-4 flex flex-wrap items-center gap-2 surface-card p-3">
           <input
             value={newFolderName}
             onChange={(e) => setNewFolderName(e.target.value)}
@@ -459,14 +459,14 @@ export default function OrgResourcesPage() {
               if (e.key === "Enter") void createFolder();
             }}
             placeholder="Folder name"
-            className="min-w-[12rem] flex-1 rounded-md border border-border bg-background px-3 py-1.5 text-sm"
+            className="glass-input min-w-[12rem] flex-1 px-3 py-2 text-body-sm"
             autoFocus
           />
           <button
             type="button"
             disabled={busy || !newFolderName.trim()}
             onClick={() => void createFolder()}
-            className="rounded-md bg-foreground px-3 py-1.5 text-sm text-background disabled:opacity-50"
+            className="glass-button-primary px-3 py-1.5 text-control disabled:opacity-50"
           >
             Create
           </button>
@@ -476,7 +476,7 @@ export default function OrgResourcesPage() {
               setShowNewFolder(false);
               setNewFolderName("");
             }}
-            className="rounded-md px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground"
+            className="rounded-md px-3 py-1.5 text-control text-themed-muted hover:text-themed transition-colors"
           >
             Cancel
           </button>
@@ -484,19 +484,19 @@ export default function OrgResourcesPage() {
       )}
 
       {showLinkForm && (
-        <div className="mb-4 space-y-2 rounded-md border border-border p-3">
+        <div className="mb-4 space-y-2 surface-card p-3">
           <input
             value={linkTitle}
             onChange={(e) => setLinkTitle(e.target.value)}
             placeholder="Title"
-            className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm"
+            className="glass-input w-full px-3 py-2 text-body-sm"
             autoFocus
           />
           <input
             value={linkUrl}
             onChange={(e) => setLinkUrl(e.target.value)}
             placeholder="https://…"
-            className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm"
+            className="glass-input w-full px-3 py-2 text-body-sm"
             onKeyDown={(e) => {
               if (e.key === "Enter") void createLink();
             }}
@@ -506,7 +506,7 @@ export default function OrgResourcesPage() {
               type="button"
               disabled={busy || !linkTitle.trim() || !linkUrl.trim()}
               onClick={() => void createLink()}
-              className="rounded-md bg-foreground px-3 py-1.5 text-sm text-background disabled:opacity-50"
+              className="glass-button-primary px-3 py-1.5 text-control disabled:opacity-50"
             >
               Add link
             </button>
@@ -517,7 +517,7 @@ export default function OrgResourcesPage() {
                 setLinkTitle("");
                 setLinkUrl("");
               }}
-              className="rounded-md px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground"
+              className="rounded-md px-3 py-1.5 text-control text-themed-muted hover:text-themed transition-colors"
             >
               Cancel
             </button>
@@ -531,7 +531,7 @@ export default function OrgResourcesPage() {
           Loading…
         </div>
       ) : !contents ? null : (
-        <div className="divide-y divide-border rounded-md border border-border">
+        <div className="surface-card overflow-hidden divide-y divide-[var(--hairline)]">
           {contents.folders.length === 0 && contents.resources.length === 0 && (
             <div
               data-testid="org-resources-empty"
@@ -544,8 +544,8 @@ export default function OrgResourcesPage() {
                   the copy always describes the rows actually on screen. */}
               {contents.folderId === null ? (
                 <>
-                  <p className="text-sm font-medium">Your library is empty</p>
-                  <p className="mx-auto mt-1 max-w-sm text-sm text-muted-foreground">
+                  <p className="text-body-sm font-medium text-themed">Your library is empty</p>
+                  <p className="mx-auto mt-1 max-w-sm text-body-sm text-themed-muted">
                     Add images, PDFs, videos, and links here, then attach them to
                     course lessons and roadmap steps.
                   </p>
@@ -557,7 +557,7 @@ export default function OrgResourcesPage() {
                         setShowNewFolder(true);
                         setShowLinkForm(false);
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5 text-sm hover:bg-muted disabled:opacity-50"
+                      className="glass-button inline-flex items-center gap-1.5 px-3 py-1.5 text-control text-themed disabled:opacity-50"
                     >
                       <FolderPlus className="h-4 w-4" />
                       New folder
@@ -566,7 +566,7 @@ export default function OrgResourcesPage() {
                       type="button"
                       disabled={busy}
                       onClick={() => fileInputRef.current?.click()}
-                      className="inline-flex items-center gap-1.5 rounded-md bg-foreground px-3 py-1.5 text-sm text-background hover:opacity-90 disabled:opacity-50"
+                      className="glass-button-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-control disabled:opacity-50"
                     >
                       <Upload className="h-4 w-4" />
                       Upload a file
@@ -574,7 +574,7 @@ export default function OrgResourcesPage() {
                   </div>
                 </>
               ) : (
-                <p className="text-sm text-muted-foreground">
+                <p className="text-body-sm text-themed-muted">
                   This folder is empty. Create a folder, add a link, or upload a
                   file.
                 </p>
@@ -585,7 +585,7 @@ export default function OrgResourcesPage() {
           {contents.folders.map((f) => (
             <div
               key={f.id}
-              className="flex items-center gap-3 px-4 py-3 hover:bg-muted/40"
+              className="flex items-center gap-3 px-4 py-3 bg-themed-hover transition-colors"
             >
               {/* The rename <input> MUST NOT be a descendant of the navigation
                   <button>. Chromium natively activates an ancestor <button> on
@@ -594,7 +594,7 @@ export default function OrgResourcesPage() {
                   had been typed, and navigated into the folder. A leader could
                   not name a folder "Brand kit". It was also invalid HTML and a
                   nested-interactive a11y violation. */}
-              <FolderOpen className="h-4 w-4 shrink-0 text-muted-foreground" />
+              <FolderOpen className="h-4 w-4 shrink-0 text-themed-muted" />
               {renamingId === f.id ? (
                 <input
                   value={renameValue}
@@ -604,7 +604,7 @@ export default function OrgResourcesPage() {
                     if (e.key === "Escape") setRenamingId(null);
                   }}
                   aria-label={`Rename folder ${f.name}`}
-                  className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-0.5 text-sm"
+                  className="glass-input min-w-0 flex-1 px-2 py-0.5 text-body-sm"
                   autoFocus
                 />
               ) : (
@@ -613,8 +613,8 @@ export default function OrgResourcesPage() {
                   className="flex min-w-0 flex-1 items-center gap-2 text-left"
                   onClick={() => setFolderId(f.id)}
                 >
-                  <span className="truncate font-medium">{f.name}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground">
+                  <span className="truncate text-body-sm font-medium text-themed">{f.name}</span>
+                  <span className="shrink-0 font-mono text-micro tabular-nums text-themed-muted">
                     {f.childFolderCount + f.resourceCount} items
                   </span>
                 </button>
@@ -625,7 +625,7 @@ export default function OrgResourcesPage() {
                     type="button"
                     disabled={busy}
                     onClick={() => void renameFolder(f.id)}
-                    className="rounded px-2 py-1 text-xs hover:bg-muted"
+                    className="rounded px-2 py-1 text-control text-themed bg-themed-hover transition-colors"
                   >
                     Save
                   </button>
@@ -637,7 +637,7 @@ export default function OrgResourcesPage() {
                       setRenamingId(f.id);
                       setRenameValue(f.name);
                     }}
-                    className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                    className="rounded p-1.5 text-themed-muted bg-themed-hover hover:text-themed transition-colors"
                   >
                     <Pencil className="h-3.5 w-3.5" />
                   </button>
@@ -647,7 +647,7 @@ export default function OrgResourcesPage() {
                   title="Delete folder"
                   disabled={busy}
                   onClick={() => void removeFolder(f.id, f.name)}
-                  className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-destructive"
+                  className="rounded p-1.5 text-themed-muted bg-themed-hover hover:text-destructive transition-colors"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -661,7 +661,7 @@ export default function OrgResourcesPage() {
             return (
               <div
                 key={r.id}
-                className="flex items-center gap-3 px-4 py-3 hover:bg-muted/40"
+                className="flex items-center gap-3 px-4 py-3 bg-themed-hover transition-colors"
               >
                 <KindIcon kind={r.kind} />
                 <div className="min-w-0 flex-1">
@@ -674,7 +674,7 @@ export default function OrgResourcesPage() {
                       href={href}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex items-center gap-1.5 font-medium hover:underline"
+                      className="flex items-center gap-1.5 text-body-sm font-medium text-themed hover:underline"
                     >
                       <span className="truncate">{r.title}</span>
                       <ExternalLink className="h-3 w-3 shrink-0 opacity-50" />
@@ -688,15 +688,15 @@ export default function OrgResourcesPage() {
                       className="flex items-center gap-1.5"
                       title="This file's download link could not be generated. Try again in a moment."
                     >
-                      <span className="truncate font-medium text-muted-foreground">
+                      <span className="truncate text-body-sm font-medium text-themed-muted">
                         {r.title}
                       </span>
-                      <span className="shrink-0 rounded border border-border px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                      <span className="shrink-0 rounded border border-themed px-1.5 py-0.5 font-mono text-micro uppercase text-themed-muted">
                         Unavailable
                       </span>
                     </div>
                   )}
-                  <p className="truncate text-xs text-muted-foreground">
+                  <p className="truncate text-caption text-themed-muted">
                     {r.kind}
                     {r.sizeBytes != null ? ` · ${formatBytes(r.sizeBytes)}` : ""}
                     {r.kind === "LINK" && r.url ? ` · ${r.url}` : ""}
@@ -707,7 +707,7 @@ export default function OrgResourcesPage() {
                   title="Delete"
                   disabled={busy}
                   onClick={() => void removeResource(r.id, r.title)}
-                  className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-destructive"
+                  className="rounded p-1.5 text-themed-muted bg-themed-hover hover:text-destructive transition-colors"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>

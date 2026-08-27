@@ -172,7 +172,7 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
   return (
     <div className="surface-card p-6">
       <h2 className="mb-1 text-body-sm text-themed">Progress log</h2>
-      <p className="mb-4 text-sm text-themed-muted">
+      <p className="mb-4 text-body-sm text-themed-muted">
         A dated journal: the creator&apos;s own daily check-ins, plus any
         notes you add.
       </p>
@@ -185,10 +185,10 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
             maxLength={BODY_MAX}
             rows={2}
             placeholder="Add a note…"
-            className="w-full resize-y rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:border-[var(--color-primary)] focus:outline-none"
+            className="glass-input w-full resize-y px-3 py-2 text-body-sm text-themed focus:outline-none"
           />
           <div className="flex items-center justify-between">
-            <span className="text-xs text-themed-dim tabular-nums">
+            <span className="font-mono text-micro tabular-nums text-themed-muted">
               {note.length}/{BODY_MAX}
             </span>
             {/* Say which way this composer writes. Notes posted HERE are
@@ -196,14 +196,14 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
                 line stays even though every leader note is private now: a
                 manager typing about a student should be able to see, without
                 testing it, that the student can't read it back. */}
-            <span className="text-xs text-themed-dim">
+            <span className="text-caption text-themed-muted">
               Notes posted here are private to your team
             </span>
             <button
               type="button"
               onClick={() => void post()}
               disabled={!note.trim() || posting}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:bg-[var(--color-primary-hover)] disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-control font-medium text-[var(--color-primary-foreground)] transition hover:bg-[var(--color-primary-hover)] disabled:opacity-40"
             >
               Post
             </button>
@@ -212,9 +212,9 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
       )}
 
       {entries === null ? (
-        <p className="text-sm text-themed-muted">Loading…</p>
+        <p className="text-body-sm text-themed-muted">Loading…</p>
       ) : entries.length === 0 ? (
-        <p className="text-sm text-themed-muted">
+        <p className="text-body-sm text-themed-muted">
           No updates yet: nothing posted, and no notes added.
         </p>
       ) : (
@@ -226,7 +226,7 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
                 className="flex items-start justify-between gap-3 rounded-lg surface-secondary px-3 py-2.5"
               >
                 <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-themed-dim">
+                  <div className="flex flex-wrap items-center gap-2 text-caption text-themed-muted">
                     <span className="font-medium text-themed">
                       {authorLabel(entry)}
                     </span>
@@ -255,7 +255,7 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
                       </span>
                     )}
                   </div>
-                  <p className="mt-1 whitespace-pre-wrap text-sm text-themed">
+                  <p className="mt-1 whitespace-pre-wrap text-body-sm text-themed">
                     {entry.body}
                   </p>
                 </div>
@@ -278,7 +278,7 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
               type="button"
               onClick={() => void loadMore()}
               disabled={loadingMore}
-              className="mt-3 text-sm font-medium text-[var(--color-primary)] transition hover:underline disabled:opacity-40"
+              className="mt-3 text-control font-medium text-[var(--color-primary)] transition hover:underline disabled:opacity-40"
             >
               {loadingMore ? "Loading…" : "Load more"}
             </button>

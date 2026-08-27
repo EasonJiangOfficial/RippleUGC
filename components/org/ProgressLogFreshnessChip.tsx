@@ -30,7 +30,7 @@ export function ProgressLogFreshnessChip({
 
   if (freshness.kind === "today") {
     return (
-      <span className="inline-flex items-center gap-1.5 text-xs text-themed-dim">
+      <span className="inline-flex items-center gap-1.5 text-caption text-themed-muted">
         <span aria-hidden className="h-2 w-2 shrink-0 rounded-full bg-[var(--color-success)]" />
         Logged today
       </span>
@@ -40,10 +40,10 @@ export function ProgressLogFreshnessChip({
   const label = `Last update ${freshness.daysAgo}d ago`;
   return (
     <span
-      className={`text-xs ${
+      className={`text-caption ${
         freshness.kind === "stale"
           ? "font-medium text-[var(--color-warning)]"
-          : "text-themed-dim"
+          : "text-themed-muted"
       }`}
     >
       {label}

@@ -483,7 +483,7 @@ function CreatorCard({
         // CHIP geometry of the deals beside it: pill radius and py-0.5, not
         // the taller rounded-lg py-1 a table cell can afford. Density must not
         // loosen — this row replaced a row, it must not be heavier than one.
-        className="glass-input max-w-full rounded-full px-2 py-0.5 text-xs font-medium disabled:opacity-60"
+        className="glass-input max-w-full rounded-full px-2 py-0.5 text-control font-medium disabled:opacity-60"
       >
         <option value="">No phase</option>
         {phaseOptions.map((p) => (
@@ -493,7 +493,7 @@ function CreatorCard({
         ))}
       </select>
     ) : phase ? (
-      <span className="surface-secondary inline-flex max-w-full items-center truncate rounded-full px-2 py-0.5 text-xs font-medium text-themed">
+      <span className="surface-secondary inline-flex max-w-full items-center truncate rounded-full px-2 py-0.5 text-control font-medium text-themed">
         {phase.label}
       </span>
     ) : null;
@@ -550,7 +550,7 @@ function CreatorCard({
           name={c.name ?? subline}
           alt={c.name ?? "Member"}
           className="h-11 w-11 shrink-0 rounded-full"
-          fallbackClassName="text-sm"
+          fallbackClassName="text-body-sm"
         />
         <div className="min-w-0">
           {/* A REAL link, so cmd-click / keyboard / open-in-new-tab all work.
@@ -634,7 +634,7 @@ function CreatorCard({
           target="_blank"
           rel="noopener noreferrer"
           onClick={(e) => e.stopPropagation()}
-          className="inline-flex w-fit items-center gap-1.5 text-xs font-medium text-[var(--color-primary)] transition hover:underline"
+          className="inline-flex w-fit items-center gap-1.5 text-control font-medium text-[var(--color-primary)] transition hover:underline"
         >
           <Link2 className="h-3.5 w-3.5" />
           Portfolio ↗

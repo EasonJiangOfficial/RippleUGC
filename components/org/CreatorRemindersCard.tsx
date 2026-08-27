@@ -188,7 +188,7 @@ export function CreatorRemindersCard({
         <BellRing className="h-4 w-4 text-[var(--color-primary)]" aria-hidden="true" />
         <h2 className="text-body-sm text-themed">Reminders</h2>
       </div>
-      <p className="mb-4 text-sm text-themed-muted">
+      <p className="mb-4 text-body-sm text-themed-muted">
         Notes to check in on this person, on a date you choose. They show up on
         your team&apos;s dashboard on the day, and the team gets an email.{" "}
         <span className="font-medium">
@@ -205,11 +205,11 @@ export function CreatorRemindersCard({
             rows={2}
             placeholder="Remind me to check in about…"
             aria-label="What to remember"
-            className="w-full resize-y rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:border-[var(--color-primary)] focus:outline-none"
+            className="glass-input w-full resize-y px-3 py-2 text-body-sm text-themed focus:outline-none"
           />
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="text-xs text-themed-muted">On</span>
+              <span className="text-caption text-themed-muted">On</span>
               <DateField
                 value={dueOn}
                 onChange={setDueOn}
@@ -217,7 +217,7 @@ export function CreatorRemindersCard({
                 size="sm"
                 placeholder="Pick a date"
               />
-              <span className="text-xs text-themed-dim tabular-nums">
+              <span className="font-mono text-micro tabular-nums text-themed-muted">
                 {text.length}/{CREATOR_REMINDER_BODY_MAX}
               </span>
             </div>
@@ -225,7 +225,7 @@ export function CreatorRemindersCard({
               type="button"
               onClick={() => void create()}
               disabled={!text.trim() || !dueOn || saving}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:bg-[var(--color-primary-hover)] disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-control font-medium text-[var(--color-primary-foreground)] transition hover:bg-[var(--color-primary-hover)] disabled:opacity-40"
             >
               {saving ? "Saving…" : "Set reminder"}
             </button>
@@ -234,9 +234,9 @@ export function CreatorRemindersCard({
       )}
 
       {reminders === null ? (
-        <p className="text-sm text-themed-muted">Loading…</p>
+        <p className="text-body-sm text-themed-muted">Loading…</p>
       ) : reminders.length === 0 ? (
-        <p className="text-sm text-themed-muted">
+        <p className="text-body-sm text-themed-muted">
           No reminders yet. Set one above and your team will see it right
           away.
         </p>
@@ -260,7 +260,7 @@ export function CreatorRemindersCard({
                   />
                 )}
                 <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-themed-dim">
+                  <div className="flex flex-wrap items-center gap-2 text-caption text-themed-muted">
                     <span
                       className={
                         done
@@ -278,7 +278,7 @@ export function CreatorRemindersCard({
                     <span>set by {reminderAuthorLabel(r)}</span>
                   </div>
                   <p
-                    className={`mt-1 whitespace-pre-wrap text-sm ${
+                    className={`mt-1 whitespace-pre-wrap text-body-sm ${
                       done ? "text-themed-dim line-through" : "text-themed"
                     }`}
                   >

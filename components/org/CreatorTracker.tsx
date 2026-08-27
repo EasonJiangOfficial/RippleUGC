@@ -224,7 +224,7 @@ export function CreatorTracker({
 
   return (
     <div className="surface-card relative p-6">
-      <p className="mb-4 text-sm text-themed-muted">
+      <p className="mb-4 text-body-sm text-themed-muted">
         Track each creator&apos;s progress: set their phase and traffic light,
         their start date, and open Notes for milestones, bottlenecks, their
         portfolio link and status. Manage the phase list in{" "}
@@ -237,22 +237,22 @@ export function CreatorTracker({
         <table className="w-full min-w-[880px]">
           <thead>
             <tr className="border-b border-themed">
-              <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
+              <th className="px-4 py-3 text-left font-mono text-micro uppercase text-themed-muted">
                 Creator
               </th>
-              <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
+              <th className="px-4 py-3 text-left font-mono text-micro uppercase text-themed-muted">
                 Activity
               </th>
-              <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
+              <th className="px-4 py-3 text-left font-mono text-micro uppercase text-themed-muted">
                 Phase
               </th>
-              <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
+              <th className="px-4 py-3 text-left font-mono text-micro uppercase text-themed-muted">
                 Notes
               </th>
-              <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
+              <th className="px-4 py-3 text-left font-mono text-micro uppercase text-themed-muted">
                 Start date
               </th>
-              <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-wide text-themed-dim">
+              <th className="px-4 py-3 text-right font-mono text-micro uppercase text-themed-muted">
                 Days since joined
               </th>
             </tr>
@@ -315,7 +315,7 @@ function TrackerRow({
   return (
     <tr className="border-b border-themed align-top last:border-0">
       {/* Creator identity */}
-      <td className="px-4 py-3 text-sm">
+      <td className="px-4 py-3 text-body-sm">
         <div className="flex items-center gap-3">
           <UserAvatar
             image={c.image}
@@ -332,21 +332,21 @@ function TrackerRow({
       {/* Activity — last progress-log entry. The SAME chip the roster card
           renders, so a leader reads one idiom on both surfaces (and a member
           who has never logged gets an empty cell, not an apology). */}
-      <td className="whitespace-nowrap px-4 py-3 text-sm">
+      <td className="whitespace-nowrap px-4 py-3 text-body-sm">
         <ProgressLogFreshnessChip latestEntry={c.latestEntry ?? null} />
       </td>
 
       {/* Phase AND light in ONE cell. Stacked so both stay legible in a narrow
           column, and the light always carries its WORD beside the dot so the
           signal is never colour-only. */}
-      <td className="px-4 py-3 text-sm">
+      <td className="px-4 py-3 text-body-sm">
         <div className="flex flex-col gap-1.5">
           {readOnly ? (
             <span className="text-themed">{t.phase?.label || "No phase"}</span>
           ) : phaseOptions.length === 0 ? (
             <Link
               href={settingsHref}
-              className="inline-flex w-fit items-center text-xs font-medium text-[var(--color-primary)] transition hover:underline"
+              className="inline-flex w-fit items-center text-control font-medium text-[var(--color-primary)] transition hover:underline"
             >
               Set up phases…
             </Link>
@@ -359,7 +359,7 @@ function TrackerRow({
                   phaseId: e.target.value === "" ? null : e.target.value,
                 })
               }
-              className="glass-input rounded-lg py-1 pl-2 pr-6 text-xs text-themed"
+              className="glass-input rounded-lg py-1 pl-2 pr-6 text-control text-themed"
             >
               <option value="">No phase</option>
               {phaseOptions.map((p) => (
@@ -371,7 +371,7 @@ function TrackerRow({
           )}
 
           {readOnly ? (
-            <span className="inline-flex items-center gap-1.5 text-xs text-themed-muted">
+            <span className="inline-flex items-center gap-1.5 text-caption text-themed-muted">
               {t.light ? (
                 <>
                   <LightDot light={t.light} />
@@ -392,7 +392,7 @@ function TrackerRow({
                     light: e.target.value === "" ? null : (e.target.value as TrackerLight),
                   })
                 }
-                className="glass-input rounded-lg py-1 pl-2 pr-6 text-xs text-themed"
+                className="glass-input rounded-lg py-1 pl-2 pr-6 text-control text-themed"
               >
                 <option value="">No light</option>
                 {LIGHT_ORDER.map((l) => (
@@ -408,7 +408,7 @@ function TrackerRow({
 
       {/* Notes — one dropdown carrying what used to be two columns, plus the
           portfolio link, the account email and the status control. */}
-      <td className="px-4 py-3 text-sm">
+      <td className="px-4 py-3 text-body-sm">
         <NotesDropdown
           orgKind={orgKind}
           creator={c}
@@ -421,7 +421,7 @@ function TrackerRow({
       </td>
 
       {/* Start date */}
-      <td className="px-4 py-3 text-sm">
+      <td className="px-4 py-3 text-body-sm">
         {readOnly ? (
           <span className="text-themed-muted tabular-nums">
             {toDateInputValue(t.startDate) || "—"}
@@ -442,7 +442,7 @@ function TrackerRow({
       {/* Days since joined — derived, right-aligned, tabular so the column
           lines up digit-for-digit. */}
       <td
-        className="px-4 py-3 text-right text-sm tabular-nums text-themed"
+        className="px-4 py-3 text-right font-mono text-mono-data tabular-nums text-themed"
         title={
           days === null
             ? "No join date on record"
@@ -629,7 +629,7 @@ function NotesDropdown({
     // non-GET requests, not reads, and a read-only viewer must still SEE the
     // stored portfolio link and email rather than two permanent dashes.
     <details className="group w-56" onToggle={loadInfo}>
-      <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-themed-muted transition hover:text-themed">
+      <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-lg px-2 py-1 text-control text-themed-muted transition hover:text-themed">
         <span className="min-w-0 flex-1 truncate" title={summary}>
           {summary}
         </span>
@@ -638,7 +638,7 @@ function NotesDropdown({
 
       <div className="mt-2 flex flex-col gap-2 rounded-lg border border-themed p-2">
         {/* Next milestone — its own column in the database, unchanged. */}
-        <label className="flex flex-col gap-1 text-xs text-themed-dim">
+        <label className="flex flex-col gap-1 text-caption text-themed-muted">
           Next milestone
           {readOnly ? (
             <span className="text-themed-muted">{t.milestone || "—"}</span>
@@ -654,13 +654,13 @@ function NotesDropdown({
               onKeyDown={(e) => {
                 if (e.key === "Enter") (e.target as HTMLInputElement).blur();
               }}
-              className="glass-input rounded-lg px-2 py-1 text-xs text-themed"
+              className="glass-input rounded-lg px-2 py-1 text-control text-themed"
             />
           )}
         </label>
 
         {/* Bottleneck notes — its own column in the database, unchanged. */}
-        <label className="flex flex-col gap-1 text-xs text-themed-dim">
+        <label className="flex flex-col gap-1 text-caption text-themed-muted">
           Bottleneck
           {readOnly ? (
             <span className="whitespace-pre-wrap text-themed-muted">
@@ -675,13 +675,13 @@ function NotesDropdown({
               placeholder="Bottlenecks / context"
               onChange={(e) => setNotes(e.target.value)}
               onBlur={() => commitText("notes", notes, t.notes)}
-              className="glass-input resize-y rounded-lg px-2 py-1 text-xs text-themed"
+              className="glass-input resize-y rounded-lg px-2 py-1 text-control text-themed"
             />
           )}
         </label>
 
         {/* Portfolio link — the leader-maintained personal-info column. */}
-        <label className="flex flex-col gap-1 text-xs text-themed-dim">
+        <label className="flex flex-col gap-1 text-caption text-themed-muted">
           Portfolio link
           {readOnly ? (
             <span className="truncate text-themed-muted">
@@ -703,7 +703,7 @@ function NotesDropdown({
                 if (e.key === "Enter") (e.target as HTMLInputElement).blur();
               }}
               aria-invalid={infoErrors.portfolioUrl !== undefined}
-              className="glass-input rounded-lg px-2 py-1 text-xs text-themed"
+              className="glass-input rounded-lg px-2 py-1 text-control text-themed"
             />
           )}
           {infoErrors.portfolioUrl && (
@@ -719,7 +719,7 @@ function NotesDropdown({
             reaches the server; the server still rejects an over-long value
             (a paste past maxLength, or any non-browser client) rather than
             truncating it. */}
-        <label className="flex flex-col gap-1 text-xs text-themed-dim">
+        <label className="flex flex-col gap-1 text-caption text-themed-muted">
           Personal brand
           {readOnly ? (
             <span className="truncate text-themed-muted">
@@ -741,7 +741,7 @@ function NotesDropdown({
                 if (e.key === "Enter") (e.target as HTMLInputElement).blur();
               }}
               aria-invalid={infoErrors.personalBrand !== undefined}
-              className="glass-input rounded-lg px-2 py-1 text-xs text-themed"
+              className="glass-input rounded-lg px-2 py-1 text-control text-themed"
             />
           )}
           {infoErrors.personalBrand && (
@@ -754,7 +754,7 @@ function NotesDropdown({
         {/* Email — the member's ACCOUNT email, read-only on purpose. It is
             authoritative (they sign in with it), so a second editable copy here
             would only ever drift out of date. */}
-        <label className="flex flex-col gap-1 text-xs text-themed-dim">
+        <label className="flex flex-col gap-1 text-caption text-themed-muted">
           Email
           <span className="truncate text-themed-muted" title={info?.email ?? c.email ?? ""}>
             {info?.email || c.email || "—"}
@@ -763,7 +763,7 @@ function NotesDropdown({
 
         {/* Status — moved off the roster card, which duplicated this table's
             light. This is now the ONLY place a member's status is set. */}
-        <div className="flex flex-col gap-1 text-xs text-themed-dim">
+        <div className="flex flex-col gap-1 text-caption text-themed-muted">
           Status
           <MemberStatusPicker
             status={c.status ?? null}

@@ -69,7 +69,7 @@ export function MemberStatusPill({ status }: { status: MemberStatusOption }) {
   const dot = statusDotColors(status.color);
   return (
     <span
-      className="inline-flex min-w-0 max-w-[10rem] items-center gap-1.5 rounded-full surface-secondary px-2 py-0.5 text-xs text-themed"
+      className="inline-flex min-w-0 max-w-[10rem] items-center gap-1.5 rounded-full surface-secondary px-2 py-0.5 text-control text-themed"
       title={status.label}
       style={
         {
@@ -109,7 +109,7 @@ export function MemberStatusPicker({
       <Link
         href={settingsHref}
         onClick={(e) => e.stopPropagation()}
-        className="inline-flex w-fit items-center text-xs font-medium text-[var(--color-primary)] transition hover:underline"
+        className="inline-flex w-fit items-center text-control font-medium text-[var(--color-primary)] transition hover:underline"
       >
         Set up statuses…
       </Link>
@@ -148,7 +148,7 @@ export function MemberStatusPicker({
         {status ? (
           <MemberStatusPill status={status} />
         ) : (
-          <span className="inline-flex min-w-0 max-w-[10rem] items-center rounded-full border border-themed px-2 py-0.5 text-xs text-themed-muted">
+          <span className="inline-flex min-w-0 max-w-[10rem] items-center rounded-full border border-themed px-2 py-0.5 text-control text-themed-muted">
             <span className="min-w-0 truncate">No status</span>
           </span>
         )}

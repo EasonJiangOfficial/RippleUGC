@@ -429,7 +429,7 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
             <h2 className="text-body-sm text-themed">
               Leadership team
             </h2>
-            <p className="text-xs text-themed-muted">
+            <p className="text-caption text-themed-muted">
               People who help run this {ORG_NOUN[orgKind]}. New emails get an
               account with login credentials sent to them.
             </p>
@@ -473,17 +473,17 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
           </form>
         )}
         {inviteError && (
-          <p className="mb-3 text-sm text-[var(--color-danger)]">
+          <p className="mb-3 text-body-sm text-[var(--color-danger)]">
             {inviteError}
           </p>
         )}
         {inviteSuccess && (
-          <p className="mb-3 text-sm text-[var(--color-success)]">
+          <p className="mb-3 text-body-sm text-[var(--color-success)]">
             {inviteSuccess}
           </p>
         )}
         {inviteWarning && (
-          <p className="mb-3 text-sm text-[var(--color-warning)]">
+          <p className="mb-3 text-body-sm text-[var(--color-warning)]">
             {inviteWarning}
           </p>
         )}
