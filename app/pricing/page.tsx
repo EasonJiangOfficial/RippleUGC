@@ -16,7 +16,6 @@ import {
 } from "@/lib/plan-features";
 import {
   PLAN_CARD_TAGLINES,
-  PLAN_RAILS_SUMMARY,
   PRICING,
   UGC_VIDEO_RATE,
   vidsForPrice,

@@ -15,7 +15,6 @@ import {
 import {
   PLAN_CARD_HIGHLIGHTS,
   PLAN_CARD_TAGLINES,
-  PLAN_RAILS_SUMMARY,
   PRICING,
   UGC_VIDEO_RATE,
   vidsForPrice,
