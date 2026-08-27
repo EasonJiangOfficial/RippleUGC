@@ -878,22 +878,26 @@ function accentTokensCss(pigment: string, background?: string | null): string {
 
 /**
  * Build CSS variable overrides for a custom page background that keep text and
- * surfaces readable. Picks light text + translucent-white cards on dark
- * backgrounds, dark text + light cards on light backgrounds.
+ * surfaces readable.
  *
- * --surface-solid and --elevated are RESOLVED FROM THE ORG'S GROUND rather
- * than pinned to a fixed zinc, and `resolveSurfaces` above composites the
- * exact same alphas so the accent derivation measures the surfaces that
- * actually render:
- *   - globals.css ships --surface-solid IDENTICAL to --surface in both themes
- *     (Day #FFFFFF/#FFFFFF, Night #11121A/#11121A) — it is the opaque twin of
- *     --surface, not a separate colour. The old fixed `#18181b` broke that
- *     invariant, putting a neutral zinc plate next to a ground-tinted card.
- *   - --elevated was not overridden AT ALL, so a themed org kept Night's own
- *     plate #292A35 for modals and popovers. On a LIGHT org ground that block
- *     also gets --foreground #111111, i.e. dark ink on a dark brown plate at
- *     1.41:1, and no link colour can be AA on both a light ground and a dark
- *     modal. It now follows the ground like every other surface here.
+ * The org's colour contributes HUE; the LADDER's shape is the theme's, from
+ * `ladderFor` — an opaque, strictly ascending canvas/card/top triple whose
+ * canvas is clamped into that theme's band. `resolveSurfaces` above reads the
+ * same function, so the accent derivation measures the surfaces that actually
+ * render rather than a second model of them.
+ *
+ * --surface-solid is the ladder's TOP rung here, not a fixed zinc: the old
+ * `#18181b` put a neutral plate next to a ground-tinted card, and it was a
+ * surface the link derivation had to satisfy for no design reason.
+ *
+ * --elevated is deliberately NOT overridden. It was, back when one
+ * `:root, .light, .dark` block served both schemes — a light org ground then
+ * put --foreground #111111 on Night's dark plate at 1.41:1. Splitting the
+ * emitter per theme removed that: --elevated is only ever read inside the
+ * `.dark` block, whose --foreground is #f4f4f5, 16.33:1 on the shipped
+ * #161718. Overriding it now would only drag a far surface into the
+ * derivation's constraint set. Pinned by the (b2) guard in
+ * lib/__tests__/brand-theme-accent.test.ts.
  */
 
 export function buildBrandThemeCss(colors: BrandThemeColors): string | null {
