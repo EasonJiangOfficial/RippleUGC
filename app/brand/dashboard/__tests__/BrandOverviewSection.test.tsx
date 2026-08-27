@@ -196,7 +196,7 @@ describe("BrandOverviewSection · mount + tiles", () => {
     mockFetchOk(rest as unknown as BrandOverviewData);
     render(<BrandOverviewSection />);
     await waitFor(() => expect(screen.getByText("Videos")).toBeInTheDocument());
-    const qualifiedTile = screen.getByText("Qualified").closest("[data-testid='overview-tile']");
+    const qualifiedTile = screen.getByText("Qualified").closest("[data-testid='stat-tile']");
     expect(qualifiedTile).not.toBeNull();
     expect(within(qualifiedTile as HTMLElement).getByText("0")).toBeInTheDocument();
     expect(
@@ -644,9 +644,11 @@ describe("BrandOverviewSection · tile count == skeleton count == grid columns",
     await waitFor(() =>
       expect(community.getByText("Videos")).toBeInTheDocument(),
     );
-    expect(community.getAllByTestId("stat-tile").length).toBe(
-      brandTiles + 1,
-    );
+    // SAME count, not one more: community trades brand's Qualified tile for
+    // its Members roster headline. (This assertion read `brandTiles + 1` from
+    // before Qualified existed, which contradicted both this test's own name
+    // and the "no Qualified tile on community" test above.)
+    expect(community.getAllByTestId("stat-tile").length).toBe(brandTiles);
   });
 });
 

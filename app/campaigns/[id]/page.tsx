@@ -15,6 +15,7 @@ import { InspirationSection } from "@/components/campaigns/InspirationSection";
 import { AccountStatusIndicator } from "@/components/campaigns/AccountStatusIndicator";
 import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { ColorPickerPanel, DEFAULT_COLOR } from "@/components/ui/ColorPicker";
+import { Tabs, type TabItem } from "@/components/ui/Tabs";
 import { CampaignStatsCard } from "@/components/campaigns/CampaignStatsCard";
 import { BoostCampaignPanel } from "@/components/campaigns/BoostCampaignPanel";
 import { BOOSTED_EMPTY_ACCOUNTS_COPY } from "@/lib/creator/partner-call";
@@ -24,6 +25,18 @@ import {
   SegmentedTabs,
   type SegmentedTabOption,
 } from "@/components/dashboard/RangeControls";
+
+/** Scheduled-Posts filter strips (ui/Tabs, segmented). */
+const POST_PLATFORM_TABS: readonly TabItem<PlatformFilter>[] = [
+  { id: "ALL", label: "All Platforms" },
+  { id: "instagram", label: "Instagram" },
+  { id: "tiktok", label: "Tiktok" },
+];
+const SORT_TABS: readonly TabItem<SortOption>[] = [
+  { id: "recent", label: "Recent" },
+  { id: "upcoming", label: "Upcoming" },
+  { id: "oldest", label: "Oldest" },
+];
 import {
   ManualMatchPanel,
   creatorMatchPanelEndpoints,
@@ -2015,7 +2028,10 @@ export default function CampaignDetailPage() {
           <ChevronLeft className="w-4 h-4" />
           UGC Deals
         </Link>
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        {/* <header>, not a bare div: the deactivate control is pinned to the
+            PageHeader TITLE ROW, and the placement guard identifies that row by
+            `h1.closest("header")`. Landmark semantics also match what this is. */}
+        <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
           <div className="flex items-center gap-4 min-w-0">
           {/* Color accent — click to recolor (self-serve campaigns only;
               brand campaigns own their color, stripped server-side). */}
@@ -2211,7 +2227,7 @@ export default function CampaignDetailPage() {
             onDeactivate={handleDeactivate}
             onReactivate={handleReactivate}
           />
-        </div>
+        </header>
       </div>
 
       {/* Connect-bank prompt for PAID sponsored brand campaigns. Self-gated:
@@ -3104,21 +3120,24 @@ export default function CampaignDetailPage() {
               exit={{ opacity: 0, height: 0 }}
               className="overflow-hidden"
             >
+              {/* One control, one implementation: both strips are ui/Tabs
+                  (segmented), so they carry role="tablist"/role="tab" and the
+                  V2 control type scale instead of a bespoke pill row. */}
               <div className="flex flex-wrap gap-2 mb-4">
-                <div className="flex gap-1 p-1 glass-panel rounded-xl">
-                  {(["ALL", "instagram", "tiktok"] as PlatformFilter[]).map((f) => (
-                    <button key={f} onClick={() => setPlatformFilter(f)} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${platformFilter === f ? "bg-[var(--surface-hover)] text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
-                      {f === "ALL" ? "All Platforms" : f.charAt(0).toUpperCase() + f.slice(1)}
-                    </button>
-                  ))}
-                </div>
-                <div className="flex gap-1 p-1 glass-panel rounded-xl">
-                  {([{ value: "recent", label: "Recent" }, { value: "upcoming", label: "Upcoming" }, { value: "oldest", label: "Oldest" }] as { value: SortOption; label: string }[]).map((s) => (
-                    <button key={s.value} onClick={() => setSort(s.value)} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${sort === s.value ? "bg-[var(--surface-hover)] text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
-                      {s.label}
-                    </button>
-                  ))}
-                </div>
+                <Tabs
+                  variant="segmented"
+                  label="Post platform"
+                  value={platformFilter}
+                  onChange={setPlatformFilter}
+                  items={POST_PLATFORM_TABS}
+                />
+                <Tabs
+                  variant="segmented"
+                  label="Post order"
+                  value={sort}
+                  onChange={setSort}
+                  items={SORT_TABS}
+                />
               </div>
 
               {/* ONE outer border with hairline dividers between rows — the

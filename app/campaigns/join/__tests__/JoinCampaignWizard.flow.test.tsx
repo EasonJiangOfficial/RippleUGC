@@ -242,7 +242,7 @@ async function chooseFulfilment(
   user: ReturnType<typeof userEvent.setup>,
   which: "normal" | "boosted" = "normal",
 ) {
-  await screen.findByRole("heading", { name: /choose your campaign type/i });
+  await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
   // Join never offers BOOSTED (JOINED_REPLICA). The second arg is kept so
   // older call sites compile; boosted is treated as normal.
   void which;
@@ -618,7 +618,7 @@ describe("JoinCampaignWizard · pay lanes are locked ONLY when a brand really se
     await screen.findByRole("heading", { name: /connect accounts/i });
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
-    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
   }
 
   it("OPEN master: the three lanes are EDITABLE, prefilled with the master's real values, and carry NO 'Set by the campaign' chip", async () => {
@@ -642,17 +642,18 @@ describe("JoinCampaignWizard · pay lanes are locked ONLY when a brand really se
       screen.getByRole("button", { name: "Combine platforms" }),
     ).toHaveAttribute("aria-pressed", "true");
 
-    // …frozen, and labelled as such.
-    expect(screen.getByRole("button", { name: "Retainer" })).toBeDisabled();
-    expect(screen.getByLabelText("Retainer amount")).toBeDisabled();
-    expect(screen.getByLabelText("View freeze days")).toBeDisabled();
-    // The one-time flat rate is the THIRD brand-controlled lane frozen here
-    // (counting + retainer + flat rate). A joiner who could edit it would be
-    // resizing a payment that can only ever be made once.
-    expect(screen.getByRole("button", { name: "Flat rate" })).toBeDisabled();
-    expect(screen.getAllByText("Set by the UGC deal")).toHaveLength(3);
+    // …and EDITABLE. This replica is the joiner's OWN campaign; no brand ever
+    // set these numbers, so none of the three lanes is frozen and none wears
+    // the lock chip. (These assertions were `toBeDisabled()` until the
+    // inversion described at the top of this block — the freeze was a
+    // finish-schema limitation wearing a "Set by the campaign" label.)
+    expect(screen.getByRole("button", { name: "Retainer" })).not.toBeDisabled();
+    expect(screen.getByLabelText("Retainer amount")).not.toBeDisabled();
+    expect(screen.getByLabelText("View freeze days")).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "Flat rate" })).not.toBeDisabled();
+    expect(screen.queryAllByText("Set by the UGC deal")).toHaveLength(0);
 
-    // …while the lanes the joiner really owns stay editable.
+    // …as are the lanes the joiner has always owned.
     expect(screen.getByLabelText(/base pay per video/i)).not.toBeDisabled();
   });
 
@@ -666,6 +667,14 @@ describe("JoinCampaignWizard · pay lanes are locked ONLY when a brand really se
     const basePay = screen.getByLabelText(/base pay per video/i) as HTMLInputElement;
     await user.clear(basePay);
     await user.type(basePay, "20");
+
+    // The two lanes the old guard claimed were brand-owned: change the counting
+    // mode away from the master's COMBINED, and re-size the one-time flat rate.
+    await user.click(screen.getByRole("button", { name: "Highest platform" }));
+    const flat = screen.getByLabelText("Flat rate amount") as HTMLInputElement;
+    await user.clear(flat);
+    await user.type(flat, "999");
+
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /connect accounts/i });
     await user.click(screen.getByRole("button", { name: /continue/i }));
@@ -674,16 +683,13 @@ describe("JoinCampaignWizard · pay lanes are locked ONLY when a brand really se
 
     await waitFor(() => expect(joinPostCalls()).toHaveLength(1));
     const sent = joinPostCalls()[0].body ?? {};
-    for (const key of [
-      "viewAggregationMode",
-      "viewFreezeDays",
-      "retainerEnabled",
-      "retainerAmount",
-      "flatRateEnabled",
-      "flatRateAmount",
-    ]) {
-      expect(key in sent).toBe(false);
-    }
+    // They REACH the commit. Before the inversion the finish schema did not
+    // declare these keys at all, so an editable control would have dropped the
+    // joiner's money input in zod's unknown-key strip — which is exactly why
+    // this used to assert `key in sent === false`.
+    expect(sent.paymentPerVideo).toBe(20);
+    expect(sent.viewAggregationMode).toBe("HIGHEST");
+    expect(sent.flatRateAmount).toBe(999);
   });
 });
 
@@ -794,7 +800,7 @@ describe("JoinCampaignWizard · inline connect round-trip + auto-attach", () => 
     // the round-trip did not lose progress.
     await screen.findByRole("heading", { name: /connect accounts/i });
     expect(
-      screen.queryByRole("heading", { name: /choose your campaign type/i }),
+      screen.queryByRole("heading", { name: /choose your UGC Deal type/i }),
     ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("heading", { name: /name & color/i }),
@@ -967,7 +973,7 @@ describe("JoinCampaignWizard · entry + finish failures", () => {
 
     await screen.findByText(/creator account required/i);
     expect(
-      screen.queryByRole("heading", { name: /choose your campaign type/i }),
+      screen.queryByRole("heading", { name: /choose your UGC Deal type/i }),
     ).not.toBeInTheDocument();
     expect(joinPostCalls()).toHaveLength(0);
   });
@@ -982,7 +988,7 @@ describe("JoinCampaignWizard · entry + finish failures", () => {
 
     await screen.findByText(/couldn't join/i);
     expect(
-      screen.queryByRole("heading", { name: /choose your campaign type/i }),
+      screen.queryByRole("heading", { name: /choose your UGC Deal type/i }),
     ).not.toBeInTheDocument();
     expect(joinPostCalls()).toHaveLength(0);
   });
@@ -1020,11 +1026,14 @@ describe("JoinCampaignWizard · entry + finish failures", () => {
 
     // Reaches a real error state — never the eternal "Loading the campaign…" spinner.
     await screen.findByText(/couldn't join/i);
-    expect(screen.queryByText(/loading the campaign/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/loading the UGC deal/i)).not.toBeInTheDocument();
     expect(screen.getByText(/couldn't reach the server/i)).toBeInTheDocument();
 
     // Retry re-issues the preview fetch; the second attempt succeeds and opens the wizard.
-    await user.click(screen.getByRole("button", { name: /^retry$/i }));
+    // The control is labelled "Try again" (production copy, pinned by
+    // join-reaches-terminal-state.test.tsx); what this test is about is that
+    // it re-issues the preview IN PLACE rather than reloading the page.
+    await user.click(screen.getByRole("button", { name: /try again/i }));
     await chooseFulfilment(user, "normal");
     await screen.findByRole("heading", { name: /default hashtags/i });
     expect(previewCallCount).toBe(2);
@@ -1052,16 +1061,16 @@ describe("JoinCampaignWizard · entry + finish failures", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(PREVIEW_LOAD_TIMEOUT_MS - 1000);
       });
-      expect(screen.getByText(/loading the campaign/i)).toBeInTheDocument();
+      expect(screen.getByText(/loading the UGC deal/i)).toBeInTheDocument();
 
       // Crossing the timeout budget aborts the hung fetch and reaches a terminal error.
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2000);
       });
       expect(
-        screen.getByText(/timed out waiting for the campaign to load/i),
+        screen.getByText(/timed out waiting for the UGC deal to load/i),
       ).toBeInTheDocument();
-      expect(screen.queryByText(/loading the campaign/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/loading the UGC deal/i)).not.toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }
@@ -1148,7 +1157,7 @@ describe("JoinCampaignWizard · connect step sends the accounts the joiner PICKE
     );
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
-    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
 
     await waitFor(() => expect(joinPostCalls()).toHaveLength(1));
     const sent = joinPostCalls()[0].body ?? {};
@@ -1170,7 +1179,7 @@ describe("JoinCampaignWizard · connect step sends the accounts the joiner PICKE
     expect(screen.queryByText("Attaches on finish")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
-    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
 
     await waitFor(() => expect(joinPostCalls()).toHaveLength(1));
     expect(joinPostCalls()[0].body?.connectedAccountIds).toEqual([]);
@@ -1196,7 +1205,7 @@ describe("JoinCampaignWizard · normal vs boosted choice (owner, 2026-08-14)", (
     setMaster("master-a");
     installFetch(brandPreview(), FINISH_OK("replica-1"), undefined, "PRO");
     render(<JoinCampaignWizardPage />);
-    await screen.findByRole("heading", { name: /choose your campaign type/i });
+    await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
 
     expect(screen.getByTestId("join-replica-rail-note")).toBeInTheDocument();
     expect(
@@ -1211,7 +1220,7 @@ describe("JoinCampaignWizard · normal vs boosted choice (owner, 2026-08-14)", (
     setMaster("master-a");
     installFetch(brandPreview(), FINISH_OK("replica-1"), undefined, "PRO");
     render(<JoinCampaignWizardPage />);
-    await screen.findByRole("heading", { name: /choose your campaign type/i });
+    await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
     expect(screen.queryByRole("button", { name: /^back$/i })).not.toBeInTheDocument();
   });
 
@@ -1223,7 +1232,7 @@ describe("JoinCampaignWizard · normal vs boosted choice (owner, 2026-08-14)", (
     await chooseFulfilment(user, "normal");
     await walkJoinToReview(user);
 
-    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
 
     await waitFor(() =>
       expect(pushSpy).toHaveBeenCalledWith("/campaigns/replica-1"),
@@ -1250,7 +1259,7 @@ describe("JoinCampaignWizard · normal vs boosted choice (owner, 2026-08-14)", (
     await user.click(screen.getByRole("button", { name: /continue/i }));
     await screen.findByRole("heading", { name: /review & finish/i });
 
-    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
 
     await waitFor(() =>
       expect(pushSpy).toHaveBeenCalledWith("/campaigns/replica-2"),
@@ -1266,7 +1275,7 @@ describe("JoinCampaignWizard · normal vs boosted choice (owner, 2026-08-14)", (
     await chooseFulfilment(user, "normal");
     await walkJoinToReview(user);
 
-    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
 
     await waitFor(() =>
       expect(pushSpy).toHaveBeenCalledWith("/campaigns/replica-1"),
@@ -1285,7 +1294,7 @@ describe("JoinCampaignWizard · normal vs boosted choice (owner, 2026-08-14)", (
     await screen.findByRole("heading", { name: /default hashtags/i });
     await user.click(screen.getByRole("button", { name: /^back$/i }));
 
-    await screen.findByRole("heading", { name: /choose your campaign type/i });
+    await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
     expect(screen.getByRole("radio", { name: /normal: auto-posting/i })).toBeChecked();
     expect(
       screen.queryByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
@@ -1335,7 +1344,7 @@ describe("JoinCampaignWizard · normal vs boosted choice (owner, 2026-08-14)", (
     await chooseFulfilment(user, "normal");
     await walkJoinToReview(user);
 
-    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
 
     // Mid-flight: the join commit POST hasn't resolved yet — Back must be
     // disabled, never clickable, so a click here cannot race a second
@@ -1377,7 +1386,7 @@ describe("JoinCampaignWizard · resume on refresh (owner, 2026-08-14)", () => {
     render(<JoinCampaignWizardPage />);
 
     await screen.findByRole("heading", { name: /name & color/i });
-    expect(screen.getByLabelText(/campaign name/i)).toHaveValue("Half Typed");
+    expect(screen.getByLabelText(/UGC deal name/i)).toHaveValue("Half Typed");
     expect(
       screen.getByRole("button", { name: /use color #10b981/i }),
     ).toBeInTheDocument();
@@ -1443,7 +1452,7 @@ describe("JoinCampaignWizard · resume on refresh (owner, 2026-08-14)", () => {
     // Finish still works and carries it — restoring didn't detach it from
     // the finish-commit path.
     await userEvent.setup().click(
-      screen.getByRole("button", { name: /go to campaign/i }),
+      screen.getByRole("button", { name: /go to UGC deal/i }),
     );
     await waitFor(() => expect(joinPostCalls()).toHaveLength(1));
     expect(joinPostCalls()[0].body?.notes).toBe("half a note");
@@ -1549,7 +1558,7 @@ describe("JoinCampaignWizard · resume on refresh (owner, 2026-08-14)", () => {
 
     await screen.findByRole("heading", { name: /default hashtags/i });
     await userEvent.setup().click(
-      screen.getByRole("button", { name: /back to campaigns/i }),
+      screen.getByRole("button", { name: /back to UGC deals/i }),
     );
     expect(pushSpy).toHaveBeenCalledWith("/campaigns");
     expect(window.sessionStorage.getItem(KEY("master-b"))).toBeNull();

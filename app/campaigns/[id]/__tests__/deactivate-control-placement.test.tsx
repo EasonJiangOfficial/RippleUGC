@@ -185,6 +185,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+// TESTID: `deal-status-control`. This lane's original control was
+// `CampaignDeactivateControl` (`campaign-deactivate-control`); production
+// superseded it with `components/campaigns/DealStatusControl` in #1463
+// ("Deactivate belongs to the deal, not to its pay structure"), which renders
+// the same Active/Deactivated state + Deactivate/Reactivate button. Only the
+// id moved — the contract pinned here (title row, never Revenue Tracking) is
+// unchanged.
 describe("CampaignDetailPage — deactivate control placement", () => {
   it("sits on the PageHeader title row next to the campaign name", async () => {
     mockFetch();
@@ -196,7 +203,7 @@ describe("CampaignDetailPage — deactivate control placement", () => {
     const header = heading.closest("header");
     expect(header).not.toBeNull();
     const control = within(header as HTMLElement).getByTestId(
-      "campaign-deactivate-control",
+      "deal-status-control",
     );
     expect(control).toBeVisible();
     expect(within(control).getByRole("button", { name: "Deactivate" })).toBeVisible();
@@ -214,7 +221,7 @@ describe("CampaignDetailPage — deactivate control placement", () => {
     expect(
       within(revenue).queryByRole("button", { name: "Deactivate" }),
     ).toBeNull();
-    expect(within(revenue).queryByTestId("campaign-deactivate-control")).toBeNull();
+    expect(within(revenue).queryByTestId("deal-status-control")).toBeNull();
     expect(within(revenue).queryByText("Active")).toBeNull();
   });
 

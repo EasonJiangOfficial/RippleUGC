@@ -643,6 +643,31 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/webhooks/sapient/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/webhooks/slack/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/webhooks/wise/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/admin/discord-health/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET is gated on requireAdmin and does not call resolveActingUserId -> serves Ripple staff their own admin queue; cannot widen to the impersonated creator
+  "app/api/admin/discord-trending-feed/retry/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/admin/discord-trending-feed/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET is gated on requireAdmin and does not call resolveActingUserId -> serves Ripple staff their own admin queue; cannot widen to the impersonated creator
+  "app/api/admin/edit-request-escalations/[id]/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/admin/edit-request-escalations/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET is gated on requireAdmin and does not call resolveActingUserId -> serves Ripple staff their own admin queue; cannot widen to the impersonated creator
+  "app/api/admin/edit-requests/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET is gated on requireAdmin and does not call resolveActingUserId -> serves Ripple staff their own admin queue; cannot widen to the impersonated creator
+  "app/api/admin/editor-earnings/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET is gated on requireAdmin and does not call resolveActingUserId -> serves Ripple staff their own admin queue; cannot widen to the impersonated creator
+  "app/api/admin/editor-tax-forms/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET is gated on requireAdmin and does not call resolveActingUserId -> serves Ripple staff their own admin queue; cannot widen to the impersonated creator
+  "app/api/admin/editor-withdrawals/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET is gated on requireAdmin and does not call resolveActingUserId -> serves Ripple staff their own admin queue; cannot widen to the impersonated creator
+  "app/api/discord/auto-edit-gate/route.ts": "exempt: session-user's OWN Discord/auto-edit gate state (requireSession self-scope; not resolveActingUserId)", // GET does not call resolveActingUserId -> reads the SESSION user's own auto-edit gate; cannot widen to the impersonated creator
+  "app/api/editor/orgs/[orgId]/apply/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/editor/payout-account/route.ts": "exempt: editor role surface (middleware-confined; not view-as lane)", // GET does not call resolveActingUserId -> requireEditor bounds every row to the SESSION editor's own scope; carries no connected-account or platform-post data
+  "app/api/editor/requests/[id]/assets/route.ts": "exempt: editor role surface (middleware-confined; not view-as lane)", // GET does not call resolveActingUserId -> requireEditor bounds every row to the SESSION editor's own scope; carries no connected-account or platform-post data
+  "app/api/editor/requests/[id]/claim/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/editor/requests/[id]/deliver/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/editor/requests/[id]/escalate/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/editor/requests/[id]/performance/route.ts": "exempt: editor role surface (middleware-confined; not view-as lane)", // GET does not call resolveActingUserId -> requireEditor bounds every row to the SESSION editor's own scope; carries no connected-account or platform-post data
+  "app/api/editor/requests/[id]/release/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/editor/requests/[id]/upload-url/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/editor/requests/route.ts": "exempt: editor role surface (middleware-confined; not view-as lane)", // GET does not call resolveActingUserId -> requireEditor bounds every row to the SESSION editor's own scope; carries no connected-account or platform-post data
+  "app/api/editor/tax-form/route.ts": "exempt: editor role surface (middleware-confined; not view-as lane)", // GET does not call resolveActingUserId -> requireEditor bounds every row to the SESSION editor's own scope; carries no connected-account or platform-post data
+  "app/api/editor/tax-form/upload-url/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/org/editor-applications/[id]/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/stripe/warmup-checkout/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/va/dashboard/route.ts": "exempt: VA role surface (requireVa; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> requireVa bounds the dashboard to the SESSION VA's own assigned creators; cannot widen to the impersonated creator
 };
 
 /** The three fixed (non-"exempt") class literals, for the sentinel's validity check. */
