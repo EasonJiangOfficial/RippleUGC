@@ -261,3 +261,56 @@ describe("Q15 — the read and the claim share ONE scope predicate", () => {
     expect(queue.scope.active).toBe(false);
   });
 });
+
+/**
+ * ═══ THE COMPOSER HAND-OFF'S FOOTAGE IS IN THE OTHER TABLE ═════════════════
+ * Owner, 2026-08-27, verbatim: *"im on the editor side theres none of the
+ * materials the creator uplaoded, eidtor should see all the materials and be
+ * able to download them"*.
+ *
+ * ROOT CAUSE. `app/api/posts/[id]/route.ts` hands a planned post to the pool by
+ * calling `createEditRequest({ scheduledPostId, … })` with NO `assets`, and
+ * `lib/editor/requests.ts` is the only writer of `EditRequestAsset`. So the
+ * creator's clips sat in `PostEditAsset` keyed by the post while `_count.assets`
+ * counted an empty table — and every such card said "no ingredients attached"
+ * with the footage one join away.
+ */
+describe("the asset count spans BOTH tables", () => {
+  beforeEach(() => {
+    fake.seedEditor("ed_a", { brandId: ORG_A });
+  });
+
+  it("counts the post's own confirmed material on a composer-raised request", async () => {
+    fake.seedScheduledPost("sp_assets", null, [
+      { uploadedAt: new Date("2026-07-30T00:00:00.000Z") },
+      { uploadedAt: new Date("2026-07-30T00:01:00.000Z") },
+      { uploadedAt: new Date("2026-07-30T00:02:00.000Z") },
+    ]);
+    const id = seedRequest({ scheduledPostId: "sp_assets" });
+
+    const queue = await getEditorRequestQueue("ed_a", ORG_A, NOW);
+    const row = queue.available.find((r) => r.id === id);
+    expect(row?.assetCount).toBe(3);
+    // …and the post id is carried, so a surface can reach the material itself.
+    expect(row?.scheduledPostId).toBe("sp_assets");
+  });
+
+  it("does NOT count an abandoned presign — the download list would refuse it", async () => {
+    fake.seedScheduledPost("sp_partial", null, [
+      { uploadedAt: new Date("2026-07-30T00:00:00.000Z") },
+      { uploadedAt: null },
+    ]);
+    const id = seedRequest({ scheduledPostId: "sp_partial" });
+
+    const queue = await getEditorRequestQueue("ed_a", ORG_A, NOW);
+    expect(queue.available.find((r) => r.id === id)?.assetCount).toBe(1);
+  });
+
+  it("a /editing request with no planner row still reports its own ingredients", async () => {
+    const id = seedRequest();
+    const queue = await getEditorRequestQueue("ed_a", ORG_A, NOW);
+    const row = queue.available.find((r) => r.id === id);
+    expect(row?.assetCount).toBe(0);
+    expect(row?.scheduledPostId).toBeNull();
+  });
+});

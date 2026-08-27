@@ -121,6 +121,14 @@ export interface FakeEditorProfileRow {
 export interface FakeScheduledPostRow {
   id: string;
   scheduledAt: Date | null;
+  /**
+   * The creator's `PostEditAsset` rows on this post — the OTHER table that
+   * holds "the material the creator handed over". `uploadedAt: null` is an
+   * abandoned presign and is NOT offered to an editor, so it is stored rather
+   * than pre-filtered: the read model applies the filter and the fake has to
+   * be able to prove it does.
+   */
+  editAssets: Array<{ uploadedAt: Date | null }>;
 }
 
 export interface FakeEditorEarningRow {
@@ -380,7 +388,24 @@ export function createFakeMarketplacePrisma() {
     }
     if (select.scheduledPost) {
       const p = row.scheduledPostId ? scheduledPosts.get(row.scheduledPostId) : undefined;
-      out.scheduledPost = p ? { scheduledAt: p.scheduledAt } : null;
+      const nested = (select.scheduledPost as { select?: Record<string, unknown> })
+        .select;
+      out.scheduledPost = p
+        ? {
+            scheduledAt: p.scheduledAt,
+            // The FILTERED relation count, mirroring
+            // `_count: { select: { editAssets: { where: { uploadedAt: { not: null } } } } }`.
+            // An unconfirmed upload must not be counted — see FakeScheduledPostRow.
+            ...(nested?._count
+              ? {
+                  _count: {
+                    editAssets: p.editAssets.filter((a) => a.uploadedAt !== null)
+                      .length,
+                  },
+                }
+              : {}),
+          }
+        : null;
     }
     if (select._count) {
       let assets = 0;
@@ -1246,8 +1271,12 @@ export function createFakeMarketplacePrisma() {
     outbox: outboxByKey,
 
     /** Seed the planner row an EditRequest was raised from. */
-    seedScheduledPost(id: string, scheduledAt: Date | null) {
-      const row: FakeScheduledPostRow = { id, scheduledAt };
+    seedScheduledPost(
+      id: string,
+      scheduledAt: Date | null,
+      editAssets: Array<{ uploadedAt: Date | null }> = [],
+    ) {
+      const row: FakeScheduledPostRow = { id, scheduledAt, editAssets };
       scheduledPosts.set(id, row);
       return row;
     },

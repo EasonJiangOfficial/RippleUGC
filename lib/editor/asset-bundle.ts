@@ -45,7 +45,10 @@ import {
   decideEditRequestAssetAccess,
   type EditRequestAssetViewerRole,
 } from "@/lib/editor/asset-access";
-import { isOwnedEditRequestAssetPath } from "@/lib/editor/requests";
+import {
+  isOwnedEditRequestAssetPath,
+  isOwnedPostEditAssetPath,
+} from "@/lib/editor/requests";
 
 /**
  * One downloadable ingredient.
@@ -106,6 +109,7 @@ export async function getEditRequestAssetBundle(args: {
       creatorUserId: true,
       editorUserId: true,
       status: true,
+      scheduledPostId: true,
       assets: {
         select: {
           id: true,
@@ -148,8 +152,59 @@ export async function getEditRequestAssetBundle(args: {
 
   const expiresIn = args.expiresInSeconds ?? EDIT_REQUEST_ASSET_URL_TTL_SECONDS;
 
+  // ═══ TWO TABLES HOLD "THE CREATOR'S MATERIAL", AND ONLY ONE WAS READ ══════
+  // `EditRequestAsset` is written by the standalone /editing ingredient flow and
+  // by lib/editor/batch-edit-assign.ts. `PostEditAsset` is written by the
+  // COMPOSER (`POST /api/posts/[id]/edit-assets`) and keyed by the post, and the
+  // composer's pool hand-off (app/api/posts/[id]/route.ts) calls
+  // `createEditRequest` with `scheduledPostId` set and NO `assets` — so a job
+  // raised that way had every clip the creator uploaded sitting safely in
+  // `PostEditAsset` while this bundle read an empty `EditRequestAsset` and the
+  // editor was told "No material attached".
+  //
+  // ⚠️ A READ-SIDE UNION, DELIBERATELY, NOT A COPY AT WRITE TIME. Copying rows
+  // would give one file two owners: delete a clip from the composer tray and the
+  // request keeps a row pointing at a key that no longer exists, and the two
+  // counts drift with nothing to reconcile them. The post IS the source of truth
+  // for the post's material; this reads it.
+  //
+  // ⚠️ CONFIRMED UPLOADS ONLY (`uploadedAt` non-null), matching what the
+  // creator's own tray and `GET /api/editor/posts/[id]/edit-assets` list. An
+  // abandoned presign must never reach an editor as a download that 404s.
+  const postAssets = request!.scheduledPostId
+    ? await prisma.postEditAsset.findMany({
+        where: {
+          scheduledPostId: request!.scheduledPostId,
+          uploadedAt: { not: null },
+        },
+        select: {
+          id: true,
+          kind: true,
+          filename: true,
+          contentType: true,
+          sizeBytes: true,
+          storagePath: true,
+        },
+        orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+      })
+    : [];
+
+  // The two namespaces differ (`edit-requests/{creator}/` vs
+  // `{creator}/edit-assets/`), so the ownership predicate travels WITH the row
+  // rather than being picked once for the whole list.
+  const signable = [
+    ...(request!.assets ?? []).map((a) => ({
+      row: a,
+      owned: isOwnedEditRequestAssetPath(a.storagePath, request!.creatorUserId),
+    })),
+    ...postAssets.map((a) => ({
+      row: a,
+      owned: isOwnedPostEditAssetPath(a.storagePath, request!.creatorUserId),
+    })),
+  ];
+
   const assets = await Promise.all(
-    (request!.assets ?? []).map(async (a): Promise<DownloadableAsset> => {
+    signable.map(async ({ row: a, owned }): Promise<DownloadableAsset> => {
       const base = {
         id: a.id,
         kind: a.kind,
@@ -165,7 +220,7 @@ export async function getEditRequestAssetBundle(args: {
       // that we presign an arbitrary bucket key and hand it to an editor — the
       // single worst outcome available in this file. A guard that can only ever
       // be redundant is the right price for that.
-      if (!isOwnedEditRequestAssetPath(a.storagePath, request!.creatorUserId)) {
+      if (!owned) {
         return { ...base, url: null, unavailableReason: "BAD_PATH" };
       }
 

@@ -10,7 +10,26 @@ import { EditingJobsHarness } from "./Harness";
  * 1440 and 390 without seeding two accounts, and so the loading, empty and
  * error states are looked at rather than assumed.
  */
-export default function EditingJobsHarnessPage() {
+/**
+ * `?case=long`  40 jobs with staggered deadlines — the queue the owner is
+ *               picturing (2026-08-27: *"more and more jobs it'll just be a
+ *               bigg que stacked on top of eachother"*). Default: the nine-row
+ *               two-viewer comparison plus the loading/empty/error states.
+ * `?theme=dark` applies `.dark` SERVER-SIDE. A post-load `classList.add("dark")`
+ *               is reverted on boot and the "dark" capture comes out light.
+ */
+export default async function EditingJobsHarnessPage({
+  searchParams,
+}: {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}) {
   if (process.env.NODE_ENV === "production") notFound();
-  return <EditingJobsHarness />;
+  const params = await searchParams;
+  const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
+  return (
+    <EditingJobsHarness
+      variant={one(params?.case) ?? "compare"}
+      dark={one(params?.theme) === "dark"}
+    />
+  );
 }

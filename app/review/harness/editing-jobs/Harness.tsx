@@ -180,6 +180,62 @@ const ROWS: EditingJobRow[] = [
   },
 ];
 
+/**
+ * ═══ THE 40-JOB QUEUE ══════════════════════════════════════════════════════
+ * Owner, 2026-08-27: *"im just imaginging more and more jobs it'll just be a
+ * bigg que stacked on top of eachother"*. Nine rows cannot show whether a
+ * redesign survives a real backlog, so this generates one — with the deadlines
+ * staggered across every band of `components/editor/JobCountdown` (green above
+ * 4h, amber 1–4h, red at or under 1h, and rows with no clock at all) so the
+ * colour-coded countdown is looked at rather than assumed.
+ *
+ * ⚠️ The clocks are relative to load time and therefore NOT byte-stable across
+ * captures. Deliberate: this page is for eyes, and a frozen clock would paint
+ * every row the same colour.
+ */
+const CLIENTS = [
+  "Northwind Coffee", "Halcyon Skincare", "Field & Fern", "Kestrel Audio",
+  "Marlow Denim", "Otto Pet Co", "Bright Lane Fitness", "Sable Home",
+  "Cobalt Cycles", "Juniper Bakehouse", "Meridian Optics", "Alder & Ash",
+];
+const HEADLINES = [
+  "Morning pour over, tight cuts on the grind shot",
+  "Three shade test, keep the unboxing at the top",
+  "Trail set up, needs the drone shot cut in around eight seconds",
+  "Studio walkthrough",
+  "Second pass, the fit shots run long",
+  "Shelf styling, hold the wide for a beat longer",
+];
+const IN_FLIGHT = ["AWAITING_EDITOR", "EDITOR_WORKING", "REVISING"] as const;
+/** Minutes of runway, cycled: red, amber, green, none. */
+const RUNWAY: Array<number | null> = [25, 45, 150, 220, 400, 1500, null, 8];
+
+const LONG_ROWS: EditingJobRow[] = Array.from({ length: 40 }, (_, i) => {
+  const state = IN_FLIGHT[i % IN_FLIGHT.length];
+  const mins = RUNWAY[i % RUNWAY.length];
+  const due = mins === null ? null : new Date(Date.now() + mins * 60_000).toISOString();
+  const headline = HEADLINES[i % HEADLINES.length];
+  return {
+    id: `L${i}`,
+    state,
+    counterpartName: CLIENTS[i % CLIENTS.length],
+    counterpartImage: null,
+    headline,
+    clipCount: (i % 9) + 1,
+    refCount: i % 4,
+    submittedAt: ago((i % 7) * DAY + HOUR),
+    editStartedAt: state === "AWAITING_EDITOR" ? null : ago(6 * HOUR),
+    editorDeliveredAt: null,
+    // AWAITING_EDITOR runs against the CLAIM clock; a started job against the
+    // DELIVERY clock. Same split the row itself makes.
+    editClaimDueAt: state === "AWAITING_EDITOR" ? due : null,
+    editDeliveryDueAt: state === "AWAITING_EDITOR" ? null : due,
+    paused: i % 11 === 5,
+    href: "#",
+    detail: detailFor(`L${i}`, headline),
+  };
+});
+
 function Section({
   title,
   note,
@@ -198,9 +254,44 @@ function Section({
   );
 }
 
-export function EditingJobsHarness() {
+export function EditingJobsHarness({
+  variant = "compare",
+  dark = false,
+}: {
+  variant?: string;
+  dark?: boolean;
+}) {
+  if (variant === "long" || variant === "empty") {
+    return (
+      <div className={dark ? "dark" : undefined}>
+        {/* The shell's own frame, so a capture is evidence about the real
+            page width and not about a list floating in a narrow box. */}
+        <div className="mx-auto w-full max-w-[1600px] bg-[var(--background)] px-4 py-8 2xl:px-20">
+          <p className="font-mono text-micro uppercase text-themed-dim">
+            DEMO DATA · case={variant} · {dark ? "dark" : "light"}
+          </p>
+          <h1 className="mt-2 text-heading-3 text-themed">
+            {variant === "long" ? "Jobs — a 40-job queue" : "Jobs — nothing in flight"}
+          </h1>
+          <div className="mt-4">
+            <EditingJobsList
+              viewer="EDITOR"
+              rows={variant === "long" ? LONG_ROWS : []}
+              emptyTitle="No jobs yet"
+              emptyBody="When a client you are assigned to sends clips for editing, the job shows up here with how long it has been waiting."
+              assetsEndpoint={(postId) =>
+                `/api/editor/posts/${encodeURIComponent(postId)}/edit-assets`
+              }
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="mx-auto w-full max-w-7xl px-4 py-8">
+    <div className={dark ? "dark" : undefined}>
+    <div className="mx-auto w-full max-w-7xl bg-[var(--background)] px-4 py-8">
       <h1 className="text-heading-3 text-themed">Editing jobs list</h1>
       <p className="mt-1.5 max-w-prose text-body-sm text-themed-muted">
         One component, both audiences, plus the three states a list spends most
@@ -260,6 +351,7 @@ export function EditingJobsHarness() {
           emptyBody=""
         />
       </Section>
+    </div>
     </div>
   );
 }

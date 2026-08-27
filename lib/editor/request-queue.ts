@@ -81,7 +81,21 @@ export interface EditorRequestRow {
   referenceVideoId: string;
   referenceVideoType: string | null;
   referenceVideoSnapshot: unknown;
+  /**
+   * EVERY file the creator handed over, from BOTH tables that hold one.
+   *
+   * ⚠️ NOT `_count.assets`. That counts `EditRequestAsset`, which the composer's
+   * pool hand-off never writes — it passes `scheduledPostId` and no `assets`, so
+   * the clips live in `PostEditAsset` keyed by the post. Counting one table made
+   * every composer-raised job say "no ingredients attached" on the card and "No
+   * material attached" in the slideout while the footage sat one join away. The
+   * count and `lib/editor/asset-bundle.ts` now read the SAME two sources, so the
+   * number on the card and the list behind the download button cannot disagree.
+   */
   assetCount: number;
+  /** The planner row this request was raised from, or `null` for a /editing
+   *  request. Carried so a surface can reach the post's own material. */
+  scheduledPostId: string | null;
   status: string;
   /** Q14 — which timeout produced a CANCELLED row. `null` on live rows. */
   cancelReason: string | null;
@@ -181,7 +195,18 @@ const SELECT = {
   // A nested `select` (not `include`) so the field whitelist discipline this
   // module's docblock describes still holds across the relation: an editor gets
   // the scheduled time and nothing else about the creator's post.
-  scheduledPost: { select: { scheduledAt: true } },
+  scheduledPostId: true,
+  // ⚠️ THE FILTERED COUNT IS THE POINT, not the `scheduledAt` it came for.
+  // `uploadedAt: null` is an abandoned presign — it counts against the creator's
+  // caps but is NOT offered to an editor (see PostEditAsset's docblock and
+  // `GET /api/editor/posts/[id]/edit-assets`), so counting it here would promise
+  // a file the download list then refuses to show.
+  scheduledPost: {
+    select: {
+      scheduledAt: true,
+      _count: { select: { editAssets: { where: { uploadedAt: { not: null } } } } },
+    },
+  },
   _count: { select: { assets: true } },
 } as const;
 
@@ -209,7 +234,10 @@ type Row = {
   reclaimCount: number;
   createdAt: Date;
   creator?: { name: string | null; image?: string | null } | null;
-  scheduledPost?: { scheduledAt: Date | null } | null;
+  scheduledPostId: string | null;
+  scheduledPost?:
+    | { scheduledAt: Date | null; _count?: { editAssets: number } | null }
+    | null;
   _count?: { assets: number } | null;
 };
 
@@ -227,7 +255,10 @@ function toRow(r: Row, viewerUserId: string): EditorRequestRow {
     referenceVideoId: r.referenceVideoId,
     referenceVideoType: r.referenceVideoType,
     referenceVideoSnapshot: r.referenceVideoSnapshot ?? null,
-    assetCount: r._count?.assets ?? 0,
+    // The UNION of both tables — see `EditorRequestRow.assetCount`.
+    assetCount:
+      (r._count?.assets ?? 0) + (r.scheduledPost?._count?.editAssets ?? 0),
+    scheduledPostId: r.scheduledPostId ?? null,
     status: r.status,
     cancelReason: r.cancelReason ?? null,
     cancelledAt: r.cancelledAt,

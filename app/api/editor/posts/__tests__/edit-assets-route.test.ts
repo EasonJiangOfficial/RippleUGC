@@ -17,6 +17,7 @@ vi.mock("@/lib/editor/auth", () => ({
 const mockPrisma = vi.hoisted(() => ({
   scheduledPost: { findUnique: vi.fn() },
   postEditAsset: { findMany: vi.fn() },
+  editRequest: { count: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -71,6 +72,8 @@ beforeEach(() => {
     userId: "creator-a",
   });
   mockPrisma.postEditAsset.findMany.mockResolvedValue(ROWS);
+  // No marketplace claim by default: the assigned path must not depend on one.
+  mockPrisma.editRequest.count.mockResolvedValue(0);
   mockSignedUrl.mockImplementation(async (path: string) => `https://s3.test/${path}?sig=x`);
 });
 
@@ -155,5 +158,79 @@ describe("the fence", () => {
     const res = await GET(undefined as never, params as never);
     expect(res.status).toBe(404);
     expect(mockPrisma.postEditAsset.findMany).not.toHaveBeenCalled();
+  });
+});
+
+
+/**
+ * ═══ THE SECOND WAY IN: A LIVE MARKETPLACE CLAIM ═══════════════════════════
+ * Owner, 2026-08-27: *"im on the editor side theres none of the materials the
+ * creator uplaoded, eidtor should see all the materials and be able to download
+ * them"*.
+ *
+ * A pool job goes to whichever in-scope editor claims it first, and that editor
+ * is routinely NOT assigned to the creator. Fencing on `creatorUserIds` alone
+ * 403'd every marketplace claimant off the footage they had just taken the job
+ * to edit — so the job was visible and the material was not.
+ *
+ * The rule this pins: ASSIGNED **or** HOLDS A LIVE CLAIM ON THIS POST. Neither
+ * is still a refusal, and a lapsed claim is not a live one.
+ */
+describe("the marketplace claimant", () => {
+  const unassigned = { ...editorOk, userId: "editor-pool", creatorUserIds: [] };
+
+  it("is served the footage when they hold a live claim on THIS post", async () => {
+    mockRequireEditor.mockResolvedValue(unassigned);
+    mockPrisma.editRequest.count.mockResolvedValue(1);
+
+    const res = await GET(undefined as never, params as never);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { assets: { downloadUrl: string | null }[] };
+    expect(body.assets).toHaveLength(3);
+    expect(body.assets.every((a) => a.downloadUrl !== null)).toBe(true);
+  });
+
+  it("looks for a LIVE claim held by THIS editor on THIS post — nothing wider", async () => {
+    mockRequireEditor.mockResolvedValue(unassigned);
+    mockPrisma.editRequest.count.mockResolvedValue(1);
+    await GET(undefined as never, params as never);
+
+    expect(mockPrisma.editRequest.count).toHaveBeenCalledWith({
+      where: {
+        scheduledPostId: "post-1",
+        editorUserId: "editor-pool",
+        // CANCELLED is absent on purpose: the Q14 delivery-timeout sweep leaves
+        // `editorUserId` ON the cancelled row, so status is the ONLY term that
+        // ends a lapsed editor's access.
+        status: { in: ["CLAIMED", "DELIVERED"] },
+      },
+    });
+  });
+
+  it("403s an editor with NEITHER an assignment NOR a claim, and reads nothing", async () => {
+    mockRequireEditor.mockResolvedValue(unassigned);
+    mockPrisma.editRequest.count.mockResolvedValue(0);
+
+    const res = await GET(undefined as never, params as never);
+    expect(res.status).toBe(403);
+    expect(mockPrisma.postEditAsset.findMany).not.toHaveBeenCalled();
+    expect(mockSignedUrl).not.toHaveBeenCalled();
+  });
+
+  it("403s without querying at all when the session carries no user id", async () => {
+    mockRequireEditor.mockResolvedValue({ ...unassigned, userId: undefined });
+
+    const res = await GET(undefined as never, params as never);
+    expect(res.status).toBe(403);
+    // ⚠️ `editorUserId: undefined` DROPS the Prisma filter, which would admit
+    // anyone holding any claim on this post. It must never reach the query.
+    expect(mockPrisma.editRequest.count).not.toHaveBeenCalled();
+    expect(mockPrisma.postEditAsset.findMany).not.toHaveBeenCalled();
+  });
+
+  it("an ASSIGNED editor is served without a claim lookup at all", async () => {
+    const res = await GET(undefined as never, params as never);
+    expect(res.status).toBe(200);
+    expect(mockPrisma.editRequest.count).not.toHaveBeenCalled();
   });
 });

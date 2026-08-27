@@ -10,10 +10,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const findUnique = vi.fn();
+const postAssetFindMany = vi.fn();
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     editRequest: {
       findUnique: (...a: unknown[]) => findUnique(...a),
+    },
+    postEditAsset: {
+      findMany: (...a: unknown[]) => postAssetFindMany(...a),
     },
   },
 }));
@@ -29,7 +33,10 @@ vi.mock("@/lib/storage", () => ({
 
 import { getEditRequestAssetBundle } from "@/lib/editor/asset-bundle";
 import { EDIT_REQUEST_ASSET_URL_TTL_SECONDS } from "@/lib/editor/asset-access";
-import { editRequestAssetPrefix } from "@/lib/editor/requests";
+import {
+  editRequestAssetPrefix,
+  postEditAssetPrefix,
+} from "@/lib/editor/requests";
 
 const CREATOR = "u_creator";
 const HOLDER = "u_editor";
@@ -68,6 +75,8 @@ function seedRequest(over: Record<string, unknown> = {}) {
 beforeEach(() => {
   vi.clearAllMocks();
   createSignedDownloadUrl.mockImplementation(async (p: string) => `https://signed/${p}`);
+  // A /editing request has no planner row, so the union reads nothing.
+  postAssetFindMany.mockResolvedValue([]);
 });
 
 describe("the happy path", () => {
@@ -249,5 +258,155 @@ describe("one bad object never breaks the rest", () => {
     expect(res.ok).toBe(true);
     if (!res.ok) throw new Error("unreachable");
     expect(res.assets).toEqual([]);
+  });
+});
+
+
+/**
+ * ═══ THE COMPOSER'S FOOTAGE, WHICH THIS BUNDLE COULD NOT SEE ═══════════════
+ * Owner, 2026-08-27: *"im on the editor side theres none of the materials the
+ * creator uplaoded, eidtor should see all the materials and be able to download
+ * them"*.
+ *
+ * The composer's pool hand-off raises the request with `scheduledPostId` and no
+ * `assets`, so every clip is a `PostEditAsset` row on the post and this module
+ * read `EditRequestAsset` only. The editor claimed a job and was told "No
+ * material attached" over a gigabyte of footage.
+ */
+describe("a POOL-CLAIMED, POST-BACKED job", () => {
+  const postKey = (n: string) => `${postEditAssetPrefix(CREATOR)}${n}`;
+
+  function seedPostBacked() {
+    findUnique.mockResolvedValue({
+      id: "er_post",
+      creatorUserId: CREATOR,
+      editorUserId: HOLDER,
+      status: "CLAIMED",
+      scheduledPostId: "sp_1",
+      // ⚠️ EMPTY — this is exactly the state the bug lived in.
+      assets: [],
+    });
+    postAssetFindMany.mockResolvedValue([
+      {
+        id: "p1",
+        kind: "VIDEO",
+        filename: "raw-take-1.mov",
+        contentType: "video/quicktime",
+        sizeBytes: 90_000_000,
+        storagePath: postKey("p1.mov"),
+      },
+      {
+        id: "p2",
+        kind: "IMAGE",
+        filename: "product.png",
+        contentType: "image/png",
+        sizeBytes: 20_480,
+        storagePath: postKey("p2.png"),
+      },
+    ]);
+  }
+
+  it("serves the post's material to the claim holder, with a link each", async () => {
+    seedPostBacked();
+    const res = await getEditRequestAssetBundle({
+      editRequestId: "er_post",
+      viewerUserId: HOLDER,
+      isStaff: false,
+    });
+
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.as).toBe("CLAIM_HOLDER");
+    expect(res.assets.map((a) => a.filename)).toEqual([
+      "raw-take-1.mov",
+      "product.png",
+    ]);
+    // Every one of them is actually downloadable, which is the whole ask.
+    expect(res.assets.every((a) => a.url !== null)).toBe(true);
+  });
+
+  it("reads CONFIRMED uploads only — an abandoned presign is not a download", async () => {
+    seedPostBacked();
+    await getEditRequestAssetBundle({
+      editRequestId: "er_post",
+      viewerUserId: HOLDER,
+      isStaff: false,
+    });
+    expect(postAssetFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { scheduledPostId: "sp_1", uploadedAt: { not: null } },
+      }),
+    );
+  });
+
+  it("still refuses a stranger — the union widens the LIST, never the fence", async () => {
+    seedPostBacked();
+    const res = await getEditRequestAssetBundle({
+      editRequestId: "er_post",
+      viewerUserId: STRANGER,
+      isStaff: false,
+    });
+    expect(res.ok).toBe(false);
+    // ⚠️ The post read must not even happen for someone who may not see it.
+    expect(postAssetFindMany).not.toHaveBeenCalled();
+  });
+
+  it("a post asset outside the creator's own namespace is NOT signed", async () => {
+    findUnique.mockResolvedValue({
+      id: "er_post",
+      creatorUserId: CREATOR,
+      editorUserId: HOLDER,
+      status: "CLAIMED",
+      scheduledPostId: "sp_1",
+      assets: [],
+    });
+    postAssetFindMany.mockResolvedValue([
+      {
+        id: "p9",
+        kind: "VIDEO",
+        filename: "someone-elses.mov",
+        contentType: "video/quicktime",
+        sizeBytes: 1,
+        storagePath: "u_other/edit-assets/p9.mov",
+      },
+    ]);
+
+    const res = await getEditRequestAssetBundle({
+      editRequestId: "er_post",
+      viewerUserId: HOLDER,
+      isStaff: false,
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.assets[0].url).toBeNull();
+    expect(res.assets[0].unavailableReason).toBe("BAD_PATH");
+    expect(createSignedDownloadUrl).not.toHaveBeenCalled();
+  });
+
+  it("unions BOTH tables when a request carries ingredients AND a planner row", async () => {
+    seedRequest({ id: "er_both", scheduledPostId: "sp_1" });
+    postAssetFindMany.mockResolvedValue([
+      {
+        id: "p1",
+        kind: "VIDEO",
+        filename: "raw-take-1.mov",
+        contentType: "video/quicktime",
+        sizeBytes: 10,
+        storagePath: postKey("p1.mov"),
+      },
+    ]);
+
+    const res = await getEditRequestAssetBundle({
+      editRequestId: "er_both",
+      viewerUserId: HOLDER,
+      isStaff: false,
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.assets.map((a) => a.filename)).toEqual([
+      "b-roll.mp4",
+      "whoosh.wav",
+      "raw-take-1.mov",
+    ]);
   });
 });

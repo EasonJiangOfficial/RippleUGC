@@ -325,10 +325,36 @@ export function isOwnedEditRequestAssetPath(
   storagePath: string,
   creatorUserId: string,
 ): boolean {
+  return isInsideOwnedPrefix(storagePath, editRequestAssetPrefix(creatorUserId));
+}
+
+/**
+ * ═══ THE COMPOSER'S NAMESPACE — A SECOND PREFIX, NOT A SECOND RULE ══
+ * `PostEditAsset.storagePath` is minted as `{userId}/edit-assets/{id}.{ext}` by
+ * `app/api/posts/[id]/edit-assets/route.ts` — a DIFFERENT prefix from the
+ * standalone /editing flow's `edit-requests/{userId}/`. Both are server-derived,
+ * and both must be re-asserted before a key is presigned: `lib/editor/asset-bundle.ts`
+ * now signs rows from BOTH tables, and a guard that only understood one of them
+ * would have to be SKIPPED for the other — which is how "re-assert the namespace
+ * before signing" quietly becomes "sometimes".
+ */
+export function postEditAssetPrefix(creatorUserId: string): string {
+  return `${creatorUserId}/edit-assets/`;
+}
+
+export function isOwnedPostEditAssetPath(
+  storagePath: string,
+  creatorUserId: string,
+): boolean {
+  return isInsideOwnedPrefix(storagePath, postEditAssetPrefix(creatorUserId));
+}
+
+/** Rejects `..` anywhere, a leading `/`, backslashes (which some storage layers
+ *  normalise into separators), NULs, and anything not strictly INSIDE `prefix`. */
+function isInsideOwnedPrefix(storagePath: string, prefix: string): boolean {
   if (!storagePath || storagePath.startsWith("/")) return false;
   if (storagePath.includes("..") || storagePath.includes("\\")) return false;
   if (storagePath.includes("\u0000")) return false;
-  const prefix = editRequestAssetPrefix(creatorUserId);
   if (!storagePath.startsWith(prefix)) return false;
   // Must name something INSIDE the prefix, not the prefix itself.
   return storagePath.length > prefix.length;

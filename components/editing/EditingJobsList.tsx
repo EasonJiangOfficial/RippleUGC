@@ -30,6 +30,7 @@ import { ChevronRight, Clock } from "lucide-react";
 import { ReadOnlyPostDetail } from "@/components/posts/ReadOnlyPostDetail";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/shadcn/avatar";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { Countdown } from "@/components/editor/JobCountdown";
 import {
   DEFAULT_JOB_SORT,
   JOB_FILTERS,
@@ -186,6 +187,43 @@ function Chip({
   );
 }
 
+/**
+ * ═══ THE DEADLINE THIS ROW IS ACTUALLY RUNNING AGAINST ═════════════════════
+ * Owner, 2026-08-27: an editor with a long queue *"needs to sort by urgency,
+ * see each deadline"*. The list already SORTED by urgency (`NEEDS_YOU` bands
+ * blown deadlines to the top) and already printed how long a job had been
+ * WAITING — but never how long was LEFT, so two rows 40m and 23h from the wire
+ * looked identical.
+ *
+ * ⚠️ THE COUNTDOWN IS `components/editor/JobCountdown`, THE MARKETPLACE'S OWN.
+ * Not a copy: one component means the pool board and this queue can never paint
+ * the same number a different colour, and the green/amber/red thresholds live in
+ * exactly one place.
+ *
+ * ⚠️ DELIVERY BEFORE CLAIM. Once `editDeliveryDueAt` exists the job has been
+ * started and the claim window is history; showing the dead clock would count
+ * down to a moment that no longer decides anything.
+ *
+ * ⚠️ SILENT WHILE PAUSED. An open `EditBreak` stops the clock (that is what
+ * PAUSED means), so a ticking countdown over a paused job is a number we know
+ * to be wrong. `liveStateLine` already says "(paused)" on the row.
+ *
+ * ⚠️ SILENT ON A FINISHED ROW (`showJobProgress` false) and on a row with no
+ * deadline column at all — every job that predates lib/editor/deadlines.ts
+ * carries NULL, and an invented clock is worse than no clock.
+ */
+function rowDeadline(
+  row: EditingJobRow,
+  now: number,
+): { remainingMs: number; kind: "claim" | "deliver" } | null {
+  if (row.paused || !showJobProgress(row.state)) return null;
+  const due = row.editDeliveryDueAt ?? row.editClaimDueAt;
+  if (!due) return null;
+  const at = Date.parse(due);
+  if (Number.isNaN(at)) return null;
+  return { remainingMs: at - now, kind: row.editDeliveryDueAt ? "deliver" : "claim" };
+}
+
 function JobRow({
   row,
   viewer,
@@ -205,6 +243,7 @@ function JobRow({
   const tint = TINT[jobTint(row, viewer, now)];
   const sent = submittedLabel(row.submittedAt);
   const mine = needsViewer(row.state, viewer);
+  const deadline = rowDeadline(row, now);
 
   return (
     <li
@@ -213,7 +252,7 @@ function JobRow({
       data-state={row.state}
       data-needs-viewer={mine ? "true" : "false"}
       className={[
-        "group relative overflow-hidden rounded-xl",
+        "group relative overflow-hidden rounded-lg",
         "border border-themed",
         // SAME wash as PostPlannerTable rows: lighter `--surface-hover`,
         // `transition-colors` only. Do not invent a second hover language.
@@ -231,8 +270,16 @@ function JobRow({
         />
       ) : null}
 
-      <div className="flex items-start gap-3 p-3 pl-3.5">
-        <Avatar className="mt-0.5 h-8 w-8">
+      {/* ═══ TWO LINES, NOT FIVE ══════════════════════════════════════════
+          Owner, 2026-08-27: *"im just imaginging more and more jobs it'll just
+          be a bigg que stacked on top of eachother"*. The row used to stack
+          name, headline, counts, stepper and live-line on five separate lines
+          inside `p-3` — about 130px per job, so a 40-job queue was five
+          screens of scrolling. Everything below the name is now ONE wrapping
+          metadata line, which roughly halves the row without dropping a
+          single fact. */}
+      <div className="flex items-center gap-2.5 px-3 py-2 pl-3.5">
+        <Avatar className="h-7 w-7 shrink-0">
           {row.counterpartImage ? (
             <AvatarImage src={row.counterpartImage} alt="" />
           ) : null}
@@ -240,7 +287,7 @@ function JobRow({
         </Avatar>
 
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
             <span className="truncate text-body-sm font-medium text-themed">
               {row.counterpartName ??
                 (viewer === "CREATOR" ? "No campaign" : "Unknown client")}
@@ -262,11 +309,10 @@ function JobRow({
             ) : null}
           </div>
 
-          <p className="mt-0.5 truncate text-caption text-themed-muted">
-            {row.headline}
-          </p>
-
-          <div className="text-mono-data mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-themed-dim">
+          <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="min-w-0 max-w-full truncate text-caption text-themed-muted">
+              {row.headline}
+            </span>
             {/* ⚠️ NOT PRINTED WHEN THERE IS NOTHING TO COUNT. These are
                 `PostEditAsset` rows, and the whole legacy hand-off (the flow
                 that wrote the finished cut straight to `videoId`, see
@@ -274,21 +320,25 @@ function JobRow({
                 was true and still told the reader only that this row predates
                 the multi-file hand-off. Silence says that better. */}
             {row.clipCount + row.refCount > 0 ? (
-              <span data-testid="job-asset-counts">
+              <span data-testid="job-asset-counts" className="text-mono-data text-themed-dim">
                 {row.clipCount} clip{row.clipCount === 1 ? "" : "s"} ·{" "}
                 {row.refCount} ref{row.refCount === 1 ? "" : "s"}
               </span>
             ) : null}
             {sent ? (
-              <span className="rounded-sm border border-themed px-1.5 py-px">
+              <span className="text-mono-data rounded-sm border border-themed px-1.5 py-px text-themed-dim">
                 {sent}
               </span>
             ) : null}
-          </div>
-
-          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            {showJobProgress(row.state) ? <JobStepper state={row.state} /> : null}
-            {live ? (
+            {/* ⚠️ THE ELAPSED LINE YIELDS TO THE COUNTDOWN. `liveStateLine`
+                says how long a job has been RUNNING ("Editing for 6h"); the
+                countdown says how long is LEFT. Printed together they cost a
+                second line on nearly every row for a fact the deadline already
+                implies, which is the density the owner asked for spent twice.
+                The countdown wins because it is the one an editor acts on —
+                and it renders past-due in words of its own, so nothing is lost
+                on the row that most needed the warning. */}
+            {live && !deadline ? (
               <span
                 data-testid="job-live-state"
                 className={[
@@ -301,16 +351,36 @@ function JobRow({
                 {live.text}
               </span>
             ) : null}
+            {/* THE DEADLINE, in the marketplace's own colour-coded pill. It
+                rides at the END of the wrapping metadata line rather than in a
+                fixed right-hand rail, so at 430px it drops to its own line
+                instead of squeezing the headline to nothing. */}
+            {deadline ? (
+              <Countdown
+                testId="job-countdown"
+                remainingMs={deadline.remainingMs}
+                kind={deadline.kind}
+              />
+            ) : null}
           </div>
 
-          {actions ? <div className="relative z-10 mt-2">{actions}</div> : null}
+          {actions ? <div className="relative z-10 mt-1.5">{actions}</div> : null}
         </div>
+
+        {/* Steps and the open control, right-aligned and out of the text
+            column. The stepper is `sm`-and-up: at 430px the four segments cost
+            width the headline needs, and the badge already names the state. */}
+        {showJobProgress(row.state) ? (
+          <div className="hidden shrink-0 sm:block">
+            <JobStepper state={row.state} />
+          </div>
+        ) : null}
 
         <Link
           href={row.href}
           data-testid="job-open"
           aria-label={`Open ${row.headline}`}
-          className="relative z-10 mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+          className="relative z-10 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
         >
           <ChevronRight className="h-4 w-4" aria-hidden="true" />
         </Link>
@@ -327,7 +397,7 @@ function JobRow({
           type="button"
           onClick={onOpen}
           data-testid="job-open-detail"
-          className="absolute inset-0 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ring)]"
+          className="absolute inset-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ring)]"
         >
           <span className="sr-only">{`Show details for ${row.headline}`}</span>
         </button>
@@ -525,7 +595,7 @@ export function EditingJobsList({
              half of the STATE encoding (see the comment at its own site), not
              a clock. Repainting it by deadline would delete the state signal
              to add one this list already prints in words. */
-        <ul className="mt-3 grid grid-cols-1 gap-2 xl:grid-cols-2">
+        <ul className="mt-3 grid grid-cols-1 gap-1.5 xl:grid-cols-2">
           {visible.map((row) => (
             <JobRow
               key={row.id}
