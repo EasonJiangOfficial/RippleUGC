@@ -283,14 +283,37 @@ describe("(a) a custom org colour actually REACHES the V2 accent tokens", () => 
 });
 
 describe("(b) the derived tokens hold their contrast floors", () => {
-  const GROUNDS: ReadonlyArray<readonly [string, string | null, string, string]> = [
-    ["default palette", null, DEFAULT_DAY_GROUND, DEFAULT_NIGHT_GROUND],
-    ["custom dark ground", "#231b16", "#231b16", "#231b16"],
-    ["custom light ground", "#fdfbf7", "#fdfbf7", "#fdfbf7"],
-    /* The nastiest ground there is: luminance ≈0.179 is the minimax point
-       where NEITHER black nor white clears more than 4.58:1. */
-    ["custom mid ground", "#767676", "#767676", "#767676"],
-  ];
+  /* ⚠️ THE GROUND IS THE ONE THE APP PAINTS, NOT THE ONE THE ORG STORED.
+     This table used to restate the stored hex as BOTH schemes' ground. That
+     was true of the old emitter, which put one `:root, .light, .dark` block
+     on the raw colour — the same emitter whose inert theme toggle production
+     replaced with the per-theme, lightness-CLAMPED ladder in `ladderFor`.
+     Under that ladder a stored #767676 is never painted: Day lands in the
+     [0.90, 0.945] band and Night in [0.02, 0.14], so measuring --link
+     against #767676 measures a surface that does not exist, and Day and
+     Night no longer share a ground at all.
+
+     `resolveSurfaces(scheme, bg)[0]` IS that painted canvas — the same
+     value `backgroundCssFor` emits as --background, pinned by the (b2)
+     guard below — so the floors below are now checked against what renders. */
+  const GROUNDS = (
+    [
+      ["default palette", null],
+      ["custom dark ground", "#231b16"],
+      ["custom light ground", "#fdfbf7"],
+      /* The nastiest ground there is: luminance ≈0.179 is the minimax point
+         where NEITHER black nor white clears more than 4.58:1. */
+      ["custom mid ground", "#767676"],
+    ] as ReadonlyArray<readonly [string, string | null]>
+  ).map(
+    ([label, bg]) =>
+      [
+        label,
+        bg,
+        resolveSurfaces("day", bg)[0],
+        resolveSurfaces("night", bg)[0],
+      ] as const,
+  );
 
   for (const [groundLabel, background, dayGround, nightGround] of GROUNDS) {
     for (const [label, primary] of ORG_COLOURS) {

@@ -555,29 +555,15 @@ const SEL_ALPHA_ON_LIGHT = 0.08;
 /** Same "is this ground dark?" threshold `backgroundCss` uses below. */
 const DARK_GROUND_LUMINANCE = 0.45;
 
-/* ── The alpha plates a custom ground is dressed with ──────────────────────
-   `backgroundCss` below paints --surface / --glass-bg as translucent white
-   over the org's ground, and --surface-solid / --elevated as the OPAQUE
-   plates the same lift resolves to. The alphas live here as named constants
-   because `resolveSurfaces` has to composite the SAME numbers to know what a
-   link will actually land on: two copies of 0.07 is how a derivation starts
-   measuring against a surface that is not the one rendering. */
-const SURFACE_ALPHA_ON_DARK = 0.07;
-const SURFACE_ALPHA_ON_LIGHT = 0.85;
-const GLASS_ALPHA_ON_DARK = 0.05;
-const GLASS_ALPHA_ON_LIGHT = 0.7;
-/** The modal/popover plate: one step further from a dark ground than --surface. */
-const ELEVATED_ALPHA_ON_DARK = 0.14;
-
 /**
  * The grounds and accent pigment app/globals.css ships. Duplicating literals
  * across files is how palettes drift, so the accent guard re-reads globals.css
  * and fails if these three stop matching `--background` (Day), `--background`
  * (Night) and `--accent-fill`.
  */
-export const DEFAULT_DAY_GROUND = "#FAFAFA";
-export const DEFAULT_NIGHT_GROUND = "#070910";
-export const DEFAULT_ACCENT_PIGMENT = "#3791E3";
+export const DEFAULT_DAY_GROUND = "#f7f7f5";
+export const DEFAULT_NIGHT_GROUND = "#08090a";
+export const DEFAULT_ACCENT_PIGMENT = "#0a66ed";
 
 /* ── EVERY SURFACE A LINK CAN LAND ON ──────────────────────────────────────
    `--link` / `--focus` are not spent on the page ground alone: the same text
@@ -596,21 +582,22 @@ export const DEFAULT_ACCENT_PIGMENT = "#3791E3";
    --elevated is Night-only ON PURPOSE, and this is not a shortcut: all three
    consumers write `bg-[var(--surface)] dark:bg-[var(--elevated)]`
    (PostPlannerTable, Sidebar, WorkspaceSidebar), so Day's --elevated is
-   dormant — and Day's value is literally the same ink as --foreground, which
-   no light-ground link could ever clear 4.5:1 against. Same reasoning as
+   dormant — and on production's ladder Day's --elevated is #ffffff, the exact
+   colour --glass-bg already contributes to this list, so listing it would
+   constrain the derivation by nothing. Same reasoning as
    __tests__/design/palette-contrast.test.ts's Night-only --elevated pairing. */
 export const DEFAULT_DAY_SURFACES: Readonly<Record<string, string>> = {
   "--background": DEFAULT_DAY_GROUND,
-  "--surface": "#FFFFFF",
-  "--surface-solid": "#FFFFFF",
-  "--glass-bg": "#FFFFFF",
+  "--surface": "#fbfbfa",
+  "--surface-solid": "#ffffff",
+  "--glass-bg": "#ffffff",
 };
 export const DEFAULT_NIGHT_SURFACES: Readonly<Record<string, string>> = {
   "--background": DEFAULT_NIGHT_GROUND,
-  "--surface": "#11121A",
-  "--surface-solid": "#11121A",
-  "--glass-bg": "#11121A",
-  "--elevated": "#292A35",
+  "--surface": "#0f1011",
+  "--surface-solid": "#0f1011",
+  "--glass-bg": "#0f1011",
+  "--elevated": "#161718",
 };
 
 /** WCAG 2.x contrast ratio between two hex colors (symmetric). */
@@ -657,17 +644,6 @@ function hslToHex(h: number, s: number, l: number): string {
   return `#${hx(rgb[0])}${hx(rgb[1])}${hx(rgb[2])}`;
 }
 
-/** `white` at `alpha` composited over `bg`, as an opaque hex — what a
- *  translucent plate in `backgroundCss` ACTUALLY renders as. */
-function whitePlate(alpha: number, bg: string): string {
-  const rgb = parseHex(bg);
-  if (!rgb) return bg;
-  const hx = (n: number) =>
-    Math.round(255 * alpha + n * (1 - alpha))
-      .toString(16)
-      .padStart(2, "0");
-  return `#${hx(rgb[0])}${hx(rgb[1])}${hx(rgb[2])}`;
-}
 
 /**
  * Every surface a link can land on, GROUND FIRST, for one scheme.
@@ -686,20 +662,28 @@ export function resolveSurfaces(
       scheme === "night" ? DEFAULT_NIGHT_SURFACES : DEFAULT_DAY_SURFACES;
     return Object.values(shipped);
   }
-  const dark = luminance(background) < DARK_GROUND_LUMINANCE;
-  const surface = whitePlate(
-    dark ? SURFACE_ALPHA_ON_DARK : SURFACE_ALPHA_ON_LIGHT,
-    background,
-  );
-  const glass = whitePlate(
-    dark ? GLASS_ALPHA_ON_DARK : GLASS_ALPHA_ON_LIGHT,
-    background,
-  );
-  const surfaces = [background, surface, surface, glass];
+  /* ⚠️ READ THE LADDER, DO NOT RE-MODEL IT. This used to composite its own
+     translucent white plates (`whitePlate(0.07)` / `whitePlate(0.85)`) — the
+     shape `backgroundCss` painted BEFORE production replaced it with the
+     opaque, clamped, per-theme ladder in `ladderFor`. The V2 catch-up merge
+     kept both halves, so the derivation was measuring contrast against
+     surfaces the app no longer paints: exactly the "two copies of 0.07"
+     failure the note above this file's alpha constants warns about.
+
+     The order is the order `backgroundCssFor` emits, and the guard in
+     lib/__tests__/brand-theme-accent.test.ts re-reads it out of the
+     generated CSS so a third surface model cannot appear silently:
+       --background   canvas
+       --surface      rung1
+       --surface-solid rung2
+       --glass-bg     rung1 */
+  const mode: ThemeMode = scheme === "night" ? "dark" : "light";
+  const { canvas, rung1, rung2 } = ladderFor(background, mode);
+  const surfaces = [canvas, rung1, rung2, rung1];
   if (scheme === "night") {
-    surfaces.push(
-      dark ? whitePlate(ELEVATED_ALPHA_ON_DARK, background) : "#ffffff",
-    );
+    /* `backgroundCssFor` does not override --elevated, so a themed org keeps
+       the shipped Night plate for modals and popovers. */
+    surfaces.push(DEFAULT_NIGHT_SURFACES["--elevated"]);
   }
   return surfaces;
 }
