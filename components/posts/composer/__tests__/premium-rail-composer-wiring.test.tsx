@@ -230,6 +230,14 @@ async function walkToSchedule(user: ReturnType<typeof userEvent.setup>) {
   // Post asks one-or-many first now (owner, 2026-08) — "Just one" is the
   // single-post walk this file has always exercised.
   await user.click(screen.getByRole("button", { name: /Just one/i }));
+  // ⚠️ `reference` HEADS POST_TAIL NOW, AHEAD OF `video` (owner, 2026-08-23:
+  // *"the rerfernce video attachment should be in both posting flows"* — see
+  // POST_TAIL in lib/planner/composer-steps.ts). With one campaign the
+  // `campaign` step is dropped, so the walk opens on the reference step and
+  // the uploader's file input does not exist yet. Advance to the step that
+  // owns it before reaching for it, rather than assuming it is the first
+  // screen.
+  await advanceTo(user, "Add your video");
   await user.upload(fileInput(view), new File(["x"], "clip.mp4", { type: "video/mp4" }));
   await advanceTo(user, "Where should it post?");
   // The one account is pre-selected on arrival (opt-out default,

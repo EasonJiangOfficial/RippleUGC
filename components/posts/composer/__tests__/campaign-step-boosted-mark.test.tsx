@@ -133,7 +133,13 @@ describe.each([["Post" as const], ["Plan" as const]])(
       const user = userEvent.setup();
       await openCampaignStep(user, fork);
 
-      const group = screen.getByRole("radiogroup", { name: "Campaign" });
+      // ⚠️ "UGC Deal", NOT "Campaign". The picker's accessible name was
+      // renamed with the product-wide copy change (the owner says "UGC deal";
+      // the CODE still says `campaign` — see NewVideoComposer.tsx:4646 and
+      // VideosStep's docblock). The mark itself never moved: this selector
+      // going stale is what made the boosted feature's only composer coverage
+      // red, not a regression in the mark.
+      const group = screen.getByRole("radiogroup", { name: "UGC Deal" });
       const boostedOption = screen.getByRole("radio", { name: /Boosted Deal/ });
       const normalOption = screen.getByRole("radio", { name: /Normal Deal/ });
       expect(group.contains(boostedOption)).toBe(true);
