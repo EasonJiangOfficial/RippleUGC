@@ -87,6 +87,7 @@ import {
 import { TikTokPreviewCard } from "@/components/posts/TikTokPreviewCard";
 import { ReviewLinkShare } from "@/components/posts/ReviewLinkShare";
 import { BoostedMark, BoostedRailNote } from "@/components/posts/BoostedMark";
+import { isPartnerRailCampaign } from "@/lib/plan/boosted-campaigns";
 // Editing moved INTO this slideout on 2026-08-08 (owner). Everything about it
 // — transport, state, pixels — is behind this one component.
 import { PostEditRequestSection } from "@/components/posts/PostEditRequestSection";
@@ -165,6 +166,17 @@ interface CampaignOption {
    * post. Absent/stale payload ⇒ treated as NOT boosted.
    */
   fulfilment?: "NORMAL" | "BOOSTED" | null;
+  /**
+   * Set when the creator picked Boosted but the partner call has not happened,
+   * so `fulfilment` is still NORMAL and no charge has been made.
+   *
+   * ⛳ WITHOUT IT THE PICKER LIES. Owner, 2026-08-27: *"on the right of the row
+   * of boosted deals it should have the boosted tab"* — a pending deal showed
+   * no mark, because every surface tested `fulfilment === "BOOSTED"` on its
+   * own. Read through `isPartnerRailCampaign`, never re-spelled locally; this
+   * is the fourth surface to have needed it.
+   */
+  boostRequestedAt?: string | null;
 }
 
 /**
@@ -672,7 +684,12 @@ export function PlannerSlideout({
    * `false` and NO mark — which is right. Claiming "Normal" on a campaign we
    * cannot read would be worse than saying nothing.
    */
-  const campaignBoosted = activeCampaign?.fulfilment === "BOOSTED";
+  // Pending counts: the deal IS on the partner rail from the moment it is
+  // picked, it is simply not charged yet. `isPartnerRailCampaign` is the one
+  // definition of that; see `CampaignOption.boostRequestedAt`.
+  const campaignBoosted = activeCampaign
+    ? isPartnerRailCampaign(activeCampaign)
+    : false;
   const campaignName = activeCampaign?.name ?? initialCampaignName;
   const campaignColor = activeCampaign?.color ?? initialCampaignColor;
   // Defaults saved through the inline "Set default hashtags" prompt this
@@ -4008,7 +4025,7 @@ export function PlannerSlideout({
                           style={{ backgroundColor: c.color ?? "var(--color-primary)" }}
                         />
                         <span className="truncate">{c.name}</span>
-                        {c.fulfilment === "BOOSTED" && (
+                        {isPartnerRailCampaign(c) && (
                           <BoostedMark className="shrink-0" />
                         )}
                       </span>
