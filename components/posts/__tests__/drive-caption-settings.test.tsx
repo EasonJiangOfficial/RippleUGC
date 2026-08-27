@@ -158,7 +158,17 @@ function wireFetch(config: ReturnType<typeof watchConfig>) {
     const url = String(input);
     const method = (init?.method ?? "GET").toUpperCase();
     if (url === "/api/user/plan") {
-      return jsonRes(200, { isPro: true, trial: { isTrialing: false } });
+      // ⛳ `softwareFeaturesAvailable` IS THE FIELD THE PANEL READS. It moved
+      // off `isPro || trial.isTrialing`, then off `proFeaturesAvailable`
+      // (2026-08-15, when Drive import became a feature of every SOLD tier).
+      // A stub that answers only `isPro` leaves the component's `isPro` false,
+      // which renders the READ-ONLY trial view — every reconfiguration control
+      // this file is about is withheld there, so the panel never appears.
+      return jsonRes(200, {
+        isPro: true,
+        softwareFeaturesAvailable: true,
+        trial: { isTrialing: false },
+      });
     }
     if (url === "/api/campaigns") return jsonRes(200, CAMPAIGNS);
     if (url.endsWith("/drive-watch") && method === "GET") {
