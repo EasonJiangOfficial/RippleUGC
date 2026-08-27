@@ -327,6 +327,25 @@ export function AccountsContent({
    * (app/posts/create/page.tsx, `setupUnknown`). Unknown ⇒ say nothing.
    */
   const [campaignsAnswered, setCampaignsAnswered] = useState(false);
+  /**
+   * ⛔ `fulfilment` RAW, DELIBERATELY — THIS IS A GATE, NOT A MARK.
+   *
+   * It drives three things, and two of them decide what the creator MAY DO:
+   * it hides the "Posts go to" UGC-deal select and it hides the Connect
+   * button, because on a boosted deal the Ripple partner attaches the handles
+   * on the call. It is a CLIENT MIRROR of a server rule —
+   * `lib/connected-account/admin-connect-policy.ts` refuses the write on
+   * `fulfilment !== BOOSTED` — so widening it here alone would hide a control
+   * the server still honours, and widening BOTH would lock a creator out of
+   * connecting anything on a deal whose partner call has not happened and may
+   * never happen. Nothing has been charged on a pending boost; taking away the
+   * self-serve escape hatch before a partner exists is the wrong direction.
+   *
+   * The third use is empty-state copy, which IS presentational — but it is
+   * deliberately kept on the same boolean, because copy saying "the partner
+   * attaches your handles" beside a visible Connect button is worse than
+   * either state alone. Escalated to the owner rather than split here.
+   */
   const allCampaignsBoosted =
     campaigns.length > 0 &&
     campaigns.every((c) => c.fulfilment === "BOOSTED");

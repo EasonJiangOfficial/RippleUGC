@@ -154,6 +154,16 @@ interface Campaign {
    * just names it on the wire type. Stamps the campaign rail downstream.
    */
   fulfilment?: "NORMAL" | "BOOSTED" | null;
+  /**
+   * ⛳ PICKED AS BOOSTED, AWAITING THE PARTNER CALL (owner, 2026-08-27).
+   * `fulfilment` is still NORMAL and nothing has been charged. `/api/campaigns`
+   * uses `include:`, so this scalar is already on the wire — it just was not
+   * named here, which left the composer's and the slideout's boosted marks
+   * reading `undefined` and behaving exactly like the old raw check.
+   * Forwarded to both child surfaces below; read only through
+   * `isPartnerRailCampaign`.
+   */
+  boostRequestedAt?: string | null;
 }
 
 /**
@@ -869,6 +879,11 @@ function AutoPosterPageInner() {
                 // ⛳ Campaign rail stamp — premium
                 // posting only exists inside a boosted campaign (2026-08-12).
                 fulfilment: c.fulfilment ?? null,
+                // ⛳ And the PENDING half of the same fact, so the picker's
+                // boosted mark covers a deal whose partner call has not landed
+                // yet. Display only — the premium-rail flag still reads
+                // `fulfilment`.
+                boostRequestedAt: c.boostRequestedAt ?? null,
                 // `?? []` — the same guard the slide-out branch below has
                 // always had. `/api/campaigns` includes the relation today, so
                 // this is belt-and-braces; the two branches reading the SAME
@@ -996,6 +1011,12 @@ function AutoPosterPageInner() {
               // ⛳ Campaign rail — premium posting only exists
               // inside a boosted campaign (2026-08-12).
               fulfilment: c.fulfilment ?? null,
+              // ⛳ The PENDING half. `PlannerSlideout.CampaignOption` has read
+              // this since its own conversion, but this map never sent it — so
+              // the field was always `undefined` there and the converted
+              // predicate collapsed straight back to the old raw check. That is
+              // the silent-no-op class the sweep is meant to close.
+              boostRequestedAt: c.boostRequestedAt ?? null,
             }))}
             prefillDate={slideoutDate}
             existingPostId={slideoutPostId}

@@ -105,6 +105,13 @@ export async function GET() {
         id: c.id,
         name: c.name,
         color: c.color,
+        // ⛔ `fulfilment` RAW, DELIBERATELY — THIS IS A GATE, NOT A MARK. The
+        // picker page splits on it: `!boosted` is the list of deals the free
+        // included slot may be SPENT on. Widening it to include a pending
+        // boost would remove those deals from the picker, which is a change to
+        // what a creator may charge, not to what a screen says. Escalated
+        // (2026-08-27) rather than changed here — note the gap it leaves: a
+        // deal already awaiting its partner call still appears as pickable.
         boosted: c.fulfilment === "BOOSTED",
       })),
     });

@@ -2873,7 +2873,18 @@ export default function CampaignDetailPage() {
           fulfilment copy cannot go stale after a flip. */}
       <BoostCampaignPanel campaignId={id} onChanged={fetchCampaign} />
 
-      <CampaignStatsCard campaignId={id} boosted={campaign.fulfilment === "BOOSTED"} />
+      {/* ⛳ `boosted` here picks the EMPTY-STATE COPY only ("the Ripple partner
+          attaches your handles" vs "no accounts connected yet"), so it reads
+          the partner-rail predicate rather than `fulfilment` raw: a PENDING
+          boost gets the same sentence, because the creator's next action is
+          the same. Nothing here is billed or counted. */}
+      <CampaignStatsCard
+        campaignId={id}
+        boosted={isPartnerRailCampaign({
+          fulfilment: campaign.fulfilment,
+          boostRequestedAt: campaign.boostRequestedAt,
+        })}
+      />
 
       {/* Activity Chart */}
       <Card className="p-5 space-y-5">

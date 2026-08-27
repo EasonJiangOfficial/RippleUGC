@@ -213,6 +213,28 @@ describe("the shared boosted mark reaches every surface it must", () => {
     expect(mark.textContent).toMatch(/boosted/i);
   });
 
+  /**
+   * ⛳ PICKED AS BOOSTED, PARTNER CALL NOT YET MARKED.
+   *
+   * Owner, 2026-08-27: *"this is a boosted campaign yet it says normal
+   * posting"*. `fulfilment` stays NORMAL until the charge lands, so a card
+   * testing `fulfilment === "BOOSTED"` showed a boosted deal as an ordinary
+   * one. `isPartnerRailCampaign` is true from the moment the deal is picked.
+   * Display only: nothing on this card is billed or counted.
+   */
+  it("CampaignCard — a PENDING boost wears the shared mark too", () => {
+    render(
+      <CampaignCard
+        campaign={{
+          ...campaign("NORMAL"),
+          boostRequestedAt: "2026-08-26T10:00:00.000Z",
+        }}
+        onDeleteRequest={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("boosted-mark").textContent).toMatch(/boosted/i);
+  });
+
   it("CampaignCard — a NORMAL campaign wears nothing", () => {
     render(
       <CampaignCard campaign={campaign("NORMAL")} onDeleteRequest={vi.fn()} />,

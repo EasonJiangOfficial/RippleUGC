@@ -336,6 +336,13 @@ export function BatchPlanPanel({
    * disagree about the size of the batch.
    */
   const rowCount = autoEdit ? videos.length : items.length;
+  // ⛔ `fulfilment` RAW, DELIBERATELY — this is the MONEY flag, not the mark.
+  // It is sent as `premiumRail` on every row this batch mints, and the server
+  // prices it. A deal picked as Boosted but still PENDING (`boostRequestedAt`
+  // set, `fulfilment` NORMAL) has been charged nothing and has no partner rail
+  // behind it, so widening this to `isPartnerRailCampaign` would bill a whole
+  // batch for a service that does not exist yet. The boosted MARK on the
+  // campaign step is a separate read.
   const premium =
     campaigns.find((c) => c.id === campaignId)?.fulfilment === "BOOSTED";
 

@@ -394,6 +394,12 @@ export function BatchPostPanel({
     [youtubeByAccount, items],
   );
 
+  // ⛔ `fulfilment` RAW, DELIBERATELY — this is the MONEY flag, not the mark.
+  // It is sent as `targets.premiumRail`, which the server prices. A deal picked
+  // as Boosted but still PENDING (`boostRequestedAt` set, `fulfilment` NORMAL)
+  // has been charged nothing and has no partner rail behind it, so widening
+  // this to `isPartnerRailCampaign` would bill a batch for a service that does
+  // not exist yet. The boosted MARK on the campaign step is a separate read.
   const premium =
     campaigns.find((c) => c.id === campaignId)?.fulfilment === "BOOSTED";
 

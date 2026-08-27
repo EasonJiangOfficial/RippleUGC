@@ -27,6 +27,7 @@ import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { CalendarClock, Instagram, X } from "lucide-react";
 import { BoostedMark } from "@/components/posts/BoostedMark";
+import { isPartnerRailCampaign } from "@/lib/plan/boosted-campaigns";
 import {
   FacebookIcon,
   TikTokIcon,
@@ -77,6 +78,14 @@ export interface Campaign {
    * right, rather than crashing or claiming "Normal".
    */
   fulfilment?: "NORMAL" | "BOOSTED" | null;
+  /**
+   * Picked as Boosted, awaiting the partner call: `fulfilment` is still NORMAL
+   * and nothing has been charged. Read through `isPartnerRailCampaign`, never
+   * compared here — owner, 2026-08-27: *"this is a boosted campaign yet it says
+   * normal posting"*. `/api/campaigns` uses `include:`, so this scalar is on
+   * the wire already; optional for the same reason `fulfilment` is.
+   */
+  boostRequestedAt?: string | null;
   connectedAccounts: ConnectedAccount[];
   _count: {
     scheduledPosts: number;
@@ -192,8 +201,15 @@ export function CampaignCard({
                   with a rocket on the planner row and in the composer — two
                   visual languages for one concept, which is how
                   "differentiated" quietly stops being true. There is one mark
-                  now: components/posts/BoostedMark.tsx. Do not re-fork it. */}
-              {campaign.fulfilment === "BOOSTED" && (
+                  now: components/posts/BoostedMark.tsx. Do not re-fork it.
+                  ⛳ AND THROUGH `isPartnerRailCampaign`, NEVER `fulfilment`
+                  RAW (owner, 2026-08-27: *"this is a boosted campaign yet it
+                  says normal posting"*). A deal picked as Boosted is PENDING
+                  until the partner call is marked — `boostRequestedAt` set,
+                  `fulfilment` still NORMAL — and it is on the partner rail
+                  from the moment it is picked. Purely presentational: nothing
+                  here is billed or counted. */}
+              {isPartnerRailCampaign(campaign) && (
                 <BoostedMark className="shrink-0" />
               )}
             </div>
