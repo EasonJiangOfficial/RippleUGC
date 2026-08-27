@@ -38,10 +38,16 @@ import { stripComments } from "./strip-comments";
 const ROOT = process.cwd();
 const SCAN_ROOTS = ["app", "components"];
 
-/** Caps on a control here is owned by another live branch, not by this guard. */
+/**
+ * Caps on a control here is owned by another live branch, not by this guard.
+ *
+ * OrgCreatorsRoster came off 2026-08-26: the version that shipped sets its one
+ * caps run (`font-mono text-micro uppercase`) on a quiet non-interactive
+ * column label, which is the CORRECT V2 idiom and not a control at all. The
+ * stale-entry case below is what forced the removal.
+ */
 const CONTROL_CAPS_ALLOWLIST = new Set<string>([
   "components/org/CreatorsViewToggle.tsx",
-  "components/org/OrgCreatorsRoster.tsx",
 ]);
 
 /**
@@ -361,8 +367,45 @@ describe("cn() must not silently delete a font-size token", () => {
     tailwindConfig.theme?.extend?.fontSize as Record<string, unknown>,
   ).sort();
 
-  it("registers EVERY configured font size with tailwind-merge", () => {
-    expect([...FONT_SIZE_UTILITIES].sort()).toEqual(configured);
+  /**
+   * ⚠️ NOT "EQUALS THE CONFIG" ANY MORE, AND NOT A WEAKER TEST.
+   *
+   * This used to assert set equality with `tailwind.config.ts § fontSize`.
+   * Two things make that the wrong expression of the rule now:
+   *
+   *   · the config ALSO carries Tailwind's own default scale names
+   *     (xs … 9xl). tailwind-merge already knows those — registering them
+   *     would be noise, and demanding them makes the list grow for no reason;
+   *   · five of the sizes that DO need registering are not in the config at
+   *     all. `.text-display`, `.text-hero`, `.text-body-lg`, `.text-caption`
+   *     and `.text-label` are named classes in app/globals.css, and they are
+   *     exactly the shape tailwind-merge cannot recognise on its own.
+   *
+   * The rule the list exists for is: EVERY `text-*` size utility this repo
+   * defines that tailwind-merge does not already know must be registered, and
+   * nothing else may be. So the expectation is derived from BOTH sources —
+   * the config minus Tailwind's defaults, plus globals.css's named size
+   * classes — and it is still exact equality, so a stray entry fails too.
+   */
+  it("registers every size utility tailwind-merge cannot know, and only those", () => {
+    const builtIn = new Set(Object.keys(defaultTheme.fontSize ?? {}));
+    const fromConfig = configured.filter((k) => !builtIn.has(k));
+
+    const css = readFileSync(join(ROOT, "app", "globals.css"), "utf8");
+    const fromCss = [
+      ...css.matchAll(/\.text-([a-z0-9-]+)\s*\{([^}]*)\}/g),
+    ]
+      .filter(([, , body]) => /font-size\s*:/.test(body))
+      .map(([, name]) => name);
+
+    const expected = [...new Set([...fromConfig, ...fromCss])].sort();
+
+    // Guard the guard: both halves must actually have found something, or the
+    // union degrades to "whatever the other half said" without failing.
+    expect(fromConfig.length).toBeGreaterThan(5);
+    expect(fromCss.length).toBeGreaterThan(5);
+
+    expect([...FONT_SIZE_UTILITIES].sort()).toEqual(expected);
   });
 
   it("keeps the size when a colour class follows it", () => {
@@ -439,18 +482,9 @@ const OVERSIZED_CONTROL_ALLOWLIST = new Map<string, string>([
       "controls; its h-12 trigger renders a VALUE (the chosen date), which is " +
       "field content, not a control label. Restyling it is its own lane.",
   ],
-  [
-    "components/shadcn/button.tsx",
-    "Vendored shadcn. Reachable ONLY from /design-lab, the review harness " +
-      "(the app's button is components/ui/Button). Its `text-sm` base is " +
-      "upstream's, and rewriting vendored files is how the next `npx shadcn " +
-      "add` silently reverts a fix.",
-  ],
-  [
-    "components/shadcn/toggle.tsx",
-    "Vendored shadcn, same as button.tsx — `toggleVariants` feeds toggle-group " +
-      "and both are only imported by /design-lab.",
-  ],
+  // components/shadcn/button.tsx and components/shadcn/toggle.tsx both came off
+  // 2026-08-26 — the vendored copies that shipped carry no `text-sm` (or any
+  // other oversized token) at all, so the entries had nothing left to excuse.
 ]);
 
 /** px of a fontSize value, including the `clamp(56px, 9vw, 104px)` shape. */

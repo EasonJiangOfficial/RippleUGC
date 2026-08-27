@@ -1552,7 +1552,7 @@ export default function LandingPage() {
           whileInView="visible"
           viewport={{ once: true, amount: 0.2 }}
           variants={fadeIn}
-          className="text-center text-sm text-gray-500 uppercase tracking-widest font-medium mb-8"
+          className="text-center text-micro text-gray-500 uppercase font-medium mb-8"
         >
           Used by creators from these brands
         </motion.p>
@@ -2793,7 +2793,7 @@ export default function LandingPage() {
               </p>
             </div>
             <div>
-              <h4 className="text-sm font-semibold text-gray-900 uppercase tracking-wider mb-4">
+              <h4 className="text-micro font-semibold text-gray-900 uppercase mb-4">
                 Product
               </h4>
               <ul className="space-y-2 text-sm text-gray-500">
@@ -2806,7 +2806,7 @@ export default function LandingPage() {
               </ul>
             </div>
             <div>
-              <h4 className="text-sm font-semibold text-gray-900 uppercase tracking-wider mb-4">
+              <h4 className="text-micro font-semibold text-gray-900 uppercase mb-4">
                 Company
               </h4>
               <ul className="space-y-2 text-sm text-gray-500">
@@ -2821,7 +2821,7 @@ export default function LandingPage() {
               </ul>
             </div>
             <div>
-              <h4 className="text-sm font-semibold text-gray-900 uppercase tracking-wider mb-4">
+              <h4 className="text-micro font-semibold text-gray-900 uppercase mb-4">
                 Legal
               </h4>
               <ul className="space-y-2 text-sm text-gray-500">

@@ -54,6 +54,11 @@ export const FONT_SIZE_UTILITIES = [
   'body-lg',
   'caption',
   'label',
+  // `.text-fluid-heading` (a clamp() display size) was defined in globals.css
+  // and never registered here, so `cn("text-fluid-heading", "<colour>")` threw
+  // the size away and the heading rendered at the inherited size — the exact
+  // bug this list exists to prevent, found by the guard 2026-08-26.
+  'fluid-heading',
 ];
 
 const twMerge = extendTailwindMerge({
