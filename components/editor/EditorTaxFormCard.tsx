@@ -166,23 +166,24 @@ export function EditorTaxFormCard({
   }
 
   return (
-    <Card className="p-6 space-y-4">
+    <Card className="p-5 space-y-4">
       <h2 className="text-lg font-semibold text-themed">Your tax form</h2>
 
       <p className="text-sm text-themed-muted">
-        {/* ⚠️ WHY, before WHAT. See the docblock. */}
-        Before Ripple can pay you, we have to keep one signed form on file. If
-        you are outside the United States that form is a{" "}
-        <strong>W-8BEN</strong>, the form that certifies you are{" "}
-        <em>not</em> a US person. It is never sent to the IRS; Ripple just keeps
-        it. It has to be on file <strong>before</strong> your first payment, not
-        after.
+        {/* ⚠️ WHY, before WHAT. See the docblock. The 2026-08-27 trim kept every
+            load-bearing clause: the form is required BEFORE the first payment,
+            outside the US it is a W-8BEN, it certifies you are NOT a US person,
+            and it never reaches the IRS. Only the lead-in sentence went. */}
+        One signed form must be on file <strong>before</strong> your first
+        payment, not after. Outside the United States that form is a{" "}
+        <strong>W-8BEN</strong>, which certifies you are <em>not</em> a US
+        person. It is never sent to the IRS; Ripple just keeps it.
       </p>
 
       {!hasDestination && (
-        <p className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4 text-sm text-themed-muted">
-          Add your PayPal email above first: the tax question is part of
-          setting up where you get paid.
+        <p className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-3 text-sm text-themed-muted">
+          Add your PayPal email first: the tax question is part of setting up
+          where you get paid.
         </p>
       )}
 
@@ -279,9 +280,7 @@ export function EditorTaxFormCard({
           <p className="text-xs text-themed-dim">
             {/* Honest about what these links are. */}
             These open the IRS&apos;s own website. Ripple does not host or fill
-            in tax forms, and cannot give you tax advice. If you are unsure how
-            to complete it, the IRS instructions above are the right place to
-            look.
+            in tax forms, and cannot give you tax advice.
           </p>
         </div>
       )}
@@ -347,7 +346,7 @@ export function EditorTaxFormCard({
 
       {/* ── STATUS ── */}
       {tax.onFile ? (
-        <div className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4">
+        <div className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-3">
           <p className="text-sm font-medium text-themed">
             {tax.filedLabel} on file
             {tax.filedAt ? ` since ${new Date(tax.filedAt).toLocaleDateString()}` : ""}
@@ -355,9 +354,8 @@ export function EditorTaxFormCard({
           </p>
           <p className="mt-1 text-xs text-themed-dim">
             {/* Say why they cannot see it again. */}
-            Ripple keeps this form private and does not show it back to you:
-            only Ripple staff can open it, and every time one does it is
-            recorded. Uploading a new one replaces it.
+            Ripple does not show it back to you: only staff can open it, and
+            every open is recorded. Uploading a new one replaces it.
           </p>
           {tax.filedFormMismatch && (
             <p className="mt-2 text-xs text-[var(--color-warning)]">

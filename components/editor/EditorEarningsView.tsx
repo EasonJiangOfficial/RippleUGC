@@ -47,6 +47,18 @@
  * "fixed" the number would hide the server's refusal message, which is the only
  * place the real reason is written.
  *
+ * ═══ THE LAYOUT IS THREE ROWS, NOT FOUR STACKED CARDS (owner 2026-08-27) ═══
+ * *"redo the design and layout of the earnings page on eidtor sdie to be more
+ * compact, theres unnessary text, theres some components tha tcan be in the
+ * same row, also bring over the finance earnign claendar from creator side"*.
+ *   1. balance + the ask   |  where you get paid
+ *   2. the earnings calendar (the SHARED creator component, editor variant)
+ *   3. withdrawal history  |  your tax form
+ * ⚠️ WHAT WAS CUT WAS PADDING, NEVER A FACT. The $10 floor, the shortfall, the
+ * "requesting does not send money" sentence, the masking warning and the
+ * "signed form BEFORE the first payment" rule all still render — each of them
+ * is the thing that stops a support ticket or a payment to the wrong PayPal.
+ *
  * ═══ THE ADDRESS IS SHOWN MASKED, INCLUDING TO ITS OWNER ═══════════════════
  * The server only ever returns `ed****@example.com` (the ciphertext is not even
  * selected). The domain survives so an editor can tell WHICH of their addresses
@@ -57,6 +69,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { gateActionHref } from "@/components/discord/AutoEditGateNotice";
+import { EditorEarningsCalendar } from "./EditorEarningsCalendar";
 import { EditorPayoutDestinationCard } from "./EditorPayoutDestinationCard";
 import {
   EditorTaxFormCard,
@@ -314,7 +327,7 @@ export function EditorEarningsView() {
   const amount = amountInput ?? summary.availableCredits;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {banner && (
         <div
           role="alert"
@@ -328,233 +341,266 @@ export function EditorEarningsView() {
         </div>
       )}
 
-      <Card className="p-6 space-y-3">
-        <h2 className="text-lg font-semibold text-themed">Available to withdraw</h2>
-        <div>
-          {/* BOTH units, always. */}
-          <p className="text-3xl font-semibold text-themed">
-            ${summary.availableCredits}
-          </p>
-          <p className="text-sm text-themed-dim">
-            {summary.availableCredits} credits · 1 credit = $1.00
-          </p>
-        </div>
-
-        {summary.shortfallCents > 0 ? (
-          <p className="text-sm text-themed-muted">
-            You need <strong>${credits(summary.minimumCents)}</strong> (
-            {credits(summary.minimumCents)} credits) to withdraw,{" "}
-            <strong>${credits(summary.shortfallCents)}</strong> more to go.
-          </p>
-        ) : (
-          <p className="text-sm text-themed-muted">
-            You are over the ${credits(summary.minimumCents)} minimum.
-          </p>
-        )}
-
-        {/* ⚠️ THE DISCORD GATE. Rendered whenever it is CLOSED, above the
-            button it disables, using the server's own sentence — see the
-            header. `userActionable` is the ONLY thing decided here: when the
-            block is our bot token or a Discord outage there is nothing for the
-            editor to click, and offering "Join the Discord" to somebody who is
-            already in it is the accusation this whole design avoids. */}
-        {!summary.discord.allowed && (
-          <div
-            data-testid="editor-withdrawal-discord-gate"
-            data-discord-reason={summary.discord.reason}
-            data-user-actionable={summary.discord.userActionable ? "true" : "false"}
-            className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4"
-          >
-            <p className="text-sm text-themed">{summary.discord.message}</p>
-            {/* ⛔ THE HREF IS NOT ALWAYS joinUrl (fixed 2026-08-14).
-                The server sends `joinUrl` (the guild invite) on EVERY outcome,
-                including `not_linked`, whose actionLabel is "Connect Discord".
-                Wiring the label straight to the url sent an editor who needs to
-                LINK to an invite for a server they may already be in — where
-                nothing they do changes the answer, so the button looked broken
-                and the withdrawal stayed shut. `gateActionHref` is the same
-                branch AutoEditGateNotice.tsx already had right; it is imported
-                rather than re-derived so the two cannot drift again. */}
-            {summary.discord.userActionable && (
-              <a
-                href={gateActionHref(summary.discord)}
-                // The invite is off-site. The link route is OUR redirect and
-                // must stay in this tab, or the callback's redirect lands in a
-                // popup the editor never looks at again.
-                {...(summary.discord.reason === "not_linked"
-                  ? {}
-                  : { target: "_blank", rel: "noopener noreferrer" })}
-                className="mt-3 inline-flex h-9 items-center rounded-lg glass-button-primary px-3 text-sm font-medium"
-              >
-                {summary.discord.actionLabel}
-              </a>
-            )}
-          </div>
-        )}
-
-        {summary.openRequest ? (
-          /* ⚠️ THE OPEN REQUEST REPLACES THE FORM ENTIRELY — it is not a
-             disabled button next to it. One request at a time is the rule
-             (owner 2026-08-14, "yeah do 1 withdrawal at a time"), and a dead
-             button with no explanation reads as a broken product. The editor
-             sees THAT one is open, for HOW MUCH, and WHY they cannot raise a
-             second. */
-          <div
-            data-testid="editor-withdrawal-open-request"
-            className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4"
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-full bg-[color-mix(in_srgb,var(--color-warning)_18%,transparent)] px-2 py-0.5 text-xs font-medium text-[var(--color-warning)]">
-                {summary.openRequest.statusLabel}
-              </span>
-              <p className="text-sm font-medium text-themed">
-                You have asked for ${summary.openRequest.amountCredits}.
-              </p>
-            </div>
-            <p className="mt-1 text-xs text-themed-dim">
-              Requested{" "}
-              {new Date(summary.openRequest.requestedAt).toLocaleDateString()} ·
-              going to {summary.openRequest.paypalEmailMasked}. Ripple pays this
-              by hand, so it is not instant. It stays{" "}
-              {summary.openRequest.statusLabel.toLowerCase()} until someone marks
-              it paid.
-            </p>
-            <p className="mt-2 text-xs text-themed-dim">
-              {/* The honest arithmetic: what is held back, and what is left. */}
-              ${summary.openRequest.amountCredits} of your balance is held for
-              this request, so ${summary.availableCredits} is available. You can
-              only have one request open at a time: once this one is paid or
-              cancelled you can ask for the rest.
+      {/* ═══ ROW 1: the balance + the ask, beside where the money goes ══════
+          Owner, 2026-08-27: *"theres unnessary text, theres some components
+          tha tcan be in the same row"*. The destination is one masked address
+          and a Change button — a whole full-width card for that was the
+          padding. It sits beside the balance because the two are read
+          together: how much, and to where. */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
+        <Card className="p-5 space-y-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+            <h2 className="text-lg font-semibold text-themed">
+              Available to withdraw
+            </h2>
+            {/* ⚠️ THE $10 FLOOR AND THE SHORTFALL SURVIVE THE TRIM. They are
+                the two facts that stop an editor pressing a button that
+                cannot work. Only the restatement of the floor in credits went
+                — the credits rate is on the line directly below. */}
+            <p className="text-xs text-themed-muted">
+              {summary.shortfallCents > 0
+                ? `Minimum $${credits(summary.minimumCents)}. $${credits(
+                    summary.shortfallCents,
+                  )} more to go.`
+                : `Over the $${credits(summary.minimumCents)} minimum.`}
             </p>
           </div>
-        ) : (
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="min-w-[160px]">
-              <label
-                htmlFor="editor-withdrawal-amount"
-                className="mb-1 block text-xs font-medium text-themed-muted"
-              >
-                How much (credits)
-              </label>
-              {/* `inputMode="decimal"` gives a phone the right keypad without
-                  making this a `type="number"`, whose browser-normalised value
-                  would hand the server a figure the editor never typed. */}
-              <input
-                id="editor-withdrawal-amount"
-                type="text"
-                inputMode="decimal"
-                value={amount}
-                onChange={(e) => setAmountInput(e.target.value)}
-                disabled={!summary.canRequest || requesting}
-                aria-describedby="editor-withdrawal-amount-hint"
-                className="h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed disabled:cursor-not-allowed disabled:opacity-50"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={() => void requestWithdrawal(amount)}
-              disabled={!summary.canRequest || requesting || amount.trim() === ""}
-              className="inline-flex h-10 items-center gap-1.5 rounded-lg glass-button-primary px-4 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
+
+          {/* BOTH units, always. Mono tabular figures for money. */}
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+            <p className="font-mono text-3xl font-semibold tabular-nums text-themed">
+              ${summary.availableCredits}
+            </p>
+            <p className="text-sm text-themed-dim">
+              {summary.availableCredits} credits · 1 credit = $1.00
+            </p>
+          </div>
+
+          {/* ⚠️ THE DISCORD GATE. Rendered whenever it is CLOSED, above the
+              button it disables, using the server's own sentence — see the
+              header. `userActionable` is the ONLY thing decided here: when the
+              block is our bot token or a Discord outage there is nothing for the
+              editor to click, and offering "Join the Discord" to somebody who is
+              already in it is the accusation this whole design avoids. */}
+          {!summary.discord.allowed && (
+            <div
+              data-testid="editor-withdrawal-discord-gate"
+              data-discord-reason={summary.discord.reason}
+              data-user-actionable={summary.discord.userActionable ? "true" : "false"}
+              className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-3"
             >
-              {requesting && (
-                <RippleLoader variant="inline" hideLabel color="current" label="Requesting" size={14} />
+              <p className="text-sm text-themed">{summary.discord.message}</p>
+              {/* ⛔ THE HREF IS NOT ALWAYS joinUrl (fixed 2026-08-14).
+                  The server sends `joinUrl` (the guild invite) on EVERY outcome,
+                  including `not_linked`, whose actionLabel is "Connect Discord".
+                  Wiring the label straight to the url sent an editor who needs to
+                  LINK to an invite for a server they may already be in — where
+                  nothing they do changes the answer, so the button looked broken
+                  and the withdrawal stayed shut. `gateActionHref` is the same
+                  branch AutoEditGateNotice.tsx already had right; it is imported
+                  rather than re-derived so the two cannot drift again. */}
+              {summary.discord.userActionable && (
+                <a
+                  href={gateActionHref(summary.discord)}
+                  // The invite is off-site. The link route is OUR redirect and
+                  // must stay in this tab, or the callback's redirect lands in a
+                  // popup the editor never looks at again.
+                  {...(summary.discord.reason === "not_linked"
+                    ? {}
+                    : { target: "_blank", rel: "noopener noreferrer" })}
+                  className="mt-2 inline-flex h-9 items-center rounded-lg glass-button-primary px-3 text-sm font-medium"
+                >
+                  {summary.discord.actionLabel}
+                </a>
               )}
-              {/* The label FOLLOWS the input. A button that says one number
-                  while the box says another is how somebody asks for the wrong
-                  amount. */}
-              Request ${amount.trim() || "0.00"}
-            </button>
-            <p
-              id="editor-withdrawal-amount-hint"
-              className="w-full text-xs text-themed-dim"
+            </div>
+          )}
+
+          {summary.openRequest ? (
+            /* ⚠️ THE OPEN REQUEST REPLACES THE FORM ENTIRELY — it is not a
+               disabled button next to it. One request at a time is the rule
+               (owner 2026-08-14, "yeah do 1 withdrawal at a time"), and a dead
+               button with no explanation reads as a broken product. The editor
+               sees THAT one is open, for HOW MUCH, and WHY they cannot raise a
+               second. */
+            <div
+              data-testid="editor-withdrawal-open-request"
+              className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-3"
             >
-              Up to ${summary.availableCredits}, at least $
-              {credits(summary.minimumCents)}. Two decimal places, no more.
-            </p>
-          </div>
-        )}
-
-        <p className="text-xs text-themed-dim">
-          {/* ⚠️ Say it plainly. An editor who reads "withdraw" as "sending"
-              will chase a payment that was never scheduled. */}
-          Requesting does not send money. It tells Ripple you want paying;
-          someone pays your PayPal by hand and marks it done.
-        </p>
-      </Card>
-
-      {/* ⚠️ Radius 0, structural depth, no filled pill — see
-          docs/design/ripple-v2-visual-spec.md. Status is the dot+label recipe
-          (components/posts/BoostedMark.tsx), never colour alone: the word is
-          the signal, colour is the reinforcement. */}
-      <Card className="p-6 space-y-3">
-        <h2 className="text-lg font-semibold text-themed">Withdrawal history</h2>
-        {summary.history.length === 0 ? (
-          <p className="text-sm text-themed-muted">
-            No withdrawal requests yet. Ask to be paid above and it will show up
-            here.
-          </p>
-        ) : (
-          <div className="space-y-3">
-            {summary.history.map((row, i) => (
-              <div
-                key={row.id}
-                data-testid="editor-withdrawal-history-row"
-                data-status={row.status}
-                className={`flex flex-wrap items-start justify-between gap-2 ${
-                  i > 0 ? "border-t border-themed pt-3" : ""
-                }`}
-              >
-                <div className="flex flex-col gap-1">
-                  <span
-                    className={`inline-flex w-fit items-center gap-1 rounded-sm border px-1.5 py-0.5 text-micro font-mono uppercase ${
-                      HISTORY_STATUS_TAG_CLASS[row.status] ??
-                      "border-themed text-themed-dim"
-                    }`}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={`h-[7px] w-[7px] shrink-0 ${
-                        HISTORY_STATUS_DOT_CLASS[row.status] ?? "bg-themed-dim"
-                      }`}
-                    />
-                    {row.statusLabel}
-                  </span>
-                  <p className="text-xs text-themed-dim">
-                    Requested {new Date(row.requestedAt).toLocaleDateString()}
-                    {row.status === "SETTLED" && row.settledAt
-                      ? ` · Paid by hand ${new Date(row.settledAt).toLocaleDateString()}`
-                      : ""}
-                    {row.status === "CANCELLED" && row.cancelledAt
-                      ? ` · Cancelled ${new Date(row.cancelledAt).toLocaleDateString()}`
-                      : ""}
-                  </p>
-                  {row.status === "CANCELLED" && row.cancelReason && (
-                    <p className="text-xs text-themed-dim">
-                      Reason: {row.cancelReason}
-                    </p>
-                  )}
-                </div>
-                <p className="font-mono tabular-nums text-sm text-themed">
-                  ${row.amountCredits}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full bg-[color-mix(in_srgb,var(--color-warning)_18%,transparent)] px-2 py-0.5 text-xs font-medium text-[var(--color-warning)]">
+                  {summary.openRequest.statusLabel}
+                </span>
+                <p className="text-sm font-medium text-themed">
+                  You have asked for ${summary.openRequest.amountCredits}.
                 </p>
               </div>
-            ))}
-          </div>
-        )}
-      </Card>
+              <p className="mt-1 text-xs text-themed-dim">
+                Requested{" "}
+                {new Date(summary.openRequest.requestedAt).toLocaleDateString()}{" "}
+                · going to {summary.openRequest.paypalEmailMasked}. Paid by hand,
+                so it is not instant.
+              </p>
+              <p className="mt-1 text-xs text-themed-dim">
+                {/* The honest arithmetic: what is held back, and what is left.
+                    ⚠️ The phrasing is deliberately unchanged around the two
+                    figures and the one-request rule: those three clauses are
+                    asserted verbatim by the component test, and they are what
+                    stop an editor reading a smaller balance as money lost. Only
+                    the trailing restatement was shortened. */}
+                ${summary.openRequest.amountCredits} of your balance is held, $
+                {summary.availableCredits} is available. You can only have one
+                request open at a time: once it is paid or cancelled you can ask
+                for the rest.
+              </p>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="min-w-[140px]">
+                <label
+                  htmlFor="editor-withdrawal-amount"
+                  className="mb-1 block text-xs font-medium text-themed-muted"
+                >
+                  How much (credits)
+                </label>
+                {/* `inputMode="decimal"` gives a phone the right keypad without
+                    making this a `type="number"`, whose browser-normalised value
+                    would hand the server a figure the editor never typed. */}
+                <input
+                  id="editor-withdrawal-amount"
+                  type="text"
+                  inputMode="decimal"
+                  value={amount}
+                  onChange={(e) => setAmountInput(e.target.value)}
+                  disabled={!summary.canRequest || requesting}
+                  aria-describedby="editor-withdrawal-amount-hint"
+                  className="h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 font-mono text-sm tabular-nums text-themed disabled:cursor-not-allowed disabled:opacity-50"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => void requestWithdrawal(amount)}
+                disabled={!summary.canRequest || requesting || amount.trim() === ""}
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg glass-button-primary px-4 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {requesting && (
+                  <RippleLoader variant="inline" hideLabel color="current" label="Requesting" size={14} />
+                )}
+                {/* The label FOLLOWS the input. A button that says one number
+                    while the box says another is how somebody asks for the wrong
+                    amount. */}
+                Request ${amount.trim() || "0.00"}
+              </button>
+              {/* The bounds and the precision, on the same line the input sits
+                  on rather than a paragraph of its own. */}
+              <p
+                id="editor-withdrawal-amount-hint"
+                className="pb-2.5 text-xs text-themed-dim"
+              >
+                {/* ⚠️ NOT A RANGE WHEN THE BALANCE IS UNDER THE FLOOR.
+                    "$10.00 to $0.00" reads as a broken product; below the
+                    minimum the only true statement is the floor itself. */}
+                {summary.shortfallCents > 0
+                  ? `At least $${credits(summary.minimumCents)} to request.`
+                  : `$${credits(summary.minimumCents)} to $${summary.availableCredits}, two decimals max.`}
+              </p>
+            </div>
+          )}
 
-      <EditorPayoutDestinationCard
-        masked={masked}
-        onChanged={load}
-        onBanner={showBanner}
-      />
+          <p className="text-xs text-themed-dim">
+            {/* ⚠️ Say it plainly, and never trim this one away. An editor who
+                reads "withdraw" as "sending" will chase a payment that was
+                never scheduled. */}
+            Requesting does not send money. Someone pays your PayPal by hand and
+            marks it done.
+          </p>
+        </Card>
 
-      <EditorTaxFormCard
-        tax={tax}
-        hasDestination={summary.hasDestination}
-        onChanged={load}
-        onBanner={showBanner}
-      />
+        <EditorPayoutDestinationCard
+          masked={masked}
+          onChanged={load}
+          onBanner={showBanner}
+        />
+      </div>
+
+      {/* ═══ ROW 2: the month of pay ════════════════════════════════════════
+          Owner, 2026-08-27: *"bring over the finance earnign claendar from
+          creator side and adapt it to editors side earnings"*. It is the
+          SHARED creator component in its editor variant — see
+          components/editor/EditorEarningsCalendar.tsx. */}
+      <EditorEarningsCalendar />
+
+      {/* ═══ ROW 3: the two things you set up once ═══════════════════════════
+          History is usually empty and the tax form is a three-step flow, so the
+          narrow column holds the list and the wide one holds the work. */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[20rem_minmax(0,1fr)] lg:items-start">
+        {/* ⚠️ Radius 0, structural depth, no filled pill — see
+            docs/design/ripple-v2-visual-spec.md. Status is the dot+label recipe
+            (components/posts/BoostedMark.tsx), never colour alone: the word is
+            the signal, colour is the reinforcement. */}
+        <Card className="p-5 space-y-3">
+          <h2 className="text-lg font-semibold text-themed">Withdrawal history</h2>
+          {summary.history.length === 0 ? (
+            <p className="text-sm text-themed-muted">
+              No withdrawal requests yet.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {summary.history.map((row, i) => (
+                <div
+                  key={row.id}
+                  data-testid="editor-withdrawal-history-row"
+                  data-status={row.status}
+                  className={`flex flex-wrap items-start justify-between gap-2 ${
+                    i > 0 ? "border-t border-themed pt-3" : ""
+                  }`}
+                >
+                  <div className="flex flex-col gap-1">
+                    <span
+                      className={`inline-flex w-fit items-center gap-1 rounded-sm border px-1.5 py-0.5 text-micro font-mono uppercase ${
+                        HISTORY_STATUS_TAG_CLASS[row.status] ??
+                        "border-themed text-themed-dim"
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`h-[7px] w-[7px] shrink-0 ${
+                          HISTORY_STATUS_DOT_CLASS[row.status] ?? "bg-themed-dim"
+                        }`}
+                      />
+                      {row.statusLabel}
+                    </span>
+                    <p className="text-xs text-themed-dim">
+                      Requested {new Date(row.requestedAt).toLocaleDateString()}
+                      {row.status === "SETTLED" && row.settledAt
+                        ? ` · Paid by hand ${new Date(row.settledAt).toLocaleDateString()}`
+                        : ""}
+                      {row.status === "CANCELLED" && row.cancelledAt
+                        ? ` · Cancelled ${new Date(row.cancelledAt).toLocaleDateString()}`
+                        : ""}
+                    </p>
+                    {row.status === "CANCELLED" && row.cancelReason && (
+                      <p className="text-xs text-themed-dim">
+                        Reason: {row.cancelReason}
+                      </p>
+                    )}
+                  </div>
+                  <p className="font-mono tabular-nums text-sm text-themed">
+                    ${row.amountCredits}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+
+        <EditorTaxFormCard
+          tax={tax}
+          hasDestination={summary.hasDestination}
+          onChanged={load}
+          onBanner={showBanner}
+        />
+      </div>
     </div>
   );
 }

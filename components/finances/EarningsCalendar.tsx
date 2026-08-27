@@ -17,6 +17,7 @@ import {
   ChevronRight,
   DollarSign,
   Eye,
+  Scissors,
   TrendingUp,
   Video,
 } from "lucide-react";
@@ -57,6 +58,41 @@ function fmtMoney(n: number): string {
   return n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 }
 
+/**
+ * ═══ ONE CALENDAR, TWO AUDIENCES ═══════════════════════════════════════════
+ * Owner, 2026-08-27: *"bring over the finance earnign claendar from creator
+ * side and adapt it to editors side earnings"*. The grid, the money tint, the
+ * pager and the highlight walk are IDENTICAL for both, so the component is
+ * shared and only the vocabulary and the creator-only tiles are switched here.
+ *
+ * ⚠️ THE ABSENT TILES ARE ABSENT, NOT BLANK. An editor has no view count and no
+ * top video: rendering those tiles as a dash would claim we measured something
+ * and got nothing. `showViewsToday` / `showTopVideo` remove them outright.
+ *
+ * One table, one switch. Spelling "is this the editor one?" a second time
+ * inside the JSX is exactly how a shared surface drifts apart.
+ */
+const CALENDAR_VARIANTS = {
+  creator: {
+    countIcon: Video,
+    countLabel: "Posts today",
+    avgLabel: "Avg / video",
+    dayCountLabel: "posts",
+    showViewsToday: true,
+    showTopVideo: true,
+  },
+  editor: {
+    countIcon: Scissors,
+    countLabel: "Jobs today",
+    avgLabel: "Avg / job",
+    dayCountLabel: "jobs",
+    showViewsToday: false,
+    showTopVideo: false,
+  },
+} as const;
+
+export type EarningsCalendarVariant = keyof typeof CALENDAR_VARIANTS;
+
 export function EarningsCalendarView({
   model,
   month,
@@ -65,6 +101,7 @@ export function EarningsCalendarView({
   onPrev,
   onNext,
   overTime,
+  variant = "creator",
 }: {
   model: EarningsCalendarModel;
   month: string;
@@ -73,11 +110,14 @@ export function EarningsCalendarView({
   onPrev: () => void;
   onNext: () => void;
   overTime?: ReactNode;
+  /** "editor" swaps the vocabulary and drops the tiles an editor has no data for. */
+  variant?: EarningsCalendarVariant;
 }) {
   const maxDeal = model.byDeal[0]?.earnings ?? 0;
+  const v = CALENDAR_VARIANTS[variant];
   const { highlights: h, sidebar } = model;
   const [tab, setTab] = useState<EarningsTab>("calendar");
-  const isCalendar = tab === "calendar";
+  const isCalendar = tab === "calendar" || !overTime;
 
   const pager = (
     <div className="flex items-center gap-1" role="group" aria-label="Month">
@@ -117,13 +157,21 @@ export function EarningsCalendarView({
       accent="var(--chart-earnings)"
       height={isCalendar ? "auto" : 280}
       action={
-        <ChartCardTabs
-          options={EARNINGS_TABS}
-          value={tab}
-          onChange={setTab}
-          ariaLabel="Earnings view"
-          extra={isCalendar ? pager : undefined}
-        />
+        /* ⚠️ NO TAB TO NOWHERE. The "Over time" chart is supplied by the
+           caller; the editor surface has no weekly trend to hand over, and a
+           tab whose only content is an empty state is a dead control. Without
+           `overTime` the card is just the calendar and its month pager. */
+        overTime ? (
+          <ChartCardTabs
+            options={EARNINGS_TABS}
+            value={tab}
+            onChange={setTab}
+            ariaLabel="Earnings view"
+            extra={isCalendar ? pager : undefined}
+          />
+        ) : (
+          pager
+        )
       }
     >
       {isCalendar ? (
@@ -170,8 +218,11 @@ export function EarningsCalendarView({
                         {day.dayOfMonth}
                       </span>
                       {day.videoCount > 0 && (
-                        <span className="inline-flex items-center gap-0.5 text-[10px] text-themed-dim">
-                          <Video className="h-2.5 w-2.5" />
+                        <span
+                          className="inline-flex items-center gap-0.5 text-[10px] text-themed-dim"
+                          title={`${day.videoCount} ${v.dayCountLabel}`}
+                        >
+                          <v.countIcon className="h-2.5 w-2.5" />
                           {day.videoCount}
                         </span>
                       )}
@@ -199,20 +250,22 @@ export function EarningsCalendarView({
           </div>
 
           <div className="space-y-3">
-            <SidebarStat
-              meaning="performance"
-              icon={Eye}
-              label="Views today"
-              value={
-                sidebar.viewsToday == null
-                  ? "—"
-                  : formatViewCount(sidebar.viewsToday)
-              }
-            />
+            {v.showViewsToday && (
+              <SidebarStat
+                meaning="performance"
+                icon={Eye}
+                label="Views today"
+                value={
+                  sidebar.viewsToday == null
+                    ? "—"
+                    : formatViewCount(sidebar.viewsToday)
+                }
+              />
+            )}
             <SidebarStat
               meaning="content"
-              icon={Video}
-              label="Posts today"
+              icon={v.countIcon}
+              label={v.countLabel}
               value={
                 sidebar.postsToday == null
                   ? "—"
@@ -222,7 +275,7 @@ export function EarningsCalendarView({
             <SidebarStat
               meaning="performance"
               icon={TrendingUp}
-              label="Avg / video"
+              label={v.avgLabel}
               value={
                 sidebar.avgPerVideo == null
                   ? "—"
@@ -271,7 +324,11 @@ export function EarningsCalendarView({
           </div>
         </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div
+        className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${
+          v.showTopVideo ? "lg:grid-cols-4" : "lg:grid-cols-3"
+        }`}
+      >
         <HighlightBlock
           label="Best day"
           value={
@@ -299,17 +356,19 @@ export function EarningsCalendarView({
           value={`${h.paidDays.paid} / ${h.paidDays.elapsed}`}
           hint="Paid days so far this month"
         />
-        <HighlightBlock
-          label="Top video"
-          value={
-            h.topVideo
-              ? h.topVideo.views == null
-                ? "—"
-                : formatViewCount(h.topVideo.views)
-              : "No videos this month"
-          }
-          hint={h.topVideo ? h.topVideo.dealName : undefined}
-        />
+        {v.showTopVideo && (
+          <HighlightBlock
+            label="Top video"
+            value={
+              h.topVideo
+                ? h.topVideo.views == null
+                  ? "—"
+                  : formatViewCount(h.topVideo.views)
+                : "No videos this month"
+            }
+            hint={h.topVideo ? h.topVideo.dealName : undefined}
+          />
+        )}
       </div>
         </div>
       ) : (

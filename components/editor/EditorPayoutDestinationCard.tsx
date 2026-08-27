@@ -63,7 +63,7 @@ export function EditorPayoutDestinationCard({
   }
 
   return (
-    <Card className="p-6 space-y-3">
+    <Card className="p-5 space-y-3">
       <h2 className="text-lg font-semibold text-themed">Where you get paid</h2>
       {masked && !editing ? (
         <div className="flex flex-wrap items-center gap-3">
@@ -122,11 +122,13 @@ export function EditorPayoutDestinationCard({
         </form>
       )}
       <p className="text-xs text-themed-dim">
-        {/* The mask is shown even to its owner; the domain is what makes it
-            recognisable without putting the whole address on screen. */}
-        Only ever shown partly hidden, including to you. Make sure it is the
-        PayPal address you actually use: payments are sent by hand and a typo
-        means somebody else gets your money.
+        {/* ⚠️ BOTH FACTS SURVIVED THE 2026-08-27 TRIM, and they have to: the
+            mask explains why you never see the whole address (including your
+            own), and the typo warning is the only thing standing between an
+            editor and paying a stranger. Only the "make sure it is the one you
+            actually use" restatement went. */}
+        Always shown partly hidden, including to you. Payments are sent by hand,
+        so a typo means somebody else gets your money.
       </p>
     </Card>
   );
