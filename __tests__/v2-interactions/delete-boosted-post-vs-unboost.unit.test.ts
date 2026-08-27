@@ -143,7 +143,13 @@ describe("delete boosted post refunds the post; un-boost refunds the campaign ne
     expect(await balanceOf("u1")).toBe((afterBothCharges ?? 0) + PREMIUM_POST_CREDITS * 2);
     expect(entriesOf(SCHEDULED_POST_REF_TYPE).some((e) => e.type === "REFUND")).toBe(true);
     expect(entriesOf(BOOSTED_CAMPAIGN_REF_TYPE).some((e) => e.type === "REFUND")).toBe(false);
-    expect(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH).toBe(50);
+    // ⛳ NOT a price pin — `lib/plan/__tests__/boosted-campaigns.test.ts` owns
+    // the figure. This asserts the charge is NON-ZERO, which is what makes the
+    // "no REFUND entry" assertion above mean anything: refunding nothing is
+    // trivially true, so a 0 here would make this whole case pass vacuously.
+    // Written as `toBe(50)` until 2026-08-26, when the owner moved the price to
+    // 30 and three files broke on a number none of them was testing.
+    expect(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH).toBeGreaterThan(0);
   });
 
   it("posts DELETE and cancel still call reconcilePremiumPostCharge the same way", () => {

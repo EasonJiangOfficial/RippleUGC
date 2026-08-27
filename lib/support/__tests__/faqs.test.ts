@@ -29,7 +29,16 @@ describe("support FAQs — every number is read, never typed", () => {
     const text = answerText("what-costs-credits");
     expect(text).toContain(`${priceCredits("EDIT")} credits ($4.00)`);
     expect(text).toContain(`${priceCredits("PREMIUM_POST")} credits ($0.50)`);
-    expect(text).toContain(`${priceCredits("BOOSTED_CAMPAIGN")} credits ($50.00)`);
+    // ⚠️ DERIVE BOTH HALVES. This line took the credit count from the rate
+    // table but wrote the DOLLARS out as "$50.00", so when the owner moved the
+    // price to 30 on 2026-08-26 it started demanding "30 credits ($50.00)" —
+    // a figure the product never renders. Half-derived is worse than
+    // hard-coded: it looks safe. One credit is exactly $1.00
+    // (lib/credits/cash-value.ts), which is the whole conversion.
+    const boosted = priceCredits("BOOSTED_CAMPAIGN");
+    expect(text).toContain(
+      `${boosted} credits ($${boosted.toFixed(2)})`,
+    );
     // Standard posting is free, and the answer says so.
     expect(text).toMatch(/Normal auto-posting is free on every plan/);
   });

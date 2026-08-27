@@ -70,6 +70,21 @@ if (!/localhost|127\.0\.0\.1/.test(url)) {
 
 /** The one literal every seeded row is keyed on. Grep it to find this seed. */
 const SEED = "seed:onboarding";
+
+/**
+ * ⚠️ NOT "PARTNER". The seed used to write that because a PARTNER row has no
+ * API rail and so cannot post — the safety property it wanted. But PARTNER is
+ * ALSO how the product marks a Swello-managed BOOSTED account
+ * (`partnerManaged = provider === "PARTNER"`, app/api/accounts/route.ts), so a
+ * seeded account rendered "Managed by the Ripple team" on a NORMAL deal. The
+ * owner spotted it on 2026-08-26. Test data that lies about the product is
+ * worse than no test data.
+ *
+ * POST_FOR_ME with an EMPTY `accessToken` keeps the property that mattered —
+ * `hasApiRail` is false, so `assertApiRail` throws before any platform call —
+ * without claiming a rail the deal is not on.
+ */
+const SEED_PROVIDER = "POST_FOR_ME";
 const CAMPAIGN_NAME = `${SEED} deal`;
 const POST_DESCRIPTION = `${SEED} published post`;
 /** Synthetic. Namespaced so it can never collide with a real platform id. */
@@ -262,7 +277,7 @@ console.log(
     : `\n${changedTotal} row(s) written.`,
 );
 console.log(
-  `Seeded accounts carry accessToken "" + provider "PARTNER": no API rail, ` +
+  `Seeded accounts carry accessToken "" + provider "${SEED_PROVIDER}": no API rail, ` +
     `no PostTarget, so they cannot post to any real platform.`,
 );
 
