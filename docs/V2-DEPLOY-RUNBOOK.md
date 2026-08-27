@@ -383,7 +383,7 @@ those objects and will fail with "already exists". This MUST be resolved (idempo
 or a squash/baseline) before this branch is deployed. Pinned by
 `prisma/__tests__/migration-apply-order.adversarial.test.ts`.
 
-`prisma/migrations/` on this branch has **121** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **122** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
@@ -399,6 +399,19 @@ re-verification). `membership_personal_brand`'s timestamp lexically precedes sev
 already-listed entries, so despite landing LAST it sorts into the MIDDLE of the pending
 list below — that list is disk/lexical order (what `prisma migrate deploy` actually uses),
 not landing order.
+
+⚠️ **2026-08-26, later — the in-app bot-warmup product was DELETED on the owner's
+ruling, adding a twelfth directory (121 → 122):
+`20260826120000_drop_in_app_warmup_product`. This one IS pending.** It is four
+`DROP TABLE IF EXISTS` (`WarmupTask`, `VaWarmupTask`, `WarmupEntitlement`, `VaTrendAlert`)
+plus `DROP TYPE IF EXISTS "WarmupTaskStatus"`. All four tables measured ZERO rows on
+production on 2026-08-08, so there is no data loss and no backfill. `IF EXISTS`
+throughout, so it replays whether or not the earlier deletion landed.
+
+Owner, 2026-08-26: auto-warmup means **Swello's phone farms on boosted campaigns** — that
+product is untouched. What is deleted is the older Ripple-driven bot warmup, which the
+owner says does not work. Do not confuse the two when reading the diff: `partnerManaged`
+accounts, boosted campaigns and the Swello rail all survive.
 
 ⚠️ **2026-08-26 — `origin/main` was forward-merged into this branch and brought ELEVEN
 more migration directories (110 → 121). NONE of them is pending.** They came from

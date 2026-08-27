@@ -85,12 +85,17 @@ const RUNBOOK_PATH = fileURLToPath(
  *    20260820120000_user_editors_may_work_outside           — additive only: one
  *      NOT NULL BOOLEAN on `User` with DEFAULT true. Existing orgs stay
  *      permissive. No index, no constraint, no FK, no backfill. */
+// 121 -> 122 on 2026-08-26: the in-app bot-warmup product was deleted on the
+// owner's ruling, which added 20260826120000_drop_in_app_warmup_product (four
+// DROP TABLE IF EXISTS plus one DROP TYPE). Warmup is Swello's phone farms on
+// boosted campaigns; the Ripple-driven bot version is gone.
+//
 // 110 -> 121 in the v2/catchup merge: eleven ALREADY-APPLIED production migration
 // directories arrived from origin/main. The pending set below is unchanged (its own
 // assertion still passes), and §1 of the runbook now names all eleven plus the
 // apply-order collision three of them create. A live §6 pre-flight is still owed
 // before deploy — this test never could stand in for one.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 121;
+const EXPECTED_TOTAL_MIGRATION_DIRS = 122;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [

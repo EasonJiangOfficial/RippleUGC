@@ -668,8 +668,6 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/editor/tax-form/route.ts": "exempt: editor role surface (middleware-confined; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/editor/tax-form/upload-url/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/org/editor-applications/[id]/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
-  "app/api/stripe/warmup-checkout/route.ts": "mutation-only (middleware-blocked)", // ⚠️ RESURRECTED BY THE V2 MERGE. This is the warmup paid add-on's Stripe checkout, one of the SIXTEEN entries the tombstone at the top of this file says came out with the in-app warmup product. It is classified here only so this bijection is not blocked; the route itself should be DELETED, not kept. See lib/posts/warmup-gate.ts.
-  "app/api/va/dashboard/route.ts": "exempt: VA role surface (middleware-confined; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
 };
 
 /** The three fixed (non-"exempt") class literals, for the sentinel's validity check. */
