@@ -13,6 +13,7 @@ import { useEffect, useRef, useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
+import { Tabs, type TabItem } from "@/components/ui/Tabs";
 import { Input } from "@/components/ui/Input";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { motion, AnimatePresence } from "framer-motion";
@@ -49,6 +50,15 @@ import { readableForeground } from "@/lib/brand-theme";
 import { campaignEdgeColors } from "@/lib/campaign-edge-color";
 import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { formatCompactCount } from "@/lib/format-views";
+
+/** The New-UGC-Deal modal's two tabs. Module-level so the array identity is
+ *  stable across renders (the primitive is controlled and takes it as a prop). */
+type CreateModalTab = "join" | "create";
+const CREATE_MODAL_TABS: readonly TabItem<CreateModalTab>[] = [
+  { id: "join", label: "Join a UGC deal" },
+  { id: "create", label: "Create your own" },
+];
+
 
 type TimeRange = "7d" | "30d" | "90d";
 type ChartPlatform = "ALL" | "instagram" | "tiktok";
@@ -435,7 +445,7 @@ export function CampaignsPageContent({
   const [joinMessage, setJoinMessage] = useState("");
 
   // "New Campaign" modal — Join-vs-Create tabs (campaign overhaul Phase 2).
-  const [createTab, setCreateTab] = useState<"join" | "create">("join");
+  const [createTab, setCreateTab] = useState<CreateModalTab>("join");
   const [joinable, setJoinable] = useState<JoinableCampaign[]>([]);
   const [joinableLoading, setJoinableLoading] = useState(false);
   const [joinSearch, setJoinSearch] = useState("");
@@ -807,27 +817,22 @@ export function CampaignsPageContent({
                 {/* Join-vs-Create tabs (Phase 2): joining an OPEN campaign
                     needs no invite code. Private brand campaigns keep the
                     separate invite-code modal. */}
-                <div className="flex gap-1 p-1 rounded-xl bg-[var(--surface-hover)] mb-6">
-                  {(
-                    [
-                      ["join", "Join a UGC deal"],
-                      ["create", "Create your own"],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => setCreateTab(key)}
-                      className={`flex-1 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-                        createTab === key
-                          ? "bg-[var(--surface)] text-themed"
-                          : "text-themed-dim hover:text-themed"
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
+                {/* ⛳ THE SHARED `ui/Tabs` PRIMITIVE, NOT A LOCAL BUTTON STRIP.
+                    The V2 merge put back a hand-rolled row of plain <button>s
+                    here, which drops `role="tablist"`/`role="tab"`/
+                    `aria-selected` — the a11y contract redesign unit 3.4 moved
+                    this strip onto the primitive to get, and the reason
+                    app/campaigns/__tests__/create-entry-routes-to-wizard.test.ts
+                    looks the switch up by its tab role. A screen reader was
+                    being told these were two unrelated buttons. */}
+                <Tabs
+                  items={CREATE_MODAL_TABS}
+                  value={createTab}
+                  onChange={setCreateTab}
+                  variant="segmented"
+                  label="Join or create a UGC deal"
+                  className="mb-6"
+                />
 
                 {createTab === "join" ? (
                   <div className="space-y-3">

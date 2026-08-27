@@ -55,7 +55,7 @@ export interface SegmentedTabsProps<T extends string> {
    * the `gap-*` value and nothing else.
    */
   fill?: boolean;
-  /** `"xs"` is the stat-tile scale (10px labels) — see the Earnings tile. */
+  /** `"xs"` is the compact stat-tile geometry — see the Earnings tile. */
   size?: "default" | "xs";
   /** Extra classes on the group container (spacing only). */
   className?: string;
@@ -86,7 +86,16 @@ export function SegmentedTabs<T extends string>({
     // Equal widths, and `min-w-0`/`truncate` so a long label shrinks its own
     // segment instead of stealing width from its neighbours.
     fill ? "flex-1 basis-0 min-w-0 truncate text-center" : "",
-    xs ? "rounded-sm px-1.5 py-0.5 text-[10px]" : "rounded-md px-2.5 py-1 text-xs",
+    // ⛳ `text-control`, NOT `text-[10px]`. The merge put back an off-scale raw
+    // size here. This is a segmented CONTROL, and the V2.2 control-scale rule
+    // is that every control takes the `control` step (12px, one below
+    // `body-sm`) — the same step `tabClass("segmented")` above already emits
+    // and the same one `ui/Button` asserts for every size. 10px is the
+    // micro-caps treatment reserved for quiet, non-interactive labels, so a
+    // raw size here made the toggle a fourth type scale of its own. The
+    // COMPACT GEOMETRY is what protects the stat tile's truncation room, and
+    // that is unchanged.
+    xs ? "rounded-sm px-1.5 py-0.5 text-control" : "rounded-md px-2.5 py-1 text-xs",
   ].join(" ");
   return (
     <div role="group" aria-label={ariaLabel} className={container}>
