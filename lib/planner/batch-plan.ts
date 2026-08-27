@@ -599,7 +599,7 @@ export function dayCapMessage(limit: number): string {
  * enumerable — see that module's docblock.
  */
 export const STALE_PROPOSAL_MESSAGE =
-  "That suggestion has expired. Ask again and confirm the new list.";
+  "This suggestion has expired, so nothing was added. Ask again and I will put a fresh one together.";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // THE PREMIUM TOTAL

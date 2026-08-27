@@ -302,8 +302,6 @@ function buildAskScriptNote(
  * ("no scripts, cannot propose").
  */
 type AskContextWithAgentGrants = AskRetrievalContext & {
-  /** PRO/MAX only — see `isProTierFeatureEligible` at the call site. */
-  canPropose?: boolean;
   /** Script prompt section, PRO/MAX only. See {@link buildAskScriptNote}. */
   scriptNote?: string;
 };
@@ -450,7 +448,16 @@ export async function POST(req: NextRequest) {
     //
     //    It runs before retrieval, rather than after it as it used to, because
     //    step 1b now needs the answer to decide whether retrieval runs at all.
-    const { urls: videoUrls, excess } = extractVideoUrls(parsed.data.question);
+    //
+    // ⚠️ NO PASTED-LINK TRANSCRIPTION BELOW THE FULL AGENT. Pasting a link is
+    // the ONLY way a transcript enters an answer — corpus video blocks carry
+    // `hook` and `caption`, never a transcript. So "LITE gets no script
+    // retrieval" is exactly this: the links are DROPPED before the job is
+    // enqueued (so the worker's yt-dlp fetch + ASR spend never happens), and
+    // the question is still answered, from the corpus.
+    const detected = extractVideoUrls(parsed.data.question);
+    const videoUrls = fullAgent ? detected.urls : [];
+    const excess = fullAgent ? detected.excess : [];
 
     // 1b. REFERENCED-VIDEO SCOPE: the question references specific videos, so
     //     those videos are the ONLY sources. Skip retrieval entirely — no
@@ -493,52 +500,86 @@ export async function POST(req: NextRequest) {
       parsed.data.campaignId,
     );
 
-    const context = linkOnly
+    // The niche comes from the DROPDOWN **or** the typed words — see
+    // `resolveAskNiche`, including why an explicitly posted id is re-verified
+    // against the table rather than trusted. Everything downstream reads
+    // `niche?.id`, never `parsed.data.nicheId`, so the two cannot drift.
+    const niche = await resolveAskNiche(
+      parsed.data.question,
+      parsed.data.nicheId,
+    );
+
+    // 1d. The TIME window the question asked about, against the CALLER'S local
+    //     calendar (owner report: *"if I ask for formats this week ... it
+    //     shouldnt be referencing things weeks ago"*). Pure text + arithmetic,
+    //     no I/O. An untimed question resolves to no window and retrieval is
+    //     left exactly as it was.
+    const timeWindow = parseAskTimeWindow(parsed.data.question, {
+      now: new Date(),
+      tzOffsetMinutes: parsed.data.tzOffsetMinutes,
+    });
+
+    const retrieved = linkOnly
       ? emptyAskContext(campaign?.name ?? null)
-      : await (async () => {
-          // An explicit `nicheId` comes from the inspiration page's own filter
-          // UI and always wins. The agent panel posts free text with no ids at
-          // all, so *"pull 5 trending hooks from my finance niche"* used to
-          // reach retrieval with NO niche filter — silently, since nothing in
-          // the answer says which scope was applied. `matchAskNiche` recovers
-          // it from the prose exactly as `resolveAskCampaign` already does for
-          // campaigns. `Niche` is a global admin table (name unique, no
-          // owner), so reading the whole list here widens no tenancy.
-          // `nameTokens` is populated ONLY on the prose branch: an explicit
-          // `nicheId` from the filter UI consumed nothing out of the question,
-          // so there is nothing to keep out of keyword retrieval.
-          const niche: {
-            id: string;
-            name: string;
-            nameTokens: readonly string[];
-          } | null = parsed.data.nicheId
-            ? await prisma.niche
-                .findUnique({
-                  where: { id: parsed.data.nicheId },
-                  select: { id: true, name: true },
-                })
-                .then((n) => (n ? { ...n, nameTokens: [] } : null))
-            : matchAskNiche(
-                parsed.data.question,
-                await prisma.niche.findMany({ select: { id: true, name: true } }),
-              );
-          return retrieveAskContext(parsed.data.question, {
-            nicheId: niche?.id ?? parsed.data.nicheId,
-            campaignIds: campaign?.ids,
-            campaignName: campaign?.name ?? null,
-            nicheName: niche?.name ?? null,
-            // A token that resolved to a campaign is a SCOPE, not a keyword —
-            // it must never re-enter retrieval as an ILIKE predicate. Leaving
-            // "phrasly" in is what zeroed the format retrieval and produced
-            // the Phrasly.AI web answer (2026-07-31 owner report).
-            // A name that resolved to a campaign OR a niche is a SCOPE, not a
-            // keyword — see the 2026-07-31 report above. Both are consumed.
-            consumedTokens: [
-              ...(campaign?.nameTokens ?? []),
-              ...(niche?.nameTokens ?? []),
-            ],
-          });
-        })();
+      : await retrieveAskContext(parsed.data.question, {
+          nicheId: niche?.id,
+          campaignIds: campaign?.ids,
+          campaignName: campaign?.name ?? null,
+          nicheName: niche?.name ?? null,
+          timeWindow: timeWindow.window,
+          // A token that resolved to a campaign is a SCOPE, not a keyword — it
+          // must never re-enter retrieval as an ILIKE predicate. Leaving
+          // "phrasly" in is what zeroed the format retrieval and produced the
+          // Phrasly.AI web answer (2026-07-31 owner report). A niche name
+          // resolved from the prose is consumed for the SAME reason: "tool"
+          // must not come back as a mandatory caption predicate inside the
+          // Ai-tool niche.
+          consumedTokens: [
+            ...(campaign?.nameTokens ?? []),
+            ...(niche?.nameTokens ?? []),
+          ],
+        });
+
+    // LOWER RESULT CAP for a LIMITED (paying LITE) account — a genuine prefix
+    // of the same ranked set, so the [n] markers still resolve. See
+    // `capAskContext`.
+    const capped = fullAgent
+      ? retrieved
+      : capAskContext(retrieved, LIMITED_ASK_CITATION_CAP);
+
+    // 1e. SCRIPTS — the one door corpus transcript text comes through
+    //     (lib/inspiration/ask-scripts.ts). ⛔ PRO/MAX ONLY, on `fullAgent`,
+    //     the SAME boolean the pasted-link drop above uses — a second
+    //     entitlement check here is a second thing that can disagree with
+    //     `GET /api/user/plan`'s `proFeaturesAvailable`.
+    //
+    //     Only for a SCRIPT-SHAPED ask (`intent.aspect`), and never on the
+    //     link-only path, which has its own sources. Retrieval is
+    //     DETERMINISTIC and happens HERE: the model chooses what to propose,
+    //     never what to fetch, which is what caps the worker's tool loop at one
+    //     extra round trip.
+    const wantsScripts =
+      !linkOnly && fullAgent && retrieved.intent?.aspect === "script";
+    const scriptOutcome = wantsScripts
+      ? await findScripts({
+          nicheId: niche?.id,
+          platform: extractAskPlatform(parsed.data.question),
+          creatorHandles: extractAskCreatorHandles(parsed.data.question),
+          limit: extractAskQuantity(parsed.data.question),
+          // The SAME window the corpus retrieval above was filtered to — a
+          // second time parser is exactly the drift ask-time.ts exists to
+          // prevent. Half-open [start, end), matching `findScripts`.
+          postedAfter: timeWindow.window?.start,
+          postedBefore: timeWindow.window?.end,
+        })
+      : null;
+
+    const context: AskContextWithAgentGrants = {
+      ...capped,
+      ...(scriptOutcome
+        ? { scriptNote: buildAskScriptNote(scriptOutcome) ?? undefined }
+        : {}),
+    };
 
     // 2. No corpus hits AND no video links — the job is STILL enqueued
     //    (2026-07-24 security-fix follow-up, verifier finding M1: a static
@@ -581,11 +622,15 @@ export async function POST(req: NextRequest) {
         excessVideoLinkCount: excess.length > 0 ? excess.length : undefined,
         corpusEmpty: corpusEmpty || undefined,
         linkOnly: linkOnly || undefined,
-        // ⛳ The research gate this route already applied (`requireMaxUser`),
-        // carried onto the queue so the worker grants the propose tool from the
-        // SAME predicate instead of re-deciding entitlement. See
-        // `canPropose` on InspirationAskJobData.
-        canPropose: true,
+        // ⛔ PRO/MAX ONLY. A proposal WRITES PLANNER ROWS, and "LITE can look,
+        // PRO/MAX can act" is the line. Carried onto the queue so the worker
+        // grants the `propose_planner_rows` tool from the SAME predicate
+        // (`isProTierFeatureEligible`) instead of re-deciding entitlement — and
+        // so a LITE ask never pays for the second round trip either. It is
+        // NOT the admission gate: admission is `requireSoftwareFeatureUser`,
+        // which admits LITE on purpose. See `canPropose` on
+        // InspirationAskJobData.
+        canPropose: fullAgent,
       } satisfies InspirationAskJobData,
       { jobId: `ask-${row.id}` },
     );
