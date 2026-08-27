@@ -123,7 +123,6 @@ const NOT_YET_CONVERTED = [
   // biggest remaining cluster (~136 hits) and the highest-leverage next target,
   // since every one is a shared primitive with hundreds of consumers.
   "components/ui/Toggle.tsx",
-  "components/credits/CreditBalanceCard.tsx",
   "app/admin/plan-cycle.ts",
 
   // ── Solid `bg-` fills whose label colour is a contrast decision ─────────

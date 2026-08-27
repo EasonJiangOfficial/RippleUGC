@@ -239,7 +239,7 @@ function CreditsPageInner() {
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           Back to Auto Poster
         </Link>
-        <h1 className="mt-3 text-2xl font-semibold text-themed">Buy credits</h1>
+        <h1 className="mt-3 text-heading-3 text-themed">Buy credits</h1>
         <p className="mt-1 text-body-sm text-themed-muted">
           Credits cover the premium rail: a post plus its auto-warmup costs{" "}
           {credits(postCost)} per platform you publish to, and having an

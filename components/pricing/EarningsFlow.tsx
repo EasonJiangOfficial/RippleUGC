@@ -297,7 +297,7 @@ export function EarningsFlow() {
 
             <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div className={STAT_CELL}>
-                <p className="nums text-3xl font-bold leading-none text-themed">
+                <p className="nums text-heading-2 leading-none text-themed">
                   {formatHours(result.hoursSavedPerMonth)}
                 </p>
                 <p className="mt-1.5 text-body-sm text-themed-muted">
@@ -305,7 +305,7 @@ export function EarningsFlow() {
                 </p>
               </div>
               <div className={STAT_CELL}>
-                <p className="nums text-3xl font-bold leading-none text-themed">
+                <p className="nums text-heading-2 leading-none text-themed">
                   {result.extraVideosPerMonth}
                 </p>
                 <p className="mt-1.5 text-body-sm text-themed-muted">
@@ -313,7 +313,7 @@ export function EarningsFlow() {
                 </p>
               </div>
               <div className={STAT_CELL}>
-                <p className="nums text-3xl font-bold leading-none text-[var(--color-success)]">
+                <p className="nums text-heading-2 leading-none text-[var(--color-success)]">
                   {formatMoney(result.totalMonthlyEarnings)}
                 </p>
                 <p className="mt-1.5 text-body-sm text-themed-muted">

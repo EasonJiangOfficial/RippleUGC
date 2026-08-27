@@ -91,7 +91,7 @@ export function CreditBalanceCard({
           label="Loading your credit balance"
           size={14}
         />
-        <span className="text-sm text-themed-muted">Loading your balance…</span>
+        <span className="text-body-sm text-themed-muted">Loading your balance…</span>
       </div>
     );
   }
@@ -105,7 +105,7 @@ export function CreditBalanceCard({
         )}
         data-testid="credit-balance-error"
       >
-        <span className="text-sm text-themed-muted">
+        <span className="text-body-sm text-themed-muted">
           Your credit balance didn&apos;t load.
         </span>
         <Button variant="secondary" size="sm" onClick={() => void load()}>
@@ -128,12 +128,12 @@ export function CreditBalanceCard({
         aria-label="Hyper Credits balance"
       >
         <div className="flex items-start gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-500/15">
-            <Coins className="h-5 w-5 text-blue-500" />
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)]">
+            <Coins className="h-5 w-5 text-[var(--color-primary)]" />
           </div>
           <div className="min-w-0">
-            <p className="text-lg font-semibold text-themed">Unlimited credits</p>
-            <p className="mt-0.5 text-sm text-themed-muted">
+            <p className="text-heading-3 text-themed">Unlimited credits</p>
+            <p className="mt-1 text-body-sm text-themed-muted">
               Admin accounts are never charged, so posting and editing here
               never spend credits.
             </p>
@@ -155,7 +155,9 @@ export function CreditBalanceCard({
     <section
       className={cn(
         "glass-panel rounded-2xl border p-5",
-        alert ? "border-amber-500/40" : "border-themed",
+        alert
+          ? "border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)]"
+          : "border-themed",
         className,
       )}
       data-testid="credit-balance-card"
@@ -165,27 +167,34 @@ export function CreditBalanceCard({
         <div
           className={cn(
             "flex h-10 w-10 shrink-0 items-center justify-center rounded-full",
-            alert ? "bg-amber-500/15" : "bg-blue-500/15",
+            alert
+              ? "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)]"
+              : "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)]",
           )}
         >
           {frozen ? (
-            <AlertTriangle className="h-5 w-5 text-amber-500" />
+            <AlertTriangle className="h-5 w-5 text-[var(--color-warning)]" />
           ) : (
-            <Coins className={cn("h-5 w-5", alert ? "text-amber-500" : "text-blue-500")} />
+            <Coins
+              className={cn(
+                "h-5 w-5",
+                alert ? "text-[var(--color-warning)]" : "text-[var(--color-primary)]",
+              )}
+            />
           )}
         </div>
 
         <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-themed-dim">
+          <p className="font-mono text-micro uppercase text-themed-dim">
             Hyper Credits
           </p>
           <p
-            className="mt-0.5 text-2xl font-semibold leading-tight text-themed"
+            className="mt-1.5 font-mono text-[28px] leading-none nums text-themed"
             data-testid="credit-balance-amount"
           >
             {credits(balance.balanceCredits)}
           </p>
-          <p className="mt-1 text-sm text-themed-muted">
+          <p className="mt-2 text-body-sm text-themed-muted">
             {frozen ? (
               // An operator freeze is not a shortfall. Saying "top up" here
               // would take money for work that still cannot be scheduled.
@@ -220,7 +229,7 @@ export function CreditBalanceCard({
         to the bottom of the (grid-equalised) tile height keeps the two numbers
         on one line at every width. Caught in the 390px capture, not in review.
       */}
-      <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
+      <div className="mt-4 grid grid-cols-2 gap-3 text-body-sm">
         <div className="flex h-full flex-col justify-between rounded-xl border border-themed bg-black/5 p-3 dark:bg-white/5">
           <p className="text-themed-muted">Monthly allotment</p>
           <p className="mt-0.5 font-semibold text-themed">
@@ -245,7 +254,7 @@ export function CreditBalanceCard({
           place the rule is not a surprise. It said the OPPOSITE until today —
           if you change the rollover policy, change this line in the same
           commit. */}
-      <p className="mt-3 text-xs text-themed-dim">
+      <p className="mt-3 text-caption text-themed-dim">
         Unused credits roll over: next month&apos;s allowance is added on top of
         your balance.
       </p>
