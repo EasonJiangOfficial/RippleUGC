@@ -101,13 +101,14 @@ export async function POST(req: NextRequest) {
   }
   if (!user) return NextResponse.json({ error: "User not found" }, { status: 404 });
 
-  // Already at or above the requested paid tier. PRO can still upgrade to MAX.
-  if (
-    user.plan === "ADMIN" ||
-    user.plan === parsed.data.tier
-  ) {
-    return NextResponse.json({ error: "Already subscribed" }, { status: 409 });
-  }
+  // ⛔ TOMBSTONE. This guard read
+  //   `user.plan === "ADMIN" || user.plan === parsed.data.tier`
+  // and the merge left it stacked ON TOP of the guard that replaced it. It is
+  // the exact bug the comment further down names: a same-tier monthly↔yearly
+  // switch 409'd as "Already subscribed" because it keyed only on the TIER,
+  // never on the price. The ADMIN half now sits with the live-subscription
+  // checks below, and same-tier is decided by `stripePriceId === priceId`, so
+  // an interval change reaches Checkout.
 
   // MAX → PRO is a downgrade. Checkout only handles new subs / upgrades; a
   // downgrade via checkout would re-bill the wrong price. Block it ONLY for a

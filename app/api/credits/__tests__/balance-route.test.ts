@@ -80,8 +80,12 @@ describe("OWNER SPEC Q8 — a non-metered plan gets NO numbers", () => {
   // ADMIN is excluded here and asserted separately below: it is still
   // `metered: false` and still carries no number, but it now also carries
   // `unlimited: true` so the credit surface is visible to an admin walking the
-  // funnel. LITE/FREE/ULTRA keep the exact two-key shape.
-  it.each(["LITE", "FREE", "ULTRA"] as const)(
+  // funnel. LITE/FREE keep the exact two-key shape.
+  //
+  // ⬅️ ULTRA dropped 2026-08-26: the tier is gone from the Prisma enum (owner:
+  // "ultra tier shouldn't exist anywhere"; production held zero such rows), so
+  // it is no longer a value `session.plan` can hold.
+  it.each(["LITE", "FREE"] as const)(
     "%s receives { metered: false } and no numeric field whatsoever",
     async (plan) => {
       session.plan = plan;
@@ -118,7 +122,7 @@ describe("OWNER SPEC Q8 — a non-metered plan gets NO numbers", () => {
     })();
   });
 
-  it.each(["LITE", "FREE", "ADMIN", "ULTRA"] as const)(
+  it.each(["LITE", "FREE", "ADMIN"] as const)(
     "%s never READS a credit balance — the query is inside the metered branch",
     async (plan) => {
       // Q8: "A credit check must never run for a LITE user." Returning a zero

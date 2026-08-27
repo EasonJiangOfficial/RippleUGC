@@ -265,6 +265,24 @@ export interface OrgLeaderOptions {
 export async function requireOrgLeader({
   allowStaff = false,
 }: OrgLeaderOptions = {}): Promise<OrgLeaderResult> {
+  // ADMIN PLATFORM SURFACE (Editor Course / Editor Roadmap tabs, +
+  // /api/org/resources reached from them): checked BEFORE requireOrgSession.
+  // An admin whose own account ALSO leads a real org (e.g. it IS that org's
+  // BRAND-role account) would otherwise resolve THAT org below and never reach
+  // the platform-admin fallback further down, which only runs on a
+  // requireOrgSession REFUSAL — exactly the owner-reported bug (an admin
+  // session that also resolves to "UGM" never sees Ripple's own course or
+  // roadmap). The header is only a HINT: `resolvePlatformOrgForAdmin`
+  // independently re-checks `requireAdmin()`, so a non-admin sending it gains
+  // nothing and falls through to the ordinary resolution below unaffected.
+  //
+  // ⚠️ RESTORED 2026-08-26. Both helpers survived the catch-up merge; only this
+  // CALL was dropped, which silently reopened the bug they were written for.
+  if (await isAdminPlatformScopeRequest()) {
+    const asPlatformAdmin = await resolvePlatformOrgForAdmin();
+    if (asPlatformAdmin) return asPlatformAdmin;
+  }
+
   const authority = await requireOrgSession();
   // Staff fallback (owner directive 2026-08-19). A VA / EDITOR / HEAD_EDITOR
   // seat is org staff, not a creator: they must be able to read AND add the

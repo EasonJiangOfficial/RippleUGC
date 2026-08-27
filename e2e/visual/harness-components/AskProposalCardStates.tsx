@@ -183,7 +183,15 @@ function Case({
       <h2 className="font-mono text-micro uppercase text-themed-dim">{title}</h2>
       <p className="text-xs leading-relaxed text-themed-muted">{note}</p>
       <div ref={hostRef}>
-        <AskProposalCard proposalId={id} campaignNames={HARNESS_CAMPAIGN_NAMES} />
+        {/* ⚠️ `campaignNames` IS NOT PASSED, AND THAT IS A REPORTED GAP, NOT A
+            CHOICE. V2's AskProposalCard rendered a summary block — Campaign /
+            Schedule / Stage rows — and took a `campaignId -> name` map to fill
+            the first. Production's card is a different, simpler layout with no
+            summary block and no such prop, and the catch-up merge kept
+            production's. Reconstructing those rows blind is a design change,
+            not a merge repair, so the harness stops claiming to render them.
+            HARNESS_CAMPAIGN_NAMES is still imported by the fixtures below. */}
+        <AskProposalCard proposalId={id} />
       </div>
     </section>
   );

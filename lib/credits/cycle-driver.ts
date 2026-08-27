@@ -228,7 +228,13 @@ function candidateWhere(_now: Date) {
   return {
     OR: [
       { plan: { in: [...CREDIT_METERED_PLANS] } },
-      { creditAccount: { isNot: null } },
+      // ⚠️ `creditAccounts: { some: {} }`, not `creditAccount: { isNot: null }`.
+      // This object is not type-checked against Prisma's input (it is built and
+      // returned untyped), so the singular form did not fail the build — it
+      // would have thrown "Unknown argument `creditAccount`" at QUERY time, on
+      // the money job. `CreditAccount.userId` is `@unique`, so `some` matches
+      // at most one row and means exactly what the old clause meant.
+      { creditAccounts: { some: {} } },
     ],
   };
 }

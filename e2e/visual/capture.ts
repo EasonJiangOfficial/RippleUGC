@@ -2922,14 +2922,12 @@ async function main() {
           const themeClassApplied = new RegExp(`(^|\\s)${theme}(\\s|$)`).test(
             painted.rootClass,
           );
-          // The two painted `body` backgrounds of the app shell, measured (NOT
-          // guessed): zinc-950 in dark, and the near-white app canvas in light —
-          // which is `rgb(247, 247, 248)`, not pure white. Pinning the real
-          // values is the point; a lenient check would pass on the very mix-up
-          // it exists to catch.
-          const expected =
-            theme === "dark" ? "rgb(8, 9, 10)" : "rgb(247, 247, 245)";
-          if (bg !== expected) {
+          // ⛔ A `const expected = theme === "dark" ? "rgb(8, 9, 10)" : ...`
+          // comparison stood here and the merge left it under the docblock that
+          // exists to forbid it — the third time a pinned literal was welded
+          // into this gate, and it was already welded onto the CLASS message
+          // below. The class check IS the assertion that message describes.
+          if (!themeClassApplied) {
             throw new Error(
               `[visual] ${surface.slug} ${viewport.name} ${theme}: <html> class is "${painted.rootClass}" and carries no "${theme}" — the theme did not apply, so this capture is not evidence.`,
             );

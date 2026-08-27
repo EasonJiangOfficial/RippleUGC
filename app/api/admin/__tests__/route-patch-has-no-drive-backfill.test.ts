@@ -184,15 +184,41 @@ describe("PATCH /api/admin — the plan write is JUST a plan write", () => {
 describe("the remediation is still wired — on the roster-delete path", () => {
   const repoRoot = path.resolve(__dirname, "../../../..");
 
-  it("DELETE /api/admin/ultra/va-assignments calls demoteUltraDriveFolders", () => {
-    const src = readFileSync(
-      path.join(repoRoot, "app/api/admin/ultra/va-assignments/route.ts"),
+  // ⬅️ REPOINTED 2026-08-26, NOT DELETED. This asserted that
+  // `DELETE /api/admin/ultra/va-assignments` called
+  // `demoteUltraDriveFolders(tx, creatorUserId)` in the same transaction.
+  // BOTH are gone: the admin/ultra tree went with the tier, and
+  // lib/drive/demote-ultra-folders.ts went with it.
+  //
+  // The HAZARD did not go — a creator taken off the roster must stop having
+  // their footage held — but the REMEDY changed shape, and that is why the
+  // backfill could be deleted rather than moved. The hold is no longer a
+  // stored folder state that a delete has to go and undo: it is a LIVE
+  // predicate, `isVaManagedDriveOwner` -> `isVaManagedFulfilmentActive`, which
+  // the worker re-reads every tick. Deleting the assignment therefore releases
+  // the hold on the next tick with nothing to remediate.
+  //
+  // So the guard now pins THAT: the org-side roster delete is the one that
+  // exists, and the release is keyed on the roster read rather than on a
+  // one-shot backfill. If someone re-freezes the hold into stored state, the
+  // second assertion here goes red and the backfill has to come back with it.
+  it("the roster delete releases the hold through a LIVE predicate, not a backfill", () => {
+    const route = readFileSync(
+      path.join(repoRoot, "app/api/brand/team/va-assignments/route.ts"),
       "utf8",
     );
-    expect(src).toContain(
-      'import { demoteUltraDriveFolders } from "@/lib/drive/demote-ultra-folders"',
+    expect(route).toMatch(/prisma\.vaAssignment\.delete\(/);
+    // No resurrected backfill on the path that replaced it.
+    expect(route).not.toMatch(/demoteUltraDriveFolders/);
+
+    // …and the hold itself reads the roster live, which is what makes the
+    // delete sufficient on its own.
+    const gate = readFileSync(
+      path.join(repoRoot, "lib/drive/va-working-hours.ts"),
+      "utf8",
     );
-    expect(src).toMatch(/await demoteUltraDriveFolders\(tx, creatorUserId\)/);
+    expect(gate).toMatch(/export function isVaManagedDriveOwner/);
+    expect(gate).toMatch(/isVaManagedFulfilmentActive\(owner\)/);
   });
 
   it("app/api/admin/route.ts does NOT re-acquire a drive-folder backfill", () => {

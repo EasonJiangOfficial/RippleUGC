@@ -615,10 +615,16 @@ export function createFakePrisma() {
         const t = clause.trialEndsAt as { gt: Date };
         return row.trialEndsAt !== null && row.trialEndsAt.getTime() > t.gt.getTime();
       }
-      if ("creditAccount" in clause) {
-        const c = clause.creditAccount as { isNot: null };
-        if (c.isNot !== null) {
-          throw new Error("fake user.findMany: only `creditAccount: { isNot: null }` is modelled");
+      // ⬅️ `creditAccounts`, PLURAL. `User.creditAccounts` is declared as a
+      // LIST in the schema (even though `CreditAccount.userId` is `@unique`),
+      // so the driver's clause is `{ some: {} }` and not `{ isNot: null }`.
+      // Same question either way: does this user hold an account at all?
+      if ("creditAccounts" in clause) {
+        const c = clause.creditAccounts as { some?: Record<string, unknown> };
+        if (!c.some || Object.keys(c.some).length > 0) {
+          throw new Error(
+            "fake user.findMany: only `creditAccounts: { some: {} }` is modelled",
+          );
         }
         return accountsByUser.has(row.id);
       }

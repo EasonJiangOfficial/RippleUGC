@@ -42,7 +42,12 @@ export function orderStripAlerts(
 
 function subjectDisplayName(a: OrgTrendAlertDTO): string {
   if (a.subjectKind === "editor") return a.editorName ?? "Unknown editor";
-  if (a.subjectKind === "va") return a.vaName ?? "Unknown VA";
+  // ⛔ TOMBSTONE: a `subjectKind: "va"` arm stood here. The whole VaTrendAlert
+  // family (VA_WARMUP_BACKLOG / _SLOW / _STRONG / VA_QUEUE_CLEARED) was
+  // computed from WarmupTask counts and went with the in-app warmup product —
+  // see lib/alerts/org-trend-feed.ts's own tombstone. `OrgTrendAlertDTO` has
+  // three arms now, so this branch was unreachable and `a.vaName` did not
+  // exist on any of them.
   if (a.subjectKind === "campaign") return a.campaignName ?? "Unknown UGC deal";
   return a.creatorName ?? "Unknown creator";
 }

@@ -20,6 +20,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 const {
   requireOrgSessionMock,
+  requireOrgStaffSessionMock,
   requireAdminMock,
   getOrCreatePlatformOrgMock,
   resolveActingUserIdMock,
@@ -30,6 +31,7 @@ const {
   adminPlatformScopeHeaderState,
 } = vi.hoisted(() => ({
   requireOrgSessionMock: vi.fn(),
+  requireOrgStaffSessionMock: vi.fn(),
   requireAdminMock: vi.fn(),
   getOrCreatePlatformOrgMock: vi.fn(),
   resolveActingUserIdMock: vi.fn(),
@@ -40,7 +42,10 @@ const {
     user: { findUnique: vi.fn(), findFirst: vi.fn() },
     course: { create: vi.fn(), findMany: vi.fn() },
     brandMembership: { findUnique: vi.fn() },
-    brandTeamMember: { findMany: vi.fn() },
+    // ⬅️ `findUnique` added with production's staff fallback: requireOrgLeader
+    // ({ allowStaff: true }) re-checks the seat through requireOrgStaffSession,
+    // which reads this. Absent, every POST 500'd on "not a function".
+    brandTeamMember: { findMany: vi.fn(), findUnique: vi.fn() },
   },
   // The ADMIN panel's Editor Course tab signal (lib/community/admin-platform-scope.ts).
   // Defaults to absent, matching what a real request without it does (headers()
@@ -68,6 +73,11 @@ vi.mock("@/lib/editor/course-access", () => ({
 // separately below against the REAL module.
 vi.mock("@/lib/brand-auth", () => ({
   requireOrgSession: requireOrgSessionMock,
+  // The staff fallback the content guard opts into (owner, 2026-08-19): a
+  // VA / EDITOR / HEAD_EDITOR seat may read AND add the org's Resources and
+  // Recorded calls. Only reached after requireOrgSession has already 403'd,
+  // so the default refusal below preserves every existing case.
+  requireOrgStaffSession: requireOrgStaffSessionMock,
 }));
 vi.mock("next/headers", () => ({
   headers: () => ({
@@ -105,6 +115,14 @@ beforeEach(() => {
   vi.clearAllMocks();
   adminPlatformScopeHeaderState.value = null;
   requireAdminMock.mockResolvedValue({ userId: null, error: NextResponse.json({}, { status: 403 }) });
+  // The staff fallback REFUSES by default, so every case below reaches its
+  // existing verdict through the path it always did. A case that wants the
+  // staff arm overrides it explicitly.
+  requireOrgStaffSessionMock.mockResolvedValue({
+    orgId: null,
+    userId: null,
+    error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
+  });
   getOrCreatePlatformOrgMock.mockResolvedValue({ id: PLATFORM_ORG, isPlatformOrg: true });
   prismaMock.user.findUnique.mockResolvedValue({
     orgType: "BRAND",
@@ -234,8 +252,14 @@ describe("admin manages the editor course", () => {
     await listCourses(
       new NextRequest("http://localhost/api/community/courses"),
     );
+    // The `kind` discriminator is production's — Recorded calls is a Course
+    // twin with its own nav row, so the list is keyed on both. Still spelled
+    // as the EXACT where, not an objectContaining, so a widened clause (an OR
+    // that also admits platform rows) still fails this.
     expect(prismaMock.course.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { brandId: CUSTOMER_ORG } }),
+      expect.objectContaining({
+        where: { brandId: CUSTOMER_ORG, kind: "COURSE" },
+      }),
     );
   });
 });

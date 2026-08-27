@@ -102,7 +102,15 @@ async function main(): Promise<void> {
       trialEndsAt: true,
       stripeSubscriptionId: true,
       trialDecisionMade: true,
-      creditAccount: { select: { id: true, currentCycleKey: true } },
+      // ⚠️ `creditAccounts`, PLURAL, and that is the SCHEMA's shape, not this
+      // script's preference. `CreditAccount.userId` is `@unique`, so the
+      // back-relation should be a to-one `creditAccount CreditAccount?` — the
+      // merged schema declares a LIST. Flagged to the integrator; `take: 1` is
+      // exact either way because the unique constraint allows no second row.
+      creditAccounts: {
+        select: { id: true, currentCycleKey: true },
+        take: 1,
+      },
     },
     orderBy: { createdAt: "asc" },
   });
@@ -131,13 +139,14 @@ async function main(): Promise<void> {
 
   for (const u of users) {
     // ── SKIPS, each one named ────────────────────────────────────────────────
-    if (u.creditAccount) {
+    const creditAccount = u.creditAccounts[0];
+    if (creditAccount) {
       // Already in the credit system: either genuinely granted, or holding an
       // account from a purchased top-up. Never re-stamped — overwriting a real
       // `currentCycleKey` would re-open a period that was already paid for.
       skipped.push({
         email: u.email,
-        reason: `already has a CreditAccount (currentCycleKey=${u.creditAccount.currentCycleKey ?? "null"})`,
+        reason: `already has a CreditAccount (currentCycleKey=${creditAccount.currentCycleKey ?? "null"})`,
       });
       continue;
     }
