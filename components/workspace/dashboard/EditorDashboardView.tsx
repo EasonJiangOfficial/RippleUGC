@@ -4,10 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useSession } from "next-auth/react";
 import {
-  CheckCircle2,
   DollarSign,
   Film,
-  Layers,
   RotateCcw,
   Timer,
   Users,
@@ -17,7 +15,6 @@ import { Spinner } from "@/components/ui/Spinner";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { AssignedPersonGrid } from "@/components/workspace/AssignedPersonGrid";
 import { PlannerViewerBoard } from "@/components/posts/PlannerViewerBoard";
-import { ScheduledPostsPagination } from "@/components/posts/ScheduledPostsPagination";
 import type { WorkspacePeriod } from "@/lib/workspace/period";
 import { formatCredits } from "@/lib/credits/cash-value";
 import { WorkspacePeriodTabs } from "./WorkspacePeriodTabs";
@@ -26,7 +23,6 @@ import { WorkspacePersonBreakdown } from "./WorkspacePersonBreakdown";
 import { WorkspaceActivityFeed } from "./WorkspaceActivityFeed";
 import { WorkspaceQueueBars } from "./WorkspaceQueueBars";
 import { ReadOnlyPostDetail } from "@/components/posts/ReadOnlyPostDetail";
-import { EditorJobAlertCard } from "@/components/editor/EditorJobAlertCard";
 import type { ViewerPlannerPost } from "@/lib/planner/viewer-post";
 import type { EditorDashboardResponse, WorkspaceActivityItem } from "./types";
 import { formatDurationMs, greeting, withPeriod } from "./format";
@@ -95,7 +91,6 @@ function formatAvgRevisions(value: number | null | undefined): string {
   return value.toFixed(1);
 }
 
-const ACTIVITY_PAGE_SIZE = 5;
 
 export interface EditorDashboardViewProps {
   /** Optional injected data for tests / storybook. */
@@ -168,7 +163,6 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
   const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState<string | null>(null);
   const [selectedPost, setSelectedPost] = useState<ViewerPlannerPost | null>(null);
-  const [activityPage, setActivityPage] = useState(1);
 
   const onSelectActivity = useCallback((item: WorkspaceActivityItem) => {
     if (item.post) setSelectedPost(item.post);
@@ -245,7 +239,6 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
       if (isStale()) return;
       setDashboard(dash);
       setStudents(studentList);
-      setActivityPage(1);
       setHasOrgRelationship(
         dash.hasOrgRelationship ?? videosData.hasOrgRelationship ?? false,
       );
@@ -270,9 +263,48 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
     [],
   );
 
+  /**
+   * ═══ FOUR TILES, ONE ROW ═══════════════════════════════════════════════
+   * Owner, 2026-08-27: *"fix this information, you can compact this probably
+   * into 1 line"*. There were SEVEN (eight with an org), laid out in a
+   * 4-column grid — 4 + 3, with a hole in the last cell — as seven
+   * near-identical grey label/value pairs with no chart, no trend and no
+   * colour.
+   *
+   * Every cut is a figure ALREADY on this page in a better form. Nothing was
+   * dropped to make the row fit, and no server field changed:
+   *   · `Queue total`         — the sum of the WorkspaceQueueBars segments
+   *     right below, and that card already prints every segment's count. In
+   *     the fallback path it and `In editing` even read the same number.
+   *   · `Completed this week` — at 7d it IS `Videos edited`, and its FIXED
+   *     window fights the 7d/30d/90d selector. That is the exact `withPeriod`
+   *     lie review already caught once on the Earned tile.
+   *   · `Avg revisions`       — the "Revisions per edit" distribution below
+   *     prints the mean in its own header, plus the spread the mean hides.
+   *   · `Assigned clients`    — said twice already (the "By client"
+   *     breakdown and the AssignedPersonGrid). It becomes that grid's
+   *     heading instead.
+   *
+   * Deleting the conditional tile also deletes `overviewColumns: 7 | 8` and
+   * the conditional-tile-count merge hazard this file's MERGE NOTE warned
+   * about: the count is now FOUR, unconditionally.
+   *
+   * ⚠️ TONE IS EARNED BY A NON-ZERO VALUE. A green glyph on a `0` is a false
+   * signal that has shipped here once — see WorkspaceOverviewTiles.
+   */
   const overviewTiles = useMemo(() => {
     const o = dashboard?.overview;
+    const inEditing = o?.inEditingNow ?? 0;
     return [
+      // The one money figure an editor actually cares about, first. The label
+      // follows `period` and is NEVER hardcoded, because the VALUE already
+      // does (fetched with `?period=${period}`).
+      {
+        label: withPeriod("Earned", period),
+        value: `$${formatCredits(earnedCentsForPeriod)}`,
+        icon: DollarSign,
+        tone: earnedCentsForPeriod > 0 ? ("ok" as const) : undefined,
+      },
       { label: "Videos edited", value: o?.videosEdited ?? 0, icon: Video },
       {
         label: "Avg edit time",
@@ -280,47 +312,15 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
         icon: Timer,
       },
       {
-        label: "Avg revisions",
-        value: formatAvgRevisions(o?.avgRevisionsPerVideo),
-        icon: RotateCcw,
-      },
-      { label: "In editing", value: o?.inEditingNow ?? 0, icon: Film },
-      ...(hasOrgRelationship
-        ? [{ label: "Assigned clients", value: o?.assignedStudents ?? 0, icon: Users }]
-        : []),
-      { label: "Queue total", value: o?.queueTotal ?? 0, icon: Layers },
-      {
-        label: "Completed this week",
-        value: o?.completedThisWeek ?? 0,
-        icon: CheckCircle2,
-        colorClass: "text-[var(--color-success)]",
-      },
-      // Every other tile is throughput; this is the one money figure an editor
-      // actually cares about, over the same window as the rest of the band.
-      // The label follows `period` (7d/30d/90d) and is NEVER hardcoded, because
-      // the VALUE already does (fetched with `?period=${period}`) — a fixed
-      // "30d" label lying about a 7- or 90-day figure is the exact bug review
-      // caught. `formatCredits` (1 credit = $1.00) rather than a second
-      // formatter. Dropped by the v2/catchup merge, which left its `DollarSign`
-      // and `formatCredits` imports behind unused.
-      {
-        label: withPeriod("Earned", period),
-        value: `$${formatCredits(earnedCentsForPeriod)}`,
-        icon: DollarSign,
+        label: "In editing",
+        value: inEditing,
+        icon: Film,
+        tone: inEditing > 0 ? ("warn" as const) : undefined,
       },
     ];
-  }, [dashboard, hasOrgRelationship, earnedCentsForPeriod, period]);
-
-  // 7 or 8 tiles depending on the org gate (the Earned tile is unconditional).
-  const overviewColumns: 7 | 8 = overviewTiles.length === 8 ? 8 : 7;
+  }, [dashboard, earnedCentsForPeriod, period]);
 
   const activity = dashboard?.activity ?? [];
-  const activityPageCount = Math.max(1, Math.ceil(activity.length / ACTIVITY_PAGE_SIZE));
-  const clampedActivityPage = Math.min(activityPage, activityPageCount);
-  const pagedActivity = activity.slice(
-    (clampedActivityPage - 1) * ACTIVITY_PAGE_SIZE,
-    clampedActivityPage * ACTIVITY_PAGE_SIZE,
-  );
 
   const people = useMemo(
     () =>
@@ -364,28 +364,28 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-heading-3 text-themed">
-            {greeting()}, {displayName.split(" ")[0]}
-          </h1>
-          <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
-            Your editing workspace: throughput and queue at a glance.
-          </p>
-        </div>
-        <WorkspacePeriodTabs value={period} onChange={setPeriod} />
-      </div>
+      {/* ONE heading size across every editor page. This hand-rolled the same
+          `flex-wrap items-start justify-between gap-4` row `PageHeader`
+          already is, at `text-heading-3` (18px), while /editor/marketplace and
+          /editor/orgs used PageHeader's `text-heading-1` (32px). The period
+          tabs go in the `actions` slot they were already sitting in. */}
+      <PageHeader
+        title={`${greeting()}, ${displayName.split(" ")[0]}`}
+        description="Your editing workspace: throughput and queue at a glance."
+        actions={<WorkspacePeriodTabs value={period} onChange={setPeriod} />}
+      />
 
-      {/* MERGE NOTE: the alert card and `overviewColumns` arrived on two
-          different branches and conflicted here. Both are kept. The literal
-          `columns={7}` the alert branch carried is deliberately NOT restored —
-          the tile count is no longer fixed (an "Earned" tile was added, and the
-          clients tile hides for an editor with no org), so a hardcoded 7 would
-          reopen the unclosed-grid-edge bug the tile work just fixed. */}
-      <WorkspaceOverviewTiles tiles={overviewTiles} loading={loading} columns={overviewColumns} />
+      {/* `columns={4}`, unconditionally. `COL_CLASS[4]` is
+          `grid-cols-2 sm:grid-cols-4` — a genuine single row from `sm` up, with
+          no hole and no dangling divider, which is what the owner asked for.
+          It is a literal again ONLY because the tile count is now fixed at four
+          (see `overviewTiles`); the old MERGE NOTE forbidding a literal was
+          right while the count could change under it, and that condition is
+          gone. */}
+      <WorkspaceOverviewTiles tiles={overviewTiles} loading={loading} columns={4} />
 
       {/* ⚠️ ITS OWN CARD, DELIBERATELY NOT A NINTH TILE. The tile band is
-          typed and laid out for 7 or 8 (`overviewColumns`), and every tile on
+          typed and laid out for a fixed FOUR, and every tile on
           it follows the 7d/30d/90d selector. This figure does neither: its
           window is FIXED at the server's release window, because that is the
           window the owner's alert fires on. A tile would inherit the band's
@@ -396,12 +396,47 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
           the 7d/30d/90d selector, and a chart heading that names a fixed
           window while its data follows the selector is the same defect the
           "Earned (30d)" tile shipped and review caught. */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      {/* ═══ ONE BAND, NOT THREE STACKED TWO-UPS ═══════════════════════════
+          The trend takes two of three columns because it is the only chart
+          here with a time axis; the queue snapshot rides beside it. All the
+          same components, all the same data they already received — zero new
+          chart code. */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <div className="lg:col-span-2">
         <WorkspaceTrendChart
           data={dashboard?.trend ?? []}
           label={withPeriod("Edits completed", period)}
           loading={loading}
         />
+        </div>
+        {/* ⚠️ NO `withPeriod` here, deliberately. The queue is a LIVE snapshot
+            of what sits in EDITING right now — `lib/editor/dashboard.ts` scopes
+            it by creative phase with no `since` at all — so a "(30d)" suffix
+            would be the very lie `withPeriod` exists to prevent, just pointing
+            the other way. Same for the activity feed below. */}
+        <WorkspaceQueueBars
+          title="Queue snapshot"
+          bars={dashboard?.queue ?? []}
+          loading={loading}
+          emptyMessage="No data for this period"
+        />
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        {dashboard?.editTimeDistribution && (
+          <WorkspaceDistributionChart
+            title={withPeriod("Edit time spread, net of breaks", period)}
+            distribution={dashboard.editTimeDistribution}
+            loading={loading}
+          />
+        )}
+        {dashboard?.revisionDistribution && (
+          <WorkspaceDistributionChart
+            title={withPeriod("Revisions per edit", period)}
+            distribution={dashboard.revisionDistribution}
+            loading={loading}
+          />
+        )}
         <WorkspacePersonBreakdown
           title={withPeriod("By client", period)}
           rows={dashboard?.byStudent ?? []}
@@ -410,53 +445,17 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
         />
       </div>
 
-      {(dashboard?.editTimeDistribution || dashboard?.revisionDistribution) && (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {dashboard?.editTimeDistribution && (
-            <WorkspaceDistributionChart
-              title={withPeriod("Edit time spread, net of breaks", period)}
-              distribution={dashboard.editTimeDistribution}
-              loading={loading}
-            />
-          )}
-          {dashboard?.revisionDistribution && (
-            <WorkspaceDistributionChart
-              title={withPeriod("Revisions per edit", period)}
-              distribution={dashboard.revisionDistribution}
-              loading={loading}
-            />
-          )}
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {/* No footer link to /editor/overall — that page now redirects back
-            HERE (merged below via PlannerViewerBoard), so a "view overall
-            queue" link pointing at this same page would just bounce. */}
-        {/* ⚠️ NO `withPeriod` here, deliberately. The queue is a LIVE snapshot
-            of what sits in EDITING right now — `lib/editor/dashboard.ts`
-            scopes it by creative phase with no `since` at all — so a "(30d)"
-            suffix would be the very lie `withPeriod` exists to prevent, just
-            pointing the other way. Same for the activity feed beside it. */}
-        <WorkspaceQueueBars
-          title="Queue snapshot"
-          bars={dashboard?.queue ?? []}
+      <div>
+        {/* Full width, and it SCROLLS IN PLACE. The 5-per-page pager it
+            replaces made the reader operate a control to see a list they could
+            have flicked — and only ever showed five of a feed that is the
+            page's most detailed record. */}
+        <WorkspaceActivityFeed
+          items={activity}
           loading={loading}
-          emptyMessage="No data for this period"
+          onSelect={onSelectActivity}
+          maxVisibleRows={8}
         />
-        <div className="space-y-2">
-          <WorkspaceActivityFeed
-            items={pagedActivity}
-            loading={loading}
-            onSelect={onSelectActivity}
-          />
-          <ScheduledPostsPagination
-            page={clampedActivityPage}
-            pageCount={activityPageCount}
-            onPageChange={setActivityPage}
-            ariaLabel="Recent activity pagination"
-          />
-        </div>
       </div>
 
       <ReadOnlyPostDetail
@@ -469,7 +468,11 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
 
       {hasOrgRelationship && (
         <div>
-          <h2 className="text-body-sm mb-4 text-themed">Assigned clients</h2>
+          {/* The count the deleted "Assigned clients" tile used to carry, said
+              here instead — on the thing it counts. */}
+          <h2 className="text-body-sm mb-4 text-themed">
+            Assigned clients <span className="tabular-nums">({people.length})</span>
+          </h2>
           <AssignedPersonGrid
             people={people}
             emptyIcon={<Users className="h-8 w-8 text-[var(--glass-text-dim)]" />}

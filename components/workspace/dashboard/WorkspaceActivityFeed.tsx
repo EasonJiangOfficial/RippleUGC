@@ -18,7 +18,21 @@ export interface WorkspaceActivityFeedProps {
    * feed keeps the original message/href behaviour.
    */
   onSelect?: (item: WorkspaceActivityItem) => void;
+  /**
+   * Show this many rows and SCROLL IN PLACE for the rest. `undefined` (the
+   * default) keeps the old behaviour of rendering every row, so `VaDashboardView`
+   * and every other caller is untouched.
+   *
+   * Owner, 2026-08-27, about a long queue. Finished work does not deserve
+   * pagination chrome: a pager makes the reader operate a control to see a
+   * list they could have flicked. Same two lines `RecentPostsCompact` uses.
+   */
+  maxVisibleRows?: number;
 }
+
+/** Row height used to turn `maxVisibleRows` into a pixel cap. Approximate on
+ *  purpose — it only has to cut the list mid-row so the overflow is visible. */
+const ACTIVITY_ROW_HEIGHT_PX = 64;
 
 export function WorkspaceActivityFeed({
   title = "Recent activity",
@@ -26,6 +40,7 @@ export function WorkspaceActivityFeed({
   loading,
   emptyMessage = "No recent activity",
   onSelect,
+  maxVisibleRows,
 }: WorkspaceActivityFeedProps) {
   return (
     <section className="surface-card p-5">
@@ -42,7 +57,17 @@ export function WorkspaceActivityFeed({
       ) : items.length === 0 ? (
         <p className="mt-4 text-body-sm text-themed-muted">{emptyMessage}</p>
       ) : (
-        <ul className="mt-4 divide-y divide-[var(--hairline)] border-y border-[var(--hairline)]">
+        <ul
+          className="mt-4 divide-y divide-[var(--hairline)] border-y border-[var(--hairline)]"
+          style={
+            maxVisibleRows
+              ? {
+                  overflowY: "auto",
+                  maxHeight: ACTIVITY_ROW_HEIGHT_PX * maxVisibleRows,
+                }
+              : undefined
+          }
+        >
           {items.map((item) => {
             const hasThumb = Boolean(item.thumbnailVideoId);
             const row = (
