@@ -177,7 +177,7 @@ export function SetDefaultHashtagsPrompt({
           <button
             type="button"
             onClick={save}
-            disabled={saving || !value.trim()}
+            disabled={saving || nothingToSave}
             className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--color-primary)] text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)] transition-colors disabled:opacity-50"
             data-testid="set-default-hashtags-save"
           >

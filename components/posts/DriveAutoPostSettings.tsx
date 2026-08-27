@@ -401,7 +401,17 @@ export function DriveAutoPostSettings({
     fetch("/api/user/plan")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        setIsPro(data?.isPro || data?.trial?.isTrialing || false);
+        // ⚠️ A SERVER-COMPUTED field, never `isPro || trial.isTrialing`. That
+        // OR treated any active trial as Pro and left this whole panel active
+        // for a feature the server would then 403.
+        //
+        // ⚠️ 2026-08-15 — `softwareFeaturesAvailable`, NOT
+        // `proFeaturesAvailable`. Drive batch import became a feature of every
+        // SOLD tier including LITE; the routes AND the worker's per-tick owner
+        // re-check (lib/drive/plan-gate.ts) moved in the same commit. The
+        // trial-funded exclusion is unchanged — it is not one of the trial's
+        // three capabilities, and `isSoftwareFeatureEligible` still refuses it.
+        setIsPro(Boolean(data?.softwareFeaturesAvailable));
       })
       .catch(() => {});
   }, []);
@@ -1307,7 +1317,15 @@ export function DriveAutoPostSettings({
                           {driveWatch && (
                             <p className="text-xs text-themed-dim mt-0.5">
                               Status:{" "}
-                              {driveWatch.isActive ? (
+                              {readOnlyTrialView ? (
+                                // ⚠️ Overrides the raw `isActive` flag on
+                                // purpose: the worker's plan re-check
+                                // (lib/drive/plan-gate.ts) SKIPS imports for a
+                                // trial-not-entitled folder every tick without
+                                // ever flipping `isActive` — so the raw column
+                                // would misleadingly still read "Watching".
+                                <span className="text-[var(--color-warning)]">Paused</span>
+                              ) : driveWatch.isActive ? (
                                 <span className="text-[var(--color-success)]">Watching</span>
                               ) : (
                                 <span className="text-[var(--color-warning)]">Paused</span>
@@ -1330,24 +1348,22 @@ export function DriveAutoPostSettings({
                           )}
                         </div>
                         <div className="flex items-center gap-2">
+                          {/* "Change" is the reconfigure ACTION, so it is
+                              withheld from the read-only trial view — status
+                              and Disconnect below stay available. */}
                           {!readOnlyTrialView && (
                             <button
                               type="button"
                               onClick={() => { setShowFolderPicker(true); fetchDriveFolders(); }}
-                              className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-black/5 dark:bg-white/5 border border-themed hover:bg-black/10 dark:hover:bg-white/10 transition-all"
+                              className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-[var(--surface-secondary)] border border-themed hover:bg-[var(--surface-hover)] transition-all"
                             >
                               Change
                             </button>
                           )}
                           <button
                             type="button"
-                            onClick={() => { setShowFolderPicker(true); fetchDriveFolders(); }}
-                            className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-[var(--surface-secondary)] border border-themed hover:bg-[var(--surface-hover)] transition-all"
-                          >
-                            Change
-                          </button>
-                          <button
-                            type="button"
+                            data-testid="drive-disconnect"
+                            aria-label="Disconnect Google Drive"
                             onClick={handleDisconnect}
                             className="px-3 py-1.5 rounded-lg text-xs font-medium text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] transition-all"
                           >

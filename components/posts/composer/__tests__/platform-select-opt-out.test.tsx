@@ -208,6 +208,11 @@ describe("NewVideoComposer — platform selection defaults to opt-out", () => {
     renderComposer();
     await user.click(screen.getByRole("button", { name: /^Post/ }));
     await user.click(screen.getByRole("button", { name: /Just one/i }));
+    // ⚠️ THE UPLOADER IS NO LONGER THE POST PATH'S FIRST SCREEN. Production
+    // put the reference step in front of it on BOTH paths (owner: *"the
+    // rerfernce video attachment should be in both posting flows"*), so the
+    // walk has to reach the uploader before there is a file input to fill.
+    await advanceTo(user, "Add your video");
     const input = document.querySelector(
       'input[type="file"]',
     ) as HTMLInputElement;
@@ -284,10 +289,10 @@ describe("NewVideoComposer — platform selection defaults to opt-out", () => {
   const backToCampaignStep = async (
     user: ReturnType<typeof userEvent.setup>,
   ) => {
-    for (let i = 0; i < 8 && stepHeading() !== "Which campaign is this for?"; i++) {
+    for (let i = 0; i < 8 && stepHeading() !== "Which UGC deal is this for?"; i++) {
       await user.click(screen.getByRole("button", { name: /^Back$/ }));
     }
-    expect(stepHeading()).toBe("Which campaign is this for?");
+    expect(stepHeading()).toBe("Which UGC deal is this for?");
   };
 
   it("⛳ re-clicking the campaign you already chose does NOT re-tick what you opted out of", async () => {

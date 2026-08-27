@@ -409,12 +409,15 @@ describe("caption and hashtags are ONE step", () => {
   });
 
   /**
-   * ⚠️ SIX SCREENS SINCE 2026-08-23, not five. The Plan path gained an optional
-   * finished-video step — owner: *"Also have two separate steps for uploading
-   * clips … and then also a final video upload"*. This creator has no editor,
-   * so `clips` is not in their flow and `finished` is. The list is still
-   * EXACT: what this test guards is that hashtags never gets a screen of its
-   * own, and that nothing else has quietly appeared either.
+   * ⚠️ FIVE SCREENS FOR THIS CREATOR, and the count is data-dependent by
+   * design. The editor-facing material step (`clips`) is dropped for anyone
+   * with no assigned editor — this creator has none — so it is correctly
+   * absent from the list below. V2's `assets` step, which was unconditional,
+   * does not exist any more: production replaced it with `clips` and the
+   * standing rule is "no assignment, no clips surface of any kind".
+   *
+   * The list is still EXACT: what this test guards is that hashtags never gets
+   * a screen of its own, and that nothing else has quietly appeared either.
    */
   it("the whole Plan flow is five screens, and hashtags is not one of them", async () => {
     const user = userEvent.setup();
@@ -422,7 +425,7 @@ describe("caption and hashtags are ONE step", () => {
     await choosePath(user, "Plan");
     const seen: string[] = [];
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 4; i++) {
       seen.push(stepHeading()!);
       // The platforms step's one account is pre-selected on arrival
       // (opt-out default, 2026-08-10) — Continue is enabled without a click.
@@ -432,7 +435,6 @@ describe("caption and hashtags are ONE step", () => {
     expect(seen).toEqual([
       "Which UGC deal is this for?",
       "Start from a reference",
-      "Hand the editor your material",
       "What does this post say?",
       "Where should it post?",
       "When should it go out?",
@@ -520,7 +522,7 @@ describe("campaign default hashtags still seed, and still never overwrite typing
     fireEvent.change(box, { target: { value: "#mine #only" } });
 
     // Back to step ① and switch campaigns — the seeding effect re-runs.
-    await backTo(user, "Which campaign is this for?");
+    await backTo(user, "Which UGC deal is this for?");
     await user.click(screen.getByRole("radio", { name: /Northbound Coffee/ }));
     await user.click(continueButton()); // → reference
     await user.click(continueButton()); // → caption

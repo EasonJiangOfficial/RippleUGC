@@ -752,7 +752,10 @@ describe("a clip that fails to upload", () => {
     await user.clear(box);
     await user.type(box, "day 3 of my glow routine");
     await user.click(advance()); // -> platforms
-    await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
+    // ⛳ ALREADY TICKED ON ARRIVAL. Platform selection is opt-OUT (owner,
+    // 2026-08-10), so every eligible account of the chosen deal starts
+    // selected. Clicking it here would UNtick the only account and the post
+    // would go nowhere — which is exactly what this walk used to do.
     await user.click(advance()); // -> schedule
 
     uploadEditAssetFile.mockRejectedValueOnce(new Error("network died"));
@@ -1301,7 +1304,7 @@ describe("the Post batch still publishes", () => {
 
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
-    await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
+    // Already ticked on arrival — opt-out default, see above.
     await user.click(advance()); // -> schedule
     await user.click(screen.getByRole("button", { name: /Schedule 2 videos/ }));
     await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
@@ -1370,7 +1373,7 @@ describe("the Post batch still publishes", () => {
 
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
-    await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
+    // Already ticked on arrival — opt-out default, see above.
     await user.click(advance()); // -> schedule
     await user.click(screen.getByRole("button", { name: /Schedule 2 videos/ }));
     await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
@@ -1431,7 +1434,7 @@ describe("the Post batch still publishes", () => {
     await user.click(advance()); // -> the file step
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
-    await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
+    // Already ticked on arrival — opt-out default, see above.
     await user.click(advance()); // -> schedule
     await user.click(screen.getByRole("button", { name: /Schedule 2 videos/ }));
     await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
