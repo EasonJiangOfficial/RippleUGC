@@ -156,6 +156,10 @@ describe("delete boosted post refunds the post; un-boost refunds the campaign ne
     expect(src).toMatch(/onPremiumRail:\s*false/);
     expect(src).toMatch(/targetCount:\s*0/);
     expect(src).not.toMatch(/unboostCampaign/);
-    expect(src).toMatch(/can never claw back the campaign's monthly BOOSTED_CAMPAIGN fee/);
+    // `\s*(?:\/\/)?\s*` — the sentence is a comment and wraps across lines;
+    // a re-wrap must not read as the safety having been removed.
+    expect(src).toMatch(
+      /can never claw back the campaign's monthly BOOSTED_CAMPAIGN\s*(?:\/\/)?\s*fee/,
+    );
   });
 });

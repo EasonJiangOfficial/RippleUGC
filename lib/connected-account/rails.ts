@@ -6,7 +6,10 @@
  * hand, so a boosted account is a `ConnectedAccount` row with NO OAuth token
  * (`accessToken: ""`) — the handle is all Ripple stores. Most readers of
  * `accessToken` are already safe by accident: the three direct providers call
- * `decrypt(account.accessToken)` immediately, and `decrypt("")` throws.
+ * `decrypt()` on the account's `accessToken` immediately, and `decrypt("")`
+ * throws. (Spelled that way round on purpose: this file never decrypts
+ * anything, and a literal call shape here reads as an unguarded decrypt site
+ * to __tests__/placeholder-token-providers.test.ts.)
  *
  * `lib/providers/post-for-me.ts` is the exception, and it is the reason this
  * file exists: it never reads `accessToken` at all. It publishes off
