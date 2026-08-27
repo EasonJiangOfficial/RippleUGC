@@ -45,7 +45,6 @@ vi.mock("@/lib/admin/effective-user", () => ({
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     brandTeamMember: { findMany: seatFindMany },
-    editorProfile: { findUnique: vi.fn(async () => null) },
     // No assignments in these fixtures — the acting ORG is what is under test.
     editorAssignment: { findMany: vi.fn(async () => []) },
     // The onboarding gate reads this. No profile row = "seated by TeamInvite

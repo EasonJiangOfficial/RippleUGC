@@ -50,10 +50,6 @@ import { loadEffectivePlan } from "@/lib/credits/effective-plan";
 import { writeScheduledPostToHandoffSheet } from "@/lib/sheets/handoff-writer";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { sendApprovalDecisionEmail } from "@/lib/email/approval-decision";
-import {
-  isPostingPaused,
-  POSTING_PAUSED_MESSAGE,
-} from "@/lib/posting/maintenance";
 import * as discord from "./discord";
 import * as slack from "./slack";
 import { normalizeRejectReason } from "./decision";
