@@ -30,7 +30,7 @@ enum Plan {
   // do NOT model LITE as "a metered plan whose allotment is 0".
   //
   // NOTE: the app-level union is declared ONCE, in `lib/plan-tiers.ts`. It is a
-  // strict SUBSET of this enum (it omits the ULTRA tombstone below), and
+  // strict SUBSET of this enum, and
   // `PRISMA_PLAN_TO_TIER` there is a `Record<PrismaPlan, PlanTier>` — so adding
   // a value HERE without deciding its app-level tier is a compile error THERE,
   // naming the missing label.
