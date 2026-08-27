@@ -85,6 +85,13 @@ const RUNBOOK_PATH = fileURLToPath(
  *    20260820120000_user_editors_may_work_outside           — additive only: one
  *      NOT NULL BOOLEAN on `User` with DEFAULT true. Existing orgs stay
  *      permissive. No index, no constraint, no FK, no backfill. */
+// 122 -> 123 on 2026-08-26: 20260826230000_restore_edit_task_and_lite_plan puts back the
+// "EditTask" table and the LITE plan label that main's already-applied
+// 20260820030443_remove_ultra_plan_and_editor_pool dropped while schema.prisma kept
+// declaring them. It IS pending on production; it is strictly additive and fully
+// idempotent, so like the entry below it is documented in §1 rather than added to the
+// verified pending set.
+//
 // 121 -> 122 on 2026-08-26: the in-app bot-warmup product was deleted on the
 // owner's ruling, which added 20260826120000_drop_in_app_warmup_product (four
 // DROP TABLE IF EXISTS plus one DROP TYPE). Warmup is Swello's phone farms on
@@ -95,7 +102,7 @@ const RUNBOOK_PATH = fileURLToPath(
 // assertion still passes), and §1 of the runbook now names all eleven plus the
 // apply-order collision three of them create. A live §6 pre-flight is still owed
 // before deploy — this test never could stand in for one.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 122;
+const EXPECTED_TOTAL_MIGRATION_DIRS = 123;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [

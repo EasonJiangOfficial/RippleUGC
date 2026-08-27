@@ -383,7 +383,7 @@ those objects and will fail with "already exists". This MUST be resolved (idempo
 or a squash/baseline) before this branch is deployed. Pinned by
 `prisma/__tests__/migration-apply-order.adversarial.test.ts`.
 
-`prisma/migrations/` on this branch has **122** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **123** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
@@ -399,6 +399,19 @@ re-verification). `membership_personal_brand`'s timestamp lexically precedes sev
 already-listed entries, so despite landing LAST it sorts into the MIDDLE of the pending
 list below — that list is disk/lexical order (what `prisma migrate deploy` actually uses),
 not landing order.
+
+⚠️ **2026-08-26, later still — a thirteenth directory (122 → 123):
+`20260826230000_restore_edit_task_and_lite_plan`. This one IS pending.** It restores the
+`EditTask` table and adds the `LITE` label to `enum Plan`, both of which
+`20260820030443_remove_ultra_plan_and_editor_pool` removed on the main side while
+`prisma/schema.prisma` kept declaring them. That earlier migration is already applied on
+production and Prisma runs each migration exactly once, so it can never be un-run — a new,
+later-sorting migration is the only way to reach the schema. `EditTask` is load-bearing for
+`lib/editor/**` (the editor marketplace) and LITE is a live plan tier, so both belong.
+Strictly additive: one enum label, one `CREATE TABLE IF NOT EXISTS`, five
+`CREATE INDEX IF NOT EXISTS`, four `pg_constraint`-guarded FKs and RLS. Every statement is
+a no-op on a database that already has the objects, so it cannot fail on apply and needs no
+pre-flight query.
 
 ⚠️ **2026-08-26, later — the in-app bot-warmup product was DELETED on the owner's
 ruling, adding a twelfth directory (121 → 122):
@@ -425,15 +438,18 @@ below is unchanged at 37. For the record, the eleven are:
 `20260823120000_community_opportunity_image_url`,
 `20260823180000_banner_dismissal_per_user`, `20260824200000_user_marketplace_profile`.
 
-⛔ **THREE OF THOSE ELEVEN MAKE AN EMPTY-DATABASE REPLAY FAIL, AND THAT IS NOT FIXED.**
+✅ **THREE OF THOSE ELEVEN USED TO MAKE AN EMPTY-DATABASE REPLAY FAIL. FIXED 2026-08-26
+in `50d31d660`, and re-verified by an empty-database `prisma migrate deploy` (exit 0) after
+this section's own migration landed.** For the record, what was wrong:
 `20260820180000_editor_workflow_and_identity`, `20260822120000_batch_operation` and
 `20260822130000_discord_member_provisioning` each unconditionally `CREATE TABLE` /
 `CREATE INDEX` / `ADD COLUMN` objects that four EARLIER-timestamped migrations on this
-branch already create, so on a fresh database the later one aborts with `already exists`.
+branch already create, so on a fresh database the later one aborted with `already exists`.
+Each of the three is now idempotent (`IF NOT EXISTS` / `pg_constraint` guards), which
+changes no applied schema on production.
 Production is unaffected (it applied main's copies first and will simply skip them), but
-`prisma migrate reset`, a preview branch, and CI seeding are all broken until an owner
-decides how to reconcile the two histories. See
-`prisma/__tests__/migration-apply-order.adversarial.test.ts`, which is RED for exactly this.
+`prisma migrate reset`, a preview branch and CI seeding all work again. See
+`prisma/__tests__/migration-apply-order.adversarial.test.ts`, which guards exactly this.
 
 Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 `migration_name`s recorded `applied`) and diffing against those directory names:
