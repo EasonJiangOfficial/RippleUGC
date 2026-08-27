@@ -110,24 +110,11 @@ export async function POST(req: NextRequest) {
   // checks below, and same-tier is decided by `stripePriceId === priceId`, so
   // an interval change reaches Checkout.
 
-  // MAX → PRO is a downgrade. Checkout only handles new subs / upgrades; a
-  // downgrade via checkout would re-bill the wrong price. Block it ONLY for a
-  // real paying MAX subscriber (route them to billing). A trial or admin user
-  // who is effectively-MAX but has NO real Stripe subscription must still be
-  // able to buy PRO — keying off `user.plan` alone would wrongly block them.
-  if (
-    user.plan === "MAX" &&
-    parsed.data.tier === "PRO" &&
-    isRealStripeSubscriptionId(user.stripeSubscriptionId)
-  ) {
-    return NextResponse.json(
-      {
-        error:
-          "Downgrades aren't available via checkout. Manage your plan in billing.",
-      },
-      { status: 409 },
-    );
-  }
+  // ⛔ TOMBSTONE. A hard-coded MAX → PRO refusal ran here and returned bare
+  // prose with no `nextHref`, so the client had nothing to turn into a button —
+  // and it shadowed `moneyDownRefusal()` below, which is the general rule
+  // (any tier step DOWN, or a yearly → monthly commitment shrink, on a live
+  // subscription) and carries the route. Do not reinstate a per-pair guard.
 
   // Price first — same-tier monthly↔yearly used to 409 as "Already subscribed"
   // because the old guard keyed only on `user.plan === tier`.
