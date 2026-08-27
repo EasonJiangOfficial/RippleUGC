@@ -2212,6 +2212,14 @@ model ScheduledPost {
   @@index([scheduledAt])
   @@index([status])
   @@index([status, scheduledAt])
+  /// ⛳ DECLARES AN INDEX THAT ALREADY EXISTS IN EVERY DATABASE.
+  /// `20260731130000` created `ScheduledPost_publishHandoff_scheduledAt_idx`,
+  /// but no model ever declared it, so `prisma migrate diff` reported permanent
+  /// drift and wanted to DROP it. Dropping a live index to quieten a diff trades
+  /// real query speed for tidiness; declaring it is the honest direction, and it
+  /// is a no-op against every existing database because the index already exists
+  /// under exactly this generated name.
+  @@index([publishHandoff, scheduledAt])
   @@index([creativePhase])
   @@index([referenceVideoType, referenceVideoId])
   // Ultra viral-script P1 provenance lookup (future per-format pick counters,
