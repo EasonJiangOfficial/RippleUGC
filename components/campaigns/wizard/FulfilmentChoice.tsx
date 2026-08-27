@@ -236,10 +236,14 @@ export function FulfilmentChoice({
                   data-testid="boosted-included-count"
                   className="border border-themed px-2 py-0.5 text-[11px] text-themed"
                 >
+                  {/* Says LEFT explicitly. "2 of 3 included" reads both ways,
+                      and BoostCampaignPanel's own "Included used" stat counts
+                      the other direction; an unlabelled figure here would put
+                      two contradictory readings on one product. */}
                   <span className="font-mono tabular-nums">
                     {usedIncluded === null ? included : Math.max(0, included - usedIncluded)}
                   </span>{" "}
-                  of <span className="font-mono tabular-nums">{included}</span>{" "}
+                  left of <span className="font-mono tabular-nums">{included}</span>{" "}
                   included
                 </span>
               )}
