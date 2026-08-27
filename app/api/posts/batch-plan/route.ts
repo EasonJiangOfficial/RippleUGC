@@ -47,7 +47,12 @@ import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { batchGateRemaining, remainingPostsToday } from "@/lib/plan";
+import {
+  batchGateRemaining,
+  remainingPostsToday,
+  remainingTrialPosts,
+  trialPostBudgetSpentReason,
+} from "@/lib/plan";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { PLANNER_OPTIMISTIC_DRAFTS } from "@/lib/feature-flags";
 import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
@@ -349,11 +354,50 @@ export async function POST(req: NextRequest) {
       // something in the batch could actually consume the cap. A batch of fifty
       // videoless planning rows is free by construction and asks nothing.
       const needsDayCap = newItems.some((i) => Boolean(i.videoId));
+      // ⛳ THE TRIAL'S FIVE ARE A SECOND CEILING ON THE SAME GATE.
+      //
+      // The day cap is not enough on its own: a trialing creator resolves to
+      // MAX, so `remainingPostsToday` answers 100 and the five free posts were
+      // never consulted on this path at all. That was ~50 free posts per
+      // request for the whole trial window (u05).
+      //
+      // The two ceilings go through ONE gate deliberately, so property 1 in
+      // this file's header still holds: whichever binds, the batch is measured
+      // BEFORE the first insert and refused WHOLE with one sentence and a
+      // shortfall. Owner ruling 2026-08-26, choosing this over per-item
+      // truncation — a partial batch leaves rows the creator "cannot undo in
+      // one press", and the day cap beside it already refuses whole, so
+      // truncating here would make the same "too many" answer differ by which
+      // ceiling you happened to hit.
+      //
+      // `remainingTrialPosts` returns Infinity for anyone not on a trial, and
+      // `batchGateRemaining` maps Infinity to null (uncapped), so `min` of the
+      // two nulls stays null and a paying creator is untouched.
+      const [dayCap, trialCap] = needsDayCap
+        ? await Promise.all([
+            remainingPostsToday(userId!).then(batchGateRemaining),
+            remainingTrialPosts(userId!).then((t) =>
+              Number.isFinite(t.remaining) ? t.remaining : null,
+            ),
+          ])
+        : [null, null];
+      const binding =
+        dayCap === null ? trialCap : trialCap === null ? dayCap : Math.min(dayCap, trialCap);
+      // ⛔ A SPENT TRIAL IS AN ENTITLEMENT REFUSAL, NOT A CAPACITY ONE.
+      //
+      // 403 + `upgradeRequired`, not the gate's 409, and it is checked BEFORE
+      // `evaluateBatchPlan` so the sentence names the trial rather than a day
+      // cap the creator has not actually hit. A day cap clears by waiting; this
+      // one only clears by choosing a plan, and the client routes on the code.
+      if (trialCap === 0) {
+        return NextResponse.json(
+          { error: trialPostBudgetSpentReason(), upgradeRequired: true },
+          { status: 403 },
+        );
+      }
       const offer = evaluateBatchPlan(
         {
-          remainingPostsToday: needsDayCap
-            ? batchGateRemaining(await remainingPostsToday(userId!))
-            : null,
+          remainingPostsToday: binding,
         },
         newItems.map((i) => ({ ref: i.ref, hasVideo: Boolean(i.videoId) })),
       );

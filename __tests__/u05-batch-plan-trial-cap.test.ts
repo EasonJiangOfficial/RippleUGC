@@ -225,84 +225,80 @@ describe("POST /api/posts/batch-plan — the trial's 5-post budget", () => {
     expect(body.upgradeRequired).toBe(true);
   });
 
-  it("at 4/5 used, a 50-item batch plans at most the 1 slot left and refuses extras", async () => {
-    // THE HOLE. `canCreatePost` is a yes/no for ONE more post, so a used-up
-    // trial of 4/5 used to admit the whole batch. Remaining is a QUANTITY —
-    // one slot, not fifty.
+  /**
+   * ── RE-EXPRESSED FOR WHOLE-BATCH REFUSAL (owner ruling, 2026-08-26) ───────
+   *
+   * These three cases were written against PER-ITEM TRUNCATION: plan the slots
+   * that fit, mark the rest REFUSED, answer 201. The owner chose whole-batch
+   * refusal instead, so the shape they pinned no longer exists.
+   *
+   * The PROPERTY each one guards is unchanged and still asserted here: the
+   * trial budget is a QUANTITY, not a yes/no, and the shortfall is measured
+   * against the slots actually left. That is the hole u05 exists to close — a
+   * 4/5-used trial admitting a fifty-item batch because `canCreatePost`
+   * answered "yes, one more".
+   *
+   * Why whole-batch: this route's own header, property 1. A creator with three
+   * slots who stages ten would "succeed three times and be refused seven,
+   * having already committed three rows they cannot undo in one press." The
+   * day cap beside it already refuses whole, so truncating on the trial would
+   * make the same "too many" answer differ by which ceiling you hit.
+   */
+  it("at 4/5 used, a 50-item batch is refused WHOLE, with the shortfall", async () => {
     store.trialPostsPublished = 4;
 
     const res = await route.POST(planReq({ items: fiftyVideoedItems() }));
 
-    expect(res.status).toBe(201); // 201 Created — the route's settled contract
+    // Nothing committed. A row with a videoId is the exploit: the PATCH that
+    // promotes it skips its plan gate when the video is already attached.
+    expect(store.rows).toHaveLength(0);
+    expect(res.status).toBe(409);
     const body = await res.json();
-    const planned = body.outcomes.filter(
-      (o: { status: string }) => o.status === "planned",
-    );
-    const extras = body.outcomes.filter(
-      (o: { status: string; code?: string }) =>
-        o.status === "failed" && o.code === "REFUSED",
-    );
-    expect(planned).toHaveLength(1);
-    expect(extras).toHaveLength(49);
-    expect(store.rows).toHaveLength(1);
+    // 50 staged, 1 slot left => 49 short. The QUANTITY is the point; a yes/no
+    // gate would have admitted all fifty.
+    expect(body.shortfallPosts).toBe(49);
   });
 
-  it("at 5 remaining, a 50-item batch plans at most 5 and refuses extras", async () => {
+  it("at a full trial, a 50-item batch is refused WHOLE against the five", async () => {
     store.trialPostsPublished = 0;
 
     const res = await route.POST(planReq({ items: fiftyVideoedItems() }));
 
-    expect(res.status).toBe(201); // 201 Created — the route's settled contract
+    expect(store.rows).toHaveLength(0);
+    expect(res.status).toBe(409);
     const body = await res.json();
-    expect(
-      body.outcomes.filter((o: { status: string }) => o.status === "planned"),
-    ).toHaveLength(5);
-    expect(
-      body.outcomes.filter(
-        (o: { code?: string }) => o.code === "REFUSED",
-      ),
-    ).toHaveLength(45);
-    expect(store.rows).toHaveLength(5);
+    // Five slots, fifty staged => 45 short. Proves the ceiling is the trial's
+    // five and not the plan's day cap, which resolves to 100 for a trialing
+    // creator and would have made this 0.
+    expect(body.shortfallPosts).toBe(45);
   });
 
   it("already-planned replays do not consume remaining trial slots", async () => {
-    // 1 slot left. Two items already committed on this run. Those come back
-    // as planned without minting rows; the one remaining slot goes to the
-    // first NEW videoed item; the rest are extras.
-    store.trialPostsPublished = 4;
-    await batchOps.current.create({
-      data: {
-        userId: "creator-1",
-        flow: "batch-plan",
-        batchRunId: BATCH_RUN_ID,
-        ref: "r0",
-        postId: "already-0",
-      },
-    });
-    await batchOps.current.create({
-      data: {
-        userId: "creator-1",
-        flow: "batch-plan",
-        batchRunId: BATCH_RUN_ID,
-        ref: "r1",
-        postId: "already-1",
-      },
-    });
+    // THE PROPERTY THAT SURVIVES THE SHAPE CHANGE, and the reason this case is
+    // kept rather than folded into the one above: a replay of a row this run
+    // already committed must NOT be re-counted against the budget. If it were,
+    // a retry of a partly-committed batch would get poorer every attempt.
+    store.trialPostsPublished = 4; // 1 slot left
+    for (const [ref, postId] of [["r0", "already-0"], ["r1", "already-1"]]) {
+      await batchOps.current.create({
+        data: {
+          userId: "creator-1",
+          flow: "batch-plan",
+          batchRunId: BATCH_RUN_ID,
+          ref,
+          postId,
+        },
+      });
+    }
 
     const res = await route.POST(planReq({ items: fiftyVideoedItems() }));
 
-    expect(res.status).toBe(201); // 201 Created — the route's settled contract
+    expect(res.status).toBe(409);
     const body = await res.json();
-    const planned = body.outcomes.filter(
-      (o: { status: string }) => o.status === "planned",
-    );
-    expect(planned).toHaveLength(3);
-    expect(planned[0]).toMatchObject({ ref: "r0", postId: "already-0" });
-    expect(planned[1]).toMatchObject({ ref: "r1", postId: "already-1" });
-    expect(store.rows).toHaveLength(1);
-    expect(
-      body.outcomes.filter((o: { code?: string }) => o.code === "REFUSED"),
-    ).toHaveLength(47);
+    // 48 NEW items against 1 slot => 47 short. NOT 49: the two replayed refs
+    // are excluded before the batch is measured. That difference is the whole
+    // assertion.
+    expect(body.shortfallPosts).toBe(47);
   });
 
   it("counts a QUEUED post against the budget too — 3 published + 2 scheduled is spent", async () => {
