@@ -109,4 +109,31 @@ describe("marking the call closes the loop", () => {
       boostActivation: { status: "FAILED" },
     });
   });
+
+  it("a JOINED UGC Deal can have its call marked, so its pending boost can activate", async () => {
+    // ⛳ THE DEAD END THIS CLOSES. Both queries here filtered
+    // `masterCampaignId: null`, so a joined brand/community replica could never
+    // have its partner call marked.
+    //
+    // That was harmless while joined deals could not be boosted at all. They
+    // became boostable on 2026-08-26 (owner: *"you should be able to choose
+    // normal vs boosted how else would it become boosted"*), and on 2026-08-27
+    // marking the call became what ACTIVATES a pending boost — at which point
+    // the filter stranded them: pick Boosted, sit pending forever, no way out.
+    //
+    // The GET queue never filtered on it, so the tab LISTED a joined deal and
+    // then refused to mark it. Asserting the WHERE directly, because a passing
+    // status code would not have caught that mismatch.
+    updateMany.mockResolvedValue({ count: 1 });
+
+    await post({ campaignId: "joined-1", booked: true });
+
+    expect(updateMany).toHaveBeenCalled();
+    const where = updateMany.mock.calls[0]![0].where as Record<string, unknown>;
+    expect(where).not.toHaveProperty("masterCampaignId");
+    // The guards that DO belong are untouched: the deal must be live, and
+    // first-wins on the timestamp so re-marking cannot move the date.
+    expect(where.archivedAt).toBeNull();
+    expect(where.partnerCallBookedAt).toBeNull();
+  });
 });

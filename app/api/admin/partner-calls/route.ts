@@ -171,11 +171,21 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const booked = body?.booked !== false;
 
   try {
+    // ⛳ NO `masterCampaignId: null` FILTER. A JOINED UGC Deal reaches here too.
+    //
+    // Joined brand/community replicas became boostable on 2026-08-26 (owner:
+    // *"you should be able to choose normal vs boosted how else would it become
+    // boosted"*), and since 2026-08-27 marking the call is what ACTIVATES a
+    // pending boost. Excluding replicas here therefore stranded them: the
+    // creator could pick Boosted, the deal would sit pending forever, and the
+    // partner had no way to mark the call that would release it.
+    //
+    // The GET queue above never filtered on it either, so the two verbs
+    // disagreed — the tab LISTED a joined deal and then refused to mark it.
     const result = await prisma.campaign.updateMany({
       where: {
         id: campaignId,
         archivedAt: null,
-        masterCampaignId: null,
         ...(booked ? { partnerCallBookedAt: null } : {}),
       },
       data: { partnerCallBookedAt: booked ? new Date() : null },
@@ -185,7 +195,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       // Either it is gone, or it was already in the state asked for. Tell the
       // two apart so an operator is not left guessing.
       const exists = await prisma.campaign.count({
-        where: { id: campaignId, archivedAt: null, masterCampaignId: null },
+        where: { id: campaignId, archivedAt: null },
       });
       if (exists === 0) {
         return NextResponse.json({ error: "UGC Deal not found." }, { status: 404 });
