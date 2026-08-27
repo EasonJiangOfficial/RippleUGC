@@ -533,7 +533,13 @@ function CreatorCard({
           onNavigate();
         }
       }}
-      className="surface-card flex cursor-pointer flex-col gap-3 rounded-2xl p-4 transition-colors hover:bg-[var(--surface-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
+      // `min-w-0`: a grid item's automatic minimum size is its MIN-CONTENT
+      // width, so without this the card silently grows past its 1fr track
+      // (Tailwind tracks are minmax(0,1fr)) whenever one row inside it cannot
+      // shrink — the mechanism behind every "content runs past the card"
+      // symptom on this surface. Landed in dd16fd90e (2026-08-08) and lost in
+      // the v2/catchup merge; every inner row already carries its own min-w-0.
+      className="surface-card flex min-w-0 cursor-pointer flex-col gap-3 rounded-2xl p-4 transition-colors hover:bg-[var(--surface-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
     >
       {/* Identity — the rank badge leads the card exactly as the Rank column
           led a brand table row (same badge, same canonical ordering). */}

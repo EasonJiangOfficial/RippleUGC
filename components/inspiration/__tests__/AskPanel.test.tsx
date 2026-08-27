@@ -244,7 +244,10 @@ describe("AskPanel — history entry citations", () => {
     // ...and the wait copy tells the truth about leaving the page, rather
     // than claiming a trend-index search that finished inside the POST.
     expect(container.textContent).toContain(
-      "The answer is saved to History either way",
+      // Lower-case "the": #1420 (2026-08-22) joined the two sentences with a
+      // semicolon — "You can leave this page; the answer is saved to History
+      // either way." This file kept the pre-#1420 capital.
+      "the answer is saved to History either way",
     );
     expect(container.textContent).not.toContain("Searching the trend index");
 

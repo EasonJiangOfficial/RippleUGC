@@ -19,6 +19,7 @@
  *    Email Notifications card (see EmailNotificationsCard for why).
  */
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { fullLogout } from "@/lib/auth/logout";
@@ -26,7 +27,6 @@ import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { Badge } from "@/components/ui/Badge";
 import { Spinner } from "@/components/ui/Spinner";
 import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { platformLabel } from "@/lib/community/platform-labels";
@@ -67,13 +67,33 @@ import {
   SettingsStack,
 } from "@/components/settings/SettingsLayout";
 import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
+import { PLAN_BILLING_HREF } from "@/lib/plan/refusal-action";
 
 interface UserProfile {
   id: string;
   name: string | null;
   email: string;
   image: string | null;
+  /**
+   * ⚠️ THE RAW COLUMN — registration writes "MAX" for every signup, so this is
+   * NOT an entitlement. Never render it as one; read `effectivePlan` /
+   * `softwareFeaturesAvailable` below. Kept on the type because it is still
+   * what the PATCH response echoes back.
+   */
   plan: string;
+  /** The plan the server's own gates enforce (a lapsed trial reads FREE). */
+  effectivePlan?: string;
+  /** May this account use the PRO/MAX feature set? Excludes a trial. */
+  proFeaturesAvailable?: boolean;
+  /**
+   * May this account use the SOFTWARE feature set — every SOLD tier including
+   * LITE, still excluding a trial? This, not `proFeaturesAvailable`, is what
+   * separates "paying" from "trialing": a paying LITE subscriber has
+   * `proFeaturesAvailable === false`.
+   */
+  softwareFeaturesAvailable?: boolean;
+  /** Is there a Stripe customer for `POST /api/stripe/portal` to open? */
+  hasBillingAccount?: boolean;
   role: string;
   createdAt: string;
   creatorHeadline: string | null;
@@ -407,6 +427,29 @@ export function CreatorSettingsSections() {
       toast.error("Failed to remove picture");
     }
   };
+
+  // ─── Plan & Billing, read from the SERVER'S answers ───────────────────────
+  // Every value here is transported, not computed: GET /api/user/profile runs
+  // the same lib/plan.ts + lib/plan-entitlement.ts helpers every route guard
+  // uses. The only local logic is the fallback for an OLDER BUNDLE / an
+  // in-flight profile — `effectivePlan` absent means "we do not know yet", and
+  // the honest render for that is the least-entitled one (FREE), never the raw
+  // `plan` column, which registration sets to MAX for every signup.
+  const shownPlan = profile?.effectivePlan ?? "FREE";
+  const softwareFeaturesAvailable =
+    profile?.softwareFeaturesAvailable === true;
+  const planIsAdmin = shownPlan === "ADMIN";
+  const planIsLite = shownPlan === "LITE";
+  /**
+   * Trial-funded: the server resolved a paid-tier plan (an ACTIVE trial reads
+   * MAX) yet withheld the feature set. That pairing is what a trial IS.
+   *
+   * ⚠️ Tested on `softwareFeaturesAvailable`, NOT `proFeaturesAvailable`: that
+   * field narrowed to the VA-seat gate, so a paying LITE subscriber is false
+   * on it and would be mislabelled a trial.
+   */
+  const planIsTrial =
+    !planIsAdmin && shownPlan !== "FREE" && !softwareFeaturesAvailable;
 
   if (isLoading) {
     return (
@@ -770,62 +813,78 @@ export function CreatorSettingsSections() {
             enough that wrapping only adds height. */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
-            <Badge
-              variant={
-                profile?.plan === "PRO" ||
-                profile?.plan === "MAX" ||
-                profile?.plan === "ADMIN"
-                  ? "success"
-                  : "default"
-              }
+            {/* ENTITLEMENT, NOT THE COLUMN. Registration writes `plan: "MAX"`
+                for every signup, so the old `profile.plan` read here showed a
+                green "MAX · full access to all features" badge to every
+                trialing creator — and to every creator whose trial had lapsed
+                undecided — while the server's own gates said no. This is the
+                loudest entitlement claim in the product; it renders the
+                server's answers and re-derives nothing.
+
+                DESIGN: status is TYPOGRAPHIC — a 7px square dot plus a micro
+                mono caps label in the status colour, never a filled pill.
+                Same recipe as components/posts/BoostedMark.tsx. NOT
+                colour-alone: the plan word and the sentence beside it carry
+                the meaning in greyscale. */}
+            <span
+              data-testid="settings-plan-mark"
+              className={`inline-flex items-center gap-1.5 text-micro font-mono uppercase ${
+                planIsAdmin
+                  ? "text-[var(--color-primary)]"
+                  : softwareFeaturesAvailable
+                    ? "text-[var(--color-success)]"
+                    : planIsTrial
+                      ? "text-[var(--color-warning)]"
+                      : "text-themed-muted"
+              }`}
             >
-              {profile?.plan ?? "FREE"}
-            </Badge>
+              <span
+                aria-hidden="true"
+                className="h-[7px] w-[7px] shrink-0 bg-current"
+              />
+              {shownPlan}
+            </span>
             <span className="text-sm text-themed-muted">
-              {profile?.plan === "ADMIN"
+              {planIsAdmin
                 ? "Admin: unlimited access to all features."
-                : profile?.plan === "PRO" || profile?.plan === "MAX"
-                ? "You have full access to all features."
-                : "Upgrade to PRO for unlimited features."}
+                : planIsLite
+                  ? // LITE has every software feature and no credits. Saying
+                    // both is the only honest sentence — "full access" would
+                    // over-promise boosted campaigns and editing it cannot buy.
+                    "Lite: every feature except boosted campaigns. Upgrade for credits to run editing and premium posting."
+                  : softwareFeaturesAvailable
+                    ? "You have full access to all features."
+                    : planIsTrial
+                      ? "Free trial: auto-posting, auto-warmup and auto-editing. Choose a plan to unlock the paid features."
+                      : "Choose a plan to unlock every feature."}
             </span>
           </div>
-          {/* Manage-billing button: a MAX subscriber has a Stripe portal too —
-              the old PRO|ADMIN check hid it from them (same bug family as the
-              sidebar's missing-MAX gate). */}
-          {profile?.plan === "PRO" ||
-          profile?.plan === "MAX" ||
-          profile?.plan === "ADMIN" ? (
-            <Button
-              variant="primary"
-              size="sm"
-              className="shrink-0"
-              onClick={async () => {
-                try {
-                  const res = await fetch("/api/stripe/portal", {
-                    method: "POST",
-                  });
-                  const data = await res.json();
-                  if (data.url) {
-                    window.open(data.url, "_blank");
-                  } else {
-                    toast.error(data.error || "Could not open billing portal");
-                  }
-                } catch (err) {
-                  console.error("[Settings] Billing portal error:", err);
-                  toast.error("Could not open billing portal");
-                }
-              }}
+          {/* ⛳ GATED ON A REAL STRIPE CUSTOMER, not on the plan.
+              `POST /api/stripe/portal` answers 404 "No billing account found"
+              for anyone without a `stripeCustomerId` — and since registration
+              stores MAX for everyone, the old plan check offered "Manage
+              Subscription" to every creator who had never paid a cent. Its
+              only possible outcome for them was an error toast.
+              `hasBillingAccount` is the server's boolean answer to exactly the
+              question the route asks. Anyone without one gets the action that
+              DOES work: pick a plan. */}
+          {profile?.hasBillingAccount ? (
+            <Link
+              href={PLAN_BILLING_HREF}
+              data-testid="settings-manage-billing"
+              className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap px-3 text-control font-medium glass-button text-themed hover:text-themed [@media(pointer:coarse)]:min-h-11"
             >
-              Manage Subscription
-            </Button>
+              Manage subscription
+            </Link>
           ) : (
             <Button
               variant="primary"
               size="sm"
               className="shrink-0"
+              data-testid="settings-choose-plan"
               onClick={() => router.push("/pricing")}
             >
-              Upgrade to PRO
+              Choose a plan
             </Button>
           )}
         </div>

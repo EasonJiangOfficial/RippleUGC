@@ -39,7 +39,7 @@
  */
 import { useMemo, useState } from "react";
 import { Crown, Users } from "lucide-react";
-import { Avatar } from "@/components/ui/Avatar";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { RankedCreatorRows } from "./RankedCreatorRows";
 import {
@@ -97,18 +97,24 @@ const VIEWS: ReadonlyArray<{ value: LeaderboardView; label: string }> = [
 /** The card view always displays the top FIVE of the active sort. */
 const DISPLAY_COUNT = 5;
 
+/** Distinct initial-avatar hue per rank — #1 gold ("top"), the rest neutral
+ *  blue (off-palette sky/violet/orange/emerald rank tints collapsed to the
+ *  single blue identity accent). */
+const RANK_AVATAR_HUES = [
+  "bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300",
+  "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300",
+  "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300",
+  "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300",
+  "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300",
+] as const;
+
 /**
- * ⚠️ The #1 gold below (`rankChipClass`, `cardClass`, the crown, the avatar
- * ring) is a MEDAL hue and is deliberately exempt from the semantic-token
- * palette. It is not `--color-warning`: nothing is wrong with placing first,
- * and binding it to the warning token means any future retune of warnings
- * silently restyles the podium. Gold stays literal amber in all four, so
- * change them together or not at all.
- *
- * (The per-rank initial-avatar HUES that this note used to head are NOT coming
- * back: the avatar is the shared `components/ui/Avatar` plate, whose initials
- * fallback is the V2 hairline + surface-secondary + mono monogram. One avatar
- * idiom app-wide beats five rank-tinted circles.)
+ * ⚠️ The #1 gold (`rankChipClass`, `cardClass`, the crown, the avatar ring) is
+ * a MEDAL hue and is deliberately exempt from the semantic-token palette. It
+ * is not `--color-warning`: nothing is wrong with placing first, and binding
+ * it to the warning token means any future retune of warnings silently
+ * restyles the podium. Gold stays literal amber in all four, so change them
+ * together or not at all.
  */
 /** #1's avatar ring — the medal gold above, matching the chip and the crown. */
 const RANK_ONE_AVATAR_RING = "ring-2 ring-amber-400";
@@ -116,7 +122,7 @@ const RANK_ONE_AVATAR_RING = "ring-2 ring-amber-400";
 /** Rank-chip treatment — gold #1 ("top"), neutral otherwise. */
 function rankChipClass(rank: number): string {
   // The GOLD stays (see the docblock above — it is a medal hue, deliberately
-  // literal, and `__tests__/identity-visuals` asserts amber-400 on the card
+  // literal, and `__tests__/avatar-not-handles` asserts amber-400 on the card
   // and the avatar ring). Only the LABEL changed: white on amber-400 measured
   // 1.67:1 in BOTH themes, so the "1" on the podium chip was unreadable. Dark
   // ink on it is 12.6:1, and it is theme-independent exactly like the fill.
@@ -147,31 +153,31 @@ function LeaderCard({
 }) {
   const body = (
     <>
-      {/* Crown row — the #1 accent sits ABOVE the avatar. The row keeps its
-          height on EVERY card whether or not the crown renders, so all five
-          avatars (and therefore all five names) start on the same baseline
-          across the grid — the alignment the old aria-hidden spacer element
-          used to buy, bought instead by a row that is always there. */}
-      <span className="mb-1 flex h-5 items-center justify-center">
-        {rank === 1 && (
-          <Crown
-            data-testid="top5-crown"
-            aria-label="1st place"
-            className="h-5 w-5 text-amber-500"
-          />
-        )}
-      </span>
+      {/* Crown above the #1 avatar; a spacer keeps other avatars aligned.
+          `avatar-not-handles` pins BOTH boxes at h-5/w-5 so all five avatars
+          share one baseline across the grid. */}
+      {rank === 1 ? (
+        <Crown
+          data-testid="top5-crown"
+          aria-label="1st place"
+          className="mb-1 h-5 w-5 text-amber-500"
+        />
+      ) : (
+        <span aria-hidden className="mb-1 h-5 w-5" />
+      )}
 
-      {/* Profile picture — the shared V2 Avatar plate: the payload image, or
-          the mono monogram on the hairline surface when there is none. It is
-          DECORATIVE by design (aria-hidden, alt="") because the name renders
-          directly beneath it; labelling it would make a screen reader say the
-          creator's name twice. #1 gets the medal-gold ring. */}
-      <Avatar
+      {/* Profile picture — production's shared `UserAvatar`, which also
+          degrades a URL that FAILS TO LOAD to the initial instead of the
+          browser's broken-image glyph (#1490). The V2 `Avatar` plate this
+          briefly used has no such fallback, and the row view below never
+          stopped using `UserAvatar`, so the two halves of one leaderboard
+          disagreed. #1 gets the medal-gold ring. */}
+      <UserAvatar
+        image={entry.image}
         name={entry.name}
-        src={entry.image}
-        size={64}
-        className={rank === 1 ? RANK_ONE_AVATAR_RING : undefined}
+        alt={entry.name ?? "Creator"}
+        className={`h-16 w-16 shrink-0 rounded-full ${rank === 1 ? RANK_ONE_AVATAR_RING : ""}`}
+        fallbackClassName={`text-xl ${RANK_AVATAR_HUES[(rank - 1) % RANK_AVATAR_HUES.length]}`}
       />
 
       {/* Numbered rank chip, tucked under the avatar. */}

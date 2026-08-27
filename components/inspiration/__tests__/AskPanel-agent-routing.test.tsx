@@ -107,7 +107,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const COMPOSER = "Ask about hooks, formats, creators, or what's trending…";
+// LOCATOR ONLY — not an assertion. The composer copy was deliberately
+// rewritten on 2026-08-17 (2d2c53c9d) when link-pasting landed, and
+// `AskPanel-wait.test.tsx` + `AskPanelFullPage.test.tsx` both pin the current
+// string. This file quoted the pre-rewrite copy, which is why every case in it
+// failed to even find the textbox after the v2/catchup merge.
+const COMPOSER =
+  "Ask anything, or paste a TikTok or Instagram link for its script…";
 
 /** Type a question into the inline console and send it. */
 async function ask(question: string) {
@@ -147,9 +153,13 @@ describe("the Ripple agent routes one composer to two engines", () => {
       (c) => (c[1] as RequestInit | undefined)?.method === "POST",
     );
     expect(posts).toHaveLength(1);
-    // The exact shape the route has always received: `question`, nothing else.
+    // The exact shape the route receives — still `toEqual`, so an extra field
+    // is still a failure. `tzOffsetMinutes` joined `question` in 2026-08 so
+    // "this week" resolves in the CREATOR's day, not UTC: the route's zod
+    // schema takes it and `AskPanelFullPage.test.tsx` pins that it is sent.
     expect(bodyOf(posts[0])).toEqual({
       question: "What are the trending hooks right now?",
+      tzOffsetMinutes: expect.any(Number),
     });
     expect(callsTo(`/api/inspiration/ask/${ROW_ID}`).length).toBeGreaterThan(0);
     // And the help brain never saw a corpus question.
@@ -222,6 +232,7 @@ describe("the Ripple agent routes one composer to two engines", () => {
       expect(posts).toHaveLength(1);
       expect(bodyOf(posts[0])).toEqual({
         question: "How do I connect a TikTok account?",
+        tzOffsetMinutes: expect.any(Number),
       });
     });
   });

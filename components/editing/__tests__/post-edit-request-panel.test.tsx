@@ -437,7 +437,10 @@ describe("the states the retired board used to own", () => {
     expect(
       (screen.getByTestId("post-edit-request-add") as HTMLButtonElement).disabled,
     ).toBe(true);
-    expect(screen.getByText(/Pick a campaign for this post first/i)).toBeTruthy();
+    // "UGC Deal", not "campaign": production renamed the concept across ~107
+    // component files. The assertion is unchanged — the panel must still SAY
+    // why the button is dead — only the noun moved.
+    expect(screen.getByText(/Pick a UGC Deal for this post first/i)).toBeTruthy();
   });
 
   it.each([

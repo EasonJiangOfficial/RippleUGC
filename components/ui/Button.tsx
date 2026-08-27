@@ -178,6 +178,10 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
           baseStyles,
           variants[variant],
           sizes[size],
+          // V2's disabled/loading recipe (2026-08-14) — see the two block
+          // comments above. Lost in the v2/catchup merge, which took
+          // production's JSX wholesale and left these two consts unused.
+          isLoading ? loadingStyles : disabledStyles,
           // A disabled control nobody can read is a different bug, and
           // fading is exactly how that happens: the primary variant is white
           // on blue, so ANY opacity drop washes the label toward the page
@@ -195,6 +199,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         // Redundant with the native `disabled` for a mouse, but it is what
         // carries the state to a screen reader consistently across the
         // non-button elements this pattern also covers.
+        aria-busy={isLoading ? true : undefined}
         aria-disabled={postingDisabled ? true : undefined}
         data-posting-paused={postingDisabled ? "true" : undefined}
         title={
