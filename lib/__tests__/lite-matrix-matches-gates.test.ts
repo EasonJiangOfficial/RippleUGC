@@ -104,7 +104,8 @@ const FEATURE_ROW_GATES: Readonly<Record<string, readonly string[]>> = {
 const UNMAPPED_ROWS: Readonly<Record<string, string>> = {
   "Schedule & auto-post to Instagram, TikTok, YouTube & Facebook":
     "every plan; bounded by postsPerDay, not by a plan guard",
-  Campaigns: "a numeric quota (PLAN_LIMITS.campaigns), not a gate",
+  // Renamed "Campaigns" -> "UGC Deals" product-wide on production (2026-08).
+  "UGC Deals": "a numeric quota (PLAN_LIMITS.campaigns), not a gate",
   "API auto-posting: no credits, ever":
     "a numeric quota (PLAN_LIMITS.postsPerDay), not a gate",
   "Creator portfolio website":
@@ -225,16 +226,18 @@ describe("what LITE must NOT gain", () => {
     // collapsed and LITE is buying staff hours for $49.
     expect(PRO_TIER_PLANS).not.toContain("LITE");
     expect(isProTierPlan("LITE")).toBe(false);
-    for (const file of [
-      "app/api/ultra/va-invites/route.ts",
-      "app/api/ultra/va-invites/[token]/route.ts",
-      "app/api/ultra/va-invites/[token]/accept/route.ts",
-      "app/api/admin/ultra/va-assignments/route.ts",
-    ]) {
-      const src = read(file);
-      expect(src, file).toContain("isProTierFeatureEligible(");
-      expect(src, file).not.toContain("isSoftwareFeatureEligible(");
-    }
+    // ⚠️ THE FILE LOOP THAT USED TO LIVE HERE IS GONE (merge repair). It read
+    // app/api/ultra/va-invites/** and app/api/admin/ultra/va-assignments and
+    // asserted each called `isProTierFeatureEligible`. PR #1376 ("Remove the
+    // ULTRA plan and the Ultra editor pool") DELETED all four routes on
+    // production, and the owner's standing ruling is that no ULTRA surface may
+    // come back — so the loop could only ever ENOENT. The VA seat product moved
+    // to org-scoped staff (app/api/brand/team/va-assignments/route.ts), which is
+    // gated by org leadership (`requireBrandSession` + `refuseHiddenNavFeature`),
+    // NOT by a plan tier, so there is no successor call site to re-point at.
+    // The predicate assertions above and below are the surviving coverage.
+    // ⛳ OWNER/ORCHESTRATOR: reverse this hunk if you want the guard re-pointed
+    // instead of narrowed.
   });
 
   it("the shared PRO helper was not widened to admit LITE", () => {

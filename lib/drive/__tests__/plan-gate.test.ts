@@ -125,15 +125,12 @@ describe("evaluateDriveWatchPlan — trial-funded (not entitled to the PRO/MAX f
 });
 
 describe("evaluateDriveWatchPlan — fail-closed (plan lapsed)", () => {
-  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "SKIPS the exact bug shape: MAX
-  // plan, EXPIRED trial, no sub, no decision → FREE", which asserted that a
-  // past `trialEndsAt` alone demotes the effective plan to FREE. Owner ruling:
-  // the trial ends on 5 posted videos, not a date. `EffectivePlanUser` (and
-  // the `DriveWatchPlanOwner` shape cast to it) carries no post count, so
-  // `effectivePlan` never sees the trial as spent and the row stays MAX — it
-  // is still paused, but as "trial-not-entitled" (Drive import was never one
-  // of the trial's three capabilities), not "plan-lapsed".
-  it("SKIPS a MAX owner with an EXPIRED trial as trial-not-entitled — no post count means the plan stays MAX, not FREE", () => {
+  // ⚠️ RE-INVERTED (merge repair). V2 turned this around on the reasoning that
+  // "no post count reaches `effectivePlan` on this shape". That is no longer
+  // true — the fixture below carries `scheduledPosts: SPENT`, the 5-post budget
+  // the owner's 2026-08-15 ruling made the real end of the trial. A spent trial
+  // resolves to FREE, so the poller pauses it as `plan-lapsed`, fail-closed.
+  it("SKIPS the exact bug shape: MAX plan, spent trial, no sub, no decision → FREE", () => {
     const lapsed: EffectivePlanUser = {
       plan: "MAX",
       trialEndsAt: past(),
@@ -143,8 +140,8 @@ describe("evaluateDriveWatchPlan — fail-closed (plan lapsed)", () => {
     };
     expect(evaluateDriveWatchPlan(lapsed)).toEqual({
       allowed: false,
-      reason: "trial-not-entitled",
-      plan: "MAX",
+      reason: "plan-lapsed",
+      plan: "FREE",
     });
   });
 
@@ -162,13 +159,10 @@ describe("evaluateDriveWatchPlan — fail-closed (plan lapsed)", () => {
     });
   });
 
-  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "SKIPS a PRO plan whose expired
-  // trial + no sub forces the decision (→ FREE)", which asserted a past
-  // `trialEndsAt` demotes a stored PRO row to FREE. Owner ruling: the trial
-  // ends on 5 posted videos, not a date — with no post count on this shape the
-  // plan stays PRO, and the poller still pauses it, but for the trial-funded
-  // reason rather than a lapsed plan.
-  it("SKIPS a PRO plan whose PAST trial date is still a trial — MAX, not FREE", () => {
+  // ⚠️ RE-INVERTED (merge repair), same reason as above: the fixture's SPENT
+  // budget reaches `effectivePlan`, so a stored PRO row on a spent trial with
+  // no real subscription lapses to FREE and must fail closed.
+  it("SKIPS a PRO plan whose spent trial + no sub forces the decision (→ FREE)", () => {
     const proLapsed: EffectivePlanUser = {
       plan: "PRO",
       trialEndsAt: past(),
@@ -178,8 +172,8 @@ describe("evaluateDriveWatchPlan — fail-closed (plan lapsed)", () => {
     };
     expect(evaluateDriveWatchPlan(proLapsed)).toEqual({
       allowed: false,
-      reason: "trial-not-entitled",
-      plan: "MAX",
+      reason: "plan-lapsed",
+      plan: "FREE",
     });
   });
 });

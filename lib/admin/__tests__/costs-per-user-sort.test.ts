@@ -143,6 +143,7 @@ describe("sortCostRows — each key orders by its own axis", () => {
   it("tier — ranked by plan value (ADMIN→FREE), never alphabetically", () => {
     const rows = [
       row({ userId: "free", currentTier: "FREE" }),
+      row({ userId: "lite", currentTier: "LITE" }),
       row({ userId: "pro", currentTier: "PRO" }),
       row({ userId: "admin", currentTier: "ADMIN" }),
       row({ userId: "max", currentTier: "MAX" }),

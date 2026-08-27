@@ -289,7 +289,7 @@ describe("reconcileDowngrade — keep N, archive the rest", () => {
     ]);
     const result = await reconcileDowngrade("u1", [], asDb(db));
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toMatch(/must keep 3 UGC deals/i);
+    if (!result.ok) expect(result.error).toMatch(/must keep 1 UGC deal/i);
     expect(db.campaign.updateMany).not.toHaveBeenCalled();
   });
 

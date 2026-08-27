@@ -182,8 +182,13 @@ describe("removeCreatorFromOrg", () => {
     expect(mockPrisma.vaWarmupTask.deleteMany).not.toHaveBeenCalled();
     expect(mockPrisma.vaWarmupTask.updateMany).not.toHaveBeenCalled();
     expect(mockPrisma.warmupTask.deleteMany).not.toHaveBeenCalled();
-    // …while the SIBLING org-scoped teardown it shipped alongside still runs.
-    expect(mockPrisma.editTask.deleteMany).toHaveBeenCalled();
+    // …while the SIBLING org-scoped teardown still runs. This used to assert
+    // `editTask.deleteMany` (the Ultra editor-POOL cleanup); #1376 deleted that
+    // pool along with lib/editor/pool-org-cleanup.ts, so the surviving
+    // org-scoped teardown at this step is the EditorAssignment one.
+    expect(mockPrisma.editorAssignment.deleteMany).toHaveBeenCalledWith({
+      where: { brandId: ORG, creatorUserId: CREATOR },
+    });
   });
 
   it("(A2) skips ALL teardown on a non-member no-op (nothing to clean)", async () => {

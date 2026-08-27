@@ -276,7 +276,20 @@ export async function changeTeamRole(
   // a demoted manager's reminders stay on every remaining manager's dashboard,
   // still attributed to them, and the work still gets done. Deleting them would
   // now be silent loss of the ORG's data because one person's role changed.
-  const updated = await applyRoleUpdate(prisma, orgId, memberId, role);
+  //
+  // A VA DEMOTION IS THE ONE EXCEPTION, AND IT IS NOT REMINDER CLEANUP: moving
+  // a member OUT of the VA seat must free the creators that seat managed, or
+  // `VaAssignment.creatorUserId` (globally UNIQUE) permanently blocks
+  // reassigning them. See {@link detachVaFromOrg}. The editor-pool sibling that
+  // used to sit here went with the Ultra editor pool in #1376.
+  const detachingVa = member.role === "VA" && role !== "VA";
+  const updated = detachingVa
+    ? await prisma.$transaction(async (tx) => {
+        const u = await applyRoleUpdate(tx, orgId, memberId, role);
+        await detachVaFromOrg(tx, member.userId);
+        return u;
+      })
+    : await applyRoleUpdate(prisma, orgId, memberId, role);
 
   return {
     status: "updated",
@@ -382,8 +395,15 @@ export async function removeTeamMember(
     return { status: "self" };
   }
 
+  const isVaSeat = member.role === "VA";
   await prisma.$transaction(async (tx) => {
     await tx.brandTeamMember.delete({ where: { id: memberId } });
+    // Removing the seat outright is the same case as demoting out of it: the
+    // creators it managed must be freed, or they stay stuck to a VA who no
+    // longer holds a seat (Jomar/Discord, 2026-08-10).
+    if (isVaSeat) {
+      await detachVaFromOrg(tx, member.userId);
+    }
     // NO REMINDER CLEANUP — see the matching note in changeTeamRole. A
     // per-creator reminder is the ORG's since 2026-08-09, not its author's, so a
     // departing team member leaves it behind exactly as they leave behind a

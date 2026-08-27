@@ -65,7 +65,6 @@ import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
 import { acquireCreatorLifecycleLock } from "@/lib/creator-lifecycle-lock";
 import { RemoveCreatorConflictError } from "@/lib/remove-creator-errors";
-import { transferOrCancelVaWarmup } from "@/lib/va/warmup-transfer";
 import { notifyApplicationDecision } from "@/lib/community/opportunities/notifications";
 import {
   lockCommunityRow,
@@ -170,19 +169,6 @@ export async function removeCreatorFromOrg(
     });
     const creatorCampaignIds = creatorCampaigns.map((c) => c.id);
 
-    // Resolve the creator's connected-account ids on THIS org's campaigns BEFORE
-    // the detach below nulls their `campaignId`. The daily-warmup teardown is
-    // scoped by these account ids (see transferOrCancelVaWarmup's `scope`), and
-    // the account→campaign link is gone once step 2 detaches them, so it must be
-    // captured up-front while the link still exists.
-    const orgAccounts = creatorCampaignIds.length
-      ? await tx.connectedAccount.findMany({
-          where: { userId: creatorId, campaignId: { in: creatorCampaignIds } },
-          select: { id: true },
-        })
-      : [];
-    const orgConnectedAccountIds = orgAccounts.map((a) => a.id);
-
     // 2. Detach the creator's accounts attached to one of THIS org's own
     //    campaigns. Scoped via the campaign relation (`campaign.brandId ===
     //    orgId`) so we never touch the creator's accounts on ANOTHER brand's
@@ -254,13 +240,13 @@ export async function removeCreatorFromOrg(
     await tx.editorAssignment.deleteMany({
       where: { brandId: orgId, creatorUserId: creatorId },
     });
-    await transferOrCancelVaWarmup(tx, {
-      creatorUserId: creatorId,
-      scope: {
-        campaignIds: creatorCampaignIds,
-        connectedAccountIds: orgConnectedAccountIds,
-      },
-    });
+    //     TOMBSTONE (2026-08-08, re-applied in the V2 merge): a second,
+    //     ORG-SCOPED teardown used to run here — `transferOrCancelVaWarmup`,
+    //     which cancelled the creator's per-post `VaWarmupTask` and daily
+    //     `WarmupTask` rows for this org. The in-app warmup product was deleted
+    //     (see lib/posts/warmup-gate.ts), so there is no warmup work left to
+    //     strand. The merge with production briefly restored the call; do not
+    //     restore it again.
 
     // 5. Bidirectional inspiration cleanup, scoped to this org.
     const removedInspirationSources = await cleanupBrandInspiration(
