@@ -50,11 +50,35 @@ describe("tabClass", () => {
     }
   });
 
-  it("segmented: only the active tab takes the accent FILL and its own label colour", () => {
+  it("segmented: only the active tab takes the raised plate, and it is never the Klein fill", () => {
+    // 2026-08-26 — the visual contract MOVED, it did not relax. This used to
+    // pin `bg-[var(--accent-fill)]` + `text-[var(--accent-fill-label)]`: a
+    // saturated Klein cell on a radius-0 `--border-strong` frame. That is the
+    // first-draft V2.1 look, and this file is V2-only so it never got
+    // production's redesign. Production's two segmented controls both render a
+    // quiet raised plate instead — `SegmentedTabs` in
+    // components/dashboard/RangeControls.tsx (#1460, what /dashboard shows)
+    // and `AdminSegmented` in app/admin/components/AdminPrimitives.tsx (#1437).
+    // A filter is not the one chromatic action on a view, so the accent is
+    // spent elsewhere; selection is carried by elevation.
     const active = tabClass("segmented", true);
-    expect(active).toContain("bg-[var(--accent-fill)]");
-    expect(active).toContain("text-[var(--accent-fill-label)]");
-    expect(tabClass("segmented", false)).not.toContain("accent-fill");
+    expect(active).toContain("bg-[var(--surface)]");
+    expect(active).toContain("text-themed");
+    expect(active).not.toContain("accent-fill");
+    const idle = tabClass("segmented", false);
+    expect(idle).toContain("text-themed-muted");
+    expect(idle).not.toContain("bg-[var(--surface)]");
+    expect(idle).not.toContain("accent-fill");
+  });
+
+  it("segmented: the cell takes the control radius, never a square corner", () => {
+    // The owner's report was two of these strips butted together on
+    // /campaigns/[id] reading as one six-cell control. The radius vocabulary
+    // (tailwind.config.ts) has no 0 entry for a button: `rounded-md` is the
+    // 8px control radius, and the track carries the same.
+    for (const active of [true, false] as const) {
+      expect(tabClass("segmented", active)).toContain("rounded-md");
+    }
   });
 
   it("both variants animate at the state duration, never longer", () => {

@@ -22,9 +22,40 @@
  * these bars switch are owned by the callers, not by this component.
  *
  * V2.1: underline active = a 2px Klein rule (accent means action, selection,
- * focus and nav — nothing else). Segmented active = the Klein fill with its
- * white label, on a load-bearing `--border-strong` frame, radius 0 — the same
- * control the specimen's Day/Night switch uses.
+ * focus and nav — nothing else).
+ *
+ * ── SEGMENTED, RESTYLED TO PRODUCTION (2026-08-26 catch-up merge) ──────────
+ * Owner, on `/campaigns/[id]` → Scheduled Posts, where the two filter strips
+ * ("All Platforms | Instagram | Tiktok" and "Recent | Upcoming | Oldest") sit
+ * side by side: *"this is a design inconsistnacy"*.
+ *
+ * This file is V2-only — it does not exist on `origin/main` — so it never got
+ * production's Ripple × Linear × Notion pass (#1437 / #1442 / #1460). It kept
+ * the first-draft V2.1 segmented look: a `--border-strong` frame, hairline
+ * `divide-x`, RADIUS 0, and the active cell filled with saturated Klein. Both
+ * of production's own segmented controls moved off that and agree with each
+ * other:
+ *
+ *   • `components/dashboard/RangeControls.tsx` → `SegmentedTabs` (last touched
+ *     on main by #1460) — a `surface-secondary` track at `rounded-lg` with
+ *     `p-0.5`, cells at `rounded-md px-2.5 py-1`, and the active cell a QUIET
+ *     RAISED PLATE (`bg-[var(--surface)] text-themed shadow-sm`). This is what
+ *     `/dashboard` renders, one click away from the campaign page.
+ *   • `app/admin/components/AdminPrimitives.tsx` → `AdminSegmented` (restyled
+ *     by the redesign commit #1437 itself) — same grammar, `rounded-xl` track,
+ *     `rounded-md` plate.
+ *
+ * So the square Klein strip was the last one of its kind on a creator page,
+ * and it was also the loudest thing on the section: a filter is not the one
+ * chromatic action on the view. `SegmentedTabs` is copied here verbatim
+ * (minus its `role="group"`/`aria-pressed` toggle semantics, which this
+ * primitive does not have — it is a real tablist). Two adjacent strips now
+ * read as two tracks instead of one six-cell control, which was the second
+ * half of the same report.
+ *
+ * The TYPE role does not move: `text-control`, not `SegmentedTabs`' raw
+ * `text-xs`. Same 12px, but the named role is what `typography-hierarchy`
+ * polices, and RangeControls' own comment argues for it.
  *
  * Typography (V2.2): both variants are SENTENCE CASE in the UI voice. The
  * segmented variant used to be `font-mono text-micro uppercase`, which made a
@@ -65,10 +96,13 @@ export interface TabsProps<T extends string = string> {
 /** Class for one tab button. Exported so the contract is testable without a DOM. */
 export function tabClass(variant: TabsVariant, active: boolean): string {
   if (variant === "segmented") {
+    // Cell geometry + active plate copied from `SegmentedTabs`'s `segment` in
+    // components/dashboard/RangeControls.tsx (production, #1460). `text-control`
+    // stands in for its raw `text-xs` — same 12px, named role.
     return cn(
-      "px-3.5 py-1.5 text-control transition-colors duration-state ease-state",
+      "rounded-md px-2.5 py-1 text-control font-medium transition-colors duration-state ease-state",
       active
-        ? "bg-[var(--accent-fill)] text-[var(--accent-fill-label)]"
+        ? "bg-[var(--surface)] text-themed shadow-sm"
         : "text-themed-muted hover:text-themed",
     );
   }
@@ -99,7 +133,11 @@ export function Tabs<T extends string = string>({
       aria-label={label}
       className={cn(
         variant === "segmented"
-          ? "inline-flex divide-x divide-[var(--border-strong)] border border-[var(--border-strong)]"
+          ? // Track copied from `SegmentedTabs`'s `container` in
+            // components/dashboard/RangeControls.tsx (production, #1460):
+            // rung-2 fill, 8px radius, 2px inset, 4px between cells. No frame
+            // and no dividers — the track IS the frame.
+            "inline-flex flex-wrap items-center gap-1 p-0.5 rounded-lg surface-secondary"
           : "flex gap-1 overflow-x-auto whitespace-nowrap border-b border-[var(--hairline)]",
         className,
       )}
