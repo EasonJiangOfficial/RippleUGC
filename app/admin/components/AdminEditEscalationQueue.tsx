@@ -238,7 +238,7 @@ export default function AdminEditEscalationQueue() {
                 </dl>
 
                 <p className="mt-3 text-sm text-themed">
-                  <span className="text-xs font-medium uppercase tracking-wide text-themed-dim">
+                  <span className="text-micro font-medium uppercase text-themed-dim">
                     Why{" "}
                   </span>
                   {reason}
@@ -248,7 +248,7 @@ export default function AdminEditEscalationQueue() {
                 )}
                 {row.job.latestRevision && (
                   <p className="mt-2 text-sm text-themed-muted">
-                    <span className="text-xs font-medium uppercase tracking-wide text-themed-dim">
+                    <span className="text-micro font-medium uppercase text-themed-dim">
                       Latest revision{" "}
                     </span>
                     Round {row.job.latestRevision.revisionNumber}:{" "}

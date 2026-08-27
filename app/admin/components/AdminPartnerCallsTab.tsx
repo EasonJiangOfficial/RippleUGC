@@ -173,14 +173,14 @@ export default function AdminPartnerCallsTab() {
 
       <div className="grid grid-cols-2 gap-3">
         <Card className="p-4">
-          <p className="text-muted-foreground text-xs uppercase tracking-wide">No booking yet</p>
+          <p className="text-muted-foreground text-micro uppercase">No booking yet</p>
           <p className="mt-1 text-2xl font-semibold">{awaitingBooking}</p>
           <p className="text-muted-foreground mt-1 text-xs">
             Paying for the partner rail, nobody has claimed a call.
           </p>
         </Card>
         <Card className="p-4">
-          <p className="text-muted-foreground text-xs uppercase tracking-wide">Call booked</p>
+          <p className="text-muted-foreground text-micro uppercase">Call booked</p>
           <p className="mt-1 text-2xl font-semibold">{booked}</p>
           <p className="text-muted-foreground mt-1 text-xs">
             Creator says they booked. Attach their accounts on the call.

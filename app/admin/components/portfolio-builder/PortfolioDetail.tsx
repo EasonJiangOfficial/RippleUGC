@@ -203,7 +203,7 @@ export default function PortfolioDetail({
 
       {/* Live Claude Code build log */}
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-        <h3 className="mb-3 flex items-center gap-2 text-caption uppercase tracking-wide text-themed-muted">
+        <h3 className="mb-3 flex items-center gap-2 text-micro uppercase text-themed-muted">
           <Sparkles className="h-4 w-4 text-themed-dim" />
           Claude Code: live build log
         </h3>
@@ -265,7 +265,7 @@ export default function PortfolioDetail({
 
       {/* Revision / job history */}
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-        <h3 className="mb-3 text-caption uppercase tracking-wide text-themed-muted">
+        <h3 className="mb-3 text-micro uppercase text-themed-muted">
           Revision history
         </h3>
         <div className="space-y-2">
@@ -280,7 +280,7 @@ export default function PortfolioDetail({
 
       {/* Brief */}
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-        <h3 className="mb-3 text-caption uppercase tracking-wide text-themed-muted">
+        <h3 className="mb-3 text-micro uppercase text-themed-muted">
           Brief
         </h3>
         <pre className="max-h-96 overflow-auto rounded-lg bg-[var(--surface-secondary)] p-3 text-xs text-themed-muted">
@@ -519,7 +519,7 @@ function JobHistoryRow({
         <p className="mt-1.5 text-xs text-themed-muted">“{job.feedback}”</p>
       )}
       {isFailed && job.errorPhase && (
-        <p className="mt-1.5 inline-block rounded bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--color-danger)]">
+        <p className="mt-1.5 inline-block rounded bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-2 py-0.5 text-micro font-semibold uppercase text-[var(--color-danger)]">
           phase: {job.errorPhase}
         </p>
       )}
@@ -529,7 +529,7 @@ function JobHistoryRow({
         </p>
       )}
       {isFailed && ctx && (
-        <div className="mt-2 space-y-2 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] p-2 text-[11px] text-themed-muted">
+        <div className="mt-2 space-y-2 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] p-2 text-label text-themed-muted">
           <div className="flex flex-wrap gap-x-4 gap-y-1">
             {typeof ctx.exitCode === "number" && (
               <span>
@@ -551,7 +551,7 @@ function JobHistoryRow({
           {ctx.workdirEntries && ctx.workdirEntries.length > 0 && (
             <div>
               <p className="text-themed-dim">workdir entries at failure:</p>
-              <p className="mt-0.5 break-all font-mono text-[10px]">
+              <p className="mt-0.5 break-all font-mono text-micro">
                 {ctx.workdirEntries.join(" · ")}
               </p>
             </div>
@@ -559,7 +559,7 @@ function JobHistoryRow({
           {ctx.workdirChecks && (
             <div>
               <p className="text-themed-dim">expected output dirs:</p>
-              <p className="mt-0.5 font-mono text-[10px]">
+              <p className="mt-0.5 font-mono text-micro">
                 {Object.entries(ctx.workdirChecks)
                   .map(([k, v]) => `${k}=${v ? "yes" : "no"}`)
                   .join(" · ")}
@@ -571,7 +571,7 @@ function JobHistoryRow({
               <summary className="cursor-pointer text-themed-dim">
                 stdout tail ({ctx.stdoutTail.length} chars)
               </summary>
-              <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-black/40 p-2 font-mono text-[10px] text-themed">
+              <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-black/40 p-2 font-mono text-micro text-themed">
                 {ctx.stdoutTail}
               </pre>
             </details>
@@ -581,7 +581,7 @@ function JobHistoryRow({
               <summary className="cursor-pointer text-themed-dim">
                 stderr tail ({ctx.stderrTail.length} chars)
               </summary>
-              <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-black/40 p-2 font-mono text-[10px] text-[var(--color-danger)]">
+              <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-black/40 p-2 font-mono text-micro text-[var(--color-danger)]">
                 {ctx.stderrTail}
               </pre>
             </details>
@@ -597,7 +597,7 @@ function JobHistoryRow({
         <button
           type="button"
           onClick={() => setShowLogs((s) => !s)}
-          className="text-[11px] font-medium text-[var(--color-primary)] hover:underline"
+          className="text-label font-medium text-[var(--color-primary)] hover:underline"
         >
           {showLogs ? "Hide logs" : "Show this job's logs"}
         </button>
@@ -619,7 +619,7 @@ function JobHistoryRow({
 function Meta({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <p className="text-[10px] uppercase tracking-wide text-themed-dim">
+      <p className="text-micro uppercase text-themed-dim">
         {label}
       </p>
       <p className="text-sm font-medium font-mono tabular-nums text-themed">

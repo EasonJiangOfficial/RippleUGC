@@ -150,7 +150,7 @@ export default function AdminEscrowOverviewPage() {
         <div className="space-y-8">
           {/* ── Brands table ─────────────────────────────────────────── */}
           <section>
-            <h2 className="mb-2 text-caption uppercase tracking-wide text-themed-dim">
+            <h2 className="mb-2 text-micro uppercase text-themed-dim">
               Brands ({data.brands.length})
             </h2>
             <div className="overflow-x-auto rounded-xl border border-themed">
@@ -235,7 +235,7 @@ export default function AdminEscrowOverviewPage() {
 
           {/* ── Proposal queue (H12) ────────────────────────────────── */}
           <section>
-            <h2 className="mb-2 text-caption uppercase tracking-wide text-themed-dim">
+            <h2 className="mb-2 text-micro uppercase text-themed-dim">
               Pending proposals ({data.proposals.length})
             </h2>
             <ProposalQueue
@@ -247,7 +247,7 @@ export default function AdminEscrowOverviewPage() {
 
           {/* ── Held cycles ──────────────────────────────────────────── */}
           <section>
-            <h2 className="mb-2 text-caption uppercase tracking-wide text-themed-dim">
+            <h2 className="mb-2 text-micro uppercase text-themed-dim">
               Held cycles
             </h2>
             <div className="rounded-xl border border-themed p-4 text-sm text-themed-dim">
@@ -264,7 +264,7 @@ export default function AdminEscrowOverviewPage() {
 
           {/* ── Recent ledger activity (all brands) ─────────────────── */}
           <section>
-            <h2 className="mb-2 text-caption uppercase tracking-wide text-themed-dim">
+            <h2 className="mb-2 text-micro uppercase text-themed-dim">
               Recent ledger activity
             </h2>
             <div className="overflow-x-auto rounded-xl border border-themed">

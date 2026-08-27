@@ -109,7 +109,7 @@ export default function CreateOrgCard({
         </button>
       </div>
 
-      <p className="-mt-2 mb-4 text-[11px] text-themed-dim">{accountDescription(orgType)}</p>
+      <p className="-mt-2 mb-4 text-label text-themed-dim">{accountDescription(orgType)}</p>
 
       {open && (
         <div className="space-y-4">

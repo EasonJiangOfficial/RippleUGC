@@ -318,7 +318,7 @@ export default function AdminManageTab({
                     if (isNaN(days) || days < 0) return;
                     onSetTrialDays(u.id, days);
                   }}
-                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-medium cursor-pointer hover:opacity-80 transition-opacity ${
+                  className={`px-1.5 py-0.5 rounded-full text-micro font-medium cursor-pointer hover:opacity-80 transition-opacity ${
                     u.trialUser ? "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]" : "bg-[var(--surface-hover)] text-themed-dim"
                   }`}
                   title="Click to set trial days"
