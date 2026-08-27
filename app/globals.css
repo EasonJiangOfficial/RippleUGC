@@ -906,6 +906,52 @@
 }
 
 @layer utilities {
+  /* ── The display surface: .graticule / .shield / .surface-display ────
+     ⚠️ RESTORED 2026-08-27. These three were added by 5b13ac318 (Wave 0 of the
+     V2.1 pass) and DELETED by 8461f4d0c, the 697-conflict "catch V2 up with
+     production" merge — while every component that uses them stayed. The
+     result was silent and total: `components/ui/EmptyState.tsx` paints its
+     headline in `--loud-text` (#FFFFFF) and its body in `--loud-muted` (white
+     72%) because `.surface-display` is supposed to put a near-black plate
+     behind them. With the rule gone the plate never rendered, so EVERY empty
+     state in the app was white type on the light ground — invisible in Day,
+     on five call sites including the editor dashboard, /editors, brand
+     onboarding and the portfolio log stream. `.noise-bg`'s comment lower in
+     this layer still says "see .graticule at the top of this layer", which is
+     how the deletion was found.
+
+     The tokens all survived the merge (`--loud*`, `--gridline`, `--background`),
+     so this is a verbatim restore of the rules and nothing else.
+
+     Grain is retired; the only texture in the system is a hairline grid —
+     structure, never noise. Two repeating-linear-gradients every 28px in
+     --gridline, on instrument panels ONLY (display surfaces, mastheads, empty
+     states). NEVER on working surfaces and never under sub-display text: any
+     text below 32px computed that sits inside a .graticule surface must sit on
+     an opaque .shield plate.
+
+     These are the app-wide counterparts of the harness's scoped
+     .dl-grid / .dl-shield / .dl-scope (app/review/harness/design-language). */
+  .graticule {
+    background-image:
+      repeating-linear-gradient(0deg, var(--gridline) 0 1px, transparent 1px 28px),
+      repeating-linear-gradient(90deg, var(--gridline) 0 1px, transparent 1px 28px);
+  }
+  .shield {
+    background: var(--background);
+  }
+  /* Display surface — near-black instrument panel. The one poster moment.
+     Same fill in both themes: an instrument screen does not change with the
+     room lights. */
+  .surface-display {
+    background: var(--loud);
+    color: var(--loud-text);
+    --gridline: rgba(230, 232, 238, 0.09);
+  }
+  .surface-display .shield {
+    background: var(--loud);
+  }
+
   /* ── Table horizontal-overflow affordance ────────────────
      macOS hides overlay scrollbars, so a table wider than its wrapper
      dropped whole columns SILENTLY: at 390 the wrapper is 308px and the
