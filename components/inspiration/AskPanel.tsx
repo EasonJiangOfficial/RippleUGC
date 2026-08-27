@@ -343,6 +343,16 @@ export function AskPanel({
   const [suggestionNiches, setSuggestionNiches] = useState<{ name: string }[]>(
     [],
   );
+  /**
+   * `campaignId -> name`, for `AskProposalCard`'s summary block. Derived from
+   * the list ALREADY fetched above rather than fetched again: the confirm card
+   * must NAME the deal before the click, and the proposal blob carries only an
+   * id. Empty until that fetch answers, which the card reports honestly.
+   */
+  const campaignNames = useMemo(
+    () => Object.fromEntries(suggestionCampaigns.map((c) => [c.id, c.name])),
+    [suggestionCampaigns],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -1247,7 +1257,10 @@ export function AskPanel({
                             citations={turn.citations ?? []}
                           />
                           {turn.proposalId && (
-                            <AskProposalCard proposalId={turn.proposalId} />
+                            <AskProposalCard
+                              proposalId={turn.proposalId}
+                              campaignNames={campaignNames}
+                            />
                           )}
                           {turn.helpRouted &&
                             turn.sourceQuestion &&
@@ -1366,6 +1379,7 @@ export function AskPanel({
         input={input}
         suggestions={suggestions}
         actionSuggestions={actionSuggestions}
+        campaignNames={campaignNames}
         access={access}
         busy={busy}
         canEscalate={canResearch && !busy}

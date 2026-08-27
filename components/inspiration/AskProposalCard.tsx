@@ -60,6 +60,39 @@
  * "0 credits now" above the button. Main has no per-row charge and credits are
  * permanently forbidden here, so the affordance is DELETED rather than blanked
  * — a zeroed price still teaches a creator that a price exists.
+ *
+ * ═══ THE SUMMARY BLOCK — WHAT THE PRESS DOES, ABOVE THE BUTTON ══════════════
+ * Restored from V2 (2026-08-26) after the catch-up merge took production's
+ * simpler layout wholesale. Two rows, and BOTH are read off the values this
+ * card will actually send:
+ *
+ *   • Campaign — `data.campaignId`, the id the confirm body carries, NAMED via
+ *     the `campaignNames` map the panel already holds. An id the panel cannot
+ *     name is reported as exactly that; the card never prints a raw id and
+ *     never guesses a name.
+ *   • Schedule — the span of the `scheduledAt` instants of the TICKED rows.
+ *     Not a promise: those instants were computed server-side at proposal time
+ *     and are posted back verbatim, so this line cannot drift from the door.
+ *
+ * ⛔ V2's THIRD ROW — `Stage` — IS DELIBERATELY NOT HERE. See the ruling in
+ * `docs`-free form, because it is short: V2's row existed to carry ONE
+ * sentence, that a `POSTED` proposal goes in as already published and cannot be
+ * undone. Main has no such permanence and no such path.
+ *   1. Nothing sets a phase: `worker/inspiration-ask.ts` imports
+ *      `normalizeProposalPhase` and never calls it; its `createAskProposal`
+ *      call passes no `phase`.
+ *   2. Nothing serves one: `GET /api/inspiration/ask/proposal/[id]` does not
+ *      echo `proposal.phase`.
+ *   3. Nothing writes one: `POST /api/posts/batch-plan` hardcodes
+ *      `creativePhase: "NOT_STARTED"` and has no `creativePhase` field on its
+ *      body. V2's `phaseRow` — the helper that made `POSTED` mint
+ *      `status: "PUBLISHED"` — does not exist here.
+ *   4. And on main `POSTED` is NOT permanent anyway: `PATCH /api/posts/[id]`
+ *      writes `creativePhase` alone and never touches `status`, so the planner
+ *      moves a row in and out of Posted in a click.
+ * A Stage row would therefore render "Not started" for every proposal that can
+ * exist, and its warning sentence would be false. It is a lie, not a feature,
+ * until the write path carries a phase again.
  */
 
 import { useCallback, useEffect, useState } from "react";
@@ -194,7 +227,56 @@ function formatSlot(iso: string): string {
   });
 }
 
-export function AskProposalCard({ proposalId }: { proposalId: string }) {
+/**
+ * Which UGC deal the rows land in.
+ *
+ * ⛳ A DEAL THE PANEL CANNOT NAME IS SAID PLAINLY. The creator learns a deal IS
+ * involved and the card does not invent which one — and a raw cuid is never
+ * shown, because an id on a confirm card is a question, not an answer.
+ */
+export function campaignLabel(
+  campaignId: string | null,
+  names: Readonly<Record<string, string>> | undefined,
+): string {
+  if (!campaignId) return "Not tied to a UGC deal";
+  return names?.[campaignId] ?? "One of your UGC deals";
+}
+
+/**
+ * The Schedule row's value — the span of the slots the press will send.
+ *
+ * ⛳ DERIVED FROM THE INSTANTS THEMSELVES, never from a cadence description.
+ * The server computed these at proposal time and the confirm body posts them
+ * back unchanged, so the only way this line can be wrong is if the rows are.
+ * Follows the tick boxes, because the tick boxes are what decide the batch.
+ */
+export function scheduleSummary(items: readonly ProposalItem[]): string {
+  const slots = items
+    .map((i) => i.scheduledAt)
+    .filter((s) => !Number.isNaN(new Date(s).getTime()))
+    .sort();
+  if (slots.length === 0) return "No rows selected";
+  const first = formatSlot(slots[0]!);
+  if (slots.length === 1) return first;
+  return `${first} – ${formatSlot(slots[slots.length - 1]!)}`;
+}
+
+export interface AskProposalCardProps {
+  /** The opaque id the agent handed back. The card fetches everything else. */
+  proposalId: string;
+  /**
+   * `campaignId -> display name`, built by the panel from the `/api/campaigns`
+   * list it already fetched for its suggestion chips. A MAP rather than a
+   * resolved name because the panel does not learn which deal is involved until
+   * this card's own fetch answers. A miss is said plainly — see `campaignLabel`.
+   */
+  campaignNames?: Readonly<Record<string, string>>;
+}
+
+export function AskProposalCard({
+  proposalId,
+  campaignNames,
+}: AskProposalCardProps) {
   const [data, setData] = useState<ProposalResponse | null>(null);
   const [loading, setLoading] = useState(true);
   /** A dead proposal, or a refusal from the write door. ONE sentence, always. */
@@ -575,6 +657,25 @@ export function AskProposalCard({ proposalId }: { proposalId: string }) {
         <Sparkles className="h-4 w-4 text-themed-dim" aria-hidden />
         Add {count} {count === 1 ? "row" : "rows"} to your planner
       </p>
+
+      {/* ⛳ WHAT THE PRESS DOES, ABOVE THE BUTTON AND NEVER BEHIND A TOGGLE.
+          A two-column GRID rather than a stack of flex rows: at 390px the
+          schedule value wraps, and with flex rows the continuation line hangs
+          under the LABEL instead of under its own value. A fixed label column
+          keeps every value on one left edge. */}
+      <dl
+        data-testid="ask-proposal-summary"
+        className="mt-2.5 grid grid-cols-[4.5rem_1fr] gap-x-3 gap-y-1 text-xs leading-relaxed"
+      >
+        <dt className="text-themed-dim">UGC deal</dt>
+        <dd className="text-themed" data-testid="ask-proposal-campaign">
+          {campaignLabel(data.campaignId, campaignNames)}
+        </dd>
+        <dt className="text-themed-dim">Schedule</dt>
+        <dd className="text-themed" data-testid="ask-proposal-schedule">
+          {scheduleSummary(data.items.filter((i) => selected.has(i.ref)))}
+        </dd>
+      </dl>
 
       <ul className="mt-3 space-y-2">
         {data.items.map((item) => {

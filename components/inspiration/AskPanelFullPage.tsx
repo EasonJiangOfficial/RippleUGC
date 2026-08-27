@@ -55,6 +55,12 @@ export interface AskPanelFullPageProps {
    */
   actionSuggestions: AskSuggestion[];
   /**
+   * `campaignId -> name`, owned by AskPanel and passed down exactly like
+   * `suggestions`: one fetch, both surfaces. Feeds `AskProposalCard`'s summary
+   * block so the confirm card can NAME the deal instead of showing an id.
+   */
+  campaignNames?: Readonly<Record<string, string>>;
+  /**
    * Which of the two tiers this creator is on. Drives every difference between
    * the full Ripple agent and the help-only one — and the help-only one is
    * GREYED WITH A REASON AND A WAY OUT, never hidden.
@@ -202,6 +208,7 @@ export function AskPanelFullPage({
   input,
   suggestions,
   actionSuggestions,
+  campaignNames,
   access,
   busy,
   canEscalate,
@@ -539,7 +546,10 @@ export function AskPanelFullPage({
                               citations={turn.citations ?? []}
                             />
                             {turn.proposalId && (
-                              <AskProposalCard proposalId={turn.proposalId} />
+                              <AskProposalCard
+                                proposalId={turn.proposalId}
+                                campaignNames={campaignNames}
+                              />
                             )}
                             {turn.helpRouted &&
                               turn.sourceQuestion &&
