@@ -1,0 +1,60 @@
+__tests__/components/BatchPlanPanel.test.tsx(92,45): error TS2353: Object literal may only specify known properties, and 'fulfilment' does not exist in type 'BatchPlanCampaign'.
+__tests__/components/BatchPlanPanel.test.tsx(280,19): error TS2353: Object literal may only specify known properties, and 'allowance' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(291,19): error TS2353: Object literal may only specify known properties, and 'allowance' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(300,19): error TS2353: Object literal may only specify known properties, and 'allowance' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(429,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(442,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(456,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(471,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(494,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(513,7): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(537,7): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(551,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(564,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(602,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(635,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(669,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(693,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(720,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(744,7): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(764,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(787,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(813,7): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(906,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(961,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(983,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+app/api/admin/__tests__/route-patch-has-no-drive-backfill.test.ts(215,9): error TS2554: Expected 1 arguments, but got 2.
+app/api/admin/__tests__/route-patch-has-no-drive-backfill.test.ts(226,9): error TS2554: Expected 1 arguments, but got 2.
+app/api/community/courses/__tests__/editor-course-access.test.ts(233,11): error TS2554: Expected 1 arguments, but got 0.
+app/api/credits/__tests__/balance-route.test.ts(87,7): error TS2322: Type '"FREE" | "LITE" | "ULTRA"' is not assignable to type 'Plan | null'.
+  Type '"ULTRA"' is not assignable to type 'Plan | null'.
+app/api/credits/__tests__/balance-route.test.ts(128,7): error TS2322: Type '"ADMIN" | "FREE" | "LITE" | "ULTRA"' is not assignable to type 'Plan | null'.
+  Type '"ULTRA"' is not assignable to type 'Plan | null'.
+app/api/editor/orgs/[orgId]/apply/route.ts(43,7): error TS2554: Expected 1 arguments, but got 3.
+app/api/inspiration/ask/proposal/[id]/route.ts(89,11): error TS2339: Property 'proposal' does not exist on type '{ status: "pending"; proposal: AskProposal; } | { status: "applying"; } | { status: "applied"; summary: AskProposalSummary; }'.
+app/api/inspiration/ask/proposal/[id]/route.ts(108,42): error TS7006: Parameter 'i' implicitly has an 'any' type.
+app/api/inspiration/ask/proposal/[id]/route.ts(128,7): error TS2322: Type 'DailyPostAllowance' is not assignable to type 'number'.
+app/api/inspiration/ask/proposal/[id]/route.ts(131,25): error TS7006: Parameter 'i' implicitly has an 'any' type.
+app/api/posts/batch-plan/route.ts(283,11): error TS2322: Type 'DailyPostAllowance | null' is not assignable to type 'number | null'.
+  Type 'DailyPostAllowance' is not assignable to type 'number'.
+app/api/stripe/checkout/route.ts(145,7): error TS2367: This comparison appears to be unintentional because the types '"FREE" | "LITE" | "PRO" | "MAX"' and '"ADMIN"' have no overlap.
+app/api/va/creators/[id]/stats/route.ts(35,5): error TS2554: Expected 2 arguments, but got 1.
+app/review/harness/dossier/real-data.ts(28,7): error TS2741: Property 'approveSpendsCredits' is missing in type '{ status: "PENDING"; availableActions: ("DENY" | "FEEDBACK" | "APPROVE")[]; campaignName: string; creatorName: string; caption: string; hashtags: string[]; platforms: string[]; scheduledAt: string; ... 4 more ...; reference: null; }' but required in type 'PublicReviewView'.
+app/review/harness/dossier/real-data.ts(56,7): error TS2741: Property 'approveSpendsCredits' is missing in type '{ status: "PENDING"; availableActions: ("DENY" | "FEEDBACK" | "APPROVE")[]; campaignName: string; creatorName: string; caption: string; hashtags: string[]; platforms: string[]; scheduledAt: string; ... 4 more ...; reference: { ...; }; }' but required in type 'PublicReviewView'.
+components/alerts/AlertNotificationStrip.tsx(45,7): error TS2367: This comparison appears to be unintentional because the types '"creator" | "campaign"' and '"va"' have no overlap.
+components/alerts/AlertNotificationStrip.tsx(45,40): error TS2339: Property 'vaName' does not exist on type 'never'.
+components/posts/composer/__tests__/lite-editing-greyed-out.test.tsx(180,18): error TS2345: Argument of type '"assets"' is not assignable to parameter of type 'ComposerStepId'.
+components/posts/composer/NewVideoComposer.tsx(2795,9): error TS2367: This comparison appears to be unintentional because the types 'ComposerStepId' and '"assets"' have no overlap.
+components/posts/composer/NewVideoComposer.tsx(3857,12): error TS2367: This comparison appears to be unintentional because the types 'ComposerStepId' and '"assets"' have no overlap.
+e2e/visual/capture.ts(2932,15): error TS2304: Cannot find name 'bg'.
+e2e/visual/fixtures/public-review.ts(85,3): error TS2322: Type '{ status: PublicReviewStatus; availableActions: readonly ReviewAction[]; campaignName: string | null; caption: string; ... 9 more ...; approveSpendsCredits?: boolean | undefined; }' is not assignable to type 'PublicReviewView'.
+  Types of property 'approveSpendsCredits' are incompatible.
+    Type 'boolean | undefined' is not assignable to type 'boolean'.
+      Type 'undefined' is not assignable to type 'boolean'.
+e2e/visual/harness-components/AskProposalCardStates.tsx(186,42): error TS2322: Type '{ proposalId: "expired" | "pending" | "applying" | "partial" | "pending-scheduled" | "pending-posted" | "applied-fresh" | "applied-replay" | "failed-permanent" | "failed-transient"; campaignNames: { ...; }; }' is not assignable to type 'IntrinsicAttributes & { proposalId: string; }'.
+  Property 'campaignNames' does not exist on type 'IntrinsicAttributes & { proposalId: string; }'.
+e2e/visual/harness-components/BatchPlanHarness.tsx(578,11): error TS2322: Type '{ campaigns: { id: string; name: string; }[]; allowance: { limit: number | null; remaining: number | null; } | null; editGate: { planEligible: boolean; creditMetered: boolean; balanceCredits: number; requiredCredits: number; accountStatus: "ACTIVE" | ... 1 more ... | null; trialEditsRemaining: number | null; } | nul...' is not assignable to type 'IntrinsicAttributes & BatchPlanPanelProps'.
+  Property 'allowance' does not exist on type 'IntrinsicAttributes & BatchPlanPanelProps'.
+scripts/backfill-credit-cycle-cutover.ts(105,7): error TS2561: Object literal may only specify known properties, but 'creditAccount' does not exist in type 'UserSelect<DefaultArgs>'. Did you mean to write 'creditAccounts'?
+scripts/backfill-credit-cycle-cutover.ts(134,11): error TS2339: Property 'creditAccount' does not exist on type '{ role: AccountRole; isCreatorEnabled: boolean; orgType: OrgType; isCoachingAccount: boolean; name: string | null; adminRole: UserRole; image: string | null; ... 93 more ...; brandId: string | null; }'.
+scripts/backfill-credit-cycle-cutover.ts(140,67): error TS2339: Property 'creditAccount' does not exist on type '{ role: AccountRole; isCreatorEnabled: boolean; orgType: OrgType; isCoachingAccount: boolean; name: string | null; adminRole: UserRole; image: string | null; ... 93 more ...; brandId: string | null; }'.

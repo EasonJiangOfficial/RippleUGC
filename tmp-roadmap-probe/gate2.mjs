@@ -1,0 +1,17 @@
+import { chromium } from "playwright";
+const b = await chromium.launch({ executablePath: "/Applications/Chromium.app/Contents/MacOS/Chromium", headless: true });
+const ctx = await b.newContext({ viewport: { width: 1440, height: 1400 }, storageState: "tmp-roadmap-probe/admin.json" });
+const p = await ctx.newPage();
+p.on("pageerror", (e) => console.log("PERR:", String(e).slice(0,400)));
+await p.goto("http://localhost:3000/admin?tab=creator-roadmap", { waitUntil: "domcontentloaded" });
+await p.waitForTimeout(9000);
+await p.locator('[data-testid="creator-roadmap-gate-/auto-edit"]').getByLabel("Gate Editing behind campaign").uncheck();
+const insp = p.locator('[data-testid="creator-roadmap-gate-/inspiration"]');
+await insp.getByLabel("Gate Inspiration behind plan").uncheck();
+await p.waitForTimeout(800);
+console.log("inspiration row:", (await insp.innerText()).replace(/\n+/g,"|"));
+const v = p.locator('[data-testid="creator-roadmap-gate-violations"]');
+console.log("violations:", await v.count() ? await v.innerText() : "none");
+await p.getByRole("button", { name: /Save roadmap/i }).click();
+await p.waitForTimeout(5000);
+await b.close();

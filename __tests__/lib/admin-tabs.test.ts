@@ -13,6 +13,8 @@
  *   - Switching to any other tab → URL gets `?tab=<slug>`
  *   - Other existing query params are preserved across tab switches
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import {
   ADMIN_TABS,
@@ -31,21 +33,27 @@ describe("ADMIN_TABS allowlist", () => {
   });
 
   it("contains every tab currently rendered by AdminPage", () => {
-    // Tied to app/admin/page.tsx — if a tab is added there, it must be added
-    // here too. Keeping this assertion explicit catches drift.
-    const expected = [
-      "stats",
-      "manage",
-      "campaigns",
-      "settings",
-      "referrals",
-      "costs",
-      "inspiration-content",
-      "portfolio-builder",
-      "system-health",
-    ];
-    for (const slug of expected) {
-      expect(ADMIN_TABS).toContain(slug);
+    // READ FROM THE SOURCE, not from a list copied out of it. This used to be a
+    // hand-maintained array, and a hand-maintained array cannot fail on drift:
+    // the v2/catchup merge dropped FIVE slugs from ADMIN_TABS (editors,
+    // editor-course, editor-roadmap, creator-roadmap, editor-resources) and
+    // this assertion stayed green because none of them were spelled here.
+    //
+    // The effect of a missing slug is total and silent: `resolveAdminTab`
+    // refuses the unknown `?tab=` value, `useAdminTab` strips it back out of the
+    // URL, and the tab renders "stats" forever. The button is visible and does
+    // nothing.
+    const source = readFileSync(
+      join(process.cwd(), "app/admin/page.tsx"),
+      "utf8",
+    );
+    // Every `{ id: "<slug>", ...` in the navItems table. The array is declared
+    // in one place and every entry starts with its id, so this catches an added
+    // tab without needing to parse TSX.
+    const rendered = [...source.matchAll(/\{\s*id:\s*"([a-z0-9-]+)"/g)].map((m) => m[1]);
+    expect(rendered.length).toBeGreaterThan(10);
+    for (const slug of rendered) {
+      expect(ADMIN_TABS, `app/admin/page.tsx renders a "${slug}" tab`).toContain(slug);
     }
   });
 

@@ -1,0 +1,15 @@
+import { chromium } from "playwright";
+const b = await chromium.launch({ executablePath: "/Applications/Chromium.app/Contents/MacOS/Chromium", headless: true });
+const ctx = await b.newContext({ viewport: { width: 1440, height: 1400 }, storageState: "tmp-roadmap-probe/admin.json" });
+const p = await ctx.newPage();
+p.on("console", (m) => { if (m.type() === "error") console.log("CERR:", m.text().slice(0,200)); });
+p.on("pageerror", (e) => console.log("PERR:", String(e).slice(0,600)));
+p.on("response", (r) => { if (r.url().includes("/api/") && r.status() >= 400) console.log("HTTP", r.status(), r.url()); });
+await p.goto("http://localhost:3000/admin", { waitUntil: "domcontentloaded" });
+await p.waitForTimeout(7000);
+await p.getByText("Creator Roadmap", { exact: true }).first().click();
+await p.waitForTimeout(8000);
+console.log("---- TEXT ----");
+console.log((await p.locator("body").innerText()).slice(0, 6000));
+await p.screenshot({ path: "tmp-roadmap-probe/creator-tab.png", fullPage: true });
+await b.close();

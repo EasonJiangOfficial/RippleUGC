@@ -228,13 +228,14 @@ function candidateWhere(_now: Date) {
   return {
     OR: [
       { plan: { in: [...CREDIT_METERED_PLANS] } },
-      // ⚠️ `creditAccounts: { some: {} }`, not `creditAccount: { isNot: null }`.
-      // This object is not type-checked against Prisma's input (it is built and
-      // returned untyped), so the singular form did not fail the build — it
-      // would have thrown "Unknown argument `creditAccount`" at QUERY time, on
-      // the money job. `CreditAccount.userId` is `@unique`, so `some` matches
-      // at most one row and means exactly what the old clause meant.
-      { creditAccounts: { some: {} } },
+      // ⚠️ THIS OBJECT IS NOT TYPE-CHECKED. `candidateWhere` is built and
+      // returned untyped, so a wrong relation name here does NOT fail the
+      // build — it throws "Unknown argument" at QUERY time, on the credit-cycle
+      // money job, in production. That is exactly what a merge briefly caused:
+      // the User side of this relation was mis-declared as a LIST, and nothing
+      // caught it until someone read the schema. If you rename or reshape
+      // `User.creditAccount`, grep here by hand; the compiler will not help you.
+      { creditAccount: { isNot: null } },
     ],
   };
 }

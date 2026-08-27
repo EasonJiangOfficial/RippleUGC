@@ -1,0 +1,55 @@
+ FAIL  __tests__/components/creator-editor-roster-mounted.test.ts > CreatorEditorRoster is mounted on creator settings > CreatorSettingsSections imports and renders CreatorEditorRoster
+ FAIL  __tests__/components/CreatorsPageHeadings.component.test.tsx > Creators pages · one heading per band, the SAME bands on both lenses > 'brand' re-titles the band when the view flips, and still says it once
+ FAIL  __tests__/components/CreatorsPageHeadings.component.test.tsx > Creators pages · one heading per band, the SAME bands on both lenses > 'brand' says each heading exactly ONCE — no band announced twice
+ FAIL  __tests__/components/CreatorsPageHeadings.component.test.tsx > Creators pages · one heading per band, the SAME bands on both lenses > the tracker view's outline is identical on both lenses too
+ FAIL  __tests__/components/CreatorsPageHeadings.component.test.tsx > Creators pages · one heading per band, the SAME bands on both lenses > the two lenses render the IDENTICAL heading outline
+ FAIL  __tests__/components/CreatorsPageHeadings.component.test.tsx > Creators pages · the invite surface owns its title, once > 'brand' mounts the REAL shared invite card and heads it once
+ FAIL  __tests__/components/CreatorsPageHeadings.component.test.tsx > Creators pages · the invite surface owns its title, once > the card's title element is INSIDE the card, not a page wrapper
+ FAIL  __tests__/components/CreatorsPageHeadings.component.test.tsx > Creators pages · the KPI band, money aside > 'brand' puts the band ABOVE the invite surface and the roster band
+ FAIL  __tests__/components/CreatorsPageHeadings.component.test.tsx > Creators pages · the KPI band, money aside > 'brand' renders exactly one KPI band
+ FAIL  __tests__/components/CreatorsPageHeadings.component.test.tsx > Creators pages · the KPI band, money aside > 'community' puts the band ABOVE the invite surface and the roster band
+ FAIL  __tests__/components/CreatorsPageHeadings.component.test.tsx > Creators pages · the KPI band, money aside > 'community' renders exactly one KPI band
+ FAIL  __tests__/components/CreatorsPageHeadings.component.test.tsx > Creators pages · the KPI band, money aside > the community band is MONEY-FREE (CR-8)
+ FAIL  __tests__/components/CreatorsPageHeadings.component.test.tsx > Creators pages · the KPI band, money aside > the shared tiles carry the same FIGURES on both lenses
+ FAIL  __tests__/components/CreatorsPageHeadings.component.test.tsx > Creators pages · the KPI band, money aside > the two bands differ by EXACTLY the money tile
+ FAIL  __tests__/components/CreatorsRosterParity.component.test.tsx > Creator-roster parity · both PAGES render the same roster, money aside > keeps EVERY affordance both sides shipped before the merge, on both sides
+ FAIL  __tests__/components/CreatorsRosterParity.component.test.tsx > Creator-roster parity · ONE roster component, rendered by both pages > app/brand/creators/page.tsx mounts the SHARED page bands, not forks
+ FAIL  __tests__/components/CreatorsRosterParity.component.test.tsx > Creator-roster parity · ONE roster component, rendered by both pages > app/community/creators/page.tsx mounts the SHARED page bands, not forks
+ FAIL  __tests__/components/CreatorsRosterParity.component.test.tsx > Creator-roster parity · ONE roster component, rendered by both pages > the shared band header is the ONE site that mounts the view toggle
+ FAIL  __tests__/components/posts-create-tabs.component.test.tsx > Auto Poster · situational empty states > an account with NO campaignId does not satisfy the gate — warns, but does not hide the composer
+ FAIL  __tests__/components/posts-create-tabs.component.test.tsx > Auto Poster · situational empty states > an ESTABLISHED creator who loses their last account keeps the Planner
+ FAIL  app/api/admin/__tests__/route-patch-comp-preserves-stripe.test.ts > D-7 — comping a PAYING customer is refused, not silently applied > 409s on plan=LITE and writes NOTHING
+ FAIL  app/api/admin/__tests__/route-patch-has-no-drive-backfill.test.ts > the remediation is still wired — on the roster-delete path > DELETE /api/admin/ultra/va-assignments calls demoteUltraDriveFolders
+ FAIL  components/layout/__tests__/sidebar-billing-menu.test.tsx > Sidebar · Billing lives in the account dropdown > matches the existing Settings item: same element, classes and placement
+ FAIL  components/layout/__tests__/sidebar-billing-menu.test.tsx > Sidebar · Billing lives in the account dropdown > renders a Billing link to /billing once the name is clicked
+ FAIL  components/layout/__tests__/sidebar-combined-nav.test.tsx > Sidebar · combined nav — BRAND owner > announces the permanent MAX plan when the add placed it (owner directive)
+ FAIL  components/layout/__tests__/sidebar-editing-nav.test.tsx > Sidebar · the Editing destination exists (owner 2026-08-14) > keeps Editing visible for a FREE (normal-only) creator but greys it and blocks navigation
+ FAIL  components/layout/__tests__/sidebar-editing-nav.test.tsx > Sidebar · the Editing destination exists (owner 2026-08-14) > keeps Editing visible for a LITE (normal-only) creator but greys it and blocks navigation
+ FAIL  components/layout/__tests__/sidebar-editing-nav.test.tsx > Sidebar · the Editing destination exists (owner 2026-08-14) > lets a MAX creator click through to /auto-edit
+ FAIL  components/layout/__tests__/sidebar-editing-nav.test.tsx > Sidebar · the Editing destination exists (owner 2026-08-14) > lets a PRO creator click through to /auto-edit
+ FAIL  components/layout/__tests__/sidebar-editing-nav.test.tsx > Sidebar · the Editing destination exists (owner 2026-08-14) > never points the nav at the /editing redirect for a MAX creator
+ FAIL  components/layout/__tests__/sidebar-editing-nav.test.tsx > Sidebar · the Editing destination exists (owner 2026-08-14) > never points the nav at the /editing redirect for a PRO creator
+ FAIL  components/layout/__tests__/sidebar-editing-nav.test.tsx > Sidebar · the Editing destination exists (owner 2026-08-14) > orders Editing inside the creator group, after Inspiration
+ FAIL  components/layout/__tests__/sidebar-editing-nav.test.tsx > Sidebar · the Editing destination exists (owner 2026-08-14) > renders a clickable Editing nav item for a MAX creator
+ FAIL  components/layout/__tests__/sidebar-editing-nav.test.tsx > Sidebar · the Editing destination exists (owner 2026-08-14) > renders a clickable Editing nav item for a PRO creator
+ FAIL  components/layout/__tests__/sidebar-editing-nav.test.tsx > Sidebar source · the nav table names /auto-edit, never /editing > carries the /auto-edit href
+ FAIL  components/layout/__tests__/sidebar-editing-nav.test.tsx > Sidebar source · the nav table names /auto-edit, never /editing > does not mark the Editing item proOnly (the trial keeps its editing)
+ FAIL  components/layout/__tests__/sidebar-editing-nav.test.tsx > Sidebar source · the nav table names /auto-edit, never /editing > has no /editing href
+ FAIL  components/layout/__tests__/sidebar-onboarding-lock.test.tsx > Sidebar · onboarding-locked items are RENDERED, not absent > Analytics is present, greyed, and href-neutralized when /dashboard is incomplete
+ FAIL  components/layout/__tests__/sidebar-onboarding-lock.test.tsx > Sidebar · onboarding-locked items are RENDERED, not absent > Finances is present, greyed, and href-neutralized when /finances is incomplete
+ FAIL  components/layout/__tests__/sidebar-onboarding-lock.test.tsx > Sidebar · onboarding-locked items are RENDERED, not absent > Portfolio is present, greyed, and href-neutralized when /dashboard/portfolio is incomplete
+ FAIL  components/layout/__tests__/sidebar-support-menu.test.tsx > Sidebar · Support lives in the account dropdown > matches the existing Settings item: same element, classes and placement
+ FAIL  components/layout/__tests__/sidebar-support-menu.test.tsx > Sidebar · Support lives in the account dropdown > renders a Support link to /support once the name is clicked
+ FAIL  components/layout/__tests__/sidebar-type-scale.test.ts > siblings in the nav list agree > the Add-creator control shares the nav items' rhythm, collapsed
+ FAIL  components/layout/__tests__/sidebar-type-scale.test.ts > siblings in the nav list agree > the Add-creator control shares the nav items' rhythm, expanded
+ FAIL  components/layout/__tests__/sidebar-type-scale.test.ts > siblings in the nav list agree > the Add-creator control shares the nav items' type step
+ FAIL  components/layout/__tests__/sidebar-type-scale.test.ts > sidebar nav items sit at the body step, on the scale > uses `text-body`, not an off-scale raw px size
+ FAIL  components/layout/__tests__/sidebar-type-scale.test.ts > sidebar section label is a quiet micro-caps LABEL, not a heading > uses the micro step and caps
+ FAIL  components/layout/__tests__/sidebar-type-scale.test.ts > the collapsed rail's glyphs fit their 64px column > every nav glyph in the rail is the same size — one coherent set
+ FAIL  components/layout/__tests__/sidebar-type-scale.test.ts > the collapsed rail's glyphs fit their 64px column > nav icons are 18px, not the 26px that filled the rail
+ FAIL  components/layout/__tests__/sidebar-upgrade-entry.test.tsx > Sidebar · upgrade entry > links to the real pricing destination, not a new route
+ FAIL  components/layout/__tests__/sidebar-upgrade-entry.test.tsx > Sidebar · upgrade entry > shows it to a FREE creator (pre-migration rows, and coaching accounts)
+ FAIL  components/layout/__tests__/sidebar-upgrade-entry.test.tsx > Sidebar · upgrade entry > shows it to a LITE creator, and names the plan they are on
+ FAIL  components/layout/__tests__/sidebar-upgrade-entry.test.tsx > Sidebar · upgrade entry > shows it to a PRO creator — PRO → MAX is a real upgrade
+ FAIL  components/layout/__tests__/WorkspaceShell.mobile-badge.component.test.tsx > WorkspaceShell — mobileBadge reaches the mobile top bar > editor-shaped call (mobileBadge passed) renders it in the mobile bar
+ FAIL  components/layout/__tests__/WorkspaceShell.mobile-badge.component.test.tsx > WorkspaceShell — mobileBadge reaches the mobile top bar > VA-shaped call (no mobileBadge) leaves the mobile bar exactly as before
