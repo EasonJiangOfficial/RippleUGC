@@ -56,6 +56,20 @@ export interface FakeBatchOperationDelegate {
     where: UniqueWhere;
     data: Record<string, unknown>;
   }): Promise<FakeBatchOperationRow>;
+  /**
+   * The route's already-claimed pre-pass: `(userId, flow, batchRunId)` plus
+   * `ref: { in: [...] }`. Filters over the same rows `create` wrote, so a claim
+   * this fake accepted is a claim this fake reports.
+   */
+  findMany(args: {
+    where: {
+      userId: string;
+      flow: string;
+      batchRunId: string;
+      ref?: { in: string[] };
+    };
+    select?: Record<string, unknown>;
+  }): Promise<FakeBatchOperationRow[]>;
   clear(): void;
 }
 
@@ -99,6 +113,18 @@ export function createFakeBatchOperationDelegate(): FakeBatchOperationDelegate {
     async findUnique({ where }) {
       const row = byKey.get(keyOf(where.userId_flow_batchRunId_ref));
       return row ? { ...row } : null;
+    },
+    async findMany({ where }) {
+      const wanted = where.ref?.in;
+      return rows
+        .filter(
+          (r) =>
+            r.userId === where.userId &&
+            r.flow === where.flow &&
+            r.batchRunId === where.batchRunId &&
+            (wanted === undefined || wanted.includes(r.ref)),
+        )
+        .map((r) => ({ ...r }));
     },
     async update({ where, data }) {
       const row = byKey.get(keyOf(where.userId_flow_batchRunId_ref));

@@ -123,18 +123,33 @@ vi.mock("@/lib/prisma", async () => {
           ? store.trialPostsPublished
           : store.trialPostsInFlight;
       }),
+      // Production writes the row and its `BatchOperation` claim as ONE nested
+      // create inside a single transaction, so the fake has to honour the
+      // nested write too — otherwise a replay is never recorded and the
+      // idempotency half of this suite asserts nothing.
       create: vi.fn(async ({ data }: any) => {
-        const row = { id: `row-${++store.seq}`, ...data };
+        const { batchOperations, ...rest } = data ?? {};
+        const row = { id: `row-${++store.seq}`, ...rest };
         store.rows.push(row);
+        if (batchOperations?.create) {
+          await batchOps.current.create({
+            data: { ...batchOperations.create, postId: row.id },
+          });
+        }
         return row;
       }),
     },
     batchOperation: batchOps.current,
   };
-  prismaStub.$transaction = async (fn: (tx: unknown) => unknown) => {
+  // Production calls the ARRAY form (`$transaction([...promises])`) for the
+  // batch insert and the callback form elsewhere; both roll the whole batch
+  // back on a throw, which is the property this suite leans on.
+  prismaStub.$transaction = async (arg: unknown) => {
     const mark = store.rows.length;
     try {
-      return await fn(prismaStub);
+      return Array.isArray(arg)
+        ? await Promise.all(arg)
+        : await (arg as (tx: unknown) => unknown)(prismaStub);
     } catch (err) {
       store.rows.length = mark;
       throw err;
@@ -156,10 +171,19 @@ const TRIALING_USER = {
   brandId: null,
 };
 
+/**
+ * The run id every request in this file claims under. Production makes
+ * `batchRunId` REQUIRED (V2 let it default to a degraded `(userId, ref)`
+ * identity); the trial budget is the subject here, so the envelope just has to
+ * be a valid one, and the replay test seeds its `BatchOperation` rows under
+ * this same id so they are found.
+ */
+const BATCH_RUN_ID = "run-u05";
+
 function planReq(body: Record<string, unknown>) {
   return new NextRequest("https://t/api/posts/batch-plan", {
     method: "POST",
-    body: JSON.stringify(body),
+    body: JSON.stringify({ batchRunId: BATCH_RUN_ID, ...body }),
   });
 }
 
@@ -209,7 +233,7 @@ describe("POST /api/posts/batch-plan — the trial's 5-post budget", () => {
 
     const res = await route.POST(planReq({ items: fiftyVideoedItems() }));
 
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(201); // 201 Created — the route's settled contract
     const body = await res.json();
     const planned = body.outcomes.filter(
       (o: { status: string }) => o.status === "planned",
@@ -228,7 +252,7 @@ describe("POST /api/posts/batch-plan — the trial's 5-post budget", () => {
 
     const res = await route.POST(planReq({ items: fiftyVideoedItems() }));
 
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(201); // 201 Created — the route's settled contract
     const body = await res.json();
     expect(
       body.outcomes.filter((o: { status: string }) => o.status === "planned"),
@@ -250,7 +274,7 @@ describe("POST /api/posts/batch-plan — the trial's 5-post budget", () => {
       data: {
         userId: "creator-1",
         flow: "batch-plan",
-        batchRunId: "-",
+        batchRunId: BATCH_RUN_ID,
         ref: "r0",
         postId: "already-0",
       },
@@ -259,7 +283,7 @@ describe("POST /api/posts/batch-plan — the trial's 5-post budget", () => {
       data: {
         userId: "creator-1",
         flow: "batch-plan",
-        batchRunId: "-",
+        batchRunId: BATCH_RUN_ID,
         ref: "r1",
         postId: "already-1",
       },
@@ -267,7 +291,7 @@ describe("POST /api/posts/batch-plan — the trial's 5-post budget", () => {
 
     const res = await route.POST(planReq({ items: fiftyVideoedItems() }));
 
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(201); // 201 Created — the route's settled contract
     const body = await res.json();
     const planned = body.outcomes.filter(
       (o: { status: string }) => o.status === "planned",
@@ -312,7 +336,7 @@ describe("POST /api/posts/batch-plan — the trial's 5-post budget", () => {
       }),
     );
 
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(201); // 201 Created — the route's settled contract
     expect(store.rows).toHaveLength(2);
     expect(store.rows.every((r) => !r.videoId)).toBe(true);
   });

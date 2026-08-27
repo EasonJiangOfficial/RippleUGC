@@ -68,7 +68,18 @@ vi.mock("@/lib/session", () => ({
 }));
 vi.mock("@/lib/plan", () => ({
   requireMaxUser: vi.fn(async () => ({ userId: OWNER, error: null })),
-  remainingPostsToday: vi.fn(async () => null),
+  // The proposal read door is gated on the SOFTWARE-feature predicate, not
+  // `requireMaxUser` — the research agent is a LITE feature.
+  requireSoftwareFeatureUser: vi.fn(async () => ({ userId: OWNER, error: null })),
+  // Production turned the daily allowance into an object read through
+  // `batchGateRemaining`; `null` here means "no cap", which is what this test
+  // wants — the cap is not the property under test.
+  remainingPostsToday: vi.fn(async () => ({
+    limit: Infinity,
+    usedToday: 0,
+    remaining: Infinity,
+  })),
+  batchGateRemaining: vi.fn(() => null),
 }));
 vi.mock("@/lib/admin/impersonation", () => ({
   guardAdminImpersonation: vi.fn(async () => null),
