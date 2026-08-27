@@ -27,6 +27,15 @@ vi.mock("@/lib/editor/provisioning", async (importOriginal) => {
 
 import { GET, POST } from "@/app/api/editor/onboarding/route";
 
+/**
+ * These handlers go through `routeHandler` (lib/api/json-boundary.ts), whose
+ * route-facing type requires the `req` Next always passes — so a zero-argument
+ * call is a type error, not a shortcut. None of the verbs exercised here reads
+ * the request, so one shared throwaway is the whole fixture.
+ */
+const anyReq = () => new Request("https://test.local/");
+
+
 beforeEach(() => {
   vi.clearAllMocks();
   h.requireEditor.mockResolvedValue({ userId: "editor-1", error: null });
@@ -36,8 +45,8 @@ beforeEach(() => {
 
 describe("the gate exemption", () => {
   it("BOTH verbs ask requireEditor to skip the onboarding gate", async () => {
-    await GET();
-    await POST();
+    await GET(anyReq());
+    await POST(anyReq());
     for (const call of h.requireEditor.mock.calls) {
       expect(call[0]).toMatchObject({ allowIncompleteOnboarding: true });
     }
@@ -50,15 +59,15 @@ describe("the gate exemption", () => {
       error: NextResponse.json({ error: "Editor access required" }, { status: 403 }),
     });
 
-    expect((await GET()).status).toBe(403);
-    expect((await POST()).status).toBe(403);
+    expect((await GET(anyReq())).status).toBe(403);
+    expect((await POST(anyReq())).status).toBe(403);
     expect(h.completeEditorOnboarding).not.toHaveBeenCalled();
   });
 });
 
 describe("GET", () => {
   it("reports COMPLETE for an editor with no profile (seated the old way)", async () => {
-    const body = await (await GET()).json();
+    const body = await (await GET(anyReq())).json();
     expect(body.complete).toBe(true);
     expect(body.status).toBeNull();
     expect(body.steps.length).toBeGreaterThan(0);
@@ -70,7 +79,7 @@ describe("GET", () => {
       onboardingCompletedAt: null,
     });
 
-    expect((await (await GET()).json()).complete).toBe(false);
+    expect((await (await GET(anyReq())).json()).complete).toBe(false);
   });
 });
 
@@ -79,12 +88,12 @@ describe("POST", () => {
     const stamped = new Date("2026-08-20T10:00:00Z");
     h.completeEditorOnboarding.mockResolvedValue(stamped);
 
-    const body = await (await POST()).json();
+    const body = await (await POST(anyReq())).json();
     expect(h.completeEditorOnboarding).toHaveBeenCalledWith("editor-1");
     expect(body).toMatchObject({ ok: true, complete: true });
   });
 
   it("answers complete for an editor who had nothing to stamp", async () => {
-    expect((await (await POST()).json()).complete).toBe(true);
+    expect((await (await POST(anyReq())).json()).complete).toBe(true);
   });
 });

@@ -17,7 +17,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireEditor, editorOnboardingBlocks } from "@/lib/editor/auth";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { EDITOR_ONBOARDING_STEPS } from "@/app/editor/onboarding/steps";
 import { completeEditorOnboarding } from "@/lib/editor/provisioning";
 
@@ -59,5 +59,5 @@ async function postHandler() {
   return NextResponse.json({ ok: true, complete: true, completedAt });
 }
 
-export const GET = withJsonErrorBoundary("editor/onboarding GET", getHandler);
-export const POST = withJsonErrorBoundary("editor/onboarding POST", postHandler);
+export const GET = routeHandler("editor/onboarding GET", getHandler);
+export const POST = routeHandler("editor/onboarding POST", postHandler);

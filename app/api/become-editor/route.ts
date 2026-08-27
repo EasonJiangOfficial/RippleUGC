@@ -28,7 +28,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { editorApplicationSchema } from "@/lib/editor/application";
 import type { EditorApplicationAnswers } from "@/lib/editor/application";
 import {
@@ -130,5 +130,5 @@ async function postHandler(req: Request) {
   });
 }
 
-export const GET = withJsonErrorBoundary("become-editor GET", getHandler);
-export const POST = withJsonErrorBoundary("become-editor POST", postHandler);
+export const GET = routeHandler("become-editor GET", getHandler);
+export const POST = routeHandler("become-editor POST", postHandler);

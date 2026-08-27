@@ -20,7 +20,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireOrgSession } from "@/lib/brand-auth";
 import { parseOrgKindParam } from "@/lib/org/member-statuses";
-import { parseJsonBody, withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { parseJsonBody, routeHandler } from "@/lib/api/json-boundary";
 import {
   ESCALATION_NOTE_MAX,
   ESCALATION_STATUSES,
@@ -78,7 +78,7 @@ async function patchHandler(req: NextRequest, ctx: Ctx) {
   return NextResponse.json({ escalation });
 }
 
-export const PATCH = withJsonErrorBoundary(
+export const PATCH = routeHandler(
   "org/escalations/[id] PATCH",
   patchHandler,
 );

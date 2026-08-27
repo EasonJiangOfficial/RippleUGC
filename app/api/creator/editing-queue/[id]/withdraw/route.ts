@@ -32,30 +32,13 @@ import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { EDITOR_HOLD_PHASE } from "@/lib/posts/editor-hold";
+import { withdrawRefusal } from "@/lib/editing/withdraw-refusal";
 
 type Params = { params: Promise<{ id: string }> };
 
-/** The reason a row cannot be pulled back, or `null` when it can. */
-export function withdrawRefusal(row: {
-  creativePhase: string;
-  editorState: string;
-  editedVideoId: string | null;
-}): string | null {
-  if (row.editedVideoId) {
-    return "Your editor already sent a cut back. Use it, ask for changes, or keep your original.";
-  }
-  if (row.creativePhase !== EDITOR_HOLD_PHASE) {
-    return "This post is not with your editor.";
-  }
-  if (row.editorState !== "NOT_STARTED") {
-    return "Your editor has already started on this, so it cannot be pulled back.";
-  }
-  return null;
-}
-
-export const POST = withJsonErrorBoundary<Params>(
+export const POST = routeHandler<Params>(
   "creator/editing-queue/withdraw",
   async (_req, { params }) => {
     const { userId, error } = await requireSession();

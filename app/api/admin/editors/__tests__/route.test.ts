@@ -25,6 +25,15 @@ vi.mock("@/lib/editor/provisioning", async (importOriginal) => {
 
 import { GET, POST } from "@/app/api/admin/editors/route";
 
+/**
+ * These handlers go through `routeHandler` (lib/api/json-boundary.ts), whose
+ * route-facing type requires the `req` Next always passes — so a zero-argument
+ * call is a type error, not a shortcut. None of the verbs exercised here reads
+ * the request, so one shared throwaway is the whole fixture.
+ */
+const anyReq = () => new Request("https://test.local/");
+
+
 function post(body: unknown) {
   return new Request("http://localhost/api/admin/editors", {
     method: "POST",
@@ -46,7 +55,7 @@ describe("admin guard", () => {
       error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
     });
 
-    expect((await GET()).status).toBe(403);
+    expect((await GET(anyReq())).status).toBe(403);
     expect((await POST(post({ userId: "u", decision: "APPROVE" }))).status).toBe(403);
     expect(h.reviewEditorApplication).not.toHaveBeenCalled();
   });
@@ -61,7 +70,7 @@ describe("GET", () => {
       { id: "d", status: "PENDING" },
     ]);
 
-    const body = await (await GET()).json();
+    const body = await (await GET(anyReq())).json();
     expect(body.editors.map((e: { id: string }) => e.id)).toEqual([
       "b",
       "d",

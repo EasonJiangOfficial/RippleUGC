@@ -34,7 +34,7 @@ import { NextResponse } from "next/server";
 import { requireEditor } from "@/lib/editor/auth";
 import { prisma } from "@/lib/prisma";
 import { createSignedDownloadUrl } from "@/lib/storage";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -97,7 +97,7 @@ async function getHandler(_req: unknown, { params }: Params) {
   return NextResponse.json({ assets });
 }
 
-export const GET = withJsonErrorBoundary(
+export const GET = routeHandler(
   "editor/posts/[id]/edit-assets GET",
   getHandler,
 );

@@ -25,7 +25,7 @@
  */
 import type { NextRequest } from "next/server";
 import { requireEditor } from "@/lib/editor/auth";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { multipartAbortHandler } from "@/app/api/videos/multipart/abort/handler";
 
 async function handler(req: NextRequest) {
@@ -34,4 +34,4 @@ async function handler(req: NextRequest) {
   return multipartAbortHandler(req);
 }
 
-export const POST = withJsonErrorBoundary("editor/videos/multipart/abort POST", handler);
+export const POST = routeHandler("editor/videos/multipart/abort POST", handler);

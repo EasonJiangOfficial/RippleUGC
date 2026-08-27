@@ -19,7 +19,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   ESCALATION_LIST_SELECT,
   ESCALATION_ORDER_BY,
@@ -72,7 +72,7 @@ async function getHandler(req: NextRequest) {
   });
 }
 
-export const GET = withJsonErrorBoundary(
+export const GET = routeHandler(
   "admin/edit-escalations GET",
   getHandler,
 );

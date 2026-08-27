@@ -34,14 +34,14 @@ import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { createNotification } from "@/lib/notification-service";
 import { resolveEditingPageAccess } from "@/lib/editor/editing-page-access";
 
 /** Seats that can actually make the assignment. */
 const CAN_ASSIGN_ROLES = ["OWNER", "MANAGER", "HEAD_EDITOR"] as const;
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "creator/editing-queue/request-editor",
   async () => {
     const { userId, error } = await requireSession();

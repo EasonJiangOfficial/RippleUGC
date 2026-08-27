@@ -20,7 +20,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireEditor } from "@/lib/editor/auth";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   EDITOR_ORG_APPLICATION_NOTE_MAX,
   applyToOrg,
@@ -63,5 +63,5 @@ async function postHandler(req: Request) {
   return NextResponse.json({ ok: true, applicationId: result.applicationId });
 }
 
-export const GET = withJsonErrorBoundary("editor/orgs GET", getHandler);
-export const POST = withJsonErrorBoundary("editor/orgs POST", postHandler);
+export const GET = routeHandler("editor/orgs GET", getHandler);
+export const POST = routeHandler("editor/orgs POST", postHandler);

@@ -23,7 +23,7 @@ import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
 import { normaliseEmail } from "@/lib/email/outbox";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   EDITOR_PROFILE_STATUS,
   reviewEditorApplication,
@@ -131,5 +131,5 @@ async function postHandler(req: Request) {
   });
 }
 
-export const GET = withJsonErrorBoundary("admin/editors GET", getHandler);
-export const POST = withJsonErrorBoundary("admin/editors POST", postHandler);
+export const GET = routeHandler("admin/editors GET", getHandler);
+export const POST = routeHandler("admin/editors POST", postHandler);
