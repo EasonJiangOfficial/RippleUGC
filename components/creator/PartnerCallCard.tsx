@@ -101,7 +101,7 @@ export function PartnerCallCardView({
         <div>
           <h2 className="text-lg font-semibold text-themed">{PARTNER_CALL_STEP_TITLE}</h2>
           <p className="text-xs text-themed-dim">
-            A Ripple partner posts for your boosted campaign. They need one call
+            A Ripple partner posts for your boosted UGC Deal. They need one call
             with you to attach your accounts.
           </p>
         </div>

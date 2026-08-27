@@ -247,7 +247,7 @@ function CampaignLeaderboard({ entries }: CampaignLeaderboardProps) {
     <div className="flex h-full flex-col">
       <div className="mb-2 flex items-center justify-end">
         <SegmentedGroup
-          label="Rank campaigns by"
+          label="Rank UGC Deals by"
           value={metric}
           onChange={setMetric}
           options={METRIC_OPTIONS}

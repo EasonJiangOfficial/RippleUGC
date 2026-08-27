@@ -138,7 +138,7 @@ export function CampaignCard({
             exit={{ opacity: 0, scale: 0.7 }}
             transition={{ duration: 0.12 }}
             onClick={(e) => { e.stopPropagation(); onDeleteRequest(campaign); }}
-            aria-label="Delete campaign"
+            aria-label="Delete UGC Deal"
             className="absolute -right-2 -top-2 z-50 flex h-7 w-7 items-center justify-center border border-[var(--background)] bg-[var(--danger-fill)] text-[var(--danger-fill-label)] transition-colors duration-state ease-state hover:brightness-110"
           >
             <X className="h-3.5 w-3.5" />

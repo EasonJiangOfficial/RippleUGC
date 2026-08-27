@@ -641,7 +641,7 @@ function RequestState({
             </Button>
             {!campaignId && (
               <p className="mt-2 text-xs text-themed-dim">
-                Pick a campaign for this post first: it decides where the video
+                Pick a UGC Deal for this post first: it decides where the video
                 publishes.
               </p>
             )}

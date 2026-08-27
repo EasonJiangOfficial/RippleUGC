@@ -266,7 +266,7 @@ export default function AdminBoostedAccountsTab() {
   const handleDetach = useCallback(
     async (accountId: string, label: string) => {
       if (!selectedCampaignId || detachingAccountId) return;
-      if (!confirm(`Detach ${label} from this campaign? The account stops posting here.`)) return;
+      if (!confirm(`Detach ${label} from this UGC Deal? The account stops posting here.`)) return;
       setDetachingAccountId(accountId);
       setDetachMsg(null);
       try {
@@ -312,7 +312,7 @@ export default function AdminBoostedAccountsTab() {
       <Card className="p-5">
         <h2 className="text-lg font-semibold text-themed mb-1 flex items-center gap-2">
           <Link2 className="w-5 h-5 text-themed-dim" />
-          Boosted campaign accounts
+          Boosted UGC Deal accounts
           <button
             onClick={() => void loadCampaigns()}
             className="ml-auto text-themed-dim hover:text-themed transition-colors"
@@ -322,9 +322,9 @@ export default function AdminBoostedAccountsTab() {
           </button>
         </h2>
         <p className="text-xs text-themed-dim mb-4">
-          A boosted campaign runs on the partner&apos;s phone farm, so an admin
+          A boosted UGC Deal runs on the partner&apos;s phone farm, so an admin
           chooses which of the creator&apos;s accounts it posts from. Pick a
-          campaign below to see its accounts, attach or detach one, and see
+          UGC Deal below to see its accounts, attach or detach one, and see
           who did what.
         </p>
 
@@ -335,10 +335,10 @@ export default function AdminBoostedAccountsTab() {
           >
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--color-warning)]" />
             <div>
-              <p className="font-medium">Boosted-campaign detection isn&apos;t available yet</p>
+              <p className="font-medium">Boosted-UGC-Deal detection isn&apos;t available yet</p>
               <p className="mt-1 text-xs text-themed-muted">
                 The database migrations this screen needs
-                (<code className="font-mono">Campaign.fulfilment</code> and{" "}
+                (<code className="font-mono">{"Campaign.fulfilment"}</code> and{" "}
                 <code className="font-mono">AdminAccountConnection</code>) are written
                 but not yet applied. Nobody can be shown as boosted, and nothing can be
                 attached or detached, until an operator runs{" "}
@@ -359,8 +359,8 @@ export default function AdminBoostedAccountsTab() {
         ) : campaigns.length === 0 ? (
           !campaignsUnavailable && (
             <p className="text-sm text-themed-dim">
-              No live boosted campaigns. A campaign becomes boosted from the creator&apos;s
-              own boost flow, or from Costs → boosted campaign usage.
+              No live boosted UGC Deals. A UGC Deal becomes boosted from the creator&apos;s
+              own boost flow, or from Costs → boosted UGC Deal usage.
             </p>
           )
         ) : (
@@ -437,7 +437,7 @@ export default function AdminBoostedAccountsTab() {
                   <p className="text-xs text-themed-muted">
                     Boosted detection is unavailable in this environment (see the banner
                     above). Attach is disabled here, and would be refused with
-                    &ldquo;Boosted campaigns are not switched on for this environment
+                    &ldquo;Boosted UGC Deals are not switched on for this environment
                     yet.&rdquo; The account list below still shows who the creator is and
                     what they have connected: that part reads the database directly and
                     does not depend on the missing column.

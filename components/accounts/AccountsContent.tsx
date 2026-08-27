@@ -1165,7 +1165,7 @@ export function AccountsContent({
               </span>
               <select
                 data-testid="connect-campaign-target"
-                aria-label="Campaign the next connected account joins"
+                aria-label="UGC Deal the next connected account joins"
                 value={connectCampaignId ?? ""}
                 onChange={(e) => setConnectCampaignId(e.target.value)}
                 className="h-9 max-w-[12rem] rounded-none border border-themed bg-transparent px-2 text-sm text-themed focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
@@ -1178,7 +1178,7 @@ export function AccountsContent({
                 {/* Last, not first: binding is the outcome that works, so the
                     deliberate account-level connect must be a choice the
                     creator scrolls to rather than the one they land on. */}
-                <option value="">No campaign</option>
+                <option value="">No UGC Deal</option>
               </select>
             </label>
           )}
@@ -1262,9 +1262,9 @@ export function AccountsContent({
         <PlanRefusalNotice
           testId="accounts-no-campaign-notice"
           label="Set up first"
-          title="Connect an account to a campaign, not to nothing."
-          detail="A campaign is where your posts go. Make one first, then connect: the account joins it automatically and you can post straight away."
-          action={{ href: "/campaigns", label: "Set up a campaign" }}
+          title="Connect an account to a UGC Deal, not to nothing."
+          detail="A UGC Deal is where your posts go. Make one first, then connect: the account joins it automatically and you can post straight away."
+          action={{ href: "/campaigns", label: "Set up a UGC Deal" }}
         />
       )}
 
