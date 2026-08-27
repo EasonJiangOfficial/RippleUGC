@@ -47,6 +47,20 @@ function castProviderName(account: ConnectedAccount): ProviderName {
 export async function getProviderForAccount(
   account: ConnectedAccount,
 ): Promise<PostingProvider> {
+  // ⚠️ RAIL FIRST, NAME SECOND — the order is the point, not an accident.
+  //
+  // A token-less row (a boosted/partner-managed handle) carries a provider
+  // string that is not an API provider at all, so `castProviderName` throws
+  // "unrecognized provider" — technically a refusal, but the WRONG one: it
+  // reads as a data-integrity bug in the logs, sends whoever is on call
+  // hunting a corrupt row, and would start letting the account through the
+  // moment that string ever became castable.
+  //
+  // Asserting the rail first makes the refusal say what is actually true —
+  // this account has no credential, so nothing can be published through it —
+  // and keeps that answer stable no matter what the provider column says.
+  // api-rail-guard.test.ts pins both the presence AND this ordering.
+  assertApiRail(account, `getProviderForAccount:${account.provider}`);
   const name = castProviderName(account);
   // Retired providers (OUTSTAND) still throw their own reconnect error from
   // getProvider. For live providers, refuse a platform the implementation
