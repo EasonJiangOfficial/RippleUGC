@@ -358,7 +358,7 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-`prisma/migrations/` on this branch has **110** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **121** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
@@ -374,6 +374,29 @@ re-verification). `membership_personal_brand`'s timestamp lexically precedes sev
 already-listed entries, so despite landing LAST it sorts into the MIDDLE of the pending
 list below — that list is disk/lexical order (what `prisma migrate deploy` actually uses),
 not landing order.
+
+⚠️ **2026-08-26 — `origin/main` was forward-merged into this branch and brought ELEVEN
+more migration directories (110 → 121). NONE of them is pending.** They came from
+production's own branch, so production has already applied every one, and the pending list
+below is unchanged at 37. For the record, the eleven are:
+`20260818120000_course_kind_recorded_calls`, `20260818200000_org_editors_exclusive`,
+`20260818210000_auto_editing_toggle_and_editor_delivery`, `20260819174054_post_edit_assets`,
+`20260820030443_remove_ultra_plan_and_editor_pool`,
+`20260820180000_editor_workflow_and_identity`, `20260822120000_batch_operation`,
+`20260822130000_discord_member_provisioning`,
+`20260823120000_community_opportunity_image_url`,
+`20260823180000_banner_dismissal_per_user`, `20260824200000_user_marketplace_profile`.
+
+⛔ **THREE OF THOSE ELEVEN MAKE AN EMPTY-DATABASE REPLAY FAIL, AND THAT IS NOT FIXED.**
+`20260820180000_editor_workflow_and_identity`, `20260822120000_batch_operation` and
+`20260822130000_discord_member_provisioning` each unconditionally `CREATE TABLE` /
+`CREATE INDEX` / `ADD COLUMN` objects that four EARLIER-timestamped migrations on this
+branch already create, so on a fresh database the later one aborts with `already exists`.
+Production is unaffected (it applied main's copies first and will simply skip them), but
+`prisma migrate reset`, a preview branch, and CI seeding are all broken until an owner
+decides how to reconcile the two histories. See
+`prisma/__tests__/migration-apply-order.adversarial.test.ts`, which is RED for exactly this.
+
 Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 `migration_name`s recorded `applied`) and diffing against those directory names:
 

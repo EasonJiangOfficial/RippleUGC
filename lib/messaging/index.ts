@@ -30,6 +30,10 @@ import { publishPostEvent } from "@/lib/redis-pubsub";
 import { decrypt } from "@/lib/encrypt";
 import { postQueue, type PublishJobData } from "@/lib/queue";
 import {
+  isPostingPaused,
+  POSTING_PAUSED_MESSAGE,
+} from "@/lib/posting/maintenance";
+import {
   MANAGED_FULFILMENT_SELECT,
   isVaManagedFulfilmentActive,
   type ManagedFulfilmentUser,
@@ -696,6 +700,20 @@ export async function handleApprovalDecision(
     // the product in a locked transaction would buy nothing and put a row lock
     // on the hottest path here. Free approvals keep the bare atomic claim they
     // have always used, byte for byte.
+    // POSTING MAINTENANCE MODE: refuse an APPROVE before the atomic
+    // PENDING_APPROVAL → SCHEDULED claim. The post stays PENDING_APPROVAL and
+    // fully decidable — nothing is cancelled, rejected or lost — so the brand
+    // simply approves again once posting is back on. Every caller surfaces
+    // `error` to the user (the approve routes map it to a 4xx `{error}`), so
+    // this is a legible refusal, not a silent no-op. REJECT is unaffected.
+    //
+    // It sits BEFORE the claim on purpose: refusing after the claim would have
+    // already flipped the row to SCHEDULED (and, on the boosted rail, already
+    // taken the credit debit). Pinned by lib/posting/__tests__/maintenance.ts.
+    if (isPostingPaused()) {
+      return { success: false, error: POSTING_PAUSED_MESSAGE };
+    }
+
     // Atomic claim: only the winner transitions PENDING_APPROVAL → SCHEDULED.
     // rejectionReason is cleared so feedback from a PREVIOUS reject → re-queue
     // cycle can't linger on a now-approved post.

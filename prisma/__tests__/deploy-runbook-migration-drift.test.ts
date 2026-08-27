@@ -85,7 +85,15 @@ const RUNBOOK_PATH = fileURLToPath(
  *    20260820120000_user_editors_may_work_outside           — additive only: one
  *      NOT NULL BOOLEAN on `User` with DEFAULT true. Existing orgs stay
  *      permissive. No index, no constraint, no FK, no backfill. */
-const EXPECTED_TOTAL_MIGRATION_DIRS = 110;
+/**
+ * ⛳ 110 → 121 on 2026-08-26, when `origin/main` was forward-merged into the V2
+ * branch. All ELEVEN new directories came from production's own branch, so
+ * production has already applied every one and `EXPECTED_PENDING` below is
+ * UNCHANGED at 37 — this is a pure "the runbook's denominator moved" update,
+ * not a re-verification. See the §1 note in docs/V2-DEPLOY-RUNBOOK.md for the
+ * eleven names, and for the three of them that break an empty-database replay.
+ */
+const EXPECTED_TOTAL_MIGRATION_DIRS = 121;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [

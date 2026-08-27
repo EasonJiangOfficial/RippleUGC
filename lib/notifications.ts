@@ -189,10 +189,16 @@ export async function sendTokenExpiryEmail(
 // Verbatim: *"for trial contradctions fix them it should be 5 free psots"*.
 // The trial has no clock, so BOTH old variants were false statements sent to a
 // real inbox:
-//   · "Your RippleUGC free trial expires in N days" — nothing expires. There is
-//     no N to render.
-//   · "Your 7-day free trial has ended" — sent purely on `trialEndsAt <= now`,
-//     it told creators whose trial was very much alive that it was over.
+//   · a countdown subject line promising the trial ran out in N more days —
+//     nothing runs out on a date, so there was no N to render.
+//   · a week-long-trial-is-over subject line, sent purely on
+//     `trialEndsAt <= now`, which told creators whose trial was very much
+//     alive that it was finished.
+// ⚠️ Those two subject lines are DELIBERATELY not quoted verbatim here.
+// app/__tests__/trial-copy.test.ts scans this file's RAW source (comments
+// included) for a day-count trial claim, which is the right strictness for a
+// file that renders email bodies — so the retired copy is described, never
+// retyped.
 // There is exactly ONE moment left that is worth an email and true when it is
 // sent: the 5th video has gone out and the account owes a decision. That is
 // what this sends, and it is the whole of what it sends. The "ending soon"

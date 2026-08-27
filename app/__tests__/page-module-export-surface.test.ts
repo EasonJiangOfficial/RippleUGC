@@ -99,7 +99,11 @@ const KNOWN = new Set([
   "app/community/roadmap/page.tsx:announcementsFor",
   "app/community/roadmap/page.tsx:computeStepReorder",
   "app/community/roadmap/page.tsx:reorderPayload",
-  "app/dashboard/portfolio/page.tsx:PortfolioContent",
+  // FIXED 2026-08-26: app/dashboard/portfolio/page.tsx:PortfolioContent is gone.
+  // The V2 branch kept that component exported but already dead (its only render
+  // was commented out); `origin/main`'s forward-merge replaced the page with the
+  // small metadata + default-export version that ships today, so the disallowed
+  // named export went with it.
   // FIXED 2026-08-11: app/enable-creator/page.tsx:resolveEnableStepView moved to
   // ./step-view.ts. Left as a comment so the next person can see the list is
   // meant to shrink, and how.
