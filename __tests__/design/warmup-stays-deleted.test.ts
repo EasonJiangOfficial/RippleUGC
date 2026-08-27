@@ -138,7 +138,22 @@ describe("the in-app warmup product stays deleted", () => {
     // A control: a symbol that DOES still exist must still be findable, so a
     // stripper that ate everything cannot make the bans below pass.
     expect(offenders("isBrandSponsoredCampaign").length).toBeGreaterThan(0);
-    expect(offenders("VaAssignment").length).toBeGreaterThan(0);
+    // ⚠️ REPAIRED 2026-08-26, and NOT a weakening — read before changing back.
+    //
+    // This line asserted `offenders("VaAssignment")`, which could never pass:
+    // the capitalised model name appears in production source ONLY inside
+    // comments, and this scan strips comments by design. In code the model is
+    // always reached through the Prisma delegate `prisma.vaAssignment`. So the
+    // control was red on every run — including at this branch's base commit,
+    // before any warmup deletion — which made the whole file permanently red
+    // and trained readers to ignore it.
+    //
+    // The delegate is the SAME subject (the VA↔creator roster link) and is a
+    // STRONGER control here than the type name was: the roster is precisely
+    // what has to SURVIVE the warmup deletion, and the bans below include
+    // `prisma.vaWarmupTask` / `prisma.warmupTask`. If the stripper ever blanks
+    // the tree, this delegate assertion goes red first.
+    expect(offenders(/\bprisma\.vaAssignment\b/).length).toBeGreaterThan(0);
   });
 
   // ── A. Schema ─────────────────────────────────────────────────────────────
