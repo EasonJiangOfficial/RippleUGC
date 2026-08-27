@@ -365,13 +365,25 @@ describe("POST /api/stripe/webhook — hardening", () => {
       email: "ava@example.com",
     });
 
+    mockMarkPaid.mockResolvedValue({ updated: true, wasTakenDown: false });
+
     const res = await POST(makeReq());
     expect(res.status).toBe(200);
-    // The event reaches the portfolio handler rather than being dropped. The
-    // charge is gone, so that handler refunds and grants free — never markPaid.
-    expect(mockRefundCreate).toHaveBeenCalledWith({ payment_intent: "pi_1" });
-    expect(mockMarkPortfolioPaidFree).toHaveBeenCalledWith("pf_1");
-    expect(mockMarkPaid).not.toHaveBeenCalled();
+    // ⛳ THE PROPERTY IS THE ROUTING, AND IT IS UNCHANGED: an
+    // `async_payment_succeeded` event REACHES the portfolio handler instead of
+    // being dropped on the floor. That is what "Bug 5" was about.
+    //
+    // What changed is only what the handler then does. It used to refund and
+    // grant free; since 2026-08-26 a late payment is RECONCILED with `markPaid`
+    // — the refund branch ran unconditionally (`isPortfolioFreeForEmail` is true
+    // for everyone now) and had made `markPaid` unreachable, so the webhook
+    // could not record a real payment at all. See
+    // `__tests__/api/portfolio-webhook-payment.test.ts` for the full ruling.
+    expect(mockMarkPaid).toHaveBeenCalledWith(
+      expect.objectContaining({ portfolioId: "pf_1" }),
+    );
+    expect(mockRefundCreate).not.toHaveBeenCalled();
+    expect(mockMarkPortfolioPaidFree).not.toHaveBeenCalled();
   });
 
   // ── Task: subscription.deleted is a no-op for an already-FREE user ────────
