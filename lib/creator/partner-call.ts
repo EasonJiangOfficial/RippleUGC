@@ -171,6 +171,24 @@ export const PARTNER_CALL_SELF_ATTESTED_NOTE =
  * string, every surface (the boost panel, the create wizard, Settings), so the
  * three cannot drift into three different explanations of the same rule.
  */
+/**
+ * ⛳ THE PENDING BOOST, IN ONE SENTENCE (owner 2026-08-27).
+ *
+ * The creator picked Boosted and the charge is waiting on a PARTNER, not on
+ * them. This is the NEUTRAL note that replaced the red "Couldn't boost" error
+ * and the "Finish without boosting" downgrade on the wizard's finish step —
+ * owner, verbatim: *"the red text shouldnt show up at all and the finish
+ * wihtout boosting shouldnt show up"*, *"it should continue as boosted"*.
+ *
+ * One string so the wizard's review step, the join wizard's review step and
+ * the UGC Deal page's accounts section cannot drift into three explanations of
+ * one rule. It states what is TRUE — the deal is boosted-pending, a partner
+ * does the next bit — and never apologises for a refusal the creator cannot
+ * act on.
+ */
+export const PENDING_BOOST_NOTE =
+  "This UGC Deal is set up as Boosted. A Ripple partner runs the call, connects your accounts on it, and boosting starts from then.";
+
 export const PARTNER_CALL_PARTNER_MARKS_COPY =
   "Open the calendar and book your slot. A Ripple partner marks the call as done once you have spoken, so there is nothing to tick off here.";
 

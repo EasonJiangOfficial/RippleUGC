@@ -1195,6 +1195,21 @@ model Campaign {
   // one of them is in scope for this gate on deploy day.
   partnerCallBookedAt DateTime?
 
+  // ⛳ THE PENDING BOOST. The creator CHOSE boosted and nothing has been
+  // charged yet — set when `boostCampaign` refuses with PARTNER_CALL_REQUIRED,
+  // cleared the moment the charge lands and `fulfilment` flips to BOOSTED.
+  //
+  // ⛔ IT IS DELIBERATELY **NOT** PART OF `BOOSTED_CAMPAIGN_WHERE`
+  // (lib/plan/boosted-campaigns.ts). A pending boost is an INTENT, not a live
+  // boosted deal: it must not eat a plan-included boosted slot, must not be
+  // seen by the recurring charge sweep or the admin usage roll-up, and must
+  // not make the owner pay a partner $25/month for a rail nobody has set up.
+  // The ONLY column that means "this is billed" is `fulfilment`.
+  //
+  // Nullable, no default, no backfill — every existing row legitimately never
+  // requested a boost.
+  boostRequestedAt DateTime?
+
   // Auto pay-cycle anchor (consumed by autoCreatePayCycles, lib/pay-cycle-service.ts).
   // payCycleAnchorDay:     MONTHLY only — UTC day-of-month the cycle starts (1-28).
   // payCycleAnchorWeekday: WEEKLY/BIWEEKLY only — UTC weekday the cycle starts

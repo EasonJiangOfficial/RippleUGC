@@ -17,7 +17,8 @@ import { ColorPickerPanel, DEFAULT_COLOR } from "@/components/ui/ColorPicker";
 import { Tabs, type TabItem } from "@/components/ui/Tabs";
 import { CampaignStatsCard } from "@/components/campaigns/CampaignStatsCard";
 import { BoostCampaignPanel } from "@/components/campaigns/BoostCampaignPanel";
-import { BOOSTED_EMPTY_ACCOUNTS_COPY } from "@/lib/creator/partner-call";
+import { isPartnerRailCampaign } from "@/lib/plan/boosted-campaigns";
+import { BoostedAccountCards } from "@/components/campaigns/BoostedAccountCards";
 import { RevenueTrackingCard } from "@/components/campaigns/RevenueTrackingCard";
 import { DealStatusControl } from "@/components/campaigns/DealStatusControl";
 import {
@@ -252,6 +253,14 @@ interface Campaign {
   archivedAt: string | null;
   /** Absent on stale payloads → treated as not boosted. */
   fulfilment?: "NORMAL" | "BOOSTED" | null;
+  /**
+   * PENDING BOOST — the creator chose Boosted and nothing has been charged.
+   * Absent on stale payloads → treated as no pending boost. Read only through
+   * `isBoostPending` / `isPartnerRailCampaign` (lib/plan/boosted-campaigns.ts),
+   * never re-derived, and NEVER treated as "billed": `BOOSTED_CAMPAIGN_WHERE`
+   * does not see it.
+   */
+  boostRequestedAt?: string | null;
   paymentPerVideo: number | null;
   basePayMinViews: number;
   viewBonuses: ViewBonusTier[] | null;
@@ -2382,14 +2391,29 @@ export default function CampaignDetailPage() {
           genuinely different things and stay as they are.) The row height is
           set by the tallest card's real content, which is why the Facebook
           caveat below was cut to the one line that changes what you do. */}
-      {/* A BOOSTED campaign gets its handles attached by a Ripple partner after
-          the call — it never connects OAuth here. Telling that creator to
-          "Connect an account" is a lie, so the whole connect grid is replaced
-          by the one sentence that is true. */}
-      {campaign.fulfilment === "BOOSTED" && campaign.connectedAccounts.length === 0 ? (
-      <Card className="p-5" data-tutorial="campaign-accounts" data-testid="boosted-accounts-empty">
-        <p className="text-sm text-themed-muted">{BOOSTED_EMPTY_ACCOUNTS_COPY}</p>
-      </Card>
+      {/* ⛳ THE PARTNER RAIL KEEPS ITS PLATFORM CARDS (owner 2026-08-27, twice:
+          *"the social media platform cards sohuld be there"*).
+          This branch used to collapse the entire four-card grid into ONE
+          sentence, which deleted the only place saying which platforms the
+          rail even covers and made a boosted deal look like a page that failed
+          to load. `BoostedAccountCards` keeps all four cards, swaps Connect for
+          "Book meeting", and wears the Klein/radius-0 boosted treatment so it
+          cannot be mistaken for a broken self-serve card.
+
+          ⚠️ The condition is now the deal's RAIL, not "boosted AND empty": a
+          partner-attached handle is still not something the creator may detach
+          (`refuseAdminControlledCampaignWrite` refuses it), so the self-serve
+          grid's Connect/Disconnect buttons were never right for it either. A
+          PENDING boost gets the same cards, because the creator's next action
+          is the same — book the call. */}
+      {isPartnerRailCampaign({
+        fulfilment: campaign.fulfilment,
+        boostRequestedAt: campaign.boostRequestedAt,
+      }) ? (
+      <BoostedAccountCards
+        accounts={campaign.connectedAccounts}
+        pending={campaign.fulfilment !== "BOOSTED"}
+      />
       ) : (
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4" data-tutorial="campaign-accounts">
         {/* Instagram */}

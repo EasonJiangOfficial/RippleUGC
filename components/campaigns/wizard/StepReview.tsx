@@ -15,7 +15,7 @@
 
 import React from "react";
 import { motion } from "framer-motion";
-import { CheckCircle2, Hash, CalendarClock, DollarSign, Share2 } from "lucide-react";
+import { CheckCircle2, Hash, CalendarClock, DollarSign, Share2, Rocket } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import {
   stepListVariants,
@@ -31,7 +31,11 @@ import {
   dailyVideosLabel,
 } from "@/components/campaigns/wizard/create-wizard-core";
 import type { FulfilmentValue } from "@/components/campaigns/wizard/FulfilmentChoice";
-import { BOOSTED_EMPTY_ACCOUNTS_COPY } from "@/lib/creator/partner-call";
+import {
+  BOOSTED_EMPTY_ACCOUNTS_COPY,
+  PENDING_BOOST_NOTE,
+} from "@/lib/creator/partner-call";
+import { BoostedMark } from "@/components/posts/BoostedMark";
 
 export interface StepReviewProps {
   readonly campaign: WizardCampaign;
@@ -130,10 +134,35 @@ export function StepReview({
             {summarizePay(campaign)}
           </ReviewRow>
 
+          {/* ⛳ THE DEAL SAYS "BOOSTED", AND SAYS IT WITHOUT APOLOGISING
+              (owner 2026-08-27: *"it should continue as boosted"*). The boost
+              charge is almost always refused at this exact moment —
+              PARTNER_CALL_REQUIRED, because only a partner can mark the call —
+              and that refusal no longer reaches this screen at all: the server
+              records the intent on `Campaign.boostRequestedAt` and the page
+              carries on. So this row is the truthful summary of what the
+              creator just set up, in the product's ONE boosted mark, with the
+              ONE shared sentence about what happens next. */}
+          {fulfilment === "BOOSTED" && (
+            <ReviewRow
+              icon={<Rocket className="h-4 w-4" />}
+              label="Fulfilment"
+            >
+              <span className="flex flex-col gap-1.5">
+                <BoostedMark className="self-start" />
+                <span className="text-themed-muted">{PENDING_BOOST_NOTE}</span>
+              </span>
+            </ReviewRow>
+          )}
+
           <ReviewRow icon={<Share2 className="h-4 w-4" />} label="Accounts">
             <span className="text-themed-muted">
-              Accounts you connected are linked to this UGC deal. Add more anytime
-              from the UGC deal page.
+              {/* A boosted creator never connected anything here — the partner
+                  attaches the handles on the call — so the self-serve sentence
+                  would be false for them. ONE shared string either way. */}
+              {fulfilment === "BOOSTED"
+                ? BOOSTED_EMPTY_ACCOUNTS_COPY
+                : "Accounts you connected are linked to this UGC deal. Add more anytime from the UGC deal page."}
             </span>
           </ReviewRow>
         </Card>

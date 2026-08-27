@@ -133,7 +133,23 @@ export default function AdminPartnerCallsTab() {
           setLoadError("Could not save that. Please try again.");
           return;
         }
+        // ⛳ THE CALL IS MARKED **AND** THE PENDING BOOST WAS ATTEMPTED. A
+        // refusal here (no credits, entitlement full) is the partner's to see:
+        // the tick landed, but the deal is still NOT on the paid rail, and a
+        // silent green row would tell them the opposite. The creator gets the
+        // same news in their inbox — see `activatePendingBoost`.
+        const body = (await res.json().catch(() => null)) as {
+          boostActivation?: { status?: string; message?: string } | null;
+        } | null;
+        const activation = body?.boostActivation ?? null;
+        // ⚠️ AFTER `load()`, never before: `load()` clears `loadError` on entry,
+        // so setting it first would wipe the one message that matters.
         await load();
+        if (activation?.status === "FAILED") {
+          setLoadError(
+            `Call marked, but boosting could not start: ${activation.message ?? "unknown reason"}`,
+          );
+        }
       } catch {
         setLoadError("Could not save that. Please try again.");
       } finally {

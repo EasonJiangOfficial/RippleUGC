@@ -614,18 +614,34 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
 
     await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
 
-    // The boost is refused, and the explicit way through is offered.
-    const skip = await screen.findByRole("button", { name: /finish without boosting/i });
-    await user.click(skip);
+    // ⚠️ RE-EXPRESSED 2026-08-27. This used to click a "Finish without
+    // boosting" button that the PARTNER_CALL_REQUIRED refusal put on screen,
+    // and the property it proved was "the deal is creatable end to end with
+    // the call unmarked". That property SURVIVES and is now stronger: the
+    // wizard needs no downgrade click at all, because a pending boost is not
+    // a failure (owner: *"the finish wihtout boosting shouldnt show up"*,
+    // *"it should continue as boosted"*). So the assertion is that no such
+    // button is ever offered, and the creator lands on the deal anyway.
+    await waitFor(() => expect(pushSpy).toHaveBeenCalledWith("/campaigns/new1"));
+    expect(
+      screen.queryByRole("button", { name: /finish without boosting/i }),
+    ).not.toBeInTheDocument();
 
     // The deal exists and the creator lands on it.
-    await waitFor(() => expect(pushSpy).toHaveBeenCalledWith("/campaigns/new1"));
     expect(
       calls.filter((c) => c.url === "/api/campaigns" && c.method === "POST"),
     ).not.toHaveLength(0);
   });
 
-  it("a PARTNER_CALL_REQUIRED finish is not reported as Couldn't boost", async () => {
+  it("a PARTNER_CALL_REQUIRED finish shows NO error and continues as boosted", async () => {
+    // ⚠️ RE-EXPRESSED 2026-08-27. It previously asserted that the refusal was
+    // rendered as the partner-call SENTENCE rather than as a generic
+    // "Couldn't boost" — i.e. that the red box said the right thing. Owner,
+    // verbatim: *"the red text shouldnt show up at all"*. The property that
+    // mattered (a pending boost must never read as a generic boost failure)
+    // survives and hardens: there is now no error text of ANY kind, and the
+    // wizard navigates instead of stalling. The BOOST was still attempted, so
+    // the server has recorded `Campaign.boostRequestedAt`.
     installFetch("PRO", async () =>
       ({
         ok: false,
@@ -640,10 +656,43 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
     render(<CreateCampaignWizardPage />);
     await walkToReview(user, "boosted");
     await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
-    expect(
-      await screen.findByText(/book a partner call for this UGC Deal before boosting/i),
-    ).toBeInTheDocument();
+
+    await waitFor(() => expect(pushSpy).toHaveBeenCalledWith("/campaigns/new1"));
     expect(screen.queryByText(/couldn't boost/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/book a partner call for this UGC Deal before boosting/i),
+    ).not.toBeInTheDocument();
+    expect(
+      calls.filter((c) => c.url === "/api/campaigns/new1/boost" && c.method === "POST"),
+    ).toHaveLength(1);
+  });
+
+  // ⛔ THE OTHER HALF, AND THE REASON THE SUPPRESSION IS ONE REASON WIDE. A
+  // boost that fails for a reason the CREATOR can act on must still stop the
+  // wizard in red and still offer the downgrade — hiding it would strand a
+  // creator on a deal that is not boosted and never will be.
+  it("a non-partner-call boost failure still errors and offers Finish without boosting", async () => {
+    installFetch("PRO", async () =>
+      ({
+        ok: false,
+        status: 402,
+        json: async () => ({
+          error: "You need 50 credits to boost this UGC Deal.",
+          reason: "INSUFFICIENT_CREDITS",
+        }),
+      }) as Response,
+    );
+    const user = userEvent.setup();
+    render(<CreateCampaignWizardPage />);
+    await walkToReview(user, "boosted");
+    await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
+
+    expect(
+      await screen.findByText(/you need 50 credits to boost this UGC Deal/i),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: /finish without boosting/i }),
+    ).toBeInTheDocument();
     expect(pushSpy).not.toHaveBeenCalled();
   });
 

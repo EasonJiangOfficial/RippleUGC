@@ -229,12 +229,48 @@ describe("CampaignDetailPage — connect-accounts grid layout", () => {
     expect(headings).toEqual(["Instagram", "TikTok", "YouTube", "Facebook"]);
   });
 
-  it("a boosted campaign with no accounts does not tell the creator to Connect", async () => {
+  /**
+   * ⚠️ RE-EXPRESSED 2026-08-27. This asserted that a boosted deal shows the
+   * single `boosted-accounts-empty` banner INSTEAD of the connect grid. Owner,
+   * verbatim, twice: *"the social media connection on the page should show book
+   * meeting on each social media platform card"* and *"the social media
+   * platform cards sohuld be there"*. The banner is gone; the property it was
+   * protecting — a partner-run deal must never tell the creator to Connect —
+   * survives verbatim below, and is now joined by the four cards the owner
+   * asked for.
+   */
+  it("a boosted deal keeps all four platform cards and never says Connect", async () => {
     mockFetchWithCampaign(campaignFixture({ fulfilment: "BOOSTED" }));
     await renderPage();
 
-    expect(await screen.findByTestId("boosted-accounts-empty")).toBeTruthy();
+    const wrapper = await screen.findByTestId("boosted-accounts-cards");
+    expect(Array.from(wrapper.querySelectorAll("h3")).map((h) => h.textContent)).toEqual([
+      "Instagram",
+      "TikTok",
+      "YouTube",
+      "Facebook",
+    ]);
+    // The property the old banner test protected, unchanged.
     expect(screen.queryByRole("button", { name: /^Connect$/ })).toBeNull();
     expect(screen.queryByText(/Connect Instagram/i)).toBeNull();
+  });
+
+  /**
+   * ⛳ THE PENDING BOOST GETS THE SAME RAIL. A deal the creator chose Boosted
+   * on is still `fulfilment: NORMAL` until a partner marks the call and the
+   * charge lands — offering it the self-serve Connect grid in the meantime is
+   * the exact "the deal silently is not boosted" defect this change closes.
+   */
+  it("a boost-REQUESTED deal gets the partner-rail cards, not the connect grid", async () => {
+    mockFetchWithCampaign(
+      campaignFixture({
+        fulfilment: "NORMAL",
+        boostRequestedAt: "2026-08-27T00:00:00.000Z",
+      }),
+    );
+    await renderPage();
+
+    expect(await screen.findByTestId("boosted-accounts-cards")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Connect$/ })).toBeNull();
   });
 });

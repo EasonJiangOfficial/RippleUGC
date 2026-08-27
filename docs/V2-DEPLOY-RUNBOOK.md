@@ -383,7 +383,7 @@ those objects and will fail with "already exists". This MUST be resolved (idempo
 or a squash/baseline) before this branch is deployed. Pinned by
 `prisma/__tests__/migration-apply-order.adversarial.test.ts`.
 
-`prisma/migrations/` on this branch has **124** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **125** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
@@ -399,6 +399,22 @@ re-verification). `membership_personal_brand`'s timestamp lexically precedes sev
 already-listed entries, so despite landing LAST it sorts into the MIDDLE of the pending
 list below — that list is disk/lexical order (what `prisma migrate deploy` actually uses),
 not landing order.
+
+⚠️ **2026-08-27, later — a fifteenth directory (124 → 125):
+`20260827120000_campaign_boost_requested_at`. This one IS pending.** The PENDING-BOOST
+marker (owner: a UGC Deal created through the Boosted path must read as Boosted straight
+away, instead of silently reverting to NORMAL because the partner-call gate refused the
+charge). ONE statement: `ALTER TABLE "Campaign" ADD COLUMN IF NOT EXISTS
+"boostRequestedAt" TIMESTAMP(3)`.
+
+⛔ **IT IS NOT MONEY, AND THAT IS THE PRE-FLIGHT ANSWER.** `BOOSTED_CAMPAIGN_WHERE` still
+selects on `fulfilment` alone, so a boost-requested row is invisible to the plan-entitlement
+count, the recurring charge sweep and the admin usage roll-up. Only `boostCampaign` flips
+`fulfilment`, and it clears this column in the same statement. Nullable, no default, no
+backfill — every existing row legitimately never requested a boost — so it cannot fail on
+apply and carries no pre-flight query. Replayed from an empty database on 2026-08-27:
+`migrate deploy` exit 0, a second `migrate deploy` exit 0, and `migrate diff --exit-code`
+clean beyond the one known-permanent 64-character FK-name truncation.
 
 ⚠️ **2026-08-27 — a fourteenth directory (123 → 124):
 `20260827090000_user_admin_capabilities`. This one IS pending.** Scoped admin privileges

@@ -47,6 +47,14 @@ export interface FakeCampaignRow {
   masterCampaignId: string | null;
   /** Per-campaign self-attested partner-call marker. Null = not booked. */
   partnerCallBookedAt: Date | null;
+  /**
+   * The PENDING-BOOST marker. Modelled here so the refusal path's write is
+   * observable: `boostCampaign` stamps it when it refuses PARTNER_CALL_REQUIRED
+   * and clears it when the charge lands. Deliberately NOT in
+   * `MODELLED_CAMPAIGN_WHERE` — `BOOSTED_CAMPAIGN_WHERE` must never select on
+   * it, so a query that tries to would fail loudly here.
+   */
+  boostRequestedAt: Date | null;
 }
 
 export function createBoostedFakePrisma() {
@@ -297,6 +305,7 @@ export function createBoostedFakePrisma() {
         archivedAt: null,
         masterCampaignId: null,
         partnerCallBookedAt: null,
+        boostRequestedAt: null,
         ...row,
       };
       campaigns.set(full.id, full);

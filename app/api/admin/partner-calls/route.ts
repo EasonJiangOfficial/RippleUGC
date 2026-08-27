@@ -43,6 +43,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
 import { BOOSTED_CAMPAIGN_WHERE } from "@/lib/plan/boosted-campaigns";
+import { activatePendingBoost } from "@/lib/plan/boosted-campaign-billing";
 import { isBoostedBillingUnavailable } from "@/lib/plan/boosted-campaign-billing";
 
 export const runtime = "nodejs";
@@ -191,8 +192,36 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       }
     }
 
+    // ⛳⛳ MARKING THE CALL IS WHAT ACTIVATES A PENDING BOOST (owner
+    // 2026-08-27). A creator who picked Boosted in the wizard has
+    // `Campaign.boostRequestedAt` set and is still `fulfilment: NORMAL` —
+    // deliberately, because the charge waits for a partner. This is that
+    // partner. `activatePendingBoost` routes straight into `boostCampaign`,
+    // the ONE place that debits and flips `fulfilment`; there is no second
+    // copy of the charge here.
+    //
+    // ⛔ AND ITS FAILURE IS RETURNED, NOT SWALLOWED. `boostActivation` rides
+    // in this response so the partner who just ticked the box sees "no
+    // credits" / "entitlement full" instead of a silent green tick; the
+    // creator is told separately in their inbox. Only `booked: true`
+    // activates — un-marking must never charge anybody.
+    const boostActivation = booked
+      ? await activatePendingBoost({ campaignId }).catch((err) => {
+          console.error(
+            "[admin/partner-calls] pending boost activation threw:",
+            err instanceof Error ? err.message : "unknown error",
+          );
+          return {
+            status: "FAILED" as const,
+            reason: "BILLING_UNAVAILABLE" as const,
+            message:
+              "The call is marked, but boosting could not be turned on just now. Try again.",
+          };
+        })
+      : { status: "NOT_PENDING" as const };
+
     return NextResponse.json(
-      { ok: true, campaignId, booked },
+      { ok: true, campaignId, booked, boostActivation },
       { status: 200, headers: { "Cache-Control": "no-store" } },
     );
   } catch (err) {

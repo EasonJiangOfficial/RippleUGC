@@ -72,6 +72,7 @@ import {
   type PendingCampaignFields,
   type StepDraft,
   boostFailureMessage,
+  isBoostPendingRefusal,
 } from "@/components/campaigns/wizard/create-wizard-core";
 import type { FulfilmentValue } from "@/components/campaigns/wizard/FulfilmentChoice";
 
@@ -455,7 +456,13 @@ export default function CreateCampaignWizardPage() {
             method: "POST",
           });
           const body: unknown = await res.json().catch(() => null);
-          if (!res.ok) {
+          // ⛳ A PENDING BOOST IS NOT AN ERROR — CARRY ON AS BOOSTED (owner
+          // 2026-08-27: *"it should continue as boosted"*). The server has
+          // already stamped `Campaign.boostRequestedAt`, so this deal reads as
+          // Boosted from here on and a partner marking the call is what turns
+          // it into a charge. Every OTHER refusal still stops here in red with
+          // the "Finish without boosting" way out — see `isBoostPendingRefusal`.
+          if (!res.ok && !isBoostPendingRefusal(body)) {
             setFinishing(false);
             setBoostError(boostFailureMessage(body));
             return;

@@ -111,7 +111,18 @@ const RUNBOOK_PATH = fileURLToPath(
 // reads the column. Replayed from an empty database against the disposable
 // Postgres on 5459 (deploy exit 0, re-run exit 0, migrate diff clean beyond
 // the known FK-name truncation) on 2026-08-27.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 124;
+// 124 -> 125 on 2026-08-27: 20260827120000_campaign_boost_requested_at adds ONE
+// column, "Campaign"."boostRequestedAt" TIMESTAMP(3), the PENDING-BOOST marker
+// (owner: a UGC Deal created through the Boosted path must read as Boosted
+// straight away instead of silently reverting to NORMAL when the partner-call
+// gate refuses the charge). ADD COLUMN IF NOT EXISTS, nullable, no default and
+// NO BACKFILL — every existing row legitimately never requested a boost, so it
+// cannot fail on apply and no live billing changes: `BOOSTED_CAMPAIGN_WHERE`
+// still selects on `fulfilment` alone and cannot see this column. Replayed from
+// an empty database against the disposable Postgres on 5459 (deploy exit 0,
+// re-run exit 0, migrate diff clean beyond the known FK-name truncation) on
+// 2026-08-27.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 125;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [

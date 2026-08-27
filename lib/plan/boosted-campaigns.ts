@@ -374,6 +374,49 @@ export const BOOSTED_CAMPAIGN_WHERE = Object.freeze({
 } as const);
 
 /**
+ * ⛳ A PENDING BOOST — the creator CHOSE boosted, and NOTHING HAS BEEN CHARGED.
+ *
+ * Owner 2026-08-27, on the create wizard refusing a boost the creator had just
+ * picked: *"the red text shouldnt show up at all"*, *"it should continue as
+ * boosted"*. The refusal is real — `boostCampaign` will not debit before a
+ * partner has marked the call — but the creator's CHOICE is not a failure, and
+ * a deal that silently reverts to NORMAL is the actual defect. So the intent is
+ * recorded on `Campaign.boostRequestedAt` and every surface can say "Boosted".
+ *
+ * ⛔ THIS IS NOT `BOOSTED_CAMPAIGN_WHERE`, AND IT MUST NEVER BE FOLDED INTO IT.
+ * That fragment answers ONE question — "is the owner being billed $25/month for
+ * this deal, and does it eat a plan-included slot?" — and the answer for a
+ * pending boost is NO, because nothing was charged and no partner has set it
+ * up. Counting a pending deal there gives away an included slot for free;
+ * writing `fulfilment: BOOSTED` without a charge starts the monthly sweep
+ * billing a rail that does not exist. Both directions are real money defects.
+ *
+ * PURE and presentational: the only thing this predicate is allowed to change
+ * is what a screen SAYS.
+ */
+export function isBoostPending(campaign: {
+  readonly fulfilment?: string | null;
+  readonly boostRequestedAt?: Date | string | null;
+}): boolean {
+  return (
+    campaign.fulfilment !== CAMPAIGN_FULFILMENT.BOOSTED &&
+    campaign.boostRequestedAt != null
+  );
+}
+
+/**
+ * "Show this deal on the partner-run rail" — BOOSTED, or boost-requested.
+ * The one predicate every creator-facing boosted surface reads, so the live
+ * and the pending case can never drift apart visually.
+ */
+export function isPartnerRailCampaign(campaign: {
+  readonly fulfilment?: string | null;
+  readonly boostRequestedAt?: Date | string | null;
+}): boolean {
+  return campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED || isBoostPending(campaign);
+}
+
+/**
  * ⚠️ THERE IS DELIBERATELY NO `countBoostedCampaigns(userId)` HELPER HERE.
  *
  * The live readers are the fleet-wide admin roll-up

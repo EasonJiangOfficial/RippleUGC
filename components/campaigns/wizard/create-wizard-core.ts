@@ -422,6 +422,33 @@ export function clearCreateDraft(): void {
 }
 
 /**
+ * ⛳ IS THIS BOOST REFUSAL ACTUALLY A **PENDING BOOST**, NOT A FAILURE?
+ *
+ * Owner 2026-08-27, on the create wizard's finish step, verbatim: *"the red
+ * text shouldnt show up at all and the finish wihtout boosting shouldnt show
+ * up"*, *"it should continue as boosted"*.
+ *
+ * `PARTNER_CALL_REQUIRED` is the ONE refusal that means "you chose correctly,
+ * a human just has to do their part". The server has, by the time it says
+ * this, already recorded the intent on `Campaign.boostRequestedAt`
+ * (lib/plan/boosted-campaign-billing.ts), so the deal reads as Boosted
+ * everywhere and a partner marking the call turns it into a real charge. There
+ * is nothing for the creator to fix, so there is nothing to show them in red
+ * and no "Finish without boosting" downgrade to offer.
+ *
+ * ⛔ EVERY OTHER REASON STILL FAILS LOUDLY. `INSUFFICIENT_CREDITS`,
+ * `TRIAL_BOOST_CAP`, `PLAN_NOT_ELIGIBLE`, `CREDITS_HALTED`, `ACCOUNT_FROZEN`,
+ * `ARCHIVED`, `BILLING_UNAVAILABLE`, `NOT_FOUND` and any transport error keep
+ * the red {@link StepError} and the downgrade action — those DO need an action
+ * from the creator, and suppressing them would hide a deal that is not boosted
+ * and never will be. This predicate is deliberately an equality test on one
+ * reason, not an allow-list that can quietly grow.
+ */
+export function isBoostPendingRefusal(body: unknown): boolean {
+  return (body as { reason?: unknown })?.reason === "PARTNER_CALL_REQUIRED";
+}
+
+/**
  * Finish-time boost refusal, in words. PARTNER_CALL_REQUIRED is a 403 with a
  * `reason` field and must never render as a generic "Couldn't boost".
  *
