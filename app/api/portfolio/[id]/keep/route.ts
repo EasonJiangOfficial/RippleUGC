@@ -1,6 +1,5 @@
 /**
- * POST /api/portfolio/[id]/keep            — email-confirmed
- * POST /api/portfolio/[id]/keep?token=<raw> — MANAGE magic-link authorized
+ * POST /api/portfolio/[id]/keep — email-confirmed
  *
  * Public, no-auth — the public static portfolio at `<slug>.rippleugc.com`
  * cannot carry a magic-link token safely (every visitor would see it), so the
@@ -14,17 +13,15 @@
  * static site could act on someone else's portfolio (including triggering the
  * taken-down restore redeploy).
  *
- * TWO OWNERSHIP PROOFS, ONE OUTCOME:
- *   - `?token=` — a MANAGE magic-link, used by the signed status page
- *     (components/portfolio/StatusView). It already proves ownership, so the
- *     email body is not required. This replaces the deleted
- *     `/api/portfolio/[id]/checkout` route, which existed only to open a Stripe
- *     Checkout session.
- *   - `{ email }` — the public relay at `/portfolio/[id]/keep`, reached from the
- *     deployed static site's banner. That site is PUBLIC, so it cannot carry a
- *     magic-link token in its HTML without leaking credentials to every
- *     visitor; instead the creator re-confirms the email the portfolio was
- *     registered with and we verify it server-side.
+ * ONE OWNERSHIP PROOF: `{ email }`, from the public relay at
+ * `/portfolio/[id]/keep`, reached from the deployed static site's banner. That
+ * site is PUBLIC, so it cannot carry a magic-link token in its HTML without
+ * leaking credentials to every visitor; instead the creator re-confirms the
+ * email the portfolio was registered with and we verify it server-side.
+ *
+ * ⛔ THE `?token=` DOOR IS NOT HERE. V2 accepted a MANAGE magic-link on this
+ * route; the signed status page now calls `/api/portfolio/[id]/keep-forever`
+ * instead (components/portfolio/StatusView), which owns that proof.
  *
  * Security (unchanged from the paid flow — free does not mean unauthenticated;
  * anyone could otherwise make another creator's abandoned site permanent, or
@@ -51,7 +48,6 @@ import {
   limitKeepLiveByIp,
   limitKeepLiveByPortfolio,
 } from "@/lib/portfolio/rate-limit";
-import { verifyManageLink } from "@/lib/portfolio/magic-link";
 import { buildStatusUrl, createMagicLink } from "@/lib/portfolio/magic-link";
 
 const bodySchema = z.object({
@@ -136,7 +132,7 @@ export async function POST(
         error:
           "Your portfolio isn't ready yet. It becomes permanent on its own as soon as the build finishes.",
       },
-      { status: 202 },
+      { status: 409 },
     );
   }
 
