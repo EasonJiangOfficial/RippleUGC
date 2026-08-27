@@ -627,7 +627,7 @@ export function ComposerAssetsStep({
             type="button"
             disabled={!canUpload}
             onClick={() => inputRef.current?.click()}
-            className="flex w-full flex-col items-center gap-2 rounded-2xl border border-dashed border-themed px-6 py-10 text-center transition-colors hover:border-[var(--color-primary)] hover:bg-[color-mix(in_srgb,var(--color-primary)_4%,transparent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-themed disabled:hover:bg-transparent"
+            className="flex w-full flex-col items-center gap-2 rounded-2xl border border-dashed border-themed px-6 py-10 text-center transition-colors hover:border-[var(--color-primary)] hover:bg-[color-mix(in_srgb,var(--color-primary)_4%,transparent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-themed disabled:hover:bg-transparent"
           >
             <UploadCloud className="h-7 w-7 text-themed-dim" aria-hidden />
             <span className="text-sm font-medium text-themed">

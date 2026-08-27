@@ -167,10 +167,27 @@ const CAST = [
  * Excludes the -ink companions (they are deliberately black or white) and
  * shadcn's own `--accent`, which is its hover SURFACE and unrelated to this
  * cast.
+ *
+ * ⚠️ ALSO EXCLUDES `--accent-fill*` (2026-08-26). Those three are the primary
+ * BUTTON's fill/label/border pair — the action colour itself, written out —
+ * and this file's whole subject is the decorative cast that must never be
+ * MISTAKEN for the action colour. Discovering them here made the rule
+ * self-contradictory: the "no cast hue reads as the action blue" case would
+ * measure the action blue against itself and demand it be 38 degrees away
+ * from its own hue. They are named `--accent-fill` rather than something else
+ * because ~55 components already spend them under that name; the prefix
+ * collision is a naming accident, not a member of the cast.
  */
+const CAST_PREFIX_EXCEPTIONS = ["--accent-fill", "--accent-fill-label", "--accent-fill-border"];
+
 function discoverCast(theme: Record<string, string>): string[] {
   return Object.keys(theme)
-    .filter((k) => k.startsWith("--accent-") && !k.endsWith("-ink"))
+    .filter(
+      (k) =>
+        k.startsWith("--accent-") &&
+        !k.endsWith("-ink") &&
+        !CAST_PREFIX_EXCEPTIONS.includes(k),
+    )
     .sort();
 }
 

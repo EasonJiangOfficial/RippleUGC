@@ -319,7 +319,7 @@ function PlatformChips({
   // Tag variant (spec § Status): 1px hairline, 2px radius, transparent fill —
   // never a filled pill. The figure inside is the mono data voice.
   const chipCls =
-    "nums inline-flex items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--hairline)] px-1.5 py-0.5 font-mono text-micro normal-case text-themed-muted";
+    "nums inline-flex items-center gap-1 rounded-sm border border-[var(--hairline)] px-1.5 py-0.5 font-mono text-micro normal-case text-themed-muted";
   const iconCls = "h-3 w-3";
   const facebook = split.FACEBOOK ?? 0;
   return (
@@ -352,7 +352,7 @@ function PlatformChips({
 
 /** Settlement-state tag: 1px current-colour border, 2px radius, no fill. */
 const SETTLEMENT_TAG =
-  "nums inline-flex items-center gap-1 rounded-[var(--radius-sm)] border border-current px-1.5 py-0.5 font-mono text-micro normal-case";
+  "nums inline-flex items-center gap-1 rounded-sm border border-current px-1.5 py-0.5 font-mono text-micro normal-case";
 
 interface OverviewTileProps {
   label: string;

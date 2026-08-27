@@ -113,6 +113,10 @@ function isPairedThemeIdiomLine(line: string): boolean {
  * Nothing here is blessed. See the ceiling note in the file docblock.
  */
 const NOT_YET_CONVERTED = [
+  // ── 40 ENTRIES CAME OFF HERE ON 2026-08-26 ────────────────────────────
+  // The catch-up merge brought production's version of these files, and none
+  // of them offends any more, so the ratchet's stale-entry case (below) took
+  // them out. The list only ever shrinks; nothing was added to it.
   // ── Owned by another unit of the V2.1 redesign, mid-flight ──────────────
   // components/ui/** was reserved for a different unit while this sweep ran;
   // editing it here would have clobbered in-flight work. These are the single
@@ -121,7 +125,6 @@ const NOT_YET_CONVERTED = [
   "components/ui/Toggle.tsx",
   "components/credits/CreditBalanceCard.tsx",
   "app/admin/plan-cycle.ts",
-  "app/posts/create/page.tsx",
 
   // ── Solid `bg-` fills whose label colour is a contrast decision ─────────
   // A tinted background (alpha ≤ 25%) is a safe mechanical rename; a SOLID
@@ -130,10 +133,7 @@ const NOT_YET_CONVERTED = [
   // no --accent-fill-hover, and --color-primary-hover lifts to #96ABFF in
   // Night — hovering a white-labelled Klein button would make it unreadable.
   // Converting these needs a globals.css token first, then one pass.
-  "app/campaigns/join/page.tsx",
   "app/campaigns/new/page.tsx",
-  "components/accounts/AccountsContent.tsx",
-  "components/accounts/BoundElsewhereCard.tsx",
   // `components/brand/EscrowAutoTopupCard.tsx` CAME OFF this list (2026-08,
   // the severity-1 contrast sweep). Its only offenders were the `bg-blue-600`
   // track and the `bg-white` thumb of a PRIVATE toggle re-implementation whose
@@ -141,16 +141,11 @@ const NOT_YET_CONVERTED = [
   // brand could not see that auto-top-up existed. It renders the shared
   // `components/ui/Toggle` now, which carries the ring that gives the off state
   // an edge. The ratchet only turns one way.
-  "components/campaigns/AccountStatusIndicator.tsx",
-  "components/campaigns/CampaignFeedbackFeed.tsx",
   "components/campaigns/InspirationCard.tsx",
-  "components/campaigns/InspirationSection.tsx",
   "components/campaigns/ManualMatchPanel.tsx",
   "components/campaigns/PayStructureForm.tsx",
   "components/campaigns/wizard/CreateWizardChrome.tsx",
   "components/community/RoadmapJourneyTrack.tsx",
-  "components/engagement/BatchLinkCookiesModal.tsx",
-  "components/inspiration/AskPanel.tsx",
   "components/inspiration/CitationCard.tsx",
   // `components/inspiration/InspirationCreatorsPage.tsx` CAME OFF this list
   // (2026-08, the PRO/MAX feature-parity lane). Its only offender was the
@@ -158,9 +153,6 @@ const NOT_YET_CONVERTED = [
   // "Research agent is a Max feature" plate — and that whole component was
   // deleted when PRO gained the research agent. The ratchet only shrinks, so
   // the entry had to go with it or the stale-entry assertion would fire.
-  "components/inspiration/InspirationThumb.tsx",
-  "components/inspiration/SectionHeader.tsx",
-  "components/inspiration/ask-shared.tsx",
   "components/leaderboard/CreatorLeaderboard.tsx",
   // `components/leaderboard/RankedCreatorRows.tsx` CAME OFF this list
   // (2026-08, the student/team leaderboard parity lane). Its ONLY offender was
@@ -179,11 +171,6 @@ const NOT_YET_CONVERTED = [
   // `--color-warning`, so half of one four-line component was converted and
   // half was not. It is `--color-success` now — the spec's `ok`, which the
   // palette tables spend on "posted / paid". The ratchet only shrinks.
-  "components/posts/PostCard.tsx",
-  "components/posts/ReviewOutcomePanel.tsx",
-  "components/posts/ScheduledPostsPagination.tsx",
-  "components/posts/SetDefaultHashtagsPrompt.tsx",
-  "components/posts/composer/NewVideoComposer.tsx",
   "components/sapient/VideoFeedback.tsx",
   "components/settings/CreatorSettingsSections.tsx",
 
@@ -201,11 +188,6 @@ const NOT_YET_CONVERTED = [
   // the design call the entry was waiting for had been made, and the merge
   // only had to spend it in tokens (--color-primary for the counts,
   // --color-success for the money stat). The ratchet only turns one way.
-  "components/accounts/ConnectWarmupWarningModal.tsx",
-  "components/brand/DocumentList.tsx",
-  "components/brand/DocumentUpload.tsx",
-  "components/brand/EscrowPointerCard.tsx",
-  "components/brand/PaymentIntegrationsCard.tsx",
   "components/campaigns/wizard/JoinStepConnect.tsx",
 
   // ── The four session-mode banners ──────────────────────────────────────
@@ -218,10 +200,6 @@ const NOT_YET_CONVERTED = [
   // Day. Converting a subset would leave the SYSTEM half-migrated, which is
   // the exact complaint this sweep exists to fix — so all four are deferred
   // together, pending a spec decision on session-mode chrome.
-  "components/AdminImpersonationBanner.tsx",
-  "components/ImpersonationBanner.tsx",
-  "components/PreviewRoleBanner.tsx",
-  "components/StudentViewBanner.tsx",
 
   // ── Platform brand colours, plus the files that mix them with real debt ──
   // A platform glyph's colour is NOT a token: YouTube red and Instagram pink
@@ -230,10 +208,7 @@ const NOT_YET_CONVERTED = [
   // non-glyph lines; note that --color-instagram and --color-tiktok exist but
   // there is no --color-youtube, so YouTube's red has nowhere to go yet.
   "components/posts/DriveAutoPostSettings.tsx",
-  "components/posts/InstagramPostSettings.tsx",
-  "components/posts/PostCalendar.tsx",
   "components/posts/ReferenceVideoViewer.tsx",
-  "components/posts/YouTubePostSettings.tsx",
 
   // ── Standalone surfaces on their own local palette ──────────────────────
   // app/review/[token]/** is the public, unauthenticated review page and is
@@ -242,19 +217,12 @@ const NOT_YET_CONVERTED = [
   // single-surface migration, independent of everything above.
   "app/data-deletion-status/page.tsx",
   "app/privacy/page.tsx",
-  "app/review/[token]/link-details-hint.tsx",
-  "app/review/[token]/page.tsx",
   "app/terms/page.tsx",
-  "app/creators/[slug]/page.tsx",
 
   // ── Non-UI / dev-only ──────────────────────────────────────────────────
   // A route handler returning class-name strings as data, a design-lab page,
   // a form-control accent, and a debug scan view.
-  "app/design-lab/loader/page.tsx",
-  "components/brand/ConnectBankCard.tsx",
-  "components/brand/CreatorPaymentCustomizeCard.tsx",
   "components/sapient/ScanResults.tsx",
-  "components/settings/EmailNotificationsCard.tsx",
 
   // ── Lit up by the white/black widening (2026-08 severity-1 sweep) ──────
   // `white` and `black` only entered HARDCODED_PALETTE in that sweep, so every
@@ -269,12 +237,9 @@ const NOT_YET_CONVERTED = [
   // owner-facing symptom, and every one of them is outside this sweep’s file
   // ownership. They are the routing list.
   // TODO(contrast): same hover-tint loss in Day
-  "app/admin/components/AdminDebugArchive.tsx",
   // TODO(contrast): hover:bg-white/5 with no light pair: the status buttons give zero hover feedback in Day, and a bg-white/5 badge is an invisible pill
-  "app/admin/components/AdminDebugTab.tsx",
   "app/admin/components/AdminFeedbackTab.tsx",
   // TODO(contrast): same hover-tint loss in Day
-  "app/admin/components/AdminReferralsTab.tsx",
   "app/admin/components/invoices/InvoiceFormModal.tsx",
   "app/admin/components/portfolio-builder/PortfolioDetail.tsx",
   // TODO(contrast): another private toggle copy — bg-white thumb with no ring, the same invisible OFF switch that EscrowAutoTopupCard had
@@ -320,7 +285,6 @@ const NOT_YET_CONVERTED = [
   "components/onboarding/StepCampaign.tsx",
   "components/portfolio/FormSteps.tsx",
   "components/posts/InspirationPickerPanel.tsx",
-  "components/posts/ViewsOverTimeChart.tsx",
   // TODO(contrast): the earnings calculator’s ONLY forward CTA loses its label on hover in Night
   "components/pricing/EarningsFlow.tsx",
   // TODO(contrast): the brand-colour preview swatch loses its edge when the chosen colour is light
@@ -448,7 +412,10 @@ describe("V2.1 palette adoption — the fallback surfaces stay converted", () =>
     "components/posts/PlannerEmptyState.tsx",
     "app/reconcile/page.tsx",
     "app/enable-creator/page.tsx",
-    "app/preview/layout.tsx",
+    // app/preview/layout.tsx was here until 2026-08-26. The whole app/preview/
+    // route was deleted upstream (2eece0aba, "the screenshot-preview index
+    // whose every card 404'd"), so the entry named a file that does not exist
+    // and the case could only ever be red.
   ] as const;
 
   it.each(FALLBACK_SURFACES)("%s uses no raw palette class", (rel) => {
@@ -485,6 +452,14 @@ describe("V2.1 palette adoption — the fallback surfaces stay converted", () =>
 });
 
 describe("--loud-link is the only place product UI may name the lifted Klein", () => {
+  /**
+   * ⚠️ THIS WENT RED IN THE 2026-08-26 CATCH-UP MERGE AND IT WAS RIGHT TO.
+   * The tailwind wiring (`'loud-link': 'var(--loud-link)'`) survived the merge
+   * and all five consumers survived it; only the DECLARATION in globals.css was
+   * lost, because the merge took production's :root block wholesale. The token
+   * is restored in the display-surface bridge there, derived from production's
+   * own --accent-midnight plate. Unchanged assertions.
+   */
   it("is declared in globals.css and wired through tailwind", () => {
     const css = readFileSync(path.join(REPO_ROOT, "app/globals.css"), "utf8");
     expect(css).toMatch(/--loud-link:\s*#7C96FF/i);

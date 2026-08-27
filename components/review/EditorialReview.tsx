@@ -186,7 +186,7 @@ function ReferencePlate({ reference }: { reference: EditorialReference }) {
               href={reference.postUrl}
               target="_blank"
               rel="noopener noreferrer nofollow"
-              className="mt-2 inline-block font-mono text-[11px] uppercase tracking-[0.14em] text-[#0a66ed] underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed] dark:text-[#7fb0ff]"
+              className="mt-2 inline-block font-mono text-micro text-[#0a66ed] underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed] dark:text-[#7fb0ff]"
             >
               Open original
             </a>
@@ -261,7 +261,7 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
             ) : null}
             <Link
               href="/register/brand"
-              className="font-mono text-[11px] uppercase tracking-[0.18em] text-neutral-700 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed] dark:text-neutral-300"
+              className="font-mono text-micro text-neutral-700 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed] dark:text-neutral-300"
             >
               For brands
             </Link>
@@ -427,7 +427,7 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
                   Your call.
                 </h2>
                 <details className="group mt-2">
-                  <summary className="inline-flex cursor-pointer list-none font-mono text-[11px] uppercase tracking-[0.18em] text-neutral-400 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0a66ed] dark:text-neutral-600">
+                  <summary className="inline-flex cursor-pointer list-none font-mono text-micro text-neutral-400 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0a66ed] dark:text-neutral-600">
                     Add a note for the creator (optional)
                   </summary>
                   <textarea
@@ -448,14 +448,14 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
                 <button
                   type="button"
                   onClick={() => setDecided("DENIED")}
-                  className="flex-none rounded-sm border border-neutral-500 px-6 py-3.5 font-mono text-[12px] uppercase tracking-[0.18em] transition-opacity hover:opacity-70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed] dark:border-neutral-500"
+                  className="flex-none rounded-sm border border-neutral-500 px-6 py-3.5 font-mono text-control transition-opacity hover:opacity-70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed] dark:border-neutral-500"
                 >
                   Deny
                 </button>
                 <button
                   type="button"
                   onClick={() => setDecided("APPROVED")}
-                  className="flex-1 rounded-sm bg-[#0a66ed] px-7 py-3.5 font-mono text-[12px] uppercase tracking-[0.18em] text-white transition-transform hover:scale-[1.015] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed] lg:flex-none"
+                  className="flex-1 rounded-sm bg-[#0a66ed] px-7 py-3.5 font-mono text-control text-white transition-transform hover:scale-[1.015] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed] lg:flex-none"
                 >
                   Approve for publishing
                 </button>

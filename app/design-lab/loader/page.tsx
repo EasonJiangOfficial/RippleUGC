@@ -47,7 +47,7 @@ export default function LoaderPreviewPage() {
         data-testid="ripple-lab"
         className="relative z-[60] w-full bg-[var(--background)] px-8 py-10 text-[color:var(--foreground)]"
       >
-        <h2 className="mb-1 text-sm font-medium uppercase tracking-[0.18em] text-muted-foreground">
+        <h2 className="mb-1 text-micro font-medium uppercase text-muted-foreground">
           Loading mark (SHIPPED)
         </h2>
         <p className="mb-8 max-w-xl text-xs text-muted-foreground">

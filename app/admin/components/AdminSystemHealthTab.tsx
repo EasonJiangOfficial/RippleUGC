@@ -142,7 +142,7 @@ const SEVERITY_META: Record<
   CRITICAL: {
     label: "Critical",
     icon: AlertOctagon,
-    tone: "text-white bg-[var(--color-danger)]",
+    tone: "text-[var(--danger-fill-label)] bg-[var(--danger-fill)]",
     ringTone: "ring-[color-mix(in_srgb,var(--color-danger)_40%,transparent)]",
   },
   ERROR: {

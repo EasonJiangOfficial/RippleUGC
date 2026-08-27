@@ -8,7 +8,7 @@ const SIZES = [12, 14, 16, 18, 24, 32, 48, 64, 96];
 export function LoadingMarkHarness() {
   return (
     <main className="min-h-screen bg-background p-10 text-foreground">
-      <h1 className="mb-1 text-sm font-medium uppercase tracking-[0.18em] text-muted-foreground">
+      <h1 className="mb-1 text-micro font-medium uppercase text-muted-foreground">
         Loading mark
       </h1>
       <p className="mb-10 max-w-xl text-xs text-muted-foreground">

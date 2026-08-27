@@ -2161,7 +2161,7 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
                   onClick={() => toggleNiche("currentNicheIds", n.id)}
                   className={`rounded-full border px-2.5 py-1 text-xs ${
                     draft.currentNicheIds.includes(n.id)
-                      ? "bg-[var(--color-success)] border-[var(--color-success)] text-white"
+                      ? "bg-[var(--success-fill)] border-[var(--success-fill)] text-[var(--success-fill-label)]"
                       : "surface-secondary border-themed text-themed-muted"
                   }`}
                 >
@@ -2183,7 +2183,7 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
                   onClick={() => toggleNiche("experimentalNicheIds", n.id)}
                   className={`rounded-full border px-2.5 py-1 text-xs ${
                     draft.experimentalNicheIds.includes(n.id)
-                      ? "bg-[var(--color-warning)] border-[var(--color-warning)] text-white"
+                      ? "bg-[var(--warning-fill)] border-[var(--warning-fill)] text-[var(--warning-fill-label)]"
                       : "surface-secondary border-themed text-themed-muted"
                   }`}
                 >

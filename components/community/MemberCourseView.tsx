@@ -34,7 +34,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
 import { useSearchParams } from "next/navigation";
-import { Loader2, PlayCircle, CheckCircle2, FileText, FileType2, VideoOff, LinkIcon } from "lucide-react";
+import { PlayCircle, CheckCircle2, FileText, FileType2, VideoOff, LinkIcon } from "lucide-react";
 import type { CourseKind } from "@/lib/community/course-kind";
 import { OrgResourceAttachmentList } from "@/components/community/OrgResourceAttachmentList";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -151,9 +151,12 @@ export function MemberCourseView({
   if (loading) {
     return (
       <div className="flex min-h-[30vh] items-center justify-center">
-        <Loader2
-          className="h-6 w-6 animate-spin text-themed-dim"
-          aria-label={isRecordedCalls ? "Loading group calls" : "Loading course"}
+        <RippleLoader
+          variant="inline"
+          color="current"
+          size={24}
+          className="text-themed-dim"
+          label={isRecordedCalls ? "Loading group calls" : "Loading course"}
         />
       </div>
     );

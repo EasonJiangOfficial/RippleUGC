@@ -165,7 +165,7 @@ export function TagInput({
         {values.map((tag) => (
           <span
             key={tag}
-            className="inline-flex h-6 items-center gap-1.5 rounded-[2px] border border-current px-2 text-xs font-medium text-themed-muted"
+            className="inline-flex h-6 items-center gap-1.5 rounded-sm border border-current px-2 text-xs font-medium text-themed-muted"
           >
             <span className="text-themed">{tag}</span>
             <button
