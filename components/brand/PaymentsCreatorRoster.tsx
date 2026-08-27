@@ -661,7 +661,7 @@ export function PaymentsCreatorRoster({
               className={`mb-3 flex flex-col gap-2 border px-3 py-2 sm:flex-row sm:items-center sm:justify-between ${
                 freshness.stale
                   ? "border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)]"
-                  : "border-themed bg-white/40 bg-[var(--surface-hover)]"
+                  : "border-themed bg-[var(--surface-hover)]"
               }`}
             >
               <div className="min-w-0 text-body-sm">
@@ -918,7 +918,7 @@ export function PaymentsCreatorRoster({
                     {/* Per-cycle payout breakdown for this creator (frozen
                         entry amounts on closed cycles, live canonical
                         numbers on open ones — same source as the row total). */}
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 rounded-xl border border-themed bg-white/40 bg-[var(--surface-hover)] px-4 py-3">
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 rounded-xl border border-themed bg-[var(--surface-hover)] px-4 py-3">
                       {[
                         { label: "Videos", value: String(creator.videoCount) },
                         { label: "Views", value: fmtViews(creator.totalViews) },

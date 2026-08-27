@@ -225,7 +225,7 @@ export function AlertCard({
               image={subjectImage}
               name={subjectName}
               className="h-8 w-8 shrink-0 rounded-full"
-              fallbackClassName="bg-blue-500/30 text-themed"
+              fallbackClassName="bg-[var(--sel)] text-themed"
             />
             <span className="truncate text-sm font-medium text-themed">
               {subjectName ?? subject.unknownName}
@@ -260,7 +260,7 @@ export function AlertCard({
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <Link
               href={subjectHref}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition-colors hover:bg-[var(--color-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
             >
               {subjectLabel}
             </Link>
@@ -291,7 +291,7 @@ export function AlertCard({
                 aria-label="Ping this alert to Discord"
                 aria-expanded={pickerOpen}
                 onClick={() => setPickerOpen((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-3 py-1.5 text-xs font-medium text-indigo-600 transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] dark:text-indigo-300"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-3 py-1.5 text-xs font-medium text-[var(--color-primary)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
               >
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
                 Ping Discord
@@ -320,7 +320,7 @@ export function AlertCard({
                 type="button"
                 onClick={handlePing}
                 disabled={!pingChannelId || pinging}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-indigo-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition-colors hover:bg-[var(--color-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
                 {pinging ? "Sending…" : "Send"}

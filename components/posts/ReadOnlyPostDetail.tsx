@@ -65,7 +65,7 @@ const STATE_LABEL: Record<ViewerEditorState, { label: string; className: string 
 };
 
 /** Media letterbox — the frame both the video and the reference share. */
-const LETTERBOX = "aspect-video w-full overflow-hidden rounded-xl bg-black/80";
+const LETTERBOX = "aspect-video w-full overflow-hidden rounded-xl bg-[var(--loud)]";
 
 export function EditorStateTag({
   state,

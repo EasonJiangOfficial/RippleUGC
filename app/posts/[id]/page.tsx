@@ -1507,7 +1507,7 @@ export default function PostDetailPage() {
                           ? "bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)]"
                           : platform === "FACEBOOK"
                             ? "bg-[color-mix(in_srgb,var(--chart-facebook)_10%,transparent)] border border-[color-mix(in_srgb,var(--chart-facebook)_20%,transparent)]"
-                            : "bg-white/10 border border-white/20";
+                            : "bg-[var(--surface-tertiary)] border border-themed";
                     const iconClass =
                       platform === "INSTAGRAM"
                         ? "text-[var(--link)]"

@@ -77,7 +77,7 @@ export function EscrowAutoTopupCard({ config, onSave }: EscrowAutoTopupCardProps
         >
           <span
             className={cn(
-              "absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform",
+              "absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-[var(--color-primary-foreground)] shadow transition-transform",
               enabled ? "translate-x-5" : "translate-x-0",
             )}
           />

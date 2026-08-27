@@ -80,8 +80,26 @@ function generatedBlock(css: string, selector: string): Record<string, string> {
 }
 const day = (css: string) => generatedBlock(css, ":root, .light");
 const night = (css: string) => generatedBlock(css, ".dark");
-/** The custom-background block — `backgroundCss`'s own surface overrides. */
-const grounds = (css: string) => generatedBlock(css, ":root, .light, .dark");
+/**
+ * `backgroundCss`'s own surface overrides, for ONE theme.
+ *
+ * These used to be a single `:root, .light, .dark` block on the raw stored
+ * colour; production split them per theme (`:root` / `:root.dark, .dark`)
+ * because one block for both schemes made the theme toggle inert. So this
+ * reads the FIRST match — the background block — where `day`/`night` above
+ * read the LAST, which is the accent block.
+ */
+function firstBlock(css: string, selector: string): Record<string, string> {
+  const marker = `${selector} {`;
+  const i = css.indexOf(marker);
+  if (i < 0) throw new Error(`generated css: no \`${selector}\` block`);
+  const body = css.slice(i + marker.length, css.indexOf("}", i));
+  const out: Record<string, string> = {};
+  for (const m of body.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)) out[m[1]] = m[2].trim();
+  return out;
+}
+const dayGroundBlock = (css: string) => firstBlock(css, ":root");
+const nightGroundBlock = (css: string) => firstBlock(css, ":root.dark, .dark");
 
 /* ── compositing, so a TRANSLUCENT surface is measured as it RENDERS ────────
    `--surface: rgba(255,255,255,0.07)` is not a colour a link lands on; the
@@ -190,12 +208,20 @@ describe("accent tokens — the module derives against the SHIPPED palette", () 
         ).toBe(norm(value));
       }
     }
-    // Night adds the modal plate; Day's --elevated is dormant (all three
-    // consumers write `dark:bg-[var(--elevated)]`) AND is Day's own ink, so
-    // no light-ground link could ever clear it. Pin that asymmetry.
+    // Night adds the modal plate; Day's --elevated is dormant, because all
+    // three consumers write `dark:bg-[var(--elevated)]`. Pin that asymmetry.
     expect(Object.keys(DEFAULT_DAY_SURFACES)).not.toContain("--elevated");
     expect(Object.keys(DEFAULT_NIGHT_SURFACES)).toContain("--elevated");
-    expect(norm(CSS_DAY["--elevated"])).toBe(norm(CSS_DAY["--foreground"]));
+    /* Day's --elevated is the TOP RUNG (#ffffff), not Day's ink. It used to
+       be the ink under V2's palette, which is what made it unlistable here;
+       under production's ladder it is listable and simply redundant, because
+       --glass-bg already contributes that exact colour. Pinning it as the
+       top rung is what keeps it out of the list for a REASON that survives a
+       palette change. */
+    expect(norm(CSS_DAY["--elevated"])).toBe(norm(CSS_DAY["--surface-solid"]));
+    expect(Object.values(DEFAULT_DAY_SURFACES)).toContain(
+      norm(CSS_DAY["--elevated"]),
+    );
   });
 
   it("resolveSurfaces returns exactly those defaults when no ground is set", () => {
@@ -209,12 +235,36 @@ describe("accent tokens — the module derives against the SHIPPED palette", () 
     }
   });
 
-  it("globals.css itself keeps --surface-solid the opaque twin of --surface", () => {
-    // The invariant the generated theme is held to above, checked on the
-    // palette it is derived from — so it is a property of the design system,
-    // not a rule invented for org themes.
-    expect(norm(CSS_DAY["--surface-solid"])).toBe(norm(CSS_DAY["--surface"]));
-    expect(norm(CSS_NIGHT["--surface-solid"])).toBe(norm(CSS_NIGHT["--surface"]));
+  it("globals.css keeps --surface-solid OPAQUE and on its own theme's ladder", () => {
+    /* This asserted `--surface-solid === --surface` in both themes, which was
+       V2's palette (Day #FFFFFF/#FFFFFF, Night #11121A/#11121A). Production's
+       ladder is THREE rungs, and it does not put --surface-solid on the same
+       one in both themes: Day it is the opaque top (#ffffff, one rung above
+       --surface #fbfbfa), Night it is the card rung (#0f1011). So "opaque
+       twin" is not a property of the palette that ships.
+
+       What IS the property — and the one the original comment actually cared
+       about, a foreign zinc plate next to a ground-tinted card — is that
+       --surface-solid is OPAQUE and is one of its OWN theme's rungs. That is
+       also the property `resolveSurfaces` depends on: a translucent value
+       here means the derivation measures a colour that never renders. */
+    for (const [themeName, block] of [
+      ["Day", CSS_DAY],
+      ["Night", CSS_NIGHT],
+    ] as const) {
+      const solid = norm(block["--surface-solid"]);
+      expect(solid, `${themeName} --surface-solid is not an opaque hex`).toMatch(
+        /^#[0-9a-f]{6}$/,
+      );
+      expect(
+        [
+          norm(block["--background"]),
+          norm(block["--surface"]),
+          norm(block["--surface-secondary"]),
+        ],
+        `${themeName} --surface-solid ${solid} is not a rung of its own ladder`,
+      ).toContain(solid);
+    }
   });
 
   it("globals.css really does declare all six accent tokens in both schemes", () => {
@@ -259,18 +309,36 @@ describe("(a) a custom org colour actually REACHES the V2 accent tokens", () => 
     }
   });
 
-  it("on its own dark ground the org's cream survives BYTE-IDENTICAL", () => {
-    // #FDF0D5 on #231b16 is 15.0:1 — legible, so the derivation must not
-    // "improve" it. This is what the owner expects to see on that page.
+  it("on its own dark ground the org's cream survives BYTE-IDENTICAL in Night", () => {
+    /* #FDF0D5 on #231b16 is 15.0:1 — legible, so the derivation must not
+       "improve" it. This is what the owner expects to see on that page.
+
+       ⚠️ NIGHT ONLY, and that is production's design rather than a
+       regression. This used to assert both schemes, because the old emitter
+       painted the stored #231b16 in BOTH — the same single-block behaviour
+       whose inert theme toggle production replaced. `ladderFor` clamps Day
+       into [0.90, 0.945] lightness, so a Day canvas is ALWAYS light and a
+       cream link on it is ~1.1:1. Night's band is [0.02, 0.14], which
+       #231b16 already sits inside, so Night paints it untouched and the org
+       keeps its exact cream there. */
     const css = buildBrandThemeCss({
       primary: "#FDF0D5",
       background: "#231b16",
     })!;
-    for (const scheme of [day(css), night(css)]) {
-      expect(norm(scheme["--link"])).toBe("#fdf0d5");
-      expect(norm(scheme["--focus"])).toBe("#fdf0d5");
-      expect(norm(scheme["--accent-fill"])).toBe("#fdf0d5");
+    const nightGround = resolveSurfaces("night", "#231b16")[0];
+    expect(norm(nightGround)).toBe("#231b16");
+    expect(contrastRatio("#FDF0D5", nightGround)).toBeGreaterThanOrEqual(4.5);
+    for (const token of ["--link", "--focus", "--accent-fill"] as const) {
+      expect(norm(night(css)[token])).toBe("#fdf0d5");
     }
+    /* Day must NOT keep it: on the light canvas it would be illegible, and
+       the fill keeps the exact pigment while the TEXT tokens darken. */
+    const dayGround = resolveSurfaces("day", "#231b16")[0];
+    expect(contrastRatio("#FDF0D5", dayGround)).toBeLessThan(4.5);
+    expect(norm(day(css)["--link"])).not.toBe("#fdf0d5");
+    expect(
+      contrastRatio(day(css)["--link"], dayGround),
+    ).toBeGreaterThanOrEqual(4.5);
   });
 
   it("the fill always keeps the org's EXACT pigment — a cream org gets a cream button", () => {
@@ -283,14 +351,37 @@ describe("(a) a custom org colour actually REACHES the V2 accent tokens", () => 
 });
 
 describe("(b) the derived tokens hold their contrast floors", () => {
-  const GROUNDS: ReadonlyArray<readonly [string, string | null, string, string]> = [
-    ["default palette", null, DEFAULT_DAY_GROUND, DEFAULT_NIGHT_GROUND],
-    ["custom dark ground", "#231b16", "#231b16", "#231b16"],
-    ["custom light ground", "#fdfbf7", "#fdfbf7", "#fdfbf7"],
-    /* The nastiest ground there is: luminance ≈0.179 is the minimax point
-       where NEITHER black nor white clears more than 4.58:1. */
-    ["custom mid ground", "#767676", "#767676", "#767676"],
-  ];
+  /* ⚠️ THE GROUND IS THE ONE THE APP PAINTS, NOT THE ONE THE ORG STORED.
+     This table used to restate the stored hex as BOTH schemes' ground. That
+     was true of the old emitter, which put one `:root, .light, .dark` block
+     on the raw colour — the same emitter whose inert theme toggle production
+     replaced with the per-theme, lightness-CLAMPED ladder in `ladderFor`.
+     Under that ladder a stored #767676 is never painted: Day lands in the
+     [0.90, 0.945] band and Night in [0.02, 0.14], so measuring --link
+     against #767676 measures a surface that does not exist, and Day and
+     Night no longer share a ground at all.
+
+     `resolveSurfaces(scheme, bg)[0]` IS that painted canvas — the same
+     value `backgroundCssFor` emits as --background, pinned by the (b2)
+     guard below — so the floors below are now checked against what renders. */
+  const GROUNDS = (
+    [
+      ["default palette", null],
+      ["custom dark ground", "#231b16"],
+      ["custom light ground", "#fdfbf7"],
+      /* The nastiest ground there is: luminance ≈0.179 is the minimax point
+         where NEITHER black nor white clears more than 4.58:1. */
+      ["custom mid ground", "#767676"],
+    ] as ReadonlyArray<readonly [string, string | null]>
+  ).map(
+    ([label, bg]) =>
+      [
+        label,
+        bg,
+        resolveSurfaces("day", bg)[0],
+        resolveSurfaces("night", bg)[0],
+      ] as const,
+  );
 
   for (const [groundLabel, background, dayGround, nightGround] of GROUNDS) {
     for (const [label, primary] of ORG_COLOURS) {
@@ -427,37 +518,66 @@ describe("(b2) --link is legible on EVERY surface, not just the ground", () => {
   ];
 
   /* The derivation is only worth anything if it measures the surfaces that
-     actually RENDER. This re-reads them out of the generated CSS. */
-  it("resolveSurfaces is what backgroundCss actually paints — composited", () => {
+     actually RENDER. This re-reads them out of the generated CSS.
+
+     ⚠️ REWRITTEN FOR PRODUCTION'S EMITTER. Every assertion below used to
+     describe the one the V2 catch-up merge replaced: a single
+     `:root, .light, .dark` block that painted the RAW stored colour and
+     dressed it in translucent white plates. Production's `backgroundCssFor`
+     paints a per-theme, lightness-CLAMPED, fully OPAQUE ladder instead, so
+     the old claims are not weaker guarantees — they are claims about code
+     that is gone. What is checked here is the same property under the
+     emitter that ships: resolveSurfaces returns exactly what is painted. */
+  it("resolveSurfaces is what backgroundCss actually paints — per theme", () => {
     for (const background of GROUND_CASES) {
       if (background === null) continue;
       const css = buildBrandThemeCss({ primary: "#FDF0D5", background })!;
-      const block = grounds(css);
-      expect(norm(block["--background"])).toBe(norm(background));
-      const dayResolved = resolveSurfaces("day", background);
-      const nightResolved = resolveSurfaces("night", background);
-      const emitted = [
-        block["--background"],
-        block["--surface"],
-        block["--surface-solid"],
-        block["--glass-bg"],
-      ].map((v) => compositeOver(v, background));
-      expect(dayResolved.map(norm)).toEqual(emitted.map(norm));
-      expect(nightResolved.map(norm)).toEqual(
-        [...emitted, compositeOver(block["--elevated"], background)].map(norm),
+      for (const [scheme, block] of [
+        ["day", dayGroundBlock(css)],
+        ["night", nightGroundBlock(css)],
+      ] as const) {
+        const emitted = [
+          block["--background"],
+          block["--surface"],
+          block["--surface-solid"],
+          block["--glass-bg"],
+        ];
+        /* OPAQUE, so nothing has to be composited to know what a link lands
+           on. This is the property that replaced the alpha plates, and it is
+           what makes the ladder's rung order meaningful. */
+        for (const v of emitted) {
+          expect(v, `${scheme} rung is not an opaque hex: ${v}`).toMatch(
+            /^#[0-9a-f]{6}$/i,
+          );
+          expect(norm(v)).toBe(norm(compositeOver(v, background)));
+        }
+        expect(resolveSurfaces(scheme, background).slice(0, 4).map(norm)).toEqual(
+          emitted.map(norm),
+        );
+      }
+
+      /* The ladder ASCENDS: canvas < card < opaque top (by lightness away
+         from the ground). A rung 2 darker than rung 1 is the defect that
+         made one nested panel read raised and the next sunken. */
+      const [dayCanvas, dayRung1, dayRung2] = resolveSurfaces("day", background);
+      expect(relLuminance(dayRung1)).toBeGreaterThan(relLuminance(dayCanvas));
+      expect(relLuminance(dayRung2)).toBeGreaterThan(relLuminance(dayRung1));
+
+      /* Day and Night no longer share a ground. One block for both schemes
+         is exactly what made a branded page byte-identical in either. */
+      expect(norm(resolveSurfaces("day", background)[0])).not.toBe(
+        norm(resolveSurfaces("night", background)[0]),
       );
-      // --elevated MUST be overridden for a custom ground: left at Night's
-      // shipped warm brown it is dark ink on a dark plate under a light org
-      // ground, and no link can be AA on both.
-      expect(block["--elevated"], "backgroundCss must override --elevated").toBeDefined();
-      expect(norm(block["--elevated"])).not.toBe(norm(CSS_NIGHT["--elevated"]));
-      // …and --surface-solid is the OPAQUE TWIN of --surface, exactly as
-      // globals.css ships it in both themes. A fixed zinc plate here (what
-      // used to be emitted) is a colour the org never chose sitting next to
-      // a ground-tinted card, and a surface the link derivation would have
-      // to satisfy for no design reason.
-      expect(norm(block["--surface-solid"])).toBe(
-        norm(compositeOver(block["--surface"], background)),
+
+      /* --elevated is NOT overridden, and that is correct now rather than the
+         hazard the old single block made it. Night's plate is only ever read
+         inside the `.dark` block, whose --foreground is #f4f4f5 — 16.33:1 on
+         the shipped #161718. The old emitter had to override it because ONE
+         block served both schemes, so a light org ground put #111111 ink on
+         that same dark plate at 1.41:1. */
+      expect(nightGroundBlock(css)["--elevated"]).toBeUndefined();
+      expect(norm(resolveSurfaces("night", background)[4])).toBe(
+        norm(CSS_NIGHT["--elevated"]),
       );
     }
   });
@@ -523,23 +643,41 @@ describe("(b2) --link is legible on EVERY surface, not just the ground", () => {
     expect(satisfiable, "no ground admits an AA-everywhere link").toBeGreaterThanOrEqual(
       GROUND_CASES.length,
     );
-    // …and it is not vacuously TRUE either: the mid-luminance grounds in the
-    // matrix are there precisely because no colour can satisfy them.
+    /* …and the predicate is not a constant TRUE. It used to be exercised by
+       the mid-luminance grounds in the matrix above — but those are exactly
+       what `ladderFor`'s clamp now removes: a stored #767676 is painted at
+       lightness ~0.92 in Day and ~0.14 in Night, never at the ~0.179 minimax
+       point where neither black nor white clears 4.5:1. Every PAINTED ground
+       admitting an AA-everywhere link is the benefit the clamp buys, so the
+       false branch has to be exercised on an UNCLAMPED surface list. */
     expect(
-      verdicts.length - satisfiable,
+      aaAchievableOnAll(["#767676", "#ffffff", "#000000"], 4.5),
       "the unsatisfiable branch is never exercised",
-    ).toBeGreaterThanOrEqual(2);
+    ).toBe(false);
+    expect(aaAchievableOnAll(["#767676"], 4.5)).toBe(true);
   });
 
   it("the ground-only derivation is REJECTED by this guard", () => {
     // The exact regression, stated as arithmetic: the colour the old
     // ground-only walk produced is sub-AA on the surface that ground
     // resolves to, so a revert cannot pass the assertions above.
-    const groundOnly = readableOnGround("#FDF0D5", "#6F6F6F");
-    expect(norm(groundOnly)).toBe("#fdf2db");
-    const surfaces = resolveSurfaces("day", "#6F6F6F");
+    /* The worked example moved to NIGHT, and the numbers barely did: the
+       reviewer's original was pigment #FDF0D5 on ground #6F6F6F reaching
+       3.92:1 on the card. Under production's clamped ladder Day's rungs sit
+       within ~2 lightness steps of each other, so a Day ground-only walk is
+       no longer beaten — but Night still carries --elevated, the shipped
+       #161718 plate that does NOT follow the org's ground, and that is the
+       far surface the ground-only walk still misses. Same defect, same 3.92,
+       on the surface where it survives. */
+    const surfaces = resolveSurfaces("night", "#6F6F6F");
+    expect(surfaces).toContain(norm(CSS_NIGHT["--elevated"]));
+    const groundOnly = readableOnGround("#3791E3", surfaces[0]);
     expect(contrastRatio(groundOnly, surfaces[0])).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio(groundOnly, surfaces[1])).toBeLessThan(4.5);
+    const worstGroundOnly = Math.min(
+      ...surfaces.map((s) => contrastRatio(groundOnly, s)),
+    );
+    expect(worstGroundOnly, `ground-only worst surface`).toBeLessThan(4.5);
+    expect(worstGroundOnly).toBeCloseTo(3.92, 1);
     // …and the surface-aware answer is strictly better on the worst surface.
     const aware = readableOnSurfaces("#FDF0D5", surfaces);
     const worst = (c: string) =>
@@ -574,14 +712,22 @@ describe("(c) an org with NO custom colour is byte-identical to today", () => {
     expect(buildBrandThemeCss({ primary: undefined, background: undefined })).toBe(null);
   });
 
-  it("so the default accents stay #3791E3 fill / readable #0B62C4 text", () => {
-    // Recomputed from globals.css, not restated here.
-    expect(norm(CSS_DAY["--link"])).toBe("#0b62c4");
-    expect(norm(CSS_DAY["--focus"])).toBe("#3791e3");
-    expect(norm(CSS_NIGHT["--link"])).toBe("#7c96ff");
-    expect(norm(CSS_NIGHT["--focus"])).toBe("#7c96ff");
-    expect(norm(CSS_DAY["--accent-fill"])).toBe("#3791e3");
-    expect(norm(CSS_NIGHT["--accent-fill"])).toBe("#3791e3");
+  it("so the default accents stay PRODUCTION's #0a66ed fill / #1350d6 text", () => {
+    /* These were V2's sky fill #3791E3 and text #0B62C4. The V2 catch-up
+       merge kept PRODUCTION's globals.css, whose accent is --color-primary
+       #0a66ed, so those hexes are not in the shipped palette any more. Read
+       out of globals.css above — restating them here is only how the failure
+       names the colour that moved. */
+    expect(norm(CSS_DAY["--link"])).toBe("#1350d6");
+    expect(norm(CSS_DAY["--focus"])).toBe("#0a66ed");
+    expect(norm(CSS_NIGHT["--link"])).toBe("#4f8ff7");
+    expect(norm(CSS_NIGHT["--focus"])).toBe("#0a66ed");
+    expect(norm(CSS_DAY["--accent-fill"])).toBe("#0a66ed");
+    expect(norm(CSS_NIGHT["--accent-fill"])).toBe("#0a66ed");
+    // --accent-fill IS --color-primary written out; that is why it is one hex
+    // in both themes, and it is the thing that must not drift.
+    expect(norm(CSS_DAY["--accent-fill"])).toBe(norm(CSS_DAY["--color-primary"]));
+    expect(norm(CSS_NIGHT["--accent-fill"])).toBe(norm(CSS_NIGHT["--color-primary"]));
   });
 
   it("a BACKGROUND-only theme still fixes its accents (Klein is 1.86:1 on near-black)", () => {
@@ -589,8 +735,19 @@ describe("(c) an org with NO custom colour is byte-identical to today", () => {
     // on a custom near-black ground is the same unreadable failure.
     expect(contrastRatio("#002FA7", "#0e0b08")).toBeLessThan(4.5);
     const css = buildBrandThemeCss({ background: "#0e0b08" })!;
-    for (const scheme of [day(css), night(css)]) {
-      expect(contrastRatio(scheme["--link"], "#0e0b08")).toBeGreaterThanOrEqual(4.5);
+    /* Measured on the canvas each theme PAINTS for that stored colour, not on
+       the stored colour: Night keeps #0e0b08 (already inside the dark band),
+       Day clamps it light. Checking both against the raw hex would pass Night
+       for the right reason and Day for none at all. */
+    for (const [scheme, block] of [
+      ["day", day(css)],
+      ["night", night(css)],
+    ] as const) {
+      const ground = resolveSurfaces(scheme, "#0e0b08")[0];
+      expect(
+        contrastRatio(block["--link"], ground),
+        `${scheme} --link ${block["--link"]} on painted ground ${ground}`,
+      ).toBeGreaterThanOrEqual(4.5);
     }
   });
 });
@@ -700,8 +857,12 @@ describe("the generated CSS is well-formed and correctly ordered", () => {
     // tints the derived LINK. The shipped default tints the sky fill
     // (#3791E3) instead — those two are no longer the same hex.
     expect(day(css)["--sel"]).toBe("rgba(11, 98, 196, 0.08)");
+    /* The SHIPPED default tints --accent-fill (#0a66ed = rgb(10,102,237)) at
+       0.10, not the derived link — production's globals.css writes it as a
+       literal rather than deriving it, so it is checked as the literal it is.
+       It was V2's rgba(55,145,227,0.08) before the catch-up merge. */
     expect(norm(CSS_DAY["--sel"]).replace(/\s+/g, " ")).toBe(
-      "rgba(55, 145, 227, 0.08)",
+      "rgba(10, 102, 237, 0.10)",
     );
     expect(night(css)["--sel"]).toMatch(/, 0\.14\)$/);
   });

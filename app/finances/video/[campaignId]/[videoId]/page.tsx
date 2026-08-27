@@ -234,17 +234,17 @@ export default function VideoDetailPage() {
           {/* Stats overview */}
           <div className="grid grid-cols-3 gap-3">
             <Card className="p-4 text-center">
-              <Eye className="w-5 h-5 mx-auto mb-1.5 text-blue-500" />
+              <Eye className="w-5 h-5 mx-auto mb-1.5 text-[var(--color-primary)]" />
               <p className="text-2xl font-bold text-themed">{formatViewCount(video.totalViews)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Views</p>
             </Card>
             <Card className="p-4 text-center">
-              <Heart className="w-5 h-5 mx-auto mb-1.5 text-blue-400" />
+              <Heart className="w-5 h-5 mx-auto mb-1.5 text-[var(--color-primary)]" />
               <p className="text-2xl font-bold text-themed">{formatCompactCount(video.totalLikes)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Likes</p>
             </Card>
             <Card className="p-4 text-center">
-              <MessageCircle className="w-5 h-5 mx-auto mb-1.5 text-blue-400" />
+              <MessageCircle className="w-5 h-5 mx-auto mb-1.5 text-[var(--color-primary)]" />
               <p className="text-2xl font-bold text-themed">{formatCompactCount(video.totalComments)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Comments</p>
             </Card>
@@ -314,15 +314,15 @@ export default function VideoDetailPage() {
                 {/* Metrics */}
                 <div className="flex items-center gap-5 ml-auto">
                   <div className="flex items-center gap-1 text-sm text-themed-muted">
-                    <Eye className="w-3.5 h-3.5 text-blue-500" />
+                    <Eye className="w-3.5 h-3.5 text-[var(--color-primary)]" />
                     <span>{formatViewCount(post.viewCount)}</span>
                   </div>
                   <div className="flex items-center gap-1 text-sm text-themed-muted">
-                    <Heart className="w-3.5 h-3.5 text-blue-400" />
+                    <Heart className="w-3.5 h-3.5 text-[var(--color-primary)]" />
                     <span>{formatCompactCount(post.likeCount)}</span>
                   </div>
                   <div className="flex items-center gap-1 text-sm text-themed-muted">
-                    <MessageCircle className="w-3.5 h-3.5 text-blue-400" />
+                    <MessageCircle className="w-3.5 h-3.5 text-[var(--color-primary)]" />
                     <span>{formatCompactCount(post.commentCount)}</span>
                   </div>
                 </div>

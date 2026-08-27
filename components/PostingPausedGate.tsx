@@ -82,7 +82,7 @@ export function PostingPausedNote({ className = "" }: { className?: string }) {
       role="note"
       data-testid="posting-paused-note"
       className={cn(
-        "flex items-start justify-center gap-1.5 text-center text-xs leading-relaxed text-amber-700 dark:text-amber-300",
+        "flex items-start justify-center gap-1.5 text-center text-xs leading-relaxed text-[var(--color-warning)]",
         className,
       )}
     >

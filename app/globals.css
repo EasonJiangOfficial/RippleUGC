@@ -777,9 +777,20 @@
     --chart-3: #d49cf5; /* violet pale — 8.44:1 */
     --chart-4: #c98a1e; /* amber mid   — 6.10:1 */
     --chart-5: #8ab4ff; /* blue pale   — 8.59:1 */
-    --chart-6: #7fe3ee; /* teal pale   — 12.07:1 */
-    --chart-7: #9c62d9; /* violet mid  — 4.41:1, the floor of the set */
-    --chart-8: #ffd9a0; /* amber pale  — 13.41:1 */
+    /* 6-8 are the DARK COUNTERPARTS OF DAY's 6-8, not more steps of 1-5.
+       They used to be a second lightness step of teal, violet and amber —
+       four hue families in two steps each, which collapses to five 30-degree
+       hue buckets and is the "eight tints of one blue" shape the owner
+       objected to. Day already carries emerald, magenta and terracotta here;
+       these are those three lifted for a dark ground, so the two ramps name
+       the same eight families. Measured on --surface-secondary #161718, the
+       lightest dark surface and the worst case; the whole set is 30.5 CIE76
+       dE apart at its closest pair (--chart-4 vs --chart-8), floor 25.
+       Guarded by the polychrome check in
+       app/review/harness/design-language/__tests__/palette.test.ts. */
+    --chart-6: #34d399; /* emerald     — 9.34:1 */
+    --chart-7: #f472b6; /* magenta     — 6.78:1 */
+    --chart-8: #fb8a5c; /* terracotta  — 7.60:1 */
 
     --chart-views: #5796fe; /* L .68 */
     --chart-videos: #106af1; /* L .56 */
