@@ -18,14 +18,6 @@
  */
 
 import React, { useCallback, useState, type ReactNode } from "react";
-import Link from "next/link";
-import { Menu } from "lucide-react";
-import { cn } from "@/lib/utils";
-import {
-  Sheet,
-  SheetContent,
-  SheetTitle,
-} from "@/components/shadcn/sheet";
 import { NotificationInbox } from "@/components/notifications/NotificationInbox";
 import { useSidebarCollapse } from "@/components/layout/useSidebarCollapse";
 import { AppShellFrame } from "./AppShellFrame";
@@ -54,9 +46,20 @@ interface WorkspaceShellProps {
   navItems: readonly WorkspaceNavItem[];
   /** Optional nested assignee list rendered above nav items. */
   assigneeNav?: WorkspaceAssigneeNavConfig;
-  /** "bottom" puts the assignee list after page links (editor). Default "top". */
-  assigneeNavPosition?: "top" | "bottom";
-  /** Optional role tag on the mobile top bar (editor EDITOR pill). */
+  /**
+   * Where the assignee list sits relative to `navItems`. Defaults to "top"
+   * (unchanged, pre-existing behaviour — every caller that omits this,
+   * currently VA, is byte-identical to before). Editor opts into "bottom":
+   * the client list is reference material and the page links should not be
+   * pushed down by it.
+   */
+  assigneeNavPosition?: WorkspaceAssigneeNavPosition;
+  /**
+   * Tag rendered beside the wordmark in the MOBILE top bar only (the desktop
+   * sidebar already carries `roleLabel` as its own tag — see
+   * `WorkspaceSidebar`'s `workspace-role-badge`). Omitted by every caller
+   * except the editor layout's EDITOR pill, so VA's mobile bar is unchanged.
+   */
   mobileBadge?: ReactNode;
   children: React.ReactNode;
 }
@@ -79,89 +82,41 @@ export const WorkspaceShell = ({
     useSidebarCollapse("ripple:workspace-sidebar-collapsed");
 
   return (
-    <div className="flex h-screen overflow-hidden flex-col">
-      {/* Mobile top bar. `.glass-panel` carried the 12px CARD radius, which is
-          wrong on a full-bleed bar: flat surface, one hairline, elevation from
-          the border (spec §5). Matches AppLayout's bar exactly. */}
-      <div className="flex items-center gap-3 px-3 h-14 shrink-0 bg-[var(--surface)] border-b border-themed lg:hidden">
-        <button
-          type="button"
-          onClick={() => setMobileOpen(true)}
-          className="inline-flex h-11 w-11 items-center justify-center rounded-md text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
-          aria-label="Open menu"
-        >
-          <Menu className="h-[18px] w-[18px]" />
-        </button>
-        <Link href={homeHref} className="flex items-center">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/logo-black.webp"
-            alt="RippleUGC logo"
-            data-logo-variant="dark"
-            className="h-7 dark:hidden"
-          />
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/logo-white.webp"
-            alt="RippleUGC logo"
-            data-logo-variant="light"
-            className="h-7 hidden dark:block"
-          />
-        </Link>
-        {mobileBadge}
-        <div className="ml-auto">
+    <AppShellFrame
+      homeHref={homeHref}
+      mobileOpen={mobileOpen}
+      onMobileOpenChange={setMobileOpen}
+      sidebarCollapsed={sidebarCollapsed}
+      badge={mobileBadge}
+      topBarActions={<NotificationInbox />}
+      overlays={
+        <div className="fixed right-3 top-2.5 z-40 hidden lg:block">
           <NotificationInbox />
         </div>
-      </div>
-
-      {/* Mobile slide-out sidebar — shadcn Sheet drawer. Same nav entries and
-          behavior as desktop (renders WorkspaceSidebarContent); closes on nav. */}
-      <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-        <SheetContent
-          side="left"
-          className="w-60 max-w-[80vw] flex flex-col gap-0 p-0 bg-[var(--surface)] border-r border-themed lg:hidden"
-        >
-          <SheetTitle className="sr-only">Navigation menu</SheetTitle>
-          <WorkspaceSidebarContent
-            roleLabel={roleLabel}
-            homeHref={homeHref}
-            navItems={navItems}
-            assigneeNav={assigneeNav}
-            assigneeNavPosition={assigneeNavPosition}
-            onNavigate={closeMobile}
-          />
-        </SheetContent>
-      </Sheet>
-
-      <div className="hidden lg:block fixed top-2.5 right-3 z-40">
-        <NotificationInbox />
-      </div>
-      <div className="flex flex-1 overflow-hidden">
-        {/* Desktop sidebar — hidden below lg. Width animates between
-            w-60 (expanded) and the w-16 icon rail (collapsed). */}
-        <div
-          className={cn(
-            "hidden lg:flex shrink-0 transition-[width] duration-200 ease-out",
-            sidebarCollapsed ? "w-16" : "w-60",
-          )}
-        >
-          <WorkspaceSidebar
-            roleLabel={roleLabel}
-            homeHref={homeHref}
-            navItems={navItems}
-            assigneeNav={assigneeNav}
-            assigneeNavPosition={assigneeNavPosition}
-            collapsed={sidebarCollapsed}
-            onToggleCollapse={toggleSidebar}
-          />
-        </div>
-        <main className="flex-1 overflow-y-auto relative z-10">
-          <div className="mx-auto max-w-[1600px] px-4 sm:px-6 lg:px-10 xl:px-14 2xl:px-20 py-6 lg:py-8 2xl:py-10">
-            {children}
-          </div>
-        </main>
-      </div>
-
-    </div>
+      }
+      drawer={
+        <WorkspaceSidebarContent
+          roleLabel={roleLabel}
+          homeHref={homeHref}
+          navItems={navItems}
+          assigneeNav={assigneeNav}
+          assigneeNavPosition={assigneeNavPosition}
+          onNavigate={closeMobile}
+        />
+      }
+      sidebar={
+        <WorkspaceSidebar
+          roleLabel={roleLabel}
+          homeHref={homeHref}
+          navItems={navItems}
+          assigneeNav={assigneeNav}
+          assigneeNavPosition={assigneeNavPosition}
+          collapsed={sidebarCollapsed}
+          onToggleCollapse={toggleSidebar}
+        />
+      }
+    >
+      {children}
+    </AppShellFrame>
   );
 };
