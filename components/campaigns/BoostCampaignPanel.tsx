@@ -111,6 +111,27 @@ export function BoostCampaignPanel({
   const [confirming, setConfirming] = useState<"on" | "off" | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [shortfall, setShortfall] = useState<number | null>(null);
+  /**
+   * ⛳ THE BOOST OFFER IS OPT-IN ON A NORMAL DEAL (owner, 2026-08-26).
+   *
+   * Owner: *"why is booking showing up on normal campaigns, it should only be
+   * on boosted campaigns"*. The card is headed "Normal posting" and then, on a
+   * deal that is NOT boosted, printed the BOOSTED benefits — "The Ripple team
+   * warms your accounts up and posts for you", "Your connected accounts are
+   * warmed up before they post" — and a "book a partner call" CTA. Every one
+   * of those sentences is FALSE of a normal deal, which posts through the API
+   * with nobody touching it. The card was describing a product the creator had
+   * not bought.
+   *
+   * So the boost material now sits behind an explicit "Boost this UGC Deal".
+   * Chosen over deleting it outright (the other option put to the owner)
+   * because `PARTNER_CALL_REQUIRED` is a BLOCKER: a creator who cannot boost
+   * until they book has to be able to find out why, and the deal page is where
+   * they look. Hiding it entirely moves the dead end rather than removing it.
+   *
+   * Boosted deals are unaffected — `preview.boosted` renders its own section.
+   */
+  const [boostOfferOpen, setBoostOfferOpen] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -322,9 +343,25 @@ export function BoostCampaignPanel({
         </div>
       )}
 
+      {/* ── THE OPT-IN. Nothing about boosting shows until this is clicked. ── */}
+      {preview.eligible && !preview.boosted && !boostOfferOpen && (
+        <div className="border-t border-[var(--hairline)] pt-4">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            data-testid="boost-offer-open"
+            onClick={() => setBoostOfferOpen(true)}
+          >
+            Boost this UGC Deal
+          </Button>
+        </div>
+      )}
+
       {/* ── THE CALL GATE, BEFORE THE CHARGE (owner 2026-08-15) ─────────── */}
       {preview.eligible &&
         !preview.boosted &&
+        boostOfferOpen &&
         preview.blockedReason === "PARTNER_CALL_REQUIRED" && (
         <div
           data-testid="boost-partner-call"
@@ -383,7 +420,10 @@ export function BoostCampaignPanel({
       )}
 
       {/* ── OFF → ON ─────────────────────────────────────────────────────── */}
-      {preview.eligible && !preview.boosted && preview.blockedReason === null && (
+      {preview.eligible &&
+        !preview.boosted &&
+        boostOfferOpen &&
+        preview.blockedReason === null && (
         <div className="space-y-3 border-t border-[var(--hairline)] pt-4">
           {/* ⛳ WHAT THEY GET, BEFORE WHAT IT COSTS (owner, 2026-08-14: "make
               sure people understand that a boosted campaign allows them to

@@ -141,12 +141,16 @@ function applyOnboardingLock(
 }
 
 const creatorCoreNavigation: CreatorNavItem[] = [
-  // "Auto Poster" (renamed from "Auto Posting") is the creator home. It hosts
-  // the Plan | Calendar | Campaigns | Accounts tabs — the old standalone
-  // Campaigns nav item is gone (/campaigns redirects into the tab), and the
-  // Tools item is retired (/tools redirects to the Accounts tab).
-  { name: "Auto Poster", href: "/posts/create", icon: ListVideo },
   // ═══ THE ONBOARDING PAGE'S PERMANENT ENTRY POINT (owner, 2026-08-26) ═══════
+  // *"then move the onboarding component onto the page instead having it be
+  // everywhere in auto poster page"*, then *"move onboarding to the top"*.
+  //
+  // ⛳ FIRST ROW, ABOVE AUTO POSTER. It sat second until 2026-08-26. A creator
+  // who has not finished setup is BOUNCED here on login, and most of the rows
+  // below it are padlocked until the `accounts` step is done — so the one row
+  // that unlocks the others has to be the first thing read, not the second.
+  //
+  // ⚠️ It can never carry a padlock: `CREATOR_ROADMAP_PATH` is in
   // *"then move the onboarding component onto the page instead having it be
   // everywhere in auto poster page"*. The checklist came OFF the Auto Poster,
   // so without a row here the page it moved to would be reachable only by a
@@ -158,6 +162,11 @@ const creatorCoreNavigation: CreatorNavItem[] = [
   // naming it and `applyOnboardingLock` finds none. Telling a creator to finish
   // a checklist they are not allowed to open is exactly what that list prevents.
   { name: "Onboarding", href: CREATOR_ROADMAP_PATH, icon: Map },
+  // "Auto Poster" (renamed from "Auto Posting") is the creator home. It hosts
+  // the Plan | Calendar | Campaigns | Accounts tabs — the old standalone
+  // Campaigns nav item is gone (/campaigns redirects into the tab), and the
+  // Tools item is retired (/tools redirects to the Accounts tab).
+  { name: "Auto Poster", href: "/posts/create", icon: ListVideo },
   // Owner directive 2026-08-01: Inspiration moved directly under Auto Poster
   // (was third, after Analytics) — order-only swap, route/icon/proOnly gate
   // and the onboarding-lock condition below are unchanged for both items.

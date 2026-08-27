@@ -68,14 +68,49 @@ function preview(over: Partial<BoostPreviewWire> = {}): BoostPreviewWire {
 
 const fetchMock = vi.fn();
 
-function mountWith(p: BoostPreviewWire) {
+/**
+ * ⛳ THE BOOST OFFER IS OPT-IN ON A NORMAL DEAL (owner, 2026-08-26).
+ *
+ * Owner: *"why is booking showing up on normal campaigns, it should only be on
+ * boosted campaigns"*. A card headed "Normal posting" was printing the BOOSTED
+ * benefits and a "book a partner call" CTA — sentences that are false of a deal
+ * posting through the API. The boost material now sits behind an explicit
+ * "Boost this UGC Deal" button.
+ *
+ * Every case below is about what is BEHIND that button, so the helper opens it
+ * and each case still asserts exactly what it always did. The gate itself is
+ * pinned by its own case ("nothing about boosting shows until asked"), so the
+ * opt-in cannot be removed without a test saying so.
+ *
+ * No-ops on a BOOSTED deal, which renders its own section and no opt-in.
+ */
+async function openBoostOffer(): Promise<void> {
+  // Wait for the fetch to resolve before querying, so a missing button means
+  // "this preview has no opt-in", never "the panel had not rendered yet".
+  //
+  // Tolerant on purpose: two cases assert the panel renders NOTHING AT ALL (an
+  // undeployed fulfilment migration, and a joined replica). There is no header
+  // to wait for there, and that is the assertion, not a failure — so a timeout
+  // here must not become their error message.
+  try {
+    await screen.findByText("Fulfilment");
+  } catch {
+    return;
+  }
+  const btn = screen.queryByTestId("boost-offer-open");
+  if (btn) fireEvent.click(btn);
+}
+
+async function mountWith(p: BoostPreviewWire) {
   fetchMock.mockImplementation(async (_url: string, init?: { method?: string }) => {
     if (!init?.method || init.method === "GET") {
       return { ok: true, json: async () => p };
     }
     return { ok: true, json: async () => ({ ok: true }) };
   });
-  return render(<BoostCampaignPanel campaignId="c1" />);
+  const rendered = render(<BoostCampaignPanel campaignId="c1" />);
+  await openBoostOffer();
+  return rendered;
 }
 
 beforeEach(() => {
@@ -90,7 +125,7 @@ afterEach(() => {
 
 describe("what the creator is told before they confirm", () => {
   it("says the boost is INCLUDED while the plan has room, and how much is left", async () => {
-    mountWith(preview({ chargeCredits: 0, remainingIncluded: 1, entitledCount: 1 }));
+    await mountWith(preview({ chargeCredits: 0, remainingIncluded: 1, entitledCount: 1 }));
 
     const quote = await screen.findByTestId("boost-quote");
     expect(quote.textContent).toMatch(/included/i);
@@ -98,7 +133,7 @@ describe("what the creator is told before they confirm", () => {
   });
 
   it("⛔ says the PRICE and that it RECURS once the inclusion is used", async () => {
-    mountWith(
+    await mountWith(
       preview({
         activeCount: 1,
         chargeCredits: 50,
@@ -115,7 +150,7 @@ describe("what the creator is told before they confirm", () => {
   });
 
   it("shows how much of the inclusion is used", async () => {
-    mountWith(preview({ activeCount: 3, entitledCount: 3, chargeCredits: 50 }));
+    await mountWith(preview({ activeCount: 3, entitledCount: 3, chargeCredits: 50 }));
 
     await screen.findByTestId("boost-quote");
     expect(screen.getByText("Included used")).toBeTruthy();
@@ -125,7 +160,7 @@ describe("what the creator is told before they confirm", () => {
 
 describe("⛔ A PAID BOOST IS TWO-STEP — one stray tap is not 50 credits", () => {
   it("the first press only reveals the confirmation; it does NOT charge", async () => {
-    mountWith(preview({ activeCount: 1, chargeCredits: 50, recurringCredits: 50 }));
+    await mountWith(preview({ activeCount: 1, chargeCredits: 50, recurringCredits: 50 }));
 
     fireEvent.click(await screen.findByRole("button", { name: /Boost this campaign/i }));
 
@@ -136,7 +171,7 @@ describe("⛔ A PAID BOOST IS TWO-STEP — one stray tap is not 50 credits", () 
   });
 
   it("the confirmation says the month is not refunded if they turn it off later", async () => {
-    mountWith(preview({ activeCount: 1, chargeCredits: 50, recurringCredits: 50 }));
+    await mountWith(preview({ activeCount: 1, chargeCredits: 50, recurringCredits: 50 }));
 
     fireEvent.click(await screen.findByRole("button", { name: /Boost this campaign/i }));
 
@@ -145,7 +180,7 @@ describe("⛔ A PAID BOOST IS TWO-STEP — one stray tap is not 50 credits", () 
   });
 
   it("confirming POSTs", async () => {
-    mountWith(preview({ activeCount: 1, chargeCredits: 50, recurringCredits: 50 }));
+    await mountWith(preview({ activeCount: 1, chargeCredits: 50, recurringCredits: 50 }));
 
     fireEvent.click(await screen.findByRole("button", { name: /Boost this campaign/i }));
     fireEvent.click(await screen.findByRole("button", { name: /Charge 50 credits/i }));
@@ -156,7 +191,7 @@ describe("⛔ A PAID BOOST IS TWO-STEP — one stray tap is not 50 credits", () 
   });
 
   it("a FREE boost is one-step — the friction is attached to the CHARGE, not the feature", async () => {
-    mountWith(preview({ chargeCredits: 0, remainingIncluded: 1 }));
+    await mountWith(preview({ chargeCredits: 0, remainingIncluded: 1 }));
 
     fireEvent.click(await screen.findByRole("button", { name: /Boost this campaign/i }));
 
@@ -178,7 +213,7 @@ describe("turning boosting OFF", () => {
   // asserted against `lib/plan/__tests__/boosted-unboost-leaves-accounts-alone.test.ts`,
   // which proves the driver performs no ConnectedAccount write at all.
   it("is two-step and tells the creator what happens to posting, accounts, and the charge", async () => {
-    mountWith(preview({ boosted: true, activeCount: 1, boostedAt: "2026-07-01T00:00:00.000Z" }));
+    await mountWith(preview({ boosted: true, activeCount: 1, boostedAt: "2026-07-01T00:00:00.000Z" }));
 
     fireEvent.click(await screen.findByRole("button", { name: /Turn boosting off/i }));
 
@@ -190,7 +225,7 @@ describe("turning boosting OFF", () => {
   });
 
   it("confirming sends DELETE", async () => {
-    mountWith(preview({ boosted: true, activeCount: 1 }));
+    await mountWith(preview({ boosted: true, activeCount: 1 }));
 
     fireEvent.click(await screen.findByRole("button", { name: /Turn boosting off/i }));
     const buttons = await screen.findAllByRole("button", { name: /Turn boosting off/i });
@@ -202,7 +237,7 @@ describe("turning boosting OFF", () => {
   });
 
   it("a boosted campaign says so, and since when", async () => {
-    mountWith(preview({ boosted: true, activeCount: 1, boostedAt: "2026-07-01T00:00:00.000Z" }));
+    await mountWith(preview({ boosted: true, activeCount: 1, boostedAt: "2026-07-01T00:00:00.000Z" }));
 
     // The shared BoostedMark component (components/posts/BoostedMark.tsx) —
     // one visual treatment for "boosted", not a second badge invented here.
@@ -213,7 +248,7 @@ describe("turning boosting OFF", () => {
 
 describe("⛔ the silences", () => {
   it("an INELIGIBLE plan is told why, not shown a dead button", async () => {
-    mountWith(preview({ eligible: false, blockedReason: "PLAN_NOT_ELIGIBLE" }));
+    await mountWith(preview({ eligible: false, blockedReason: "PLAN_NOT_ELIGIBLE" }));
 
     const copy = await screen.findByTestId("boost-ineligible");
     expect(copy.textContent).toMatch(/Pro includes one/i);
@@ -221,17 +256,17 @@ describe("⛔ the silences", () => {
   });
 
   it("renders NOTHING when the fulfilment migration is not deployed", async () => {
-    const { container } = mountWith(preview({ available: false }));
+    const { container } = await mountWith(preview({ available: false }));
     await waitFor(() => expect(container.textContent).toBe(""));
   });
 
   it("renders NOTHING on a joined replica — boosting is set on the campaign you own", async () => {
-    const { container } = mountWith(preview({ blockedReason: "JOINED_REPLICA" }));
+    const { container } = await mountWith(preview({ blockedReason: "JOINED_REPLICA" }));
     await waitFor(() => expect(container.textContent).toBe(""));
   });
 
   it("a SHORT balance disables the button and says how many credits are missing", async () => {
-    mountWith(
+    await mountWith(
       preview({
         activeCount: 1,
         chargeCredits: 50,
@@ -247,8 +282,42 @@ describe("⛔ the silences", () => {
     expect((button as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("a NORMAL deal says nothing about boosting until it is asked to", async () => {
+    // ⛳ THE GATE ITSELF (owner, 2026-08-26: "why is booking showing up on
+    // normal campaigns, it should only be on boosted campaigns").
+    //
+    // Deliberately does NOT use `mountWith`, because that helper opens the
+    // offer — this is the one case that must see the card as the creator first
+    // meets it. Every sentence asserted absent here is a claim about the
+    // PARTNER rail, and every one of them is false of a deal posting through
+    // the API: it is not warmed up, and nobody books a call to keep it running.
+    fetchMock.mockImplementation(async () => ({
+      ok: true,
+      json: async () => preview({
+        blockedReason: "PARTNER_CALL_REQUIRED",
+        partnerCallRequired: true,
+        partnerCallBookingUrl: "https://calendar.app.google/qxYquvptmbEYugkJA",
+      }),
+    }));
+    render(<BoostCampaignPanel campaignId="c1" />);
+
+    // The card itself still renders, with its own truthful description.
+    expect(await screen.findByText("Fulfilment")).toBeTruthy();
+    expect(screen.getByText("Normal posting")).toBeTruthy();
+
+    // …and nothing borrowed from the boosted product.
+    expect(screen.queryByTestId("boost-partner-call")).toBeNull();
+    expect(screen.queryByTestId("boost-benefits")).toBeNull();
+    expect(screen.queryByTestId("boost-partner-call-book")).toBeNull();
+
+    // The way in is present, so this is a fold, never a dead end: a creator
+    // blocked on PARTNER_CALL_REQUIRED can still reach the reason.
+    fireEvent.click(screen.getByTestId("boost-offer-open"));
+    expect(await screen.findByTestId("boost-partner-call")).toBeTruthy();
+  });
+
   it("PARTNER_CALL_REQUIRED hides the charge button and shows the booking CTA", async () => {
-    mountWith(
+    await mountWith(
       preview({
         blockedReason: "PARTNER_CALL_REQUIRED",
         partnerCallRequired: true,
@@ -287,6 +356,7 @@ describe("⛔ the silences", () => {
       return { ok: true, json: async () => ({ ok: true }) };
     });
     render(<BoostCampaignPanel campaignId="c1" />);
+    await openBoostOffer();
 
     fireEvent.click(await screen.findByTestId("boost-partner-call-attest"));
 
@@ -314,6 +384,7 @@ describe("⛔ the silences", () => {
       };
     });
     render(<BoostCampaignPanel campaignId="c1" />);
+    await openBoostOffer();
 
     fireEvent.click(await screen.findByRole("button", { name: /Boost this campaign/i }));
     fireEvent.click(await screen.findByRole("button", { name: /Charge 50 credits/i }));
