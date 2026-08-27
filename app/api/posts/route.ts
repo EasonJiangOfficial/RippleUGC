@@ -730,7 +730,110 @@ export async function POST(req: NextRequest) {
       },
     );
 
-  const post = await createScheduledPost(prisma, scheduledDate);
+  // ⛳ TAKE THE OPERATION KEY, IMMEDIATELY BEFORE THE FIRST WRITE.
+  //
+  // Not at the top of the handler: every refusal above this line (a 400 on the
+  // schedule time, a 403 plan cap, a 404 account, a 409) is a pre-commit refusal
+  // and must leave the key free so the creator can fix the cause and retry. Not
+  // after the commit either — that was the defect. `SET NX` is what makes two
+  // CONCURRENT submits of the same `(batchRunId, ref)` resolve to ONE row; the
+  // replay read at the top of the handler cannot, because both attempts pass it.
+  const opClaim = batchOpKey ? await beginBatchOperation(batchOpKey) : null;
+  if (opClaim?.state === "replay") {
+    return NextResponse.json(
+      { id: opClaim.result.postId, idempotentReplay: true },
+      { status: 200 },
+    );
+  }
+  if (opClaim?.state === "in-flight") {
+    // Another attempt is mid-write and may already have committed. 409 rather
+    // than a fabricated success: there is no id to hand back, and retrying is
+    // safe — it resolves to the replay above once the other attempt finishes.
+    return NextResponse.json(
+      {
+        error: "This post is already being created. Give it a moment, then retry.",
+        reason: "in-flight",
+      },
+      { status: 409 },
+    );
+  }
+  const opToken = opClaim?.state === "claimed" ? opClaim.token : null;
+  /** Give the key back — ONLY on a path that proves nothing was committed. */
+  const releaseOpKey = async () => {
+    if (batchOpKey && opToken) await releaseBatchOperation(batchOpKey, opToken);
+  };
+
+  let post: Awaited<ReturnType<typeof createScheduledPost>>;
+  try {
+    // ⚠️ WRAPPED IN A TRANSACTION *ONLY* SO THE DEBIT AND THE DURABLE CLAIM
+    // HAVE ONE TO JOIN. The insert itself is a single statement with a nested
+    // `targets.create`, which Postgres already runs atomically — this adds no
+    // atomicity to the row. What it adds is a handle: `intent.tx` is what lets
+    // lib/scheduling/hooks.ts post the charge through `debitCreditsInTx` in the
+    // SAME transaction, and it is what makes the `BatchOperation` P2002 unwind
+    // the post instead of leaving an orphan row behind.
+    //
+    // Explicit non-default timings (CREDIT_TX_OPTIONS) because this transaction
+    // takes the per-account advisory lock and can genuinely queue behind another
+    // writer on the same balance; Prisma's 2s/5s defaults are not sized for that.
+    post = await prisma.$transaction(
+      (tx) => createScheduledPost(tx, scheduledDate),
+      CREDIT_TX_OPTIONS,
+    );
+  } catch (err) {
+    // ── THE DURABLE CONSTRAINT FIRED: THIS ITEM ALREADY COMMITTED ─────────
+    // Checked FIRST, because it is the one throw that proves the opposite of a
+    // failure. The unique index on (userId, flow, batchRunId, ref) rejected the
+    // insert, so the whole transaction — post AND debit — rolled back and the
+    // ORIGINAL post is still there. Answer with it, exactly as the replay above
+    // would have if the Redis lease had survived.
+    //
+    // ⛔ AND DO NOT RELEASE THE KEY HERE. A row exists; handing the lease back
+    // would invite a retry that races this same constraint again.
+    if (batchOpId && isDuplicateBatchOperation(err)) {
+      const prior = await findBatchOperation(batchOpId);
+      if (prior) {
+        return NextResponse.json(
+          { id: prior.postId, idempotentReplay: true },
+          { status: 200 },
+        );
+      }
+      // The index fired but the row is unreadable — do not fabricate a success.
+      // 409 keeps it retryable, and the retry resolves to the replay above.
+      return NextResponse.json(
+        {
+          error: "This post was already created. Refresh, then retry if it is missing.",
+          reason: "in-flight",
+        },
+        { status: 409 },
+      );
+    }
+    // A credit refusal is an ORDINARY, EXPECTED outcome, not a server fault, so
+    // it gets 402 and the exact numbers the upsell needs. The debit and the
+    // insert shared a transaction and both unwound, so this is a
+    // proven-nothing-committed path and the key goes back — a creator who tops
+    // up must be able to retry the same batch item.
+    if (isScheduleCreditsRefusedError(err)) {
+      await releaseOpKey();
+      return NextResponse.json(
+        {
+          error: err.message,
+          reason: err.reason,
+          requiredCredits: err.requiredCredits,
+          balanceCredits: err.balanceCredits,
+          shortfallCredits: err.shortfallCredits,
+          buyCreditsUrl: "/pricing",
+        },
+        { status: 402 },
+      );
+    }
+    // ⛔ AND THE UNKNOWN FAILURE IS NOT RELEASED, DELIBERATELY. A throw that is
+    // not the typed refusal is not proof the transaction rolled back — and a
+    // wrongly-released key turns the next Retry into a second post with a second
+    // debit. Holding the lease costs the creator a wait (PENDING_TTL_SECONDS),
+    // which is the recoverable side of the trade.
+    throw err;
+  }
 
   // ⛳ CLAIM THE OPERATION — the row and its debit are committed, so from here
   // on a replay must be answered with THIS post rather than a second one. Done
