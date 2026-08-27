@@ -302,8 +302,8 @@ export function SidebarCredits({
         data-testid="sidebar-credits-costs"
         className={cn(
           "pointer-events-none absolute inset-x-2 bottom-full z-20 mb-1.5",
-          "rounded-md bg-[color-mix(in_srgb,#000_82%,transparent)] px-2.5 py-1.5",
-          "font-mono text-label leading-none nums text-white",
+          "rounded-md bg-[var(--scrim)] px-2.5 py-1.5",
+          "font-mono text-label leading-none nums text-[var(--scrim-label)]",
           "opacity-0 shadow-lg backdrop-blur-sm",
           "transition-opacity duration-state ease-state",
           "group-hover/credits:opacity-100 group-focus-within/credits:opacity-100",

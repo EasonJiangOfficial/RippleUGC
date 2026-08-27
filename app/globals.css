@@ -592,6 +592,11 @@
        excludes text fields); this is only the value. */
     --focus: #0a66ed;
     --scrim: rgba(0, 0, 0, 0.55);
+    /* Label colour for text sitting ON a scrim. Fixed white in BOTH themes,
+       deliberately: --scrim is the same dark rgba in both, so a theme-aware
+       foreground would go dark-on-dark in Day. Same reasoning as the
+       *-fill-label family above, which is why it shares their shape. */
+    --scrim-label: #ffffff;
     /* Selected-row tint: the accent at 10%, translucent so it composites on
        whichever rung it lands on, exactly like --surface-hover. */
     --sel: rgba(10, 102, 237, 0.10);
@@ -841,6 +846,11 @@
     --danger-fill-label: #ffffff;
     --focus: #0a66ed;
     --scrim: rgba(0, 0, 0, 0.55);
+    /* Label colour for text sitting ON a scrim. Fixed white in BOTH themes,
+       deliberately: --scrim is the same dark rgba in both, so a theme-aware
+       foreground would go dark-on-dark in Day. Same reasoning as the
+       *-fill-label family above, which is why it shares their shape. */
+    --scrim-label: #ffffff;
     --sel: rgba(10, 102, 237, 0.10);
     --elevated: #161718;
     --surface-tertiary: #23252a;
