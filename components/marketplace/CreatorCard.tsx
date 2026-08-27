@@ -98,7 +98,7 @@ export function CreatorCard({ creator, saved, onToggleSave }: CreatorCardProps) 
           onClick={() => onToggleSave(creator.slug, !saved)}
           aria-pressed={!!saved}
           aria-label={saved ? "Remove from shortlist" : "Save to shortlist"}
-          title={saved ? "Saved — click to remove" : "Save creator"}
+          title={saved ? "Saved, click to remove" : "Save creator"}
           className={`absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-full border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${
             saved
               ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"

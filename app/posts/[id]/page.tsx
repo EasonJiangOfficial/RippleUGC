@@ -722,7 +722,7 @@ export default function PostDetailPage() {
       toast.success(
         brandGated
           ? "Sent back to the brand for review."
-          : "Sent back for review — share the review link again.",
+          : "Sent back for review, share the review link again.",
       );
       // Re-read rather than trusting the echo: whether the row landed at
       // PENDING_APPROVAL or SCHEDULED is the GATE's decision.

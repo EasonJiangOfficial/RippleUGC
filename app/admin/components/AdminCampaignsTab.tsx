@@ -745,7 +745,7 @@ export default function AdminCampaignsTab() {
           Create UGC deal
         </h2>
         <p className="text-xs text-themed-dim mb-4">
-          Publish an open UGC deal creators can browse and join — no need to group
+          Publish an open UGC deal creators can browse and join, no need to group
           existing creator UGC deals first. Use private master for invite-code-only
           UGC deals.
         </p>
@@ -837,7 +837,7 @@ export default function AdminCampaignsTab() {
         </div>
         {createMode === "open" ? (
           <p className="mt-3 text-xs text-themed-dim">
-            Shows up in the creator &ldquo;Join a UGC deal&rdquo; tab immediately — creators
+            Shows up in the creator &ldquo;Join a UGC deal&rdquo; tab immediately: creators
             can join without an invite code.
           </p>
         ) : (
@@ -904,7 +904,7 @@ export default function AdminCampaignsTab() {
         )}
         {masters.length === 0 && (
           <p className="text-sm text-themed-dim">
-            No master UGC deals yet — create an open UGC deal above.
+            No master UGC deals yet: create an open UGC deal above.
           </p>
         )}
         <div className="space-y-2">
@@ -989,7 +989,7 @@ export default function AdminCampaignsTab() {
                       onChange={(e) => setEditor({ ...editor, isJoinable: e.target.checked })}
                       className="rounded border-themed"
                     />
-                    Open join — creators can browse and join this UGC deal without an invite code
+                    Open join: creators can browse and join this UGC deal without an invite code
                   </label>
 
                   {/* Pay lane — leave a field blank to keep the current value. */}
@@ -1325,9 +1325,9 @@ export default function AdminCampaignsTab() {
         </h2>
         <p className="text-xs text-themed-dim mb-4">
           Optional: merge creator-made UGC deals that share a name into one master, or
-          check any rows below — same name or not — and group them yourself. To launch
+          check any rows below (same name or not) and group them yourself. To launch
           a new joinable UGC deal from scratch, use &ldquo;Create open UGC deal&rdquo;
-          above — grouping is not required.
+          above, grouping is not required.
         </p>
         {selectedIds.size > 0 && (
           <div className="mb-4 space-y-2 rounded-lg border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] p-3">
@@ -1503,7 +1503,7 @@ export default function AdminCampaignsTab() {
                   <button
                     onClick={() => void handleGroup(rows)}
                     disabled={groupingKey !== null}
-                    title={`Group these ${rows.length} UGC deals under one master (keeps every creator's metrics)${groupTargetMasterId ? "" : " — new standalone master"}`}
+                    title={`Group these ${rows.length} UGC deals under one master (keeps every creator's metrics)${groupTargetMasterId ? "" : ", new standalone master"}`}
                     className="ml-auto px-2.5 py-1 rounded-lg bg-[var(--color-primary)] text-[var(--color-primary-foreground)] text-label font-medium disabled:opacity-40 hover:bg-[var(--color-primary-hover)] transition-colors"
                   >
                     {groupingKey === rows[0].id ? "Grouping…" : "Group into master"}
@@ -1540,7 +1540,7 @@ export default function AdminCampaignsTab() {
             </div>
           ))}
           {ungrouped.length === 0 && (
-            <p className="text-sm text-themed-dim">None — every UGC deal is brand-linked.</p>
+            <p className="text-sm text-themed-dim">None: every UGC deal is brand-linked.</p>
           )}
         </div>
       </Card>

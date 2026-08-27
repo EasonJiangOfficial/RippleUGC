@@ -670,10 +670,10 @@ function CreatorCard({
             <span
               key={`${d.campaignName}::${d.brandName}`}
               className={`${CHIP} min-w-0 max-w-full text-themed`}
-              title={`${d.campaignName} — ${d.brandName}`}
+              title={`${d.campaignName} (${d.brandName})`}
             >
               <span className="min-w-0 truncate">
-                {d.campaignName} — {d.brandName}
+                {d.campaignName} ({d.brandName})
               </span>
             </span>
           ))}
@@ -682,7 +682,7 @@ function CreatorCard({
               className="shrink-0 font-mono text-mono-data text-themed-dim"
               title={c.deals
                 .slice(MAX_VISIBLE_DEALS)
-                .map((d) => `${d.campaignName} — ${d.brandName}`)
+                .map((d) => `${d.campaignName} (${d.brandName})`)
                 .join(", ")}
             >
               +{extraDeals} more

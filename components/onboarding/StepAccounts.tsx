@@ -528,7 +528,7 @@ export function StepAccounts({
         icon={Share2}
         kicker={`Step ${stepNumber}`}
         title="Connect your accounts"
-        sub="Link the Instagram, TikTok, Facebook, and YouTube accounts this deal posts to. Use warmed-up accounts — you can always add more later from the Accounts page."
+        sub="Link the Instagram, TikTok, Facebook, and YouTube accounts this deal posts to. Use warmed-up accounts; you can always add more later from the Accounts page."
       />
 
       {requiredPlatforms.length > 0 && (

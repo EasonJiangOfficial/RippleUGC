@@ -158,7 +158,7 @@ export function BatchVideoQueue({
         </p>
         <p className="mt-0.5 text-xs text-themed-dim">
           One post per file, up to {MAX_BATCH_HANDOFF_ITEMS} in a batch. MP4 or
-          MOV. They fill your videos in order — change any of them below.
+          MOV. They fill your videos in order, change any of them below.
         </p>
         <Button
           type="button"

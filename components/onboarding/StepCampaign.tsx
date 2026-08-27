@@ -189,8 +189,8 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
         title={tab === "join" ? "Join a UGC deal" : "Create your UGC deal"}
         sub={
           tab === "join"
-            ? "Already part of a brand? Browse open UGC deals you can join — no invite code needed. Pay, hashtags, and limits come from the brand."
-            : "A UGC deal groups everything for one content project — accounts, scheduled posts, views, and earnings. This is your real UGC deal, not a demo."
+            ? "Already part of a brand? Browse open UGC deals you can join, no invite code needed. Pay, hashtags, and limits come from the brand."
+            : "A UGC deal groups everything for one content project: accounts, scheduled posts, views, and earnings. This is your real UGC deal, not a demo."
         }
       />
 

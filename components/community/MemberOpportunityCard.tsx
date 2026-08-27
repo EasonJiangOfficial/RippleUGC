@@ -185,7 +185,7 @@ export function MemberOpportunityCard({
         type="button"
         onClick={onOpenDetail}
         aria-haspopup="dialog"
-        aria-label={`View details — ${opp.title}`}
+        aria-label={`View details: ${opp.title}`}
         className="flex-1 text-left transition hover:bg-themed-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
       >
         <OpportunityImage opp={opp} className="h-28 w-full" />

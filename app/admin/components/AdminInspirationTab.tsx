@@ -715,7 +715,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
   ) => {
     const effectiveNiche = popularNicheId ?? creator.derivedNicheId ?? null;
     if (!effectiveNiche) {
-      toast.error("Pick a niche — there is no UGC deal-derived one to fall back on.");
+      toast.error("Pick a niche: there is no UGC deal-derived one to fall back on.");
       return;
     }
     setBusyId(creator.id);
@@ -808,7 +808,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
         override === "PROMOTE"
           ? `${formatHandle(creator.username)} is now a Popular Creator.`
           : override === "DEMOTE"
-            ? `${formatHandle(creator.username)} is no longer popular. It stays in the library — promote it again any time.`
+            ? `${formatHandle(creator.username)} is no longer popular. It stays in the library, promote it again any time.`
             : `${formatHandle(creator.username)} removed. It won't be suggested for review again.`,
       );
     } catch (err) {
@@ -907,7 +907,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
       );
       if (!nextCampaignId) {
         toast.success(
-          `${formatHandle(creator.username)} unassigned from UGC deal — still popular under their niche.`,
+          `${formatHandle(creator.username)} unassigned from UGC deal, still popular under their niche.`,
         );
         return;
       }
@@ -1224,7 +1224,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
           title={
             bulkAssignEligible.length === 0
               ? "No promoted creator currently has an unassigned, open derived UGC deal."
-              : "Assign every eligible creator to the UGC deal Ripple already derived for them — same as picking it by hand in the UGC deal dropdown."
+              : "Assign every eligible creator to the UGC deal Ripple already derived for them, same as picking it by hand in the UGC deal dropdown."
           }
           className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
         >
@@ -1346,8 +1346,8 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                       }`}
                       title={
                         c.derivedCampaignKind === "COMMUNITY"
-                          ? `Already tracked by the community programme "${c.derivedCampaignName}". A community is not a UGC deal — this does NOT assign the creator to anything. Use the UGC deal dropdown for that.`
-                          : `This handle's connected account is attached to open UGC deal "${c.derivedCampaignName}". Auto-assign uses only that attachment — not other UGC deals the same Ripple user joined.`
+                          ? `Already tracked by the community programme "${c.derivedCampaignName}". A community is not a UGC deal: this does NOT assign the creator to anything. Use the UGC deal dropdown for that.`
+                          : `This handle's connected account is attached to open UGC deal "${c.derivedCampaignName}". Auto-assign uses only that attachment, not other UGC deals the same Ripple user joined.`
                       }
                     >
                       {c.derivedCampaignKind === "COMMUNITY"
@@ -1379,8 +1379,8 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                           !c.isPopular
                             ? "Promote this creator first, then assign a UGC deal."
                             : derived
-                              ? "UGC Deal auto-derived from this creator's inspiration link — not yet persisted. Pick it (or another) to save the assignment."
-                              : "Assign a UGC deal (sets niche from it) or No UGC deal to clear — they stay popular under their niche"
+                              ? "UGC Deal auto-derived from this creator's inspiration link, not yet persisted. Pick it (or another) to save the assignment."
+                              : "Assign a UGC deal (sets niche from it) or No UGC deal to clear: they stay popular under their niche"
                         }
                         className={`surface-secondary border rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)] ${
                           derived ? "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]" : "border-themed"
@@ -1739,7 +1739,7 @@ function PopularReviewQueueView({
                   {c.placeholderHandle && (
                     <span
                       className="rounded-full border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] px-2 py-0.5 text-micro font-semibold uppercase text-[var(--color-warning)]"
-                      title="This creator's real handle hasn't been resolved yet, so there's no profile to open. Safe to leave for now — it'll come back with a proper handle once it's fixed."
+                      title="This creator's real handle hasn't been resolved yet, so there's no profile to open. Safe to leave for now: it'll come back with a proper handle once it's fixed."
                     >
                       Handle unresolved
                     </span>

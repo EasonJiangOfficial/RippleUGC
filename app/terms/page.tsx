@@ -157,7 +157,7 @@ export default function TermsOfServicePage() {
             <h2 className="text-xl font-semibold text-themed mb-3">7.4 Creator Payouts</h2>
             <p>
               Creators can be paid through two different arrangements. Which one applies depends
-              on how you fund the UGC deal, and they are not equivalent — please read both.
+              on how you fund the UGC deal, and they are not equivalent: please read both.
             </p>
 
             <h3 className="text-lg font-medium text-themed mt-4 mb-2">

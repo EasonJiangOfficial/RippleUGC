@@ -81,7 +81,7 @@ export function PreviewRoleBanner() {
       <span className="font-medium text-themed">
         {status.name ?? "team member"}
       </span>{" "}
-      ({roleLabel(status.role)}) — read-only
+      ({roleLabel(status.role)}), read-only
     </BannerRow>
   );
 }

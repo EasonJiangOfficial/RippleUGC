@@ -1461,8 +1461,8 @@ export default function BrandCreatorPaymentsPage() {
       }
       toast.success(
         includeThroughCapture
-          ? "Views snapshotted through now — today's posts are counted"
-          : "Views snapshotted — timestamped for your records",
+          ? "Views snapshotted through now: today's posts are counted"
+          : "Views snapshotted, timestamped for your records",
       );
       fetchPayCycles();
     } catch {
@@ -1541,7 +1541,7 @@ export default function BrandCreatorPaymentsPage() {
       }
       if (data.held) {
         toast.error(
-          "Not enough escrow to cover the top-up yet — fund your balance and retry.",
+          "Not enough escrow to cover the top-up yet: fund your balance and retry.",
         );
       } else if (data.totalDeltaCents > 0) {
         // "Confirmed / queued", never "paid": this wave mints PENDING rows, and
@@ -1549,17 +1549,17 @@ export default function BrandCreatorPaymentsPage() {
         // here told the brand money had moved when none had.
         toast.success(
           data.status === "PARTIAL"
-            ? `Top-up confirmed: ${fmtMoneyShort(data.totalDeltaCents / 100)} queued for payout — window still open, more may follow`
+            ? `Top-up confirmed: ${fmtMoneyShort(data.totalDeltaCents / 100)} queued for payout (window still open, more may follow)`
             : `Maturity top-up confirmed: ${fmtMoneyShort(data.totalDeltaCents / 100)} queued for payout`,
         );
       } else if (data.failedCents > 0) {
         // A zero delta with failed rows is NOT "nothing owed" — the failures were
         // reversed and re-entered the baseline, so the creators are still owed.
         toast.error(
-          `Maturity window closed, but ${fmtMoneyShort(data.failedCents / 100)} of top-ups failed to pay out — creators are still owed it. Retry those payouts.`,
+          `Maturity window closed, but ${fmtMoneyShort(data.failedCents / 100)} of top-ups failed to pay out: creators are still owed it. Retry those payouts.`,
         );
       } else {
-        toast.success("Maturity window closed — nothing additional owed");
+        toast.success("Maturity window closed, nothing additional owed");
       }
       fetchPayCycles();
     } catch {
@@ -2175,7 +2175,7 @@ export default function BrandCreatorPaymentsPage() {
                                         "MMM d, yyyy",
                                       )}
                                     </span>{" "}
-                                    — this post can still earn bonuses/CPM until then.
+                                    . This post can still earn bonuses/CPM until then.
                                   </span>
                                 </>
                               )}
@@ -2183,7 +2183,7 @@ export default function BrandCreatorPaymentsPage() {
                                 <>
                                   <TrendingUp className="w-3.5 h-3.5 text-themed-muted shrink-0" />
                                   <span className="text-themed-muted">
-                                    Rolling top-ups active — window open until{" "}
+                                    Rolling top-ups active, window open until{" "}
                                     <span className="font-medium text-themed">
                                       {format(
                                         new Date(cycle.maturitySettlement.windowEndsAt),
@@ -2276,7 +2276,7 @@ export default function BrandCreatorPaymentsPage() {
                                           )}
                                         </span>{" "}
                                         sent but not confirmed by the payment
-                                        provider — reconciling.{" "}
+                                        provider, reconciling.{" "}
                                       </>
                                     )}
                                     {cycle.maturitySettlement.awaitingPayoutCents > 0 && (
@@ -2301,16 +2301,16 @@ export default function BrandCreatorPaymentsPage() {
                                          visual review). The amount and the action
                                          live in the red block below. */
                                       (cycle.maturitySettlement.failedCents === 0 ? (
-                                        <>Maturity window closed — nothing additional owed.</>
+                                        <>Maturity window closed, nothing additional owed.</>
                                       ) : (
-                                        <>Maturity window closed — no top-up was paid out.</>
+                                        <>Maturity window closed, no top-up was paid out.</>
                                       ))}
                                   </span>
                                 </>
                               )}
                               {cycle.maturitySettlement.status === "SKIPPED" && (
                                 <span className="text-themed-dim">
-                                  Maturity window closed — nothing additional earned.
+                                  Maturity window closed, nothing additional earned.
                                 </span>
                               )}
                             </div>
@@ -2353,7 +2353,7 @@ export default function BrandCreatorPaymentsPage() {
                                       {fmtMoneyShort(
                                         cycle.maturitySettlement.failedCents / 100,
                                       )}{" "}
-                                      of maturity top-ups failed to pay out — creators
+                                      of maturity top-ups failed to pay out, creators
                                       are still owed it
                                     </p>
                                     <p className="text-[11px] text-themed-muted mt-0.5">
@@ -2457,7 +2457,7 @@ export default function BrandCreatorPaymentsPage() {
                               isPayCyclePayday(cycle) && (
                                 <label
                                   className="flex items-center gap-1.5 text-[11px] text-themed-muted cursor-pointer select-none"
-                                  title="Counts views through the moment you snapshot — including today's posts up to now. Anything posted after this snapshot rolls into the next cycle."
+                                  title="Counts views through the moment you snapshot, including today's posts up to now. Anything posted after this snapshot rolls into the next cycle."
                                 >
                                   <input
                                     type="checkbox"
@@ -2905,7 +2905,7 @@ export default function BrandCreatorPaymentsPage() {
                   wrongCycleWarning.target.periodStart,
                   "MMM d, yyyy",
                 )}{" "}
-                — but the completed cycle{" "}
+                , but the completed cycle{" "}
                 <span className="font-semibold text-themed">
                   {formatCycleRange(wrongCycleWarning.suggested)}
                 </span>{" "}

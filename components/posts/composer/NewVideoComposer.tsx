@@ -3952,7 +3952,7 @@ export function NewVideoComposer({
               </ul>
               <p className="text-xs text-themed-dim">
                 Each video posts its own caption. Hashtags start from that
-                video&apos;s UGC deal — clear one to post without any.
+                video&apos;s UGC deal, clear one to post without any.
               </p>
             </div>
           )}

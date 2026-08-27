@@ -93,7 +93,7 @@ export function FreezeControls({ brandId, status, outstandingDebtCents, onChange
       </p>
       {isFrozen && outstandingDebtCents > 0 && (
         <p className="mb-2 rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] p-2 text-xs text-[var(--color-warning)]">
-          This account has {formatUsd(outstandingDebtCents)} of outstanding brand debt —
+          This account has {formatUsd(outstandingDebtCents)} of outstanding brand debt:
           unfreezing will be routed to a second admin for approval instead of applied
           immediately.
         </p>

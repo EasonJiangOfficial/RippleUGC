@@ -483,7 +483,7 @@ export default function RoadmapBuilderPage() {
           Roadmap is turned off
         </h1>
         <p className="mx-auto mt-1 max-w-md text-sm text-themed-muted">
-          Roadmap is disabled in your settings — it&apos;s hidden from the
+          Roadmap is disabled in your settings: it&apos;s hidden from the
           nav and your members can&apos;t see it. Turn it back on to keep
           building.
         </p>

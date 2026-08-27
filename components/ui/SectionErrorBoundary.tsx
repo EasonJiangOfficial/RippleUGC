@@ -97,7 +97,7 @@ export class SectionErrorBoundary extends React.Component<
         className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-4 py-4"
       >
         <p className="text-sm text-themed">
-          We couldn&apos;t show {this.props.label}. Nothing was lost — your
+          We couldn&apos;t show {this.props.label}. Nothing was lost: your
           posts and UGC deals are safe, and the rest of this page still works.
         </p>
         <button

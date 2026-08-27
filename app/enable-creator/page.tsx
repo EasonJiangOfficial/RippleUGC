@@ -178,7 +178,7 @@ export default function EnableCreatorPage() {
           <div className="space-y-4">
             <p className="text-sm text-themed-muted">
               You&apos;re signed in. Add a creator account to this same login so
-              you can film, post, and join UGC deals — you keep full access to
+              you can film, post, and join UGC deals; you keep full access to
               your existing account, this only adds the creator dashboard.
             </p>
             <Button

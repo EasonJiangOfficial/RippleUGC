@@ -95,7 +95,7 @@ export function CreatorAccountCard() {
           </p>
           <p className="text-xs text-themed-muted mt-0.5">
             Film, post, and join UGC deals under this same account. You keep full
-            brand access — this only adds the creator dashboard. Turning it off
+            brand access, this only adds the creator dashboard. Turning it off
             re-locks the creator pages and never deletes anything.
           </p>
         </div>

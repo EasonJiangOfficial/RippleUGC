@@ -163,7 +163,7 @@ export function MemberBlocksSettingsCard({
             className="rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-xs text-themed-muted"
           >
             Your creators reach you through a UGC deal, which has its own
-            leaderboard — there is no member view into a brand yet. These
+            leaderboard: there is no member view into a brand yet. These
             settings save, but they take effect only on a community.
           </p>
         )}

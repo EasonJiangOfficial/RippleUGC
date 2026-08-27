@@ -265,7 +265,7 @@ export function MemberDashboardVisibilityCard({
           data-testid="staff-owner-ungated-note"
           className="text-xs text-themed-dim"
         >
-          Owners and managers are one group — switching an item off there
+          Owners and managers are one group: switching an item off there
           hides it from your own sidebar too, and its pages stop opening.
           Editors and VAs are separate. Settings can never be hidden from
           owners and managers.
@@ -276,7 +276,7 @@ export function MemberDashboardVisibilityCard({
             className="rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-xs text-themed-muted"
           >
             Your creators reach you through a UGC deal, which has its own
-            leaderboard — there is no member view into a brand yet. These
+            leaderboard: there is no member view into a brand yet. These
             settings save, but they take effect only on a community.
           </p>
         )}
@@ -313,7 +313,7 @@ export function MemberDashboardVisibilityCard({
             <h3 className="text-sm font-semibold text-themed">Navbar</h3>
             <p className="mt-0.5 text-xs text-themed-dim">
               Org sidebar for this role. A VA can have Roadmap off while an
-              editor still has it on. Alerts is leader-only — one switch
+              editor still has it on. Alerts is leader-only: one switch
               hides it and stops alert jobs.
             </p>
           </div>

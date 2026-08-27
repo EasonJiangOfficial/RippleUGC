@@ -637,7 +637,7 @@ export default function FinancesPage() {
       toast.info(
         `Skipped ${blocked.length} post${
           blocked.length === 1 ? "" : "s"
-        } your brand set the payout on — ask them to change those.`,
+        } your brand set the payout on, ask them to change those.`,
       );
     }
     if (ids.length === 0) return;

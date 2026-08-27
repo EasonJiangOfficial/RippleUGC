@@ -632,7 +632,7 @@ function MissingIntegrationBody({
               {isPaypal ? (
                 <>
                   This creator is set up to receive payouts via PayPal, but
-                  PayPal isn&apos;t available for your account — there&apos;s no
+                  PayPal isn&apos;t available for your account: there&apos;s no
                   PayPal connection to set up in your settings. Ask them to
                   switch their payout method to Wise, then pay this one again.
                 </>
@@ -771,7 +771,7 @@ function ReconcilingBody({ method }: { method: "PAYPAL" | "WISE" }) {
       </p>
       <p className="mt-1 max-w-xs text-center text-xs text-themed-muted">
         This payout is being reconciled. We&apos;ll confirm it once {rail} reports the
-        transfer — no need to send it again.
+        transfer, no need to send it again.
       </p>
     </div>
   );

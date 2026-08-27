@@ -277,7 +277,7 @@ function StatusBody({
           </h2>
           <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
             Add or remove videos, change your brands, update your niches,
-            handles and other details — then rebuild your site.
+            handles and other details, then rebuild your site.
           </p>
           <Link
             href={`/portfolio-maker/edit?token=${encodeURIComponent(token)}&id=${encodeURIComponent(portfolio.id)}`}
@@ -399,7 +399,7 @@ function ClaimCard({
       </h2>
       <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
         Connect this portfolio to your Ripple account so you can manage it when
-        signed in — no magic link needed.
+        signed in, no magic link needed.
       </p>
 
       {status === "authenticated" ? (

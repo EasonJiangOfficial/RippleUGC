@@ -38,7 +38,7 @@ export default function LoaderPreviewPage() {
   return (
     <main className="flex min-h-screen flex-col items-center justify-center gap-8 bg-background p-8">
       <p className="max-w-md text-center text-sm text-muted-foreground">
-        Ripple loader demo — the full-screen drop replays every{" "}
+        Ripple loader demo: the full-screen drop replays every{" "}
         {(CYCLE_MS / 1000).toFixed(1)}s. The page text underneath is what the
         reveal fades into.
       </p>

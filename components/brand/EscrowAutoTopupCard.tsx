@@ -85,7 +85,7 @@ export function EscrowAutoTopupCard({ config, onSave }: EscrowAutoTopupCardProps
       </div>
       <p className="text-xs text-themed-dim leading-relaxed">
         Off by default. When on, we automatically pull from your saved bank
-        account to keep your balance funded — no manual top-ups needed.
+        account to keep your balance funded, no manual top-ups needed.
       </p>
       {enabled && (
         <div className="grid grid-cols-2 gap-3 pt-1">

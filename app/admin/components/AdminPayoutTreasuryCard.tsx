@@ -99,8 +99,7 @@ function ModeLine({ info }: { info: EffectiveModeInfo }) {
       Mode: <span className="font-medium text-themed">{label(info.effectiveMode)}</span>
       {info.gated && (
         <span className="text-[var(--color-warning)]">
-          {" "}
-          — requested {label(info.requestedMode)}, actually contacted{" "}
+          : requested {label(info.requestedMode)}, actually contacted{" "}
           {label(info.effectiveMode)} (app-wide{" "}
           <code className="rounded bg-[var(--surface-secondary)] px-1 py-0.5">
             PAYMENT_MODE
