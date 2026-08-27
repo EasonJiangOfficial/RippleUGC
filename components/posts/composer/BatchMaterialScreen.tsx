@@ -215,7 +215,7 @@ export function BatchMaterialScreen({
               {/* `items-start` + the nudge, NOT `items-center`: at 390px this
                   label wraps to two lines and a vertically centred icon lands
                   beside the SECOND one, reading as a stray glyph. */}
-              <span className="flex items-start gap-1.5 text-sm font-medium text-themed">
+              <span className="flex items-start gap-1.5 text-body-sm font-medium text-themed">
                 <Scissors className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
                 Have editors cut these videos for me
               </span>
@@ -273,7 +273,7 @@ export function BatchMaterialScreen({
             <h2 className="text-base font-semibold text-themed">
               Upload your material
             </h2>
-            <p className="mt-1 text-sm text-themed-muted">
+            <p className="mt-1 text-body-sm text-themed-muted">
               Everything you shot: clips, photos and sound. It does not matter
               how unorganised it is. You sort it into videos on the next screen.
             </p>
@@ -313,7 +313,7 @@ export function BatchMaterialScreen({
           )}
 
           {uploading && (
-            <div className="flex items-center gap-2 rounded-xl border border-themed px-4 py-3 text-sm text-themed">
+            <div className="flex items-center gap-2 rounded-xl border border-themed px-4 py-3 text-body-sm text-themed">
               <RippleLoader
                 variant="inline"
                 hideLabel
@@ -351,7 +351,7 @@ export function BatchMaterialScreen({
                 className="flex w-full flex-col items-center gap-2 rounded-2xl border border-dashed border-themed px-6 py-10 text-center transition-colors hover:border-[var(--color-primary)] hover:bg-[color-mix(in_srgb,var(--color-primary)_4%,transparent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <UploadCloud className="h-7 w-7 text-themed-dim" aria-hidden />
-                <span className="text-sm font-medium text-themed">
+                <span className="text-body-sm font-medium text-themed">
                   {material.length > 0
                     ? "Add more material"
                     : "Add images, clips or sound"}

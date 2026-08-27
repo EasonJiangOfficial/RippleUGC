@@ -890,7 +890,7 @@ export function BatchPostPanel({
                   on another deal still publishes to these same accounts. Saying
                   "one set of accounts for the whole batch" and then varying the
                   deal per row would leave the sentence half true. */}
-              <p className="mt-1 text-sm text-themed-muted">
+              <p className="mt-1 text-body-sm text-themed-muted">
                 One set of accounts for the whole batch. Each video can still
                 go under its own UGC Deal. Ripple posts each video at its own
                 time.
@@ -918,7 +918,7 @@ export function BatchPostPanel({
                     );
                   }}
                   aria-label="UGC Deal"
-                  className="w-full rounded-xl border border-themed bg-transparent px-3 py-2 text-sm text-themed"
+                  className="glass-input w-full px-3 py-2 text-body-sm"
                 >
                   <option value="">No UGC Deal</option>
                   {campaigns.map((c) => (

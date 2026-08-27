@@ -453,7 +453,7 @@ export function ComposerAssetsStep({
             className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-50"
           />
           <span className="min-w-0">
-            <span className="flex items-center gap-1.5 text-sm font-medium text-themed">
+            <span className="flex items-center gap-1.5 text-body-sm font-medium text-themed">
               <Scissors className="h-3.5 w-3.5" aria-hidden />
               Have an editor edit this for me
             </span>
@@ -535,7 +535,7 @@ export function ComposerAssetsStep({
             maxLength={MAX_EDITOR_NOTES_LENGTH}
             placeholder="What are you going for? The hook, the pacing, clips to skip…"
             aria-label="Notes for the editor"
-            className="w-full resize-y rounded-xl border border-themed bg-black/5 px-4 py-3 text-sm text-themed placeholder:text-themed-dim transition-all focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] dark:bg-white/5"
+            className="glass-input w-full resize-y px-4 py-3 text-body-sm focus:outline-none"
           />
           <p className="text-control text-themed-dim">
             Optional. The editor sees this with your files when they take the job.
@@ -556,10 +556,10 @@ export function ComposerAssetsStep({
                   className="h-4 w-4 shrink-0 text-[var(--color-primary)]"
                   aria-hidden
                 />
-                <span className="min-w-0 flex-1 truncate text-sm text-themed">
+                <span className="min-w-0 flex-1 truncate text-body-sm text-themed">
                   {a.filename}
                 </span>
-                <span className="shrink-0 text-xs tabular-nums text-themed-dim">
+                <span className="shrink-0 text-caption tabular-nums text-themed-dim">
                   {KIND_LABEL[a.kind] ?? "File"} · {formatBytes(a.sizeBytes)}
                 </span>
                 <button
@@ -608,7 +608,7 @@ export function ComposerAssetsStep({
       )}
 
       {uploading && (
-        <div className="flex items-center gap-2 rounded-xl border border-themed px-4 py-3 text-sm text-themed">
+        <div className="flex items-center gap-2 rounded-xl border border-themed px-4 py-3 text-body-sm text-themed">
           <RippleLoader
             variant="inline"
             hideLabel
@@ -630,13 +630,13 @@ export function ComposerAssetsStep({
             className="flex w-full flex-col items-center gap-2 rounded-2xl border border-dashed border-themed px-6 py-10 text-center transition-colors hover:border-[var(--color-primary)] hover:bg-[color-mix(in_srgb,var(--color-primary)_4%,transparent)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-themed disabled:hover:bg-transparent"
           >
             <UploadCloud className="h-7 w-7 text-themed-dim" aria-hidden />
-            <span className="text-sm font-medium text-themed">
+            <span className="text-body-sm font-medium text-themed">
               {assets.length > 0 ? "Add more material" : "Add images, clips or sound"}
             </span>
             {/* Sound effects are named explicitly. They are the one ingredient
                 type nothing in this app accepted before the marketplace, so a
                 creator has no reason to assume they are allowed. */}
-            <span className="text-xs text-themed-dim">
+            <span className="text-caption text-themed-dim">
               Photos, video clips and sound effects, up to{" "}
               {MAX_INGREDIENTS_PER_REQUEST} files
             </span>
@@ -682,14 +682,14 @@ export function ComposerAssetsStep({
       )}
 
       {full && (
-        <p className="text-xs text-themed-dim">
+        <p className="text-caption text-themed-dim">
           That&apos;s the maximum of {MAX_INGREDIENTS_PER_REQUEST} files. Remove
           one to swap it out.
         </p>
       )}
 
       {error && (
-        <p role="alert" className="text-xs text-[var(--color-danger)]">
+        <p role="alert" className="text-caption text-[var(--color-danger)]">
           {error}
         </p>
       )}
