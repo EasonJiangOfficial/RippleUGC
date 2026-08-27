@@ -22,11 +22,12 @@
  *
  * ⚠️ TWO THINGS THIS FILE STILL PINS FROM v2, BECAUSE THEY DID NOT CHANGE:
  *
- *   1. `/editing` IS STILL NOT A NAV HREF. It is a 307 redirect that three
- *      creator notification types and a pre-2026-08-08 Stripe `success_url`
- *      still point at (app/editing/page.tsx). The nav goes to `/auto-edit`,
- *      the real page. A regression that re-points the nav at `/editing` is
- *      exactly what the source walk below still catches.
+ *   1. THE ROW READING "Editing" GOES TO `/auto-edit`. ⚠️ UPDATED 2026-08-26:
+ *      this clause used to say `/editing` is not a nav href at all, because it
+ *      was a 307 redirect. It is now a real server page (the V2 editing port)
+ *      and it DOES have a row — labelled "Editor Queue", precisely so the two
+ *      surfaces are tellable apart. The source walk below was re-expressed to
+ *      the surviving rule; see its docblock for what changed and why.
  *
  *   2. THE ITEM IS STILL NOT `proOnly`. `proOnly` HIDES the item and also
  *      excludes a trial-funded account. Auto-editing is a trial capability.
@@ -212,8 +213,13 @@ describe("Sidebar · the Editing destination exists (owner 2026-08-14)", () => {
       const hrefs = Array.from(container.querySelectorAll("a")).map((a) =>
         a.getAttribute("href"),
       );
-      // `/editing` is a load-bearing 307 for links already sitting in inboxes.
-      // The nav must reach the real page instead.
+      // The auto-editing library is the destination of the "Editing" row.
+      // `/editing` is a DIFFERENT surface (the human-editor queue, labelled
+      // "Editor Queue") whose row is server-gated and hidden here, so it must
+      // not appear under this name or in this fixture.
+      expect(screen.getByRole("link", { name: "Editing" }).getAttribute("href")).toBe(
+        "/auto-edit",
+      );
       expect(hrefs).not.toContain("/editing");
       expect(hrefs).toContain("/auto-edit");
     },
@@ -271,8 +277,43 @@ describe("Sidebar source · the nav table names /auto-edit, never /editing", () 
     .replace(/\/\*[\s\S]*?\*\//g, "")
     .replace(/(^|[^:])\/\/.*$/gm, "$1");
 
-  it("has no /editing href", () => {
-    expect(codeOnly).not.toMatch(/["'`]\/editing["'`]/);
+  /**
+   * ⚠️ RE-EXPRESSED 2026-08-26, NOT DELETED OR WEAKENED.
+   *
+   * This used to read `expect(codeOnly).not.toMatch(/"\/editing"/)` — "the
+   * sidebar must contain no `/editing` href at all" — on the v2 premise that
+   * `/editing` was only a 307 redirect kept alive for links already sitting in
+   * inboxes. That premise is gone: app/editing/page.tsx is now a real server
+   * page (the granted V2 editing port) that renders `EditingQueueView` behind
+   * `redirectIfLiteEditingLocked` + `requireEditingAccess`. A row pointing
+   * there no longer lands on a redirect.
+   *
+   * THE PROPERTY THAT SURVIVES, and the only one the old assertion was ever
+   * really protecting, is that **the row a creator reads as "Editing" reaches
+   * `/auto-edit`** — the auto-editing deliveries library. What made the old
+   * form necessary was that both rows were LABELLED "Editing", so "no
+   * `/editing` anywhere" was the only way to state it. Now that the human-editor
+   * row is labelled "Editor Queue", the rule can be stated directly, and it
+   * catches strictly more: the old form said nothing about which row a
+   * `/editing` href belonged to.
+   */
+  it("pairs the /editing href with a row that is NOT labelled 'Editing'", () => {
+    const item = codeOnly.match(/\{[^{}]*["'`]\/editing["'`][^{}]*\}/);
+    expect(item).not.toBeNull();
+    expect(item![0]).toMatch(/name:\s*["'`]Editor Queue["'`]/);
+    expect(item![0]).not.toMatch(/name:\s*["'`]Editing["'`]/);
+  });
+
+  it("gives the 'Editing' name to the /auto-edit row and to nothing else", () => {
+    const editingRows = Array.from(
+      codeOnly.matchAll(/\{[^{}]*name:\s*["'`]Editing["'`][^{}]*\}/g),
+    ).map((m) => m[0]);
+    // The impersonation-preview row (`/editor`) is a THIRD "Editing" row, but
+    // it is an editor-seat surface rendered only during a leader's view-as, and
+    // a creator never sees it beside the other two.
+    const creatorRows = editingRows.filter((r) => !r.includes("/editor"));
+    expect(creatorRows).toHaveLength(1);
+    expect(creatorRows[0]).toMatch(/["'`]\/auto-edit["'`]/);
   });
 
   it("carries the /auto-edit href", () => {

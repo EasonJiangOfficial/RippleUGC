@@ -199,6 +199,46 @@ describe("Sidebar · onboarding-locked items are RENDERED, not absent", () => {
   });
 });
 
+describe("Sidebar · Editing is gated on the UGC-deal (campaign) step", () => {
+  /**
+   * Owner, 2026-08-26: *"in onboarding editing page should be gated"* …
+   * *"it should be gated till someone creates their ugc account"*. A UGC deal
+   * is a `Campaign`, so the prerequisite is the "campaign" step — the same one
+   * Portfolio already waits on, through the same NAV_RULES path.
+   *
+   * MAX, not the FREE default: `applyLiteEditingLock` runs AFTER
+   * `applyOnboardingLock` and overwrites `/auto-edit`'s lockReason with the
+   * plan upsell, so a FREE fixture would prove the plan gate, not this one.
+   */
+  it("locks Editing with the roadmap's own copy when no campaign exists", async () => {
+    stubPlan("MAX");
+    stubRoadmap(buildSteps({ campaign: { completed: false, skipped: false } }));
+    render(<SidebarContent />);
+
+    const link = await screen.findByRole("link", { name: /Editing/i });
+    const reason = "Locked: Set up your campaign to unlock";
+    expect(link.getAttribute("href")).toBe("#");
+    expect(link.getAttribute("aria-disabled")).toBe("true");
+    expect(link.getAttribute("title")).toBe(reason);
+    expect(link.getAttribute("aria-label")).toBe(`Editing: ${reason}`);
+    expect(link.className).toMatch(/opacity-40/);
+    expect(link.className).toMatch(/cursor-not-allowed/);
+    // Same padlock the four neighbouring locked rows render.
+    expect(link.querySelector("svg.lucide-lock")).toBeTruthy();
+  });
+
+  it("unlocks Editing once the campaign step is done", async () => {
+    stubPlan("MAX");
+    stubRoadmap(buildSteps());
+    render(<SidebarContent />);
+
+    const link = await screen.findByRole("link", { name: "Editing" });
+    expect(link.getAttribute("href")).toBe("/auto-edit");
+    expect(link.getAttribute("aria-disabled")).toBeNull();
+    expect(link.getAttribute("title")).toBeNull();
+  });
+});
+
 describe("Sidebar · clicking a locked item never navigates", () => {
   it("Finances: preventDefault fires, onNavigate is NOT called", () => {
     stubRoadmap(buildSteps({ accounts: { completed: false, skipped: false } }));

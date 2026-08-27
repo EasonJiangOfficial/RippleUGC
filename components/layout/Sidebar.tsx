@@ -190,9 +190,18 @@ const creatorCoreNavigation: CreatorNavItem[] = [
  * re-decides the same rule server-side in app/editing/require-editing-access.ts,
  * so a creator who types the URL with no editor is redirected either way. Both
  * sides read `resolveEditingPageAccess`, so a dead row is impossible.
+ *
+ * ⚠️ LABELLED "Editor Queue", NOT "Editing" (2026-08-26). It used to read
+ * "Editing" — the SAME words as the `/auto-edit` row above — so a creator with
+ * both saw two identical rows going to two different places, and neither the
+ * owner nor a test could say which one a screenshot was pointing at. The two
+ * are genuinely different surfaces: `/auto-edit` is the AUTO-editing
+ * deliveries library, this is the queue of jobs sent to a HUMAN editor. The
+ * `/auto-edit` row keeps the short name because it is the one every creator
+ * has; this one is the conditional extra, so it carries the qualifier.
  */
 const editingNavItem: CreatorNavItem = {
-  name: "Editing",
+  name: "Editor Queue",
   href: "/editing",
   icon: Film,
 };

@@ -708,6 +708,22 @@ const NAV_RULES: Record<string, CreatorOnboardingStepId | readonly CreatorOnboar
   // That is why the rule can be added at all.
   [ACCOUNTS_SURFACE_PATH]: ["discord", "campaign", "partner-call"],
   "/inspiration": "plan",
+  // ═══ THE TWO EDITING SURFACES, BOTH ON "campaign" (owner, 2026-08-26) ══════
+  // *"in onboarding editing page should be gated"* … *"it should be gated till
+  // someone creates their ugc account"*. A UGC deal IS a campaign here
+  // (`Campaign` in Prisma, "UGC Deal" in the UI), so the prerequisite is the
+  // "campaign" step and not a new one.
+  //
+  // BOTH rows, because both are "the editing page" to the creator who
+  // complained: `/auto-edit` is the auto-editing deliveries library and
+  // `/editing` is the human-editor queue. Gating only one would leave the
+  // other open for an account that has completed nothing, which is the exact
+  // report.
+  //
+  // No cycle: neither route is any step's `href`, so the campaign step stays
+  // reachable from a brand-new account.
+  "/auto-edit": "campaign",
+  "/editing": "campaign",
   "/dashboard/portfolio": "campaign",
   "/referrals": "plan",
   // AI Video Feedback is fully disabled (UI cleanup batch 2 — see
@@ -795,6 +811,10 @@ export const CREATOR_GATEABLE_ROUTES: ReadonlyArray<{ href: string; label: strin
   { href: ACCOUNTS_SURFACE_PATH, label: "Connect accounts panel" },
   { href: "/inspiration", label: "Inspiration" },
   { href: "/auto-edit", label: "Editing" },
+  // The human-editor queue, a different surface from "Editing" above. The
+  // sidebar labels it the same way, because two rows both reading "Editing"
+  // is what shipped the bug this entry exists to fix.
+  { href: "/editing", label: "Editor Queue" },
   { href: "/dashboard", label: "Analytics" },
   { href: "/dashboard/portfolio", label: "Portfolio" },
   { href: "/finances", label: "Finances" },
