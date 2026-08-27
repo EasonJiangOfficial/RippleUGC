@@ -13,7 +13,7 @@
 import { useCallback, useState } from "react";
 import { CalendarPlus, Check, Copy, ExternalLink } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 
 interface CalendarUrls {
@@ -82,7 +82,7 @@ export function VaCalendarSubscribeCard() {
 
       {state.kind === "loading" && (
         <div className="flex items-center gap-2 text-xs text-[var(--glass-text-muted)]">
-          <Spinner />
+          <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={32} />
           Generating your feed link…
         </div>
       )}
