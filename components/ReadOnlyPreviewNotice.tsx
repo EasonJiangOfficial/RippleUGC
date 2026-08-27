@@ -135,7 +135,7 @@ export function ReadOnlyPreviewNotice() {
         className="pointer-events-auto flex w-full max-w-md items-start gap-3 rounded-xl border border-themed border-l-4 border-l-amber-500 bg-[var(--surface)] px-4 py-3 shadow-lg"
       >
         <AlertTriangle
-          className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-300"
+          className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-warning)]"
           aria-hidden="true"
         />
         <p className="flex-1 text-sm text-themed">{READ_ONLY_PREVIEW_MESSAGE}</p>

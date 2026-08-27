@@ -96,7 +96,7 @@ export function DaysOfMonthPicker({
                 // accent fill NEEDS that border (1.86:1 against the ground).
                 "h-8 border font-mono text-mono-data tabular-nums transition-colors duration-state ease-state",
                 active
-                  ? "bg-[var(--surface-secondary)] text-white shadow-sm"
+                  ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)] shadow-sm"
                   : "surface-secondary text-themed-muted hover:text-themed",
               )}
             >

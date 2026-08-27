@@ -721,7 +721,7 @@ function BrandDashboardView() {
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-themed">
-            Your <span className="font-display italic text-blue-600 dark:text-blue-400">command center</span>
+            Your <span className="font-display italic text-[var(--color-primary)]">command center</span>
           </h1>
           <p className="mt-1 text-sm text-themed-muted">
             1 active UGC deal across {DEMO_CREATORS.length} creators

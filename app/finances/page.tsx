@@ -892,7 +892,7 @@ export default function FinancesPage() {
           {": max posts × base pay for the selected period (bonuses/CPM excluded). "}
           Display only. Payouts always come from real posts.
           {projectionUnavailableHint && (
-            <span className="block mt-1 text-amber-500">{projectionUnavailableHint}</span>
+            <span className="block mt-1 text-[var(--color-warning)]">{projectionUnavailableHint}</span>
           )}
           {/* "All Time" has no period bound, so there is nothing to prorate
               the projected line over — point users at the bounded ranges. */}
@@ -1006,7 +1006,7 @@ export default function FinancesPage() {
               <button
                 onClick={() => { setCampaignFilter(""); setShowCampaignDropdown(false); }}
                 className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${
-                  !campaignFilter ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]" : "text-themed hover:bg-black/5 dark:hover:bg-white/5"
+                  !campaignFilter ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]" : "text-themed bg-themed-hover"
                 }`}
               >
                 All UGC Deals
@@ -1016,7 +1016,7 @@ export default function FinancesPage() {
                   key={c.id}
                   onClick={() => { setCampaignFilter(c.id); setShowCampaignDropdown(false); }}
                   className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${
-                    campaignFilter === c.id ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]" : "text-themed hover:bg-black/5 dark:hover:bg-white/5"
+                    campaignFilter === c.id ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]" : "text-themed bg-themed-hover"
                   }`}
                 >
                   {c.name}
@@ -1043,7 +1043,7 @@ export default function FinancesPage() {
                   key={opt.value}
                   onClick={() => { setTimePeriod(opt.value); setShowTimeDropdown(false); }}
                   className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${
-                    timePeriod === opt.value ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]" : "text-themed hover:bg-black/5 dark:hover:bg-white/5"
+                    timePeriod === opt.value ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]" : "text-themed bg-themed-hover"
                   }`}
                 >
                   {opt.label}
@@ -1122,7 +1122,7 @@ export default function FinancesPage() {
                   key={opt.value}
                   onClick={() => { setSortBy(opt.value); setShowSortDropdown(false); }}
                   className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${
-                    sortBy === opt.value ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]" : "text-themed hover:bg-black/5 dark:hover:bg-white/5"
+                    sortBy === opt.value ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]" : "text-themed bg-themed-hover"
                   }`}
                 >
                   {opt.label}
@@ -1313,7 +1313,7 @@ export default function FinancesPage() {
                     onClick={() => {
                       router.push(`/posts/${e.scheduledPostId ?? e.id}`);
                     }}
-                    className={`grid grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-2 gap-y-0 px-2 py-1.5 leading-tight sm:table-row sm:gap-0 sm:p-0 sm:leading-[inherit] border-b border-themed last:border-0 hover:bg-black/3 dark:hover:bg-white/3 transition-all cursor-pointer ${isIgnored ? "opacity-50" : ""} ${isSelected ? "bg-[color-mix(in_srgb,var(--color-primary)_8%,transparent)]" : ""}`}
+                    className={`grid grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-2 gap-y-0 px-2 py-1.5 leading-tight sm:table-row sm:gap-0 sm:p-0 sm:leading-[inherit] border-b border-themed last:border-0 bg-themed-hover transition-all cursor-pointer ${isIgnored ? "opacity-50" : ""} ${isSelected ? "bg-[color-mix(in_srgb,var(--color-primary)_8%,transparent)]" : ""}`}
                   >
                     <td className="col-start-1 row-start-1 row-span-3 flex items-center justify-center sm:table-cell sm:px-3 sm:py-3 sm:text-center">
                       <label className="flex items-center justify-center min-h-11 min-w-11 cursor-pointer sm:contents">
@@ -1426,7 +1426,7 @@ export default function FinancesPage() {
                               target="_blank"
                               rel="noopener noreferrer"
                               onClick={(ev) => ev.stopPropagation()}
-                              className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs surface-secondary hover:bg-black/10 dark:hover:bg-white/10 transition-colors text-themed-muted hover:text-themed"
+                              className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs surface-secondary hover:bg-[var(--surface-tertiary)] transition-colors text-themed-muted hover:text-themed"
                               title={`${t.platform} ${formatHandle(t.username)} (${formatViewCount(t.viewCount)} views)`}
                             >
                               {t.platform === "INSTAGRAM" ? (

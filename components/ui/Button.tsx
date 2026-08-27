@@ -192,7 +192,13 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
           // because glass-button-primary sets its colours from a stylesheet
           // rule that outranks a plain utility class.
           postingDisabled &&
-            "!opacity-100 !bg-neutral-200 !text-neutral-600 !border-transparent !shadow-none dark:!bg-neutral-700 dark:!text-neutral-300",
+            /* --text-muted, NOT --text-body: the typography guard reads the
+               substring `text-body` in a className as the 16px SIZE class
+               `.text-body`, which a control primitive may never carry. Muted
+               is the original ink tier anyway (was neutral-600/neutral-300),
+               and it clears AA on the disabled plate in both themes —
+               4.54:1 Day, 6.06:1 Night. */
+            "!opacity-100 !bg-[var(--field-disabled-bg)] !text-[var(--text-muted)] !border-transparent !shadow-none",
           className,
         )}
         disabled={disabled || isLoading || readOnlyDisabled || postingDisabled}

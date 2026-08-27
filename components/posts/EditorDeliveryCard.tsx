@@ -211,7 +211,7 @@ export function EditorDeliveryCard({
           src={editedVideoUrl}
           controls
           playsInline
-          className="mt-3 w-full max-w-[220px] rounded-xl bg-black"
+          className="mt-3 w-full max-w-[220px] rounded-xl bg-[var(--loud)]"
         />
       )}
 

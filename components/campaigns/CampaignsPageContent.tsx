@@ -709,7 +709,7 @@ export function CampaignsPageContent({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--scrim)] backdrop-blur-sm"
             onClick={(e) => e.target === e.currentTarget && setCampaignToDelete(null)}
           >
             <motion.div
@@ -772,7 +772,7 @@ export function CampaignsPageContent({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--scrim)] backdrop-blur-sm"
             onClick={(e) => e.target === e.currentTarget && setShowCreate(false)}
           >
             {/* This is a BESPOKE overlay, not components/ui/Modal — which is
@@ -1000,7 +1000,7 @@ export function CampaignsPageContent({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--scrim)] backdrop-blur-sm"
             onClick={(e) => e.target === e.currentTarget && setShowJoinBrand(false)}
           >
             <motion.div

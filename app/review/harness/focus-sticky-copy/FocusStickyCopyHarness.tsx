@@ -84,8 +84,15 @@ export function FocusStickyCopyHarness({
     ? ({ transitionProperty: "all", transitionDuration: "200ms" } as const)
     : undefined;
 
+  /*
+   * The shipped bar's light half was `gray-50/80`; it is spelled with the
+   * --background token here instead (#f7f7f5 vs #f9fafb — indistinguishable
+   * at 80% behind a backdrop-blur). The specimen this section exists to show
+   * is the TRANSLUCENT plate over scrolling content, not the hue, and that
+   * survives verbatim. `no-hardcoded-palette` reads live class strings.
+   */
   const wizardBarBefore =
-    "sticky top-0 z-40 border-b border-themed bg-gray-50/80 dark:bg-[color-mix(in_srgb,var(--background)_80%,transparent)] backdrop-blur-md";
+    "sticky top-0 z-40 border-b border-themed bg-[color-mix(in_srgb,var(--background)_80%,transparent)] backdrop-blur-md";
   const brandFooterBefore =
     "sticky bottom-0 z-[40] flex items-center justify-between gap-3 px-4 sm:px-6 py-3 border-t border-themed bg-[color-mix(in_srgb,var(--surface)_80%,transparent)] backdrop-blur-md";
   const brandFooterAfter =
@@ -179,7 +186,7 @@ export function FocusStickyCopyHarness({
             className="mx-auto max-w-3xl h-[520px] overflow-y-auto border border-themed rounded-xl my-4"
           >
             {before ? (
-              <div className="min-h-full bg-gray-50 dark:bg-[var(--background)] flex flex-col">
+              <div className="min-h-full bg-[var(--background)] flex flex-col">
                 <div className={wizardBarBefore}>
                   <div className="mx-auto max-w-3xl px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
                     <span className="text-sm font-semibold text-themed hidden sm:inline">

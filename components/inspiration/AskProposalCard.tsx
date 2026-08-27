@@ -574,7 +574,7 @@ export function AskProposalCard({
         className="rounded-xl border border-themed surface-secondary p-3.5"
       >
         <p className="flex items-center gap-2 text-sm font-medium text-themed">
-          <Trash2 className="h-4 w-4 text-blue-600" aria-hidden />
+          <Trash2 className="h-4 w-4 text-[var(--color-primary)]" aria-hidden />
           Remove {data.items.length}{" "}
           {data.items.length === 1 ? "row" : "rows"} from your planner
         </p>
@@ -615,7 +615,7 @@ export function AskProposalCard({
         {error && (
           <p
             role="alert"
-            className="mt-3 rounded-lg border border-red-500/40 px-3 py-2 text-sm text-themed"
+            className="mt-3 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] px-3 py-2 text-sm text-themed"
             style={{
               backgroundColor:
                 "color-mix(in srgb, var(--color-danger) 12%, transparent)",

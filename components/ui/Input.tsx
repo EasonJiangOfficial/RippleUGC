@@ -47,7 +47,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
               // The red EDGE is the error signal. The focus RING stays blue — a
               // non-blue focus ring is a second focus idiom in a language whose
               // one rule is that blue owns action (.glass-input:focus paints it).
-              error && "border-red-500/50 focus:border-red-500/80",
+              error && "border-[color-mix(in_srgb,var(--color-danger)_50%,transparent)] focus:border-[color-mix(in_srgb,var(--color-danger)_80%,transparent)]",
               className
             )}
             ref={ref}

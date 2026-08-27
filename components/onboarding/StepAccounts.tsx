@@ -477,7 +477,7 @@ export function StepAccounts({
           <div className="flex-1 space-y-2">
             {linked.map((a) => (
               <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed flex items-center gap-2">
-                <div className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                <div className="w-1.5 h-1.5 rounded-full bg-[var(--color-success)]" />
                 <span className="text-sm text-themed-muted">{formatHandle(a.username)}</span>
               </div>
             ))}
