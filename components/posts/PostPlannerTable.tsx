@@ -91,6 +91,7 @@ import { PHASE_PILL_STYLES } from "@/components/posts/phase-pill-styles";
 import { EmptyStatusRow } from "@/components/posts/EmptyStatusRow";
 import { PlannerColumnHeaders } from "@/components/posts/PlannerColumnHeaders";
 import { BoostedMark } from "@/components/posts/BoostedMark";
+import { isPartnerRailCampaign } from "@/lib/plan/boosted-campaigns";
 import { PlanRefusalNotice } from "@/components/plan/PlanRefusalNotice";
 import { planRefusalAction, type PlanRefusalAction } from "@/lib/plan/refusal-action";
 import {
@@ -224,6 +225,12 @@ interface ApiCampaign {
    * fail-safe direction.
    */
   fulfilment?: "NORMAL" | "BOOSTED" | null;
+  /**
+   * Picked as Boosted, awaiting the partner call: `fulfilment` is still NORMAL
+   * and nothing has been charged. Read through `isPartnerRailCampaign`, never
+   * compared here.
+   */
+  boostRequestedAt?: string | null;
 }
 
 interface ApiTarget {
@@ -881,7 +888,17 @@ export function PostPlannerTable({
   const campaignBoostedFor = useCallback(
     (campaignId: string | null | undefined): boolean => {
       if (!campaignId) return false;
-      return campaigns.find((c) => c.id === campaignId)?.fulfilment === "BOOSTED";
+      const campaign = campaigns.find((c) => c.id === campaignId);
+      // ⛳ PENDING COUNTS. Owner, 2026-08-27: *"rows with boosted campaigns on
+      // the post planner need the boosted tag too"*. This tested
+      // `fulfilment === "BOOSTED"` directly, so a deal picked as Boosted and
+      // waiting on its partner call showed no mark — `fulfilment` stays NORMAL
+      // until the charge lands.
+      //
+      // `isPartnerRailCampaign` is the one definition of "on the partner rail",
+      // pending included. Re-spelling the check locally is exactly how five
+      // separate surfaces ended up disagreeing about the same deal.
+      return campaign ? isPartnerRailCampaign(campaign) : false;
     },
     [campaigns],
   );
