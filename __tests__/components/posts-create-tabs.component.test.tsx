@@ -45,6 +45,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
+import { buildCreatorOnboardingRoadmap } from "@/lib/creator/onboarding-roadmap-shared";
 
 vi.mock("framer-motion", () => {
   const React = require("react");
@@ -153,8 +154,16 @@ vi.mock("@/components/posts/composer/NewVideoComposer", () => ({
 vi.mock("@/components/shadcn/ripple-loader", () => ({
   RippleLoader: () => null,
 }));
+// MUTABLE so the gating tests below can hand the page a real roadmap. `null`
+// (the default, and what every pre-existing test in this file sees) is the
+// LOADING state, which fails OPEN — no padlocks — so those tests are unchanged.
+const mockRoadmap = vi.hoisted(() => ({ value: null as unknown }));
 vi.mock("@/components/creator/useCreatorOnboardingRoadmap", () => ({
-  useCreatorOnboardingRoadmap: () => ({ roadmap: null, loading: false, reload: vi.fn() }),
+  useCreatorOnboardingRoadmap: () => ({
+    roadmap: mockRoadmap.value,
+    loading: false,
+    reload: vi.fn(),
+  }),
 }));
 
 import AutoPosterPage from "@/app/posts/create/page";
@@ -213,6 +222,9 @@ const fetchMock = vi.fn((url: RequestInfo | URL) => {
 beforeEach(() => {
   vi.clearAllMocks();
   mockSearch = "";
+  // Default to the LOADING roadmap, so a gating test cannot leak a padlock
+  // into the 30-odd tests that assume an open Auto Poster.
+  mockRoadmap.value = null;
   vi.stubGlobal("fetch", fetchMock);
 });
 
@@ -259,18 +271,27 @@ describe("Auto Poster · tab switcher", () => {
     expect(screen.queryByTestId("new-video-composer")).toBeNull();
   });
 
-  it("Getting started mounts on New video by default — the thin first-run card is gone", async () => {
+  /* ⛔ INVERTED 2026-08-26. These two used to assert "getting-started-roadmap"
+     MOUNTS on New video and on Planner. Owner: *"then move the onboarding
+     component onto the page instead having it be everywhere in auto poster
+     page"* — it now lives only on /roadmap.
+
+     SURVIVING PROPERTY, and it is the one both tests were really protecting:
+     the Auto Poster mounts its WORKING surface (composer / planner) and NEVER
+     `first-run-checklist`. That second assertion is untouched, so the 2026-08-17
+     two-stacked-checklists bug still cannot come back through this file. */
+  it("New video mounts the composer and NO onboarding checklist of any kind", async () => {
     await renderPage();
-    expect(screen.getByTestId("getting-started-roadmap")).toBeTruthy();
     expect(screen.getByTestId("new-video-composer")).toBeTruthy();
+    expect(screen.queryByTestId("getting-started-roadmap")).toBeNull();
     expect(screen.queryByTestId("first-run-checklist")).toBeNull();
   });
 
-  it("Planner tab still shows Getting started (not only the New video tab)", async () => {
+  it("Planner mounts the planner and NO onboarding checklist of any kind", async () => {
     mockSearch = "tab=planner";
     await renderPage();
-    expect(screen.getByTestId("getting-started-roadmap")).toBeTruthy();
     expect(screen.getByTestId("planner-table")).toBeTruthy();
+    expect(screen.queryByTestId("getting-started-roadmap")).toBeNull();
     expect(screen.queryByTestId("first-run-checklist")).toBeNull();
   });
 
@@ -515,11 +536,15 @@ describe("Auto Poster · situational empty states", () => {
       return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
     });
     await renderPage();
+    // ⛔ INVERTED with the pair above: the checklist moved to /roadmap. The
+    // composer still mounts — an account-less creator whose roadmap has not
+    // loaded is NOT padlocked (the gate fails open), which is what keeps a
+    // slow fetch from flashing a wall.
     await waitFor(() =>
-      expect(screen.getByTestId("getting-started-roadmap")).toBeTruthy(),
+      expect(screen.getByTestId("new-video-composer")).toBeTruthy(),
     );
+    expect(screen.queryByTestId("getting-started-roadmap")).toBeNull();
     expect(screen.queryByTestId("first-run-checklist")).toBeNull();
-    expect(screen.getByTestId("new-video-composer")).toBeTruthy();
   });
 
   /* ---------------------------------------------------------------- *
@@ -702,11 +727,12 @@ describe("Auto Poster · situational empty states", () => {
     mockSearch = "tab=planner";
     await renderPage();
 
-    await waitFor(() =>
-      expect(screen.getByTestId("getting-started-roadmap")).toBeTruthy(),
-    );
+    // ⛔ INVERTED: the checklist moved to /roadmap. The guard this test names
+    // ("must not over-correct") survives intact — a genuinely new creator
+    // still gets the PLANNER, not an empty-state stand-in.
+    await waitFor(() => expect(screen.getByTestId("planner-table")).toBeTruthy());
+    expect(screen.queryByTestId("getting-started-roadmap")).toBeNull();
     expect(screen.queryByTestId("first-run-checklist")).toBeNull();
-    expect(screen.getByTestId("planner-table")).toBeTruthy();
   });
 
   it("Retry re-fetches, and a recovered load resolves to the real state", async () => {
@@ -758,5 +784,108 @@ describe("Auto Poster · Getting Started checklist spotlight", () => {
       screen.getByRole("button", { name: /your accounts/i }).className,
     ).not.toContain("spotlight-flash");
     expect(replaceSpy).not.toHaveBeenCalled();
+  });
+});
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * POSTING AND PLANNING ARE GREYED OUT UNTIL AN ACCOUNT IS CONNECTED
+ *
+ * Owner, 2026-08-26: *"if the person hasnt connected their campagin posting
+ * should be greyed out, planning should be greyed out"*, then *"same with
+ * posting"* / *"and planning"* keyed to *"connected the social media
+ * accounts"*.
+ * ═══════════════════════════════════════════════════════════════════════════ */
+describe("Auto Poster · posting and planning gate on a connected account", () => {
+  /** Deal done, account NOT connected — the exact state the owner described. */
+  const noAccount = buildCreatorOnboardingRoadmap({
+    campaignCount: 1,
+    accountCount: 0,
+    plannedPostCount: 0,
+    publishedPostCount: 0,
+  });
+
+  it("greys the New video and Planner tabs, and leaves UGC Deals alone", async () => {
+    mockRoadmap.value = noAccount;
+    await renderPage();
+    const tab = (name: RegExp) => screen.getByRole("tab", { name });
+    // GREYED, NOT HIDDEN — the standing owner rule for onboarding gates.
+    expect(tab(/new video/i).getAttribute("aria-disabled")).toBe("true");
+    expect(tab(/planner/i).getAttribute("aria-disabled")).toBe("true");
+    expect(tab(/new video/i).className).toContain("cursor-not-allowed");
+    // The third tab is the way out and must never be gated.
+    expect(tab(/ugc deals/i).getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("names the step, so the creator is told what to actually do", async () => {
+    mockRoadmap.value = noAccount;
+    await renderPage();
+    expect(screen.getByRole("tab", { name: /new video/i }).getAttribute("title")).toBe(
+      "Locked: Connect your accounts to unlock",
+    );
+  });
+
+  it("renders the lock panel INSTEAD of the composer, with a way to connect", async () => {
+    // The tab padlock only stops clicks; a creator arriving with ?tab=new in
+    // the URL (bookmark, OAuth return, the default tab) must get the
+    // explanation rather than the feature.
+    mockRoadmap.value = noAccount;
+    await renderPage();
+    expect(screen.getByTestId("auto-poster-tab-locked")).toBeTruthy();
+    expect(screen.queryByTestId("new-video-composer")).toBeNull();
+    // The remedy is on the same screen — this is what stops it being a trap.
+    expect(screen.getByRole("button", { name: /connect an account/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /see your full roadmap/i })).toBeTruthy();
+  });
+
+  it("locks the planner the same way", async () => {
+    mockRoadmap.value = noAccount;
+    mockSearch = "tab=planner";
+    await renderPage();
+    expect(screen.getByTestId("auto-poster-tab-locked")).toBeTruthy();
+    expect(screen.queryByTestId("planner-table")).toBeNull();
+  });
+
+  it("clicking a locked tab does NOT navigate", async () => {
+    mockRoadmap.value = noAccount;
+    await renderPage();
+    replaceSpy.mockClear();
+    fireEvent.click(screen.getByRole("tab", { name: /planner/i }));
+    expect(replaceSpy).not.toHaveBeenCalled();
+  });
+
+  it("the UGC Deals tab still works while the other two are locked", async () => {
+    mockRoadmap.value = noAccount;
+    await renderPage();
+    replaceSpy.mockClear();
+    fireEvent.click(screen.getByRole("tab", { name: /ugc deals/i }));
+    expect(replaceSpy).toHaveBeenCalled();
+  });
+
+  it("both tabs open the moment an account is live", async () => {
+    mockRoadmap.value = buildCreatorOnboardingRoadmap({
+      campaignCount: 1,
+      accountCount: 1,
+      plannedPostCount: 0,
+      publishedPostCount: 0,
+    });
+    await renderPage();
+    expect(screen.getByRole("tab", { name: /new video/i }).getAttribute("aria-disabled")).toBeNull();
+    expect(screen.queryByTestId("auto-poster-tab-locked")).toBeNull();
+    expect(screen.getByTestId("new-video-composer")).toBeTruthy();
+  });
+
+  it("a creator with NO deal is told about the deal first, not the account", async () => {
+    // You cannot connect an account without a deal to bind it to, so naming
+    // the account would point them at a surface that is itself locked.
+    mockRoadmap.value = buildCreatorOnboardingRoadmap({
+      campaignCount: 0,
+      accountCount: 0,
+      plannedPostCount: 0,
+      publishedPostCount: 0,
+    });
+    await renderPage();
+    expect(screen.getByRole("tab", { name: /new video/i }).getAttribute("title")).toBe(
+      "Locked: Set up your UGC deal to unlock",
+    );
   });
 });
