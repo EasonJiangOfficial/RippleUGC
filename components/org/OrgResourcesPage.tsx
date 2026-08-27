@@ -53,7 +53,11 @@ interface ResourceRow {
   folderId: string | null;
   sortOrder: number;
   createdAt: string;
+  /** Signed GET, INLINE — the title link, so a click previews the file. */
   downloadUrl: string | null;
+  /** Signed GET carrying `Content-Disposition: attachment` — the Download
+   *  button. Optional so a cached/older payload still renders the button. */
+  attachmentUrl?: string | null;
 }
 
 interface Contents {
@@ -739,10 +743,14 @@ export default function OrgResourcesPage({
                   // resource whose signed URL failed.
                   r.kind !== "LINK" && r.downloadUrl ? (
                     <a
-                      href={r.downloadUrl}
-                      // `download` is honoured only same-origin; the signed S3
-                      // URL is cross-origin, so target/rel keep the library
-                      // page from being navigated away from either way.
+                      // `attachmentUrl` is signed with
+                      // `Content-Disposition: attachment`, which is the ONLY
+                      // thing that makes this save rather than open — the
+                      // `download` attribute below is ignored on a
+                      // cross-origin href, and every signed S3 URL is
+                      // cross-origin. Falls back to the inline URL so a
+                      // payload without the field still gives a working link.
+                      href={r.attachmentUrl ?? r.downloadUrl}
                       download={r.filename ?? r.title}
                       target="_blank"
                       rel="noopener noreferrer"

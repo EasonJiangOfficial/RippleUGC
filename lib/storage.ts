@@ -449,17 +449,46 @@ export async function abortMultipartUpload(
 }
 
 /**
+ * Build a `Content-Disposition: attachment` value that survives a hostile
+ * filename. The name comes from user upload, so it reaches an HTTP header
+ * (and an S3 signature) unfiltered otherwise: a quote, a backslash or a CR/LF
+ * would break or split the header. ASCII-folded `filename=` for old clients,
+ * RFC 5987 `filename*=` for everything else.
+ */
+function attachmentDisposition(filename: string): string {
+  const ascii =
+    filename.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_").trim() ||
+    "download";
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
+}
+
+/**
  * Generate a presigned GET URL so the worker can fetch the video.
  * Expires in 1 hour (3600 seconds).
+ *
+ * ⚠️ INLINE BY DEFAULT, AND THAT DEFAULT IS LOAD-BEARING. Almost every caller
+ * needs the browser to RENDER what it gets — an `<img>` avatar or campaign
+ * logo, a `<video>` the player streams, a lesson playback URL, a PDF a leader
+ * previews in a tab, a logo pasted into an email, plus the worker and the
+ * transcription API which just read the bytes. Sending `attachment` to any of
+ * those breaks them.
+ *
+ * Pass `attachmentFilename` on the paths that must SAVE the file instead. The
+ * header is the only thing that can do it: `<a download>` is ignored on a
+ * cross-origin href, and every one of these URLs is cross-origin S3.
  */
 export async function createSignedDownloadUrl(
   path: string,
   expiresIn: number = 3600,
+  attachmentFilename?: string | null,
 ): Promise<string> {
   const client = getS3Client();
   const command = new GetObjectCommand({
     Bucket: getBucket(),
     Key: path,
+    ...(attachmentFilename
+      ? { ResponseContentDisposition: attachmentDisposition(attachmentFilename) }
+      : {}),
   });
   return getSignedUrl(client, command, { expiresIn });
 }

@@ -395,10 +395,27 @@ export async function listFolderContents(orgId: string, folderId: string | null)
 
   const resourcesOut = await Promise.all(
     resources.map(async (r) => {
-      const downloadUrl =
+      // TWO signatures over the same key, deliberately — a presign is a local
+      // HMAC, not a request, so this costs nothing and needs no round trip.
+      //
+      //  · `downloadUrl` stays INLINE. It is the row's TITLE link: a leader
+      //    clicking a PDF or an .mp4 expects to look at it in a tab.
+      //  · `attachmentUrl` is signed with `Content-Disposition: attachment`,
+      //    for the explicit Download button. It has to be the URL that says
+      //    so, because `<a download>` is ignored cross-origin and every one
+      //    of these is a cross-origin S3 URL — which is why that button used
+      //    to open a tab instead of saving anything.
+      const [downloadUrl, attachmentUrl] =
         r.storagePath != null
-          ? await createSignedDownloadUrl(r.storagePath).catch(() => null)
-          : null;
+          ? await Promise.all([
+              createSignedDownloadUrl(r.storagePath).catch(() => null),
+              createSignedDownloadUrl(
+                r.storagePath,
+                undefined,
+                r.filename ?? r.title,
+              ).catch(() => null),
+            ])
+          : [null, null];
       return {
         id: r.id,
         kind: r.kind,
@@ -411,6 +428,7 @@ export async function listFolderContents(orgId: string, folderId: string | null)
         sortOrder: r.sortOrder,
         createdAt: r.createdAt,
         downloadUrl,
+        attachmentUrl,
       };
     }),
   );
