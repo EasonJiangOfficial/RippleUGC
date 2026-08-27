@@ -201,3 +201,6 @@ playwright-report/
 
 # Playwright signed-in browser state, written by the `setup` project.
 e2e/.auth/
+
+# Scratch file seeded into agent worktrees during the V2 catch-up sweep.
+MY-FILES.txt
