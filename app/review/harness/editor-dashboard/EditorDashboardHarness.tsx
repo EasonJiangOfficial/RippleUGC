@@ -156,7 +156,14 @@ const CASES = {
     earnedCentsForPeriod: 1_272_00,
   },
   /** An editor inside a real org — the only case that shows the assigned
-   *  clients grid, whose heading now carries the count the deleted tile did. */
+   *  clients grid, whose heading now carries the count the deleted tile did.
+   *
+   *  ⚠️ THAT GRID READS "(0)" HERE AND THAT IS THE HARNESS, NOT A BUG. The
+   *  heading counts the `students` the view FETCHES; `initialData` seeds the
+   *  dashboard payload only. Counting the fetched list is deliberate — the
+   *  heading can then never disagree with the rows underneath it, which a
+   *  count taken from `overview.assignedStudents` could. Seeding it would mean
+   *  a second prop on a shipped component that exists only for this file. */
   org: {
     period: "30d" as const,
     overview: {
@@ -195,6 +202,7 @@ export function EditorDashboardHarness({
         <p className="mb-4 font-mono text-micro uppercase text-themed-dim">
           DEMO DATA · case={key} · {dark ? "dark" : "light"} · frozen at{" "}
           {NOW.toISOString()}
+          {key === "org" && " · assigned-clients grid reads (0) here: it counts a FETCHED list, not initialData"}
         </p>
         <EditorDashboardView initialData={CASES[key]} />
       </div>
