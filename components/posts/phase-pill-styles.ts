@@ -43,47 +43,41 @@
  * them apart at 11px, so EDITING also wears a hairline outline — see the
  * note on it below.
  *
- * ═══ WHY THE TINTS ARE 12% (AND EDITING 22%) ═══════════════════════════════
- * A Codex review flagged contrast here, and measuring it proved the claim —
- * narrowly. The plate is a tint OF THE TEXT COLOUR, so it drags the background
- * toward the foreground and eats the very margin each token was chosen for.
- * `--color-success` is documented as 5.54:1 on bg; at a 16% self-tint the text
- * saw only 4.42:1 against its own plate. The label is 11px `text-micro` —
- * normal-size text, so AA is 4.5:1. That is a real failure, not a rounding
- * quibble, and the whole set sat between 4.42 and 4.75 — one token nudge from
- * failing together.
+ * ═══ WHY THE PLATE IS OPAQUE (mixed with --surface, NOT transparent) ══════
+ * #1291 backported an EARLIER form of this file that mixed with `transparent`
+ * — `bg-[color-mix(in_srgb,var(--link)_6%,transparent)]`. That makes the
+ * plate TRANSLUCENT, so whatever the row is painted with (`--surface`,
+ * `--surface-hover`, `--surface-secondary`, `--sel` — all themselves
+ * translucent overlays) bleeds through, and the contrast figures computed
+ * against an assumed `--surface` base were never the contrast the label
+ * actually got. The V2 branch hit this exact bug and fixed it: mixing with
+ * `var(--surface)` instead of `transparent` makes the plate OPAQUE, so the
+ * label's background is the plate itself — a fixed, fully-opaque colour —
+ * and row state cannot affect it. Contrast becomes a property of the pill,
+ * not of whatever it happens to be sitting on.
+ *
+ * ═══ WHY THE TINTS ARE 12% (FILMING 5%, EDITING 13%) ═══════════════════════
+ * Recomputed for PRODUCTION's own tokens — not V2's 14%/24%, which were tuned
+ * against V2's `--link: #002FA7`, a much darker blue than production's
+ * `--link: #1556e4`. Percentages are chosen against production's tokens only.
+ * The plate is a tint OF THE TEXT COLOUR mixed into `--surface`, so it drags
+ * the background toward the foreground and eats the very margin each token
+ * was chosen for. The label is 11px `text-micro` — normal-size text, so AA is
+ * 4.5:1. FILMING/EDITING keep an 8-point split — the floor
+ * `components/posts/__tests__/phase-pill-contrast.test.ts` enforces so the
+ * two phases stay visually distinct — which is as much as production's
+ * `--link` clears while both ends still hold 4.5:1 in dark mode (the binding
+ * theme: dark `--link` fails AA above ~15%).
  *
  * Measured worst case across BOTH themes, mixed into `--surface` (the literal
  * second argument of the `color-mix`, so it is the only base that matters —
  * an opaque plate cannot be affected by what it sits on) at the values below:
  *
- *   FILMING  --link     12%  ->  5.78:1
- *   EDITING  --link     22%  ->  4.83:1   (link tops out ~24%, which is 4.62:1)
- *   FEEDBACK --warning  12%  ->  4.82:1
- *   ERROR    --danger   12%  ->  4.90:1
- *   POSTED   --success  12%  ->  4.68:1
- *
- * Filming/Editing keep a 1.20-1.22:1 plate separation, so the pair still reads
- * as two steps of one hue.
- *
- * ═══ WHY THE PLATE IS OPAQUE (mixed with --surface, NOT transparent) ══════
- * The first fix mixed with `transparent`, so the plate was TRANSLUCENT and the
- * row underneath bled through. A second Codex review caught that the measured
- * bases were wrong: pills also sit on `--surface-hover`, `--surface-secondary`
- * and `--sel`, which are themselves translucent overlays. Recomputed against
- * every real base, NO tint works — at 8%, the lowest that still reads as a
- * plate, light-theme `--surface-hover` still gives warning 4.42:1 and success
- * 4.30:1. The tint was never the variable; the transparency was.
- *
- * Mixing with `var(--surface)` makes the plate OPAQUE, so the label's
- * background is the plate itself and row state cannot affect it. Contrast
- * becomes a property of the pill instead of a property of what it happens to
- * be sitting on. Worst case across both themes at the values below:
- *
- *   FILMING/EDITING --link     10% / 18%  ->  5.09:1 / 4.51:1
- *   FEEDBACK        --warning  14%        ->  4.86:1
- *   ERROR           --danger   14%        ->  4.93:1
- *   POSTED          --success  14%        ->  4.73:1
+ *   FILMING  --link      5%  ->  5.24:1
+ *   EDITING  --link     13%  ->  4.70:1
+ *   FEEDBACK --warning  12%  ->  5.03:1
+ *   ERROR    --danger   12%  ->  4.73:1
+ *   POSTED   --success  12%  ->  5.06:1
  *
  * ⚠️ These numbers are RE-COMPUTED, not trusted, by
  * `components/posts/__tests__/phase-pill-contrast.test.ts` — it parses the
@@ -108,7 +102,7 @@ export const PHASE_PILL_STYLES: Readonly<Record<CreativePhase, PhasePillStyle>> 
   FILMING: {
     label: "Filming",
     className:
-      "bg-[color-mix(in_srgb,var(--link)_10%,var(--surface))] text-[var(--link)]",
+      "bg-[color-mix(in_srgb,var(--link)_5%,var(--surface))] text-[var(--link)]",
   },
   EDITING: {
     label: "Editing",
@@ -128,16 +122,16 @@ export const PHASE_PILL_STYLES: Readonly<Record<CreativePhase, PhasePillStyle>> 
   FEEDBACK: {
     label: "Feedback",
     className:
-      "bg-[color-mix(in_srgb,var(--color-warning)_14%,var(--surface))] text-[var(--color-warning)]",
+      "bg-[color-mix(in_srgb,var(--color-warning)_12%,var(--surface))] text-[var(--color-warning)]",
   },
   ERROR: {
     label: "Publish error",
     className:
-      "bg-[color-mix(in_srgb,var(--color-danger)_14%,var(--surface))] text-[var(--color-danger)]",
+      "bg-[color-mix(in_srgb,var(--color-danger)_12%,var(--surface))] text-[var(--color-danger)]",
   },
   POSTED: {
     label: "Posted",
     className:
-      "bg-[color-mix(in_srgb,var(--color-success)_14%,var(--surface))] text-[var(--color-success)]",
+      "bg-[color-mix(in_srgb,var(--color-success)_12%,var(--surface))] text-[var(--color-success)]",
   },
 };

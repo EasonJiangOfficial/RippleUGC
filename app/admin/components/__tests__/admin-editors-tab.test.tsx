@@ -965,13 +965,15 @@ describe("AdminEditorsTab — the application is on the review screen", () => {
     // the one queue where reading before deciding is the whole job.
     expect(await screen.findByTestId("editor-application-ep_pending")).toBeTruthy();
     const panel = screen.getByTestId("editor-application-ep_pending");
-    expect(panel.textContent).toMatch(/3–5 years/);
+    // "3 to 5 years" — production de-dashed this label (546d3b3fb); the option
+    // list in lib/editor/application.ts is the source of truth.
+    expect(panel.textContent).toMatch(/3 to 5 years/);
     expect(panel.textContent).toMatch(/CapCut/);
     // "Other" resolves to what they typed, never the raw enum.
     expect(panel.textContent).toMatch(/Alight Motion/);
     expect(panel.textContent).not.toMatch(/OTHER/);
     expect(panel.textContent).toMatch(/8 videos \/ week/);
-    expect(panel.textContent).toMatch(/1–2 days/);
+    expect(panel.textContent).toMatch(/1 to 2 days/);
     expect(panel.textContent).toMatch(/noa\.edits/);
     expect(panel.textContent).toMatch(/fitness, talking-head/);
     expect(panel.textContent).toMatch(/Europe\/Lisbon/);

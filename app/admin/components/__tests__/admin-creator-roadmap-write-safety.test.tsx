@@ -248,7 +248,9 @@ describe("the Material picker attaches a lesson without taking the editor down",
     });
     render(<AdminCreatorRoadmapTab />);
     await screen.findByTestId("creator-roadmap-row-campaign");
-    fireEvent.click(screen.getByText("Set up your deal"));
+    // Production's copy for this step is "Set up your UGC deal" (V2 said "Set
+    // up your deal"); lib/creator/onboarding-roadmap-shared.ts is the source.
+    fireEvent.click(screen.getByText("Set up your UGC deal"));
     expect(
       await screen.findByText(/library could not be loaded/i),
     ).toBeTruthy();
