@@ -293,12 +293,9 @@ export type AskProposalLookup =
  * What a plain READ can answer: the store has this proposal, or it does not.
  *
  * ⛳ NARROWER THAN {@link AskProposalLookup} ON PURPOSE. `applying` / `applied`
- * are CLAIM states — they live in the separate applied-marker key and only
- * `claimAskProposal` ever consults it. Returning the wide union from
- * `readAskProposal` forced its one caller (`GET /api/inspiration/ask/proposal/
- * [id]`) to narrow four states to reach the two that can actually occur, which
- * is how the merge left that route destructuring `proposal` off a union that
- * might not have one.
+ * live in the SEPARATE applied-marker key; {@link readAskProposalApplyState} is
+ * the one way to ask for them, so a caller that does not care about the claim
+ * never has to narrow four states to reach the two the blob can be in.
  */
 export type AskProposalRead = Extract<
   AskProposalLookup,
@@ -314,8 +311,7 @@ export type AskProposalRead = Extract<
  * moved on, and "it's gone" with no next step is how a creator concludes the
  * feature is broken.
  */
-export const STALE_PROPOSAL_MESSAGE =
-  "This suggestion has expired, so nothing was added. Ask again and I will put a fresh one together.";
+export { STALE_PROPOSAL_MESSAGE } from "@/lib/planner/batch-plan";
 
 // ─── Keys ────────────────────────────────────────────────────────────────────
 
@@ -622,6 +618,35 @@ async function loadOwned(
   // Wrong owner answers exactly like "gone" — see the docblock.
   if (!parsed || parsed.userId !== userId) return null;
   return parsed;
+}
+
+/**
+ * Has this proposal already been confirmed (or is a confirm in flight)?
+ *
+ * ⛳ WHY THE READ DOOR ASKS THIS SEPARATELY. The blob outlives a successful
+ * confirm by up to an hour, so a reload or a second tab would otherwise be
+ * served a `pending` card with a live Confirm button — the creator invited to
+ * press again for rows that already exist. The write door is idempotent so a
+ * second press mints nothing, but the card must say what actually happened.
+ *
+ * Ownership is NOT re-checked here: the only caller has already loaded the blob
+ * for this user, and the marker carries no rows.
+ */
+export async function readAskProposalApplyState(
+  proposalId: string,
+): Promise<Extract<AskProposalLookup, { status: "applying" | "applied" }> | null> {
+  try {
+    const state = readApplied(await sharedRedis().get(appliedKey(proposalId)));
+    if (state && (state.status === "applying" || state.status === "applied")) {
+      return state;
+    }
+    return null;
+  } catch (err) {
+    // The blob IS readable; only the marker is not. Serving the pending card is
+    // safe because the confirm door re-asks under the claim before it writes.
+    console.error("[ask-proposal] Redis error on apply-state read:", err);
+    return null;
+  }
 }
 
 function readApplied(marker: string | null): AskProposalLookup | null {

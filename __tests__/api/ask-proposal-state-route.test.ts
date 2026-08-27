@@ -28,6 +28,11 @@ vi.mock("@/lib/plan", async () => {
       gates.softwareFeature
         ? { userId: null, error: NextResponse.json({ error: "gated" }, gates.softwareFeature) }
         : { userId: "creator-1", error: null },
+    // The read door prices the batch against the day cap so it can print the
+    // refusal BEFORE the button. `null` = no cap, which keeps these cases about
+    // the read door itself; the cap has its own suite.
+    remainingPostsToday: async () => null,
+    batchGateRemaining: () => null,
   };
 });
 
@@ -153,6 +158,9 @@ describe("GET /api/inspiration/ask/proposal/[id]", () => {
         userId: "creator-1",
         createdAt: "2026-08-01T00:00:00.000Z",
         campaignId: "camp-1",
+        // Required on the ADD path since the confirm door became idempotent: a
+        // blob with no identity cannot be confirmed safely and reads as expired.
+        batchRunId: "run-legacy",
         items: [
           {
             ref: `${id}:0`,
