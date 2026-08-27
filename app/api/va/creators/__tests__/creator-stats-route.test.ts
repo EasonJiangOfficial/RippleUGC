@@ -1,12 +1,13 @@
 /**
  * Tests for GET /api/va/creators/[id]/stats — per-creator VA stats.
  *
- * TOMBSTONE (2026-08-08): the stats payload carried `warmupTodayDone` /
- * `warmupTodayTotal` (that creator's daily `WarmupTask` rows) and
- * `getVaCreatorStats` took the ACTING VA's id to scope them. Both went with the
- * in-app warmup product, so the helper is now creator-scoped only. The route
- * ALSO absorbed the `creator` head that used to come from the deleted sibling
- * `GET /api/va/creators/[id]/warmup`, so prisma is mocked here now.
+ * The route absorbed the `creator` head that used to come from the deleted
+ * sibling `GET /api/va/creators/[id]/warmup`, so prisma is mocked here now.
+ *
+ * `getVaCreatorStats` is (vaUserId, creatorUserId): the warmup counts it reads
+ * are per (VA, creator), not global — `WarmupTask` is still a live model. A
+ * V2-branch iteration briefly dropped the warmup product and made the helper
+ * creator-scoped; that deletion did not ship, so BOTH ids are asserted here.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextResponse } from "next/server";
@@ -80,7 +81,9 @@ describe("GET /api/va/creators/[id]/stats — scoped read", () => {
 
     await call("cA");
 
-    expect(mockGetVaCreatorStats).toHaveBeenCalledWith("cA");
+    // Scoped to the acting VA AND the requested creator — dropping the VA id
+    // would make the warmup counts global across every VA.
+    expect(mockGetVaCreatorStats).toHaveBeenCalledWith("va1", "cA");
   });
 
   it("returns the creator head + stats, without money fields", async () => {
