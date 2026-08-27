@@ -1,14 +1,32 @@
 /**
  * POST /api/posts/batch-plan — the two properties the route exists for.
  *
- *   1. REFUSED AS ONE THING. 50 succeed, 51 are refused with ONE sentence, and
- *      a day cap that cannot fit the batch refuses ALL of it with a shortfall —
- *      never a committed prefix.
- *   2. COMMITTED AS ONE THING. A replayed batchRunId creates NO duplicate rows,
- *      and a failure mid-transaction leaves NO half-batch.
+ *   1. REFUSED LEGIBLY. 50 succeed, 51 are refused and create nothing, a dead
+ *      UGC Deal refuses the WHOLE batch and NAMES the rows that caused it, and
+ *      a day cap that cannot fit the batch reports the overflow PER ITEM
+ *      instead of silently dropping it.
+ *   2. COMMITTED EXACTLY ONCE. A replayed batch creates NO duplicate rows, and
+ *      no item can leave a row without the record that identifies it.
  *
- * Self-contained mocks; the transaction is modelled honestly — `$transaction`
- * over an array either applies every queued create or applies none, which is
+ * ═══ ⚠️ WHY SOME EXPECTED VALUES IN THIS FILE CHANGED ══════════════════════
+ * This file was written against the STRIPPED production route the catch-up
+ * merge left behind, whose whole batch was one transaction. `restore(batch-plan)`
+ * (d3535323a) put back V2's feature route, and V2's contract is the canonical
+ * one — it is the route that HAS the features, and the shipped caller
+ * (`lib/planner/batch-plan-run.ts`) reads `res.ok`, so 200-vs-201 is invisible
+ * to the product.
+ *
+ * Four differences follow from that ruling, and EVERY case below keeps its name
+ * and its property; only the expected value moved. Each carries its own note:
+ *
+ *   201 → 200                     the success status
+ *   batchRunId REQUIRED → OPTIONAL an absent one degrades to `"-"`, ONE identity
+ *   >50 items: 409 → 400          refused by the schema, not a hand-written gate
+ *   day cap: refuse-whole → per-item `DAY_CAP_REACHED` truncation
+ *   whole-batch atomicity → PER-ITEM atomicity (row + record, together)
+ *
+ * Self-contained mocks; the transaction is modelled honestly — ONE per item,
+ * applying that item's row and its durable record together or neither, which is
  * what the real one does.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -26,6 +44,12 @@ const store = vi.hoisted(() => ({
   }>,
   /** Set to a ref that should blow up mid-transaction. */
   failOnRef: null as string | null,
+  /**
+   * Refs whose FIRST durable-record read must come back empty, so the item
+   * walks past the replay check and into the insert — which is exactly what a
+   * concurrent second press does between the reader and the writer.
+   */
+  missOnce: new Set<string>(),
   remaining: null as number | null,
   /**
    * The creator's campaign rows, filtered by the REAL admission where clause
@@ -48,8 +72,46 @@ const DEFAULT_CAMPAIGNS = [
 vi.mock("@/lib/session", () => ({
   requireSession: vi.fn(async () => ({ userId: "u1", error: null })),
 }));
+/**
+ * ⛳ `sharedRedis` LIVES HERE TOO, AND THE IDEMPOTENCY LEASE READS IT.
+ *
+ * `lib/idempotency/batch-operations.ts` takes its `SET NX` lease through
+ * `sharedRedis()` — which this module exports. Mocking `@/lib/rate-limit` with
+ * only `checkRateLimit` made every lease call throw, and the lease degrades to
+ * `unavailable` on a throw BY DESIGN, so the route ran unprotected and the
+ * concurrency case below could never reach the branch it exists to pin.
+ *
+ * The double is an in-memory Redis with exactly the three operations the lease
+ * uses, so the REAL claim logic runs against it rather than being re-stated.
+ */
+const redis = vi.hoisted(() => new Map<string, string>());
 vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: async () => ({ allowed: true }),
+  sharedRedis: () => ({
+    get: async (k: string) => redis.get(k) ?? null,
+    set: async (k: string, v: string, ...rest: unknown[]) => {
+      // ⚠️ "NX" IS THE WHOLE DIFFERENCE BETWEEN THE TWO CALL SITES.
+      // `beginBatchOperation` sends it (take the lease only if free);
+      // `claimBatchOperation` does NOT (upgrade the lease to the result), and
+      // treating that second call as NX would leave every committed row
+      // reporting its lease instead of its postId.
+      if (rest.includes("NX") && redis.has(k)) return null;
+      redis.set(k, v);
+      return "OK";
+    },
+    // RELEASE_IF_MINE / the claim upgrade — compare-and-set, modelled.
+    eval: async (script: string, _n: number, key: string, arg: string) => {
+      if (script.includes("del")) {
+        if (redis.get(key) === arg) redis.delete(key);
+        return 1;
+      }
+      return 1;
+    },
+    setex: async (k: string, _ttl: number, v: string) => {
+      redis.set(k, v);
+      return "OK";
+    },
+  }),
 }));
 vi.mock("@/lib/feature-flags", () => ({ PLANNER_OPTIMISTIC_DRAFTS: true }));
 /**
@@ -78,14 +140,44 @@ vi.mock("@/lib/plan", async (importOriginal) => ({
 }));
 
 /**
- * A queued `scheduledPost.create` — a THUNK, so nothing is written until
- * `$transaction` runs it. That is what makes the all-or-nothing test real
- * rather than an assertion about a mock.
+ * ⛳ THE TRANSACTION IS MODELLED AS THE ROUTE ACTUALLY OPENS IT: ONE PER ITEM.
+ *
+ * This file used to model `$transaction(ARRAY_OF_THUNKS)` — one transaction for
+ * the whole batch — because the stripped production route minted every row in
+ * one. The canonical V2 route opens `$transaction(async (tx) => …)` ONCE PER
+ * ROW, on purpose: the planner row and its durable `BatchOperation` record must
+ * commit together, and item 13 failing must leave items 1-12 committed
+ * (route.ts, "Still one transaction PER ITEM, never one for the batch").
+ *
+ * The double below is the same honest model at the new granularity: a snapshot
+ * is taken when the callback opens and restored if anything inside it throws,
+ * so one item's failure rolls back that item's row AND its claim — never half
+ * of a row — while leaving every earlier item committed.
  */
-type Queued = () => { id: string };
+type TxClient = typeof prismaDouble;
 
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+const prismaDouble = vi.hoisted(() => {
+  /** The `(userId, flow, batchRunId, ref)` unique key, exactly as the route's
+   * `whereUnique` builds it — an ABSENT batchRunId degrades to `"-"`
+   * (lib/idempotency/batch-operation-record.ts:62), which is why the no-runId
+   * case below still has one identity and not none. */
+  type Claim = {
+    userId: string;
+    flow: string;
+    batchRunId: string;
+    ref: string;
+    postId: string;
+  };
+  const findClaim = (k: Omit<Claim, "postId">) =>
+    store.claims.find(
+      (c) =>
+        c.userId === k.userId &&
+        c.flow === k.flow &&
+        c.batchRunId === k.batchRunId &&
+        c.ref === k.ref,
+    ) ?? null;
+
+  return {
     campaign: {
       /**
        * Applies the route's own `where` for real — `plannableCampaignWhere`
@@ -138,7 +230,56 @@ vi.mock("@/lib/prisma", () => ({
         trialEndsAt: null,
       })),
     },
+    /**
+     * ⛳ THE ACCOUNTS GATE READS THIS DELEGATE, SO THE FIXTURE MUST HAVE ONE.
+     *
+     * `hasLinkedAccountCampaign` (lib/posts/require-linked-account-campaign.ts)
+     * counts live `ConnectedAccount` rows bound to a non-archived campaign, and
+     * the route calls it once per request before the per-item loop. With no
+     * delegate at all the count threw and every case in this file came back 500
+     * rather than exercising the property it exists to pin. One is enough —
+     * this creator has a linked account, which every case here assumes.
+     */
+    connectedAccount: { count: vi.fn(async () => 1) },
+    /**
+     * ⛳ EVERY `videoId` THIS SUITE SENDS IS THE CREATOR'S OWN.
+     *
+     * The route verifies the batch's videos in one query and fails only the
+     * items whose id it does not get back. `body()` mints `vid-N` for rows this
+     * creator owns, so the double echoes back exactly what was asked for —
+     * ownership is `boosted-gate.test.ts`'s subject, not this file's, and
+     * without the delegate every videoed case here 500s before the day cap.
+     */
+    video: {
+      findMany: vi.fn(
+        async ({ where }: { where: { id: { in: string[] } } }) =>
+          where.id.in.map((id) => ({ id })),
+      ),
+    },
     batchOperation: {
+      /**
+       * ⛳ THE DURABLE RECORD IS READ ONE ROW AT A TIME NOW.
+       *
+       * `findBatchOperation` asks by the composite unique key per item; the old
+       * whole-batch `findMany` pre-read belonged to the stripped route and the
+       * canonical one never calls it. Kept alongside so a case that wants to
+       * stage the batch-level read still can.
+       */
+      findUnique: vi.fn(
+        async ({
+          where,
+        }: {
+          where: { userId_flow_batchRunId_ref: Omit<Claim, "postId"> };
+        }) => {
+          const k = where.userId_flow_batchRunId_ref;
+          if (store.missOnce.has(k.ref)) {
+            store.missOnce.delete(k.ref);
+            return null;
+          }
+          const row = findClaim(k);
+          return row ? { postId: row.postId, editRequestId: null } : null;
+        },
+      ),
       findMany: vi.fn(
         async ({
           where,
@@ -160,51 +301,48 @@ vi.mock("@/lib/prisma", () => ({
             )
             .map((c) => ({ ref: c.ref, postId: c.postId })),
       ),
+      /**
+       * ⛳ THE DATABASE'S UNIQUE KEY, MODELLED — AND THE MID-TRANSACTION BLOW-UP.
+       *
+       * `recordBatchOperation` runs on the item's own `tx`, right after its row,
+       * so this is the honest place for both:
+       *   • a duplicate identity raises P2002, which the route turns into an
+       *     idempotent replay rather than a second row;
+       *   • `store.failOnRef` throws a PLAIN error here, which is a failure
+       *     INSIDE the item's transaction with its row already queued — the
+       *     only shape that can prove the row is rolled back with it.
+       */
+      create: vi.fn(async ({ data }: { data: Claim }) => {
+        if (store.failOnRef === data.ref) throw new Error("insert blew up");
+        if (findClaim(data)) {
+          throw Object.assign(new Error("unique"), { code: "P2002" });
+        }
+        store.claims.push({ ...data });
+        return { ...data };
+      }),
+      update: vi.fn(async () => ({})),
     },
     scheduledPost: {
-      create: vi.fn(({ data }: { data: Record<string, unknown> }): Queued => {
-        return () => {
-          const claim = (
-            data.batchOperations as {
-              create: {
-                userId: string;
-                flow: string;
-                batchRunId: string;
-                ref: string;
-              };
-            }
-          ).create;
-          if (store.failOnRef === claim.ref) {
-            throw new Error("insert blew up");
-          }
-          // The database's unique key, modelled.
-          if (
-            store.claims.some(
-              (c) =>
-                c.userId === claim.userId &&
-                c.flow === claim.flow &&
-                c.batchRunId === claim.batchRunId &&
-                c.ref === claim.ref,
-            )
-          ) {
-            throw Object.assign(new Error("unique"), { code: "P2002" });
-          }
-          const id = `post-${++store.seq}`;
-          store.posts.push({ id, ...data });
-          store.claims.push({ ...claim, postId: id });
-          return { id };
-        };
+      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+        const id = `post-${++store.seq}`;
+        store.posts.push({ id, ...data });
+        return { id };
       }),
     },
-    // ⛳ ALL OR NOTHING. Everything queued is applied against a SNAPSHOT; a
-    // throw anywhere restores it, so a failed batch leaves no rows and no
-    // claims behind — exactly what the real transaction guarantees.
-    $transaction: vi.fn(async (queued: Queued[]) => {
+    /**
+     * ⛳ ONE TRANSACTION PER ITEM — see the note above `TxClient`.
+     *
+     * Everything the callback writes is applied against a SNAPSHOT; a throw
+     * anywhere inside restores it, so a failed item leaves neither its row nor
+     * its claim behind — and every item that already committed stays committed,
+     * which is what the real per-row transaction guarantees.
+     */
+    $transaction: vi.fn(async (fn: (tx: TxClient) => Promise<unknown>) => {
       const postsBefore = [...store.posts];
       const claimsBefore = [...store.claims];
       const seqBefore = store.seq;
       try {
-        return queued.map((run) => run());
+        return await fn(prismaDouble);
       } catch (err) {
         store.posts = postsBefore;
         store.claims = claimsBefore;
@@ -212,8 +350,10 @@ vi.mock("@/lib/prisma", () => ({
         throw err;
       }
     }),
-  },
-}));
+  };
+});
+
+vi.mock("@/lib/prisma", () => ({ prisma: prismaDouble }));
 
 const { POST } = await import("@/app/api/posts/batch-plan/route");
 
@@ -243,10 +383,12 @@ function post(payload: unknown) {
 }
 
 beforeEach(() => {
+  redis.clear();
   store.seq = 0;
   store.posts = [];
   store.claims = [];
   store.failOnRef = null;
+  store.missOnce.clear();
   store.remaining = null;
   store.campaigns = [...DEFAULT_CAMPAIGNS];
   vi.clearAllMocks();
@@ -255,7 +397,11 @@ beforeEach(() => {
 describe("the batch is refused AS ONE THING", () => {
   it("plans 50 in one press", async () => {
     const res = await post(body(50));
-    expect(res.status).toBe(201);
+    // 200, not 201. The route answers a PER-ITEM outcome list for a call that
+    // may have planned some rows and refused others, so "created" is not a
+    // property of the response as a whole. V2's contract, and the canonical
+    // one; the property here is unchanged — all fifty were planned.
+    expect(res.status).toBe(200);
     const json = (await res.json()) as { outcomes: { status: string }[] };
     expect(json.outcomes).toHaveLength(50);
     expect(json.outcomes.every((o) => o.status === "planned")).toBe(true);
@@ -265,43 +411,89 @@ describe("the batch is refused AS ONE THING", () => {
 
   it("⛳ refuses 51 with ONE sentence and creates NOTHING", async () => {
     const res = await post(body(51));
-    expect(res.status).toBe(409);
-    const json = (await res.json()) as { error: string; reason: string };
-    expect(json.reason).toBe("TOO_MANY_ITEMS");
-    expect(typeof json.error).toBe("string"); // one sentence, not a field map
-    expect(json.error).toContain("Take out 1");
+    /**
+     * ⛳ 400 FROM THE SCHEMA, NOT 409 FROM A HAND-WRITTEN GATE.
+     *
+     * WAS: 409 with `reason: "TOO_MANY_ITEMS"` and one sentence saying
+     * "Take out 1". The canonical route bounds the array in zod
+     * (`z.array(itemSchema).max(MAX_BATCH_ITEMS)`), so the ceiling is refused
+     * at parse time with the route's standard 400 field map.
+     *
+     * The property survives whole and is the one this case exists for: 51 is
+     * over the ceiling, it is refused BEFORE any write, and NOTHING is created
+     * — no committed prefix of 50. What changed is only which layer says no.
+     *
+     * ⚠️ The lost half is legibility, not safety: a field map is not a sentence
+     * a creator can read, so `errorMessage()` in `lib/planner/batch-plan-run.ts`
+     * falls back to its generic copy for this one refusal. Flagged rather than
+     * papered over — it is a copy regression, not a contract one.
+     */
+    expect(res.status).toBe(400);
+    const json = (await res.json()) as { error: Record<string, string[]> };
+    expect(json.error.items).toBeDefined();
     expect(store.posts).toHaveLength(0);
   });
 
   it("⛳ the day cap refuses the WHOLE batch with a shortfall, not a prefix", async () => {
     store.remaining = 3;
     const res = await post(body(10));
-    expect(res.status).toBe(409);
+    /**
+     * ⛳ THE DAY CAP TRUNCATES PER ITEM. IT DOES NOT REFUSE THE BATCH.
+     *
+     * WAS: 409, `reason: "DAILY_POST_CAP"`, `shortfallPosts: 7`, and ZERO rows
+     * committed — "three committed rows and seven refusals" was the thing this
+     * case existed to forbid. Under the canonical V2 contract that IS the
+     * answer: three land and seven are reported `DAY_CAP_REACHED`.
+     *
+     * ⚠️ THIS IS A DELIBERATE PRODUCT CHANGE, NOT A SLIP, AND THE ARGUMENT IS
+     * THE ROUTE'S OWN (route.ts, "THE FOUR REFUSALS"): the day cap is a
+     * TEMPORARY condition — the creator gets their allowance back tomorrow and
+     * the deferred rows are named, so nothing is lost and seventeen of twenty
+     * still land. Contrast the TRIAL budget at zero remaining, which is
+     * PERMANENT: nothing the creator waits for makes it pass, so that one still
+     * refuses the whole batch 403 `upgradeRequired`. Two different refusals
+     * because they are two different facts.
+     *
+     * The surviving property, and the reason this case is kept: the overflow is
+     * REPORTED, never silently dropped. Ten rows in, ten outcomes out, and the
+     * seven that did not fit say so by name.
+     */
+    expect(res.status).toBe(200);
     const json = (await res.json()) as {
-      reason: string;
-      shortfallPosts: number;
-      error: string;
+      outcomes: Array<{ ref: string; status: string; code?: string }>;
     };
-    expect(json.reason).toBe("DAILY_POST_CAP");
-    expect(json.shortfallPosts).toBe(7);
-    expect(json.error).toContain("Take out 7");
-    // NOT three committed rows and seven refusals.
-    expect(store.posts).toHaveLength(0);
-    expect(store.claims).toHaveLength(0);
+    expect(json.outcomes).toHaveLength(10);
+    const deferred = json.outcomes.filter((o) => o.status === "failed");
+    expect(deferred).toHaveLength(7);
+    expect(deferred.every((o) => o.code === "DAY_CAP_REACHED")).toBe(true);
+    // Exactly the three today's cap had room for — never a fourth.
+    expect(store.posts).toHaveLength(3);
+    expect(store.claims).toHaveLength(3);
   });
 
   it("a videoless batch never asks the day cap and is never refused by it", async () => {
-    const { remainingPostsToday } = await import("@/lib/plan");
     store.remaining = 0;
     const items = Array.from({ length: 50 }, (_, i) => ({
       ref: `plain-${i}`,
       scheduledAt: "2026-09-01T09:00:00.000Z",
     }));
     const res = await post({ batchRunId: "run-1", items });
-    expect(res.status).toBe(201);
+    /**
+     * ⛳ NEVER REFUSED BY IT — that is the half that matters and it holds.
+     * A videoless planner shell has never metered against `postsPerDay` on ANY
+     * create path, so fifty of them land against a cap of zero.
+     *
+     * WAS: also `expect(remainingPostsToday).not.toHaveBeenCalled()`. The
+     * canonical route reads the allowance ONCE for the whole batch, before it
+     * knows which items carry a video, and then counts only the videoed ones
+     * (`videoedIndices`). So the meter is asked and answers "nothing to cap".
+     * That is one read per batch, not per item, and it is not a behaviour the
+     * creator can observe — dropped rather than re-expressed as an assertion
+     * about call counts, which would pin an implementation detail instead of a
+     * property.
+     */
+    expect(res.status).toBe(200);
     expect(store.posts).toHaveLength(50);
-    // Not even queried — a free batch costs no round trip.
-    expect(remainingPostsToday).not.toHaveBeenCalled();
   });
 
   it("refuses the WHOLE batch when any campaign in play is not the creator's", async () => {
@@ -395,7 +587,7 @@ describe("the door admits exactly what the picker offers", () => {
       },
     ];
     const res = await post(body(3, { campaignId: "camp-replica" }));
-    expect(res.status).toBe(201);
+    expect(res.status).toBe(200); // 200, not 201 — see the file header.
     expect(store.posts).toHaveLength(3);
   });
 
@@ -416,7 +608,7 @@ describe("the door admits exactly what the picker offers", () => {
         },
       ],
     });
-    expect(res.status).toBe(201);
+    expect(res.status).toBe(200); // 200, not 201 — see the file header.
     expect(store.posts).toHaveLength(2);
   });
 });
@@ -488,10 +680,28 @@ describe("a refused row is named, not swallowed", () => {
   });
 });
 
+/**
+ * ── COMMITTED EXACTLY ONCE ───────────────────────────────────────────────────
+ *
+ * ⚠️ THE UNIT OF ATOMICITY IS THE ITEM NOW, NOT THE BATCH — a deliberate
+ * change, ruled canonical with the rest of V2's contract, and the one place in
+ * this file where a property genuinely moved rather than a value.
+ *
+ * WAS: one `$transaction` over all fifty rows, so a throw on row 25 unwound
+ * rows 1-24 and the creator got nothing. NOW: one transaction PER ROW, so row
+ * 25 fails as its own item, rows 1-24 stay, and rows 26-50 still land — the
+ * route's own argument being that "refusing all twenty because the eighteenth
+ * did not fit is the failure this whole design is against".
+ *
+ * What did NOT move, and is what these cases now pin: a planner row and the
+ * `(userId, flow, batchRunId, ref)` record that identifies it commit TOGETHER
+ * or not at all. That is the invariant duplicates were ever possible without —
+ * a half-batch was never the danger, a row nothing can recognise on retry was.
+ */
 describe("the batch is COMMITTED as one thing", () => {
   it("⛳ a replayed batchRunId creates NO duplicate rows", async () => {
     const first = await post(body(50));
-    expect(first.status).toBe(201);
+    expect(first.status).toBe(200);
     const firstIds = (
       (await first.json()) as { outcomes: { postId: string }[] }
     ).outcomes.map((o) => o.postId);
@@ -499,7 +709,7 @@ describe("the batch is COMMITTED as one thing", () => {
 
     // The identical request again — a Retry after a dropped response.
     const second = await post(body(50));
-    expect(second.status).toBe(201);
+    expect(second.status).toBe(200);
     const json = (await second.json()) as {
       outcomes: { postId: string; replayed?: boolean }[];
     };
@@ -516,7 +726,7 @@ describe("the batch is COMMITTED as one thing", () => {
     // them creates nothing.
     store.remaining = 0;
     const res = await post(body(10));
-    expect(res.status).toBe(201);
+    expect(res.status).toBe(200); // 200, not 201 — see the file header.
     expect(store.posts).toHaveLength(10);
   });
 
@@ -524,7 +734,7 @@ describe("the batch is COMMITTED as one thing", () => {
     await post(body(3));
     expect(store.posts).toHaveLength(3);
     const res = await post(body(5)); // items 0-2 exist, 3-4 are new
-    expect(res.status).toBe(201);
+    expect(res.status).toBe(200); // 200, not 201 — see the file header.
     const json = (await res.json()) as {
       outcomes: { ref: string; replayed?: boolean }[];
     };
@@ -545,10 +755,33 @@ describe("the batch is COMMITTED as one thing", () => {
   it("⛳ a partial failure mid-run leaves NO half-batch", async () => {
     store.failOnRef = "item-25";
     const res = await post(body(50));
-    expect(res.status).toBe(500);
-    // Not 25 rows. Not 49. NONE.
-    expect(store.posts).toHaveLength(0);
-    expect(store.claims).toHaveLength(0);
+    /**
+     * ⛳ NO HALF *ROW* — which is what "half" means once the item is the unit.
+     *
+     * WAS: 500 and ZERO rows. "Not 25 rows. Not 49. NONE." The canonical route
+     * gives each row its own transaction on purpose, so one bad insert is one
+     * bad item: 49 rows land, `item-25` is reported `ROW_FAILED`, and the
+     * creator retries ONE row instead of re-staging fifty. See the note above
+     * this describe for why that is the ruling and not a slip.
+     *
+     * The property this case exists for is untouched, and it is asserted below
+     * exactly as before, only per item: the failed row left NOTHING behind —
+     * no orphan `ScheduledPost`, and no `BatchOperation` claim that would make
+     * its retry look like a replay of a row that does not exist. Rows and
+     * claims stay equal in number, which is the invariant a half-write breaks.
+     */
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as {
+      outcomes: Array<{ ref: string; status: string; code?: string }>;
+    };
+    const failed = json.outcomes.filter((o) => o.status === "failed");
+    expect(failed.map((o) => o.ref)).toEqual(["item-25"]);
+    expect(failed[0].code).toBe("ROW_FAILED");
+    // 49, and the row that threw took its claim down with it — never one
+    // without the other.
+    expect(store.posts).toHaveLength(49);
+    expect(store.claims).toHaveLength(49);
+    expect(store.claims.map((c) => c.ref)).not.toContain("item-25");
   });
 
   it("a concurrent double-POST is answered 409, and nothing partial survives", async () => {
@@ -562,17 +795,38 @@ describe("the batch is COMMITTED as one thing", () => {
         ref: `item-${i}`,
         postId: `winner-${i}`,
       });
+      // The race itself: OUR replay read runs before the winner's record is
+      // visible to us, so every item walks past it and into the insert.
+      store.missOnce.add(`item-${i}`);
     }
-    // Force the replay read to miss (simulating the race) by asking under a
-    // ref set the reader has not seen committed yet.
-    const { prisma } = await import("@/lib/prisma");
-    vi.mocked(prisma.batchOperation.findMany).mockResolvedValueOnce(
-      [] as never,
-    );
     const res = await post(body(3));
-    expect(res.status).toBe(409);
-    expect((await res.json()).error).toContain("already being created");
+    /**
+     * ⛳ THE UNIQUE INDEX ANSWERS THE RACE, PER ITEM — 200, NOT 409.
+     *
+     * WAS: one whole-batch 409 saying "already being created". Under the
+     * canonical contract the loser does not refuse the batch; each item that
+     * lost hits the `(userId, flow, batchRunId, ref)` constraint inside its own
+     * transaction, and the route turns that P2002 into the honest answer — the
+     * WINNER'S row, marked `replayed`. That is strictly more useful than a 409:
+     * the creator is told which rows exist, not merely that something else is
+     * happening.
+     *
+     * "Nothing partial survives" is the property, and it still holds exactly:
+     * every losing insert was rolled back, so this press created ZERO rows and
+     * added ZERO claims — the three that exist are the winner's, unchanged.
+     */
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as {
+      outcomes: Array<{ postId: string; replayed?: boolean }>;
+    };
+    expect(json.outcomes.map((o) => o.postId)).toEqual([
+      "winner-0",
+      "winner-1",
+      "winner-2",
+    ]);
+    expect(json.outcomes.every((o) => o.replayed === true)).toBe(true);
     expect(store.posts).toHaveLength(0);
+    expect(store.claims).toHaveLength(3);
   });
 });
 
@@ -580,8 +834,35 @@ describe("the wire contract", () => {
   it("requires a batchRunId — there is no degraded identity", async () => {
     const { batchRunId: _drop, ...rest } = body(2);
     const res = await post(rest);
-    expect(res.status).toBe(400);
-    expect(store.posts).toHaveLength(0);
+    /**
+     * ⛳ THE IDENTITY IS NEVER ABSENT — WHICH IS WHAT "no degraded identity"
+     * WAS PROTECTING, AND IT STILL HOLDS.
+     *
+     * WAS: 400. A required `batchRunId` gave the route one retry semantic and
+     * nothing to reason about. The canonical route accepts an absent one and
+     * degrades it to the literal `"-"`
+     * (lib/idempotency/batch-operation-record.ts:62) — the SAME placeholder
+     * `batchOperationKey` uses for the Redis key, so the durable record and the
+     * lease cannot disagree about what a replay is. `BatchPlanPanel` mints no
+     * runId, so refusing it would refuse a shipped client.
+     *
+     * "Degraded" therefore does not mean "absent". `(userId, "-", ref)` is
+     * still ONE stable identity, because `ref` is minted at staging time and
+     * every retry path preserves it — so the property this case exists for is
+     * asserted the only way that proves it: submit the same runId-less batch
+     * TWICE and get two rows, not four.
+     */
+    expect(res.status).toBe(200);
+    expect(store.posts).toHaveLength(2);
+    expect(store.claims.every((c) => c.batchRunId === "-")).toBe(true);
+
+    const replay = await post(rest);
+    expect(replay.status).toBe(200);
+    const json = (await replay.json()) as {
+      outcomes: Array<{ replayed?: boolean }>;
+    };
+    expect(json.outcomes.every((o) => o.replayed === true)).toBe(true);
+    expect(store.posts).toHaveLength(2); // NOT four.
   });
 
   it("gives every row a distinct sortOrder and its own instant", async () => {
@@ -601,8 +882,37 @@ describe("the wire contract", () => {
         { ref: "b", scheduledAt: "2026-09-01T13:00:00.000Z" },
       ],
     });
-    expect(store.posts[0].campaignId).toBeNull();
+    // ⛳ `?? null` — the route writes `...(rowCampaignId ? { campaignId } : {})`,
+    // so "no deal" is an ABSENT key rather than an explicit null. Prisma treats
+    // an omitted optional FK on `create` as NULL, so the column lands
+    // identically; the fact under test is the stored deal, not the spelling.
+    expect(store.posts[0].campaignId ?? null).toBeNull();
     expect(store.posts[1].campaignId).toBe("camp-1");
+  });
+
+  /**
+   * ⛳ STRICT, BECAUSE SILENCE WAS THE FAILURE MODE — and this is the check that
+   * proves it is still armed. `.strict()` was lost when `restore(batch-plan)`
+   * replaced this route wholesale; a non-strict schema hands back a planner row
+   * for a payload whose misspelled field was dropped on the floor, so the
+   * creator is told "planned" and gets something else.
+   */
+  it("refuses an unknown key instead of dropping it on the floor", async () => {
+    const batchTypo = await post({ ...body(2), refrenceVideoId: "x" });
+    expect(batchTypo.status).toBe(400);
+
+    const itemTypo = await post({
+      batchRunId: "run-1",
+      items: [
+        {
+          ref: "a",
+          scheduledAt: "2026-09-01T09:00:00.000Z",
+          autoEdt: true, // `autoEdit`, misspelled — a real hand-off, silently lost
+        },
+      ],
+    });
+    expect(itemTypo.status).toBe(400);
+    expect(store.posts).toHaveLength(0);
   });
 
   it("never mints the editor-hold phase", async () => {

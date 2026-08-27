@@ -104,7 +104,14 @@ vi.mock("@/lib/prisma", async () => {
   );
   batchOps.current = createFakeBatchOperationDelegate();
   const prismaStub: Record<string, unknown> = {
-    campaign: { findFirst: vi.fn(async () => null) },
+    // ⛳ ONE `findMany` FOR THE WHOLE BATCH, not one `findFirst` per deal — the
+    // door reads `plannableCampaignWhere` + `isCreatorScopedCampaign` now, the
+    // same admission the creator's UGC Deal picker is built from. Empty = "no
+    // such deal of yours", the default for every campaign id in this file.
+    campaign: {
+      findMany: vi.fn(async () => []),
+      findFirst: vi.fn(async () => null),
+    },
     connectedAccount: { count: vi.fn(async () => gates.linkedAccounts) },
     user: { findUnique: vi.fn(async () => ({ plan: "PRO", brandId: null })) },
     video: { findMany: vi.fn(async () => []) },
@@ -331,7 +338,7 @@ describe("re-authorised at CLICK time, not at proposal time", () => {
    * ⛳ THE UNTESTED AUTHORISATION PATH. Campaign ownership on the confirm
    * branch is inherited from the shared body — `expandProposalItems` stamps
    * `campaignId: proposal.campaignId` and the loop then re-runs the same
-   * `findFirst({ id, userId, archivedAt: null })` the manual batch uses. Every
+   * `plannableCampaignWhere` admission read the manual batch uses. Every
    * proposal in this file until now carried a NULL campaign, so that check
    * never executed here and the inheritance was assumed rather than proven.
    *
@@ -364,7 +371,11 @@ describe("re-authorised at CLICK time, not at proposal time", () => {
     const res = await route.POST(confirmReq({ proposalId: created.proposalId }));
 
     expect(res.status).toBe(404);
-    expect((await res.json()).error).toMatch(/campaign not found|archived/i);
+    const body = (await res.json()) as { error: string; reason: string };
+    // The refusal names the reason and stays the SAME neutral sentence for
+    // "not yours", "archived", "master template" and "org-root" alike.
+    expect(body.reason).toBe("CAMPAIGN_UNAVAILABLE");
+    expect(body.error).toMatch(/isn't available any more/i);
     // Not one row, and no reference link attempted.
     expect(store.rows).toHaveLength(0);
     expect(linkMock).not.toHaveBeenCalled();

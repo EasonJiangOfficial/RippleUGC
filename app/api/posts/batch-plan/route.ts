@@ -118,7 +118,10 @@ import { createScheduledPostRow } from "@/lib/scheduling/create";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { CREATIVE_PHASES, type CreativePhase } from "@/lib/planner/creative-phase";
 import { PLANNER_OPTIMISTIC_DRAFTS } from "@/lib/feature-flags";
-import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import {
+  isCreatorScopedCampaign,
+  plannableCampaignWhere,
+} from "@/lib/campaigns/creator-scope";
 import {
   hasLinkedAccountCampaign,
   LINKED_ACCOUNT_CAMPAIGN_REFUSAL,
@@ -283,7 +286,28 @@ const itemSchema = z.object({
    * never picked for this video.
    */
   referenceVideoId: z.string().trim().min(1).max(255).optional(),
-});
+})
+  /**
+   * ⛳ STRICT, BECAUSE SILENCE WAS THE FAILURE MODE.
+   *
+   * Zod objects are NON-strict by default, so a caller that sends a key this
+   * item does not declare gets a success and a planner row while that key is
+   * dropped ON THE FLOOR with no error anywhere — the creator is told
+   * "planned" and gets something else. A loud 400 naming the unknown key is
+   * the honest answer; a quiet 200 is a lie.
+   *
+   * ⚠️ THIS WAS LOST IN THE RESTORE AND IS PUT BACK, NOT INVENTED. It was
+   * added in cb20916b6 ("stop the silent field strip") and `restore(batch-plan)`
+   * d3535323a replaced the file wholesale with V2's, which never had it. The
+   * REASON it was added there (V2's `autoEdit` / `assetPaths` / `premiumRail`
+   * were missing from the stripped route) is gone — this route declares them
+   * all — but the property it bought is orthogonal to that and still holds:
+   * an unknown key is a refusal, never a silent drop. Every shipped caller
+   * (`lib/planner/batch-plan-run.ts`, `NewVideoComposer`, `AutoEditSendForms`,
+   * `AskProposalCard`, and `expandProposalItems`' own body) sends only keys
+   * declared here — checked before this was re-armed.
+   */
+  .strict();
 
 const schema = z.object({
   /**
@@ -343,7 +367,12 @@ const schema = z.object({
    */
   creativePhase: z.enum(CREATIVE_PHASES).optional(),
   items: z.array(itemSchema).min(1).max(MAX_BATCH_ITEMS),
-});
+})
+  // Batch-level counterpart of the item-level `.strict()` above, and restored
+  // with it: a batch key this route does not declare must be refused, never
+  // dropped. `proposalId` is not listed and does not need to be — the confirm
+  // door consumes it and hands this schema a body it built itself.
+  .strict();
 
 /**
  * The phase this batch asked for → the two columns the row is BORN with.
@@ -1044,35 +1073,98 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // batch" isolation.
     const hasLinkedAccount = await hasLinkedAccountCampaign(userId!);
 
-    // ── Campaign ownership — mirrors POST /api/posts/draft exactly ──────────
+    // ── Campaign admission — THE SAME ROW SET THE PICKER OFFERS ─────────────
     // EVERY distinct id in play, batch-level and per-row alike: a per-row deal
     // is client input, so exempting it would make the override the way around
-    // this check. Deduped so a batch of twenty rows on one deal is still one
-    // query, and refused WHOLE — a batch that planned the good rows and dropped
-    // the rest would leave the creator reconciling by hand.
-    const campaignIdsInPlay = new Set(
-      [campaignId, ...items.map((i) => i.campaignId)].filter(
-        (id): id is string => typeof id === "string" && id.length > 0,
+    // this check. The admission rule is not spelled out here — it is
+    // `plannableCampaignWhere` + `isCreatorScopedCampaign`, the same pair GET
+    // /api/campaigns builds the creator's UGC Deal picker from, so a deal the
+    // picker offers is a deal this door accepts (and a master template it
+    // never offers is one this door refuses).
+    //
+    // ⚠️ RESTORED, NOT INVENTED (#1487, 78a4b6b2f). The `restore(batch-plan)`
+    // commit d3535323a replaced this file wholesale with V2's, whose own
+    // version issued one `findFirst` per deal with only `userId` +
+    // `archivedAt` — so a MASTER TEMPLATE the picker never offers was admitted,
+    // and a batch naming two dead deals could only ever report one of them.
+    // Both of those are orthogonal to V2's feature set, so they come back.
+    //
+    // Checked per ROW, on the deal the row RESOLVES to (`resolveRowDeal` — its
+    // own override when it sent one, else the batch's), because that is exactly
+    // the id that gets written. A batch-level deal that every row overrode is
+    // never stored, so it is not in play and does not refuse the batch.
+    const rowDeals = items.map((i) => resolveRowDeal(i.campaignId, campaignId));
+    const campaignIdsInPlay = [
+      ...new Set(
+        rowDeals.filter(
+          (id): id is string => typeof id === "string" && id.length > 0,
+        ),
       ),
-    );
-    // fulfilment rides along on this ownership read so the rail stamp and the
+    ];
+    // fulfilment rides along on this admission read so the rail stamp and the
     // premium quote cannot disagree about which campaigns are boosted.
     const campaignBoostedById = new Map<string, boolean>();
-    for (const id of campaignIdsInPlay) {
-      const campaign = await prisma.campaign.findFirst({
-        where: { id, userId: userId!, archivedAt: null },
+    if (campaignIdsInPlay.length > 0) {
+      // ONE query for the whole batch. The per-deal loop returned on the first
+      // refusal, so a batch naming two dead deals reported only one of them.
+      const rows = await prisma.campaign.findMany({
+        where: {
+          id: { in: campaignIdsInPlay },
+          ...plannableCampaignWhere(userId!),
+        },
         select: { id: true, userId: true, brandId: true, fulfilment: true },
       });
-      if (!campaign || isOrgRootBrandCampaign(campaign)) {
+      // Dual-account F1 (userId === brandId) is a two-COLUMN comparison Prisma
+      // cannot express in a `where`, so it is applied here — see
+      // `plannableCampaignWhere`.
+      const admittedRows = rows.filter(isCreatorScopedCampaign);
+      const admitted = new Set(admittedRows.map((c) => c.id));
+      for (const c of admittedRows) {
+        campaignBoostedById.set(
+          c.id,
+          c.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED,
+        );
+      }
+      const refusedCampaignIds = campaignIdsInPlay.filter(
+        (id) => !admitted.has(id),
+      );
+      if (refusedCampaignIds.length > 0) {
+        /**
+         * ⛳ STILL REFUSED WHOLE — BUT NO LONGER SILENTLY.
+         *
+         * The campaign refusal stays all-or-nothing even though the day cap
+         * and a failed insert do not: a dead deal is a decision the creator
+         * must make BEFORE any row is written, and planning the good rows
+         * would leave them reconciling by hand. What was wrong before was not
+         * the atomicity, it was the LEGIBILITY — fifty rows all vanished
+         * behind one bare "Campaign not found or is archived" with no way to
+         * tell WHICH row named the dead deal.
+         *
+         * `refusedRefs` echoes ids the CALLER sent, so it is not an
+         * enumeration oracle, and the reason stays the SAME neutral sentence
+         * for "not yours", "archived", "master template" and "org-root" alike
+         * — those four must stay indistinguishable.
+         */
+        const refused = new Set(refusedCampaignIds);
+        const refusedRefs = items
+          .filter((_, idx) => {
+            const deal = rowDeals[idx];
+            return typeof deal === "string" && refused.has(deal);
+          })
+          .map((i) => i.ref);
         return NextResponse.json(
-          { error: "Campaign not found or is archived" },
+          {
+            error:
+              refusedRefs.length === items.length
+                ? "Nothing was planned: this UGC Deal isn't available any more. Pick a different one, then try again."
+                : `Nothing was planned: ${refusedRefs.length} of ${items.length} rows use a UGC Deal that isn't available any more. Change the deal on those rows, then try again.`,
+            reason: "CAMPAIGN_UNAVAILABLE",
+            refusedCampaignIds,
+            refusedRefs,
+          },
           { status: 404 },
         );
       }
-      campaignBoostedById.set(
-        id,
-        campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED,
-      );
     }
 
     // ── The premium quote, RE-PROVEN SERVER-SIDE ───────────────────────────
@@ -1463,6 +1555,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         outcomes.push({
           ref: item.ref,
           status: "planned",
+          // ⛳ `replayed`, NOT a bare `planned`. `BatchOutcome.replayed`
+          // (lib/planner/batch-plan.ts) is the honest answer to "did my retry
+          // create 50 more rows?" — no, and here is which ones it recognised.
+          // Omitting it made a replay indistinguishable from a fresh mint on
+          // the wire, which is the one question a retrying creator has.
+          replayed: true,
           postId: prior.postId,
           ...(prior.editRequestId ? { editRequestId: prior.editRequestId } : {}),
         });
@@ -1549,6 +1647,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         outcomes.push({
           ref: item.ref,
           status: "planned",
+          replayed: true,
           postId: claim.result.postId,
           ...(claim.result.editRequestId
             ? { editRequestId: claim.result.editRequestId }
@@ -1646,6 +1745,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
               ? {
                   ref: item.ref,
                   status: "planned",
+                  replayed: true,
                   postId: committed.postId,
                   ...(committed.editRequestId
                     ? { editRequestId: committed.editRequestId }

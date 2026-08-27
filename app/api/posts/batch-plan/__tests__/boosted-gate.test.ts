@@ -30,7 +30,7 @@ const mockResolveGate = vi.hoisted(() => vi.fn());
 const mockCreateRow = vi.hoisted(() => vi.fn());
 const mockPrisma = vi.hoisted(() => {
   const stub = {
-    campaign: { findFirst: vi.fn() },
+    campaign: { findMany: vi.fn(), findFirst: vi.fn() },
     connectedAccount: { count: vi.fn(async () => 1) },
     video: { findMany: vi.fn() },
     user: { findUnique: vi.fn() },
@@ -115,13 +115,19 @@ beforeEach(() => {
     async ({ where }: { where: { id: { in: string[] } } }) =>
       where.id.in.map((id) => ({ id })),
   );
-  mockPrisma.campaign.findFirst.mockImplementation(
-    async ({ where }: { where: { id: string } }) => ({
-      id: where.id,
-      userId: "u1",
-      brandId: null,
-      fulfilment: where.id === BOOSTED ? "BOOSTED" : "NORMAL",
-    }),
+  // ⛳ ONE `findMany` FOR THE WHOLE BATCH — the door reads
+  // `plannableCampaignWhere` + `isCreatorScopedCampaign` now (the same
+  // admission the creator's UGC Deal picker is built from) instead of one
+  // `findFirst` per deal. Every id asked for here is this creator's own live
+  // deal; `fulfilment` is what this file is actually about.
+  mockPrisma.campaign.findMany.mockImplementation(
+    async ({ where }: { where: { id: { in: string[] } } }) =>
+      where.id.in.map((id) => ({
+        id,
+        userId: "u1",
+        brandId: null,
+        fulfilment: id === BOOSTED ? "BOOSTED" : "NORMAL",
+      })),
   );
   mockCreateRow.mockImplementation(
     async (_intent: unknown, create: () => Promise<unknown>) => {

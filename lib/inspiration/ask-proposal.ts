@@ -468,13 +468,37 @@ export async function readAskProposal(
         proposal: parsed as unknown as AskRemovalProposal,
       };
     }
-    // The idempotency key is required on the ADD path ONLY: a blob without it
-    // predates that field and cannot be confirmed safely. Removals never carry
-    // one — see AskRemovalProposal.
-    if (!parsed.batchRunId) return { status: "expired" };
+    /**
+     * ⛳ A BLOB MINTED BEFORE `batchRunId` EXISTED STILL CONFIRMS.
+     *
+     * This used to `return { status: "expired" }`, which told the creator their
+     * proposal was GONE when it was sitting right there — a lie, and the wrong
+     * one: "expired" is what a missing Redis key means (`!raw` above), and this
+     * key is present.
+     *
+     * It is also unnecessary. The confirm door does NOT read this field: it
+     * identifies every row it mints from `proposal.id`
+     * (`expandProposalItems` sends `batchRunId: proposal.id`, and every ref is
+     * `${proposalId}:${i}`, minted by the store and never client-supplied). So
+     * the `(userId, flow, batchRunId, ref)` unique index is fully determined by
+     * `id` alone, and a legacy blob is exactly as safe to confirm as a new one.
+     *
+     * `id` is therefore the fallback, NOT a freshly minted value: a new one on
+     * every read would give each retry of the same proposal a different
+     * identity, which is precisely the duplication the index exists to stop.
+     * Nothing here weakens the real expiry — a proposal whose key is gone, or
+     * whose owner does not match, still fails closed above.
+     */
     return {
       status: "pending",
-      proposal: { ...(parsed as unknown as AskAddProposal), kind: "add" },
+      proposal: {
+        ...(parsed as unknown as AskAddProposal),
+        kind: "add",
+        batchRunId:
+          typeof parsed.batchRunId === "string" && parsed.batchRunId
+            ? parsed.batchRunId
+            : (parsed.id as string),
+      },
     };
   } catch (err) {
     console.error("[ask-proposal] Redis error on read, failing CLOSED:", err);
