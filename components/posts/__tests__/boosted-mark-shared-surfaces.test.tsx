@@ -28,7 +28,7 @@
  * indicators are how "differentiated" quietly stops being true.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({
@@ -276,6 +276,20 @@ describe("the shared boosted mark reaches every surface it must", () => {
 });
 
 describe("every upgrade surface says WHAT boosting buys, not only what it costs", () => {
+/**
+ * The boost offer became OPT-IN on a normal deal (owner, 2026-08-26: "why is
+ * booking showing up on normal campaigns"). The benefits live behind a "Boost
+ * this UGC Deal" button now. Both cases below are about WHAT the benefits say
+ * once shown, not about when they appear, so they open the offer first and
+ * their assertions are untouched. The gate has its own case in
+ * components/campaigns/__tests__/BoostCampaignPanel.test.tsx.
+ */
+async function openBoostOffer(): Promise<void> {
+  await screen.findByText("Fulfilment");
+  const btn = screen.queryByTestId("boost-offer-open");
+  if (btn) fireEvent.click(btn);
+}
+
   it("the shared strings name posting AND warm-up, in the customer's words", () => {
     const all = [BOOSTED_BENEFIT_HEADLINE, ...BOOSTED_BENEFIT_POINTS].join(" ");
     expect(all).toMatch(/post/i);
@@ -290,6 +304,7 @@ describe("every upgrade surface says WHAT boosting buys, not only what it costs"
 
   it("BoostCampaignPanel states the benefit BEFORE the price, on the upgrade ask", async () => {
     render(<BoostCampaignPanel campaignId="camp-1" />);
+    await openBoostOffer();
     const benefits = await screen.findByTestId("boost-benefits");
     expect(benefits.textContent).toContain(BOOSTED_BENEFIT_HEADLINE);
     for (const point of BOOSTED_BENEFIT_POINTS) {
@@ -311,6 +326,7 @@ describe("every upgrade surface says WHAT boosting buys, not only what it costs"
 
   it("the two surfaces quote the SAME strings — one product, one description", async () => {
     const { unmount } = render(<BoostCampaignPanel campaignId="camp-1" />);
+    await openBoostOffer();
     const panelText = (await screen.findByTestId("boost-benefits")).textContent ?? "";
     unmount();
 
