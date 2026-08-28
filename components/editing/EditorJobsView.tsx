@@ -118,16 +118,24 @@ function EditorDiscordWarning() {
  *
  *   AWAITING_EDITOR / REVISING -> START     (a revision resets editorState, so
  *                                            "back for changes" starts again)
- *   EDITOR_WORKING             -> PAUSE or RESUME, and FINISH
+ *   EDITOR_WORKING             -> FINISH
  *   everything else            -> nothing. DELIVERED is with the creator,
  *                                 IN_USE and EDITOR_FINISHED are over, and
  *                                 READY_TO_SEND never left the creator.
  *
- * ⚠️ PAUSE IS NOT A STATE. It opens and closes an `EditBreak`; the row stays
- * EDITOR_WORKING throughout, which is why `paused` picks between two controls
- * inside that one state rather than being a state of its own.
+ * ⛔ NO PAUSE / RESUME. Owner, 2026-08-26: *"there should be no pause button
+ * what does pause even mean"*. The `EditBreak` model, the PATCH actions and the
+ * net-time maths STAY — `editNetMs` / `editBreakCount` on rows paused before
+ * today feed the editor dashboard's "avg edit" metric and its edit-time
+ * distribution, and deleting them would rewrite historic numbers. With no
+ * control, no new break is ever opened.
+ *
+ * `row.paused` is therefore no longer read here ON PURPOSE: a row left paused
+ * by the old UI offers exactly FINISH, and FINISH closes the open break under
+ * the post's lock (see the FINISH branch of /api/editor/videos/[id]). Nothing
+ * can get stuck.
  */
-type JobAction = "START" | "PAUSE" | "RESUME" | "FINISH";
+type JobAction = "START" | "FINISH";
 
 /**
  * Same cadence as the creator `/editing` queue and the planner. A silent
@@ -137,6 +145,9 @@ type JobAction = "START" | "PAUSE" | "RESUME" | "FINISH";
 export const EDITOR_JOBS_POLL_MS = 15_000;
 
 export function jobActionsFor(
+  // `paused` stays in the signature: every caller passes a whole row, and the
+  // field is still real data on it — it is simply no longer an input to the
+  // decision now that Pause/Resume are gone.
   row: Pick<EditingJobRow, "state" | "paused">,
 ): JobAction[] {
   switch (row.state) {
@@ -144,7 +155,7 @@ export function jobActionsFor(
     case "REVISING":
       return ["START"];
     case "EDITOR_WORKING":
-      return [row.paused ? "RESUME" : "PAUSE", "FINISH"];
+      return ["FINISH"];
     default:
       return [];
   }
@@ -157,8 +168,6 @@ export function jobActionsFor(
  */
 const ACTION_KEY = {
   START: "view.action.start",
-  PAUSE: "view.action.pause",
-  RESUME: "view.action.resume",
   FINISH: "view.action.finish",
 } as const satisfies Record<JobAction, string>;
 

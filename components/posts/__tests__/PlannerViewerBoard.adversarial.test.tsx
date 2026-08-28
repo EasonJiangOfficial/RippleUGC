@@ -14,10 +14,13 @@
  *    stray START, never a double-submit) and re-homes the row into Feedback.
  *  - Req F (display): the accumulated net-edit-time pill renders on a finished
  *    row ("took 42m · 2 breaks").
- *  - Req D: after Start, a "Pause editing" affordance must exist (and flip to
- *    "Resume editing" while a break is open). This is a documented frontend gap
- *    — the tests assert the required behaviour so the gap is measured, not
- *    hidden. If they fail, that IS the Req D gap, reported to the orchestrator.
+ *  - Req D, REVERSED 2026-08-26: there must be NO pause/resume affordance. The
+ *    owner removed it — *"there should be no pause button what does pause even
+ *    mean"*. These two cases used to assert the buttons EXISTED; they now pin
+ *    their ABSENCE, including on a row that still carries an open break, so the
+ *    control cannot quietly return. The EditBreak model / route / net-time
+ *    maths stay (historic `editNetMs` + `editBreakCount` feed the editor
+ *    dashboard) — only the UI is gone.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
@@ -224,23 +227,25 @@ describe("Req E — Move to Feedback IS the Finish transition, fired exactly onc
   });
 });
 
-describe("Req D — pause/resume affordance (documented frontend gap → must render)", () => {
+describe("Req D REVERSED — no pause/resume affordance (owner removed it)", () => {
   const inProgress: PostOverride = {
     id: "post-1",
     creativePhase: "EDITING",
     editorState: "IN_PROGRESS" as ViewerEditorState,
   };
 
-  it("shows a 'Pause editing' control on an in-progress row that has no open break", async () => {
+  it("shows NO 'Pause editing' control on an in-progress row", async () => {
     mockFetch(payload([makePost(inProgress)]));
     render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
     await screen.findByTestId("planner-viewer-row");
-    expect(
-      screen.getByRole("button", { name: /pause editing/i }),
-    ).toBeInTheDocument();
+    expect(screen.queryByTestId("viewer-pause-editing")).toBeNull();
+    expect(screen.queryByRole("button", { name: /pause editing/i })).toBeNull();
+    // ...and the row is still actionable, so removing the control did not
+    // remove the workflow.
+    expect(screen.getByTestId("viewer-move-feedback")).toBeInTheDocument();
   });
 
-  it("shows a 'Resume editing' control while a break is open (openBreak present)", async () => {
+  it("shows NO 'Resume editing' control and no Paused chip while a break is open — a paused row renders as plain in-progress, and FINISH closes the break server-side", async () => {
     mockFetch(
       payload([
         makePost({
@@ -251,8 +256,9 @@ describe("Req D — pause/resume affordance (documented frontend gap → must re
     );
     render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
     await screen.findByTestId("planner-viewer-row");
-    expect(
-      screen.getByRole("button", { name: /resume editing/i }),
-    ).toBeInTheDocument();
+    expect(screen.queryByTestId("viewer-resume-editing")).toBeNull();
+    expect(screen.queryByRole("button", { name: /resume editing/i })).toBeNull();
+    expect(screen.queryByTestId("viewer-paused-chip")).toBeNull();
+    expect(screen.getByTestId("viewer-move-feedback")).toBeInTheDocument();
   });
 });

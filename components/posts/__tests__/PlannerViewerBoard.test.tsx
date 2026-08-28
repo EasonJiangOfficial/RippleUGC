@@ -20,6 +20,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { PlannerViewerBoard } from "@/components/posts/PlannerViewerBoard";
+import { ROW_LIMIT_PER_BRAND } from "@/lib/planner/collapse-state";
 
 // VideoThumbnail fetches a signed URL — stub it out.
 vi.mock("@/components/posts/VideoThumbnail", () => ({
@@ -228,5 +229,99 @@ describe("PlannerViewerBoard — latestRevisionNote (EDITOR only)", () => {
     await screen.findByTestId("viewer-caption");
     expect(screen.queryByTestId("viewer-revision-note")).toBeNull();
     expect(screen.queryByText("Should never show for a VA")).toBeNull();
+  });
+});
+
+/**
+ * THE LOAD LIMIT — owner, 2026-08-26: *"there should be a load limit on these
+ * like whats on the creator post planner"*. Expanding FEEDBACK rendered all 57
+ * rows at once.
+ *
+ * The cap is NOT a new number: it is `ROW_LIMIT_PER_BRAND` from
+ * `lib/planner/collapse-state.ts`, sliced by the very `sliceBrandPosts` the
+ * creator planner uses, with the same "Show all (N)" / "Show less" copy. This
+ * test imports the constant rather than writing 10, so raising it in one place
+ * cannot leave the two planners disagreeing.
+ */
+describe("PlannerViewerBoard — per-brand row cap (parity with the creator planner)", () => {
+  const many = (n: number) => ({
+    campaigns: [
+      { id: "camp-1", name: "Summer Campaign", color: "#ff0000", brandId: null, brand: null },
+    ],
+    posts: Array.from({ length: n }, (_, i) => ({
+      id: `post-${i}`,
+      status: "SCHEDULED",
+      creativePhase: "FEEDBACK",
+      description: `Row number ${i}`,
+      script: null,
+      scheduledAt: "2026-07-03T09:00:00.000Z",
+      campaignId: "camp-1",
+      sortOrder: n - i,
+      editorState: "DONE",
+      video: null,
+      referenceVideoType: null,
+      referenceVideoId: null,
+      referenceVideoSnapshot: null,
+    })),
+  });
+
+  it(`renders only the first ROW_LIMIT_PER_BRAND rows and offers "Show all (N)"`, async () => {
+    mockFetchOnceWith(many(57));
+    render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
+
+    await screen.findAllByTestId("planner-viewer-row");
+    expect(screen.getAllByTestId("planner-viewer-row")).toHaveLength(
+      ROW_LIMIT_PER_BRAND,
+    );
+    expect(screen.getByTestId("viewer-show-all")).toHaveTextContent("Show all (57)");
+  });
+
+  it("expands to every row on click, and collapses back", async () => {
+    mockFetchOnceWith(many(57));
+    render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
+
+    await screen.findAllByTestId("planner-viewer-row");
+    fireEvent.click(screen.getByTestId("viewer-show-all"));
+    await waitFor(() =>
+      expect(screen.getAllByTestId("planner-viewer-row")).toHaveLength(57),
+    );
+    expect(screen.getByTestId("viewer-show-all")).toHaveTextContent("Show less");
+
+    fireEvent.click(screen.getByTestId("viewer-show-all"));
+    await waitFor(() =>
+      expect(screen.getAllByTestId("planner-viewer-row")).toHaveLength(
+        ROW_LIMIT_PER_BRAND,
+      ),
+    );
+  });
+
+  it("draws no control at all when the brand fits inside the cap", async () => {
+    mockFetchOnceWith(many(3));
+    render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
+
+    await screen.findAllByTestId("planner-viewer-row");
+    expect(screen.queryByTestId("viewer-show-all")).toBeNull();
+  });
+
+  /**
+   * CLICK-TO-OPEN CANNOT DESYNC. PostPlannerTable carries a warning
+   * (`PostPlannerTable.tsx` ~L1083) that rows hidden behind "Show all" must not
+   * diverge from its dnd id list — that board sorts by INDEX. This board has no
+   * DnD at all and opens a row by handing the POST OBJECT to `onOpen`, never an
+   * index, so a hidden row cannot mis-target. Pinned: the row that opens after
+   * expanding is the row that was clicked, not the one at that position before.
+   */
+  it("opens the clicked row's detail after expanding — no index drift", async () => {
+    mockFetchOnceWith(many(57));
+    render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
+
+    await screen.findAllByTestId("planner-viewer-row");
+    fireEvent.click(screen.getByTestId("viewer-show-all"));
+    await waitFor(() =>
+      expect(screen.getAllByTestId("planner-viewer-row")).toHaveLength(57),
+    );
+    // Row 42 was HIDDEN before the expansion — clicking it must open row 42.
+    fireEvent.click(screen.getAllByTestId("planner-viewer-row")[42]);
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Row number 42");
   });
 });
