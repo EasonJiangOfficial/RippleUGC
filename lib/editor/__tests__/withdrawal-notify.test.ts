@@ -66,6 +66,19 @@ const discordMock = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/discord/owner-alert", () => discordMock);
 
+// The editor's OWN channel — the non-PII nudge. Mocked because the real module
+// reaches Discord; `prisma` is `{}` here, so an unmocked call is not a test of
+// anything. Defaults to SENT so the pre-existing assertions stay about the
+// owner ping.
+const userChannelMock = vi.hoisted(() => ({
+  postToUserChannel: vi.fn(
+    async (): Promise<
+      { sent: true; channelId: string } | { sent: false; reason: string }
+    > => ({ sent: true, channelId: "222222222222222222" }),
+  ),
+}));
+vi.mock("@/lib/discord/user-channel", () => userChannelMock);
+
 import {
   notifyOwnerOfWithdrawalRequest,
   notifyEditorWithdrawalOutcome,
@@ -86,6 +99,10 @@ beforeEach(() => {
   recipientsMock.adminRecipients.mockResolvedValue(["owner@rippleugc.com"]);
   outboxMock.enqueueEmail.mockResolvedValue({ outboxId: "ob_1", deduped: false });
   inAppMock.notifyAdminsInApp.mockResolvedValue(undefined);
+  userChannelMock.postToUserChannel.mockResolvedValue({
+    sent: true,
+    channelId: "222222222222222222",
+  });
   notificationServiceMock.createNotification.mockResolvedValue({
     ok: true,
     notificationId: "n_1",
@@ -323,6 +340,35 @@ describe("the Discord ping to the owner", () => {
     // to suppress the other.
     expect(discordMock.pingOwnerAboutWithdrawal).toHaveBeenCalledTimes(1);
     expect(result.discordPinged).toBe(true);
+  });
+
+  it("⛔ DISCORD ENTIRELY UNCONFIGURED: the EMAIL FALLBACK carries the request", async () => {
+    // Owner, 2026-08-28: *"when an editor requests money it should be requested
+    // in the discord not email"*. The email was KEPT as a fallback rather than
+    // removed, and this is why: on a deployment with no bot token BOTH Discord
+    // paths refuse, and without the email a legitimate request would be
+    // silently unseen by anyone. A notification is not allowed to be the only
+    // copy of a money request.
+    discordMock.pingOwnerAboutWithdrawal.mockResolvedValue({
+      sent: false,
+      reason: "NOT_CONFIGURED",
+      detail: "No Discord bot token is configured on this deployment.",
+    });
+    userChannelMock.postToUserChannel.mockResolvedValue({
+      sent: false,
+      reason: "NOT_CONFIGURED",
+    });
+
+    const result = await notifyOwnerOfWithdrawalRequest(INPUT);
+
+    // It RESOLVES — a notification failure must never throw back into the
+    // route and roll back (or 500) a request that is already committed.
+    expect(result.notified).toBe(true);
+    expect(outboxMock.enqueueEmail).toHaveBeenCalled();
+    // …and both misses are reported, not swallowed.
+    expect(result.discordPinged).toBe(false);
+    expect(result.discordReason).toBe("NOT_CONFIGURED");
+    expect(result.editorChannelPinged).toBe(false);
   });
 
   it("an UNREADABLE destination pings nothing — there is nothing to pay to", async () => {

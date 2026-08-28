@@ -474,12 +474,11 @@ export function EditorEarningsView() {
                 })}
               </p>
               <p className="mt-1 text-xs text-themed-dim">
-                {/* The honest arithmetic: what is held back, and what is left.
-                    ⚠️ The phrasing is deliberately unchanged around the two
-                    figures and the one-request rule: those three clauses are
-                    asserted verbatim by the component test, and they are what
-                    stop an editor reading a smaller balance as money lost. Only
-                    the trailing restatement was shortened. */}
+                {/* ⚠️ THE BALANCE IS NOT REDUCED — owner 2026-08-28. `available`
+                    is the FULL balance and `held` is the slice of it awaiting
+                    the owner's approval, so the two figures OVERLAP and the copy
+                    must never read as though they add up. The wording is
+                    asserted by the component test for exactly that reason. */}
                 {t("withdraw.open.held", {
                   held: summary.openRequest.amountCredits,
                   available: summary.availableCredits,

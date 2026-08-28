@@ -163,7 +163,10 @@ const FILED_TAX_FORM = {
 
 function seed({
   recordedCents = 0,
-  committedCents = 0,
+  // ⚠️ SETTLED ONLY (owner 2026-08-28). `getEditorWithdrawalSummary` aggregates
+  // `status: "SETTLED"` now — an open REQUESTED row no longer subtracts, so a
+  // fixture that wants a smaller balance must say money actually LEFT.
+  settledCents = 0,
   openRequest = null as null | Record<string, unknown>,
   hasDestination = true,
   // ⚠️ THE TAX GATE DEFAULTS TO SATISFIED. It is a NEW blocker (owner
@@ -183,7 +186,7 @@ function seed({
     _sum: { amountCents: recordedCents },
   });
   db.editorWithdrawalRequest.aggregate.mockResolvedValue({
-    _sum: { amountCents: committedCents },
+    _sum: { amountCents: settledCents },
   });
   db.editorWithdrawalRequest.findFirst.mockResolvedValue(openRequest);
   db.editorWithdrawalRequest.findMany.mockResolvedValue(history);
@@ -210,8 +213,8 @@ beforeEach(() => {
 
 // ═══════════════════════════════════════════════════════════════════════════
 describe("the derived balance", () => {
-  it("is RECORDED earnings minus what is already asked for or paid", async () => {
-    seed({ recordedCents: 3500, committedCents: 1050 });
+  it("is RECORDED earnings minus what has actually been PAID OUT", async () => {
+    seed({ recordedCents: 3500, settledCents: 1050 });
     const summary = await getEditorWithdrawalSummary("ed_1");
     expect(summary.recordedCents).toBe(3500);
     expect(summary.committedCents).toBe(1050);
@@ -219,30 +222,72 @@ describe("the derived balance", () => {
     expect(summary.availableCredits).toBe("24.50");
   });
 
-  it("counts BOTH open and settled requests as committed — settled money is gone", async () => {
-    // A SETTLED request stays subtracted FOREVER. If it were released, the
-    // editor could ask for money the owner has already PayPal'd them.
-    expect([...EDITOR_WITHDRAWAL_COMMITTED_STATUSES]).toEqual([
-      "REQUESTED",
-      "SETTLED",
-    ]);
+  it("⛔ SUBTRACTS SETTLED ONLY — an open request does NOT reduce the balance", async () => {
+    // Owner, 2026-08-28, verbatim: *"it shoudlnt reduce the blaance they have
+    // until I have approved the payout on discord"*. Before this the aggregate
+    // named BOTH statuses and an editor who asked for their whole balance
+    // watched it read $0.00 while nobody had paid them anything.
+    //
+    // ⛔ WHAT KEEPS THIS SAFE is the partial unique index
+    // `EditorWithdrawalRequest_one_open_per_editor_idx` — at most ONE open row
+    // can exist, and `requestEditorWithdrawal` refuses ALREADY_OPEN before it
+    // even parses an amount, so the ceiling is never read while a request is
+    // open. See `withdrawal-schema-consistency.test.ts` for the DB proof.
     await getEditorWithdrawalSummary("ed_1");
     expect(db.editorWithdrawalRequest.aggregate).toHaveBeenCalledWith({
-      where: {
-        editorUserId: "ed_1",
-        status: { in: ["REQUESTED", "SETTLED"] },
-      },
+      where: { editorUserId: "ed_1", status: "SETTLED" },
       _sum: { amountCents: true },
     });
   });
 
+  it("a SETTLED request stays subtracted FOREVER — that money left", async () => {
+    // The half of the old rule that must NEVER be relaxed: if a settled amount
+    // were released the editor could ask again for money already PayPal'd.
+    seed({ recordedCents: 4000, settledCents: 4000 });
+    const summary = await getEditorWithdrawalSummary("ed_1");
+    expect(summary.availableCents).toBe(0);
+    expect(summary.settledCents).toBe(4000);
+    expect(summary.canRequest).toBe(false);
+  });
+
+  it("an OPEN request leaves the balance whole and is reported as `pendingCents`", async () => {
+    seed({
+      recordedCents: 4000,
+      settledCents: 0,
+      openRequest: {
+        id: "wr_1",
+        editorUserId: "ed_1",
+        amountCents: 4000,
+        status: "REQUESTED",
+        paypalEmailMasked: "ed****@example.com",
+        requestedAt: new Date("2026-08-28T10:00:00Z"),
+        settledAt: null,
+        cancelledAt: null,
+        cancelReason: null,
+      },
+    });
+    const summary = await getEditorWithdrawalSummary("ed_1");
+    // The whole balance was asked for, and it is ALL still theirs.
+    expect(summary.availableCents).toBe(4000);
+    expect(summary.availableCredits).toBe("40.00");
+    expect(summary.pendingCents).toBe(4000);
+    expect(summary.settledCents).toBe(0);
+    // …but they cannot ask again. That is what stops the double-spend.
+    expect(summary.canRequest).toBe(false);
+  });
+
   it("EXCLUDES a cancelled request — cancelling releases the money", async () => {
     await getEditorWithdrawalSummary("ed_1");
-    const statuses = db.editorWithdrawalRequest.aggregate.mock.calls[0][0].where
-      .status.in as string[];
-    // Non-vacuity: the filter must actually exist and name something.
-    expect(statuses.length).toBeGreaterThan(0);
-    expect(statuses).not.toContain("CANCELLED");
+    const where = db.editorWithdrawalRequest.aggregate.mock.calls[0][0].where;
+    // Non-vacuity: the filter must actually exist and name a real status.
+    expect(where.status).toBe("SETTLED");
+    expect(where.status).not.toBe("CANCELLED");
+    // The admin payout rail still reads the WIDER pair — it may not send cash
+    // on an earning an open request is already asking for.
+    expect([...EDITOR_WITHDRAWAL_COMMITTED_STATUSES]).toEqual([
+      "REQUESTED",
+      "SETTLED",
+    ]);
   });
 
   it("only counts RECORDED earnings — a PAID or FAILED row is not withdrawable", async () => {
@@ -268,7 +313,7 @@ describe("the derived balance", () => {
     // Reachable when an earning leaves the RECORDED pool underneath a SETTLED
     // request (the separate, flag-gated admin payout path). A negative number
     // must read as "nothing available", never as a credit.
-    seed({ recordedCents: 350, committedCents: 1050 });
+    seed({ recordedCents: 350, settledCents: 1050 });
     const summary = await getEditorWithdrawalSummary("ed_1");
     expect(summary.availableCents).toBe(0);
     expect(summary.canRequest).toBe(false);
@@ -374,7 +419,7 @@ describe("ONE OPEN REQUEST AT A TIME", () => {
   it("refuses a second ask while one is open, and says how much is waiting", async () => {
     seed({
       recordedCents: 5000,
-      committedCents: 1050,
+      settledCents: 0,
       openRequest: {
         id: "wr_open",
         amountCents: 1050,
@@ -1146,12 +1191,11 @@ describe("a PARTIAL withdrawal", () => {
     );
   });
 
-  it("and their available balance then drops to 25 — the commitment does it", async () => {
-    // ⚠️ NO NEW BOOKKEEPING. `available` already subtracts every REQUESTED or
-    // SETTLED amount, so the 15 that was just committed is simply gone from the
-    // balance the NEXT read derives. This test states that the pre-existing
-    // derivation is what makes partials safe.
-    seed({ recordedCents: 4000, committedCents: 1500 });
+  it("their balance drops to 25 only ONCE THE OWNER HAS PAID the 15", async () => {
+    // ⚠️ THE DROP IS ON APPROVAL, NOT ON REQUEST (owner 2026-08-28). While the
+    // 15 is merely REQUESTED the balance still reads 40; this fixture is the
+    // state AFTER the owner ran `/paid`, so the 15 is SETTLED and gone for good.
+    seed({ recordedCents: 4000, settledCents: 1500 });
     const summary = await getEditorWithdrawalSummary("ed_1");
     expect(summary.availableCents).toBe(2500);
     expect(summary.availableCredits).toBe("25.00");
@@ -1200,10 +1244,10 @@ describe("a PARTIAL withdrawal", () => {
   });
 
   it("⚠️ TWO PARTIALS CANNOT TOGETHER EXCEED THE ORIGINAL BALANCE", async () => {
-    // First: 15 of 40, committed. Then the owner settles it, so no request is
-    // OPEN — but a SETTLED amount stays committed forever, so the ceiling for
-    // the second ask is 25, not 40. Asking for 30 is refused.
-    seed({ recordedCents: 4000, committedCents: 1500 });
+    // First: 15 of 40, asked for and then SETTLED by the owner, so no request
+    // is OPEN — and a SETTLED amount stays subtracted forever, so the ceiling
+    // for the second ask is 25, not 40. Asking for 30 is refused.
+    seed({ recordedCents: 4000, settledCents: 1500 });
     const second = await requestEditorWithdrawal("ed_1", { amountCredits: "30" });
     expect(second.ok).toBe(false);
     if (second.ok) throw new Error("unreachable");
@@ -1232,7 +1276,7 @@ describe("a PARTIAL withdrawal", () => {
     // asking for the rest, and is told so.
     seed({
       recordedCents: 4000,
-      committedCents: 1500,
+      settledCents: 0,
       openRequest: {
         id: "wr_1",
         amountCents: 1500,

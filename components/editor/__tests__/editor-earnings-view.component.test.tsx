@@ -861,8 +861,11 @@ describe("choosing the amount", () => {
 describe("the pending request", () => {
   function pending(over: Record<string, unknown> = {}) {
     return summary({
-      availableCents: 2500,
-      availableCredits: "25.00",
+      // ⚠️ 40 earned, 15 asked for, NOTHING settled — so the balance the server
+      // reports is the FULL 40.00 (owner 2026-08-28: an open request must not
+      // reduce it). It used to be 25.00 here, which was the rejected behaviour.
+      availableCents: 4000,
+      availableCredits: "40.00",
       recordedCents: 4000,
       committedCents: 1500,
       canRequest: false,
@@ -911,13 +914,23 @@ describe("the pending request", () => {
     ).toHaveTextContent("Awaiting payment");
   });
 
-  it("shows what is HELD BACK and what is still available", async () => {
+  it("says the balance is UNTOUCHED and names what awaits approval", async () => {
+    // ⚠️ REVERSED ON PURPOSE, owner 2026-08-28: *"it shoudlnt reduce the
+    // blaance they have until I have approved the payout"*. This test used to
+    // assert "$15.00 of your balance is held" beside a REDUCED "$25.00 is
+    // available" — the arithmetic the owner rejected. The balance the fixture
+    // reports is now the FULL one, and the open amount is described as waiting
+    // for approval, not as deducted.
     stubFetch({ summary: () => pending() });
     render(<EditorEarningsView />);
     const panel = await screen.findByTestId("editor-withdrawal-open-request");
-    // The honest arithmetic: 40 earned, 15 committed, 25 left.
-    expect(panel).toHaveTextContent("$15.00 of your balance is held");
-    expect(panel).toHaveTextContent("$25.00 is available");
+    expect(panel).toHaveTextContent("Your balance is still $40.00");
+    expect(panel).toHaveTextContent("Nothing has been taken out");
+    expect(panel).toHaveTextContent(
+      "$15.00 of it is waiting for Ripple to approve and pay it",
+    );
+    // ⛔ The rejected word must not come back by accident.
+    expect(panel).not.toHaveTextContent("of your balance is held");
   });
 
   it("⚠️ OFFERS NO SECOND REQUEST, and says WHY — not a dead button", async () => {

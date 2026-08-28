@@ -141,8 +141,35 @@ describe("ONE OPEN REQUEST PER EDITOR is a DATABASE guarantee", () => {
     // Without it the owner is EMAILED TWICE for the same money and pays it
     // twice BY HAND — a double payment with no reconciler watching, because the
     // duplicate moved out of the code and into a person.
+    //
+    // ⛔ AND SINCE 2026-08-28 IT IS THE *ONLY* DOUBLE-SPEND GUARD. The owner
+    // asked that a request stop reducing the editor's balance until he approves
+    // it, so `getEditorWithdrawalSummary` now subtracts SETTLED amounts only
+    // (see `withdrawal.ts`). With no subtraction to hold the line, "at most one
+    // open row per editor" IS the invariant: N open rows would each be measured
+    // against a balance none of them reduces. Dropping this index without
+    // restoring the subtraction is a double-spend, not a relaxation.
     expect(sql).toMatch(
       /CREATE UNIQUE INDEX[^;]*"EditorWithdrawalRequest_one_open_per_editor_idx"[\s\S]*?\("editorUserId"\)[\s\S]*?WHERE "status" = 'REQUESTED'/,
+    );
+  });
+
+  it("⛔ the balance derivation subtracts SETTLED ONLY, and leans on this index", () => {
+    // The paired half of the guard above, read from the source so a silent
+    // revert to `status: { in: [...] }` (which would re-hide an editor's money)
+    // or a widening back to REQUESTED is caught here rather than in production.
+    const src = readFileSync(
+      path.resolve(__dirname, "..", "withdrawal.ts"),
+      "utf8",
+    );
+    const aggregate = src.slice(src.indexOf("client.editorWithdrawalRequest.aggregate"));
+    const call = aggregate.slice(0, aggregate.indexOf("}),"));
+    expect(call).toContain("status: EDITOR_WITHDRAWAL_SETTLED_STATUS");
+    expect(call).not.toContain("EDITOR_WITHDRAWAL_COMMITTED_STATUSES");
+    // Non-vacuity: the constant it must NOT use still exists and still names
+    // both statuses, because the admin payout rail reads it.
+    expect([...EDITOR_WITHDRAWAL_COMMITTED_STATUSES]).toContain(
+      EDITOR_WITHDRAWAL_OPEN_STATUS,
     );
   });
 

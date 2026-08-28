@@ -73,10 +73,15 @@ export const earnings = {
   "withdraw.open.asked": "You have asked for ${amount}.",
   "withdraw.open.requestedOn":
     "Requested {date} · going to {masked}. Paid by hand, so it is not instant.",
-  // The honest arithmetic, and why there is no second form: a dead button with
-  // no explanation reads as a broken product.
+  // ⚠️ THE MONEY IS STILL THEIRS — owner 2026-08-28: an open request must not
+  // reduce the balance until he has approved the payout. So this sentence says
+  // "waiting for approval", NEVER "held" or "deducted". {available} is the FULL
+  // balance and {held} is the slice of it awaiting approval — the two figures
+  // overlap on purpose, so the copy must not read as though they add up.
+  // And why there is no second form: a dead button with no explanation reads as
+  // a broken product.
   "withdraw.open.held":
-    "${held} of your balance is held, ${available} is available. You can only have one request open at a time: once it is paid or cancelled you can ask for the rest.",
+    "Your balance is still ${available}. Nothing has been taken out. ${held} of it is waiting for Ripple to approve and pay it, and it only comes off once it is paid. You can only have one request open at a time: once it is paid or cancelled you can ask for the rest.",
 
   // ═══ THE LEDGER (EditorEarningsView) ═════════════════════════════════════
   "history.title": "Withdrawal history",

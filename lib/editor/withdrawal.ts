@@ -23,7 +23,35 @@
  * accrual path and the payout rail) and this is neither. So the withdrawable
  * balance is DERIVED rather than claimed:
  *
- *     available = Σ(RECORDED earnings) − Σ(REQUESTED|SETTLED request amounts)
+ *     available = Σ(RECORDED earnings) − Σ(SETTLED request amounts)
+ *
+ * ⚠️ AN OPEN (`REQUESTED`) ROW NO LONGER SUBTRACTS — owner, 2026-08-28,
+ * verbatim: *"it shoudlnt reduce the blaance they have until I have approved
+ * the payout on discord"*. Until then the derivation also subtracted every
+ * REQUESTED amount, and an editor who asked for their whole balance watched it
+ * read $0.00 while nobody had paid them anything.
+ *
+ * ⛔ WHAT NOW STOPS A DOUBLE-SPEND, SINCE THE SUBTRACTION NO LONGER DOES.
+ * `EditorWithdrawalRequest_one_open_per_editor_idx` — a PARTIAL UNIQUE INDEX on
+ * (editorUserId) WHERE status = 'REQUESTED', in the DATABASE (see
+ * prisma/migrations/20260811120000_…/migration.sql and
+ * `withdrawal-schema-consistency.test.ts`). It means AT MOST ONE open row can
+ * exist per editor, ever, however the callers interleave. So:
+ *   · with an open request, no second request can be inserted at all — the
+ *     ceiling is never consulted, and `requestEditorWithdrawal` refuses
+ *     ALREADY_OPEN before it even parses an amount;
+ *   · with no open request, Σ(REQUESTED) is zero by definition, so dropping it
+ *     from the derivation changes nothing about the ceiling that is actually
+ *     enforced.
+ * The two partials the owner asked for (2026-08-14) are therefore still safe:
+ * they are SEQUENTIAL, and the first must reach SETTLED (subtracts forever) or
+ * CANCELLED (releases) before the second can exist.
+ *
+ * ⛔ THAT INDEX IS NOW THE WHOLE INVARIANT. Dropping it to allow N open
+ * requests is no longer "a migration we chose not to take" — it is a
+ * double-spend, because N open rows would each be measured against a balance
+ * none of them reduces. If N-at-a-time is ever wanted, the subtraction has to
+ * come back in the same change.
  *
  * A CANCELLED request drops out of the subtraction, which is exactly what
  * "release the money" has to mean when no rows were claimed. `Math.max(0, …)`
@@ -40,9 +68,11 @@
  * on it rather than duplicating it.
  *
  * ═══ THE LIFECYCLE, IN FULL ════════════════════════════════════════════════
- *   REQUESTED  the editor asked. The owner is emailed (`./withdrawal-notify`).
- *              The amount is COMMITTED — it is subtracted from `available`, so
- *              the same money cannot be asked for twice.
+ *   REQUESTED  the editor asked. The owner is pinged in Discord AND emailed
+ *              (`./withdrawal-notify`). The balance is UNTOUCHED — the money is
+ *              still theirs until the owner approves it. What stops the same
+ *              money being asked for twice is the one-open-request index, not a
+ *              subtraction. `pendingCents` says how much is awaiting approval.
  *   SETTLED    the OWNER says he PayPal'd it, by hand, and marked it. Terminal.
  *              The commitment stays subtracted forever, which is what stops the
  *              money being requested again.
@@ -119,12 +149,14 @@
  * all. Now `options.amountCredits` names a partial amount and the balance is
  * only the DEFAULT.
  *
- * ⚠️ WHAT MAKES PARTIALS SAFE IS THE COMMITMENT MODEL THAT WAS ALREADY HERE,
- * NOT NEW BOOKKEEPING. `available` already subtracts every REQUESTED|SETTLED
- * amount, so a partial request reduces the balance by exactly what it asked for
- * and the next request sees the smaller figure. Two partials can no more
- * exceed the balance than one could. Nothing was added for this; the derivation
- * was already the right one.
+ * ⚠️ WHAT MAKES PARTIALS SAFE IS THE ONE-OPEN-REQUEST INDEX (2026-08-28). It
+ * used to be the subtraction: `available` subtracted every REQUESTED amount, so
+ * the next request saw a smaller figure. Since the owner asked for the balance
+ * to stay whole until he approves, that half is gone, and the partials are safe
+ * because they are SEQUENTIAL — the database permits exactly one open row, so
+ * the second partial cannot exist until the first is SETTLED (subtracted
+ * forever) or CANCELLED (released). Two partials still can no more exceed the
+ * balance than one could.
  *
  * ⚠️ NO FLOATS ANYWHERE ON THE PATH. The client sends a CREDITS STRING
  * ("15.00") and `parseWithdrawalAmountCredits` turns it into whole cents with
@@ -139,7 +171,8 @@
  * cancelled before asking for the other 25. Allowing N open requests would mean
  * dropping that index — a migration, deliberately not taken here, because the
  * index is also the ONLY thing that stops a double-click from emailing the
- * owner twice for the same money.
+ * owner twice for the same money AND (since 2026-08-28, when an open request
+ * stopped reducing the balance) the ONLY thing preventing a double-spend.
  *
  * lib-only + WORKER-SAFE: Prisma + the Discord gate (fetch). No Next imports.
  */
@@ -307,7 +340,27 @@ export interface EditorWithdrawalSummary {
   readonly recordedCents: number;
   /** Already asked for (open) or already paid by hand (settled). */
   readonly committedCents: number;
-  /** What may be withdrawn right now. Never negative. */
+  /**
+   * Asked for and AWAITING THE OWNER'S APPROVAL. At most one open request can
+   * exist (the partial unique index), so this is that row's amount or 0.
+   *
+   * ⚠️ IT IS *NOT* SUBTRACTED FROM `availableCents` — owner 2026-08-28. It is
+   * carried separately so a surface can say "this much of what you see is
+   * waiting on approval" without pretending the money already left.
+   */
+  readonly pendingCents: number;
+  /**
+   * What has actually LEFT: the sum of every SETTLED request. Subtracted from
+   * `availableCents` forever, because the owner really did PayPal it.
+   */
+  readonly settledCents: number;
+  /**
+   * What may be withdrawn right now. Never negative.
+   *
+   * ⚠️ RECORDED − SETTLED. An open request does not reduce it; `canRequest`
+   * (and the DB index behind it) is what stops a second request, not a smaller
+   * number here.
+   */
   readonly availableCents: number;
   /** `availableCents` in credits, formatted. */
   readonly availableCredits: string;
@@ -474,17 +527,21 @@ export async function getEditorWithdrawalSummary(
   editorUserId: string,
   client: PrismaOrTx = prisma,
 ): Promise<EditorWithdrawalSummary> {
-  const [recorded, committed, openRow, destination, tax, discord, history] =
+  const [recorded, settled, openRow, destination, tax, discord, history] =
     await Promise.all([
       client.editorEarning.aggregate({
         where: { editorUserId, status: "RECORDED" },
         _sum: { amountCents: true },
       }),
+      // ⚠️ SETTLED ONLY — owner 2026-08-28, "it shoudlnt reduce the blaance
+      // they have until I have approved the payout". A REQUESTED row is money
+      // the editor still has. `EDITOR_WITHDRAWAL_COMMITTED_STATUSES` deliberately
+      // still names BOTH and is still read by the admin payout rail
+      // (lib/editor/payout.ts `assertWouldNotOverpay`), which must stay
+      // conservative: it may not send cash on an earning an open request is
+      // already asking for.
       client.editorWithdrawalRequest.aggregate({
-        where: {
-          editorUserId,
-          status: { in: [...EDITOR_WITHDRAWAL_COMMITTED_STATUSES] },
-        },
+        where: { editorUserId, status: EDITOR_WITHDRAWAL_SETTLED_STATUS },
         _sum: { amountCents: true },
       }),
       client.editorWithdrawalRequest.findFirst({
@@ -505,10 +562,16 @@ export async function getEditorWithdrawalSummary(
     ]);
 
   const recordedCents = recorded._sum.amountCents ?? 0;
-  const committedCents = committed._sum.amountCents ?? 0;
+  const settledCents = settled._sum.amountCents ?? 0;
+  // At most ONE open row can exist (the partial unique index), so the row we
+  // already fetched IS the whole pending total — no second aggregate for it.
+  const pendingCents = openRow?.amountCents ?? 0;
+  // Unchanged meaning: everything accounted for, open or paid. Kept because the
+  // API serialises it; it is NOT what `availableCents` subtracts any more.
+  const committedCents = settledCents + pendingCents;
   // Floored at zero: see the header. A negative balance must read as "nothing
   // available", never as a credit the editor can spend.
-  const availableCents = Math.max(0, recordedCents - committedCents);
+  const availableCents = Math.max(0, recordedCents - settledCents);
   const shortfallCents = Math.max(
     0,
     EDITOR_WITHDRAWAL_MINIMUM_CENTS - availableCents,
@@ -521,6 +584,8 @@ export async function getEditorWithdrawalSummary(
   return {
     recordedCents,
     committedCents,
+    pendingCents,
+    settledCents,
     availableCents,
     availableCredits: formatCredits(availableCents),
     minimumCents: EDITOR_WITHDRAWAL_MINIMUM_CENTS,
@@ -752,7 +817,7 @@ export async function requestEditorWithdrawal(
       error:
         `You asked for ${formatCredits(amountCents)} credits but only ` +
         `${summary.availableCredits} is available right now. Anything already ` +
-        `requested or paid is held back until it's settled.`,
+        `paid out is gone from this figure for good.`,
       summary,
     };
   }
