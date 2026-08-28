@@ -84,6 +84,8 @@ import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Modal } from "@/components/ui/Modal";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { InlineVideoPlayer } from "@/components/inspiration/InlineVideoPlayer";
+import { toPlayerPlatform } from "@/lib/planner/reference-video";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
@@ -2792,6 +2794,7 @@ function EditorJobSlideout({
 }) {
   const atCapacity = capacity.atCapacity;
   const isOpenJob = request.status === "AVAILABLE";
+  const reference = readReference(request);
   // See the docblock: BOTH conditions, every time.
   const canDeliver = request.mine && request.status === "CLAIMED";
   // ⚠️ A SECOND COLUMN NEEDS SOMETHING WORTH PUTTING IN IT, not merely a
@@ -2862,6 +2865,43 @@ function EditorJobSlideout({
           <div>
             <ScheduledLine request={request} now={now} />
           </div>
+
+          {/* ── The reference video: THE PLAYER, AND ONLY THE PLAYER ────────
+              Owner, verbatim: *"it should still show the refernce video preview
+              though just not the info"*.
+
+              The previous pass removed the whole `VideoDetailBody` from this
+              surface, which took the player out along with the text the owner
+              was objecting to: POST DETAILS, the caption and hashtags repeated
+              from the box above, "Open the original", and the performance
+              numbers cut the round before. An editor still has to WATCH what
+              they are cutting against. They do not have to read its stats.
+
+              Mounted BARE rather than restoring `VideoDetailBody` behind flags.
+              That shared body exists to bring the insights column and the script
+              WITH it (commit d3f85bf2 unified four surfaces onto it), so every
+              "turn this part off" flag is one six creator-side callers must keep
+              passing correctly forever. This surface wants the player, so it
+              takes the player.
+
+              Keyed by the reference id: opening a DIFFERENT job while the panel
+              is already open must reset the player's probe/retry state, which a
+              stable element would not do.
+
+              `playable` is false for YouTube and for any unknown platform. No
+              link-out here on purpose — that escape hatch lived in the block the
+              owner asked to remove. */}
+          {reference.playable && reference.source && request.referenceVideoId && (
+            <div className="aspect-[9/16] max-h-[60vh] w-full max-w-[280px] overflow-hidden rounded-xl bg-black">
+              <InlineVideoPlayer
+                key={request.referenceVideoId}
+                id={request.referenceVideoId}
+                source={reference.source}
+                posterUrl={reference.posterUrl}
+                platform={toPlayerPlatform(reference.platform)}
+              />
+            </div>
+          )}
 
           {/* ── Claim ─────────────────────────────────────────────────────── */}
           {isOpenJob && (

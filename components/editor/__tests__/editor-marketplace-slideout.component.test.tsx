@@ -242,8 +242,21 @@ describe("2 — opening a card opens the slide-out, with the JOB in it", () => {
    * matter"*. So the shared body is now ABSENT here — and the paired
    * assertion, that it is still whole for a CREATOR, is the test directly
    * below. Both halves, or this is just a deletion nobody is guarding.
+   *
+   * ⚠️ AMENDED, and the amendment is the whole point of this test now. Owner,
+   * later the same day: *"it should still show the refernce video preview
+   * though just not the info"*. Removing the shared body had taken the PLAYER
+   * out along with the text they were objecting to, and an editor has to be
+   * able to watch what they are cutting against.
+   *
+   * So the rule this file pins is a PAIR, not an absence: the bare
+   * `inline-video-player` IS mounted, and the shared `video-detail-body` — the
+   * thing that drags POST DETAILS, the duplicated caption and hashtags, "Open
+   * the original" and the insights columns along with it — is NOT. Asserting
+   * only one half would let the next refactor satisfy the letter of this test
+   * by restoring the whole body again.
    */
-  it("opens the slide-out and does NOT mount the shared inspiration body", () => {
+  it("mounts the bare player but NOT the shared inspiration body", () => {
     renderBoard({
       queue: queue({ available: [job({ caption: JOB_CAPTION })] }),
     });
@@ -253,8 +266,20 @@ describe("2 — opening a card opens the slide-out, with the JOB in it", () => {
 
     const slideout = screen.getByTestId("editor-job-slideout");
     expect(slideout).toBeTruthy();
+    // THE PAIR. The player is here...
+    // Prefix match, not `getByTestId("inline-video-player")`: the player mounts
+    // in its `probing` state and only becomes the bare `inline-video-player`
+    // once the media probe resolves, so the exact id is not there on the first
+    // synchronous render. What this asserts is that a player MOUNTED at all,
+    // which is the thing the owner asked for and the thing a regression would
+    // remove.
+    expect(
+      slideout.querySelector('[data-testid^="inline-video-player"]'),
+    ).toBeTruthy();
+    // ...and the shared body that would drag the info back with it is not.
     expect(screen.queryByTestId("video-detail-body")).toBeNull();
-    expect(screen.queryByTestId("inline-video-player")).toBeNull();
+    expect(screen.queryByTestId("insights-section-post-details")).toBeNull();
+    expect(screen.queryByTestId("insights-section-performance")).toBeNull();
     // "Open the original" belonged to the reference block's subtitle.
     expect(slideout.textContent ?? "").not.toMatch(/open the original/i);
     // The brief the editor DOES need is untouched — it comes off the job
