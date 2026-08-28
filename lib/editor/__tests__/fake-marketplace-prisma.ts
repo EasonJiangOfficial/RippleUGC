@@ -712,6 +712,49 @@ export function createFakeMarketplacePrisma() {
       if (row.forfeitedAt === null) earningsByRequest.set(editRequestId, row.id);
       return { ...row };
     },
+    /**
+     * ⚠️ `ON CONFLICT DO NOTHING`, WHICH IS NOT `create()` WITH THE THROW
+     * SWALLOWED. `recordEditorEarningInTx` moved to this because a raising
+     * INSERT aborts the whole Postgres transaction and a JS catch cannot
+     * un-abort it — see that function's body for the delivery it cost. This
+     * fake mirrors the DIFFERENCE that matters: it RETURNS `{ count: 0 }` on a
+     * live duplicate and throws nothing, so a caller that keeps writing after
+     * it behaves here the way it now behaves against a real database.
+     *
+     * It cannot model the old bug — no fake has transaction abort semantics,
+     * which is exactly why that defect survived every unit test in this
+     * directory. The proof lives in
+     * integration/editor-earning-duplicate-does-not-poison-tx.integration.test.ts,
+     * against real Postgres.
+     */
+    async createMany({
+      data,
+      skipDuplicates,
+    }: {
+      data: Record<string, unknown>[] | Record<string, unknown>;
+      skipDuplicates?: boolean;
+    }) {
+      const rows = Array.isArray(data) ? data : [data];
+      let count = 0;
+      for (const one of rows) {
+        const editRequestId = one.editRequestId as string;
+        if (liveEarningFor(editRequestId)) {
+          if (skipDuplicates) continue;
+          throw p2002("EditorEarning_editRequestId_live_key");
+        }
+        await editorEarning.create({ data: one });
+        count += 1;
+      }
+      return { count };
+    },
+    async findFirstOrThrow(args: {
+      where?: Record<string, unknown>;
+      select?: Record<string, unknown>;
+    }) {
+      const row = await editorEarning.findFirst(args);
+      if (!row) throw new Error("fake-marketplace-prisma: findFirstOrThrow found nothing");
+      return row;
+    },
     async findFirst({
       where = {},
       select,

@@ -430,9 +430,11 @@ export interface RecordEditorEarningResult {
  * accrual for a claim that rolled back.
  *
  * ═══ IDEMPOTENCY, AND WHY IT STILL HOLDS AFTER THE UNIQUE WAS NARROWED ═════
- * A duplicate raises P2002 and is a no-op, NOT an error: the claim CAS may
- * legitimately be retried, and an accrual that already exists is the correct end
- * state. The constraint behind that P2002 is now the PARTIAL unique
+ * A duplicate is a no-op, NOT an error: the claim CAS may legitimately be
+ * retried, and an accrual that already exists is the correct end state. ⚠️ It is
+ * resolved by `ON CONFLICT DO NOTHING` INSIDE the statement, never by catching
+ * P2002 — see the comment in the body for the delivery this cost when it was a
+ * try/catch. The constraint behind that P2002 is now the PARTIAL unique
  * (`EditorEarning_editRequestId_live_key`, `WHERE forfeitedAt IS NULL`) rather
  * than a plain one — see `EditorEarning.editRequestId` in schema.prisma. The
  * behaviour a caller sees is unchanged, and the narrowing is what lets a
@@ -449,9 +451,34 @@ export async function recordEditorEarningInTx(
 ): Promise<RecordEditorEarningResult> {
   const rateVersion = input.rateVersion ?? EDITOR_PAY_RATE_VERSION;
   const amountCents = editorPayCents(rateVersion);
-  try {
-    const row = await tx.editorEarning.create({
-      data: {
+
+  // ═══ ⛔ `createMany({ skipDuplicates })`, NEVER `create()` IN A try/catch ══
+  // This used to be `try { tx.editorEarning.create(...) } catch (P2002) {
+  // return created:false }`, and the docblock above still describes that as a
+  // harmless no-op. IN JAVASCRIPT IT IS. IN POSTGRES IT IS NOT: a statement
+  // that raises inside a transaction ABORTS THE WHOLE TRANSACTION, and every
+  // later statement fails with "current transaction is aborted". Catching the
+  // error in JS does not un-abort it. So the catch returned cleanly, the
+  // caller carried on, and the COMMIT silently rolled everything back.
+  //
+  // It cost a real, complete delivery. `deliverEditRequest` flips the request
+  // to DELIVERED and calls this inside ONE transaction. Since earnings mint at
+  // CLAIM (see the header), the row ALWAYS already exists by delivery time —
+  // so EVERY marketplace delivery hit the duplicate, poisoned its own
+  // transaction, and rolled the flip back. The editor uploaded 238 MB, the
+  // creator got a "Your edited video is ready" notification (best-effort, sent
+  // OUTSIDE the transaction, so it survived), and the job stayed CLAIMED
+  // forever. Reported 2026-08-27: *"I delivered it but then on creator side it
+  // just shows this"* — the creator screen was telling the truth.
+  //
+  // `createMany({ skipDuplicates: true })` emits `ON CONFLICT DO NOTHING`, so
+  // the duplicate is resolved BY POSTGRES inside the statement and nothing
+  // raises. It is not a target-less swallow of everything either: ON CONFLICT
+  // covers unique and exclusion constraints only, so a broken FK or a violated
+  // status CHECK still throws, which is what we want.
+  const inserted = await tx.editorEarning.createMany({
+    data: [
+      {
         editorUserId: input.editorUserId,
         editRequestId: input.editRequestId,
         amountCents,
@@ -459,15 +486,23 @@ export async function recordEditorEarningInTx(
         // Never anything else. See the header and the DB CHECK.
         status: EDITOR_EARNING_STATUS_RECORDED,
       },
-      select: { id: true },
-    });
-    return { created: true, earningId: row.id, amountCents };
-  } catch (err) {
-    if (isUniqueViolation(err)) {
-      return { created: false, earningId: null, amountCents };
-    }
-    throw err;
+    ],
+    skipDuplicates: true,
+  });
+
+  if (inserted.count === 0) {
+    // Already accrued — the idempotent path. Same answer the old catch gave,
+    // reached without ever poisoning the transaction.
+    return { created: false, earningId: null, amountCents };
   }
+
+  // `createMany` cannot return the id, and callers use it. One extra SELECT on
+  // the CREATE path only; the duplicate path returns above and pays nothing.
+  const row = await tx.editorEarning.findFirstOrThrow({
+    where: { editRequestId: input.editRequestId, ...LIVE_EARNING_WHERE },
+    select: { id: true },
+  });
+  return { created: true, earningId: row.id, amountCents };
 }
 
 export interface ForfeitEditorEarningResult {
