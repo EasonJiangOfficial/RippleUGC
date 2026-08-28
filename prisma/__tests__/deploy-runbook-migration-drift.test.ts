@@ -132,7 +132,38 @@ const RUNBOOK_PATH = fileURLToPath(
 // step they never did. It cannot fail on apply and nothing else reads the
 // column. Replayed from an empty database (migrate deploy exit 0, re-run "No
 // pending migrations") on 2026-08-27.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 126;
+// 126 -> 127 on 2026-08-27, AND THE PENDING LIST WAS WRONG IN BOTH DIRECTIONS.
+// 20260827160000_editor_country_and_locale is the new directory (editor country
+// + UI locale, for the language selector). But re-running §6's pre-flight query
+// against production while updating it turned up drift the COUNT check had been
+// masking: the list is now re-derived from production's `_prisma_migrations`
+// rather than hand-edited, and it moved 37 -> 40.
+//   ALREADY APPLIED, so wrongly listed as pending (3):
+//     20260815120000_membership_personal_brand
+//     20260816010000_drive_watch_caption_settings
+//     20260816020000_campaign_trend_alert_strip_campaign_noun
+//   PENDING but missing from the list (6):
+//     20260826120000_drop_in_app_warmup_product
+//     20260826230000_restore_edit_task_and_lite_plan
+//     20260827090000_user_admin_capabilities
+//     20260827120000_campaign_boost_requested_at
+//     20260827140000_user_inspiration_visited_at
+//     20260827160000_editor_country_and_locale
+// Those cancelled to a net +3 while six separate migrations landed, which is why
+// nothing went red until the total moved. A runbook that names three migrations
+// that will NOT run, and omits six that WILL, is worse than no runbook: it reads
+// as verified. The count assertion cannot catch that class on its own.
+//
+// ⚠️ ALSO FOUND, NOT A TEST CONCERN BUT A DEPLOY ONE: production carries SIX
+// `_prisma_migrations` rows with `finished_at IS NULL`
+// (20260405_base_pay_min_views, 20260412_add_warmup_proxy_fingerprint,
+// 20260524_scheduled_post_sort_order, 20260527055904_format_discovery,
+// 20260706120000_creative_phase_error, 20260708140000_ultra_inc8_video_drive_dedupe).
+// Each also has a finished row under the same name, so they are historical
+// failed-then-reapplied pairs rather than live blockers — but `migrate deploy`
+// reports an unfinished row as a failed migration, so confirm that before the
+// V2 deploy rather than discovering it mid-cutover.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 127;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
@@ -158,11 +189,8 @@ const EXPECTED_PENDING = [
   "20260815090000_credit_cycle_event_decimal",
   "20260815100000_editor_org_applications",
   "20260815110000_edit_request_batch_group",
-  "20260815120000_membership_personal_brand",
   "20260815120000_roadmap_step_progress_completed_by",
   "20260815130000_discord_trending_drops_spine",
-  "20260816010000_drive_watch_caption_settings",
-  "20260816020000_campaign_trend_alert_strip_campaign_noun",
   "20260816090000_edit_request_revision",
   "20260816100000_creator_roadmap_overrides",
   "20260816110000_campaign_messaging_guild_unique",
@@ -173,6 +201,12 @@ const EXPECTED_PENDING = [
   "20260818120000_editor_earning_forfeit",
   "20260819120000_campaign_partner_call_booked_at",
   "20260820120000_user_editors_may_work_outside",
+  "20260826120000_drop_in_app_warmup_product",
+  "20260826230000_restore_edit_task_and_lite_plan",
+  "20260827090000_user_admin_capabilities",
+  "20260827120000_campaign_boost_requested_at",
+  "20260827140000_user_inspiration_visited_at",
+  "20260827160000_editor_country_and_locale",
 ];
 
 function migrationDirs(): string[] {

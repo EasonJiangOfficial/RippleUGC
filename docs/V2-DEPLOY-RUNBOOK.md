@@ -383,7 +383,7 @@ those objects and will fail with "already exists". This MUST be resolved (idempo
 or a squash/baseline) before this branch is deployed. Pinned by
 `prisma/__tests__/migration-apply-order.adversarial.test.ts`.
 
-`prisma/migrations/` on this branch has **126** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **127** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
@@ -499,7 +499,7 @@ Production is unaffected (it applied main's copies first and will simply skip th
 Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 `migration_name`s recorded `applied`) and diffing against those directory names:
 
-**37 are pending**, in apply order (this is also filesystem/lexical order, which is what
+**40 are pending**, in apply order (this is also filesystem/lexical order, which is what
 `prisma migrate deploy` uses — Prisma does NOT reorder by dependency):
 
 ```
@@ -525,11 +525,8 @@ Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 20260815090000_credit_cycle_event_decimal
 20260815100000_editor_org_applications
 20260815110000_edit_request_batch_group
-20260815120000_membership_personal_brand
 20260815120000_roadmap_step_progress_completed_by
 20260815130000_discord_trending_drops_spine
-20260816010000_drive_watch_caption_settings
-20260816020000_campaign_trend_alert_strip_campaign_noun
 20260816090000_edit_request_revision
 20260816100000_creator_roadmap_overrides
 20260816110000_campaign_messaging_guild_unique   ← ⚠️ PRE-FLIGHT QUERY REQUIRED — see below
@@ -540,6 +537,12 @@ Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 20260818120000_editor_earning_forfeit   ← ⚠️ NOT PURELY ADDITIVE IN DDL — see below
 20260819120000_campaign_partner_call_booked_at
 20260820120000_user_editors_may_work_outside
+20260826120000_drop_in_app_warmup_product
+20260826230000_restore_edit_task_and_lite_plan
+20260827090000_user_admin_capabilities
+20260827120000_campaign_boost_requested_at
+20260827140000_user_inspiration_visited_at
+20260827160000_editor_country_and_locale
 ```
 
 `20260820120000_user_editors_may_work_outside` is additive only: ONE NOT NULL
