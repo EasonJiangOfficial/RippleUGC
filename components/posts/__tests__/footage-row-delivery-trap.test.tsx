@@ -8,7 +8,6 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { FootageWorkflowActions } from "@/components/posts/FootageWorkflowActions";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
@@ -63,30 +62,31 @@ describe("planner row with an UNACCEPTED editor delivery", () => {
 
   it("does NOT offer Approve video", async () => {
     render(wrap(<FootageWorkflowActions {...delivered} onUpdated={() => {}} />));
-    await waitFor(() => screen.getByTestId("review-editor-delivery"));
+    await waitFor(() => screen.getByTestId("row-delivery-hold-note"));
     expect(screen.queryByText("Approve video")).toBeNull();
   });
 
-  it("points at the real acceptance control instead of PATCHing an approval", async () => {
-    const onReviewDelivery = vi.fn();
-    render(
-      wrap(
-        <FootageWorkflowActions
-          {...delivered}
-          onReviewDelivery={onReviewDelivery}
-          onUpdated={() => {}}
-        />,
-      ),
+  /**
+   * Owner, 2026-08-28: *"Review this edit should not be something that pops up
+   * in the post plan a row"*. The row now SAYS the state and offers no action —
+   * so the assertion moved from "the button opens the slide-out" to "there is
+   * no button here at all", and the trap this file exists for (a row control
+   * that PATCHes an approval) is proved by the absence rather than by where the
+   * button pointed.
+   */
+  it("offers NO row action at all, and PATCHes nothing", async () => {
+    const { container } = render(
+      wrap(<FootageWorkflowActions {...delivered} onUpdated={() => {}} />),
     );
-    await userEvent.click(await screen.findByTestId("review-editor-delivery"));
-    expect(onReviewDelivery).toHaveBeenCalledTimes(1);
+    expect(await screen.findByTestId("row-delivery-hold-note")).toBeTruthy();
+    expect(container.querySelector("button")).toBeNull();
     const patched = fetchMock.mock.calls.filter(
       ([, init]) => (init as RequestInit | undefined)?.method === "PATCH",
     );
     expect(patched).toHaveLength(0);
   });
 
-  it("still shows the way out once the creator already pressed the old Approve", async () => {
+  it("still says the post is held once the creator already pressed the old Approve", async () => {
     render(
       wrap(
         <FootageWorkflowActions
@@ -96,7 +96,8 @@ describe("planner row with an UNACCEPTED editor delivery", () => {
         />,
       ),
     );
-    expect(await screen.findByTestId("review-editor-delivery")).toBeTruthy();
+    expect(await screen.findByTestId("row-delivery-hold-note")).toBeTruthy();
+    expect(screen.queryByText("Approve video")).toBeNull();
   });
 });
 
@@ -117,7 +118,7 @@ describe("planner row with NO delivered cut", () => {
       ),
     );
     expect(await screen.findByText("Approve video")).toBeTruthy();
-    expect(screen.queryByTestId("review-editor-delivery")).toBeNull();
+    expect(screen.queryByTestId("row-delivery-hold-note")).toBeNull();
   });
 
   it("an ACCEPTED cut is not a trap either", async () => {

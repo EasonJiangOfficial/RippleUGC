@@ -19,22 +19,33 @@
  * Renders nothing when no cut has been delivered, and collapses to a plain
  * "in use" line once the delivered cut IS the post's video.
  *
- * ── Why there are TWO buttons ─────────────────────────────────────────────
+ * ── Why "Keep my original" is CONDITIONAL ─────────────────────────────────
  * While a delivered cut is not the post's video the publish path HOLDS the row
  * (lib/posts/editor-hold.ts) — otherwise the scheduled slot would publish the
- * raw clips and leave the finished cut unused. A hold needs an exit for every
- * creator, including one who decided to publish the footage they filmed, so
- * "Keep my original" clears `editedVideoId` (`PATCH { editedVideoId: null }`)
- * and releases the hold. Without it a creator who wants the original could
- * never publish at all, which is worse than the bug the hold fixes.
+ * raw clips and leave the finished cut unused. A hold needs an exit for the
+ * creator who decided to publish the footage they filmed, so "Keep my original"
+ * clears `editedVideoId` (`PATCH { editedVideoId: null }`) and releases it.
+ *
+ * ⚠️ THAT EXIT ONLY EXISTS WHEN THERE IS AN ORIGINAL. Owner, 2026-08-28:
+ * *"why is 'Keep Original' a thing? There is no 'Keep Original'"* — and on the
+ * rail they were looking at they are right. A post that reached an editor by
+ * SENDING RAW CLIPS has `videoId === null`: there is no cut of the creator's to
+ * fall back to, so the button offered a choice that does not exist and, pressed,
+ * would have released the hold onto a post with NOTHING to publish.
+ *
+ * It is gated on `currentVideoId`, not deleted, because on the OTHER rail it is
+ * still coherent: a creator who uploaded their own video and then handed it to a
+ * named editor does have an original, and taking the button away there would
+ * strand them on a held post with no way to publish what they filmed.
  *
  * ── … and now THREE, because "no" had no button ────────────────────────────
  * `REQUEST_REVISION` has been a valid FootageAction with a full server
  * transition since lib/footage/workflow.ts was written, and NO .tsx file ever
  * sent it. A creator who disliked the cut could accept it or discard it, and
- * nothing else; only a VA could send work back. It sits HERE, beside the other
- * two, so accept / send back / keep-mine read as one decision instead of three
- * controls in three places.
+ * nothing else; only a VA could send work back. It sits HERE, beside the others,
+ * so accept / send back / keep-mine read as one decision instead of three
+ * controls in three places. It is also the exit that is ALWAYS available: on the
+ * raw-clips rail, "Use this video" and "Request changes" are the whole decision.
  *
  * ── … and the REST of the round, which had nowhere to be shown ─────────────
  * `editedVideoId` is ONE video. An editor who sends back a cut, a thumbnail
@@ -120,6 +131,9 @@ export function EditorDeliveryCard({
   // completely, which is the same "delivered but invisible" bug one step over.
   if (!editedVideo && extras.length === 0) return null;
   const inUse = Boolean(editedVideo) && currentVideoId === editedVideo?.id;
+  // There is only an "original" to keep when the post already points at a video
+  // of the creator's own. Raw-clips hand-offs have none — see the header.
+  const hasOriginal = Boolean(currentVideoId);
 
   const patch = async (
     which: "use" | "keep" | "revise",
@@ -282,8 +296,9 @@ export function EditorDeliveryCard({
             data-testid="editor-delivery-hold-notice"
             className="mt-3 text-xs text-themed-dim"
           >
-            This post will not publish until you choose. Pick the edited video,
-            or keep the one you filmed.
+            {hasOriginal
+              ? "This post will not publish until you choose. Pick the edited video, or keep the one you filmed."
+              : "This post will not publish until you use this video or send it back for changes."}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             <Button
@@ -307,17 +322,19 @@ export function EditorDeliveryCard({
             >
               Request changes
             </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              isLoading={saving === "keep"}
-              disabled={saving !== null}
-              onClick={() => void keepOriginal()}
-              data-testid="editor-delivery-keep-original"
-            >
-              Keep my original
-            </Button>
+            {hasOriginal ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                isLoading={saving === "keep"}
+                disabled={saving !== null}
+                onClick={() => void keepOriginal()}
+                data-testid="editor-delivery-keep-original"
+              >
+                Keep my original
+              </Button>
+            ) : null}
           </div>
           {noteOpen ? (
             <div className="mt-3 flex flex-col gap-2">

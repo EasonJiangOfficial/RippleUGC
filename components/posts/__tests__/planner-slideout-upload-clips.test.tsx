@@ -392,10 +392,11 @@ describe("planner table rows — the hand-off is NOT here any more", () => {
     await waitFor(() => expect(container.textContent).toBe(""));
   });
 
-  it("but a DELIVERED cut still gets its way into the slide-out from the row", async () => {
-    // The row keeps the one control it must keep: the way to reach the accept
-    // / request-changes decision. Losing this with the hand-off would strand
-    // every held post.
+  it("a DELIVERED cut is STATED on the row, never acted on there", async () => {
+    // Owner, 2026-08-28: *"Review this edit should not be something that pops
+    // up in the post plan a row"*. The row says the post is held; opening it is
+    // how the creator reaches the accept / request-changes decision, which
+    // still lives only in EditorDeliveryCard.
     stubFetch(makePost(), WITH_EDITOR);
     render(
       <FootageWorkflowActions
@@ -409,6 +410,7 @@ describe("planner table rows — the hand-off is NOT here any more", () => {
       />,
     );
 
-    expect(await screen.findByTestId("review-editor-delivery")).toBeTruthy();
+    expect(await screen.findByTestId("row-delivery-hold-note")).toBeTruthy();
+    expect(screen.queryByText("Review the edit")).toBeNull();
   });
 });

@@ -3539,7 +3539,6 @@ function Row({
               editedVideoId={post.editedVideoId}
               brandId={brandId}
               footageApprovedAt={post.footageApprovedAt}
-              onReviewDelivery={onClick}
               onUpdated={(patch) => onFootageUpdate(patch)}
             />
             {post.footageApprovedAt && phase === "FEEDBACK" ? (

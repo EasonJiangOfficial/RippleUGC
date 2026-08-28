@@ -34,20 +34,53 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
 });
 
-function renderCard(onRevisionRequested = vi.fn()) {
+function renderCard(
+  onRevisionRequested = vi.fn(),
+  currentVideoId: string | null = "raw-1",
+) {
   render(
     <ToastProvider>
       <EditorDeliveryCard
         postId="p1"
         editedVideo={{ id: "cut-1", filename: "final.mp4" }}
         editedVideoUrl={null}
-        currentVideoId="raw-1"
+        currentVideoId={currentVideoId}
         onRevisionRequested={onRevisionRequested}
       />
     </ToastProvider>,
   );
   return onRevisionRequested;
 }
+
+/**
+ * Owner, 2026-08-28: *"why is 'Keep Original' a thing? There is no 'Keep
+ * Original'"*. On the raw-clips rail the post has NO video of the creator's
+ * (`videoId === null`), so the button offered a choice that does not exist and
+ * would have released the publish hold onto a post with nothing to publish.
+ * It survives only where an original actually exists.
+ */
+describe("EditorDeliveryCard — keep-my-original needs an original", () => {
+  it("is absent, and unpromised, when the post has no video of its own", () => {
+    renderCard(vi.fn(), null);
+    expect(screen.queryByTestId("editor-delivery-keep-original")).toBeNull();
+    expect(
+      screen.getByTestId("editor-delivery-hold-notice").textContent,
+    ).toBe(
+      "This post will not publish until you use this video or send it back for changes.",
+    );
+    // The two remaining controls still cover every way out of the hold.
+    expect(screen.getByTestId("editor-delivery-use")).toBeTruthy();
+    expect(screen.getByTestId("editor-delivery-request-changes")).toBeTruthy();
+  });
+
+  it("stays where an original DOES exist, and the sentence still promises it", () => {
+    renderCard(vi.fn(), "raw-1");
+    expect(screen.getByTestId("editor-delivery-keep-original")).toBeTruthy();
+    expect(
+      screen.getByTestId("editor-delivery-hold-notice").textContent,
+    ).toContain("keep the one you filmed");
+  });
+});
 
 describe("EditorDeliveryCard — request changes", () => {
   it("offers the control beside accept and keep-mine", () => {

@@ -31,7 +31,15 @@ import { formatCompact } from "./format";
 import { trendingThumbType, type TrendingItem } from "./trending-item";
 import { formatHandle } from "@/lib/platform-display";
 
-const PAGE_SIZE = 10;
+/**
+ * Owner, 2026-08-28: *"make the load limit for this section on the inspo page
+ * 8 vids"*. This constant is the ONLY thing that decides how many tiles the
+ * section shows at a time — `/api/inspiration/trending` returns the whole
+ * velocity-ranked feed (capped server-side, default 24) and paging is done
+ * here, so the number is not enforced twice. It also matches the skeleton
+ * grid's `count={8}`, so the loading state is now the same size as the feed.
+ */
+const PAGE_SIZE = 8;
 
 
 type RecencyRange = "daily" | "weekly" | "all";
