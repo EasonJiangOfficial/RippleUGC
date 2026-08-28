@@ -227,7 +227,15 @@ export async function getEditRequestAssetBundle(args: {
       try {
         return {
           ...base,
-          url: await createSignedDownloadUrl(a.storagePath, expiresIn),
+          // ── SAVE THE FILE, DON'T OPEN IT IN A TAB. ───────────────────────
+          // `createSignedDownloadUrl` is INLINE by default because almost
+          // every other caller needs the browser to RENDER what it gets. This
+          // one is the opposite: an editor pressing Download wants the bytes
+          // on disk, and a 200 MB mp4 opening in a tab is the failure mode.
+          // The `Content-Disposition` header is the ONLY thing that can force
+          // it, because `<a download>` is ignored on a cross-origin href and
+          // every one of these URLs is cross-origin S3.
+          url: await createSignedDownloadUrl(a.storagePath, expiresIn, a.filename),
           unavailableReason: null,
         };
       } catch {

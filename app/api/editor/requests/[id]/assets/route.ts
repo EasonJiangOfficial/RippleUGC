@@ -30,6 +30,28 @@
  * makes the same call and says why: the token is a snapshot and a revoked admin
  * would keep their claim in it until it refreshes.
  *
+ * ═══ `?download=<assetId>` — ONE FILE, SIGNED AT THE MOMENT OF THE PRESS ═══
+ * The JSON listing is the DEFAULT STATE of the editor's panel: it renders the
+ * moment the job opens, because the editor could not previously tell what the
+ * creator had sent without first pressing a button (owner: *"it should allow me
+ * to see all the files"*, *"this should just be the default state"*).
+ *
+ * That makes the listing's own presigned URLs unusable as the download target.
+ * They live for `EDIT_REQUEST_ASSET_URL_TTL_SECONDS` (300), and an editor is
+ * EXPECTED to sit on this panel far longer than that — reading the brief and
+ * watching the reference video is the job. Auto-listing plus a 5-minute link is
+ * how you hand someone a list of buttons that are already dead.
+ *
+ * So the row's Download points HERE instead, and this mints a fresh signature
+ * per press. The link in the editor's DOM is a same-origin route that never
+ * expires; the capability it redirects to lives 5 minutes and is used within
+ * milliseconds. The TTL is unchanged and no one had to widen it.
+ *
+ * It re-enters `getEditRequestAssetBundle`, so the access predicate AND the
+ * per-row key-namespace guard are byte-identical to the listing's — there is no
+ * second authorization path to keep in sync, and `assetId` is matched against
+ * the bundle the caller is ALREADY entitled to rather than being trusted.
+ *
  * ═══ EVERY DENIAL IS A 404 WITH ONE MESSAGE ════════════════════════════════
  * "No such request", "not yours" and "your claim lapsed" are indistinguishable
  * from outside. A 403 would confirm the id exists and turn this into an
@@ -79,6 +101,30 @@ async function getHandler(_req: Request, { params }: Params) {
 
   if (!bundle.ok) {
     return NextResponse.json({ error: bundle.message }, { status: bundle.status });
+  }
+
+  // ── `?download=<assetId>` ⇒ 302 to a signature minted just now. ──────────
+  // Matched against the bundle rather than trusted: an id the caller is not
+  // entitled to simply is not in this list, and falls into the same one-message
+  // 404 as everything else. `no-store` because the redirect TARGET expires —
+  // a cached 302 would replay a dead capability.
+  const wanted = new URL(_req.url).searchParams.get("download");
+  if (wanted) {
+    const asset = bundle.assets.find((a) => a.id === wanted);
+    if (!asset?.url) {
+      return NextResponse.json(
+        {
+          error: asset
+            ? "That file isn't available to download right now."
+            : "That request isn't available to you.",
+        },
+        { status: 404 },
+      );
+    }
+    return NextResponse.redirect(asset.url, {
+      status: 302,
+      headers: { "Cache-Control": "no-store" },
+    });
   }
 
   return NextResponse.json({

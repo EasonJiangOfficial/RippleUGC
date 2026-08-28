@@ -125,9 +125,15 @@ async function getHandler(_req: unknown, { params }: Params) {
       ...rest,
       // One bad key must not blank the whole list — the editor should still see
       // the other seven clips and know which one is broken.
+      // SAVE, don't open in a tab. `<a download>` is ignored on a
+      // cross-origin href and this URL is always cross-origin S3, so
+      // `Content-Disposition` is the only thing that can force a download.
+      // Same fix as lib/editor/asset-bundle.ts; the helper sanitises the
+      // user-supplied filename before it enters the header.
       downloadUrl: await createSignedDownloadUrl(
         storagePath,
         DOWNLOAD_URL_TTL_SEC,
+        rest.filename,
       ).catch(() => null),
     })),
   );

@@ -2453,12 +2453,42 @@ function CreatorBrief({ request }: { request: EditorRequestDto }) {
  * nine files stay downloadable when the tenth is missing. Argued in full in
  * lib/editor/asset-bundle.ts.
  *
- * ── WHY THE LINKS ARE FETCHED ON PRESS ─────────────────────────────────────
- * A presigned GET is a bearer token with a five-minute life. Minting them with
- * the queue would hand out live capabilities for jobs the editor never opened,
- * and they would have expired by the time they clicked. So: press, mint, use.
- * The expiry is SHOWN, because a link that silently stops working reads as a
- * broken product rather than as a security property.
+ * ── THE LIST IS THE DEFAULT STATE, NOT A REWARD FOR PRESSING ───────────────
+ * Owner: *"it should allow me to see all the files"*, *"instead of just listing
+ * 4 files"*, *"it reveals it after I hit download ... this should just be the
+ * default state"*.
+ *
+ * This used to render `THE CREATOR'S MATERIAL · 4 FILES` and a `Get files`
+ * button, and nothing else until it was pressed — the editor could not tell
+ * what the four files WERE while deciding whether to take the job. The list was
+ * already written; it was gated behind a click. The gate is gone.
+ *
+ * ── SO WHY IS THE ROW'S HREF OUR OWN ROUTE, NOT THE PRESIGNED URL? ─────────
+ * Because listing on open and handing out 5-minute capabilities are not
+ * compatible. `EDIT_REQUEST_ASSET_URL_TTL_SECONDS` is 300, and an editor is
+ * SUPPOSED to sit here longer than that: reading the brief and watching the
+ * reference video is the job. Auto-listing with the fetched URLs as the hrefs
+ * would show four buttons that are already dead by the time they matter.
+ *
+ * So the href is `?download=<id>` on our own route, which re-signs per press.
+ * The link in the DOM never expires; the capability it redirects to lives five
+ * minutes and is spent immediately. That is why there is no longer a "links
+ * expire in 5 min" line — expiry stopped being something the editor can
+ * experience, so telling them about it would be noise about our plumbing.
+ *
+ * The mount fetch still signs (it is a local SigV4 HMAC over static env
+ * credentials — no network, no bucket call), and that is what makes the
+ * per-row UNAVAILABLE state honest: a row we could not sign says so instead of
+ * rendering a button that 404s.
+ *
+ * ── THE LINKS ARE REAL DOWNLOADS ───────────────────────────────────────────
+ * `<a download>` is IGNORED on a cross-origin href, and presigned S3 is always
+ * cross-origin — so the attribute alone made these open in a tab, and made the
+ * first file NAVIGATE THE PAGE AWAY, which cancelled the rest of "download
+ * all" (owner: *"also the download all link doesnt work"*). The fix is the
+ * `Content-Disposition` header, applied where the URL is signed
+ * (`lib/editor/asset-bundle.ts` passes `attachmentFilename`); nothing here can
+ * force a save on its own.
  *
  * ── ONE BAD ASSET NEVER BREAKS THE REST ────────────────────────────────────
  * The server returns `url: null` for an object it could not sign rather than
@@ -2477,23 +2507,40 @@ function AssetDownloads({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    if (!onLoadAssets) return;
+  const hasAssets = request.assetCount > 0;
+
+  // Mounted only with the slideout (the board deliberately does NOT mount this
+  // per card — see the `openJob` comment), so "on mount" is "when the editor
+  // opens the job", which is exactly when they need to see what is in it.
+  useEffect(() => {
+    if (!onLoadAssets || !hasAssets) return;
+    let cancelled = false;
     setBusy(true);
     setError(null);
-    try {
-      const next = await onLoadAssets(request.id);
-      if (!next) {
-        setError("Those files aren't available to you.");
-        return;
-      }
-      setBundle(next);
-    } catch {
-      setError("Couldn't get the download links. Try again.");
-    } finally {
-      setBusy(false);
-    }
-  }, [onLoadAssets, request.id]);
+    // `Promise.resolve(...)` rather than a bare `.then`: a caller that hands
+    // back a non-promise (or throws synchronously) must degrade to this
+    // section's own error state, never take the whole job panel down with it.
+    // The brief, the reference video and the delivery control all live in the
+    // same slideout and none of them depend on this fetch.
+    Promise.resolve(onLoadAssets(request.id))
+      .then((next) => {
+        if (cancelled) return;
+        if (!next) {
+          setError("Those files aren't available to you.");
+          return;
+        }
+        setBundle(next);
+      })
+      .catch(() => {
+        if (!cancelled) setError("Couldn't load the file list. Try again.");
+      })
+      .finally(() => {
+        if (!cancelled) setBusy(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [onLoadAssets, request.id, hasAssets]);
 
   // The creator attached nothing — say so plainly rather than offering a
   // control that would return an empty list.
@@ -2508,7 +2555,12 @@ function AssetDownloads({
     );
   }
 
-  const usable = (bundle?.assets ?? []).filter((a) => a.url);
+  // A row is downloadable when the LISTING could sign it. The href it gets is
+  // not that signature (see the module doc) — the listing's success is simply
+  // the honest signal that the object is there and ours to serve.
+  const usable = (bundle?.assets ?? []).filter((a) => !a.unavailableReason);
+  const hrefFor = (assetId: string) =>
+    `/api/editor/requests/${encodeURIComponent(request.id)}/assets?download=${encodeURIComponent(assetId)}`;
 
   return (
     <div
@@ -2520,32 +2572,20 @@ function AssetDownloads({
           The creator&apos;s material · {request.assetCount} file
           {request.assetCount === 1 ? "" : "s"}
         </span>
-        {bundle === null && (
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            data-testid="editor-assets-load"
-            disabled={busy || !onLoadAssets}
-            onClick={() => void load()}
+        {busy && (
+          <span
+            data-testid="editor-assets-loading"
+            className="inline-flex items-center gap-2 font-mono text-micro uppercase text-themed-muted"
           >
-            {busy ? (
-              <span className="inline-flex items-center gap-2">
-                <RippleLoader
-                  variant="inline"
-                  hideLabel
-                  color="current"
-                  label="Preparing downloads"
-                  size={14}
-                />
-                Preparing…
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-2">
-                <Download className="h-3.5 w-3.5" aria-hidden="true" /> Get files
-              </span>
-            )}
-          </Button>
+            <RippleLoader
+              variant="inline"
+              hideLabel
+              color="current"
+              label="Loading files"
+              size={14}
+            />
+            Loading
+          </span>
         )}
       </div>
 
@@ -2567,9 +2607,9 @@ function AssetDownloads({
                 <span className="shrink-0 font-mono text-micro tabular-nums text-themed-muted">
                   {formatAssetBytes(a.sizeBytes)}
                 </span>
-                {a.url ? (
+                {!a.unavailableReason ? (
                   <a
-                    href={a.url}
+                    href={hrefFor(a.id)}
                     download={a.filename}
                     data-testid="editor-asset-download"
                     className="inline-flex shrink-0 items-center gap-1.5 font-medium text-[var(--color-primary)] hover:underline"
@@ -2589,27 +2629,32 @@ function AssetDownloads({
             ))}
           </ul>
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            {/* Stated, not hidden. A link that quietly stops working reads as a
-                broken product; "they expire in 5 minutes, press again" reads as
-                a deliberate protection. */}
-            <span className="font-mono text-micro uppercase text-themed-muted">
-              Links expire in {Math.max(1, Math.round(bundle.expiresInSeconds / 60))}{" "}
-              min
-            </span>
-            {usable.length > 1 && (
+          {/* No "links expire in N min" line any more: the hrefs are our own
+              route and do not expire, so that sentence would describe our
+              plumbing rather than anything the editor can experience. */}
+          {usable.length > 1 && (
+            <div className="flex flex-wrap items-center justify-end gap-2">
               <a
                 data-testid="editor-assets-download-all"
-                href={usable[0]!.url!}
+                href={hrefFor(usable[0]!.id)}
                 download={usable[0]!.filename}
                 onClick={() => {
-                  // The FIRST file is the anchor's own navigation, so it
-                  // downloads even with JS disabled; the rest are opened here.
-                  // Deliberately not `window.open` for all of them — a popup
-                  // blocker would silently eat every one.
+                  // The FIRST file is the anchor's own navigation, so it still
+                  // saves with JS disabled; the rest are started here.
+                  // Deliberately not `window.open` — a popup blocker would eat
+                  // every one silently.
+                  //
+                  // ⚠️ THIS ONLY WORKS BECAUSE THE RESPONSE IS AN ATTACHMENT.
+                  // Previously every href was a cross-origin presigned S3 URL,
+                  // where `download` is IGNORED: the anchor navigated the page
+                  // away to file 1, which tore down the very handler still
+                  // firing files 2..N, so "Download all" reliably produced one
+                  // file at best. Signing with `attachmentFilename` makes the
+                  // browser save instead of navigate, which is what keeps this
+                  // handler alive to finish the loop.
                   for (const a of usable.slice(1)) {
                     const el = document.createElement("a");
-                    el.href = a.url!;
+                    el.href = hrefFor(a.id);
                     el.download = a.filename;
                     el.rel = "noreferrer";
                     document.body.appendChild(el);
@@ -2622,8 +2667,8 @@ function AssetDownloads({
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
                 Download all {usable.length}
               </a>
-            )}
-          </div>
+            </div>
+          )}
         </>
       )}
 

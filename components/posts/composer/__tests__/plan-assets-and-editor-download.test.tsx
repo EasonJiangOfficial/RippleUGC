@@ -538,10 +538,18 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
     expect(screen.queryByTestId("editor-assets-load")).toBeNull();
   });
 
-  it("mints links ON PRESS, not with the queue", async () => {
-    // Every URL is a five-minute bearer token. Pre-minting them for every
-    // claimed job on every page load hands out live capabilities nobody asked
-    // for, and they expire before the editor clicks.
+  it("lists the files WHEN THE JOB IS OPENED, with no press, and still not with the queue", async () => {
+    // ⚠️ RE-EXPRESSED, NOT WEAKENED, 2026-08-27. This test used to assert the
+    // opposite ("mints links ON PRESS"), because the panel rendered
+    // `THE CREATOR'S MATERIAL · 4 FILES` and a `Get files` button and nothing
+    // else. Owner: *"it should allow me to see all the files"*, *"instead of
+    // just listing 4 files"*, *"it reveals it after I hit download ... this
+    // should just be the default state"*.
+    //
+    // The HALF THAT MATTERED SURVIVES INTACT and is still asserted below:
+    // nothing is fetched for the QUEUE. Pre-minting capabilities for every
+    // claimed job on every page load is the thing the old test was really
+    // protecting, and opening one job does not do that.
     const user = userEvent.setup();
     const onLoadAssets = vi.fn(async () => BUNDLE);
     render(
@@ -551,16 +559,25 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
       />,
     );
 
+    // Still nothing on the LIST: the slideout is not mounted yet.
     expect(onLoadAssets).not.toHaveBeenCalled();
     expect(screen.queryByTestId("editor-asset-download")).toBeNull();
 
+    // Opening the job is the ONLY act required. No second press.
     await openJob(user);
-    await user.click(screen.getByTestId("editor-assets-load"));
     await waitFor(() => expect(onLoadAssets).toHaveBeenCalledWith("er_1"));
+    expect(screen.queryByTestId("editor-assets-load")).toBeNull();
 
     const links = await screen.findAllByTestId("editor-asset-download");
     expect(links).toHaveLength(2);
-    expect(links[0]!.getAttribute("href")).toBe("https://signed/b-roll.mp4");
+    // ⚠️ THE HREF IS OUR OWN ROUTE, NOT THE PRESIGNED S3 URL. The listing's
+    // signatures die in 5 minutes and the editor is EXPECTED to sit here
+    // longer than that reading the brief, so a link built from them would be
+    // dead exactly when it is used. This route re-signs per press.
+    expect(links[0]!.getAttribute("href")).toBe(
+      "/api/editor/requests/er_1/assets?download=a1",
+    );
+    expect(links[0]!.getAttribute("href")).not.toContain("https://signed/");
     // The browser saves it under the creator's own filename.
     expect(links[0]!.getAttribute("download")).toBe("b-roll.mp4");
   });
@@ -574,7 +591,6 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
       />,
     );
     await openJob(user);
-    await user.click(screen.getByTestId("editor-assets-load"));
     await screen.findAllByTestId("editor-asset-row");
 
     expect(screen.getByText("whoosh.wav")).toBeTruthy();
@@ -583,7 +599,7 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
     expect(screen.getByText("5 MB")).toBeTruthy();
   });
 
-  it("offers ONE 'download all' action and states the expiry", async () => {
+  it("offers ONE 'download all' action, pointed at the re-signing route, and NO expiry notice", async () => {
     const user = userEvent.setup();
     render(
       <EditorClaimedJobsPanel
@@ -592,13 +608,19 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
       />,
     );
     await openJob(user);
-    await user.click(screen.getByTestId("editor-assets-load"));
 
     const all = await screen.findByTestId("editor-assets-download-all");
     expect(all.textContent).toContain("Download all 2");
-    // A link that quietly stops working reads as broken; saying so reads as a
-    // deliberate protection.
-    expect(screen.getByText(/Links expire in 5 min/i)).toBeTruthy();
+    // ⚠️ RE-EXPRESSED, NOT WEAKENED, 2026-08-27. The old assertion demanded
+    // the panel SAY "Links expire in 5 min". That sentence was honest when the
+    // hrefs were 5-minute presigned URLs minted on press. They are now our own
+    // route, which re-signs on each press and never expires, so the notice
+    // would describe our plumbing rather than anything the editor can
+    // experience. The invariant flips WITH the behaviour, and is still pinned.
+    expect(all.getAttribute("href")).toBe(
+      "/api/editor/requests/er_1/assets?download=a1",
+    );
+    expect(screen.queryByText(/Links expire/i)).toBeNull();
   });
 
   it("keeps the good files downloadable when ONE cannot be signed", async () => {
@@ -617,7 +639,6 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
       />,
     );
     await openJob(user);
-    await user.click(screen.getByTestId("editor-assets-load"));
 
     expect(await screen.findAllByTestId("editor-asset-download")).toHaveLength(1);
     expect(screen.getByTestId("editor-asset-unavailable")).toBeTruthy();
@@ -651,7 +672,7 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
     render(
       <EditorClaimedJobsPanel
         rows={[editorRow({ notes: "Punchy first 3s.\nNo music." })]}
-        onLoadAssets={vi.fn()}
+        onLoadAssets={vi.fn(async () => BUNDLE)}
       />,
     );
     await openJob(userEvent.setup());
@@ -664,7 +685,7 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
     render(
       <EditorClaimedJobsPanel
         rows={[editorRow({ notes: null })]}
-        onLoadAssets={vi.fn()}
+        onLoadAssets={vi.fn(async () => BUNDLE)}
       />,
     );
     await openJob(userEvent.setup());
@@ -703,7 +724,7 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
     render(
       <EditorClaimedJobsPanel
         rows={[editorRow({ notes })]}
-        onLoadAssets={vi.fn()}
+        onLoadAssets={vi.fn(async () => BUNDLE)}
       />,
     );
     await openJob(userEvent.setup());
@@ -721,7 +742,6 @@ describe("the editor downloads the material ONLY once they hold the job", () => 
       />,
     );
     await openJob(user);
-    await user.click(screen.getByTestId("editor-assets-load"));
     expect(await screen.findByText(/aren't available to you/i)).toBeTruthy();
     expect(screen.queryByTestId("editor-asset-download")).toBeNull();
   });

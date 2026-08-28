@@ -129,6 +129,35 @@ describe("the happy path", () => {
     // its own; the URL it is embedded in dies in five minutes.
   });
 
+  it("signs as an ATTACHMENT under the creator's filename, so the browser SAVES instead of opening a tab", async () => {
+    // Owner, 2026-08-27: *"also the download all link doesnt work"*.
+    //
+    // `<a download>` is IGNORED on a cross-origin href, and a presigned S3 URL
+    // is always cross-origin. So the attribute alone did nothing: pressing a
+    // row opened the file in a tab, and "Download all" NAVIGATED THE PAGE AWAY
+    // to file 1, which tore down the handler that was still starting files
+    // 2..N. `Content-Disposition` is the only thing that can force a save, and
+    // it can only be attached HERE, at the point of signing.
+    seedRequest();
+    const res = await getEditRequestAssetBundle({
+      editRequestId: "er_1",
+      viewerUserId: HOLDER,
+      isStaff: false,
+    });
+    if (!res.ok) throw new Error("unreachable");
+    for (const call of createSignedDownloadUrl.mock.calls) {
+      // 3rd arg = attachmentFilename. The helper defaults to INLINE, which is
+      // right for avatars and players and wrong for exactly this caller.
+      expect(call[2]).toBeTruthy();
+      expect(typeof call[2]).toBe("string");
+    }
+    // And it is the asset's OWN name, not a generic one — the editor is
+    // pulling eight clips and needs to tell them apart on disk.
+    expect(
+      createSignedDownloadUrl.mock.calls.map((c: unknown[]) => c[2]),
+    ).toContain("b-roll.mp4");
+  });
+
   it("uses the SHORT ttl, not the storage helper's hour-long default", async () => {
     seedRequest();
     const res = await getEditRequestAssetBundle({

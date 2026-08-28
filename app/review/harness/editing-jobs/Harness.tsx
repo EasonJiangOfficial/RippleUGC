@@ -261,13 +261,125 @@ function Section({
   );
 }
 
+/**
+ * ═══ THE CREATOR'S MATERIAL, IN ITS THREE HONEST STATES ════════════════════
+ * `?case=assets&state=many|none|failed`, one row per load so the slideout that
+ * holds the panel can be opened and captured without three overlays stacking.
+ *
+ * It exists because the owner judged this panel BY EYE — it used to show only
+ * `THE CREATOR'S MATERIAL · 4 FILES` and a `Get files` button, and the list it
+ * already knew how to draw stayed hidden until pressed. `many` is the exact
+ * four-file shape from their screenshot; `failed` is the row that could not be
+ * signed and must SAY so rather than offer a dead link; `none` is the empty
+ * job. All three are reachable without seeding an account.
+ */
+const HARNESS_BUNDLE = {
+  editRequestId: "r4",
+  expiresInSeconds: 300,
+  assets: [
+    {
+      id: "a1",
+      kind: "VIDEO",
+      filename: "grind-shot-4k.mp4",
+      contentType: "video/mp4",
+      sizeBytes: 812_000_000,
+      url: "https://signed.example/grind-shot-4k.mp4",
+      unavailableReason: null,
+    },
+    {
+      id: "a2",
+      kind: "VIDEO",
+      filename: "pour-over-b-roll.mov",
+      contentType: "video/quicktime",
+      sizeBytes: 44_500_000,
+      url: "https://signed.example/pour-over-b-roll.mov",
+      unavailableReason: null,
+    },
+    {
+      id: "a3",
+      kind: "IMAGE",
+      filename: "packaging-flatlay.jpg",
+      contentType: "image/jpeg",
+      sizeBytes: 3_200_000,
+      url: "https://signed.example/packaging-flatlay.jpg",
+      unavailableReason: null,
+    },
+    {
+      id: "a4",
+      kind: "AUDIO",
+      filename: "whoosh-transition.wav",
+      contentType: "audio/wav",
+      sizeBytes: 240_000,
+      url: "https://signed.example/whoosh-transition.wav",
+      unavailableReason: null,
+    },
+  ],
+} as const;
+
+function assetsCaseFor(state: string) {
+  if (state === "none") {
+    return {
+      row: { ...MY_CLAIMED[0]!, assetCount: 0 },
+      onLoadAssets: undefined,
+    };
+  }
+  if (state === "failed") {
+    return {
+      row: { ...MY_CLAIMED[0]!, assetCount: 4 },
+      onLoadAssets: async () => ({
+        ...HARNESS_BUNDLE,
+        assets: [
+          HARNESS_BUNDLE.assets[0]!,
+          {
+            ...HARNESS_BUNDLE.assets[1]!,
+            url: null,
+            unavailableReason: "SIGN_FAILED" as const,
+          },
+          HARNESS_BUNDLE.assets[2]!,
+          {
+            ...HARNESS_BUNDLE.assets[3]!,
+            url: null,
+            unavailableReason: "BAD_PATH" as const,
+          },
+        ],
+      }),
+    };
+  }
+  return {
+    row: { ...MY_CLAIMED[0]!, assetCount: 4 },
+    onLoadAssets: async () => HARNESS_BUNDLE,
+  };
+}
+
 export function EditingJobsHarness({
   variant = "compare",
+  state,
   dark = false,
 }: {
   variant?: string;
+  /** `?state=` — which of the asset panel's three states to draw. */
+  state?: string;
   dark?: boolean;
 }) {
+  if (variant === "assets") {
+    const { row, onLoadAssets } = assetsCaseFor(state ?? "many");
+    return (
+      <div className={dark ? "dark" : undefined}>
+        <div className="mx-auto w-full max-w-5xl bg-[var(--background)] px-4 py-8">
+          <p className="mb-4 font-mono text-micro uppercase text-themed-muted">
+            DEMO DATA · case=assets · state={state ?? "many"} ·{" "}
+            {dark ? "dark" : "light"}
+          </p>
+          <EditorClaimedJobsPanel
+            rows={[row]}
+            onLoadAssets={onLoadAssets as never}
+            now={NOW}
+          />
+        </div>
+      </div>
+    );
+  }
+
   if (variant === "long" || variant === "empty") {
     return (
       <div className={dark ? "dark" : undefined}>

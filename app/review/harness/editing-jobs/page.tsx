@@ -15,6 +15,9 @@ import { EditingJobsHarness } from "./Harness";
  *               picturing (2026-08-27: *"more and more jobs it'll just be a
  *               bigg que stacked on top of eachother"*). Default: the nine-row
  *               two-viewer comparison plus the loading/empty/error states.
+ * `?case=assets&state=many|none|failed`
+ *               THE CREATOR'S MATERIAL panel inside the job slideout, in its
+ *               three honest states. The owner judged this one by eye.
  * `?theme=dark` applies `.dark` SERVER-SIDE. A post-load `classList.add("dark")`
  *               is reverted on boot and the "dark" capture comes out light.
  */
@@ -29,6 +32,7 @@ export default async function EditingJobsHarnessPage({
   return (
     <EditingJobsHarness
       variant={one(params?.case) ?? "compare"}
+      state={one(params?.state)}
       dark={one(params?.theme) === "dark"}
     />
   );
