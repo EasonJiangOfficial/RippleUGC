@@ -240,7 +240,8 @@ export async function middleware(req: NextRequest) {
   // because it is not a creator route: an UNFLAGGED editor needs it, and it is
   // needed by every confined role, not only dual-account ones.
   //
-  // ⚠️ EXACTLY TWO ROUTES, MATCHED WHOLE, GET ONLY. Deliberately NOT a
+  // ⚠️ EXACTLY TWO ROUTES HERE, MATCHED WHOLE, GET ONLY (a third, the status
+  // read + undo, is added by the 2026-08-28 block below). Deliberately NOT a
   // `/api/oauth/discord` prefix: the SIBLING route `/api/oauth/discord`
   // (+ `/callback`) is the BRAND BOT-INSTALL flow (`scope=bot`), which installs
   // the bot into a guild and stores a brand-scoped integration. That must stay
@@ -254,10 +255,48 @@ export async function middleware(req: NextRequest) {
   // throwaway `identify` token, and writes `discordUserId`/`discordLinkedAt` on
   // that same row. No org context, no brand authority, no other user's data,
   // and no token is persisted.
+  // ── AND THE THIRD ROUTE THE SAME LINK NEEDS (2026-08-28) ───────────────────
+  //
+  // Owner, signed in as an editor: *"I'm pretty sure the local editor account
+  // is not connected to the discord. Why is there no discord connection
+  // thing?"* They were right that they were not connected — and NOT CONNECTED
+  // WAS BEING DRAWN AS A FAILURE. components/editor/EditorSettingsView.tsx
+  // mounts `DiscordConnectionCard` on /editor/settings, that card reads
+  // `GET /api/discord/link` before it can pick a state, and only that read was
+  // still walled. So the two routes above already let an editor START and
+  // FINISH the link, while the card in front of them could never say so: the
+  // 403 landed in its `loadFailed` branch and it rendered "We could not read
+  // your Discord connection just now" with a Try again button that re-failed
+  // forever. The Connect button was never reachable.
+  //
+  // ⚠️ THIS SUPERSEDES the earlier claim (in the test that guards this block)
+  // that "an editor reads their Discord state through /api/editor/onboarding".
+  // That was true of the ROADMAP STEP and is still true of it, but it was never
+  // true of this card, which is the only UI a person can connect from. A state
+  // read that no UI performs is not a substitute for the one the UI performs.
+  //
+  // DELETE is admitted with GET, deliberately and as one unit. Opening only the
+  // read would leave an editor able to link the WRONG Discord account and never
+  // undo it — `User.discordUserId` is @unique, so that mis-link would also
+  // strand the RIGHT Discord account forever (see the route's own docblock).
+  // A card with a live Connect button and a dead Disconnect button is a worse
+  // dead end than the one being fixed, not a smaller one.
+  //
+  // Safe for the same reason the two above are: `/api/discord/link` reads NO id
+  // from the request. Both verbs key on `requireSession().userId` and touch
+  // `where: { id: userId }` only — no org, no brand, no plan authority, no
+  // other user's row, and no token returned or stored. DELETE additionally
+  // requires an explicit `{ confirm: "DISCONNECT" }` body.
+  //
+  // ⚠️ STILL WHOLE-PATH, AND THE FENCE DOES NOT MOVE. `/api/oauth/discord`
+  // (+ `/callback`) — the BRAND BOT-INSTALL flow, `scope=bot` — stays 403'd,
+  // and so does anything deeper than these three exact paths.
   const isDiscordLinkSurface =
-    req.method === "GET" &&
-    (pathname === "/api/oauth/discord/link" ||
-      pathname === "/api/oauth/discord/link/callback");
+    (req.method === "GET" &&
+      (pathname === "/api/oauth/discord/link" ||
+        pathname === "/api/oauth/discord/link/callback")) ||
+    ((req.method === "GET" || req.method === "DELETE") &&
+      pathname === "/api/discord/link");
 
   // ── The REFERENCE VIDEO an editor is being asked to edit (2026-08-27) ──────
   //
@@ -943,7 +982,17 @@ export const config = {
      * - _next/image (image optimization)
      * - favicon.ico, icon.png (browser icons)
      * - public assets
+     *
+     * ⚠️ FONT EXTENSIONS ARE IN THE EXCLUSION FOR A REASON. Without them this
+     * matcher runs the full auth/confinement chain on `/fonts/*.woff2`, and
+     * the editor-confinement rule 307s the request to an HTML page. The
+     * browser then reports "Failed to decode downloaded font" — a message
+     * that names the font and says nothing about middleware, so it reads as a
+     * corrupt file. Caught with the Urdu Nastaliq face (app/globals.css):
+     * `curl` fetched it 200 while the real page got a 307, because the
+     * redirect is cookie-dependent. A static font in /public is never a
+     * protected resource.
      */
-    "/((?!_next/static|_next/image|favicon\\.ico|icon\\.png|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!_next/static|_next/image|favicon\\.ico|icon\\.png|.*\\.(?:svg|png|jpg|jpeg|gif|webp|woff2?|ttf|otf|eot)$).*)",
   ],
 };

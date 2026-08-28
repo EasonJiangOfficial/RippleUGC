@@ -18,8 +18,30 @@
  * the property worth a guard: the fix must not be quietly reverted by someone
  * tidying the confinement block.
  *
+ * ═══ THE THIRD ROUTE, AND WHY THIS FILE'S OLD PREMISE WAS WRONG (2026-08-28) ═
+ * This file used to pin `/api/discord/link` (GET *and* DELETE) in STILL_DENIED
+ * on the stated ground that "an editor reads their Discord state through
+ * /api/editor/onboarding". That is true of the ROADMAP STEP and remains true of
+ * it — and it was never true of the CARD, which is the only UI anyone can
+ * actually connect from. components/editor/EditorSettingsView.tsx mounts
+ * `DiscordConnectionCard` on /editor/settings, and that card reads
+ * `GET /api/discord/link` before it can choose a state.
+ *
+ * So the confinement produced the exact inversion the card was written to
+ * avoid: the owner, signed in as an editor and genuinely NOT connected, got the
+ * `loadFailed` branch — "We could not read your Discord connection just now"
+ * plus a Try again button that re-failed forever — instead of a Connect button.
+ * NOT CONNECTED WAS BEING DRAWN AS A FAILURE, and the working Connect flow
+ * behind it was unreachable because the card never rendered its button.
+ *
+ * DELETE is admitted together with GET, on purpose. `User.discordUserId` is
+ * @unique, so an editor who links the WRONG Discord account with no undo also
+ * strands the RIGHT one permanently. A live Connect button beside a dead
+ * Disconnect button is a worse dead end than the one being fixed.
+ *
  * ═══ AND THE HALF THAT MUST NOT MOVE ═══════════════════════════════════════
- * The exemption is EXACTLY two paths, GET only. The sibling route
+ * The exemption is EXACTLY three paths, matched WHOLE: the two OAuth routes,
+ * GET only, and `/api/discord/link`, GET or DELETE only. The sibling route
  * `/api/oauth/discord` (+ `/callback`) is the BRAND BOT-INSTALL flow
  * (`scope=bot`) and must stay 403'd for a confined editor, so the "still
  * denied" half below is the more important half of this file: it is what
@@ -56,6 +78,12 @@ const LINK_ROUTES = [
 ];
 
 /**
+ * The status read + undo the card on /editor/settings actually uses. GET and
+ * DELETE, whole path, nothing else.
+ */
+const STATUS_ROUTE = "/api/discord/link";
+
+/**
  * Must STAY 403 for a confined editor/VA.
  *
  * `/api/oauth/discord` and `/api/oauth/discord/callback` are the BRAND
@@ -70,10 +98,14 @@ const STILL_DENIED: readonly { path: string; method: string }[] = [
   { path: "/api/oauth/discord/callback", method: "GET" },
   // Not a prefix sibling — a longer path under the exempt one must not inherit.
   { path: "/api/oauth/discord/link/callback/extra", method: "GET" },
-  // The link STATUS/DISCONNECT api is a different route and stays confined:
-  // an editor reads their Discord state through /api/editor/onboarding.
-  { path: "/api/discord/link", method: "GET" },
-  { path: "/api/discord/link", method: "DELETE" },
+  // The status route is exempt for GET/DELETE only (see STATUS_ROUTE below).
+  // Every other verb on it stays confined — the handler implements no others.
+  { path: "/api/discord/link", method: "POST" },
+  { path: "/api/discord/link", method: "PATCH" },
+  // Not a prefix sibling: nothing DEEPER than the exact status path inherits.
+  { path: "/api/discord/link/anything", method: "GET" },
+  // A DIFFERENT /api/discord route, and it stays closed — proof the status
+  // exemption is one whole path and not an `/api/discord` prefix.
   { path: "/api/discord/auto-edit-gate", method: "GET" },
   // Regression sample: the confinement itself is untouched.
   { path: "/api/brand/team", method: "GET" },
@@ -97,19 +129,41 @@ describe("a CONFINED editor can reach the Discord identity-link routes", () => {
     });
   }
 
+  it(`GET ${STATUS_ROUTE} is not 403'd — the card reads this BEFORE it can show Connect`, async () => {
+    // The owner's bug, at the edge: this read 403'ing is what made a NOT
+    // CONNECTED editor see "We could not read your Discord connection just now"
+    // instead of a Connect button.
+    mockGetToken.mockResolvedValue(EDITOR_TOKEN);
+    const res = await middleware(reqFor(STATUS_ROUTE));
+    expect(res?.status).not.toBe(403);
+    expect(res?.headers.get("location") ?? "").not.toContain("/editor");
+  });
+
+  it(`DELETE ${STATUS_ROUTE} is not 403'd — connect without undo is a new dead end`, async () => {
+    mockGetToken.mockResolvedValue(EDITOR_TOKEN);
+    const res = await middleware(reqFor(STATUS_ROUTE, "DELETE"));
+    expect(res?.status).not.toBe(403);
+  });
+
   it("an UNFLAGGED editor reaches them — this cannot depend on the dual-account opt-in", async () => {
     // The whole point: an editor who has never opted into a creator account is
     // the ordinary case, and they are the ones who need to be paid.
     mockGetToken.mockResolvedValue({ ...EDITOR_TOKEN, isCreatorEnabled: false });
-    for (const path of LINK_ROUTES) {
+    for (const path of [...LINK_ROUTES, STATUS_ROUTE]) {
       const res = await middleware(reqFor(path));
       expect(res?.status, path).not.toBe(403);
     }
+    // ...including the undo. An unflagged editor is the ordinary case, and the
+    // earlier attempt at this fix (lib/creator/api-prefixes.ts, reverted in
+    // 37cc0bce8) helped only `isCreatorEnabled` accounts — which is exactly
+    // why it did not fix the owner's session.
+    const del = await middleware(reqFor(STATUS_ROUTE, "DELETE"));
+    expect(del?.status).not.toBe(403);
   });
 });
 
-describe("a CONFINED VA can reach them too (same two routes, same argument)", () => {
-  for (const path of LINK_ROUTES) {
+describe("a CONFINED VA can reach them too (same three routes, same argument)", () => {
+  for (const path of [...LINK_ROUTES, STATUS_ROUTE]) {
     it(`GET ${path} is not 403'd and not bounced to /va`, async () => {
       mockGetToken.mockResolvedValue(VA_TOKEN);
       const res = await middleware(reqFor(path));
@@ -177,7 +231,7 @@ function expectApiRefused(status: number | undefined, path: string) {
   }
 }
 
-describe("THE EXEMPTION IS EXACTLY TWO GET ROUTES — everything else stays closed", () => {
+describe("THE EXEMPTION IS EXACTLY THREE WHOLE PATHS — everything else stays closed", () => {
   for (const token of [
     { name: "editor", value: EDITOR_TOKEN, home: "/editor" },
     { name: "VA", value: VA_TOKEN, home: "/va" },

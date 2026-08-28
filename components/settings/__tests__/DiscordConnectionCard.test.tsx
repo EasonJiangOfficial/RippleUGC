@@ -320,3 +320,110 @@ describe("DiscordConnectionCard behaviour", () => {
     expect(await screen.findByTestId("discord-load-failed")).toBeTruthy();
   });
 });
+
+/**
+ * THE EDITOR MOUNT, AND THE STATE THAT WAS BEING DRAWN AS A FAILURE.
+ *
+ * Owner, signed in as an editor: *"I'm pretty sure the local editor account is
+ * not connected to the discord. Why is there no discord connection thing?"*
+ * They were not connected — and NOT CONNECTED WAS RENDERING AS AN ERROR.
+ * `middleware.ts` confined the editor away from `GET /api/discord/link`, the
+ * card's 403 landed in `loadFailed`, and "We could not read your Discord
+ * connection just now" replaced the Connect button on every load.
+ *
+ * The edge half of that fix is pinned in
+ * `__tests__/middleware-discord-link-exemption.test.ts`. This half pins the
+ * card: on the EDITOR surface the three states stay DISTINCT, and the only one
+ * that may ever show the failure copy is a genuine failure.
+ */
+describe("the EDITOR mount keeps its three states distinct", () => {
+  const EDITOR_RETURN_TO = "/editor/settings";
+  const origLocation = window.location;
+
+  beforeEach(() => {
+    search = "";
+    replace.mockReset();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      writable: true,
+      value: { ...origLocation, href: "https://app.example.com/editor/settings" },
+    });
+  });
+  afterEach(() => {
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      writable: true,
+      value: origLocation,
+    });
+    vi.unstubAllGlobals();
+  });
+
+  it("NOT CONNECTED shows Connect — never the could-not-read copy", async () => {
+    // ⛔ THE OWNER'S ACTUAL COMPLAINT. This is the case that must never again
+    // render as an error.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          ({
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify(NOT_LINKED),
+          }) as unknown as Response,
+      ),
+    );
+    const { container } = render(
+      <DiscordConnectionCard returnTo={EDITOR_RETURN_TO} />,
+    );
+    expect(await screen.findByTestId("discord-connect-button")).toBeTruthy();
+    expect(screen.getByTestId("discord-not-connected")).toBeTruthy();
+    expect(screen.queryByTestId("discord-load-failed")).toBeNull();
+    expect(screen.queryByTestId("discord-loading")).toBeNull();
+    expect(container.textContent).not.toMatch(/could not read/i);
+  });
+
+  it("a GENUINE failure still shows the could-not-read state, with a retry", async () => {
+    // The failure branch is not being weakened — a real 503 from the route's
+    // own DB-blip path must still say so rather than inviting a second link.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          ({ ok: false, status: 503, text: async () => "" }) as unknown as Response,
+      ),
+    );
+    render(<DiscordConnectionCard returnTo={EDITOR_RETURN_TO} />);
+    expect(await screen.findByTestId("discord-load-failed")).toBeTruthy();
+    expect(screen.queryByTestId("discord-connect-button")).toBeNull();
+    expect(screen.queryByTestId("discord-not-connected")).toBeNull();
+  });
+
+  it("LOADING is its own state — an unsettled read is not a failure", async () => {
+    // A pending request must not borrow the failure copy either, or a slow
+    // network would reproduce the same false alarm.
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+    render(<DiscordConnectionCard returnTo={EDITOR_RETURN_TO} />);
+    expect(await screen.findByTestId("discord-loading")).toBeTruthy();
+    expect(screen.queryByTestId("discord-load-failed")).toBeNull();
+    expect(screen.queryByTestId("discord-connect-button")).toBeNull();
+  });
+
+  it("Connect returns to the EDITOR page, so the round-trip is not bounced", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          ({
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify(NOT_LINKED),
+          }) as unknown as Response,
+      ),
+    );
+    render(<DiscordConnectionCard returnTo={EDITOR_RETURN_TO} />);
+    await userEvent.click(await screen.findByTestId("discord-connect-button"));
+    expect(window.location.href).toBe(
+      "/api/oauth/discord/link?returnTo=%2Feditor%2Fsettings",
+    );
+  });
+});
