@@ -1,0 +1,119 @@
+/**
+ * THE INDONESIAN CATALOGUE (lib/i18n/id/**), checked against English.
+ *
+ * The four files are imported DIRECTLY rather than through `TRANSLATIONS`,
+ * because registration in lib/i18n/catalogue.ts is a separate, single-owner
+ * step: this suite has to pass before the locale is wired up, not after.
+ *
+ * ⚠️ WHY THERE IS NO "IS IT NON-LATIN?" CHECK HERE. The Hindi and Urdu
+ * catalogues can be proved translated by their script alone. Indonesian is
+ * written in the Latin alphabet and legitimately KEEPS English loanwords and
+ * brand names ("Dashboard", "Marketplace", "Discord", "PayPal", "MP4"), so a
+ * script test would either pass on untouched English or fail on correct
+ * Indonesian. The real proof is a differs-from-English assertion over a sample
+ * of whole SENTENCES, where a copied English string cannot hide.
+ *
+ * The expensive mistake this file exists to catch is a mistyped `{token}`:
+ * `interpolate()` leaves an unmatched token visibly in place, so `{coutn}`
+ * ships to a real editor's screen as literal braces. That is a SET comparison
+ * per key, below.
+ */
+import { describe, it, expect } from "vitest";
+import { en, NAMESPACE_NAMES, type NamespaceName } from "../en";
+import type { Namespace } from "../catalogue";
+import { workspace } from "../id/workspace";
+import { marketplace } from "../id/marketplace";
+import { earnings } from "../id/earnings";
+import { jobs } from "../id/jobs";
+
+const id: Record<NamespaceName, Namespace> = {
+  workspace,
+  marketplace,
+  earnings,
+  jobs,
+};
+
+/** Every distinct `{token}` in a string. The same regex `interpolate` uses. */
+function tokensOf(value: string): Set<string> {
+  return new Set(value.match(/\{(\w+)\}/g) ?? []);
+}
+
+/** The key count each namespace was translated at, as a regression floor. */
+const EXPECTED_KEYS: Record<NamespaceName, number> = {
+  workspace: 136,
+  marketplace: 104,
+  earnings: 88,
+  jobs: 74,
+};
+
+describe("the Indonesian catalogue", () => {
+  it("covers all four namespaces", () => {
+    expect(Object.keys(id).sort()).toEqual([...NAMESPACE_NAMES].sort());
+  });
+
+  for (const ns of NAMESPACE_NAMES) {
+    describe(ns, () => {
+      const english = en[ns] as Namespace;
+      const indonesian = id[ns];
+
+      it("invents no key English does not define", () => {
+        const unknown = Object.keys(indonesian).filter((k) => !(k in english));
+        expect(unknown).toEqual([]);
+      });
+
+      it("translates every English key, and only counts what is there", () => {
+        const missing = Object.keys(english).filter((k) => !(k in indonesian));
+        expect(missing).toEqual([]);
+        expect(Object.keys(indonesian)).toHaveLength(EXPECTED_KEYS[ns]);
+      });
+
+      it("⛔ carries EXACTLY the {tokens} of the English string, per key", () => {
+        // A SET comparison: word order around a token may change, which is the
+        // point of translating, but a renamed, translated or dropped token is a
+        // literal "{coutn}" on an editor's screen.
+        for (const [key, value] of Object.entries(indonesian)) {
+          expect(
+            [...tokensOf(value)].sort(),
+            `token mismatch in ${ns}.${key}`,
+          ).toEqual([...tokensOf(english[key])].sort());
+        }
+      });
+
+      it("has no empty value", () => {
+        // An empty translation falls through to English at runtime, silently.
+        for (const [key, value] of Object.entries(indonesian)) {
+          expect(value.trim(), `${ns}.${key} is blank`).not.toBe("");
+        }
+      });
+    });
+  }
+});
+
+describe("⛔ the strings are actually translated, not copied", () => {
+  // Full sentences, one per namespace surface, chosen because no correct
+  // Indonesian rendering of any of them is identical to the English. Short
+  // labels are deliberately NOT sampled: "Dashboard", "Discord" and "Marketplace"
+  // are correct Indonesian AND identical to English, so they prove nothing.
+  const SENTENCES: [NamespaceName, string][] = [
+    ["workspace", "become.approved.cta"],
+    ["workspace", "orgs.error.codeExpired"],
+    ["workspace", "onboarding.checklist.incomplete"],
+    ["marketplace", "board.description"],
+    ["marketplace", "claim.cta"],
+    ["marketplace", "issue.release.lede"],
+    ["earnings", "withdraw.notInstant"],
+    ["earnings", "payout.maskNote"],
+    ["earnings", "tax.why"],
+    ["jobs", "list.error.title"],
+    ["jobs", "view.empty.body"],
+    ["jobs", "alert.detail.race"],
+  ];
+
+  for (const [ns, key] of SENTENCES) {
+    it(`${ns}.${key} differs from the English`, () => {
+      const english = (en[ns] as Namespace)[key];
+      expect(english, `${ns}.${key} is missing from English`).toBeTruthy();
+      expect(id[ns][key]).not.toBe(english);
+    });
+  }
+});
