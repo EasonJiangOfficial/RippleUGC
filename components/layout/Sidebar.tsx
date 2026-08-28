@@ -73,6 +73,7 @@ import { JoinDiscordCard } from "@/components/layout/JoinDiscordCard";
 import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
 import {
   CREATOR_ROADMAP_PATH,
+  creatorRoadmapPutAway,
   navLockReason,
   type CreatorNavRules,
   type CreatorOnboardingStep,
@@ -699,6 +700,26 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     ...creatorCoreNavigation,
   ]
     .filter((item) => !item.proOnly || hasSoftwareFeatureAccess)
+    /* Onboarding, put away. Owner, 2026-08-28: *"there should be a button to
+       basically dismiss onboarding or something That gets rid of the page"* —
+       and the nav entry is half of "the page" going away.
+
+       ⚠️ `creatorRoadmapPutAway` IS A DISPLAY PREFERENCE, NOT PROGRESS. Its own
+       docblock says so: it reads `display.dismissed`, a stamp the creator set,
+       and it is explicitly not allowed to gate a route, unlock a feature or
+       decide a bounce. `applyOnboardingLock` below still runs on every other
+       row from the LIVE predicates, so a creator who dismisses this and then
+       disconnects every account keeps every lock they have earned — they are
+       simply not shown the checklist. `/roadmap` itself still resolves and
+       offers "Bring onboarding back", so this hides an entry, never a way in.
+
+       Deliberately AFTER the proOnly filter and BEFORE the lock maps: there is
+       no point computing a lock for a row that is not rendered. */
+    .filter(
+      (item) =>
+        item.href !== CREATOR_ROADMAP_PATH ||
+        !creatorRoadmapPutAway(creatorRoadmap),
+    )
     .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps, creatorRoadmap?.navRules))
     // Auto-editing's plan gate: LITE/FREE keep the row but it is greyed and
     // unclickable (owner 2026-08-17). A no-op for every other href.
