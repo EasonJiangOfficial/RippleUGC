@@ -250,7 +250,21 @@ function JobRow({
   const badge = jobBadge(row.state, viewer);
   const live = liveStateLine(row, viewer, now);
   const tint = TINT[jobTint(row, viewer, now)];
-  const sent = submittedLabel(row.submittedAt);
+  /**
+   * ⚠️ `editStartedAt`, NOT `submittedAt`. Owner, 2026-08-28, on a READY TO
+   * SEND row: the card printed a "Sent Aug 28" chip beside the words "Not sent
+   * yet". Both came from this component; only one could be true.
+   *
+   * `submittedAt` is `editStartedAt ?? scheduledAt` (built in
+   * EditingQueueView and in app/api/editor/jobs), and that fallback is
+   * deliberate and correct for the things that consume it as "when did this
+   * row appear" — the waiting maths and the sort. It is NOT a hand-off stamp,
+   * so labelling it "Sent" invented an event that had not happened.
+   *
+   * Reading the real stamp means the chip is simply absent until a job is
+   * actually handed over, which is what the row's own state already says.
+   */
+  const sent = submittedLabel(row.editStartedAt);
   const mine = needsViewer(row.state, viewer);
   const deadline = rowDeadline(row, now);
 

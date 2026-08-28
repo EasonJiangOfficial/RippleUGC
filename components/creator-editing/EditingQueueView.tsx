@@ -239,7 +239,22 @@ function toJobRow(row: EditingQueueRow): EditingJobRow {
     // The BRAND is the counterpart a creator recognises. Their editor is named
     // in the sentence under the row, so falling back to the editor keeps a
     // campaign-less draft from rendering an anonymous avatar.
-    counterpartName: row.campaignName ?? row.editorName,
+    /**
+     * ⚠️ THE POST, THEN THE DEAL — NEVER THE EDITOR. Owner, 2026-08-28, on a
+     * card whose title, picker and send button all read "afableogs": *"fix this
+     * ui"*.
+     *
+     * This fell back to `editorName` when a draft had no campaign, so the card
+     * was titled with the destination while the send control one line below
+     * named it twice more. Three copies of one word, and the row's actual
+     * subject — the post — demoted to grey subtitle.
+     *
+     * `rowLabel(row)` is the post's own name and is already computed for the
+     * headline below, so the title costs nothing new. The editor is not lost:
+     * the picker and the button both state it, and for a job already at an
+     * editor the sentence under the row says who has it.
+     */
+    counterpartName: row.campaignName ?? rowLabel(row),
     counterpartImage: row.campaignLogo,
     headline: rowLabel(row),
     clipCount: row.clipCount,
