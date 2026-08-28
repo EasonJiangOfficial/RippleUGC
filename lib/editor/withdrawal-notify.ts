@@ -190,6 +190,10 @@ export async function notifyOwnerOfWithdrawalRequest(
     adminRecipients().catch(() => [] as string[]),
     pingOwnerAboutWithdrawal({
       requestId: input.requestId,
+      // Owner, 2026-08-26: the ping lands in the editor's OWN provisioned
+      // channel unless DISCORD_OWNER_ALERT_CHANNEL_ID overrides it, so the
+      // destination is resolved from this id.
+      editorUserId: input.editorUserId,
       editorName: input.editorName,
       editorEmail: input.editorEmail,
       paypalEmail,
