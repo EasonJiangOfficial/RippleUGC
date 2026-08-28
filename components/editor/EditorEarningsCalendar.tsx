@@ -29,8 +29,10 @@ import {
   buildEditorEarningsCalendar,
   type EditorCalendarJob,
 } from "@/lib/editor/earnings-calendar";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 export function EditorEarningsCalendar() {
+  const t = useEditorT("earnings");
   const [month, setMonth] = useState(() => localMonthKey());
   const [model, setModel] = useState<EarningsCalendarModel | null>(null);
   const [loadedMonth, setLoadedMonth] = useState<string | null>(null);
@@ -41,7 +43,7 @@ export function EditorEarningsCalendar() {
     let cancelled = false;
     fetch(`/api/editor/earnings/calendar?month=${month}`, { cache: "no-store" })
       .then((res) => {
-        if (!res.ok) throw new Error("Could not load your earnings calendar");
+        if (!res.ok) throw new Error(t("calendar.loadFailed"));
         return res.json() as Promise<{ jobs?: EditorCalendarJob[] }>;
       })
       .then((data) => {
@@ -57,13 +59,13 @@ export function EditorEarningsCalendar() {
         setError(
           err instanceof Error
             ? err.message
-            : "Could not load your earnings calendar",
+            : t("calendar.loadFailed"),
         );
       });
     return () => {
       cancelled = true;
     };
-  }, [month]);
+  }, [month, t]);
 
   if (error) {
     return (
@@ -78,7 +80,7 @@ export function EditorEarningsCalendar() {
       <Card
         className="skeleton-shimmer h-[28rem]"
         aria-busy="true"
-        aria-label="Loading earnings calendar"
+        aria-label={t("calendar.loading")}
       />
     );
   }

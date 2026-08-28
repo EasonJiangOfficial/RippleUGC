@@ -55,6 +55,7 @@
  */
 import { AlertTriangle, Clock } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 export type DeadlineUrgency = "unknown" | "ok" | "warn" | "danger";
 
@@ -115,18 +116,29 @@ export function Countdown({
   remainingMs: number | null;
   kind: "claim" | "deliver";
 }) {
+  /**
+   * ⚠️ `formatDuration` STAYS ENGLISH, and its output is INTERPOLATED rather
+   * than concatenated. "4h 20m" is a compact unit notation, not prose, and the
+   * function is exported and shared with EditorMarketplaceBoard, so it has no
+   * hook to read a locale from. What moved is the SENTENCE around it, which is
+   * the half whose word order actually differs between these languages.
+   */
+  const t = useEditorT("jobs");
   const urgency = urgencyOf(remainingMs);
   const Icon = urgency === "danger" ? AlertTriangle : Clock;
   const label =
     remainingMs === null
       ? kind === "claim"
-        ? "Claim window unknown"
-        : "In progress"
+        ? t("countdown.claim.unknown")
+        : t("countdown.deliver.inProgress")
       : remainingMs <= 0
         ? kind === "claim"
-          ? "Claim window closed: this is about to expire"
-          : "Past due: this returns to the pool"
-        : `${formatDuration(remainingMs)} ${kind === "claim" ? "left to claim" : "to deliver"}`;
+          ? t("countdown.claim.closed")
+          : t("countdown.deliver.pastDue")
+        : t(
+            kind === "claim" ? "countdown.claim.left" : "countdown.deliver.left",
+            { duration: formatDuration(remainingMs) },
+          );
 
   return (
     <span

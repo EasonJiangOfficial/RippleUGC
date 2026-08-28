@@ -42,6 +42,7 @@ import {
   type EditorRequestPerformanceDto,
 } from "@/components/editor/EditorMarketplaceBoard";
 import { isUploadCancelled, xhrPut } from "@/lib/upload/multipart-upload";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 /**
  * ═══ ONE FETCH, TWO PAGES ══════════════════════════════════════════════════
@@ -65,6 +66,10 @@ import { isUploadCancelled, xhrPut } from "@/lib/upload/multipart-upload";
  * once. One source, two honestly different numbers.
  */
 export function useEditorRequests() {
+  // The transport speaks to the editor too: every failure below is a sentence
+  // they read. `useEditorT` is memoised on the locale, so the callbacks that
+  // list it as a dependency are as stable as they were before.
+  const t = useEditorT("marketplace");
   const [queue, setQueue] = useState<EditorMarketplaceQueueDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -73,17 +78,17 @@ export function useEditorRequests() {
     try {
       const res = await fetch("/api/editor/requests", { cache: "no-store" });
       if (!res.ok) {
-        setLoadError("Could not load the marketplace. Try again in a moment.");
+        setLoadError(t("view.loadFailed"));
         return;
       }
       setQueue((await res.json()) as EditorMarketplaceQueueDto);
       setLoadError(null);
     } catch {
-      setLoadError("Could not load the marketplace. Try again in a moment.");
+      setLoadError(t("view.loadFailed"));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void load();
@@ -122,9 +127,9 @@ export function useEditorRequests() {
         maxActiveClaims: data?.maxActiveClaims,
       };
     } catch {
-      return { ok: false, error: "Network error. Please try again." };
+      return { ok: false, error: t("view.networkError") };
     }
-  }, []);
+  }, [t]);
 
   const onDeliver = useCallback(
     async (
@@ -151,7 +156,7 @@ export function useEditorRequests() {
           return {
             ok: false,
             status: presign.status,
-            error: data?.error ?? "Could not prepare the upload.",
+            error: data?.error ?? t("view.presignFailed"),
           };
         }
         const target = (await presign.json()) as {
@@ -195,7 +200,7 @@ export function useEditorRequests() {
           // it is reported as a machine-readable reason (never as prose the
           // board would have to parse) and the board renders it neutrally.
           if (isUploadCancelled(err)) return { ok: false, reason: "CANCELLED" };
-          return { ok: false, error: "The upload did not complete. Try again." };
+          return { ok: false, error: t("view.uploadFailed") };
         }
 
         // ── 3. Only now is the job marked delivered. ────────────────────────
@@ -211,13 +216,13 @@ export function useEditorRequests() {
         return {
           ok: false,
           status: deliver.status,
-          error: data?.error ?? "Could not deliver this job.",
+          error: data?.error ?? t("deliver.failed"),
         };
       } catch {
-        return { ok: false, error: "Network error. Please try again." };
+        return { ok: false, error: t("view.networkError") };
       }
     },
-    [],
+    [t],
   );
 
   /**

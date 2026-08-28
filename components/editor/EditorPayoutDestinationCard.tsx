@@ -21,6 +21,7 @@
 import { useState } from "react";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 export function EditorPayoutDestinationCard({
   masked,
@@ -32,6 +33,7 @@ export function EditorPayoutDestinationCard({
   onChanged: () => Promise<void>;
   onBanner: (message: string) => void;
 }) {
+  const t = useEditorT("earnings");
   const [editing, setEditing] = useState(false);
   const [emailInput, setEmailInput] = useState("");
   const [saving, setSaving] = useState(false);
@@ -48,15 +50,20 @@ export function EditorPayoutDestinationCard({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        onBanner(`Error: ${data.error ?? "Could not save that address"}`);
+        // ⚠️ `Error: ` IS THE COLOUR MARKER, NOT COPY — EditorEarningsView
+        // paints the banner by `startsWith("Error")`, and what follows is the
+        // server's own English sentence. Only the fallback is translated.
+        onBanner(`Error: ${data.error ?? t("payout.error.saveFailed")}`);
         return;
       }
-      onBanner(`Saved. Payments will be sent to ${data.paypalEmailMasked}.`);
+      onBanner(
+        t("payout.banner.saved", { masked: data.paypalEmailMasked }),
+      );
       setEditing(false);
       setEmailInput("");
       await onChanged();
     } catch {
-      onBanner("Error: network problem, nothing was saved.");
+      onBanner(`Error: ${t("payout.error.network")}`);
     } finally {
       setSaving(false);
     }
@@ -64,7 +71,7 @@ export function EditorPayoutDestinationCard({
 
   return (
     <Card className="p-5 space-y-3">
-      <h2 className="text-lg font-semibold text-themed">Where you get paid</h2>
+      <h2 className="text-lg font-semibold text-themed">{t("payout.title")}</h2>
       {masked && !editing ? (
         <div className="flex flex-wrap items-center gap-3">
           <span className="rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-1.5 text-sm text-themed">
@@ -78,7 +85,7 @@ export function EditorPayoutDestinationCard({
             }}
             className="rounded-lg border border-themed px-3 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:text-themed"
           >
-            Change
+            {t("payout.change")}
           </button>
         </div>
       ) : (
@@ -88,7 +95,7 @@ export function EditorPayoutDestinationCard({
               htmlFor="editor-paypal-email"
               className="mb-1 block text-xs font-medium text-themed-muted"
             >
-              Your PayPal email
+              {t("payout.email.label")}
             </label>
             <input
               id="editor-paypal-email"
@@ -106,9 +113,15 @@ export function EditorPayoutDestinationCard({
             className="inline-flex h-10 items-center gap-1.5 rounded-lg glass-button-primary px-4 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
           >
             {saving && (
-              <RippleLoader variant="inline" hideLabel color="current" label="Saving" size={14} />
+              <RippleLoader
+                variant="inline"
+                hideLabel
+                color="current"
+                label={t("payout.saving")}
+                size={14}
+              />
             )}
-            Save
+            {t("payout.save")}
           </button>
           {masked && (
             <button
@@ -116,7 +129,7 @@ export function EditorPayoutDestinationCard({
               onClick={() => setEditing(false)}
               className="h-10 rounded-lg border border-themed px-3 text-sm font-medium text-themed-muted"
             >
-              Cancel
+              {t("payout.cancel")}
             </button>
           )}
         </form>
@@ -127,8 +140,7 @@ export function EditorPayoutDestinationCard({
             own), and the typo warning is the only thing standing between an
             editor and paying a stranger. Only the "make sure it is the one you
             actually use" restatement went. */}
-        Always shown partly hidden, including to you. Payments are sent by hand,
-        so a typo means somebody else gets your money.
+        {t("payout.maskNote")}
       </p>
     </Card>
   );

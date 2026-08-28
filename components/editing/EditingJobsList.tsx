@@ -31,6 +31,7 @@ import { ReadOnlyPostDetail } from "@/components/posts/ReadOnlyPostDetail";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/shadcn/avatar";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Countdown } from "@/components/editor/JobCountdown";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import {
   DEFAULT_JOB_SORT,
   JOB_FILTERS,
@@ -125,6 +126,7 @@ function initialsOf(name: string | null): string {
  * spend spec §6 forbids.
  */
 function JobStepper({ state }: { state: EditingJobRow["state"] }) {
+  const t = useEditorT("jobs");
   const done = jobProgress(state);
   return (
     <div
@@ -132,7 +134,13 @@ function JobStepper({ state }: { state: EditingJobRow["state"] }) {
       aria-valuemin={0}
       aria-valuemax={JOB_STEP_TOTAL}
       aria-valuenow={done}
-      aria-label={`${jobStepLabel(state)}. Steps: ${JOB_STEP_NAMES.join(", ")}.`}
+      // The step name and the four step names come from lib/editing/jobs-list,
+      // which is shared with the creator surface and stays English; only the
+      // sentence that joins them is this group's to translate.
+      aria-label={t("list.stepper.aria", {
+        step: jobStepLabel(state),
+        steps: JOB_STEP_NAMES.join(", "),
+      })}
       title={`${jobStepLabel(state)}`}
       data-testid="job-progress"
       data-step={done}
@@ -238,6 +246,7 @@ function JobRow({
   /** Absent when the route could not project a detail for this row. */
   onOpen?: () => void;
 }) {
+  const t = useEditorT("jobs");
   const badge = jobBadge(row.state, viewer);
   const live = liveStateLine(row, viewer, now);
   const tint = TINT[jobTint(row, viewer, now)];
@@ -290,7 +299,9 @@ function JobRow({
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
             <span className="truncate text-body-sm font-medium text-themed">
               {row.counterpartName ??
-                (viewer === "CREATOR" ? "No campaign" : "Unknown client")}
+                (viewer === "CREATOR"
+                  ? t("list.row.noCampaign")
+                  : t("list.row.unknownClient"))}
             </span>
             <span
               data-testid="job-badge"
@@ -321,8 +332,19 @@ function JobRow({
                 the multi-file hand-off. Silence says that better. */}
             {row.clipCount + row.refCount > 0 ? (
               <span data-testid="job-asset-counts" className="text-mono-data text-themed-dim">
-                {row.clipCount} clip{row.clipCount === 1 ? "" : "s"} ·{" "}
-                {row.refCount} ref{row.refCount === 1 ? "" : "s"}
+                {/* ONE key per plural combination, not a suffixed "s": the
+                    plural of "clip" is a different word in these languages,
+                    not an English letter on the end. */}
+                {t(
+                  row.clipCount === 1
+                    ? row.refCount === 1
+                      ? "list.row.assets.oneClipOneRef"
+                      : "list.row.assets.oneClipManyRefs"
+                    : row.refCount === 1
+                      ? "list.row.assets.manyClipsOneRef"
+                      : "list.row.assets.manyClipsManyRefs",
+                  { clips: row.clipCount, refs: row.refCount },
+                )}
               </span>
             ) : null}
             {sent ? (
@@ -379,7 +401,7 @@ function JobRow({
         <Link
           href={row.href}
           data-testid="job-open"
-          aria-label={`Open ${row.headline}`}
+          aria-label={t("list.row.open.aria", { headline: row.headline })}
           className="relative z-10 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
         >
           <ChevronRight className="h-4 w-4" aria-hidden="true" />
@@ -399,7 +421,9 @@ function JobRow({
           data-testid="job-open-detail"
           className="absolute inset-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ring)]"
         >
-          <span className="sr-only">{`Show details for ${row.headline}`}</span>
+          <span className="sr-only">
+            {t("list.row.showDetails.aria", { headline: row.headline })}
+          </span>
         </button>
       ) : null}
     </li>
@@ -417,6 +441,7 @@ export function EditingJobsList({
   renderRowActions,
   assetsEndpoint,
 }: EditingJobsListProps) {
+  const t = useEditorT("jobs");
   const [filter, setFilter] = useState<JobFilter>("ALL");
   const [sort, setSort] = useState<JobSort>(DEFAULT_JOB_SORT);
   /**
@@ -467,7 +492,7 @@ export function EditingJobsList({
         className="rounded-xl border border-themed bg-[color-mix(in_srgb,var(--color-danger)_6%,var(--surface))] p-5 text-center"
       >
         <p className="text-body-sm font-medium text-[var(--color-danger)]">
-          We could not load your editing jobs.
+          {t("list.error.title")}
         </p>
         <p className="mt-1 text-caption text-themed-muted">{error}</p>
         {onRetry ? (
@@ -476,7 +501,7 @@ export function EditingJobsList({
             onClick={onRetry}
             className="mt-3 min-h-11 rounded-md border border-themed px-3 text-control font-medium text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] sm:min-h-8"
           >
-            Try again
+            {t("list.error.retry")}
           </button>
         ) : null}
       </div>
@@ -490,7 +515,7 @@ export function EditingJobsList({
         className="flex min-h-[30vh] flex-col items-center justify-center gap-3 rounded-xl border border-themed bg-[var(--surface)]"
       >
         <RippleLoader size={28} hideLabel />
-        <p className="text-caption text-themed-muted">Loading your jobs</p>
+        <p className="text-caption text-themed-muted">{t("list.loading")}</p>
       </div>
     );
   }
@@ -521,7 +546,7 @@ export function EditingJobsList({
       <div className="sticky top-0 z-10 -mx-1 flex flex-wrap items-center justify-between gap-2 bg-[var(--background)] px-1 py-2">
         <div
           role="tablist"
-          aria-label="Filter editing jobs"
+          aria-label={t("list.filters.aria")}
           data-testid="editing-jobs-filters"
           className="inline-flex flex-wrap rounded-md border border-themed bg-[var(--surface)] p-0.5"
         >
@@ -538,7 +563,7 @@ export function EditingJobsList({
         </div>
 
         <label className="flex items-center gap-2 text-caption text-themed-muted">
-          <span>Sort</span>
+          <span>{t("list.sort.label")}</span>
           <select
             data-testid="editing-jobs-sort"
             value={sort}
@@ -558,9 +583,19 @@ export function EditingJobsList({
         data-testid="editing-jobs-summary"
         className="mt-1 text-caption text-themed-muted"
       >
+        {/* The noun agrees with the total and the verb with `yours`, and
+            `yours` is never zero on this branch and never exceeds the total,
+            so three keys cover every sentence this line can produce. */}
         {yours === 0
-          ? "Nothing is waiting on you right now."
-          : `${yours} of ${rows.length} ${rows.length === 1 ? "job" : "jobs"} ${yours === 1 ? "is" : "are"} waiting on you.`}
+          ? t("list.summary.none")
+          : t(
+              rows.length === 1
+                ? "list.summary.singleJob"
+                : yours === 1
+                  ? "list.summary.oneOfMany"
+                  : "list.summary.manyOfMany",
+              { yours, total: rows.length },
+            )}
       </p>
 
       {visible.length === 0 ? (
@@ -568,7 +603,9 @@ export function EditingJobsList({
           data-testid="editing-jobs-filter-empty"
           className="mt-4 rounded-xl border border-themed bg-[var(--surface)] p-6 text-center text-caption text-themed-muted"
         >
-          Nothing under {JOB_FILTER_LABEL[filter].toLowerCase()}.
+          {t("list.filterEmpty", {
+            filter: JOB_FILTER_LABEL[filter].toLowerCase(),
+          })}
         </p>
       ) : (
         /* ═══ TWO COLUMNS FROM `xl` ═══════════════════════════════════════

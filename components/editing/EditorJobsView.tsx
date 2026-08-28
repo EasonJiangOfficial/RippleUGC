@@ -49,6 +49,7 @@ import { useEditorRequests } from "@/components/editor/EditorMarketplaceView";
 import type { EditingJobRow } from "@/lib/editing/jobs-list";
 import { useEditorOnboardingRoadmap } from "@/components/editor/useEditorOnboardingRoadmap";
 import { AutoEditGateNoticeBody } from "@/components/discord/AutoEditGateNotice";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 /**
  * THE DISCORD WARNING, ON THE PAGE THE EDITOR IS ON EVERY DAY.
@@ -72,6 +73,7 @@ import { AutoEditGateNoticeBody } from "@/components/discord/AutoEditGateNotice"
  * `app/editor/layout.tsx`'s lock.
  */
 function EditorDiscordWarning() {
+  const t = useEditorT("jobs");
   const { status, roadmap, refresh } = useEditorOnboardingRoadmap();
   if (status !== "ready" || roadmap === null) return null;
   const gate = roadmap.discord;
@@ -87,13 +89,17 @@ function EditorDiscordWarning() {
           a 302 to discord.com, which fetch() would follow into an opaque CORS
           failure. */}
       <AutoEditGateNoticeBody gate={gate} onRetry={refresh} className="border-0 bg-transparent p-0 shadow-none" />
+      {/* Two keys, because a <Link> sits inside the sentence and no
+          interpolation can carry a React node. "Discord" is a proper noun and
+          never moves; the full stop after the link stays structural JSX so it
+          is not underlined with the link text. */}
       <p className="mt-3 text-control text-themed-dim">
-        Payment requests and everything else run through Discord.{" "}
+        {t("view.discord.note")}{" "}
         <Link
           href="/editor/onboarding"
           className="font-medium text-[var(--link)] underline-offset-2 hover:underline"
         >
-          Finish your setup
+          {t("view.discord.cta")}
         </Link>
         .
       </p>
@@ -144,12 +150,17 @@ export function jobActionsFor(
   }
 }
 
-const ACTION_LABEL: Record<JobAction, string> = {
-  START: "Start editing",
-  PAUSE: "Pause",
-  RESUME: "Resume",
-  FINISH: "Finish",
-};
+/**
+ * CATALOGUE KEYS, not sentences: a module constant has no hook to read the
+ * editor's language from. `as const` keeps each value a literal type, which is
+ * what lets `t()` still refuse a key the English catalogue does not define.
+ */
+const ACTION_KEY = {
+  START: "view.action.start",
+  PAUSE: "view.action.pause",
+  RESUME: "view.action.resume",
+  FINISH: "view.action.finish",
+} as const satisfies Record<JobAction, string>;
 
 /**
  * FINISH is the one irreversible control here: it stamps the round, stops both
@@ -180,6 +191,7 @@ function RowActions({
   readonly row: EditingJobRow;
   readonly onDone: () => void;
 }) {
+  const t = useEditorT("jobs");
   const [busy, setBusy] = useState<JobAction | null>(null);
   // NOT a toast, on purpose: the failure is said on the row it belongs to,
   // which is also where the retry is.
@@ -210,8 +222,8 @@ function RowActions({
       if (!res.ok) {
         setFailed(
           res.status === 403
-            ? "This job is not assigned to you."
-            : "That did not go through. Try again.",
+            ? t("view.action.error.notYours")
+            : t("view.action.error.failed"),
         );
         return;
       }
@@ -220,7 +232,7 @@ function RowActions({
       // once and only the server knows the whole answer.
       onDone();
     } catch {
-      setFailed("Network error. Try again.");
+      setFailed(t("view.action.error.network"));
     } finally {
       setBusy(null);
     }
@@ -242,7 +254,7 @@ function RowActions({
               : "border border-themed text-themed hover:bg-[var(--surface-hover)]",
           ].join(" ")}
         >
-          {busy === action ? "Working" : ACTION_LABEL[action]}
+          {busy === action ? t("view.action.working") : t(ACTION_KEY[action])}
         </button>
       ))}
       {failed ? (
@@ -259,6 +271,7 @@ function RowActions({
 }
 
 export function EditorJobsView() {
+  const t = useEditorT("jobs");
   const [rows, setRows] = useState<readonly EditingJobRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -270,18 +283,20 @@ export function EditorJobsView() {
     }
     try {
       const res = await fetch("/api/editor/jobs");
-      if (!res.ok) throw new Error(`The server answered ${res.status}.`);
+      if (!res.ok) {
+        throw new Error(t("view.load.error.status", { status: res.status }));
+      }
       const body = (await res.json()) as { rows?: EditingJobRow[] };
       setRows(body.rows ?? []);
       if (mode === "refresh") setError(null);
     } catch (e) {
       if (mode === "initial") {
-        setError(e instanceof Error ? e.message : "Something went wrong.");
+        setError(e instanceof Error ? e.message : t("view.load.error.unknown"));
       }
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void load("initial");
@@ -329,14 +344,17 @@ export function EditorJobsView() {
           above the section headings that already show it. Owner, 2026-08-27:
           *"this is way too wordy no one is going to read this"*. */}
       <PageHeader
-        title="Jobs"
+        title={t("view.title")}
         actions={
           capacity ? (
             <span
               data-testid="editor-jobs-capacity"
               className="font-mono text-label uppercase tabular-nums text-themed-muted"
             >
-              {capacity.activeClaims} of {capacity.maxActiveClaims} active jobs
+              {t("view.capacity", {
+                active: capacity.activeClaims,
+                max: capacity.maxActiveClaims,
+              })}
             </span>
           ) : undefined
         }
@@ -344,7 +362,8 @@ export function EditorJobsView() {
 
       <section className="flex flex-col gap-3">
         <h2 className="font-mono text-label uppercase text-themed-muted">
-          Assigned jobs <span className="tabular-nums">({rows.length})</span>
+          {t("view.assigned.heading")}{" "}
+          <span className="tabular-nums">({rows.length})</span>
         </h2>
       <EditingJobsList
         viewer="EDITOR"
@@ -352,8 +371,8 @@ export function EditorJobsView() {
         loading={loading}
         error={error}
         onRetry={() => void load("initial")}
-        emptyTitle="No jobs yet"
-        emptyBody="Client work you are assigned lands here."
+        emptyTitle={t("view.empty.title")}
+        emptyBody={t("view.empty.body")}
         // The editor's own listing of the creator's hand-off files. The route
         // re-checks the assignment and is the authority.
         assetsEndpoint={(postId) =>

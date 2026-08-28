@@ -79,6 +79,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { gateActionHref } from "@/components/discord/AutoEditGateNotice";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import { EditorEarningsCalendar } from "./EditorEarningsCalendar";
 import { EditorPayoutDestinationCard } from "./EditorPayoutDestinationCard";
 import {
@@ -178,6 +179,7 @@ function credits(cents: number): string {
 }
 
 export function EditorEarningsView() {
+  const t = useEditorT("earnings");
   const [summary, setSummary] = useState<EditorWithdrawalSummaryDto | null>(null);
   const [tax, setTax] = useState<EditorTaxFormStatusDto | null>(null);
   const [loading, setLoading] = useState(true);
@@ -293,21 +295,25 @@ export function EditorEarningsView() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        showBanner(`Error: ${data.error ?? "Could not send that request"}`);
+        // ⚠️ `Error: ` IS THE COLOUR MARKER, NOT COPY — see `banner.startsWith`
+        // below. What follows it is the server's own English sentence; only the
+        // fallback is translated.
+        showBanner(`Error: ${data.error ?? t("withdraw.error.requestFailed")}`);
         await load();
         return;
       }
       // ⚠️ NOT "your money is on its way". Nothing has been sent.
       showBanner(
-        `Requested $${data.request.amountCredits}. Ripple has been asked to pay ` +
-          `you. You will be paid to ${data.request.paypalEmailMasked} by hand, ` +
-          `so it is not instant.`,
+        t("withdraw.banner.requested", {
+          amount: data.request.amountCredits,
+          masked: data.request.paypalEmailMasked,
+        }),
       );
       // Back to "the whole balance", which is now smaller by what was asked.
       setAmountInput(null);
       await load();
     } catch {
-      showBanner("Error: network problem, nothing was requested.");
+      showBanner(`Error: ${t("withdraw.error.network")}`);
     } finally {
       setRequesting(false);
     }
@@ -316,7 +322,11 @@ export function EditorEarningsView() {
   if (loading) {
     return (
       <div className="flex justify-center py-16">
-        <RippleLoader variant="inline" label="Loading your earnings" size={22} />
+        <RippleLoader
+          variant="inline"
+          label={t("withdraw.loading")}
+          size={22}
+        />
       </div>
     );
   }
@@ -324,9 +334,7 @@ export function EditorEarningsView() {
   if (!summary) {
     return (
       <Card className="p-6">
-        <p className="text-sm text-themed-muted">
-          Could not load your earnings. Refresh to try again.
-        </p>
+        <p className="text-sm text-themed-muted">{t("withdraw.loadFailed")}</p>
       </Card>
     );
   }
@@ -366,7 +374,7 @@ export function EditorEarningsView() {
         <Card className="p-5 space-y-3">
           <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
             <h2 className="text-lg font-semibold text-themed">
-              Available to withdraw
+              {t("withdraw.available.title")}
             </h2>
             {/* ⚠️ THE $10 FLOOR AND THE SHORTFALL SURVIVE THE TRIM. They are
                 the two facts that stop an editor pressing a button that
@@ -374,10 +382,13 @@ export function EditorEarningsView() {
                 — the credits rate is on the line directly below. */}
             <p className="text-xs text-themed-muted">
               {summary.shortfallCents > 0
-                ? `Minimum $${credits(summary.minimumCents)}. $${credits(
-                    summary.shortfallCents,
-                  )} more to go.`
-                : `Over the $${credits(summary.minimumCents)} minimum.`}
+                ? t("withdraw.minimum.shortfall", {
+                    minimum: credits(summary.minimumCents),
+                    shortfall: credits(summary.shortfallCents),
+                  })
+                : t("withdraw.minimum.met", {
+                    minimum: credits(summary.minimumCents),
+                  })}
             </p>
           </div>
 
@@ -387,7 +398,9 @@ export function EditorEarningsView() {
               ${summary.availableCredits}
             </p>
             <p className="text-sm text-themed-dim">
-              {summary.availableCredits} credits · 1 credit = $1.00
+              {t("withdraw.available.rate", {
+                credits: summary.availableCredits,
+              })}
             </p>
           </div>
 
@@ -447,14 +460,18 @@ export function EditorEarningsView() {
                   {summary.openRequest.statusLabel}
                 </span>
                 <p className="text-sm font-medium text-themed">
-                  You have asked for ${summary.openRequest.amountCredits}.
+                  {t("withdraw.open.asked", {
+                    amount: summary.openRequest.amountCredits,
+                  })}
                 </p>
               </div>
               <p className="mt-1 text-xs text-themed-dim">
-                Requested{" "}
-                {new Date(summary.openRequest.requestedAt).toLocaleDateString()}{" "}
-                · going to {summary.openRequest.paypalEmailMasked}. Paid by hand,
-                so it is not instant.
+                {t("withdraw.open.requestedOn", {
+                  date: new Date(
+                    summary.openRequest.requestedAt,
+                  ).toLocaleDateString(),
+                  masked: summary.openRequest.paypalEmailMasked,
+                })}
               </p>
               <p className="mt-1 text-xs text-themed-dim">
                 {/* The honest arithmetic: what is held back, and what is left.
@@ -463,10 +480,10 @@ export function EditorEarningsView() {
                     asserted verbatim by the component test, and they are what
                     stop an editor reading a smaller balance as money lost. Only
                     the trailing restatement was shortened. */}
-                ${summary.openRequest.amountCredits} of your balance is held, $
-                {summary.availableCredits} is available. You can only have one
-                request open at a time: once it is paid or cancelled you can ask
-                for the rest.
+                {t("withdraw.open.held", {
+                  held: summary.openRequest.amountCredits,
+                  available: summary.availableCredits,
+                })}
               </p>
             </div>
           ) : (
@@ -476,7 +493,7 @@ export function EditorEarningsView() {
                   htmlFor="editor-withdrawal-amount"
                   className="mb-1 block text-xs font-medium text-themed-muted"
                 >
-                  How much (credits)
+                  {t("withdraw.amount.label")}
                 </label>
                 {/* `inputMode="decimal"` gives a phone the right keypad without
                     making this a `type="number"`, whose browser-normalised value
@@ -499,12 +516,18 @@ export function EditorEarningsView() {
                 className="inline-flex h-10 items-center gap-1.5 rounded-lg glass-button-primary px-4 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {requesting && (
-                  <RippleLoader variant="inline" hideLabel color="current" label="Requesting" size={14} />
+                  <RippleLoader
+                    variant="inline"
+                    hideLabel
+                    color="current"
+                    label={t("withdraw.requesting")}
+                    size={14}
+                  />
                 )}
                 {/* The label FOLLOWS the input. A button that says one number
                     while the box says another is how somebody asks for the wrong
                     amount. */}
-                Request ${amount.trim() || "0.00"}
+                {t("withdraw.cta", { amount: amount.trim() || "0.00" })}
               </button>
               {/* The bounds and the precision, on the same line the input sits
                   on rather than a paragraph of its own. */}
@@ -516,8 +539,13 @@ export function EditorEarningsView() {
                     "$10.00 to $0.00" reads as a broken product; below the
                     minimum the only true statement is the floor itself. */}
                 {summary.shortfallCents > 0
-                  ? `At least $${credits(summary.minimumCents)} to request.`
-                  : `$${credits(summary.minimumCents)} to $${summary.availableCredits}, two decimals max.`}
+                  ? t("withdraw.amount.hint.floor", {
+                      minimum: credits(summary.minimumCents),
+                    })
+                  : t("withdraw.amount.hint.range", {
+                      minimum: credits(summary.minimumCents),
+                      available: summary.availableCredits,
+                    })}
               </p>
             </div>
           )}
@@ -526,8 +554,7 @@ export function EditorEarningsView() {
             {/* ⚠️ Say it plainly, and never trim this one away. An editor who
                 reads "withdraw" as "sending" will chase a payment that was
                 never scheduled. */}
-            Requesting does not send money. Someone pays your PayPal by hand and
-            marks it done.
+            {t("withdraw.notInstant")}
           </p>
         </Card>
 
@@ -561,11 +588,11 @@ export function EditorEarningsView() {
           (components/posts/BoostedMark.tsx), never colour alone: the word is
           the signal, colour is the reinforcement. */}
       <Card className="p-5 space-y-3">
-        <h2 className="text-lg font-semibold text-themed">Withdrawal history</h2>
+        <h2 className="text-lg font-semibold text-themed">
+          {t("history.title")}
+        </h2>
         {summary.history.length === 0 ? (
-          <p className="text-sm text-themed-muted">
-            No withdrawal requests yet.
-          </p>
+          <p className="text-sm text-themed-muted">{t("history.empty")}</p>
         ) : (
           <div className="space-y-3">
             {summary.history.map((row, i) => (
@@ -592,18 +619,30 @@ export function EditorEarningsView() {
                     />
                     {row.statusLabel}
                   </span>
+                  {/* ⚠️ ONE WHOLE SENTENCE PER OUTCOME, never a stem plus a
+                      glued-on tail: the date and the verb swap places in
+                      several of the languages this ships to, and a
+                      concatenation would freeze English word order. */}
                   <p className="text-xs text-themed-dim">
-                    Requested {new Date(row.requestedAt).toLocaleDateString()}
                     {row.status === "SETTLED" && row.settledAt
-                      ? ` · Paid by hand ${new Date(row.settledAt).toLocaleDateString()}`
-                      : ""}
-                    {row.status === "CANCELLED" && row.cancelledAt
-                      ? ` · Cancelled ${new Date(row.cancelledAt).toLocaleDateString()}`
-                      : ""}
+                      ? t("history.requestedAndPaid", {
+                          date: new Date(row.requestedAt).toLocaleDateString(),
+                          settled: new Date(row.settledAt).toLocaleDateString(),
+                        })
+                      : row.status === "CANCELLED" && row.cancelledAt
+                        ? t("history.requestedAndCancelled", {
+                            date: new Date(row.requestedAt).toLocaleDateString(),
+                            cancelled: new Date(
+                              row.cancelledAt,
+                            ).toLocaleDateString(),
+                          })
+                        : t("history.requestedOn", {
+                            date: new Date(row.requestedAt).toLocaleDateString(),
+                          })}
                   </p>
                   {row.status === "CANCELLED" && row.cancelReason && (
                     <p className="text-xs text-themed-dim">
-                      Reason: {row.cancelReason}
+                      {t("history.reason", { reason: row.cancelReason })}
                     </p>
                   )}
                 </div>
