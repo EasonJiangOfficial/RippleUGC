@@ -49,6 +49,7 @@ import { AutoEditGateNoticeBody } from "@/components/discord/AutoEditGateNotice"
 import { EditorPayoutDestinationCard } from "./EditorPayoutDestinationCard";
 import { EditorTaxFormCard, type EditorTaxFormStatusDto } from "./EditorTaxFormCard";
 import { useEditorOnboardingRoadmap } from "./useEditorOnboardingRoadmap";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 /** The subset of `EditorWithdrawalSummaryDto` this page's cards need. Not the
  *  whole DTO on purpose — this page never shows a balance or a withdraw form,
@@ -59,6 +60,7 @@ interface EditorPayoutSummaryForOnboarding {
 }
 
 export function EditorOnboardingView() {
+  const t = useEditorT("workspace");
   const { status, roadmap, refresh } = useEditorOnboardingRoadmap();
   const [payout, setPayout] = useState<EditorPayoutSummaryForOnboarding | null>(null);
   const [tax, setTax] = useState<EditorTaxFormStatusDto | null>(null);
@@ -82,13 +84,14 @@ export function EditorOnboardingView() {
         fetch("/api/editor/withdrawals", { cache: "no-store" }),
         fetch("/api/editor/tax-form", { cache: "no-store" }),
       ]);
-      const [w, t] = await Promise.all([
+      // `taxDto`, not `t`: `t` is the translator in this component's scope now.
+      const [w, taxDto] = await Promise.all([
         wRes.ok ? (wRes.json() as Promise<EditorPayoutSummaryForOnboarding>) : null,
         tRes.ok ? (tRes.json() as Promise<EditorTaxFormStatusDto>) : null,
       ]);
       if (isStale()) return;
       if (w) setPayout(w);
-      if (t) setTax(t);
+      if (taxDto) setTax(taxDto);
     } catch {
       // leave whatever was there (or the loading state) in place
     }
@@ -109,7 +112,11 @@ export function EditorOnboardingView() {
   if (status === "loading" || status === "idle") {
     return (
       <div className="flex justify-center py-16">
-        <RippleLoader variant="inline" label="Loading your onboarding checklist" size={22} />
+        <RippleLoader
+          variant="inline"
+          label={t("onboarding.loading")}
+          size={22}
+        />
       </div>
     );
   }
@@ -118,14 +125,14 @@ export function EditorOnboardingView() {
     return (
       <Card className="p-6">
         <p className="text-body-sm text-themed-muted">
-          Could not load your onboarding checklist. Refresh to try again.
+          {t("onboarding.error.body")}
         </p>
         <button
           type="button"
           onClick={refresh}
           className="mt-3 inline-flex h-9 items-center rounded-lg border border-themed px-3 text-control font-medium text-themed-muted transition-colors duration-state ease-state hover:text-themed"
         >
-          Try again
+          {t("onboarding.error.retry")}
         </button>
       </Card>
     );
@@ -148,7 +155,7 @@ export function EditorOnboardingView() {
             <MapIcon className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
             {/* h2: /editor/onboarding owns the page h1. */}
             <h2 className="truncate text-heading-3 text-themed">
-              Your checklist
+              {t("onboarding.checklist.title")}
             </h2>
           </div>
           <span
@@ -163,18 +170,21 @@ export function EditorOnboardingView() {
 
         {roadmap.complete ? (
           <p className="mt-4 text-body-sm font-medium text-[var(--color-success)]">
-            You&apos;re all set: you can claim jobs from the marketplace.
+            {t("onboarding.checklist.complete")}
           </p>
         ) : (
           <p className="mt-4 text-body-sm text-themed-muted">
-            Finish everything below before you can claim a job from the marketplace.
+            {t("onboarding.checklist.incomplete")}
           </p>
         )}
       </Card>
 
       {/* ── STEP 1: DISCORD ── */}
       <Card className="p-6 space-y-3" data-testid="editor-onboarding-step-discord">
-        <StepHeading title="Join the Ripple Discord" done={roadmap.discord.allowed} />
+        <StepHeading
+          title={t("onboarding.discord.title")}
+          done={roadmap.discord.allowed}
+        />
         {/* ⚠️ THE OUTCOME OF THE LINK THEY JUST FINISHED (2026-08-14).
             The OAuth callback lands an EDITOR here (it used to send everyone to
             /settings, which an editor is bounced off — see the callback's
@@ -192,8 +202,7 @@ export function EditorOnboardingView() {
         </Suspense>
         {roadmap.discord.allowed ? (
           <p className="text-body-sm text-themed-muted">
-            You&apos;re in the Ripple Discord. Your editor role and private
-            channel are set up.
+            {t("onboarding.discord.done")}
           </p>
         ) : (
           <AutoEditGateNoticeBody gate={roadmap.discord} onRetry={refresh} />

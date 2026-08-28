@@ -33,22 +33,42 @@ import { KeyRound } from "lucide-react";
 import { orgSeatCostsOutsideWorkCopy } from "@/lib/editor/outside-work";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Button } from "@/components/ui/Button";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
+import type { Translator } from "@/lib/i18n/catalogue";
 
-const JOIN_CODE_ERROR_MESSAGES: Record<string, string> = {
-  invalid_code: "That code isn't valid. Double-check it with your team.",
-  code_expired: "This code has expired — ask your team for a new one.",
-  code_revoked: "This code is no longer active — ask your team for a new one.",
-  code_exhausted: "This code has already reached its use limit.",
-  already_member: "You're already a member of that team.",
-  cross_org_staff_conflict:
-    "You already have a seat on another Ripple team and can hold only one editor workspace. Ask an admin to resolve your seats first.",
-};
+/**
+ * The server's machine-readable refusal code to the sentence the editor reads.
+ * A function, not an object literal, because the sentence now comes from the
+ * catalogue and so depends on the reader's language.
+ */
+function joinCodeErrorMessage(
+  t: Translator<"workspace">,
+  code: string,
+): string | undefined {
+  switch (code) {
+    case "invalid_code":
+      return t("orgs.error.invalidCode");
+    case "code_expired":
+      return t("orgs.error.codeExpired");
+    case "code_revoked":
+      return t("orgs.error.codeRevoked");
+    case "code_exhausted":
+      return t("orgs.error.codeExhausted");
+    case "already_member":
+      return t("orgs.error.alreadyMember");
+    case "cross_org_staff_conflict":
+      return t("orgs.error.crossOrgConflict");
+    default:
+      return undefined;
+  }
+}
 
 function JoinByCodeCard({
   onJoined,
 }: {
   onJoined: (orgName: string) => void;
 }) {
+  const t = useEditorT("workspace");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -76,17 +96,17 @@ function JoinByCodeCard({
           return;
         }
         setError(
-          (data?.error && JOIN_CODE_ERROR_MESSAGES[data.error]) ||
+          (data?.error && joinCodeErrorMessage(t, data.error)) ||
             data?.error ||
-            "Could not join with that code. Try again.",
+            t("orgs.error.joinFailed"),
         );
       } catch {
-        setError("Network error. Please try again.");
+        setError(t("orgs.error.network"));
       } finally {
         setBusy(false);
       }
     },
-    [code, busy, onJoined],
+    [code, busy, onJoined, t],
   );
 
   return (
@@ -96,9 +116,11 @@ function JoinByCodeCard({
           <KeyRound className="h-4 w-4 text-themed-dim" aria-hidden="true" />
         </div>
         <div className="min-w-0">
-          <h2 className="text-body font-medium text-themed">Have a team code?</h2>
+          <h2 className="text-body font-medium text-themed">
+            {t("orgs.code.title")}
+          </h2>
           <p className="mt-0.5 text-body-sm text-themed-muted">
-            Enter the code your brand or community gave you to join their team directly.
+            {t("orgs.code.subtitle")}
           </p>
         </div>
       </div>
@@ -107,7 +129,7 @@ function JoinByCodeCard({
         className="mt-4 flex flex-col gap-2 sm:flex-row"
       >
         <label htmlFor="editor-join-code" className="sr-only">
-          Team code
+          {t("orgs.code.label")}
         </label>
         <input
           id="editor-join-code"
@@ -142,7 +164,7 @@ function JoinByCodeCard({
               })
               .catch(() => setOutsideWorkWarning(null));
           }}
-          placeholder="Team code"
+          placeholder={t("orgs.code.label")}
           autoComplete="off"
           className="min-w-0 flex-1 border border-[var(--hairline)] bg-[var(--surface)] p-2.5 text-body-sm text-themed placeholder:text-themed-dim focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--focus)]"
         />
@@ -153,7 +175,7 @@ function JoinByCodeCard({
           disabled={busy || !code.trim()}
           className="shrink-0"
         >
-          Join
+          {t("orgs.code.submit")}
         </Button>
       </form>
       {outsideWorkWarning && (
@@ -165,19 +187,26 @@ function JoinByCodeCard({
 }
 
 export function EditorOrgsView() {
+  const t = useEditorT("workspace");
   const [joinedOrgName, setJoinedOrgName] = useState<string | null>(null);
+  // ⚠️ ASKED FOR WITHOUT VARS ON PURPOSE. The org name is a styled <span>, not
+  // plain text, so the sentence is split on its own token and the element is
+  // dropped into the seam. The translator still decides WHERE the name sits in
+  // their sentence, which an English-ordered concatenation would take away.
+  const [joinedBefore, joinedAfter] = t("orgs.joined").split("{name}");
 
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
       <PageHeader
-        title="Join a team"
-        description="Enter the team code your brand or community gave you to join their workspace."
+        title={t("orgs.title")}
+        description={t("orgs.description")}
       />
 
       {joinedOrgName && (
         <div className="border border-[var(--hairline)] bg-[var(--surface)] px-4 py-3 text-body-sm text-themed">
-          You&apos;ve joined <span className="font-medium">{joinedOrgName}</span>. Your
-          active workspace stays your original org unless an admin switches it.
+          {joinedBefore}
+          <span className="font-medium">{joinedOrgName}</span>
+          {joinedAfter}
         </div>
       )}
 

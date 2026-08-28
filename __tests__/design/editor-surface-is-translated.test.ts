@@ -1,0 +1,274 @@
+/**
+ * ⛔ THE EDITOR SURFACE RENDERS NO HARD-CODED ENGLISH.
+ *
+ * ═══ WHY THIS GUARD EXISTS ═════════════════════════════════════════════════
+ * The editor i18n catalogue (`lib/i18n/en/**`) was written first and the
+ * components were wired to it second, and for a while the second half simply
+ * did not happen: 402 English keys existed, all four locales translated all
+ * 402 of them, and only EIGHT of roughly twenty-five editor components ever
+ * called `useEditorT`. The catalogue was complete and the screen was still in
+ * English, which is the worst possible failure shape because every artefact a
+ * reviewer looks at (the key count, the four locale files, the passing
+ * catalogue tests) says the feature is finished.
+ *
+ * The owner found it by switching to Hindi and reading the page. That is not a
+ * regression test. This is.
+ *
+ * ═══ WHAT IT ASSERTS ═══════════════════════════════════════════════════════
+ * For every file on the editor surface: no string that a user READS is a
+ * literal in the component. It must come through `t(...)` from `useEditorT`.
+ *
+ * ═══ HOW IT DECIDES WHAT A USER READS ══════════════════════════════════════
+ * Parsed with the TypeScript compiler, not grepped, so "is this a comment?"
+ * and "is this JSX text?" are answered by the scanner. Deliberately the SAME
+ * three collection rules as `__tests__/copy/no-emdash-ui.test.ts`, because two
+ * guards over "user-visible copy" that disagree about what that means are two
+ * guards that each miss what the other catches:
+ *
+ *   • JSX text nodes                <p>Earnings calendar</p>
+ *   • user-visible JSX attributes   aria-label / title / placeholder / alt / …
+ *   • toast.* arguments             toast.error("Could not save")
+ *
+ * A literal passed to `t(...)` is a KEY, not copy, and is skipped: that is the
+ * whole point of the file. Same for `useEditorT("earnings")`.
+ *
+ * ═══ THE EXCEPTION MECHANISM, AND WHY IT IS A COMMENT AND NOT A LIST ═══════
+ * Some English on this surface is CORRECT English: brand names (Ripple,
+ * Discord, PayPal), container formats (MP4, PDF), and the identifiers of real
+ * IRS documents (W-9, W-8BEN) name things that exist in the world under those
+ * names in every language. Translating "W-9" makes the form unfindable.
+ *
+ * A frozen central allowlist keyed by string would work exactly once and then
+ * become a file that every future change has to fight. So an exception is
+ * annotated AT THE SITE with `i18n-exempt`, on the same line or the line
+ * above, and the reason is written next to it:
+ *
+ *     <span>W-9</span>{/* i18n-exempt: names a real IRS form *}{/*
+ *     // i18n-exempt: brand name
+ *     <p>Discord</p>
+ *
+ * The reviewer of the diff sees the exemption and its reason in the same hunk
+ * as the string. Nobody has to open this file to add one, and nobody can add
+ * one without saying why.
+ *
+ * `WORDLESS` below covers the enormous, boring case that needs no annotation
+ * at all: punctuation, separators, digits, glyphs. `·`, `/`, `%`, `$`, `to`
+ * are not sentences.
+ *
+ * ═══ WHAT IS OUT OF SCOPE, ON PURPOSE ══════════════════════════════════════
+ * See EXCLUDED. Three components live under `components/editor/` or
+ * `components/editing/` and are NOT editor surfaces: they render only on
+ * CREATOR or ADMIN screens, which sit outside `EditorLocaleProvider`, where
+ * `useEditorT` correctly falls back to English. Extracting them would move
+ * copy into a catalogue that nothing on their screens ever reads. The argument
+ * for each is written out in the catalogue docblocks (`lib/i18n/en/jobs.ts`
+ * and `lib/i18n/en/earnings.ts`); it is summarised per entry below so this
+ * file is readable on its own.
+ */
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join, relative, sep } from "node:path";
+import { describe, it, expect } from "vitest";
+import ts from "typescript";
+
+const ROOT = process.cwd();
+
+/**
+ * The roots that make up the editor surface. `app/editor/**` is the route
+ * group; the two component directories are what those routes mount.
+ */
+const SURFACE_ROOTS = ["app/editor", "components/editor", "components/editing"];
+
+/**
+ * ⛔ NOT EDITOR SURFACES, despite their directory. Each renders ONLY outside
+ * `EditorLocaleProvider`, so a key added for it would never resolve to
+ * anything but English anyway.
+ */
+const EXCLUDED = new Set([
+  // Mounted only by components/settings/CreatorSettingsSections.tsx: a CREATOR
+  // reading their own settings. Also read as SOURCE TEXT by
+  // __tests__/components/editor-controls-placement.guard.test.ts.
+  "components/editor/CreatorEditorRoster.tsx",
+  // No production mount at all. The only reference outside its own file and
+  // test is a comment in EditorMarketplaceBoard.tsx.
+  "components/editor/EscalationInbox.tsx",
+  // The CREATOR asking for an edit, not the editor doing one. Reached only
+  // through components/posts/PlannerSlideout.tsx.
+  "components/editing/PostEditRequestPanel.tsx",
+  // Mounted only by PostEditRequestPanel; its own docblock calls it "THE
+  // CREATOR'S LATE CHOICE".
+  "components/editing/LateChoiceCard.tsx",
+]);
+
+/** JSX attributes whose string value is rendered to, or read out to, a user. */
+const COPY_PROPS = new Set([
+  "title",
+  "label",
+  "placeholder",
+  "alt",
+  "aria-label",
+  "aria-description",
+  "description",
+  "sub",
+  "hint",
+  "note",
+  "body",
+  "caption",
+  "emptyText",
+  "actionLabel",
+  "subtitle",
+  "summary",
+  "helperText",
+  "tooltip",
+]);
+
+/**
+ * A string with no run of two or more Latin letters is not a sentence in any
+ * language: it is punctuation, a separator, a currency symbol, a number, or a
+ * glyph. These need no annotation because there is nothing to translate.
+ */
+const WORDLESS = (text: string) => !/[A-Za-z]{2}/.test(text);
+
+/** The annotation that makes a deliberate English string legal. */
+const EXEMPT = /i18n-exempt/;
+
+function walk(dir: string, out: string[] = []): string[] {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      // Tests assert English literals on purpose; they are not the surface.
+      if (entry.name === "__tests__") continue;
+      walk(full, out);
+      continue;
+    }
+    if (!/\.tsx?$/.test(entry.name)) continue;
+    if (/\.(test|spec)\.tsx?$/.test(entry.name)) continue;
+    const rel = relative(ROOT, full).split(sep).join("/");
+    if (EXCLUDED.has(rel)) continue;
+    out.push(rel);
+  }
+  return out;
+}
+
+function surfaceFiles(): string[] {
+  const out: string[] = [];
+  for (const root of SURFACE_ROOTS) {
+    const abs = join(ROOT, root);
+    try {
+      if (statSync(abs).isDirectory()) walk(abs, out);
+    } catch {
+      // A root that no longer exists is a rename, and the test list below
+      // asserts the surface is non-empty, so it cannot pass silently.
+    }
+  }
+  return out.sort();
+}
+
+/** `t("key")` and `useEditorT("ns")` take KEYS, not copy. */
+function isKeyArgument(node: ts.Node): boolean {
+  const call = node.parent;
+  if (!call || !ts.isCallExpression(call)) return false;
+  const callee = call.expression.getText();
+  return /(^|\.)t$/.test(callee) || /useEditorT$/.test(callee);
+}
+
+interface Finding {
+  file: string;
+  line: number;
+  text: string;
+}
+
+function violations(rel: string): Finding[] {
+  const src = readFileSync(join(ROOT, rel), "utf8");
+  const lines = src.split("\n");
+  const sf = ts.createSourceFile(
+    rel,
+    src,
+    ts.ScriptTarget.Latest,
+    true,
+    rel.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  );
+
+  const found: Finding[] = [];
+
+  const record = (node: ts.Node) => {
+    const raw = node.getText(sf);
+    const text = raw.replace(/\s+/g, " ").trim();
+    if (!text || WORDLESS(text)) return;
+    if (isKeyArgument(node)) return;
+
+    const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line;
+    // The annotation may sit on the string's own line, or anywhere in the
+    // comment block immediately above it. Scanning the whole block matters:
+    // a good exemption states a REASON, a reason is often a sentence, and a
+    // sentence wraps. Accepting only the line directly above would silently
+    // stop honouring an exemption the moment somebody reflowed its comment,
+    // which is the kind of guard people learn to fight instead of use.
+    if (EXEMPT.test(lines[line] ?? "")) return;
+    for (let i = line - 1; i >= 0; i -= 1) {
+      const text = (lines[i] ?? "").trim();
+      // Walk up only through contiguous comment lines, so the annotation can
+      // never be picked up from unrelated code further above.
+      if (!text.startsWith("//") && !text.startsWith("*") && !text.startsWith("/*")) break;
+      if (EXEMPT.test(text)) return;
+    }
+
+    found.push({ file: rel, line: line + 1, text: text.slice(0, 100) });
+  };
+
+  /** Every string-ish leaf under a node, covering `${…}` template fragments. */
+  const recordLiterals = (node: ts.Node) => {
+    if (
+      ts.isStringLiteral(node) ||
+      ts.isNoSubstitutionTemplateLiteral(node) ||
+      ts.isTemplateHead(node) ||
+      ts.isTemplateMiddle(node) ||
+      ts.isTemplateTail(node)
+    ) {
+      record(node);
+      return;
+    }
+    node.forEachChild(recordLiterals);
+  };
+
+  const visit = (node: ts.Node) => {
+    if (ts.isJsxText(node)) record(node);
+
+    if (ts.isJsxAttribute(node) && node.initializer) {
+      const name = node.name.getText(sf);
+      if (COPY_PROPS.has(name)) recordLiterals(node.initializer);
+    }
+
+    if (ts.isCallExpression(node)) {
+      const callee = node.expression.getText(sf);
+      if (/^toast(\.|$)/.test(callee)) {
+        for (const arg of node.arguments) recordLiterals(arg);
+      }
+    }
+
+    node.forEachChild(visit);
+  };
+  visit(sf);
+  return found;
+}
+
+describe("the editor surface renders no hard-coded English", () => {
+  const files = surfaceFiles();
+
+  it("finds the surface at all", () => {
+    // A rename that emptied SURFACE_ROOTS would otherwise make every
+    // assertion below pass over zero files, which is the way a source guard
+    // dies quietly.
+    expect(files.length).toBeGreaterThan(20);
+    expect(files).toContain("components/editor/EditorTaxFormCard.tsx");
+    expect(files).toContain("components/editor/EditorMarketplaceBoard.tsx");
+    expect(files).toContain("app/editor/layout.tsx");
+  });
+
+  it("⛔ routes every user-visible string through useEditorT", () => {
+    const found = files.flatMap(violations);
+    // Reported as one list of `path:line  text` so a failure is a work list
+    // rather than a single first offender found ten times in a row.
+    const report = found.map((f) => `${f.file}:${f.line}  ${f.text}`);
+    expect(report).toEqual([]);
+  });
+});

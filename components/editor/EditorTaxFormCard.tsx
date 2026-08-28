@@ -33,6 +33,7 @@
 import { useState } from "react";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 /**
  * As `GET /api/editor/tax-form` serialises it (`EditorTaxFormStatusDto`).
@@ -75,15 +76,14 @@ export function EditorTaxFormCard({
   onChanged: () => Promise<void>;
   onBanner: (message: string) => void;
 }) {
+  const t = useEditorT("earnings");
   const [busy, setBusy] = useState(false);
   const [formType, setFormType] = useState<string | null>(null);
 
   if (!tax) {
     return (
       <Card className="p-6">
-        <p className="text-sm text-themed-muted">
-          Could not load your tax form status. Refresh to try again.
-        </p>
+        <p className="text-sm text-themed-muted">{t("tax.loadFailed")}</p>
       </Card>
     );
   }
@@ -101,12 +101,12 @@ export function EditorTaxFormCard({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        onBanner(`Error: ${data.error ?? "Could not save that answer"}`);
+        onBanner(`Error: ${data.error ?? t("tax.error.answerFailed")}`);
         return;
       }
       await onChanged();
     } catch {
-      onBanner("Error: network problem, nothing was saved.");
+      onBanner(`Error: ${t("tax.error.networkSave")}`);
     } finally {
       setBusy(false);
     }
@@ -127,7 +127,7 @@ export function EditorTaxFormCard({
       });
       const minted = await presign.json().catch(() => ({}));
       if (!presign.ok) {
-        onBanner(`Error: ${minted.error ?? "Could not start that upload"}`);
+        onBanner(`Error: ${minted.error ?? t("tax.error.uploadStartFailed")}`);
         return;
       }
 
@@ -138,7 +138,7 @@ export function EditorTaxFormCard({
         headers: { "Content-Type": minted.contentType },
       });
       if (!put.ok) {
-        onBanner("Error: the upload did not finish. Try again.");
+        onBanner(`Error: ${t("tax.error.uploadFailed")}`);
         return;
       }
 
@@ -150,16 +150,13 @@ export function EditorTaxFormCard({
       });
       const done = await confirm.json().catch(() => ({}));
       if (!confirm.ok) {
-        onBanner(`Error: ${done.error ?? "Could not save that form"}`);
+        onBanner(`Error: ${done.error ?? t("tax.error.saveFormFailed")}`);
         return;
       }
-      onBanner(
-        "Got it. Your signed form is on file. You can request a withdrawal " +
-          "once you are over the minimum.",
-      );
+      onBanner(t("tax.banner.received"));
       await onChanged();
     } catch {
-      onBanner("Error: network problem, nothing was uploaded.");
+      onBanner(`Error: ${t("tax.error.networkUpload")}`);
     } finally {
       setBusy(false);
     }
@@ -177,27 +174,27 @@ export function EditorTaxFormCard({
           are each still the DIRECT text of a single element, which is what the
           component test matches on. */}
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h2 className="text-lg font-semibold text-themed">Your tax form</h2>
+        <h2 className="text-lg font-semibold text-themed">{t("tax.title")}</h2>
         {tax.onFile ? (
           <p className="text-xs font-medium text-[var(--color-success)]">
-            {tax.filedLabel} on file
+            {/* ⚠️ ONE WHOLE SENTENCE PER OUTCOME, never a stem plus a glued-on
+                " since …" tail: the date and the phrase swap places in several
+                of the languages this ships to. */}
             {tax.filedAt
-              ? ` since ${new Date(tax.filedAt).toLocaleDateString()}`
-              : ""}
+              ? t("tax.status.onFileSince", {
+                  label: tax.filedLabel ?? "",
+                  date: new Date(tax.filedAt).toLocaleDateString(),
+                })
+              : t("tax.status.onFile", { label: tax.filedLabel ?? "" })}
           </p>
         ) : (
-          <p className="text-xs text-themed-dim">
-            No form on file yet. You can keep earning, but withdrawals stay
-            blocked until it is.
-          </p>
+          <p className="text-xs text-themed-dim">{t("tax.status.none")}</p>
         )}
       </div>
 
       {tax.filedFormMismatch && (
         <p className="text-xs text-[var(--color-warning)]">
-          You changed your answer to the US-person question since filing this.
-          Please upload the form that matches your new answer. The old one stays
-          on file for payments already made.
+          {t("tax.status.mismatch")}
         </p>
       )}
 
@@ -206,25 +203,24 @@ export function EditorTaxFormCard({
             still here and still in ONE element: the form is required BEFORE
             the first payment, outside the US it is a W-8BEN, it certifies you
             are NOT a US person, and it never reaches the IRS. */}
-        One signed form must be on file <strong>before</strong> your first
-        payment, not after. Outside the US that form is a{" "}
-        <strong>W-8BEN</strong>: it certifies you are <em>not</em> a US person,
-        is never sent to the IRS, and Ripple simply keeps it.
+        {/* ⛔ ONE STRING, NOT A SANDWICH OF <strong> AROUND FRAGMENTS. The
+            emphasis went when the copy moved to the catalogue: a translator
+            cannot be asked to keep three English fragments in English order. */}
+        {t("tax.why")}
       </p>
 
       {!hasDestination && (
         <p className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-3 text-sm text-themed-muted">
-          Add your PayPal email first: the tax question is part of setting up
-          where you get paid.
+          {t("tax.needDestination")}
         </p>
       )}
 
       {/* ── STEP 1: the ONE question, on ONE line with its answer ── */}
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <p className="text-sm font-medium text-themed">
-          Are you a US person?{" "}
+          {t("tax.usPerson.question")}{" "}
           <span className="font-normal text-themed-muted">
-            (US citizen, US resident, or US company)
+            {t("tax.usPerson.hint")}
           </span>
         </p>
         {/* ONE selector, in every state. It used to render two DIFFERENT UIs:
@@ -241,19 +237,19 @@ export function EditorTaxFormCard({
             control: both options always visible, the current one marked. */}
         <div
           role="radiogroup"
-          aria-label="Are you a US person?"
+          aria-label={t("tax.usPerson.question")}
           className="inline-flex flex-wrap gap-2"
         >
           {(
             [
-              { value: true, label: "US person" },
-              { value: false, label: "Non-US person" },
+              { value: true, label: t("tax.usPerson.yes") },
+              { value: false, label: t("tax.usPerson.no") },
             ] as const
           ).map((opt) => {
             const selected = tax.usPerson === opt.value;
             return (
               <button
-                key={opt.label}
+                key={String(opt.value)}
                 type="button"
                 role="radio"
                 aria-checked={selected}
@@ -293,7 +289,7 @@ export function EditorTaxFormCard({
           {tax.forms.length > 0 && (
             <div className="min-w-[16rem] flex-1 space-y-2">
               <p className="text-sm font-medium text-themed">
-                1 · Get the blank form and sign it
+                {t("tax.step1.title")}
               </p>
               {/* The per-form bordered box went; the link, its instructions and
                   who it is for are one line each. The BOX was the padding —
@@ -307,7 +303,7 @@ export function EditorTaxFormCard({
                       rel="noopener noreferrer"
                       className="text-sm font-medium text-[var(--color-primary)] underline"
                     >
-                      Form {f.label} (PDF, from the IRS)
+                      {t("tax.form.blankLink", { label: f.label })}
                     </a>{" "}
                     <a
                       href={f.instructionsUrl}
@@ -315,7 +311,7 @@ export function EditorTaxFormCard({
                       rel="noopener noreferrer"
                       className="text-xs text-themed-muted underline"
                     >
-                      Instructions
+                      {t("tax.form.instructions")}
                     </a>
                     <span className="block text-xs text-themed-dim">
                       {f.who}
@@ -325,8 +321,7 @@ export function EditorTaxFormCard({
               </ul>
               <p className="text-xs text-themed-dim">
                 {/* Honest about what these links are. */}
-                These open the IRS&apos;s own website. Ripple does not host or
-                fill in tax forms, and cannot give you tax advice.
+                {t("tax.form.irsNote")}
               </p>
             </div>
           )}
@@ -335,24 +330,29 @@ export function EditorTaxFormCard({
           {tax.usPerson !== null && (
             <div className="min-w-[16rem] flex-1 space-y-2">
               <p className="text-sm font-medium text-themed">
-                2 · Upload your signed copy
+                {t("tax.step2.title")}
               </p>
               {tax.allowedFormTypes.length > 1 && (
                 <div className="flex flex-wrap gap-2">
-                  {tax.allowedFormTypes.map((t) => {
-                    const link = tax.forms.find((f) => f.formType === t);
+                  {/* ⚠️ `formTypeCode`, not `t` — `t` is the translator now. */}
+                  {tax.allowedFormTypes.map((formTypeCode) => {
+                    const link = tax.forms.find(
+                      (f) => f.formType === formTypeCode,
+                    );
                     return (
                       <button
-                        key={t}
+                        key={formTypeCode}
                         type="button"
-                        onClick={() => setFormType(t)}
+                        onClick={() => setFormType(formTypeCode)}
                         className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
-                          chosen === t
+                          chosen === formTypeCode
                             ? "border-[var(--color-primary)] text-[var(--color-primary)]"
                             : "border-themed text-themed-muted hover:text-themed"
                         }`}
                       >
-                        I am filing {link?.label ?? t}
+                        {t("tax.form.filing", {
+                          label: link?.label ?? formTypeCode,
+                        })}
                       </button>
                     );
                   })}
@@ -360,7 +360,7 @@ export function EditorTaxFormCard({
               )}
               <input
                 type="file"
-                aria-label="Upload your signed tax form"
+                aria-label={t("tax.upload.label")}
                 accept="application/pdf,image/jpeg,image/png,image/heic"
                 disabled={busy}
                 onChange={(e) => {
@@ -379,9 +379,7 @@ export function EditorTaxFormCard({
                     actually applies — beside the control that does the
                     replacing. The clause "does not show it back to you" is
                     unchanged, and is still the direct text of one element. */}
-                A PDF, or a clear photo of the signed page (JPEG, PNG or HEIC).
-                Ripple does not show it back to you: only staff can open it,
-                every open is recorded, and uploading a new one replaces it.
+                {t("tax.upload.note")}
               </p>
             </div>
           )}
@@ -394,10 +392,12 @@ export function EditorTaxFormCard({
             variant="inline"
             hideLabel
             color="current"
-            label="Working"
+            label={t("tax.working")}
             size={14}
           />
-          <span className="text-xs text-themed-dim">Working…</span>
+          <span className="text-xs text-themed-dim">
+            {t("tax.workingEllipsis")}
+          </span>
         </div>
       )}
     </Card>

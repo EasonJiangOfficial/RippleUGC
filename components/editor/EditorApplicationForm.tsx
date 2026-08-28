@@ -46,6 +46,7 @@ import {
 // lib/editor/capacity.ts which pulls in Prisma.
 import { EDIT_REQUEST_DELIVERY_WINDOW_HOURS } from "@/lib/editor/windows";
 import { COUNTRY_LIST, type CountryCode } from "@/lib/i18n/locales";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 type Errors = Partial<Record<keyof EditorApplicationAnswers, string>>;
 
@@ -59,6 +60,7 @@ const MAX_LINKS = 5;
 function Question({
   index,
   label,
+  optionalLabel,
   htmlFor,
   optional,
   help,
@@ -67,6 +69,8 @@ function Question({
 }: {
   index: string;
   label: string;
+  /** The translated "Optional" tag. Passed in: this is not the hook's place. */
+  optionalLabel: string;
   htmlFor?: string;
   optional?: boolean;
   help?: React.ReactNode;
@@ -87,7 +91,7 @@ function Question({
         </label>
         {optional ? (
           <span className="font-mono text-micro uppercase text-themed-dim">
-            Optional
+            {optionalLabel}
           </span>
         ) : null}
       </div>
@@ -186,6 +190,15 @@ export function EditorApplicationForm({
    */
   const [country, setCountry] = useState<string>(initialAnswers?.country ?? "");
   const [errors, setErrors] = useState<Errors>({});
+  const t = useEditorT("workspace");
+  const optionalLabel = t("application.question.optional");
+  // ⚠️ ASKED FOR WITHOUT VARS ON PURPOSE — see lib/i18n/en/workspace.ts. The
+  // address is a styled <span>, so the sentence is split on its own token and
+  // the element dropped into the seam, leaving the translator free to put the
+  // address wherever their sentence needs it.
+  const [emailBefore, emailAfter] = t("application.email.notice").split(
+    "{email}",
+  );
 
   // The browser already knows. Filled after mount, never during render — the
   // server has no timezone to agree with, and a mismatch is a hydration error.
@@ -214,19 +227,21 @@ export function EditorApplicationForm({
     const next: Errors = {};
 
     if (cleanedLinks.length === 0) {
-      next.portfolioUrls = "Add at least one link to your work.";
+      next.portfolioUrls = t("application.error.portfolioRequired");
     } else if (!cleanedLinks.every(isHttpUrl)) {
-      next.portfolioUrls = "Links must start with http:// or https://";
+      next.portfolioUrls = t("application.error.portfolioScheme");
     }
-    if (!country) next.country = "Pick where you are based.";
-    if (!years) next.yearsEditing = "Pick one.";
-    if (software.length === 0) next.software = "Pick at least one.";
+    if (!country) next.country = t("application.error.countryRequired");
+    if (!years) next.yearsEditing = t("application.error.pickOne");
+    if (software.length === 0) next.software = t("application.error.softwareRequired");
     if (software.includes("OTHER") && !softwareOther.trim()) {
-      next.softwareOther = "Tell us which software.";
+      next.softwareOther = t("application.error.softwareOther");
     }
-    if (!capacity) next.weeklyVideoCapacity = "Pick one.";
-    if (!turnaround) next.turnaround = "Pick one.";
-    if (discord.trim().length < 2) next.discordHandle = "We need your Discord handle.";
+    if (!capacity) next.weeklyVideoCapacity = t("application.error.pickOne");
+    if (!turnaround) next.turnaround = t("application.error.pickOne");
+    if (discord.trim().length < 2) {
+      next.discordHandle = t("application.error.discordRequired");
+    }
 
     setErrors(next);
     if (Object.keys(next).length > 0) return;
@@ -260,21 +275,21 @@ export function EditorApplicationForm({
       >
         <Mail size={15} aria-hidden className="mt-0.5 shrink-0 text-themed-muted" />
         <p className="text-xs leading-relaxed text-themed-muted">
-          We reply to{" "}
+          {emailBefore}
           <span className="break-all font-mono text-themed">
-            {accountEmail ?? "your Ripple account email"}
+            {accountEmail ?? t("application.email.fallback")}
           </span>
-          . That is your Ripple account address. Change it in Settings, not
-          here.
+          {emailAfter}
         </p>
       </div>
 
       <Question
         index="01"
-        label="Where are you based?"
+        label={t("application.country.label")}
+        optionalLabel={optionalLabel}
         htmlFor="ea-country"
         error={errors.country}
-        help="This sets the language your editor workspace opens in. You can change the language any time in Settings."
+        help={t("application.country.help")}
       >
         <Select
           id="ea-country"
@@ -282,7 +297,7 @@ export function EditorApplicationForm({
           onChange={setCountry}
           invalid={Boolean(errors.country)}
         >
-          <option value="">Select a country</option>
+          <option value="">{t("application.country.placeholder")}</option>
           {COUNTRY_LIST.map((c) => (
             <option key={c.code} value={c.code}>
               {c.name}
@@ -293,14 +308,10 @@ export function EditorApplicationForm({
 
       <Question
         index="02"
-        label="Portfolio or reel links"
+        label={t("application.portfolio.label")}
+        optionalLabel={optionalLabel}
         error={errors.portfolioUrls}
-        help={
-          <>
-            The one that decides it. A reel, a Drive folder, a channel: anywhere
-            finished work of yours can be watched. Up to {MAX_LINKS}.
-          </>
-        }
+        help={t("application.portfolio.help", { max: MAX_LINKS })}
       >
         <div className="space-y-2">
           {links.map((link, i) => (
@@ -322,8 +333,10 @@ export function EditorApplicationForm({
                   // browser at 900px, Urdu locale. Same reasoning as the two
                   // email fields (EditorPayoutDestinationCard, EditorManager).
                   dir="ltr"
-                  aria-label={`Portfolio link ${i + 1}`}
-                  placeholder="https://…"
+                  aria-label={t("application.portfolio.linkLabel", {
+                    index: i + 1,
+                  })}
+                  placeholder={t("application.portfolio.linkPlaceholder")}
                   value={link}
                   maxLength={500}
                   onChange={(e) =>
@@ -341,7 +354,9 @@ export function EditorApplicationForm({
               {links.length > 1 && (
                 <button
                   type="button"
-                  aria-label={`Remove link ${i + 1}`}
+                  aria-label={t("application.portfolio.removeLink", {
+                    index: i + 1,
+                  })}
                   onClick={() => setLinks((prev) => prev.filter((_, j) => j !== i))}
                   className="flex h-11 w-9 shrink-0 items-center justify-center border border-[var(--border-strong)] text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed"
                 >
@@ -361,7 +376,7 @@ export function EditorApplicationForm({
               className="inline-flex items-center gap-1.5 font-mono text-micro text-themed-muted transition-colors hover:text-themed"
             >
               <Plus size={13} aria-hidden />
-              Add another link
+              {t("application.portfolio.addLink")}
             </button>
           )}
         </div>
@@ -369,12 +384,13 @@ export function EditorApplicationForm({
 
       <Question
         index="03"
-        label="Years editing short-form video"
+        label={t("application.years.label")}
+        optionalLabel={optionalLabel}
         htmlFor="ea-years"
         error={errors.yearsEditing}
       >
         <Select id="ea-years" value={years} onChange={setYears} invalid={!!errors.yearsEditing}>
-          <option value="">Choose…</option>
+          <option value="">{t("application.selectPrompt")}</option>
           {EDITOR_YEARS_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>
               {o.label}
@@ -383,7 +399,12 @@ export function EditorApplicationForm({
         </Select>
       </Question>
 
-      <Question index="04" label="Primary software" error={errors.software}>
+      <Question
+        index="04"
+        label={t("application.software.label")}
+        optionalLabel={optionalLabel}
+        error={errors.software}
+      >
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {EDITOR_SOFTWARE_OPTIONS.map((o) => {
             const checked = software.includes(o.value);
@@ -411,8 +432,8 @@ export function EditorApplicationForm({
         {software.includes("OTHER") && (
           <input
             type="text"
-            aria-label="Which other software"
-            placeholder="Which one?"
+            aria-label={t("application.software.otherLabel")}
+            placeholder={t("application.software.otherPlaceholder")}
             value={softwareOther}
             maxLength={60}
             onChange={(e) => setSoftwareOther(e.target.value)}
@@ -432,16 +453,11 @@ export function EditorApplicationForm({
 
       <Question
         index="05"
-        label="Videos you can turn around per week"
+        label={t("application.capacity.label")}
+        optionalLabel={optionalLabel}
         htmlFor="ea-capacity"
         error={errors.weeklyVideoCapacity}
-        help={
-          <>
-            Be realistic: this is what we match jobs against. Separately, Ripple
-            lets you hold <strong>{maxActiveClaims}</strong> jobs at a time, so a
-            bigger number here means faster turnaround, not a longer queue.
-          </>
-        }
+        help={t("application.capacity.help", { max: maxActiveClaims })}
       >
         <Select
           id="ea-capacity"
@@ -449,10 +465,10 @@ export function EditorApplicationForm({
           onChange={setCapacity}
           invalid={!!errors.weeklyVideoCapacity}
         >
-          <option value="">Choose…</option>
+          <option value="">{t("application.selectPrompt")}</option>
           {EDITOR_WEEKLY_CAPACITY_OPTIONS.map((n) => (
             <option key={n} value={String(n)}>
-              {n} per week
+              {t("application.capacity.option", { count: n })}
             </option>
           ))}
         </Select>
@@ -460,16 +476,13 @@ export function EditorApplicationForm({
 
       <Question
         index="06"
-        label="Typical turnaround on one video"
+        label={t("application.turnaround.label")}
+        optionalLabel={optionalLabel}
         htmlFor="ea-turnaround"
         error={errors.turnaround}
-        help={
-          <>
-            From taking the job to delivering it. Ripple&apos;s own deadline is{" "}
-            {EDIT_REQUEST_DELIVERY_WINDOW_HOURS} hours. Answer honestly, we would
-            rather know now.
-          </>
-        }
+        help={t("application.turnaround.help", {
+          hours: EDIT_REQUEST_DELIVERY_WINDOW_HOURS,
+        })}
       >
         <Select
           id="ea-turnaround"
@@ -477,7 +490,7 @@ export function EditorApplicationForm({
           onChange={setTurnaround}
           invalid={!!errors.turnaround}
         >
-          <option value="">Choose…</option>
+          <option value="">{t("application.selectPrompt")}</option>
           {EDITOR_TURNAROUND_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>
               {o.label}
@@ -488,15 +501,16 @@ export function EditorApplicationForm({
 
       <Question
         index="07"
-        label="Discord handle"
+        label={t("application.discord.label")}
+        optionalLabel={optionalLabel}
         htmlFor="ea-discord"
         error={errors.discordHandle}
-        help="Ripple's editors work out of Discord. You have to link your Discord account after approval anyway, so this is how we find you in the server."
+        help={t("application.discord.help")}
       >
         <input
           id="ea-discord"
           type="text"
-          placeholder="yourhandle"
+          placeholder={t("application.discord.placeholder")}
           value={discord}
           maxLength={64}
           autoComplete="off"
@@ -511,15 +525,16 @@ export function EditorApplicationForm({
 
       <Question
         index="08"
-        label="Strongest niches or styles"
+        label={t("application.niches.label")}
+        optionalLabel={optionalLabel}
         htmlFor="ea-niches"
         optional
-        help="Fitness, finance, talking-head, gameplay, faceless: whatever you are fastest at."
+        help={t("application.niches.help")}
       >
         <input
           id="ea-niches"
           type="text"
-          placeholder="e.g. fitness, talking-head, meme edits"
+          placeholder={t("application.niches.placeholder")}
           value={niches}
           maxLength={200}
           onChange={(e) => setNiches(e.target.value)}
@@ -527,10 +542,18 @@ export function EditorApplicationForm({
         />
       </Question>
 
-      <Question index="09" label="Timezone" htmlFor="ea-timezone" optional>
+      <Question
+        index="09"
+        label={t("application.timezone.label")}
+        optionalLabel={optionalLabel}
+        htmlFor="ea-timezone"
+        optional
+      >
         <input
           id="ea-timezone"
           type="text"
+          // i18n-exempt: an IANA timezone identifier, not prose. The same
+          // literal string in every language; translating it makes it invalid.
           placeholder="Europe/London"
           value={timezone}
           maxLength={64}
@@ -541,14 +564,15 @@ export function EditorApplicationForm({
 
       <Question
         index="10"
-        label="Anything else we should know"
+        label={t("application.notes.label")}
+        optionalLabel={optionalLabel}
         htmlFor="ea-notes"
         optional
       >
         <textarea
           id="ea-notes"
           rows={4}
-          placeholder="Optional. Keep it short."
+          placeholder={t("application.notes.placeholder")}
           value={notes}
           maxLength={1000}
           onChange={(e) => setNotes(e.target.value)}
@@ -566,10 +590,12 @@ export function EditorApplicationForm({
           className="h-11 w-full text-sm"
           isLoading={working}
         >
-          {initialAnswers ? "Update my application" : "Send my application"}
+          {initialAnswers
+            ? t("application.submit.update")
+            : t("application.submit.create")}
         </Button>
         <p className="mt-2 text-center text-xs text-themed-muted">
-          Every application is read by a person. Nothing here is public.
+          {t("application.footnote")}
         </p>
       </div>
     </form>

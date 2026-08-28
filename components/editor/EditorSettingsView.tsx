@@ -55,17 +55,19 @@ import { Settings } from "lucide-react";
 import { DiscordConnectionCard } from "@/components/settings/DiscordConnectionCard";
 import { EditorNotificationsCard } from "@/components/settings/EditorNotificationsCard";
 import { EditorLanguageCard } from "@/components/settings/EditorLanguageCard";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 /** This page's own path. See the docblock — the link round-trip returns here. */
 const EDITOR_SETTINGS_PATH = "/editor/settings";
 
 export function EditorSettingsView() {
+  const t = useEditorT("workspace");
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 p-4 sm:p-6">
       <PageHeader
         icon={Settings}
-        title="Settings"
-        description="Your language, your Discord connection and your notification preferences."
+        title={t("settings.title")}
+        description={t("settings.description")}
       />
       <EditorLanguageCard />
       <DiscordConnectionCard returnTo={EDITOR_SETTINGS_PATH} />

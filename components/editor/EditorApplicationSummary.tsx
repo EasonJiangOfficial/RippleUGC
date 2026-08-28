@@ -30,6 +30,7 @@ import {
   labelFor,
   type EditorApplicationAnswers,
 } from "@/lib/editor/application";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -50,16 +51,21 @@ export function EditorApplicationSummary({
   answers: EditorApplicationAnswers | null;
   testId?: string;
 }) {
+  const t = useEditorT("workspace");
   if (!answers) {
     return (
       <p data-testid={testId} className="text-sm text-themed-muted">
-        No application on file. This editor was added directly by an admin.
+        {t("summary.empty")}
       </p>
     );
   }
 
   const software = (answers.software ?? [])
-    .map((s) => (s === "OTHER" ? answers.softwareOther || "Other" : labelFor(EDITOR_SOFTWARE_OPTIONS, s)))
+    .map((s) =>
+      s === "OTHER"
+        ? answers.softwareOther || t("summary.software.other")
+        : labelFor(EDITOR_SOFTWARE_OPTIONS, s),
+    )
     .filter(Boolean)
     .join(", ");
 
@@ -68,9 +74,11 @@ export function EditorApplicationSummary({
 
   return (
     <dl data-testid={testId} className="space-y-2.5">
-      <Row label="Portfolio">
+      <Row label={t("summary.row.portfolio")}>
         {links.length === 0 ? (
-          <span className="text-themed-muted">No usable link.</span>
+          <span className="text-themed-muted">
+            {t("summary.portfolio.none")}
+          </span>
         ) : (
           <ul className="space-y-1">
             {links.map((url) => (
@@ -92,35 +100,38 @@ export function EditorApplicationSummary({
           // Silently dropping them would make the list look shorter than what
           // the applicant sent, and the reviewer would never know.
           <p className="mt-1 text-xs text-[var(--color-warning)]">
-            {rejected} link{rejected === 1 ? " was" : "s were"} not http(s) and
-            {rejected === 1 ? " is" : " are"} not shown.
+            {rejected === 1
+              ? t("summary.portfolio.droppedOne", { count: rejected })
+              : t("summary.portfolio.droppedMany", { count: rejected })}
           </p>
         )}
       </Row>
 
-      <Row label="Experience">
+      <Row label={t("summary.row.experience")}>
         {labelFor(EDITOR_YEARS_OPTIONS, answers.yearsEditing) ?? "—"}
       </Row>
-      <Row label="Software">{software || "—"}</Row>
-      <Row label="Capacity">
+      <Row label={t("summary.row.software")}>{software || "—"}</Row>
+      <Row label={t("summary.row.capacity")}>
         {answers.weeklyVideoCapacity
-          ? `${answers.weeklyVideoCapacity} video${answers.weeklyVideoCapacity === 1 ? "" : "s"} / week`
+          ? answers.weeklyVideoCapacity === 1
+            ? t("summary.capacity.one", { count: answers.weeklyVideoCapacity })
+            : t("summary.capacity.many", { count: answers.weeklyVideoCapacity })
           : "—"}
       </Row>
-      <Row label="Turnaround">
+      <Row label={t("summary.row.turnaround")}>
         {labelFor(EDITOR_TURNAROUND_OPTIONS, answers.turnaround) ?? "—"}
       </Row>
-      <Row label="Discord">
+      <Row label={t("summary.row.discord")}>
         <span className="font-mono">{answers.discordHandle || "—"}</span>
       </Row>
-      {answers.niches ? <Row label="Niches">{answers.niches}</Row> : null}
+      {answers.niches ? <Row label={t("summary.row.niches")}>{answers.niches}</Row> : null}
       {answers.timezone ? (
-        <Row label="Timezone">
+        <Row label={t("summary.row.timezone")}>
           <span className="font-mono">{answers.timezone}</span>
         </Row>
       ) : null}
       {answers.notes ? (
-        <Row label="Notes">
+        <Row label={t("summary.row.notes")}>
           <p className="whitespace-pre-wrap">{answers.notes}</p>
         </Row>
       ) : null}

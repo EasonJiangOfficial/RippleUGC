@@ -34,6 +34,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Inbox } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 interface JobAlert {
   inScope: boolean;
@@ -47,6 +48,7 @@ interface JobAlert {
 }
 
 export function EditorJobAlertCard() {
+  const t = useEditorT("jobs");
   const [alert, setAlert] = useState<JobAlert | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -93,19 +95,26 @@ export function EditorJobAlertCard() {
   const { openJobs, capacity, emailOnNewJobs } = alert;
   const atCap = capacity.atCapacity;
 
+  // ONE key per plural, not a suffixed "s": the plural of "job" is a different
+  // word in these languages, not an English letter glued on the end.
   const headline =
     openJobs === 0
-      ? "No open jobs right now"
-      : `${openJobs} open job${openJobs === 1 ? "" : "s"} in the marketplace`;
+      ? t("alert.headline.none")
+      : t(openJobs === 1 ? "alert.headline.one" : "alert.headline.many", {
+          count: openJobs,
+        });
 
   const detail =
     openJobs === 0
       ? emailOnNewJobs
-        ? "Nothing is waiting to be claimed. We'll email you when new jobs land."
-        : "Nothing is waiting to be claimed."
+        ? t("alert.detail.noneEmail")
+        : t("alert.detail.none")
       : atCap
-        ? `You're holding ${capacity.activeClaims} of ${capacity.maxActiveClaims} active jobs, so you can't claim another until you deliver one.`
-        : "First editor to claim a job owns it.";
+        ? t("alert.detail.atCapacity", {
+            active: capacity.activeClaims,
+            max: capacity.maxActiveClaims,
+          })
+        : t("alert.detail.race");
 
   return (
     <Card className="p-5" data-testid="editor-job-alert">
@@ -130,21 +139,21 @@ export function EditorJobAlertCard() {
             href="/editor/marketplace"
             className="shrink-0 rounded-lg border border-themed px-3 py-2 text-sm font-medium text-themed transition-colors hover:bg-[var(--surface-hover)]"
           >
-            Open the marketplace
+            {t("alert.cta")}
           </Link>
         ) : null}
       </div>
 
       <label className="mt-4 flex items-center justify-between gap-4 border-t border-themed pt-4">
         <span className="text-xs text-themed-muted">
-          Email me when a new job is posted
+          {t("alert.email.toggle")}
         </span>
         <input
           type="checkbox"
           checked={emailOnNewJobs}
           disabled={saving}
           onChange={(e) => void toggleEmail(e.target.checked)}
-          aria-label="Email me when a new job is posted"
+          aria-label={t("alert.email.toggle")}
           // `accent-[var(--link)]`, not `accent-blue-600`: the V2.1 palette guard
           // (__tests__/design/no-hardcoded-palette.test.ts) bans raw Tailwind
           // palette classes in new code, and --link is the token that already

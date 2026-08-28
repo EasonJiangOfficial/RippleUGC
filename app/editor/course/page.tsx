@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { MemberCourseView } from "@/components/community/MemberCourseView";
-import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { CourseLoading } from "./CourseLoading";
 import { requireEditor } from "@/lib/editor/auth";
 import {
   approvedEditorSince,
@@ -53,11 +53,7 @@ export default async function EditorCoursePage() {
     // MemberCourseView reads `useSearchParams()` for its `?lesson=` deep link,
     // which needs a Suspense boundary under an RSC parent.
     <Suspense
-      fallback={
-        <div className="flex justify-center py-16">
-          <RippleLoader label="Loading course" size={28} />
-        </div>
-      }
+      fallback={<CourseLoading />}
     >
       <MemberCourseView communityId={orgId} />
     </Suspense>

@@ -36,15 +36,34 @@ import { AuthCard, AuthError } from "@/components/auth/AuthShell";
 import { EditorApplicationForm } from "@/components/editor/EditorApplicationForm";
 import { EditorApplicationSummary } from "@/components/editor/EditorApplicationSummary";
 import type { EditorApplicationAnswers } from "@/lib/editor/application";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
+import type { MessageKey } from "@/lib/i18n/catalogue";
 
 /** Mirrors `EditorApplicationState` in app/api/become-editor/route.ts. */
 export type ApplicationState = "none" | "pending" | "approved" | "revoked";
 
+/**
+ * ⚠️ ENGLISH, AND IT STAYS. The visual harness
+ * (e2e/visual/harness-components/BecomeEditorStates.tsx) renders these as its
+ * own section titles OUTSIDE React state, and this whole card is read BEFORE
+ * any locale is known (an applicant has no `User.editorLocale` yet). The card
+ * itself reads the catalogue via `BECOME_EDITOR_HEADING_KEYS` below.
+ */
 export const BECOME_EDITOR_HEADINGS: Record<ApplicationState, string> = {
   none: "Edit for Ripple",
   pending: "Application received",
   approved: "You are a Ripple editor",
   revoked: "Editor access is off",
+};
+
+const BECOME_EDITOR_HEADING_KEYS: Record<
+  ApplicationState,
+  MessageKey<"workspace">
+> = {
+  none: "become.heading.none",
+  pending: "become.heading.pending",
+  approved: "become.heading.approved",
+  revoked: "become.heading.revoked",
 };
 
 export function BecomeEditorCard({
@@ -67,6 +86,7 @@ export function BecomeEditorCard({
   error?: string;
   onApply?: (answers: EditorApplicationAnswers) => void;
 }) {
+  const t = useEditorT("workspace");
   const [editing, setEditing] = useState(false);
 
   return (
@@ -76,7 +96,7 @@ export function BecomeEditorCard({
           <Scissors size={20} className="text-[var(--link)]" />
         </div>
         <h1 className="text-2xl font-bold tracking-tight text-themed">
-          {BECOME_EDITOR_HEADINGS[state]}
+          {t(BECOME_EDITOR_HEADING_KEYS[state])}
         </h1>
       </div>
 
@@ -92,10 +112,7 @@ export function BecomeEditorCard({
         {state === "none" && (
           <div className="space-y-5" data-testid="become-editor-apply">
             <p className="text-sm leading-relaxed text-themed-muted">
-              Editors on Ripple take editing jobs from creators across the whole
-              platform. Answer these and a person reads it by hand, usually
-              within a day. You can join a specific brand or community later, on
-              top of the general pool.
+              {t("become.none.intro")}
             </p>
             <EditorApplicationForm
               accountEmail={accountEmail}
@@ -114,11 +131,7 @@ export function BecomeEditorCard({
                 size={18}
                 className="mt-0.5 shrink-0 text-[var(--color-warning)]"
               />
-              <p>
-                We have your application. Every editor is approved by hand, so
-                this takes a little time. You will get access to the editor
-                workspace as soon as it goes through.
-              </p>
+              <p>{t("become.pending.body")}</p>
             </div>
 
             {editing ? (
@@ -137,7 +150,7 @@ export function BecomeEditorCard({
                 {answers && (
                   <div className="border-t border-[var(--hairline)] pt-4">
                     <p className="mb-3 font-mono text-micro uppercase text-themed-dim">
-                      What you sent
+                      {t("become.pending.sentLabel")}
                     </p>
                     <EditorApplicationSummary
                       answers={answers}
@@ -151,13 +164,13 @@ export function BecomeEditorCard({
                   className="inline-flex h-10 w-full items-center justify-center gap-2 border border-[var(--border-strong)] bg-[var(--surface)] text-sm font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] active:translate-y-px"
                 >
                   <Pencil size={14} aria-hidden />
-                  Change my answers
+                  {t("become.pending.edit")}
                 </button>
                 <Link
                   href="/dashboard"
                   className="glass-button-primary inline-flex h-11 w-full items-center justify-center text-body-sm font-semibold"
                 >
-                  Back to your dashboard
+                  {t("become.backToDashboard")}
                 </Link>
               </>
             )}
@@ -171,16 +184,13 @@ export function BecomeEditorCard({
                 size={18}
                 className="mt-0.5 shrink-0 text-[var(--color-success)]"
               />
-              <p>
-                You are approved and in the general Ripple pool. Open the
-                marketplace to claim your first job.
-              </p>
+              <p>{t("become.approved.body")}</p>
             </div>
             <Link
               href="/editor/marketplace"
               className="glass-button-primary inline-flex h-11 w-full items-center justify-center text-body-sm font-semibold"
             >
-              Go to the editor marketplace
+              {t("become.approved.cta")}
             </Link>
           </div>
         )}
@@ -196,16 +206,13 @@ export function BecomeEditorCard({
           <div className="space-y-4" data-testid="become-editor-revoked">
             <div className="flex items-start gap-2 text-sm text-themed">
               <Ban size={18} className="mt-0.5 shrink-0 text-themed-dim" />
-              <p>
-                Editor access on this account is switched off. If you think that
-                is a mistake, reply to any Ripple email and we will take a look.
-              </p>
+              <p>{t("become.revoked.body")}</p>
             </div>
             <Link
               href="/dashboard"
               className="glass-button-primary inline-flex h-11 w-full items-center justify-center text-body-sm font-semibold"
             >
-              Back to your dashboard
+              {t("become.backToDashboard")}
             </Link>
           </div>
         )}

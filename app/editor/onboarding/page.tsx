@@ -44,8 +44,10 @@ import {
   EDITOR_ONBOARDING_STEPS,
   type EditorOnboardingStep,
 } from "@/app/editor/onboarding/steps";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 export default function EditorOnboardingPage() {
+  const t = useEditorT("workspace");
   /** `null` while unknown — never assume "already acknowledged". */
   const [acknowledged, setAcknowledged] = useState<boolean | null>(null);
   const [working, setWorking] = useState(false);
@@ -85,29 +87,30 @@ export default function EditorOnboardingPage() {
       const res = await fetch("/api/editor/onboarding", { method: "POST" });
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { error?: string } | null;
-        setError(body?.error ?? "Something went wrong. Try again.");
+        setError(body?.error ?? t("onboarding.page.error"));
         setWorking(false);
         return;
       }
       setAcknowledged(true);
       setRoadmapKey((k) => k + 1);
     } catch {
-      setError("Something went wrong. Try again.");
+      setError(t("onboarding.page.error"));
     }
     setWorking(false);
-  }, [working]);
+  }, [working, t]);
 
   return (
     <div className="mx-auto w-full max-w-2xl space-y-6 px-4 py-10">
       <div>
-        <h1 className="text-heading-2 text-themed">Get set up as a Ripple editor</h1>
+        <h1 className="text-heading-2 text-themed">
+          {t("onboarding.page.title")}
+        </h1>
         <p className="mt-2 text-body-sm text-themed-muted">
-          Read the four cards below, then finish the checklist. You can claim
-          jobs once the checklist is done.
+          {t("onboarding.page.intro")}
         </p>
       </div>
 
-      <section aria-label="How editing works at Ripple" className="space-y-3">
+      <section aria-label={t("onboarding.page.stepsLabel")} className="space-y-3">
         <ol className="space-y-3">
           {EDITOR_ONBOARDING_STEPS.map((step: EditorOnboardingStep, index) => (
             <li key={step.id} className="surface-card p-5">
@@ -131,7 +134,11 @@ export default function EditorOnboardingPage() {
 
         {acknowledged === null ? (
           <div className="flex justify-center py-4">
-            <RippleLoader variant="inline" label="Loading" size={20} />
+            <RippleLoader
+              variant="inline"
+              label={t("onboarding.page.loading")}
+              size={20}
+            />
           </div>
         ) : acknowledged ? (
           <p
@@ -142,7 +149,7 @@ export default function EditorOnboardingPage() {
               className="h-4 w-4 shrink-0 text-[var(--color-success)]"
               aria-hidden="true"
             />
-            You have read this.
+            {t("onboarding.page.acknowledged")}
           </p>
         ) : (
           <>
@@ -157,7 +164,7 @@ export default function EditorOnboardingPage() {
               isLoading={working}
               data-testid="editor-onboarding-finish"
             >
-              I have read this
+              {t("onboarding.page.acknowledge")}
             </Button>
           </>
         )}

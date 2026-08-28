@@ -38,6 +38,7 @@ import {
   type EditorRequestState,
 } from "@/lib/editor/editor-request-state-meta";
 import { marketplace } from "@/lib/i18n/en/marketplace";
+import { jobs } from "@/lib/i18n/en/jobs";
 
 const ROOT = process.cwd();
 const SCAN_DIRS = ["lib", "app", "components", "worker"];
@@ -64,10 +65,21 @@ const OWNER = join("lib", "editor", "editor-request-state-meta.ts");
  *     one product, one voice for the same idea in two lanes. Sharing the words
  *     is the point; what must not happen is either lane forking against
  *     ITSELF, which is what the rest of this file prevents.
+ *
+ *   lib/i18n/en/jobs.ts
+ *     Added 2026-08-28, when the owner widened the editor translation to
+ *     *"everything, pages, navbar items, across all editor side surfaces"*.
+ *     `lib/editing/jobs-list.ts` is PURE and shared with the creator planner,
+ *     so it cannot hold a `t`; it now exports a catalogue KEY per label and
+ *     reads its own English back out of this file, which makes the catalogue
+ *     the single source rather than a second one. Same standing as
+ *     marketplace.ts above, and pinned by the same character-for-character
+ *     assertion in the last test below.
  */
 const ALLOWED = new Set([
   join("lib", "i18n", "en", "marketplace.ts"),
   join("lib", "editing", "jobs-list.ts"),
+  join("lib", "i18n", "en", "jobs.ts"),
 ]);
 
 /**
@@ -231,6 +243,17 @@ describe("an editor-facing job status has exactly one name", () => {
     );
     expect(marketplace["lapse.fallback.label"]).toBe(
       EDITOR_REQUEST_STATE_META.CANCELLED.label,
+    );
+  });
+
+  it("the OTHER lane's badge says the same words, in the catalogue that now owns them", () => {
+    // `lib/editing/jobs-list.ts` reads this key back out of the catalogue for
+    // its `EDITOR_STATE_LABEL.EDITOR_WORKING`, so pinning the key here pins the
+    // whole lane. Two lanes, one sentence for "this job is yours and open" —
+    // and the allowlist entry that lets the catalogue hold the literal is only
+    // honest while this assertion stands.
+    expect(jobs["list.badge.editorWorking"]).toBe(
+      EDITOR_REQUEST_STATE_META.CLAIMED.label,
     );
   });
 });

@@ -35,18 +35,18 @@ import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import {
   DEFAULT_JOB_SORT,
   JOB_FILTERS,
-  JOB_FILTER_LABEL,
+  JOB_FILTER_KEY,
   JOB_SORTS,
-  JOB_SORT_LABEL,
-  JOB_STEP_NAMES,
+  JOB_SORT_KEY,
+  JOB_STEP_NAME_KEYS,
   JOB_STEP_TOTAL,
-  PAUSED_BADGE_LABEL,
+  PAUSED_BADGE_KEY,
   countNeedsViewer,
   jobBadge,
   jobProgress,
-  jobStepLabel,
+  jobStepMessage,
   jobTint,
-  liveStateLine,
+  liveStateMessage,
   matchesFilter,
   needsViewer,
   showJobProgress,
@@ -128,27 +128,33 @@ function initialsOf(name: string | null): string {
 function JobStepper({ state }: { state: EditingJobRow["state"] }) {
   const t = useEditorT("jobs");
   const done = jobProgress(state);
+  const step = jobStepMessage(state);
+  // "Step 2 of 4: Editing", built from the reader's own words. `{done}` and
+  // `{total}` are numbers and need no translation; `{name}` is one of the four
+  // segment names, which do.
+  const stepLine = t(step.key, {
+    done: step.done,
+    total: step.total,
+    name: t(step.nameKey),
+  });
+  const stepNames = JOB_STEP_NAME_KEYS.map((k) => t(k)).join(", ");
   return (
     <div
       role="progressbar"
       aria-valuemin={0}
       aria-valuemax={JOB_STEP_TOTAL}
       aria-valuenow={done}
-      // The step name and the four step names come from lib/editing/jobs-list,
-      // which is shared with the creator surface and stays English; only the
-      // sentence that joins them is this group's to translate.
-      aria-label={t("list.stepper.aria", {
-        step: jobStepLabel(state),
-        steps: JOB_STEP_NAMES.join(", "),
-      })}
-      title={`${jobStepLabel(state)}`}
+      // `lib/editing/jobs-list.ts` is pure and cannot hold a `t`, so it hands
+      // over the KEYS and this call site, which already has one, resolves them.
+      aria-label={t("list.stepper.aria", { step: stepLine, steps: stepNames })}
+      title={stepLine}
       data-testid="job-progress"
       data-step={done}
       className="flex items-center gap-1"
     >
-      {JOB_STEP_NAMES.map((name, i) => (
+      {JOB_STEP_NAME_KEYS.map((nameKey, i) => (
         <span
-          key={name}
+          key={nameKey}
           aria-hidden="true"
           className={[
             "h-1.5 w-5 rounded-full transition-colors duration-state ease-state",
@@ -248,7 +254,7 @@ function JobRow({
 }) {
   const t = useEditorT("jobs");
   const badge = jobBadge(row.state, viewer);
-  const live = liveStateLine(row, viewer, now);
+  const live = liveStateMessage(row, viewer, now);
   const tint = TINT[jobTint(row, viewer, now)];
   /**
    * ⚠️ `editStartedAt`, NOT `submittedAt`. Owner, 2026-08-28, on a READY TO
@@ -321,7 +327,10 @@ function JobRow({
               data-testid="job-badge"
               className={`font-mono text-[11px] uppercase tracking-wide ${badge.tone}`}
             >
-              {badge.label}
+              {/* `labelKey` is null for the creator, whose seven labels are a
+                  different table that renders only outside the provider. No
+                  `viewer` branch is needed here: the null says it. */}
+              {badge.labelKey ? t(badge.labelKey) : badge.label}
             </span>
             {row.paused ? (
               <span
@@ -329,7 +338,7 @@ function JobRow({
                 className="inline-flex items-center gap-1 rounded-sm border border-themed px-1.5 py-px font-mono text-[10px] uppercase tracking-wide text-themed-muted"
               >
                 <Clock className="h-2.5 w-2.5" aria-hidden="true" />
-                {PAUSED_BADGE_LABEL}
+                {t(PAUSED_BADGE_KEY)}
               </span>
             ) : null}
           </div>
@@ -384,7 +393,9 @@ function JobRow({
                     : "text-themed-muted",
                 ].join(" ")}
               >
-                {live.text}
+                {live.key
+                  ? t(live.key, live.duration === null ? undefined : { duration: live.duration })
+                  : live.text}
               </span>
             ) : null}
             {/* THE DEADLINE, in the marketplace's own colour-coded pill. It
@@ -568,7 +579,7 @@ export function EditingJobsList({
             <Chip
               key={key}
               on={key === filter}
-              label={JOB_FILTER_LABEL[key]}
+              label={t(JOB_FILTER_KEY[key])}
               count={counts[key]}
               onClick={() => setFilter(key)}
               testId={`editing-jobs-filter-${key}`}
@@ -586,7 +597,7 @@ export function EditingJobsList({
           >
             {JOB_SORTS.map((key) => (
               <option key={key} value={key}>
-                {JOB_SORT_LABEL[key]}
+                {t(JOB_SORT_KEY[key])}
               </option>
             ))}
           </select>
@@ -617,8 +628,13 @@ export function EditingJobsList({
           data-testid="editing-jobs-filter-empty"
           className="mt-4 rounded-xl border border-themed bg-[var(--surface)] p-6 text-center text-caption text-themed-muted"
         >
+          {/* ponytail: `toLowerCase()` on translated text, because these four
+              chips are the only mid-sentence use and the four target languages
+              either have no case at all (Hindi, Urdu) or lowercase the same way
+              English does. Give it per-locale lower forms the day a translator
+              reports a word that must keep its capital. */}
           {t("list.filterEmpty", {
-            filter: JOB_FILTER_LABEL[filter].toLowerCase(),
+            filter: t(JOB_FILTER_KEY[filter]).toLowerCase(),
           })}
         </p>
       ) : (

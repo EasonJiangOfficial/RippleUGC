@@ -11,6 +11,7 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { WorkspacePersonStatsBand } from "@/components/workspace/dashboard/WorkspacePersonStatsBand";
 import { formatDurationMs } from "@/components/workspace/dashboard/format";
 import type { WorkspaceOverviewTile } from "@/components/workspace/dashboard/types";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 interface StudentHead {
   id: string;
@@ -26,6 +27,7 @@ function initials(name: string | null, email: string): string {
 }
 
 export default function EditorStudentPlannerPage() {
+  const t = useEditorT("workspace");
   const params = useParams<{ creatorId: string }>();
   const creatorId = params?.creatorId;
   const [student, setStudent] = useState<StudentHead | null>(null);
@@ -37,9 +39,11 @@ export default function EditorStudentPlannerPage() {
     try {
       const res = await fetch(`/api/editor/creators/${creatorId}/videos`);
       if (res.status === 404) {
-        throw new Error("This student isn't assigned to you.");
+        throw new Error(t("creator.error.notAssigned"));
       }
-      if (!res.ok) throw new Error(`Failed to load (${res.status})`);
+      if (!res.ok) {
+        throw new Error(t("common.error.load", { status: res.status }));
+      }
       const json = (await res.json()) as {
         student: StudentHead;
         videos?: { id: string }[];
@@ -47,9 +51,9 @@ export default function EditorStudentPlannerPage() {
       setStudent(json.student);
       setVideoCount(json.videos?.length ?? 0);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong");
+      setError(e instanceof Error ? e.message : t("common.error.generic"));
     }
-  }, [creatorId]);
+  }, [creatorId, t]);
 
   useEffect(() => {
     void load();
@@ -65,9 +69,9 @@ export default function EditorStudentPlannerPage() {
 
   const fallbackTiles = useMemo<WorkspaceOverviewTile[]>(
     () => [
-      { label: "In editing", value: videoCount, icon: Film },
+      { label: t("creator.tile.inEditing"), value: videoCount, icon: Film },
     ],
-    [videoCount],
+    [videoCount, t],
   );
 
   const buildTiles = useMemo(
@@ -80,16 +84,24 @@ export default function EditorStudentPlannerPage() {
         };
       }).stats;
       return [
-        { label: "Videos edited (30d)", value: stats?.videosEdited ?? 0, icon: Video },
         {
-          label: "Avg edit time",
+          label: t("creator.tile.videosEdited"),
+          value: stats?.videosEdited ?? 0,
+          icon: Video,
+        },
+        {
+          label: t("creator.tile.avgEditTime"),
           value: formatDurationMs(stats?.avgEditMs ?? null),
           icon: Timer,
         },
-        { label: "In editing now", value: stats?.inEditingNow ?? videoCount, icon: Film },
+        {
+          label: t("creator.tile.inEditingNow"),
+          value: stats?.inEditingNow ?? videoCount,
+          icon: Film,
+        },
       ];
     },
-    [videoCount],
+    [videoCount, t],
   );
 
   if (error) {
@@ -103,7 +115,12 @@ export default function EditorStudentPlannerPage() {
   if (student === null) {
     return (
       <div className="flex min-h-[40vh] items-center justify-center">
-        <RippleLoader variant="inline" hideLabel label="Loading this student" size={28} />
+        <RippleLoader
+          variant="inline"
+          hideLabel
+          label={t("creator.loading")}
+          size={28}
+        />
       </div>
     );
   }

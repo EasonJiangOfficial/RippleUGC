@@ -121,7 +121,6 @@ import {
 // surface prints `statusChipLabel()`; nothing here re-words a status. See that
 // module's docblock for the contradiction that made it necessary.
 import {
-  EDITOR_REQUEST_STATE_META,
   editorRequestState,
   editorRequestStateMeta,
   statusChipLabel,
@@ -129,6 +128,24 @@ import {
 } from "@/lib/editor/editor-request-state-meta";
 import { cn } from "@/lib/utils";
 import { editorPayCreditsLabel } from "@/lib/editor/earnings";
+// ⚠️ EVERY SENTENCE ON THIS SURFACE COMES OUT OF `lib/i18n/en/marketplace.ts`.
+// The editor picks their language once (`EditorLocaleProvider`) and this file
+// renders keys, never literals — a literal here is a string four locales
+// silently cannot translate, which is exactly how half this page stayed in
+// English after the owner switched it to Hindi.
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
+import { translatorFor, type Translator } from "@/lib/i18n/catalogue";
+import { DEFAULT_LOCALE } from "@/lib/i18n/locales";
+
+/**
+ * The English translator, used as the DEFAULT argument of the one pure helper
+ * here that is called outside React (`readReference`, which the slide-out test
+ * calls directly with a single argument). A component passes its own bound `t`.
+ */
+const EN_MARKETPLACE: Translator<"marketplace"> = translatorFor(
+  DEFAULT_LOCALE,
+  "marketplace",
+);
 
 export { urgencyOf, formatDuration };
 export type { DeadlineUrgency };
@@ -564,6 +581,7 @@ export function useJobBoard({
   ) => Promise<ActionResult>;
   onRefresh?: () => void;
 }) {
+  const t = useEditorT("marketplace");
   /**
    * The open slide-out, held as an ID rather than as a row object so the panel
    * always renders the CURRENT payload: a claim or a delivery calls
@@ -622,13 +640,13 @@ export function useJobBoard({
           // The RACE, not a fault.
           setRow(id, { lost: true });
         } else {
-          setRow(id, { error: res.error ?? "Could not claim this job." });
+          setRow(id, { error: res.error ?? t("claim.failed") });
         }
       } finally {
         setRow(id, { busy: false });
       }
     },
-    [onClaim, onRefresh, setRow],
+    [onClaim, onRefresh, setRow, t],
   );
 
   const deliver = useCallback(
@@ -652,12 +670,12 @@ export function useJobBoard({
         // it as a machine-readable reason rather than as prose, so this cannot
         // start depending on a message string.
         if (res.reason === "CANCELLED") return;
-        setRow(id, { error: res.error ?? "Could not deliver this job." });
+        setRow(id, { error: res.error ?? t("deliver.failed") });
       } finally {
         setRow(id, { busy: false });
       }
     },
-    [onDeliver, onRefresh, setRow],
+    [onDeliver, onRefresh, setRow, t],
   );
 
   return { openJobId, setOpenJobId, rowState, claim, deliver };
@@ -673,6 +691,7 @@ export function EditorMarketplaceBoard({
   onRefresh,
   now,
 }: EditorMarketplaceBoardProps) {
+  const t = useEditorT("marketplace");
   const clock = now ?? new Date();
   const { openJobId, setOpenJobId, rowState, claim, deliver } = useJobBoard({
     onClaim,
@@ -686,7 +705,7 @@ export function EditorMarketplaceBoard({
         data-testid="editor-marketplace-loading"
         className="flex min-h-[40vh] items-center justify-center"
       >
-        <RippleLoader variant="inline" hideLabel label="Loading the marketplace" size={28} />
+        <RippleLoader variant="inline" hideLabel label={t("board.loading")} size={28} />
       </div>
     );
   }
@@ -730,8 +749,8 @@ export function EditorMarketplaceBoard({
       className="flex w-full flex-col gap-6"
     >
       <PageHeader
-        title="Editing marketplace"
-        description="Every request here is open to all editors in your scope. The first editor to claim a job owns it. Then upload the finished cut here to deliver it."
+        title={t("board.title")}
+        description={t("board.description")}
         actions={scope ? <ScopeBadge scope={scope} /> : undefined}
       />
 
@@ -762,14 +781,14 @@ export function EditorMarketplaceBoard({
               poster twice on the same screen. */}
           <Section
             testId="editor-marketplace-available"
-            title="Open jobs"
+            title={t("board.openJobs.title")}
             count={available.length}
             emptyIcon={Inbox}
             // Same sentence as before, split across the display headline and
             // its shielded body plate — the surface changed, the words did not,
             // so the "an empty pool explains itself" test still reads it.
-            emptyTitle="No open jobs right now"
-            emptyText="New requests appear here the moment a creator sends one, and the first editor to claim one owns it."
+            emptyTitle={t("board.openJobs.emptyTitle")}
+            emptyText={t("board.openJobs.emptyText")}
             emptyIsPoster
             twoUp
           >
@@ -815,11 +834,11 @@ export function EditorMarketplaceBoard({
           {lapsed.length > 0 && (
             <Section
               testId="editor-marketplace-lapsed"
-              title="Lapsed in the last 7 days"
+              title={t("board.lapsed.title")}
               count={lapsed.length}
               emptyIcon={Clock}
               emptyText=""
-              subtitle="Jobs the pool did not complete. Two different things happen here, and they are not the same problem."
+              subtitle={t("board.lapsed.subtitle")}
             >
               {lapsed.map((r) => (
                 <LapsedRow key={r.id} request={r} />
@@ -903,6 +922,7 @@ export function EditorClaimedJobsPanel({
   onRefresh?: () => void;
   now?: Date;
 }) {
+  const t = useEditorT("marketplace");
   const clock = now ?? new Date();
   const { openJobId, setOpenJobId, rowState, deliver } = useJobBoard({
     onDeliver,
@@ -937,7 +957,8 @@ export function EditorClaimedJobsPanel({
           sentence: the capacity count, now a chip on the heading row. */}
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <h2 className="font-mono text-micro uppercase text-themed-muted">
-          Marketplace jobs <span className="tabular-nums">({rows.length})</span>
+          {t("claimed.heading")}{" "}
+          <span className="tabular-nums">({rows.length})</span>
         </h2>
         {capacity && (
           <span
@@ -946,11 +967,14 @@ export function EditorClaimedJobsPanel({
             data-max-active-claims={capacity.maxActiveClaims}
             className="font-mono text-micro uppercase tabular-nums text-themed-muted"
           >
-            {capacity.activeClaims} of {capacity.maxActiveClaims} active jobs
+            {t("capacity.count", {
+              active: capacity.activeClaims,
+              max: capacity.maxActiveClaims,
+            })}
           </span>
         )}
         <p className="w-full text-body-sm text-themed-muted">
-          Miss a deadline and the job goes back to the pool, refunded.
+          {t("claimed.deadlineNote")}
         </p>
       </div>
 
@@ -972,7 +996,7 @@ export function EditorClaimedJobsPanel({
           <RippleLoader
             variant="inline"
             hideLabel
-            label="Loading your marketplace jobs"
+            label={t("claimed.loading")}
             size={24}
           />
         </div>
@@ -986,12 +1010,12 @@ export function EditorClaimedJobsPanel({
           className="surface-card flex items-center gap-3 p-5 text-body-sm text-themed-muted"
         >
           <FileVideo className="h-5 w-5 shrink-0" aria-hidden="true" />
-          You have not claimed any marketplace jobs.{" "}
+          {t("claimed.empty")}{" "}
           <Link
             href="/editor/marketplace"
             className="font-medium text-[var(--color-primary)] hover:underline"
           >
-            Browse the open pool
+            {t("claimed.emptyLink")}
           </Link>
         </div>
       ) : (
@@ -1087,33 +1111,47 @@ export function EditorClaimedJobsPanel({
  */
 type IssueMode = "release" | "escalate";
 
+type MarketplaceKey = Parameters<Translator<"marketplace">>[0];
+
+/**
+ * ⚠️ KEYS, NOT SENTENCES. This table is module-level, so it cannot hold a `t`
+ * — and a literal here would be a string no locale can reach. It names the
+ * catalogue entry; the dialog resolves it against the reader's language.
+ */
 interface IssueModeCopy {
-  readonly title: string;
-  readonly lede: string;
-  readonly confirm: string;
+  readonly titleKey: MarketplaceKey;
+  readonly ledeKey: MarketplaceKey;
+  readonly confirmKey: MarketplaceKey;
   readonly options: readonly IssueReasonOption[];
   readonly path: string;
-  readonly failure: string;
+  readonly failureKey: MarketplaceKey;
 }
 
 const EDITOR_FORFEIT_PAY = editorPayCreditsLabel();
+/**
+ * ⚠️ THE MONEY IS FORMATTED HERE, ONCE, AND TRAVELS OPAQUE. It reaches the
+ * catalogue as the whole `{pay}` token, symbol and all — a currency symbol does
+ * not sit on the same side of the figure in every language, so it is never
+ * assembled out of a symbol plus a number inside a translated sentence.
+ */
+const EDITOR_FORFEIT_PAY_LABEL = `$${EDITOR_FORFEIT_PAY}`;
 
 const ISSUE_MODE_COPY: Record<IssueMode, IssueModeCopy> = {
   release: {
-    title: "Hand this job back?",
-    lede: `It goes back to the open pool for another editor, and frees one of your active slots. You forfeit $${EDITOR_FORFEIT_PAY} of pay on this job.`,
-    confirm: "Hand it back",
+    titleKey: "issue.release.title",
+    ledeKey: "issue.release.lede",
+    confirmKey: "issue.release.confirm",
     options: EDITOR_RELEASE_REASONS,
     path: "release",
-    failure: "Couldn't hand that job back.",
+    failureKey: "issue.release.failure",
   },
   escalate: {
-    title: "Flag this request",
-    lede: "Nothing changes about the job — this raises it with the Ripple team to look at. Keep working on it, or hand it back separately.",
-    confirm: "Flag it for review",
+    titleKey: "issue.escalate.title",
+    ledeKey: "issue.escalate.lede",
+    confirmKey: "issue.escalate.confirm",
     options: EDITOR_ESCALATION_REASONS,
     path: "escalate",
-    failure: "Couldn't flag that request.",
+    failureKey: "issue.escalate.failure",
   },
 };
 
@@ -1139,6 +1177,7 @@ function EditorIssueDialog({
   /** Succeeded: close AND refetch the board, same as the deliver flow. */
   onDone: () => void;
 }) {
+  const t = useEditorT("marketplace");
   const toast = useToast();
   const copy = ISSUE_MODE_COPY[mode];
   const [code, setCode] = useState("");
@@ -1165,7 +1204,7 @@ function EditorIssueDialog({
       });
       const body = await safeJson<IssueResponse>(res);
       if (!res.ok || !body?.ok) {
-        toast.error(body?.error ?? copy.failure);
+        toast.error(body?.error ?? t(copy.failureKey));
         // ALREADY_EARNED (409) is not a retryable failure: the editor has
         // already been paid for this job (it came back for revisions), so it
         // can never return to the pool. The only useful next move is to flag
@@ -1177,17 +1216,26 @@ function EditorIssueDialog({
       }
       if (mode === "release") {
         // The SERVER's post-release count, never a locally decremented one.
-        const freed =
-          body.activeClaims != null && body.maxActiveClaims != null
-            ? ` You're now on ${body.activeClaims} of ${body.maxActiveClaims} jobs.`
-            : "";
-        toast.success(`Job handed back. You forfeited $${EDITOR_FORFEIT_PAY} of pay.${freed}`);
+        // ⚠️ TWO WHOLE SENTENCES, NOT ONE PLUS A FRAGMENT. The freed-slot
+        // clause used to be concatenated onto the end of the toast, which is
+        // unwritable in any language whose clause order differs from English.
+        const withSlots =
+          body.activeClaims != null && body.maxActiveClaims != null;
+        toast.success(
+          withSlots
+            ? t("issue.release.toastWithSlots", {
+                pay: EDITOR_FORFEIT_PAY_LABEL,
+                active: body.activeClaims!,
+                max: body.maxActiveClaims!,
+              })
+            : t("issue.release.toast", { pay: EDITOR_FORFEIT_PAY_LABEL }),
+        );
       } else {
-        toast.success("Flagged for review. We'll take a look and get back to you.");
+        toast.success(t("issue.escalate.toast"));
       }
       onDone();
     } catch {
-      toast.error(copy.failure);
+      toast.error(t(copy.failureKey));
     } finally {
       setBusy(false);
     }
@@ -1198,21 +1246,21 @@ function EditorIssueDialog({
       isOpen
       // No half-closing mid-request — same rule as RemoveCreatorDialog.
       onClose={busy ? () => {} : onClose}
-      title={copy.title}
+      title={t(copy.titleKey)}
     >
       <div className="flex flex-col gap-5">
         <div className="flex flex-col gap-1">
           <p className="text-body-sm font-medium text-themed">
-            {request.title ?? "Untitled request"}
+            {request.title ?? t("issue.untitled")}
           </p>
           <p className="text-body-sm leading-relaxed text-themed-muted">
-            {copy.lede}
+            {t(copy.ledeKey, { pay: EDITOR_FORFEIT_PAY_LABEL })}
           </p>
         </div>
 
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-2 font-mono text-micro uppercase text-themed-muted">
-            Why?
+            {t("issue.why")}
           </legend>
           {copy.options.map((opt) => (
             <label
@@ -1252,7 +1300,7 @@ function EditorIssueDialog({
               htmlFor={`issue-note-${request.id}`}
               className="font-mono text-micro uppercase text-themed-muted"
             >
-              {noteRequired ? "Tell us what happened (required)" : "Anything to add? (optional)"}
+              {noteRequired ? t("issue.note.required") : t("issue.note.optional")}
             </label>
             <span className="font-mono text-micro tabular-nums text-themed-muted">
               {note.length}/{EDIT_REQUEST_ISSUE_NOTE_MAX}
@@ -1271,7 +1319,7 @@ function EditorIssueDialog({
 
         <div className="flex flex-wrap justify-end gap-3">
           <Button variant="secondary" size="sm" onClick={onClose} disabled={busy}>
-            Cancel
+            {t("issue.cancel")}
           </Button>
           <Button
             variant={mode === "release" ? "danger" : "primary"}
@@ -1281,7 +1329,7 @@ function EditorIssueDialog({
             isLoading={busy}
             data-testid="editor-release-confirm"
           >
-            {copy.confirm}
+            {t(copy.confirmKey)}
           </Button>
         </div>
       </div>
@@ -1338,6 +1386,7 @@ export function EditorDeliveredJobsPanel({
   onRefresh?: () => void;
   now?: Date;
 }) {
+  const t = useEditorT("marketplace");
   const clock = now ?? new Date();
   const { openJobId, setOpenJobId } = useJobBoard({ onRefresh });
   const openJob =
@@ -1353,17 +1402,19 @@ export function EditorDeliveredJobsPanel({
           of size (`__tests__/design/typography-hierarchy.test.ts`, "never
           sets an interactive control in caps"; its own rule is to fix the
           code, never grow the allowlist). */}
-      {/* The heading takes the state's NAME from the same table the rows'
-          chips do, so a section can never be headed one word while the cards
-          under it wear another. */}
+      {/* ⚠️ ONE KEY, NOT `EDITOR_REQUEST_STATE_META.DELIVERED.label` PLUS THE
+          WORD "by you". The heading used to be assembled from the state table
+          so it could never be headed one word while the cards under it wore
+          another — but a two-fragment heading is unwritable in a language whose
+          word order differs, and that table is English-only. The whole heading
+          is now one catalogue sentence, and the guard against the two drifting
+          apart moves to the copy review rather than to string concatenation. */}
       <summary className="cursor-pointer font-mono text-micro text-themed-muted">
-        {EDITOR_REQUEST_STATE_META.DELIVERED.label} by you{" "}
+        {t("delivered.heading")}{" "}
         <span className="tabular-nums">({rows.length})</span>
       </summary>
       <p className="max-w-2xl text-body-sm text-themed-muted">
-        Finished cuts you handed back. Delivered jobs don&apos;t count toward
-        your active-job limit: once you hand a cut back, the slot is free.
-        Open one to see how it performed once the creator posts it.
+        {t("delivered.lede")}
       </p>
       <div className="flex flex-col gap-3">
         {rows.map((r) => (
@@ -1401,10 +1452,11 @@ export function EditorDeliveredJobsPanel({
 // ═══════════════════════════════════════════════════════════════════════════
 
 function ScopeBadge({ scope }: { scope: EditorScopeDto }) {
+  const t = useEditorT("marketplace");
   if (!scope.active) {
     return (
       <span data-testid="editor-scope-badge" className={cn(TAG, "text-themed-dim")}>
-        <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" /> No marketplace access
+        <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" /> {t("scope.none")}
       </span>
     );
   }
@@ -1422,11 +1474,11 @@ function ScopeBadge({ scope }: { scope: EditorScopeDto }) {
     >
       {scope.globalScope ? (
         <>
-          <Globe className="h-3.5 w-3.5" aria-hidden="true" /> Editing for all of Ripple
+          <Globe className="h-3.5 w-3.5" aria-hidden="true" /> {t("scope.global")}
         </>
       ) : (
         <>
-          <Layers className="h-3.5 w-3.5" aria-hidden="true" /> Editing for your brand
+          <Layers className="h-3.5 w-3.5" aria-hidden="true" /> {t("scope.brand")}
         </>
       )}
     </span>
@@ -1448,6 +1500,7 @@ function ScopeBadge({ scope }: { scope: EditorScopeDto }) {
  * can legitimately be SMALLER than the count the claim gate enforces against.
  */
 function CapacityStrip({ capacity }: { capacity: EditorCapacityDto }) {
+  const t = useEditorT("marketplace");
   const { activeClaims, maxActiveClaims, atCapacity } = capacity;
   const remaining = Math.max(0, maxActiveClaims - activeClaims);
   return (
@@ -1469,18 +1522,27 @@ function CapacityStrip({ capacity }: { capacity: EditorCapacityDto }) {
         )}
       >
         <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        {activeClaims} of {maxActiveClaims} active jobs
+        {t("capacity.count", { active: activeClaims, max: maxActiveClaims })}
       </span>
       <p className="min-w-0 text-body-sm text-themed-muted">
+        {/* ⚠️ A `.one` / `.many` PAIR, CHOSEN HERE. There is no plural engine
+            by design (see catalogue.ts), so the count picks the whole sentence
+            rather than a fragment swapped inside one. */}
         {atCapacity
-          ? `You're at the limit of ${maxActiveClaims} active jobs. Deliver one to free a slot: open jobs stay in the pool, but another editor can claim them first.`
-          : `You can claim ${remaining} more ${remaining === 1 ? "job" : "jobs"}. Delivered jobs don't count: once you hand a cut back, the slot is free.`}
+          ? t("capacity.atLimit", { max: maxActiveClaims })
+          : t(
+              remaining === 1
+                ? "capacity.headroom.one"
+                : "capacity.headroom.many",
+              { remaining },
+            )}
       </p>
     </div>
   );
 }
 
 function InactiveScopeCard() {
+  const t = useEditorT("marketplace");
   return (
     <div
       data-testid="editor-marketplace-inactive"
@@ -1491,14 +1553,10 @@ function InactiveScopeCard() {
           className="h-5 w-5 shrink-0 text-[var(--color-warning)]"
           aria-hidden="true"
         />
-        <h2 className="text-heading-3">
-          You are not in the editing marketplace yet
-        </h2>
+        <h2 className="text-heading-3">{t("scope.inactive.title")}</h2>
       </div>
       <p className="max-w-2xl text-body-sm text-themed-muted">
-        Marketplace access is granted by a Ripple admin, not requested from here.
-        Your existing per-creator editing work is unaffected. Only the shared
-        request pool is gated.
+        {t("scope.inactive.body")}
       </p>
     </div>
   );
@@ -1686,6 +1744,7 @@ function RequestHeading({
   request: EditorRequestDto;
   prominent?: boolean;
 }) {
+  const t = useEditorT("marketplace");
   return (
     <div className="min-w-0">
       <p
@@ -1695,7 +1754,7 @@ function RequestHeading({
           prominent ? "text-heading-3" : "text-body-sm font-medium",
         )}
       >
-        {request.title || request.caption || "Untitled edit request"}
+        {request.title || request.caption || t("request.untitled")}
       </p>
       {/* A REAL BYLINE, not a grey line of text. Owner, 2026-08-27: *"it
           shoudnt say max creator it should have the creator name with their
@@ -1715,11 +1774,17 @@ function RequestHeading({
         </Avatar>
         <p className="min-w-0 truncate text-body-sm text-themed-muted">
           <span className="font-medium text-themed">
-            {request.creatorName ?? "A Ripple creator"}
+            {request.creatorName ?? t("request.anonymousCreator")}
           </span>
+          {" · "}
           {request.assetCount > 0
-            ? ` · ${request.assetCount} ingredient${request.assetCount === 1 ? "" : "s"}`
-            : " · no ingredients attached"}
+            ? t(
+                request.assetCount === 1
+                  ? "request.ingredients.one"
+                  : "request.ingredients.many",
+                { count: request.assetCount },
+              )
+            : t("request.ingredients.none")}
         </p>
       </div>
     </div>
@@ -1781,6 +1846,7 @@ function ScheduledLine({
   request: EditorRequestDto;
   now: Date;
 }) {
+  const t = useEditorT("marketplace");
   const sched = request.scheduledAt ? new Date(request.scheduledAt) : null;
   const valid = sched && !Number.isNaN(sched.getTime()) ? sched : null;
 
@@ -1792,7 +1858,7 @@ function ScheduledLine({
         className={cn(POST_TIME_CHIP, "bg-[var(--surface-secondary)] text-themed-muted")}
       >
         <CalendarClock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        No post time yet
+        {t("schedule.none")}
       </span>
     );
   }
@@ -1816,17 +1882,20 @@ function ScheduledLine({
       )}
     >
       <CalendarClock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-      Posts <span className="font-mono tabular-nums">{localInstant(valid)}</span>{" "}
+      {t("schedule.posts")}{" "}
+      <span className="font-mono tabular-nums">{localInstant(valid)}</span>{" "}
       {/* The `{" "}` is NOT cosmetic — flex `gap` spaces the boxes but leaves
           `textContent` as "…PDTin 10h", which is what a screen reader says. */}
       {past ? (
-        <span data-testid="editor-post-time-passed">passed, post held</span>
+        <span data-testid="editor-post-time-passed">{t("schedule.passed")}</span>
       ) : tighter ? (
         <span data-testid="editor-binding-deadline" data-binding="SCHEDULED">
-          beat this, not the deadline
+          {t("schedule.beatThis")}
         </span>
       ) : (
-        <span className="text-themed-dim">in {formatDuration(untilPost)}</span>
+        <span className="text-themed-dim">
+          {t("schedule.in", { duration: formatDuration(untilPost) })}
+        </span>
       )}
     </span>
   );
@@ -1906,7 +1975,12 @@ function snapshotString(snapshot: unknown, key: string): string | null {
   return typeof v === "string" && v.trim().length > 0 ? v.trim() : null;
 }
 
-export function readReference(request: EditorRequestDto): EditorReferenceView {
+export function readReference(
+  request: EditorRequestDto,
+  // Defaulted so the one caller outside React (the slide-out test, which
+  // asserts the honest English fallback) keeps its single-argument signature.
+  t: Translator<"marketplace"> = EN_MARKETPLACE,
+): EditorReferenceView {
   const snap = request.referenceVideoSnapshot;
   const source: EditorReferenceSource | null =
     request.referenceVideoType === "TREND_VIDEO" ||
@@ -1917,7 +1991,9 @@ export function readReference(request: EditorRequestDto): EditorReferenceView {
   const platform = snapshotString(snap, "platform");
   const title =
     snapshotString(snap, "title") ??
-    (platform ? `${platform} reference video` : "Reference video");
+    (platform
+      ? t("reference.titleForPlatform", { platform })
+      : t("reference.title"));
 
   // `selfHealingThumbUrl` needs a model to heal against. Without one, the
   // stored URL is all there is — PostThumbnail falls through to its placeholder
@@ -1960,12 +2036,13 @@ function JobThumb({
   reference: EditorReferenceView;
   onOpen: () => void;
 }) {
+  const t = useEditorT("marketplace");
   return (
     <button
       type="button"
       onClick={stopAnd(onOpen)}
       data-testid="editor-job-thumb"
-      aria-label={`Open ${reference.title}`}
+      aria-label={t("reference.openAria", { title: reference.title })}
       // Owner, 2026-08-27: *"the card needs more pacing for the refernce
       // video"*. This docblock has always called the poster "the primary
       // information on the card" while rendering it at 56px — the smallest
@@ -2093,8 +2170,9 @@ function PoolRow({
   atCapacity: boolean;
   capacity: EditorCapacityDto;
 }) {
+  const t = useEditorT("marketplace");
   const remaining = msUntil(request.claimDeadlineAt, now);
-  const reference = readReference(request);
+  const reference = readReference(request, t);
   return (
     <RowShell
       testId="editor-pool-row"
@@ -2123,8 +2201,8 @@ function PoolRow({
                 data-testid="editor-reoffered-badge"
                 className={cn(TAG, "text-[var(--color-danger)]")}
               >
-                <RotateCcw className="h-3 w-3 shrink-0" aria-hidden="true" /> Back in
-                the pool: a previous editor didn&apos;t deliver
+                <RotateCcw className="h-3 w-3 shrink-0" aria-hidden="true" />{" "}
+                {t("pool.reoffered")}
               </span>
             )}
           </div>
@@ -2168,8 +2246,8 @@ function PoolRow({
               onClick={stopAnd(onOpen)}
             >
               <span className="inline-flex items-center gap-2">
-                <Play className="h-3.5 w-3.5" aria-hidden="true" /> Watch &amp; read
-                the brief
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />{" "}
+                {t("job.openCta")}
               </span>
             </Button>
             <Button
@@ -2187,7 +2265,7 @@ function PoolRow({
               }
               title={
                 atCapacity
-                  ? `You're at your limit of ${capacity.maxActiveClaims} active jobs.`
+                  ? t("claim.atLimitTitle", { max: capacity.maxActiveClaims })
                   : undefined
               }
             >
@@ -2197,13 +2275,13 @@ function PoolRow({
                     variant="inline"
                     hideLabel
                     color="current"
-                    label="Claiming"
+                    label={t("claim.busy")}
                     size={14}
                   />
-                  Claiming…
+                  {t("claim.busy")}
                 </span>
               ) : (
-                "Claim this job"
+                t("claim.cta")
               )}
             </Button>
             </div>
@@ -2238,6 +2316,7 @@ function ClaimOutcomes({
   atCapacity: boolean;
   capacity: EditorCapacityDto;
 }) {
+  const t = useEditorT("marketplace");
   return (
     <>
       {atCapacity && (
@@ -2246,8 +2325,10 @@ function ClaimOutcomes({
           className="inline-flex items-start gap-1.5 text-body-sm text-[var(--color-warning)]"
         >
           <Layers className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          You&apos;re holding {capacity.activeClaims} of {capacity.maxActiveClaims}{" "}
-          active jobs. Deliver one to claim this.
+          {t("claim.holding", {
+            active: capacity.activeClaims,
+            max: capacity.maxActiveClaims,
+          })}
         </p>
       )}
 
@@ -2257,8 +2338,7 @@ function ClaimOutcomes({
           className="inline-flex items-start gap-1.5 text-body-sm text-[var(--color-warning)]"
         >
           <Layers className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          You&apos;re at your limit of {capacity.maxActiveClaims} active jobs. This
-          one is still in the pool for whenever you have a free slot.
+          {t("claim.refusedCap", { max: capacity.maxActiveClaims })}
         </p>
       )}
 
@@ -2268,8 +2348,8 @@ function ClaimOutcomes({
           data-testid="editor-claim-lost"
           className="inline-flex items-center gap-1.5 text-body-sm text-themed-muted"
         >
-          <Inbox className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> Another editor
-          claimed this one first.
+          <Inbox className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />{" "}
+          {t("claim.lost")}
         </p>
       )}
       {state.error && <RowError message={state.error} />}
@@ -2307,11 +2387,12 @@ function ClaimedRow({
   /** Open the hand-back dialog. Quiet by design — it must not rival Deliver. */
   onRelease: () => void;
 }) {
+  const t = useEditorT("marketplace");
   const remaining = useMemo(
     () => msUntil(request.deliveryDeadlineAt, now),
     [request.deliveryDeadlineAt, now],
   );
-  const reference = readReference(request);
+  const reference = readReference(request, t);
 
   return (
     <RowShell
@@ -2351,8 +2432,8 @@ function ClaimedRow({
               onClick={stopAnd(onOpen)}
             >
               <span className="inline-flex items-center gap-2">
-                <Play className="h-3.5 w-3.5" aria-hidden="true" /> Watch &amp; read
-                the brief
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />{" "}
+                {t("job.openCta")}
               </span>
             </Button>
             {/* THE ONE QUIET EXIT. Ghost styling, plain text, no icon weight:
@@ -2381,7 +2462,8 @@ function ClaimedRow({
                 onClick={stopAnd(onRelease)}
               >
                 <span className="inline-flex items-center gap-1.5">
-                  <Undo2 className="h-3.5 w-3.5" aria-hidden="true" /> Hand back
+                  <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />{" "}
+                  {t("claimed.handBack")}
                 </span>
               </Button>
             </div>
@@ -2391,7 +2473,7 @@ function ClaimedRow({
                 className="inline-flex items-center gap-1.5 text-body-sm font-medium text-[var(--color-success)]"
               >
                 <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />{" "}
-                Delivered. The creator has been notified.
+                {t("deliver.done")}
               </p>
             ) : (
               <Button
@@ -2402,8 +2484,8 @@ function ClaimedRow({
                 onClick={stopAnd(onOpen)}
               >
                 <span className="inline-flex items-center gap-2">
-                  <Upload className="h-3.5 w-3.5" aria-hidden="true" /> Deliver the
-                  cut
+                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />{" "}
+                  {t("claimed.deliverCta")}
                 </span>
               </Button>
             )}
@@ -2434,6 +2516,7 @@ function ClaimedRow({
  * markup.
  */
 function CreatorBrief({ request }: { request: EditorRequestDto }) {
+  const t = useEditorT("marketplace");
   if (!request.notes) return null;
   return (
     <div
@@ -2441,7 +2524,7 @@ function CreatorBrief({ request }: { request: EditorRequestDto }) {
       className="surface-secondary flex flex-col gap-1 px-3 py-2"
     >
       <span className="font-mono text-micro uppercase text-themed-muted">
-        What the creator asked for
+        {t("brief.heading")}
       </span>
       <p className="whitespace-pre-wrap text-body-sm text-themed">
         {request.notes}
@@ -2515,6 +2598,7 @@ function AssetDownloads({
   request: EditorRequestDto;
   onLoadAssets?: (id: string) => Promise<EditorAssetBundleDto | null>;
 }) {
+  const t = useEditorT("marketplace");
   const [bundle, setBundle] = useState<EditorAssetBundleDto | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -2538,13 +2622,13 @@ function AssetDownloads({
       .then((next) => {
         if (cancelled) return;
         if (!next) {
-          setError("Those files aren't available to you.");
+          setError(t("assets.forbidden"));
           return;
         }
         setBundle(next);
       })
       .catch(() => {
-        if (!cancelled) setError("Couldn't load the file list. Try again.");
+        if (!cancelled) setError(t("assets.loadFailed"));
       })
       .finally(() => {
         if (!cancelled) setBusy(false);
@@ -2552,7 +2636,7 @@ function AssetDownloads({
     return () => {
       cancelled = true;
     };
-  }, [onLoadAssets, request.id, hasAssets]);
+  }, [onLoadAssets, request.id, hasAssets, t]);
 
   // The creator attached nothing — say so plainly rather than offering a
   // control that would return an empty list.
@@ -2562,7 +2646,7 @@ function AssetDownloads({
         data-testid="editor-assets-none"
         className="font-mono text-micro uppercase text-themed-muted"
       >
-        No material attached
+        {t("assets.none")}
       </p>
     );
   }
@@ -2581,8 +2665,12 @@ function AssetDownloads({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-mono text-micro uppercase text-themed-muted">
-          The creator&apos;s material · {request.assetCount} file
-          {request.assetCount === 1 ? "" : "s"}
+          {t(
+            request.assetCount === 1
+              ? "assets.heading.one"
+              : "assets.heading.many",
+            { count: request.assetCount },
+          )}
         </span>
         {busy && (
           <span
@@ -2593,10 +2681,10 @@ function AssetDownloads({
               variant="inline"
               hideLabel
               color="current"
-              label="Loading files"
+              label={t("assets.loading")}
               size={14}
             />
-            Loading
+            {t("assets.loading")}
           </span>
         )}
       </div>
@@ -2627,14 +2715,14 @@ function AssetDownloads({
                     className="inline-flex shrink-0 items-center gap-1.5 font-medium text-[var(--color-primary)] hover:underline"
                   >
                     <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                    Download
+                    {t("assets.download")}
                   </a>
                 ) : (
                   <span
                     data-testid="editor-asset-unavailable"
                     className="shrink-0 text-themed-muted"
                   >
-                    Unavailable
+                    {t("assets.unavailable")}
                   </span>
                 )}
               </li>
@@ -2677,7 +2765,7 @@ function AssetDownloads({
                 className="inline-flex items-center gap-1.5 text-body-sm font-medium text-[var(--color-primary)] hover:underline"
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                Download all {usable.length}
+                {t("assets.downloadAll", { count: usable.length })}
               </a>
             </div>
           )}
@@ -2804,12 +2892,13 @@ function EditorJobSlideout({
   claimable: boolean;
   deliverable: boolean;
 }) {
+  const t = useEditorT("marketplace");
   const atCapacity = capacity.atCapacity;
   const isOpenJob = request.status === "AVAILABLE";
   // The state, from the one source. `live` decides whether a clock is drawn at
   // all — see the header block below for the defect that gate closes.
   const statusMeta = editorRequestStateMeta(request);
-  const reference = readReference(request);
+  const reference = readReference(request, t);
   // See the docblock: BOTH conditions, every time.
   const canDeliver = request.mine && request.status === "CLAIMED";
   // ⚠️ A SECOND COLUMN NEEDS SOMETHING WORTH PUTTING IN IT, not merely a
@@ -2840,7 +2929,7 @@ function EditorJobSlideout({
     <SlideoutPanel
       open
       onClose={onClose}
-      title={request.title || request.caption || "Edit request"}
+      title={request.title || request.caption || t("slideout.untitled")}
       width={twoUp ? "max-w-5xl" : "max-w-2xl"}
     >
       <div
@@ -2891,7 +2980,7 @@ function EditorJobSlideout({
               className="surface-secondary flex flex-col gap-1 px-3 py-2"
             >
               <span className="font-mono text-micro uppercase text-themed-muted">
-                Caption
+                {t("slideout.caption")}
               </span>
               <p className="whitespace-pre-wrap text-body-sm text-themed">
                 {request.caption}
@@ -2959,7 +3048,9 @@ function EditorJobSlideout({
                   }
                   title={
                     atCapacity
-                      ? `You're at your limit of ${capacity.maxActiveClaims} active jobs.`
+                      ? t("claim.atLimitTitle", {
+                          max: capacity.maxActiveClaims,
+                        })
                       : undefined
                   }
                 >
@@ -2969,13 +3060,13 @@ function EditorJobSlideout({
                         variant="inline"
                         hideLabel
                         color="current"
-                        label="Claiming"
+                        label={t("claim.busy")}
                         size={14}
                       />
-                      Claiming…
+                      {t("claim.busy")}
                     </span>
                   ) : (
-                    "Claim this job"
+                    t("claim.cta")
                   )}
                 </Button>
               </div>
@@ -3000,7 +3091,7 @@ function EditorJobSlideout({
                   className="inline-flex items-center gap-1.5 text-body-sm font-medium text-[var(--color-success)]"
                 >
                   <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />{" "}
-                  Delivered. The creator has been notified.
+                  {t("deliver.done")}
                 </p>
               ) : (
                 <DeliverPanel
@@ -3056,6 +3147,7 @@ function DeliveredPerformance({
     id: string,
   ) => Promise<EditorRequestPerformanceDto | null>;
 }) {
+  const t = useEditorT("marketplace");
   const [result, setResult] = useState<EditorRequestPerformanceDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -3072,25 +3164,25 @@ function DeliveredPerformance({
       .then((next) => {
         if (isStale()) return;
         if (!next) {
-          setError("Couldn't load performance for this job.");
+          setError(t("performance.failed"));
           return;
         }
         setResult(next);
       })
       .catch(() => {
-        if (!isStale()) setError("Couldn't load performance for this job.");
+        if (!isStale()) setError(t("performance.failed"));
       })
       .finally(() => {
         if (!isStale()) setLoading(false);
       });
-  }, [onLoadPerformance, request.id]);
+  }, [onLoadPerformance, request.id, t]);
 
   if (!onLoadPerformance) return null;
 
   return (
     <div data-testid="editor-delivered-performance" className="flex flex-col gap-3">
       <span className="font-mono text-micro uppercase text-themed-muted">
-        Performance
+        {t("performance.heading")}
       </span>
       {loading ? (
         <div
@@ -3101,10 +3193,10 @@ function DeliveredPerformance({
             variant="inline"
             hideLabel
             color="current"
-            label="Checking performance"
+            label={t("performance.checking")}
             size={16}
           />
-          Checking whether this has been posted…
+          {t("performance.checking")}
         </div>
       ) : error ? (
         <p
@@ -3123,16 +3215,14 @@ function DeliveredPerformance({
           data-testid="editor-performance-not-posted"
           className="text-body-sm text-themed-muted"
         >
-          Delivered. The creator has not posted this yet. Performance shows
-          up here once they publish it.
+          {t("performance.notPosted")}
         </p>
       ) : (
         <p
           data-testid="editor-performance-no-post"
           className="text-body-sm text-themed-muted"
         >
-          This delivery was never scheduled to post, so there is nothing to
-          report yet.
+          {t("performance.noPost")}
         </p>
       )}
     </div>
@@ -3203,6 +3293,7 @@ function DeliverPanel({
   failed?: boolean;
   onDeliver: (file: File, note: string | null, options: DeliverOptions) => void;
 }) {
+  const t = useEditorT("marketplace");
   const [file, setFile] = useState<File | null>(null);
   const [note, setNote] = useState("");
   const [dragging, setDragging] = useState(false);
@@ -3243,14 +3334,20 @@ function DeliverPanel({
   const sent = file ? Math.round((file.size * pct) / 100) : 0;
   const RowIcon =
     phase === "failed" ? AlertTriangle : phase === "attached" ? CheckCircle2 : FileVideo;
+  // ⚠️ THE TWO BYTE SIZES REACH THE CATALOGUE ALREADY FORMATTED, as whole
+  // `{sent}` / `{total}` tokens. Unit and figure do not sit in the same order
+  // in every language, so the sentence is never assembled from the pieces here.
   const meta =
     phase === "uploading"
       ? pct >= 100
-        ? "Finishing delivery"
-        : `${pct}% · ${formatAssetBytes(sent)} of ${formatAssetBytes(file?.size ?? 0)}`
+        ? t("deliver.finishing")
+        : `${pct}% · ${t("deliver.sentOf", {
+            sent: formatAssetBytes(sent),
+            total: formatAssetBytes(file?.size ?? 0),
+          })}`
       : phase === "failed"
-        ? "Upload failed. The file is still attached."
-        : "Ready to deliver";
+        ? t("deliver.uploadFailedKept")
+        : t("deliver.ready");
 
   return (
     <div
@@ -3258,7 +3355,7 @@ function DeliverPanel({
       className="flex flex-col gap-3 border border-[var(--hairline)] p-4"
     >
       <span className="font-mono text-micro uppercase text-themed-muted">
-        Deliver the finished cut
+        {t("deliver.heading")}
       </span>
 
       {/* The picker itself. Hidden, never unmounted — every state above needs
@@ -3301,10 +3398,10 @@ function DeliverPanel({
         >
           <Upload className="h-5 w-5" aria-hidden="true" />
           <span className="text-body-sm font-medium text-themed">
-            Drop the finished cut here, or choose a file
+            {t("deliver.dropzone")}
           </span>
           <span className="font-mono text-micro uppercase tabular-nums text-themed-muted">
-            MP4, MOV or any video file
+            {t("deliver.formats")}
           </span>
         </label>
       ) : (
@@ -3337,7 +3434,7 @@ function DeliverPanel({
                 data-testid="editor-deliver-filename"
                 className="truncate text-body-sm font-medium text-themed"
               >
-                {file?.name ?? "The chosen cut"}
+                {file?.name ?? t("deliver.chosenFile")}
               </span>
               {/* The state change itself is announced — an editor watching a
                   152 MB upload should not have to guess where it got to. */}
@@ -3361,7 +3458,7 @@ function DeliverPanel({
                 type="button"
                 data-testid="editor-deliver-cancel"
                 onClick={() => controllerRef.current?.abort()}
-                aria-label="Cancel the upload"
+                aria-label={t("deliver.cancelAria")}
                 className="inline-flex items-center justify-center p-1 text-themed-muted hover:text-themed"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
@@ -3373,7 +3470,7 @@ function DeliverPanel({
                   data-testid="editor-deliver-replace"
                   className="cursor-pointer font-mono text-micro uppercase text-themed-muted hover:text-themed"
                 >
-                  Replace
+                  {t("deliver.replace")}
                 </label>
                 <button
                   type="button"
@@ -3382,7 +3479,7 @@ function DeliverPanel({
                     setFile(null);
                     setPct(0);
                   }}
-                  aria-label="Remove the attached file"
+                  aria-label={t("deliver.removeAria")}
                   className="inline-flex items-center justify-center p-1 text-themed-muted hover:text-themed"
                 >
                   <X className="h-4 w-4" aria-hidden="true" />
@@ -3400,13 +3497,13 @@ function DeliverPanel({
                 variant="inline"
                 hideLabel
                 color="current"
-                label="Uploading the cut"
+                label={t("deliver.uploadingAria")}
                 size={14}
               />
               {/* REAL bytes transferred, straight from the PUT — not an animation. */}
               <span
                 role="progressbar"
-                aria-label="Delivery upload progress"
+                aria-label={t("deliver.progressAria")}
                 aria-valuenow={pct}
                 aria-valuemin={0}
                 aria-valuemax={100}
@@ -3430,7 +3527,7 @@ function DeliverPanel({
         rows={2}
         value={note}
         onChange={(e) => setNote(e.target.value)}
-        placeholder="Optional note for the creator (versions, hook choices…)"
+        placeholder={t("deliver.notePlaceholder")}
         data-testid="editor-deliver-note"
         className="glass-input w-full resize-none px-3 py-2 text-body-sm"
       />
@@ -3451,20 +3548,22 @@ function DeliverPanel({
                 variant="inline"
                 hideLabel
                 color="current"
-                label="Delivering"
+                label={t("deliver.busy")}
                 size={14}
               />
-              {pct >= 100 ? "Finishing…" : "Delivering…"}
+              {pct >= 100 ? t("deliver.finishingBusy") : t("deliver.busy")}
             </span>
           ) : (
             <span className="inline-flex items-center gap-2">
               {phase === "failed" ? (
                 <>
-                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Try again
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />{" "}
+                  {t("deliver.retry")}
                 </>
               ) : (
                 <>
-                  <Upload className="h-3.5 w-3.5" aria-hidden="true" /> Deliver
+                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />{" "}
+                  {t("deliver.cta")}
                 </>
               )}
             </span>
@@ -3484,6 +3583,7 @@ function DeliveredRow({
    *  rows (see `RowShell`'s docblock). */
   onOpen?: () => void;
 }) {
+  const t = useEditorT("marketplace");
   return (
     <RowShell testId="editor-delivered-row" onClick={onOpen}>
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -3494,7 +3594,9 @@ function DeliveredRow({
       </div>
       {request.deliveryNote && (
         <p className="whitespace-pre-wrap text-body-sm text-themed-muted">
-          <span className="font-mono text-micro uppercase text-themed">Your note: </span>
+          <span className="font-mono text-micro uppercase text-themed">
+            {t("delivered.yourNote")}{" "}
+          </span>
           {request.deliveryNote}
         </p>
       )}
@@ -3510,7 +3612,8 @@ function DeliveredRow({
             onClick={stopAnd(onOpen)}
           >
             <span className="inline-flex items-center gap-2">
-              <Play className="h-3.5 w-3.5" aria-hidden="true" /> See performance
+              <Play className="h-3.5 w-3.5" aria-hidden="true" />{" "}
+              {t("delivered.seePerformance")}
             </span>
           </Button>
         </div>
@@ -3527,6 +3630,7 @@ function DeliveredRow({
  * icon and body copy, plus a "This was your claim" marker when `mine`.
  */
 function LapsedRow({ request }: { request: EditorRequestDto }) {
+  const t = useEditorT("marketplace");
   const meta = editorRequestStateMeta(request);
   return (
     // The 2px inset edge is what a lapsed row wears instead of a tinted fill —
@@ -3544,8 +3648,8 @@ function LapsedRow({ request }: { request: EditorRequestDto }) {
           data-testid="editor-lapse-mine"
           className="inline-flex items-center gap-1.5 text-body-sm font-medium text-[var(--color-danger)]"
         >
-          <UserX className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> This was your
-          claim.
+          <UserX className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />{" "}
+          {t("lapse.yourClaim")}
         </p>
       )}
     </RowShell>

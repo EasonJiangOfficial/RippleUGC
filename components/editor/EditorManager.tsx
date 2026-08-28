@@ -21,6 +21,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Plus, Star, X, UserPlus } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 interface Person {
   userId: string;
@@ -64,6 +65,10 @@ export function EditorManager({
   hideHeader?: boolean;
   hidePreferences?: boolean;
 }) {
+  // ⚠️ ALSO RENDERED ON THE ORG LEADER'S TEAM PAGE, which is OUTSIDE
+  // EditorLocaleProvider — `useEditorT` resolves to English there, so that
+  // surface keeps exactly the strings it had. See lib/i18n/en/earnings.ts.
+  const t = useEditorT("earnings");
   const [data, setData] = useState<EditorData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [inviteEmail, setInviteEmail] = useState("");
@@ -73,13 +78,14 @@ export function EditorManager({
   const load = useCallback(async () => {
     try {
       const res = await fetch(assignEndpoint);
-      if (!res.ok) throw new Error(`Failed to load (${res.status})`);
+      if (!res.ok)
+        throw new Error(t("staff.error.loadFailed", { status: res.status }));
       setData(await res.json());
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong");
+      setError(e instanceof Error ? e.message : t("staff.error.generic"));
     }
-  }, [assignEndpoint]);
+  }, [assignEndpoint, t]);
 
   useEffect(() => {
     void load();
@@ -101,12 +107,13 @@ export function EditorManager({
         }),
       });
       const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error ?? "Could not invite editor");
+      if (!res.ok)
+        throw new Error(payload.error ?? t("staff.error.inviteFailed"));
       setInviteEmail("");
       setInviteName("");
       await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not invite editor");
+      setError(e instanceof Error ? e.message : t("staff.error.inviteFailed"));
     } finally {
       setBusy(false);
     }
@@ -123,10 +130,10 @@ export function EditorManager({
         body: JSON.stringify({ editorUserId, creatorUserId }),
       });
       const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error ?? "Could not assign");
+      if (!res.ok) throw new Error(payload.error ?? t("staff.error.assignFailed"));
       await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not assign");
+      setError(e instanceof Error ? e.message : t("staff.error.assignFailed"));
     } finally {
       setBusy(false);
     }
@@ -143,11 +150,13 @@ export function EditorManager({
       });
       if (!res.ok) {
         const payload = await res.json().catch(() => ({}));
-        throw new Error(payload.error ?? "Could not unassign");
+        throw new Error(payload.error ?? t("staff.error.unassignFailed"));
       }
       await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not unassign");
+      setError(
+        e instanceof Error ? e.message : t("staff.error.unassignFailed"),
+      );
     } finally {
       setBusy(false);
     }
@@ -171,17 +180,15 @@ export function EditorManager({
     <div className="space-y-6">
       {!hideHeader && (
         <div>
-          <h1 className="text-heading-3 text-themed">Video editors</h1>
+          <h1 className="text-heading-3 text-themed">{t("staff.title")}</h1>
           <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
-            Invite an editor and assign the students whose editing videos they
-            work on. An editor only ever sees their assigned students&apos;
-            videos in the editing phase, never money.
+            {t("staff.blurb")}
           </p>
         </div>
       )}
       {hideHeader && (
         <h2 className="text-caption text-themed">
-          Student assignments
+          {t("staff.assignments.title")}
         </h2>
       )}
 
@@ -195,23 +202,25 @@ export function EditorManager({
       {!hideInvite && (
         <GlassCard className="space-y-3">
           <h2 className="flex items-center gap-1.5 text-caption text-themed">
-            <UserPlus className="h-4 w-4" /> Invite an editor
+            <UserPlus className="h-4 w-4" /> {t("staff.invite.title")}
           </h2>
           <form onSubmit={inviteEditor} className="flex flex-col gap-2 sm:flex-row">
             <input
               type="email"
+              // An email address is LTR in every language — see the note on
+              // the portfolio URL field in EditorApplicationForm.tsx.
+              dir="ltr"
               required
+              // See the same placeholder in EditorPayoutDestinationCard.tsx.
+              // i18n-exempt: a sample ADDRESS, not copy.
               placeholder="editor@email.com"
               value={inviteEmail}
               onChange={(e) => setInviteEmail(e.target.value)}
               className="flex-1 rounded-md border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed outline-none focus:border-[var(--color-primary)]"
             />
             <input
-              // An email address is LTR in every language — see the note on
-              // the portfolio URL field in EditorApplicationForm.tsx.
-              dir="ltr"
               type="text"
-              placeholder="Name (optional)"
+              placeholder={t("staff.invite.namePlaceholder")}
               value={inviteName}
               onChange={(e) => setInviteName(e.target.value)}
               className="rounded-md border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed outline-none focus:border-[var(--color-primary)] sm:w-48"
@@ -221,7 +230,7 @@ export function EditorManager({
               disabled={busy}
               className="rounded-md bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition-opacity hover:bg-[var(--color-primary-hover)] disabled:opacity-50"
             >
-              Invite
+              {t("staff.invite.cta")}
             </button>
           </form>
         </GlassCard>
@@ -230,10 +239,10 @@ export function EditorManager({
       {!hidePreferences && studentsWithPreference.length > 0 ? (
         <GlassCard className="space-y-3">
           <h2 className="text-caption text-themed">
-            Student editor preferences
+            {t("staff.preferences.title")}
           </h2>
           <p className="text-xs text-[var(--glass-text-muted)]">
-            Legacy saved preferences (if any). Editors are assigned by leaders, not chosen by creators.
+            {t("staff.preferences.blurb")}
           </p>
           <ul className="space-y-1.5">
             {studentsWithPreference.map((student) => {
@@ -250,7 +259,7 @@ export function EditorManager({
                   </span>
                   <span className="inline-flex items-center gap-1 text-themed-muted">
                     <Star className="h-3 w-3 text-themed-muted" />
-                    {pref?.name ?? pref?.email ?? "Unknown editor"}
+                    {pref?.name ?? pref?.email ?? t("staff.preferences.unknownEditor")}
                   </span>
                 </li>
               );
@@ -264,8 +273,8 @@ export function EditorManager({
         <GlassCard className="py-8 text-center">
           <p className="text-sm text-[var(--glass-text-muted)]">
             {hideInvite
-              ? "No editors yet. Invite one on the Roster tab to get started."
-              : "No editors yet. Invite one above to get started."}
+              ? t("staff.empty.rosterTab")
+              : t("staff.empty.above")}
           </p>
         </GlassCard>
       ) : (
@@ -292,8 +301,15 @@ export function EditorManager({
                     </p>
                   </div>
                   <span className="text-xs text-[var(--glass-text-dim)]">
-                    {myStudentIds.length} student
-                    {myStudentIds.length === 1 ? "" : "s"}
+                    {/* TWO KEYS, ONE TERNARY — the split lib/i18n/catalogue.ts
+                        prescribes instead of a plural engine. */}
+                    {myStudentIds.length === 1
+                      ? t("staff.editor.studentCount.one", {
+                          count: myStudentIds.length,
+                        })
+                      : t("staff.editor.studentCount.many", {
+                          count: myStudentIds.length,
+                        })}
                   </span>
                 </div>
 
@@ -301,7 +317,7 @@ export function EditorManager({
                 <div className="flex flex-wrap gap-2">
                   {myStudentIds.length === 0 ? (
                     <span className="text-xs text-[var(--glass-text-muted)]">
-                      No students assigned.
+                      {t("staff.editor.noStudents")}
                     </span>
                   ) : (
                     myStudentIds.map((sid) => {
@@ -324,7 +340,7 @@ export function EditorManager({
                             disabled={busy}
                             onClick={() => unassign(editor.userId, sid)}
                             className="text-[var(--glass-text-dim)] hover:text-[var(--color-danger)] disabled:opacity-50"
-                            aria-label="Unassign student"
+                            aria-label={t("staff.editor.unassign")}
                           >
                             <X className="h-3 w-3" />
                           </button>
@@ -349,7 +365,7 @@ export function EditorManager({
                       className="rounded-lg border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed outline-none"
                     >
                       <option value="" disabled>
-                        Assign a student…
+                        {t("staff.editor.assignPlaceholder")}
                       </option>
                       {availableStudents.map((c) => (
                         <option key={c.userId} value={c.userId}>

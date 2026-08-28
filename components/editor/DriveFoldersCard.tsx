@@ -21,6 +21,7 @@ import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useToast } from "@/lib/toast-context";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 interface DriveWatchConfig {
   campaignId: string;
@@ -87,7 +88,8 @@ function buildPatch(
   return patch;
 }
 
-function errorMessage(body: unknown): string {
+/** `fallback` is passed in because this is not a component and cannot hook. */
+function errorMessage(body: unknown, fallback: string): string {
   if (body && typeof body === "object") {
     const b = body as {
       error?: string;
@@ -99,12 +101,13 @@ function errorMessage(body: unknown): string {
           .filter(Boolean)
           .join(" ")
       : "";
-    return fieldMsg || b.error || "Could not save Drive folders";
+    return fieldMsg || b.error || fallback;
   }
-  return "Could not save Drive folders";
+  return fallback;
 }
 
 export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
+  const t = useEditorT("workspace");
   const toast = useToast();
   const [configs, setConfigs] = useState<DriveWatchConfig[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -114,16 +117,18 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
   const load = useCallback(async () => {
     try {
       const res = await fetch(`/api/editor/creators/${creatorId}/drive-watch`);
-      if (!res.ok) throw new Error(`Failed to load (${res.status})`);
+      if (!res.ok) {
+        throw new Error(t("common.error.load", { status: res.status }));
+      }
       const json = (await res.json()) as { configs: DriveWatchConfig[] };
       setConfigs(json.configs);
       setDrafts(
         Object.fromEntries(json.configs.map((c) => [c.campaignId, toDraft(c)])),
       );
     } catch (e) {
-      setLoadError(e instanceof Error ? e.message : "Something went wrong");
+      setLoadError(e instanceof Error ? e.message : t("common.error.generic"));
     }
-  }, [creatorId]);
+  }, [creatorId, t]);
 
   useEffect(() => {
     void load();
@@ -165,7 +170,7 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
         });
         const body = await res.json().catch(() => null);
         if (!res.ok) {
-          toast.error(errorMessage(body));
+          toast.error(errorMessage(body, t("drive.error.save")));
           return;
         }
         const updated = body as DriveWatchConfig & { driveValidationWarning?: string };
@@ -181,15 +186,15 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
         if (updated.driveValidationWarning) {
           toast.warning(updated.driveValidationWarning);
         } else {
-          toast.success("Drive folders updated");
+          toast.success(t("drive.saved"));
         }
       } catch {
-        toast.error("Could not save Drive folders");
+        toast.error(t("drive.error.save"));
       } finally {
         setSavingId(null);
       }
     },
-    [creatorId, drafts, toast],
+    [creatorId, drafts, toast, t],
   );
 
   if (loadError) {
@@ -203,7 +208,12 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
   if (configs === null) {
     return (
       <div className="surface-card flex items-center justify-center p-6 py-10">
-        <RippleLoader variant="inline" hideLabel label="Loading Drive folders" size={28} />
+        <RippleLoader
+          variant="inline"
+          hideLabel
+          label={t("drive.loading")}
+          size={28}
+        />
       </div>
     );
   }
@@ -212,18 +222,12 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
     <section className="surface-card space-y-5 p-6">
       <div className="flex items-center gap-2">
         <HardDrive size={18} className="text-themed-muted" />
-        <h2 className="text-body-sm text-themed">Drive folders</h2>
+        <h2 className="text-body-sm text-themed">{t("drive.title")}</h2>
       </div>
-      <p className="max-w-2xl text-body-sm text-themed-muted">
-        Change which Google Drive folders the auto-poster watches for this
-        creator. The READY folder is the one videos are imported from; the RAW
-        folder is never imported.
-      </p>
+      <p className="max-w-2xl text-body-sm text-themed-muted">{t("drive.intro")}</p>
 
       {configs.length === 0 ? (
-        <p className="text-sm text-themed-muted">
-          This creator has no Drive-watched UGC deals yet.
-        </p>
+        <p className="text-sm text-themed-muted">{t("drive.empty")}</p>
       ) : (
         <div className="space-y-6">
           {configs.map((c) => {
@@ -258,7 +262,9 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
                           aria-hidden="true"
                           className="h-[7px] w-[7px] shrink-0 bg-current"
                         />
-                        {c.isActive ? "Auto-import active" : "Auto-import paused"}
+                        {c.isActive
+                          ? t("drive.status.active")
+                          : t("drive.status.paused")}
                       </span>
                       {!c.driveConnected && (
                         <span className="inline-flex items-center gap-1.5 text-[var(--color-warning)]">
@@ -266,7 +272,7 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
                             aria-hidden="true"
                             className="h-[7px] w-[7px] shrink-0 bg-current"
                           />
-                          Drive not connected, saves unverified
+                          {t("drive.status.notConnected")}
                         </span>
                       )}
                     </p>
@@ -276,32 +282,32 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <Input
-                    label="Main folder ID"
+                    label={t("drive.field.mainId")}
                     value={draft.folderId}
                     onChange={(e) => setField(c.campaignId, "folderId", e.target.value)}
                   />
                   <Input
-                    label="Main folder name"
+                    label={t("drive.field.mainName")}
                     value={draft.folderName}
                     onChange={(e) => setField(c.campaignId, "folderName", e.target.value)}
                   />
                   <Input
-                    label="READY folder ID (import source)"
+                    label={t("drive.field.readyId")}
                     value={draft.readyFolderId}
                     onChange={(e) => setField(c.campaignId, "readyFolderId", e.target.value)}
                   />
                   <Input
-                    label="READY folder name"
+                    label={t("drive.field.readyName")}
                     value={draft.readyFolderName}
                     onChange={(e) => setField(c.campaignId, "readyFolderName", e.target.value)}
                   />
                   <Input
-                    label="RAW folder ID (never imported)"
+                    label={t("drive.field.rawId")}
                     value={draft.rawFolderId}
                     onChange={(e) => setField(c.campaignId, "rawFolderId", e.target.value)}
                   />
                   <Input
-                    label="RAW folder name"
+                    label={t("drive.field.rawName")}
                     value={draft.rawFolderName}
                     onChange={(e) => setField(c.campaignId, "rawFolderName", e.target.value)}
                   />
@@ -314,7 +320,7 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
                     isLoading={savingId === c.campaignId}
                     disabled={!dirtyById[c.campaignId]}
                   >
-                    Save folders
+                    {t("drive.save")}
                   </Button>
                 </div>
               </div>

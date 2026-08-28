@@ -105,6 +105,10 @@ export function EditorPayoutDestinationCard({
               dir="ltr"
               value={emailInput}
               onChange={(e) => setEmailInput(e.target.value)}
+              // A translated example would show an address nobody can type,
+              // and "example.com" is reserved for exactly this in every
+              // language.
+              // i18n-exempt: a sample ADDRESS, not copy.
               placeholder="you@example.com"
               required
               className="h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed"

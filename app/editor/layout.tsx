@@ -68,6 +68,7 @@ import {
 import {
   EditorDirection,
   EditorLocaleProvider,
+  useEditorT,
 } from "@/lib/i18n/useEditorLocale";
 import { useEditorOnboardingRoadmap } from "@/components/editor/useEditorOnboardingRoadmap";
 import { isEditorOnboardingComplete } from "@/lib/editor/onboarding-roadmap-shared";
@@ -144,24 +145,107 @@ const EDITOR_HOME = "/editor/dashboard";
  * went with it. Same for "Overall" (`/editor/overall` is a redirect only).
  */
 const EDITOR_NAV = [
-  { name: "Dashboard", href: EDITOR_HOME, icon: LayoutDashboard },
+  { labelKey: "shell.nav.dashboard", href: EDITOR_HOME, icon: LayoutDashboard },
   // The editor's half of the shared editing jobs list (owner, 2026-08-23). It
   // sits second because it is the work, and the dashboard is the report.
-  { name: "Jobs", href: "/editor/jobs", icon: ListChecks },
+  { labelKey: "shell.nav.jobs", href: "/editor/jobs", icon: ListChecks },
   // The charged EditRequest pool an editor claims from.
-  { name: "Marketplace", href: "/editor/marketplace", icon: Store },
+  {
+    labelKey: "shell.nav.marketplace",
+    href: "/editor/marketplace",
+    icon: Store,
+  },
   // Editor-initiated "join a brand or community" — the mirror of the
   // org-initiated invite link. See app/editor/orgs/page.tsx.
-  { name: "Join a team", href: "/editor/orgs", icon: Building2 },
+  { labelKey: "shell.nav.joinTeam", href: "/editor/orgs", icon: Building2 },
   // Owner 2026-08-09 ("have them input their paypal email though"): the
   // editor's own balance + payout destination + withdrawal ask.
-  { name: "Earnings", href: "/editor/earnings", icon: Wallet },
+  { labelKey: "shell.nav.earnings", href: "/editor/earnings", icon: Wallet },
   // Org content the editor maintains for the org that employs them — the SAME
   // library and builder the leader uses. Owner, 2026-08-27: *"editor resoruces
   // keep"*. Last, like the VA seat's own Resources row (app/va/layout.tsx), so
   // the daily editing work stays at the top.
-  { name: "Resources", href: "/editor/resources", icon: FolderOpen },
+  {
+    labelKey: "shell.nav.resources",
+    href: "/editor/resources",
+    icon: FolderOpen,
+  },
 ] as const;
+
+/**
+ * ⚠️ THE CHROME IS INSIDE THE PROVIDER, NOT BESIDE IT. `useEditorT` reads a
+ * React context, so a call in `EditorLayout` itself would sit ABOVE
+ * `EditorLocaleProvider` (which that same component RENDERS) and silently
+ * resolve to English for every reader. The nav labels, the role tag and the
+ * clients section are exactly the chrome the owner meant by "translates
+ * everything", so they are rendered by this inner component, which is a child
+ * of the provider and therefore reads the editor's language.
+ */
+function EditorWorkspace({
+  isHeadEditor,
+  children,
+}: {
+  isHeadEditor: boolean;
+  children: React.ReactNode;
+}) {
+  const t = useEditorT("workspace");
+  const roleLabel = isHeadEditor
+    ? t("shell.role.headEditor")
+    : t("shell.role.editor");
+  const navItems = useMemo(
+    () => [
+      ...EDITOR_NAV.map((item) => ({
+        name: t(item.labelKey),
+        href: item.href,
+        icon: item.icon,
+      })),
+      ...(isHeadEditor
+        ? [
+            {
+              name: t("shell.nav.assignments"),
+              href: "/editor/assignments",
+              icon: UserCog,
+            },
+          ]
+        : []),
+    ],
+    [isHeadEditor, t],
+  );
+  const assigneeNav = useMemo<WorkspaceAssigneeNavConfig>(
+    () => ({
+      sectionLabel: t("shell.nav.clients"),
+      listEndpoint: "/api/editor/videos",
+      responseKey: "students",
+      hrefFor: (id) => `/editor/${id}`,
+      shouldShow: (json) => json.hasOrgRelationship === true,
+    }),
+    [t],
+  );
+
+  return (
+    <WorkspaceShell
+      roleLabel={roleLabel}
+      homeHref={EDITOR_HOME}
+      // Owner, 2026-08-27: *"editor settings shoudl be in the [account]
+      // popup"*. Not removed from the product, moved out of the nav — see
+      // the tombstone block above EDITOR_NAV.
+      settingsHref="/editor/settings"
+      navItems={navItems}
+      assigneeNav={assigneeNav}
+      assigneeNavPosition="bottom"
+      mobileBadge={
+        <span
+          data-testid="editor-mobile-role-badge"
+          className="shrink-0 rounded-sm border border-current px-1.5 py-0.5 font-mono text-micro uppercase text-themed-muted"
+        >
+          {roleLabel}
+        </span>
+      }
+    >
+      {children}
+    </WorkspaceShell>
+  );
+}
 
 export default function EditorLayout({
   children,
@@ -216,31 +300,6 @@ export default function EditorLayout({
   const isHeadEditor =
     sessionHeadEditor ||
     (viewAs.impersonating && viewAs.editorRole === HEAD_EDITOR_TEAM_ROLE);
-  const navItems = useMemo(
-    () => [
-      ...EDITOR_NAV,
-      ...(isHeadEditor
-        ? [
-            {
-              name: "Assignments" as const,
-              href: "/editor/assignments" as const,
-              icon: UserCog,
-            },
-          ]
-        : []),
-    ],
-    [isHeadEditor],
-  );
-  const assigneeNav = useMemo<WorkspaceAssigneeNavConfig>(
-    () => ({
-      sectionLabel: "Your clients",
-      listEndpoint: "/api/editor/videos",
-      responseKey: "students",
-      hrefFor: (id) => `/editor/${id}`,
-      shouldShow: (json) => json.hasOrgRelationship === true,
-    }),
-    [],
-  );
 
   useEffect(() => {
     if (status === "unauthenticated") {
@@ -303,27 +362,9 @@ export default function EditorLayout({
        */
       <EditorLocaleProvider>
         <EditorDirection>
-          <WorkspaceShell
-            roleLabel={isHeadEditor ? "Head editor" : "Editor"}
-            homeHref={EDITOR_HOME}
-            // Owner, 2026-08-27: *"editor settings shoudl be in the [account]
-            // popup"*. Not removed from the product, moved out of the nav — see
-            // the tombstone block above EDITOR_NAV.
-            settingsHref="/editor/settings"
-            navItems={navItems}
-            assigneeNav={assigneeNav}
-            assigneeNavPosition="bottom"
-            mobileBadge={
-              <span
-                data-testid="editor-mobile-role-badge"
-                className="shrink-0 rounded-sm border border-current px-1.5 py-0.5 font-mono text-micro uppercase text-themed-muted"
-              >
-                {isHeadEditor ? "Head editor" : "Editor"}
-              </span>
-            }
-          >
+          <EditorWorkspace isHeadEditor={isHeadEditor}>
             {children}
-          </WorkspaceShell>
+          </EditorWorkspace>
         </EditorDirection>
       </EditorLocaleProvider>
     );
