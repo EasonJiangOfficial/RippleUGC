@@ -105,7 +105,7 @@ const access = {
   status: "ready" as const,
   allowed: true,
   hasAssignedEditor: true,
-  editorName: "Mia",
+  editorName: "Mia" as string | null,
   label: "Send clips to Mia",
   editors: [{ userId: "u-mia", name: "Mia" }] as {
     userId: string;
@@ -120,6 +120,32 @@ vi.mock("@/components/posts/SendClipsAccess", () => ({
   SendClipsAccessProvider: ({ children }: { children: React.ReactNode }) =>
     children,
 }));
+/**
+ * ⛔ THE RATE IS A FIXTURE, AND IT IS DELIBERATELY NOT 4.
+ *
+ * Every credit figure in the UI must be READ from `/api/credits/balance`
+ * (`priceCredits("EDIT", 1)`), never typed into a component — two docblocks in
+ * this repo said "50 credits" for a month after the rate moved to 30. A test
+ * that stubs the real rate cannot tell a read apart from a hardcode, so this
+ * stubs a rate the rate table has never used: an assertion on "7 credits"
+ * fails the moment somebody types a literal.
+ */
+const creditBalance = {
+  metered: true as boolean,
+  plan: "PRO",
+  balanceCredits: 40,
+  monthlyAllotmentCredits: 60,
+  postCostCredits: 0.5,
+  editCostCredits: 7,
+  accountStatus: "ACTIVE",
+  currentCycleKey: "2026-08",
+  lowBalance: false,
+};
+vi.mock("@/components/credits/use-credit-balance", async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  useCreditBalance: () => ({ balance: creditBalance, refresh: vi.fn() }),
+}));
+
 vi.mock("@/components/posts/ClipsHandoffPanel", () => ({
   ClipsHandoffPanel: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="clips-handoff-panel">{children}</div>
@@ -249,6 +275,8 @@ beforeEach(() => {
   access.editorName = "Mia";
   access.editors = [{ userId: "u-mia", name: "Mia" }] as typeof access.editors;
   access.defaultEditorUserId = "u-mia";
+  creditBalance.metered = true;
+  creditBalance.editCostCredits = 7;
   fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
     // `POST /api/posts/batch-plan` answers ONE outcome per submitted item, in
     // the submitted order — not `{ id }`. The Plan batch mints its rows there
@@ -1574,5 +1602,105 @@ describe("the Post batch still publishes", () => {
       "Video 2 has no video file yet",
     );
     expect(advance()).toBeDisabled();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * ⛳ THE CLIPS STEP MUST SAY WHERE THE CLIPS GO.
+ *
+ * Owner, verbatim: *"Where is the button to send to the editor in the planning
+ * flow at this step? I don't understand what the point of it is if you're just
+ * gonna sort the clips and then not send it to the editor"*, over a screenshot
+ * of step 3/6 with an organiser and a bare Continue.
+ *
+ * The report is NOT that the hand-off is missing. It is real and it is three
+ * steps later — the last step's button reads "Send N videos to Mia" and
+ * `runPlanItem` issues `PATCH { footageAction: "HAND_OFF" }`. What was missing
+ * was any statement of it on the step that does the sorting, and for ONE class
+ * of creator there was genuinely no destination at all:
+ *
+ *   `stepsForPath` puts this step in the flow on `clipsAccess.allowed`, which
+ *   since 2026-08-27 is an assignment OR a pool-eligible plan. Every control
+ *   ON the step is gated on `hasAssignedEditor`. A pool-eligible creator with
+ *   no assignment therefore walked onto a step whose every destination-naming
+ *   control was hidden, and sorted clips into silence.
+ */
+describe("the clips step says where the clips are going", () => {
+  const walkToClips = async (user: ReturnType<typeof userEvent.setup>) => {
+    await enter(user, "Plan", "Many at once");
+    await user.click(advance()); // videos → reference
+    await user.click(advance()); // reference → clips
+    expect(heading()).toBe("Sort your clips into videos");
+  };
+
+  it("names the assigned editor and how many videos reach them", async () => {
+    const user = userEvent.setup();
+    await walkToClips(user);
+
+    // Nothing sorted yet: it must say that rather than promise a hand-off.
+    expect(
+      screen.getByTestId("composer-batch-handoff-summary").textContent,
+    ).toContain("Nothing is assigned yet");
+    // And the assigned-editor rail is the one on screen.
+    expect(screen.getByTestId("composer-batch-editor-only").textContent).toBe(
+      "Mia",
+    );
+    expect(screen.queryByTestId("composer-batch-pool-destination")).toBeNull();
+  });
+
+  /**
+   * ⛳ THE STEP THE OWNER WAS STANDING ON. `allowed` without
+   * `hasAssignedEditor` is a REACHABLE state — it is the whole point of the
+   * 2026-08-27 ruling — and before this it rendered no editor word anywhere.
+   */
+  it("a pool-eligible creator with no assignment is told the destination and the cost", async () => {
+    access.hasAssignedEditor = false;
+    access.editorName = null;
+    access.editors = [];
+    access.defaultEditorUserId = null;
+    access.label = "Send clips to Ripple editors";
+
+    const user = userEvent.setup();
+    await walkToClips(user);
+
+    const card = screen.getByTestId("composer-batch-pool-destination");
+    expect(card.textContent).toContain("Ripple editors");
+    // WHERE the send actually happens today, so the sorting is not a void.
+    expect(card.textContent).toContain("Planner");
+    // ⛔ READ, NEVER TYPED. The fixture rate is 7, a number the rate table has
+    // never charged, so a literal `4` in the component fails here.
+    expect(
+      screen.getByTestId("composer-batch-pool-cost").textContent,
+    ).toContain("7 credits");
+
+    // The assigned-editor rail is absent, not merely disabled: there is no
+    // editor to name.
+    expect(screen.queryByTestId("composer-batch-editor-only")).toBeNull();
+    expect(screen.queryByTestId("composer-batch-handoff-summary")).toBeNull();
+  });
+
+  /**
+   * SPEC Q8. A creator outside the credit system is never shown a figure, not
+   * even a zero — and the destination sentence still has to be there, because
+   * it is the part that answers the owner's question.
+   */
+  it("shows no price to an unmetered creator, but still names the destination", async () => {
+    access.hasAssignedEditor = false;
+    access.editorName = null;
+    access.editors = [];
+    access.defaultEditorUserId = null;
+    creditBalance.metered = false;
+
+    const user = userEvent.setup();
+    await walkToClips(user);
+
+    expect(
+      screen.getByTestId("composer-batch-pool-destination").textContent,
+    ).toContain("Ripple editors");
+    expect(screen.queryByTestId("composer-batch-pool-cost")).toBeNull();
+    expect(
+      screen.getByTestId("composer-batch-pool-destination").textContent,
+    ).not.toMatch(/credit/i);
   });
 });

@@ -222,7 +222,10 @@ import {
   PlatformsStep,
 } from "@/components/posts/composer/ComposerPlatformsStep";
 import { isPartnerRailCampaign } from "@/lib/plan/boosted-campaigns";
-import { PremiumPostCostNote } from "@/components/credits/ActionCostNote";
+import {
+  EditCostNote,
+  PremiumPostCostNote,
+} from "@/components/credits/ActionCostNote";
 import {
   DealEdge,
   DealOptionRow,
@@ -1211,7 +1214,12 @@ export function NewVideoComposer({
       batch,
       campaigns.length,
       clipsAccess.status,
-      clipsAccess.hasAssignedEditor,
+      // ⚠️ `allowed`, MATCHING THE BODY. This read `hasAssignedEditor` while
+      // the body had already moved to `allowed` (owner, 2026-08-27), so a
+      // creator whose destination is the POOL could hold a flow computed from
+      // a stale answer — the step list is what decides whether the clips step
+      // exists at all.
+      clipsAccess.allowed,
       clipsAccess.autoEditingEnabled,
     ],
   );
@@ -1297,6 +1305,22 @@ export function NewVideoComposer({
    * end of `runPlanItem` — and nothing about which screen renders.
    */
   const batchHandsOff = batchCanHandOff && autoEditing;
+
+  /**
+   * How many of the board's videos actually leave this step, and how many are
+   * on it at all.
+   *
+   * ⛳ IT IS THE SAME PREDICATE THE RUN USES, not a second count. `runPlanItem`
+   * only issues its `PATCH { footageAction: "HAND_OFF" }` for a row that got
+   * files (`item.files.length > 0`, built from `v.materialPaths`), so a video
+   * with an empty card is planned and never handed anywhere. Saying "3 videos
+   * go to Priya" over a board where one card is empty is exactly the promise
+   * the final button already refuses to make (see `batchHandoffLabel`'s
+   * every-video guard), and it must not be made three steps earlier either.
+   */
+  const batchVideosWithClips = board.filter(
+    (v) => v.materialPaths.length > 0,
+  ).length;
 
   /** The editor these clips go to. Same source of truth as the single flow's
    *  picker: the one `useSendClipsAccess` fetch, never a second list. */
@@ -3653,11 +3677,21 @@ export function NewVideoComposer({
               whole batch, which made the mix the owner asked for — clips on
               one video, a finished cut on the next — impossible to express.
 
-              ⚠️ THIS WHOLE STEP IS ABSENT for a creator with no editor
-              assigned, not disabled and not empty. `stepsForPath` drops it, so
-              they never see a clips hand-off on this surface at all. That is
-              the standing rule and it is enforced in the step list, which is
-              the only place that cannot be forgotten at a call site. */}
+              ⚠️ THIS WHOLE STEP IS ABSENT for a creator with NO DESTINATION,
+              not disabled and not empty. `stepsForPath` drops it, so they
+              never see a clips hand-off on this surface at all. That is the
+              standing rule and it is enforced in the step list, which is the
+              only place that cannot be forgotten at a call site.
+
+              ⚠️ "NO DESTINATION" STOPPED MEANING "NO ASSIGNED EDITOR" ON
+              2026-08-27, and the old wording here read as though it still did.
+              `stepsForPath` is driven by `clipsAccess.allowed`, which is an
+              assignment OR a pool-eligible plan, so a creator with nobody
+              assigned DOES stand on this step. Everything below that names a
+              destination is gated on `batchCanHandOff` (`hasAssignedEditor`),
+              which is the narrower of the two answers, so the two halves of
+              the step disagreed and the gap rendered as silence. The
+              `!batchCanHandOff` block below is the other half. */}
           {step === "clips" && batch && !clipsEditing.awaiting && (
             <div className="space-y-4">
               {/* ── AUTO EDITING, ON BY DEFAULT ──────────────────────────
@@ -3740,6 +3774,86 @@ export function NewVideoComposer({
                       )}
                     </div>
                   )}
+                  {/* ⛳ HOW MANY, AND WHEN. Owner, verbatim: *"Where is the
+                      button to send to the editor in the planning flow at this
+                      step? I don't understand what the point of it is if
+                      you're just gonna sort the clips and then not send it to
+                      the editor"*.
+
+                      The hand-off is real and it is three steps away — the
+                      LAST step's button reads "Send 3 videos to Priya Raman"
+                      (`batchHandoffLabel`) and `runPlanItem` issues the PATCH.
+                      Nothing on THIS screen said so, so a creator sorting
+                      clips had no way to know the sorting was for anything.
+                      This is the sentence, not a second send button: a button
+                      here would hand over a batch whose videos have no
+                      reference, no caption and no time yet. */}
+                  {autoEditing && (
+                    <p
+                      className="border-t border-themed px-3 py-2 text-xs text-themed-muted"
+                      data-testid="composer-batch-handoff-summary"
+                    >
+                      {batchVideosWithClips === 0
+                        ? "Nothing is assigned yet. A video with no clips on it is planned and stays in your Planner."
+                        : // ⚠️ THE SECOND SENTENCE IS CONDITIONAL. "The rest
+                          // stay in your Planner" over a board where every
+                          // card has clips names a remainder that does not
+                          // exist, which is how a true count starts reading
+                          // like a bug.
+                          `${batchVideosWithClips} of your ${board.length} video${board.length === 1 ? "" : "s"} ${batchVideosWithClips === 1 ? "has" : "have"} clips and ${batchVideosWithClips === 1 ? "goes" : "go"} to ${editorName ?? "your editor"} when you finish this flow.${batchVideosWithClips < board.length ? " The rest stay in your Planner." : ""}`}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* ⛔ THE POOL CREATOR, WHO SAW NOTHING AT ALL UNTIL NOW.
+                  ═════════════════════════════════════════════════════════════
+                  This step is in the flow when `clipsAccess.allowed` is true,
+                  and since the owner's 2026-08-27 ruling — *"on v2 though it
+                  doesnt matter if you have an assigned editor vs not, you as
+                  the creator should be able to submit videos to either your
+                  assigned editor or to Ripple editors"* — `allowed` is an OR:
+                  an assignment **or** a pool-eligible plan.
+
+                  Every control above it, though, is gated on
+                  `batchCanHandOff`, which is `hasAssignedEditor` and NOT
+                  `allowed`. So a pool-eligible creator with no assignment got
+                  the organiser, a bare Continue, and no mention of an editor,
+                  a destination or a cost anywhere: they sorted clips into a
+                  void. That is the report this block answers.
+
+                  ⛔ IT IS A SENTENCE, NOT A SEND BUTTON, AND THAT IS
+                  DELIBERATE. Batch-to-pool is a real feature and it is not
+                  built: `BatchSendToEditorEntry` documents why the rail is
+                  closed (N jobs at 4 credits each needs one quote and one
+                  refund path), and the one flow that DOES charge for a batch
+                  of pool edits — `BatchPlanPanel` → `POST /api/posts/batch-plan`
+                  → `assignBatchEditRequest` → `createEditRequest` — is mounted
+                  nowhere outside /review/harness. Wiring a button here would
+                  start charging N x 4 credits in a flow that charges nothing
+                  today, which is not a change this screen gets to make. What
+                  it CAN do is stop being silent about where the clips go.
+
+                  ⛔ THE FIGURE IS READ, NEVER TYPED. `EditCostNote` takes it
+                  off `/api/credits/balance` (`priceCredits("EDIT", 1)`), and
+                  renders NOTHING for an unmetered creator, so no LITE/FREE
+                  creator is quoted a price. */}
+              {!batchCanHandOff && (
+                <div
+                  className="rounded-xl border border-themed px-3 py-2.5"
+                  data-testid="composer-batch-pool-destination"
+                >
+                  <p className="text-sm font-medium text-themed">
+                    These go to Ripple editors, one video at a time
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed text-themed-muted">
+                    Sorting here puts each clip on the video it belongs to,
+                    and they stay on it in your Planner. You have no editor
+                    assigned, so a whole batch cannot go in one press yet. Open
+                    a video in your Planner when you are ready and use
+                    &quot;{clipsAccess.label}&quot;.
+                  </p>
+                  <EditCostNote className="mt-1.5" testId="composer-batch-pool-cost" />
                 </div>
               )}
               <BatchOrganiseScreen

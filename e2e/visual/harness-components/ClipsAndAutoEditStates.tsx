@@ -9,6 +9,9 @@
  *                              instead of one unlabelled upload with a
  *                              hand-off button dangling under it.
  *   ?state=plan-clips-step   — the Plan path's new `clips` step.
+ *   ?state=plan-batch-pool   — the SAME step, in a BATCH, for a creator whose
+ *                              destination is Ripple's editor pool rather than
+ *                              a named assignment. See {@link POOL_ONLY}.
  *   ?state=auto-editing-off  — the same two surfaces with the creator's own
  *                              auto-editing switch OFF: the clips area and the
  *                              clips step are both gone.
@@ -36,6 +39,7 @@ import { BRAND_CREATOR_HIDEABLE_NAV_ITEMS } from "@/lib/org/hideable-nav-items";
 type StateKey =
   | "clips-vs-final"
   | "plan-clips-step"
+  | "plan-batch-pool"
   | "auto-editing-off"
   | "settings"
   | "editor-delivery";
@@ -45,6 +49,30 @@ const EDITOR = {
   hasAssignedEditor: true,
   editorName: "Priya Raman",
   label: "Send clips to Priya Raman",
+};
+
+/**
+ * ⛳ THE CASE NO HARNESS MODELLED, AND THE ONE THE OWNER WAS STANDING IN.
+ *
+ * Owner, 2026-08-27: *"on v2 though it doesnt matter if you have an assigned
+ * editor vs not, you as the creator should be able to submit videos to either
+ * your assigned editor or to Ripple editors"*. That ruling made `allowed` an OR
+ * — an assignment OR a pool-eligible plan — and `stepsForPath` reads `allowed`,
+ * so THIS creator walks the Plan flow's clips step.
+ *
+ * `EDITOR` above cannot show what they see, because every gate on that step
+ * that names a destination reads `hasAssignedEditor`, not `allowed`. With the
+ * only fixture setting both to true, the batch clips step was never once looked
+ * at in the state where it has no named editor to promise.
+ */
+const POOL_ONLY = {
+  allowed: true,
+  hasAssignedEditor: false,
+  editorName: null,
+  label: "Send clips to Ripple editors",
+  editors: [],
+  defaultEditorUserId: null,
+  poolEligible: true,
 };
 
 /** `safeJson` reads the body with `res.text()`, so the stub must provide it. */
@@ -58,14 +86,14 @@ function jsonResponse(body: unknown): Response {
   } as unknown as Response;
 }
 
-function installFetchStub(autoEditing: boolean) {
+function installFetchStub(autoEditing: boolean, pool = false) {
   if (typeof window === "undefined") return;
   window.fetch = (async (input: RequestInfo | URL) => {
     const url = typeof input === "string" ? input : String(input);
     if (url.includes("/api/creator/editors")) {
       return jsonResponse({
         orgs: [],
-        sendClips: EDITOR,
+        sendClips: pool ? POOL_ONLY : EDITOR,
         autoEditing: { enabled: autoEditing },
       });
     }
@@ -192,7 +220,7 @@ function Sample({
 export function ClipsAndAutoEditStates() {
   const params = useSearchParams();
   const key = (params.get("state") ?? "clips-vs-final") as StateKey;
-  installFetchStub(key !== "auto-editing-off");
+  installFetchStub(key !== "auto-editing-off", key === "plan-batch-pool");
 
   return (
     <ToastProvider>
@@ -203,12 +231,15 @@ export function ClipsAndAutoEditStates() {
         >
           {(key === "clips-vs-final" ||
             key === "plan-clips-step" ||
+            key === "plan-batch-pool" ||
             key === "auto-editing-off") && (
             <Sample
               label={
-                key === "plan-clips-step"
-                  ? "Composer — walk Plan to reach the clips step"
-                  : "Composer — walk Post to reach the video step"
+                key === "plan-batch-pool"
+                  ? "Composer — walk Plan · several · to the clips step, POOL-ONLY (no assigned editor)"
+                  : key === "plan-clips-step"
+                    ? "Composer — walk Plan to reach the clips step"
+                    : "Composer — walk Post to reach the video step"
               }
             >
               <NewVideoComposer
