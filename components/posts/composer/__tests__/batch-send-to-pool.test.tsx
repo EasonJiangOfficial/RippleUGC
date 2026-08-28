@@ -27,6 +27,18 @@
  *      And the reference is attached FIRST, because `createEditRequest`
  *      refuses NO_REFERENCE_VIDEO before it charges — a batch without one
  *      would come back entirely red.
+ *   6. ⛳ ONE REFERENCE PER VIDEO, PICKED IN THE SLIDE-OUT. Owner, 2026-08-28:
+ *      *"Also what do you mean, 'reference video' for all of them? … Each
+ *      single video should have a reference video Also it should use the
+ *      reference video slide out selector not like forcing someone to paste in
+ *      the Instagram or Tik Tok link"*.
+ *
+ *      ⚠️ THIS FILE'S ASSERTIONS DID NOT WEAKEN, THEY MOVED. Every one of them
+ *      used to be satisfied by typing into ONE `batch-send-reference` input;
+ *      each is now satisfied by picking a reference on EACH card, which is a
+ *      strictly stronger bar (a board of three needs three picks, and a board
+ *      with one card unpicked still refuses). The refusal, the disabled submit
+ *      and the attach-before-hand-off order are all still pinned.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, fireEvent, act } from "@testing-library/react";
@@ -38,6 +50,42 @@ import {
 
 vi.mock("@/lib/upload/edit-asset-upload", () => ({
   uploadEditAssetFile: vi.fn(async () => ({ ok: true })),
+}));
+
+/**
+ * ⛳ A FUNCTIONAL STUB OF THE SLIDE-OUT, NOT `() => null` — the same idiom
+ * `batch-entry-and-organiser.test.tsx` uses on the plan rail.
+ *
+ * The real panel fetches three catalogues and has its own tests. What this file
+ * needs is the CONTRACT: pick-only mode hands back a `PendingReference` and the
+ * send loop replays it. A stub that could not satisfy the requirement would
+ * turn every "the submit goes live" assertion below into a tautology.
+ */
+let pickSeq = 0;
+vi.mock("@/components/posts/InspirationPickerPanel", () => ({
+  InspirationPickerPanel: ({
+    open,
+    onPickOnly,
+  }: {
+    open: boolean;
+    onPickOnly?: (p: unknown) => void;
+  }) =>
+    open ? (
+      <button
+        type="button"
+        data-testid="stub-pick-reference"
+        onClick={() =>
+          onPickOnly?.({
+            kind: "catalogue",
+            type: "LIBRARY",
+            referenceVideoId: `ref-${++pickSeq}`,
+            snapshot: { title: `Reference ${pickSeq}` },
+          })
+        }
+      >
+        Pick this reference
+      </button>
+    ) : null,
 }));
 
 import {
@@ -89,6 +137,15 @@ function serve(balance: unknown, access: unknown = POOL_ONLY) {
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
+
+const SNAP = {
+  title: null,
+  thumbnailUrl: null,
+  videoUrl: null,
+  postUrl: null,
+  platform: null,
+  createdAt: "2026-08-28T00:00:00.000Z",
+};
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -156,6 +213,27 @@ async function buildBoard(videoCount: number) {
   }
 }
 
+/**
+ * Give EVERY card on the board its own reference, through the controls a
+ * creator uses: open that card's picker, choose in the slide-out. One per card,
+ * which is the whole point of the change this file now pins.
+ */
+async function pickReferenceOnEveryCard() {
+  const buttons = Array.from(
+    document.querySelectorAll<HTMLButtonElement>(
+      "[data-testid^='batch-pick-reference-']",
+    ),
+  );
+  for (const button of buttons) {
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("stub-pick-reference"));
+    });
+  }
+}
+
 describe("what the press costs, said before the press", () => {
   const panel = () => (
     <BatchSendToEditorPanel onSent={() => {}} onCancel={() => {}} />
@@ -182,13 +260,9 @@ describe("what the press costs, said before the press", () => {
     expect(note.textContent).toContain("7 credits each");
     expect(note.textContent).toContain(RIPPLE_POOL_LABEL);
 
-    // With the reference in, the control is live and the quote it is standing
-    // next to is the one the creator is about to pay.
-    await act(async () => {
-      fireEvent.change(screen.getByTestId("batch-send-reference"), {
-        target: { value: "https://www.tiktok.com/@a/video/1" },
-      });
-    });
+    // With a reference on EACH of the three, the control is live and the quote
+    // it is standing next to is the one the creator is about to pay.
+    await pickReferenceOnEveryCard();
     expect((screen.getByTestId("batch-send-submit") as HTMLButtonElement).disabled)
       .toBe(false);
   });
@@ -243,11 +317,40 @@ describe("what the press costs, said before the press", () => {
     expect((screen.getByTestId("batch-send-submit") as HTMLButtonElement).disabled)
       .toBe(true);
 
+    await pickReferenceOnEveryCard();
+    expect(screen.queryByTestId("batch-send-reference-missing")).toBeNull();
+    expect((screen.getByTestId("batch-send-submit") as HTMLButtonElement).disabled)
+      .toBe(false);
+  });
+
+  /**
+   * ⛔ THE STRONGER HALF OF THE SAME RULE, and it did not exist before: with
+   * ONE box for the whole batch there was no such thing as a partly-referenced
+   * board. Now there is, and a board where two of three cards are picked must
+   * still refuse — otherwise `createEditRequest` takes the money for two and
+   * comes back NO_REFERENCE_VIDEO on the third.
+   */
+  it("still refuses when only SOME of the videos have a reference", async () => {
+    serve(METERED(1000));
+    render(panel());
+    await buildBoard(3);
+
+    const first = document.querySelector<HTMLButtonElement>(
+      "[data-testid^='batch-pick-reference-']",
+    )!;
     await act(async () => {
-      fireEvent.change(screen.getByTestId("batch-send-reference"), {
-        target: { value: "https://www.tiktok.com/@a/video/1" },
-      });
+      fireEvent.click(first);
     });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("stub-pick-reference"));
+    });
+
+    const missing = await screen.findByTestId("batch-send-reference-missing");
+    expect(missing.textContent).toContain("2 videos still need a reference");
+    expect((screen.getByTestId("batch-send-submit") as HTMLButtonElement).disabled)
+      .toBe(true);
+
+    await pickReferenceOnEveryCard();
     expect(screen.queryByTestId("batch-send-reference-missing")).toBeNull();
     expect((screen.getByTestId("batch-send-submit") as HTMLButtonElement).disabled)
       .toBe(false);
@@ -272,8 +375,14 @@ describe("the transport, which is the only thing that can charge", () => {
       }),
     );
 
-    const deps = poolBatchSendDeps(upload, "https://www.tiktok.com/@a/video/1");
-    const refusal = await deps.handOff("post_1", null);
+    // ⛳ RESOLVED PER BOARD ROW. `postId` alone cannot say which card minted
+    // the row, which is exactly why `handOff` now takes the ref.
+    const deps = poolBatchSendDeps(upload, (ref) =>
+      ref === "video-1"
+        ? { kind: "from-url" as const, url: "https://www.tiktok.com/@a/video/1", snapshot: SNAP }
+        : undefined,
+    );
+    const refusal = await deps.handOff("post_1", null, "video-1");
 
     expect(refusal).toBeNull();
     expect(calls).toHaveLength(2);
@@ -303,8 +412,12 @@ describe("the transport, which is the only thing that can charge", () => {
       }),
     );
 
-    const deps = poolBatchSendDeps(upload, "not-a-link");
-    const refusal = await deps.handOff("post_2", null);
+    const deps = poolBatchSendDeps(upload, () => ({
+      kind: "from-url" as const,
+      url: "not-a-link",
+      snapshot: SNAP,
+    }));
+    const refusal = await deps.handOff("post_2", null, "video-1");
 
     // The server's own sentence is carried through — it is the only thing on
     // screen that says what to change.
@@ -312,6 +425,29 @@ describe("the transport, which is the only thing that can charge", () => {
     // ⛔ AND NOTHING WAS CHARGED: the PATCH that would have raised the paid
     // request was never sent.
     expect(calls).toEqual(["/api/posts/post_2/reference-video/from-url"]);
+  });
+
+  /**
+   * ⛔ A CARD WITH NO REFERENCE IS REPORTED, NEVER SILENTLY HANDED OFF. The UI
+   * disables the submit until every sendable card has one, so this cannot
+   * normally happen — and when a rail can charge, "cannot normally happen" is
+   * the wrong place to stop.
+   */
+  it("refuses a row whose card has no reference, without charging", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        calls.push(String(input));
+        return { ok: true, status: 200, json: async () => ({}) } as unknown as Response;
+      }),
+    );
+
+    const deps = poolBatchSendDeps(upload, () => undefined);
+    const refusal = await deps.handOff("post_3", null, "video-9");
+
+    expect(refusal).toContain(RIPPLE_POOL_LABEL);
+    expect(calls).toEqual([]);
   });
 });
 
@@ -336,11 +472,7 @@ describe("the results screen names where the clips actually went", () => {
       />,
     );
     await buildBoard(2);
-    await act(async () => {
-      fireEvent.change(screen.getByTestId("batch-send-reference"), {
-        target: { value: "https://www.tiktok.com/@a/video/1" },
-      });
-    });
+    await pickReferenceOnEveryCard();
     await act(async () => {
       fireEvent.click(screen.getByTestId("batch-send-submit"));
     });

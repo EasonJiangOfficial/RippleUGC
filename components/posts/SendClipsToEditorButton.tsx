@@ -37,6 +37,7 @@ export function SendClipsToEditorButton({
   brandId,
   size = "row",
   onUpdated,
+  beforeHandOff,
 }: {
   readonly postId: string | null;
   readonly videoIdToAttach?: string | null;
@@ -55,6 +56,29 @@ export function SendClipsToEditorButton({
    * and then be refused. Omit for a campaign-less post — it has no org.
    */
   readonly brandId?: string | null;
+  /**
+   * ⛳ ONE STEP THE CALLER OWNS, RUN BETWEEN THE ROW AND THE HAND-OFF.
+   *
+   * It exists for the /editing submit panel's REFERENCE VIDEO. That surface
+   * mints its draft lazily, so the reference the creator picked has nothing to
+   * attach to until this control has already run `ensurePostId` — and it must
+   * be attached BEFORE the hand-off, because `createEditRequest` refuses
+   * `NO_REFERENCE_VIDEO` (Q12.3) on the pool rail.
+   *
+   * Resolves with a sentence to ABORT (shown exactly where a server refusal
+   * would be), or `null` to carry on. It is handed the destination the creator
+   * chose in THIS control's own picker, because the requirement is per rail:
+   * a named editor needs no reference, Ripple's pool does.
+   *
+   * ⚠️ It must not spend anything and must not hand off. This is the same
+   * shape `videoIdToAttach` already has (a PATCH before the PATCH), kept as a
+   * callback rather than a second data prop because what it does is the
+   * caller's business, not this control's.
+   */
+  readonly beforeHandOff?: (
+    postId: string,
+    editorUserId: string | null,
+  ) => Promise<string | null>;
   readonly size?: "row" | "panel";
   readonly onUpdated?: (patch: {
     creativePhase: string;
@@ -182,6 +206,13 @@ export function SendClipsToEditorButton({
           return;
         }
       }
+      if (beforeHandOff) {
+        const refused = await beforeHandOff(id, selectedId ?? null);
+        if (refused) {
+          setError(refused);
+          return;
+        }
+      }
       const res = await fetch(`/api/posts/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -267,6 +298,7 @@ export function SendClipsToEditorButton({
   }, [
     access.allowed,
     access.editorName,
+    beforeHandOff,
     selected,
     selectedId,
     toPool,

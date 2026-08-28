@@ -53,7 +53,6 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { Layers, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { uploadEditAssetFile } from "@/lib/upload/edit-asset-upload";
 import {
@@ -62,9 +61,12 @@ import {
   RIPPLE_POOL_TARGET,
 } from "@/lib/editor/send-clips-copy";
 import { credits, useCreditBalance } from "@/components/credits/use-credit-balance";
-import { isValidReferenceUrl } from "@/lib/planner/batch-plan";
 import { EDITOR_CLAIM_WINDOW_NOTE } from "@/lib/editor/windows";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
+import {
+  InspirationPickerPanel,
+  type PendingReference,
+} from "@/components/posts/InspirationPickerPanel";
 import {
   BatchOrganiseScreen,
   stageBatchFiles,
@@ -124,39 +126,82 @@ import {
  *
  * ⚠️ THE REFERENCE ATTACH IS WHY THIS IS A NEW `handOff` AND NOT A FLAG.
  * `createEditRequest` refuses `NO_REFERENCE_VIDEO` (Q12.3 — the column is NOT
- * NULL), and a row this panel minted moments ago has none. So the reference
- * the creator gave for the whole batch is attached to each row FIRST, through
- * the same route the composer's batch loop uses, and only then is the pool
- * hand-off sent. A failed attach is reported on that row and the hand-off is
- * NOT attempted: a 400 the creator cannot read is worse than a sentence.
+ * NULL), and a row this panel minted moments ago has none. So THAT VIDEO'S OWN
+ * reference is attached to its row FIRST, through the same route the composer's
+ * batch loop uses, and only then is the pool hand-off sent. A failed attach is
+ * reported on that row and the hand-off is NOT attempted: a 400 the creator
+ * cannot read is worse than a sentence.
+ *
+ * ⚠️ ONE REFERENCE PER VIDEO, NOT ONE PER BATCH — owner, 2026-08-28: *"Each
+ * single video should have a reference video"*, and it is picked through the
+ * SAME inspiration slide-out the single flow uses rather than a pasted link
+ * (*"not like forcing someone to paste in the Instagram or Tik Tok link"*).
+ * That is why `handOff` now takes the board `ref`: `postId` alone cannot say
+ * which card minted the row, and therefore which reference belongs to it.
  */
+/**
+ * Attach a reference the creator picked BEFORE the row existed.
+ *
+ * The same two routes the single flow's picker uses, replayed against the row
+ * the batch just minted — `NewVideoComposer.runPlanItem` does exactly this for
+ * the PLAN rail and this is that step, shared rather than written twice.
+ * Resolves with a sentence when it failed, `null` when it landed.
+ */
+export async function attachPendingReference(
+  postId: string,
+  wanted: PendingReference,
+): Promise<string | null> {
+  try {
+    const res =
+      wanted.kind === "catalogue"
+        ? await fetch(`/api/posts/${encodeURIComponent(postId)}/reference-video`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              type: wanted.type,
+              referenceVideoId: wanted.referenceVideoId,
+            }),
+          })
+        : await fetch(
+            `/api/posts/${encodeURIComponent(postId)}/reference-video/from-url`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ url: wanted.url }),
+            },
+          );
+    if (res.ok) return null;
+    const body = (await res.json().catch(() => null)) as {
+      error?: unknown;
+    } | null;
+    return typeof body?.error === "string" && body.error.trim()
+      ? body.error
+      : "This one was created but its reference did not attach, so it was not sent. Open it in your planner.";
+  } catch {
+    return "This one was created but its reference did not attach, so it was not sent. Open it in your planner.";
+  }
+}
+
 export function poolBatchSendDeps(
   uploadAsset: BatchSendDeps["uploadAsset"],
-  referenceUrl: string,
+  /**
+   * ⛳ THIS VIDEO'S OWN REFERENCE, keyed by the board row. It was ONE link for
+   * the whole batch, which the owner rejected on 2026-08-28: *"Each single
+   * video should have a reference video"*. `undefined` cannot reach here in
+   * practice (the submit is disabled until every sendable card has one), and if
+   * it ever did the row is reported rather than silently half-sent.
+   */
+  referenceFor: (ref: string) => PendingReference | undefined,
 ): BatchSendDeps {
   return {
     ...browserBatchSendDeps(uploadAsset),
-    handOff: async (postId) => {
-      try {
-        const attach = await fetch(
-          `/api/posts/${encodeURIComponent(postId)}/reference-video/from-url`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ url: referenceUrl }),
-          },
-        );
-        if (!attach.ok) {
-          const body = (await attach.json().catch(() => null)) as {
-            error?: unknown;
-          } | null;
-          return typeof body?.error === "string" && body.error.trim()
-            ? body.error
-            : "This one was created but its reference link did not attach, so it was not sent. Open it in your planner.";
-        }
-      } catch {
-        return "This one was created but its reference link did not attach, so it was not sent. Open it in your planner.";
+    handOff: async (postId, _editorUserId, ref) => {
+      const wanted = referenceFor(ref);
+      if (!wanted) {
+        return `This one was created but it has no reference video, so it was not sent to ${RIPPLE_POOL_LABEL}. Open it in your planner.`;
       }
+      const failed = await attachPendingReference(postId, wanted);
+      if (failed) return failed;
       // ⛳ THE ONE REQUEST THAT SPENDS MONEY. The route turns this sentinel
       // into `createEditRequest`; the named rail is a different branch of the
       // same route and costs nothing. Written out rather than delegated to
@@ -232,8 +277,19 @@ export function BatchSendToEditorPanel({
    */
   const nextKey = useRef(1);
   const [editorId, setEditorId] = useState<string | null>(null);
-  /** The pool's ONE reference link for the whole batch. Ignored off that rail. */
-  const [referenceUrl, setReferenceUrl] = useState("");
+  /**
+   * ⛳ ONE REFERENCE PER BOARD CARD, keyed by `MaterialVideo.id`.
+   *
+   * Held as a {@link PendingReference} rather than attached on the spot: no row
+   * exists until the send runs, so there is nothing to attach TO. The replay is
+   * {@link attachPendingReference}, inside {@link poolBatchSendDeps}. Same
+   * shape, same picker and same replay the composer's batch plan rail uses.
+   */
+  const [referenceByRef, setReferenceByRef] = useState<
+    Readonly<Record<string, PendingReference>>
+  >({});
+  /** Which card's picker is open, or null. */
+  const [pickerForRef, setPickerForRef] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<BatchSendProgress | null>(null);
   const [outcomes, setOutcomes] = useState<readonly BatchHandoffOutcome[] | null>(
@@ -295,7 +351,15 @@ export function BatchSendToEditorPanel({
    * and refuse the other eight, having already minted all ten planner rows.
    */
   const poorForBatch = toPool && metered && shortfallCredits > 0;
-  const referenceReady = !toPool || isValidReferenceUrl(referenceUrl);
+  /**
+   * ⛳ EVERY CARD THAT WILL BE SENT NEEDS ITS OWN. An empty card is skipped by
+   * the run and never reaches `createEditRequest`, so demanding a reference on
+   * it would refuse a batch over a video nobody is paying for.
+   */
+  const referenceGaps = videos.filter(
+    (v) => v.materialPaths.length > 0 && !referenceByRef[v.id],
+  );
+  const referenceReady = !toPool || referenceGaps.length === 0;
 
   /**
    * ⛳ THE GATE IS NULL WHILE THE ACCESS FETCH IS IN FLIGHT — fail closed.
@@ -344,7 +408,7 @@ export function BatchSendToEditorPanel({
             (toPool
               ? poolBatchSendDeps(
                   (postId, file) => uploadEditAssetFile(postId, file),
-                  referenceUrl.trim(),
+                  (ref) => referenceByRef[ref],
                 )
               : browserBatchSendDeps((postId, file) =>
                   uploadEditAssetFile(postId, file),
@@ -365,7 +429,7 @@ export function BatchSendToEditorPanel({
         setProgress(null);
       }
     },
-    [running, videos, material, chosenEditor, onSent, deps, toPool, referenceUrl],
+    [running, videos, material, chosenEditor, onSent, deps, toPool, referenceByRef],
   );
 
   // ── Screen ③: what happened to each one ───────────────────────────────────
@@ -480,29 +544,6 @@ export function BatchSendToEditorPanel({
           : "Drop everything in, then put each clip in the video it belongs to. Your editor gets one video per card, with only that card's clips on it."}
       </p>
 
-      {/* ⛳ REQUIRED ON THE POOL RAIL ONLY, AND THAT IS NOT A PREFERENCE.
-          `EditRequest.referenceVideoId` is NOT NULL (Q12.3) and
-          `createEditRequest` refuses NO_REFERENCE_VIDEO before it charges, so
-          without this every video in the batch would come back red. The named
-          rail needs none: a hand-off to the org's own editor raises no
-          EditRequest at all. */}
-      {toPool ? (
-        <label className="mt-3 block" data-testid="batch-send-reference-block">
-          <span className="mb-1.5 block text-caption text-themed-muted">
-            Reference link for all of them: the video you want these cut like
-            (required)
-          </span>
-          <Input
-            type="url"
-            value={referenceUrl}
-            onChange={(e) => setReferenceUrl(e.target.value)}
-            placeholder="Paste a TikTok / Instagram / YouTube link"
-            aria-label="Reference link for the batch"
-            data-testid="batch-send-reference"
-          />
-        </label>
-      ) : null}
-
       <div className="mt-3">
         <BatchOrganiseScreen
           material={material}
@@ -517,8 +558,30 @@ export function BatchSendToEditorPanel({
               cur.length >= MAX_MATERIAL_VIDEOS ? cur : [...cur, newMaterialVideo(cur)],
             )
           }
-          onRemoveVideo={(id) => setVideos((cur) => removeMaterialVideo(cur, id))}
+          onRemoveVideo={(id) => {
+            setVideos((cur) => removeMaterialVideo(cur, id));
+            // The card is gone, so its reference is not a pending choice any
+            // more. Left behind it would be replayed onto the NEXT card that
+            // happened to reuse the id.
+            setReferenceByRef(({ [id]: _gone, ...rest }) => rest);
+          }}
           blocked={blocked}
+          /* ⛳ THE REFERENCE, ON THE CARD. Rendered on BOTH rails: a named
+             editor is not refused without one, but "cut it like this" is the
+             single most useful thing a creator can hand them, and a control
+             that only exists on the paid rail is a control they never learn.
+             Only the pool rail REQUIRES it. */
+          referenceFor={(id) => {
+            const picked = referenceByRef[id];
+            return picked
+              ? { title: picked.snapshot?.title ?? null }
+              : null;
+          }}
+          onPickReference={setPickerForRef}
+          onClearReference={(id) =>
+            setReferenceByRef(({ [id]: _gone, ...rest }) => rest)
+          }
+          referenceRequired={toPool}
         />
       </div>
 
@@ -578,8 +641,10 @@ export function BatchSendToEditorPanel({
           className="mt-2 text-caption text-themed-muted"
           data-testid="batch-send-reference-missing"
         >
-          Paste a reference link above. {RIPPLE_POOL_LABEL} need a video to cut
-          toward, so a batch without one cannot be sent.
+          {referenceGaps.length === 1
+            ? "One video still needs a reference."
+            : `${referenceGaps.length} videos still need a reference.`}{" "}
+          {RIPPLE_POOL_LABEL} need a video to cut toward.
         </p>
       ) : null}
       {/* VISIBLE TEXT, never a tooltip — the defect this area has shipped
@@ -591,6 +656,26 @@ export function BatchSendToEditorPanel({
             ? "Add your clips above, then send them all in one press."
             : "Put at least one clip in a video. Anything left unassigned is not sent."}
         </p>
+      ) : null}
+
+      {/* ⛳ THE PICKER THE OWNER ASKED FOR BY SHAPE, NOT A SECOND ONE.
+          `InspirationPickerPanel` in PICK-ONLY mode: no row exists yet, so it
+          reports the choice and the send loop replays it. This is the same
+          mount `NewVideoComposer` makes for its batch plan rail. No campaign is
+          threaded because a send from this surface has none. */}
+      {pickerForRef !== null ? (
+        <InspirationPickerPanel
+          postId={null}
+          open
+          onClose={() => setPickerForRef(null)}
+          onPicked={() => {}}
+          onPickOnly={(picked) => {
+            const ref = pickerForRef;
+            if (!ref) return;
+            setReferenceByRef((prev) => ({ ...prev, [ref]: picked }));
+            setPickerForRef(null);
+          }}
+        />
       ) : null}
     </section>
   );

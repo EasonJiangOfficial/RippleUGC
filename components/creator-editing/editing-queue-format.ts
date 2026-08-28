@@ -340,10 +340,18 @@ export function stateNote(
 ): string {
   const who = row.editorName?.trim() || "Your editor";
   switch (state) {
-    case "READY_TO_SEND": {
-      const n = row.editAssetCount ?? 0;
-      return `${n} file${n === 1 ? "" : "s"} attached. Nothing has gone to an editor yet.`;
-    }
+    case "READY_TO_SEND":
+      /**
+       * ⛳ THE ROW ALREADY SAYS BOTH HALVES. Owner, 2026-08-28: *"It's hella
+       * cramped and it's hella wordy"*.
+       *
+       * It read `"{n} files attached. Nothing has gone to an editor yet."` and
+       * `EditingJobsList` prints the file count as a chip ("3 clips · 0 refs")
+       * and the state as its own line ("Not sent yet") DIRECTLY ABOVE this
+       * sentence — seen rendered, both facts twice on one card. What is left is
+       * the only thing the row cannot say: what to do about it.
+       */
+      return "Add anything else it needs, then send it.";
     case "AWAITING_EDITOR":
       return `${who} has this and has not started on it yet.`;
     case "EDITOR_WORKING": {
@@ -356,12 +364,18 @@ export function stateNote(
       const round = (row.editRevisionCount ?? 0) + 1;
       return `You asked for changes, so it went back to ${who}. This is round ${round}.`;
     }
-    case "DELIVERED": {
-      const since = elapsedLabel(row.editorDeliveredAt, now);
-      return since
-        ? `${who} sent the finished cut back ${since}. This post will not publish until you pick a video.`
-        : `${who} sent the finished cut back. This post will not publish until you pick a video.`;
-    }
+    case "DELIVERED":
+      /**
+       * ⛳ ONE CLAUSE, NOT TWO. The dropped half was `"{who} sent the finished
+       * cut back {since}."` — and the row above it already carries the
+       * DELIVERED badge, the counterpart and "Waiting on you 9h". What is kept
+       * is the CONSEQUENCE, which nothing else on the card states and which is
+       * why this row is asking the creator for a decision at all.
+       *
+       * `who` and `elapsedLabel` are deliberately no longer read here; both
+       * are still on the row, drawn by `EditingJobsList`.
+       */
+      return "This post will not publish until you pick a video.";
     case "IN_USE":
       return "The edited cut is the video this post publishes.";
     case "EDITOR_FINISHED":

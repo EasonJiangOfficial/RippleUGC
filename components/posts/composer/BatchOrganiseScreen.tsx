@@ -54,7 +54,7 @@
  * translucent fill below is `color-mix(in srgb, …)`.
  */
 import { useCallback, useRef, useState, type DragEvent } from "react";
-import { FileAudio, Film, Image as ImageIcon, Plus, Trash2, UploadCloud, X } from "lucide-react";
+import { Clapperboard, FileAudio, Film, Image as ImageIcon, Plus, Trash2, UploadCloud, X } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
 import {
@@ -193,6 +193,29 @@ export interface BatchOrganiseScreenProps {
    */
   readonly onBack?: () => void;
   readonly onNext?: () => void;
+  /**
+   * ⛳ THE REFERENCE VIDEO, ON THE VIDEO IT BELONGS TO.
+   *
+   * Owner, 2026-08-28: *"Also what do you mean, 'reference video' for all of
+   * them? … Each single video should have a reference video"*. The send panel
+   * asked once, for the whole batch, and four videos cut like four different
+   * references cannot share one answer.
+   *
+   * The three props are supplied TOGETHER or not at all: a board that cannot
+   * pick cannot clear either, and the Plan path's own reference step already
+   * owns this question one screen along, so it passes none and nothing is
+   * drawn. `title` is what the picked reference is called; `null` means it has
+   * no title, not that nothing is picked.
+   */
+  readonly referenceFor?: (videoId: string) => { readonly title: string | null } | null;
+  readonly onPickReference?: (videoId: string) => void;
+  readonly onClearReference?: (videoId: string) => void;
+  /**
+   * The rail this board is sending on REFUSES a video with no reference
+   * (`createEditRequest` → `NO_REFERENCE_VIDEO`). Marks the cards that are
+   * missing one, on the card, never as a banner over the whole board.
+   */
+  readonly referenceRequired?: boolean;
 }
 
 export function BatchOrganiseScreen({
@@ -206,6 +229,10 @@ export function BatchOrganiseScreen({
   blocked = null,
   onBack,
   onNext,
+  referenceFor,
+  onPickReference,
+  onClearReference,
+  referenceRequired = false,
 }: BatchOrganiseScreenProps) {
   /** The card the pointer is currently over, so the drop target is visible. */
   const [dragOver, setDragOver] = useState<string | null>(null);
@@ -424,7 +451,7 @@ export function BatchOrganiseScreen({
           the menu on each file.
         </p>
       ) : (
-        <ul className="space-y-3">
+        <ul className="grid gap-3 lg:grid-cols-2">
           {videos.map((video, i) => (
             <li
               key={video.id}
@@ -468,8 +495,59 @@ export function BatchOrganiseScreen({
                   </button>
                 </span>
               </div>
+              {/* ⛳ ONE REFERENCE PER CARD, NOT ONE PER BATCH. It opens the
+                  SAME inspiration slide-out the single flow uses (the panel
+                  above owns it) rather than asking for a pasted link, which is
+                  what the owner rejected: *"it should use the reference video
+                  slide out selector not like forcing someone to paste in the
+                  Instagram or Tik Tok link"*. */}
+              {referenceFor && onPickReference ? (
+                (() => {
+                  const picked = referenceFor(video.id);
+                  const needed =
+                    referenceRequired &&
+                    !picked &&
+                    video.materialPaths.length > 0;
+                  return (
+                    <div className="mt-1.5 flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onPickReference(video.id)}
+                        data-testid={`batch-pick-reference-${video.id}`}
+                        className={`min-h-8 min-w-0 flex-1 truncate rounded-md border px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--surface-hover)] ${
+                          picked
+                            ? "border-themed text-themed"
+                            : needed
+                              ? "border-[color-mix(in_srgb,var(--color-warning)_50%,transparent)] text-themed"
+                              : "border-dashed border-themed text-themed-muted hover:text-themed"
+                        }`}
+                      >
+                        <Clapperboard
+                          className="mr-1.5 inline h-3.5 w-3.5 align-[-2px] text-themed-dim"
+                          aria-hidden
+                        />
+                        {picked
+                          ? picked.title?.trim() || "Reference added"
+                          : needed
+                            ? "Pick a reference"
+                            : "Reference video"}
+                      </button>
+                      {picked && onClearReference ? (
+                        <button
+                          type="button"
+                          onClick={() => onClearReference(video.id)}
+                          aria-label={`Remove the reference on ${videoLabel(video, i)}`}
+                          className="shrink-0 rounded-md p-1 text-themed-dim transition-colors hover:bg-[var(--surface-hover)] hover:text-themed"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      ) : null}
+                    </div>
+                  );
+                })()
+              ) : null}
               {video.materialPaths.length === 0 ? (
-                <p className="mt-0.5 text-xs text-themed-muted">
+                <p className="mt-1.5 text-xs text-themed-muted">
                   Nothing in this one yet.
                 </p>
               ) : (
