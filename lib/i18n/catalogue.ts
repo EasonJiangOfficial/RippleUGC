@@ -53,11 +53,63 @@ export type Vars = Record<string, string | number>;
  */
 export type PartialCatalogue = Partial<Record<NamespaceName, Namespace>>;
 
+/**
+ * ⚠️ POPULATED 2026-08-28. This map was four empty objects, which is why the
+ * language selector appeared to do nothing: every key fell through to English,
+ * so the page was byte-identical in all five languages. Owner: *"the language
+ * options says not translated yet, you should translate everything"*.
+ *
+ * All four locales now carry the FULL 402-key editor surface. They stay typed
+ * as `PartialCatalogue` on purpose — a namespace may legitimately fall behind
+ * English when a new key lands, and falling through to English is the correct
+ * behaviour for a missing key. Full today is not a promise of full forever.
+ *
+ * `hasTranslations()` below reads this map directly, so registering a locale
+ * here is the ONE step that turns it on in the selector. There is no second
+ * switch to remember.
+ */
+import { workspace as hiWorkspace } from "./hi/workspace";
+import { marketplace as hiMarketplace } from "./hi/marketplace";
+import { earnings as hiEarnings } from "./hi/earnings";
+import { jobs as hiJobs } from "./hi/jobs";
+import { workspace as tlWorkspace } from "./tl/workspace";
+import { marketplace as tlMarketplace } from "./tl/marketplace";
+import { earnings as tlEarnings } from "./tl/earnings";
+import { jobs as tlJobs } from "./tl/jobs";
+import { workspace as urWorkspace } from "./ur/workspace";
+import { marketplace as urMarketplace } from "./ur/marketplace";
+import { earnings as urEarnings } from "./ur/earnings";
+import { jobs as urJobs } from "./ur/jobs";
+import { workspace as idWorkspace } from "./id/workspace";
+import { marketplace as idMarketplace } from "./id/marketplace";
+import { earnings as idEarnings } from "./id/earnings";
+import { jobs as idJobs } from "./id/jobs";
+
 export const TRANSLATIONS: Record<Exclude<Locale, "en">, PartialCatalogue> = {
-  hi: {},
-  tl: {},
-  ur: {},
-  id: {},
+  hi: {
+    workspace: hiWorkspace,
+    marketplace: hiMarketplace,
+    earnings: hiEarnings,
+    jobs: hiJobs,
+  },
+  tl: {
+    workspace: tlWorkspace,
+    marketplace: tlMarketplace,
+    earnings: tlEarnings,
+    jobs: tlJobs,
+  },
+  ur: {
+    workspace: urWorkspace,
+    marketplace: urMarketplace,
+    earnings: urEarnings,
+    jobs: urJobs,
+  },
+  id: {
+    workspace: idWorkspace,
+    marketplace: idMarketplace,
+    earnings: idEarnings,
+    jobs: idJobs,
+  },
 };
 
 /**

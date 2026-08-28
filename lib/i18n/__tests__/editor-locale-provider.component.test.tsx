@@ -127,15 +127,20 @@ describe("the settings language selector", () => {
     const labels = Array.from(
       screen.getByTestId("editor-language-select").querySelectorAll("option"),
     ).map((o) => o.textContent);
-    // Every language is still named in its OWN script. The four with no
-    // catalogue yet carry the honest suffix rather than reading as a working
-    // choice — see the NOT_READY note in EditorLanguageCard.
+    // Every language is named in its OWN script — a reader looking for their
+    // language finds it without reading English first.
+    //
+    // ⚠️ UPDATED 2026-08-28: these four carried a "— not translated yet" suffix
+    // while their catalogues were empty. All four now ship the full 402-key
+    // surface, so the suffix is gone and they are ordinary working choices.
+    // The suffix MECHANISM is still guarded — see the empty-catalogue case in
+    // catalogue.test.ts, which drives hasTranslations both ways.
     expect(labels).toEqual([
       "English",
-      "हिन्दी — not translated yet",
-      "Tagalog — not translated yet",
-      "اردو — not translated yet",
-      "Bahasa Indonesia — not translated yet",
+      "हिन्दी",
+      "Tagalog",
+      "اردو",
+      "Bahasa Indonesia",
     ]);
   });
 
@@ -165,7 +170,16 @@ describe("the settings language selector", () => {
         disabled: !hasTranslations(code),
       });
     }
-    expect(options.some((o) => o.hasAttribute("disabled"))).toBe(true);
+    // ⚠️ UPDATED 2026-08-28. This line used to assert at least ONE option was
+    // disabled, which held only while catalogues were empty. Every locale now
+    // has strings, so the honest assertion is the opposite: nothing is
+    // disabled, because nothing is untranslated. The loop above is the real
+    // guard either way — it is derived from `hasTranslations`, so it will start
+    // demanding a disabled option again the moment a locale ships empty.
+    expect(
+      options.filter((o) => o.hasAttribute("disabled")).map((o) => o.getAttribute("value")),
+      "every shipped locale is translated, so none should be disabled",
+    ).toEqual([]);
   });
 
   it("persists the choice and takes effect without a reload", async () => {

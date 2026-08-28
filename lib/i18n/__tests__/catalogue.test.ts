@@ -226,16 +226,37 @@ describe("⛔ a language with no strings must not look like a working choice", (
     }
   });
 
-  it("turns itself ON the moment a namespace actually gains a string", () => {
-    // The point of deriving it from TRANSLATIONS: dropping in lib/i18n/hi/*.ts
-    // enables Hindi everywhere with no second list to update.
-    expect(hasTranslations("hi")).toBe(false);
-    TRANSLATIONS.hi.jobs = { "queue.title": "काम" };
+  it("follows the CATALOGUE, both ways — it is derived, never a hard-coded list", () => {
+    // ⚠️ REWRITTEN 2026-08-28. This used to open with
+    // `expect(hasTranslations("hi")).toBe(false)`, which was true only while
+    // every catalogue was empty. All four locales now carry the full 402-key
+    // surface, so that opening line asserted a fact about the WORLD (Hindi is
+    // untranslated) rather than about the MECHANISM (the flag tracks the
+    // catalogue). The mechanism is the part worth guarding, and it is what
+    // stops someone re-introducing a hard-coded "ready locales" list.
+    //
+    // So drive it in BOTH directions on a locale whatever its real contents:
+    // emptied it must go false, restored it must go true.
+    const restore = TRANSLATIONS.hi;
     try {
-      expect(hasTranslations("hi")).toBe(true);
+      TRANSLATIONS.hi = {};
+      expect(hasTranslations("hi"), "empty catalogue must read as not ready").toBe(false);
+
+      TRANSLATIONS.hi = { jobs: { "queue.title": "काम" } };
+      expect(hasTranslations("hi"), "one string is enough to turn it on").toBe(true);
     } finally {
-      delete TRANSLATIONS.hi.jobs;
+      TRANSLATIONS.hi = restore;
     }
-    expect(hasTranslations("hi")).toBe(false);
+    // And the real catalogue is genuinely populated, so the selector offers it.
+    expect(hasTranslations("hi")).toBe(true);
+  });
+
+  it("every shipped locale is now actually translated", () => {
+    // The owner asked for all four to be translated, so assert the OUTCOME
+    // too — not just the mechanism. If a locale is ever emptied or a catalogue
+    // fails to register, this is the line that says so.
+    for (const code of Object.keys(TRANSLATIONS)) {
+      expect(hasTranslations(code as Locale), `${code} should be translated`).toBe(true);
+    }
   });
 });
