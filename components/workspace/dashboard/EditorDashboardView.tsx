@@ -14,6 +14,12 @@ import {
 import { Spinner } from "@/components/ui/Spinner";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { AssignedPersonGrid } from "@/components/workspace/AssignedPersonGrid";
+// The creator analytics page's own band header (eyebrow + title + rule),
+// imported rather than reimplemented — `app/dashboard/CreatorAnalyticsBands`
+// pulls the same symbol from the same module. It is what breaks a long
+// dashboard into scannable bands, and its absence here was the loudest
+// structural difference between the two pages.
+import { SectionHeading } from "@/app/community/dashboard/charts/TrendsSection";
 import { PlannerViewerBoard } from "@/components/posts/PlannerViewerBoard";
 import type { WorkspacePeriod } from "@/lib/workspace/period";
 import { formatCredits } from "@/lib/credits/cash-value";
@@ -390,13 +396,7 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
           gone. */}
       <WorkspaceOverviewTiles tiles={overviewTiles} loading={loading} columns={4} />
 
-      {/* ⚠️ ITS OWN CARD, DELIBERATELY NOT A NINTH TILE. The tile band is
-          typed and laid out for a fixed FOUR, and every tile on
-          it follows the 7d/30d/90d selector. This figure does neither: its
-          window is FIXED at the server's release window, because that is the
-          window the owner's alert fires on. A tile would inherit the band's
-          period label and quietly misstate it. */}
-      {dashboard?.releaseStats && <ReleaseStatCard stats={dashboard.releaseStats} />}
+      <SectionHeading eyebrow="Throughput" title="Edits and queue" />
 
       {/* ⛳ EVERY TITLE BELOW GOES THROUGH `withPeriod`. These cards all follow
           the 7d/30d/90d selector, and a chart heading that names a fixed
@@ -426,6 +426,7 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
             data={dashboard?.trend ?? []}
             label={withPeriod("Edits completed", period)}
             loading={loading}
+            emptyHint="Each day you finish an edit adds a point to this line."
           />
         </div>
         {/* ⚠️ NO `withPeriod` here, deliberately. The queue is a LIVE snapshot
@@ -438,43 +439,79 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
           bars={dashboard?.queue ?? []}
           loading={loading}
           emptyMessage="No data for this period"
+          emptyHint="Videos waiting on you, in editing, or in revision appear here as they arrive."
         />
       </div>
 
+      <SectionHeading eyebrow="Quality" title="Where the time goes" />
+
+      {/* ═══ ALL THREE CELLS ALWAYS RENDER ════════════════════════════════
+          The two distribution cards used to be omitted entirely when the
+          payload carried no distribution, which left `By client` ALONE in a
+          three-column grid with two thirds of the row dead — the owner's
+          "By client (30d) leaves a hole". A card that vanishes also never
+          tells the reader the panel exists.
+
+          The creator analytics page already rules on this: its View
+          distribution card renders its empty state rather than disappearing
+          ("It still renders: the creator needs to know the panel exists and
+          why it has nothing" — chart-kit.tsx). `WorkspaceDistributionChart`
+          already accepts `null | undefined` and draws its own empty strip, so
+          this is a deleted condition, not new code. */}
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
-        {dashboard?.editTimeDistribution && (
-          <WorkspaceDistributionChart
-            title={withPeriod("Edit time spread, net of breaks", period)}
-            distribution={dashboard.editTimeDistribution}
-            loading={loading}
-          />
-        )}
-        {dashboard?.revisionDistribution && (
-          <WorkspaceDistributionChart
-            title={withPeriod("Revisions per edit", period)}
-            distribution={dashboard.revisionDistribution}
-            loading={loading}
-          />
-        )}
+        <WorkspaceDistributionChart
+          title={withPeriod("Edit time spread, net of breaks", period)}
+          distribution={dashboard?.editTimeDistribution}
+          loading={loading}
+          emptyHint="Every finished edit adds to this, net of any breaks you took."
+        />
+        <WorkspaceDistributionChart
+          title={withPeriod("Revisions per edit", period)}
+          distribution={dashboard?.revisionDistribution}
+          loading={loading}
+          emptyHint="This fills in once creators start sending edits back for changes."
+        />
         <WorkspacePersonBreakdown
           title={withPeriod("By client", period)}
           rows={dashboard?.byStudent ?? []}
           loading={loading}
           emptyMessage="No client activity yet"
+          emptyHint="Each creator you finish an edit for in this window shows up here with their count."
         />
       </div>
 
-      <div>
-        {/* Full width, and it SCROLLS IN PLACE. The 5-per-page pager it
-            replaces made the reader operate a control to see a list they could
-            have flicked — and only ever showed five of a feed that is the
-            page's most detailed record. */}
-        <WorkspaceActivityFeed
-          items={activity}
-          loading={loading}
-          onSelect={onSelectActivity}
-          maxVisibleRows={8}
-        />
+      <SectionHeading eyebrow="Record" title="What you have finished" />
+
+      {/* ═══ THE HAND-BACK CARD RIDES IN A COLUMN, NOT A FULL-WIDTH ROW ═══
+          It is `sm:max-w-md`, so alone in a full-bleed row it painted a third
+          of the width and left two thirds of bare page beside it (the owner's
+          third screenshot). One third of a three-column row is the width it
+          already wanted, and `items-start` lets it end at its own content
+          instead of stretching to the feed's height. */}
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
+        {/* ⚠️ ITS OWN CARD, DELIBERATELY NOT A NINTH TILE. The tile band is
+            typed and laid out for a fixed FOUR, and every tile on it follows
+            the 7d/30d/90d selector. This figure does neither: its window is
+            FIXED at the server's release window, because that is the window
+            the owner's alert fires on. A tile would inherit the band's period
+            label and quietly misstate it. */}
+        {dashboard?.releaseStats && <ReleaseStatCard stats={dashboard.releaseStats} />}
+        {/* SCROLLS IN PLACE. The 5-per-page pager it replaces made the reader
+            operate a control to see a list they could have flicked — and only
+            ever showed five of a feed that is the page's most detailed
+            record. It spans the remaining columns, and the whole row when
+            there is no hand-back card to sit beside. */}
+        <div
+          className={dashboard?.releaseStats ? "lg:col-span-2" : "lg:col-span-3"}
+        >
+          <WorkspaceActivityFeed
+            items={activity}
+            loading={loading}
+            onSelect={onSelectActivity}
+            maxVisibleRows={8}
+            emptyHint="Edits you start and finish are logged here, newest first."
+          />
+        </div>
       </div>
 
       <ReadOnlyPostDetail
@@ -486,18 +523,51 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
       <PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />
 
       {hasOrgRelationship && (
-        <div>
+        <div className="space-y-4">
           {/* The count the deleted "Assigned clients" tile used to carry, said
               here instead — on the thing it counts. */}
-          <h2 className="text-body-sm mb-4 text-themed">
-            Assigned clients <span className="tabular-nums">({people.length})</span>
-          </h2>
-          <AssignedPersonGrid
-            people={people}
-            emptyIcon={<Users className="h-8 w-8 text-[var(--glass-text-dim)]" />}
-            emptyTitle="No clients assigned yet"
-            emptyDescription="Once your brand or community assigns a client to you, they show up here."
+          <SectionHeading
+            eyebrow="Clients"
+            title={`Assigned clients (${people.length})`}
           />
+          {people.length === 0 ? (
+            // ═══ NOT THE DISPLAY SURFACE ═══════════════════════════════════
+            // `AssignedPersonGrid` renders the shared `EmptyState` — the
+            // near-black instrument panel with the graticule and the signal
+            // trace — whenever its list is empty. That is the spec's ONE
+            // poster moment (§ Components → Empty states; § "The ruling on
+            // brave everywhere": decoration is legal only on display
+            // surfaces), and it is spent on a WHOLE-PAGE empty state. Stacked
+            // underneath six quiet light data cards it is the wrong
+            // instrument, and it is what made this page read as two different
+            // products.
+            //
+            // The shared component is NOT edited — this simply does not mount
+            // it when it would render that surface, which keeps every other
+            // caller's poster moment intact. The card matches the empty
+            // treatment every other card on this page now uses.
+            // No card title: the band heading immediately above already names
+            // this and carries the count, and repeating it put the same words
+            // twice within 40px.
+            <section className="surface-card p-5">
+              <div className="min-w-0 py-1 text-left" data-chart-empty="true">
+                <p className="text-body-sm text-themed-muted">
+                  No clients assigned yet
+                </p>
+                <p className="text-label mt-1 max-w-[56ch] leading-relaxed text-themed-dim">
+                  Once your brand or community assigns a client to you, they show
+                  up here.
+                </p>
+              </div>
+            </section>
+          ) : (
+            <AssignedPersonGrid
+              people={people}
+              emptyIcon={<Users className="h-8 w-8 text-[var(--glass-text-dim)]" />}
+              emptyTitle="No clients assigned yet"
+              emptyDescription="Once your brand or community assigns a client to you, they show up here."
+            />
+          )}
         </div>
       )}
     </div>

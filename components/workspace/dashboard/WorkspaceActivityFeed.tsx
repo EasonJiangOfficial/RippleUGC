@@ -12,6 +12,13 @@ export interface WorkspaceActivityFeedProps {
   loading?: boolean;
   emptyMessage?: string;
   /**
+   * The supporting line under `emptyMessage`: the fact behind the blank, then
+   * the next move. Same contract as the creator analytics page's `ChartEmpty`
+   * (`app/community/dashboard/charts/chart-kit.tsx`) — "an empty state that
+   * does not explain itself reads as a broken feature".
+   */
+  emptyHint?: string;
+  /**
    * Optional row-click handler (requirement H). When provided AND an item
    * carries a money-free `post`, the row becomes a button that opens the shared
    * read-only detail instead of navigating. The VA dashboard omits this, so its
@@ -39,6 +46,7 @@ export function WorkspaceActivityFeed({
   items,
   loading,
   emptyMessage = "No recent activity",
+  emptyHint,
   onSelect,
   maxVisibleRows,
 }: WorkspaceActivityFeedProps) {
@@ -55,7 +63,14 @@ export function WorkspaceActivityFeed({
           ))}
         </ul>
       ) : items.length === 0 ? (
-        <p className="mt-4 text-body-sm text-themed-muted">{emptyMessage}</p>
+        <div className="mt-4 min-w-0 py-1 text-left" data-chart-empty="true">
+          <p className="text-body-sm text-themed-muted">{emptyMessage}</p>
+          {emptyHint && (
+            <p className="text-label mt-1 max-w-[56ch] leading-relaxed text-themed-dim">
+              {emptyHint}
+            </p>
+          )}
+        </div>
       ) : (
         <ul
           className="mt-4 divide-y divide-[var(--hairline)] border-y border-[var(--hairline)]"

@@ -42,6 +42,14 @@ export interface WorkspaceTrendChartProps {
   allowDecimals?: boolean;
   /** Optional line under the title, e.g. the raw total the chart sums to. */
   subtitle?: string;
+  /**
+   * The supporting line on the empty state: the fact behind the blank, then
+   * the next move. Same contract as the creator analytics page's `ChartEmpty`
+   * (`app/community/dashboard/charts/chart-kit.tsx`) — "an empty state that
+   * does not explain itself reads as a broken feature". Optional, so
+   * `VaDashboardView` and the leader views are untouched.
+   */
+  emptyHint?: string;
 }
 
 const TICK = {
@@ -58,6 +66,7 @@ export function WorkspaceTrendChart({
   valueFormatter,
   allowDecimals = false,
   subtitle,
+  emptyHint,
 }: WorkspaceTrendChartProps) {
   const chartData = data.map((d) => ({
     ...d,
@@ -74,8 +83,14 @@ export function WorkspaceTrendChart({
   const fillId = `workspaceTrendFill-${useId().replace(/:/g, "")}`;
 
   return (
-    <section className="surface-card p-5">
-      <div className="mb-4">
+    // `flex h-full flex-col` + a `flex-1` body is the creator analytics page's
+    // own card geometry (`ChartCard`, chart-kit.tsx). It is what stops the
+    // "chart ends early leaving a large dead gap" defect: when CSS Grid
+    // stretches this card to match a taller sibling, a hard-pixel 220px body
+    // stayed frozen and left a slab of bare card under the trace. Row one of
+    // the editor dashboard is exactly that row.
+    <section className="surface-card flex h-full flex-col p-5">
+      <div className="mb-4 shrink-0">
         <h2 className="text-body-sm text-themed">{label}</h2>
         {subtitle && (
           <p className="mt-1 font-mono text-micro uppercase text-themed-muted">
@@ -84,13 +99,32 @@ export function WorkspaceTrendChart({
         )}
       </div>
       {loading ? (
-        <div className="h-[220px] bg-[var(--surface-secondary)]" aria-busy="true" />
+        <div
+          className="relative min-h-0 flex-1 bg-[var(--surface-secondary)]"
+          style={{ minHeight: 220 }}
+          aria-busy="true"
+        />
       ) : chartData.length === 0 ? (
-        <div className="flex h-[220px] items-center justify-center text-body-sm text-themed-muted">
-          No data for this period
+        // A LEFT-ALIGNED STRIP, NOT A 220px CENTRED POSTER. Same shape and
+        // tokens as `ChartEmpty`, so the card shrinks to the two lines it has
+        // to say instead of reserving a chart's worth of scroll to say
+        // nothing (owner: "theres weird gaps").
+        <div className="min-w-0 py-1 text-left" data-chart-empty="true">
+          <p className="text-body-sm text-themed-muted">No data for this period</p>
+          {emptyHint && (
+            <p className="text-label mt-1 max-w-[56ch] leading-relaxed text-themed-dim">
+              {emptyHint}
+            </p>
+          )}
         </div>
       ) : (
-        <ResponsiveContainer width="100%" height={220}>
+        // `flex-1` + `minHeight` (never a fixed `height`), with an
+        // `absolute inset-0` inner box: recharts resolves `height="100%"`
+        // against the parent's height PROPERTY, and min-height does not
+        // participate. The absolute box has a definite used height either way.
+        <div className="relative min-h-0 flex-1" style={{ minHeight: 220 }}>
+          <div className="absolute inset-0">
+            <ResponsiveContainer width="100%" height="100%">
           <AreaChart data={chartData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
             <defs>
               <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
@@ -137,7 +171,9 @@ export function WorkspaceTrendChart({
               dot={false}
             />
           </AreaChart>
-        </ResponsiveContainer>
+            </ResponsiveContainer>
+          </div>
+        </div>
       )}
     </section>
   );

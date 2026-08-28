@@ -42,6 +42,11 @@ export interface WorkspaceDistributionChartProps {
   loading?: boolean;
   /** Shown when there is nothing at all in the window. */
   emptyMessage?: string;
+  /**
+   * The supporting line under `emptyMessage`: the fact behind the blank, then
+   * the next move. Same contract as the creator analytics page's `ChartEmpty`.
+   */
+  emptyHint?: string;
   /** Noun for the sample count, e.g. "finished edits". */
   sampleNoun?: string;
 }
@@ -62,6 +67,7 @@ export function WorkspaceDistributionChart({
   distribution,
   loading,
   emptyMessage = "No data for this period",
+  emptyHint,
   sampleNoun = "finished edits",
 }: WorkspaceDistributionChartProps) {
   const buckets = distribution?.buckets ?? [];
@@ -85,18 +91,28 @@ export function WorkspaceDistributionChart({
           aria-busy="true"
         />
       ) : sampleCount === 0 ? (
-        <div className="mt-4 flex h-[220px] items-center justify-center text-body-sm text-themed-muted">
-          {emptyMessage}
+        // A STRIP, NOT A 220px CENTRED POSTER — the `ChartEmpty` shape the
+        // creator analytics page uses, so a card with nothing to plot stops
+        // reserving a chart's worth of scroll to say so.
+        <div className="mt-4 min-w-0 py-1 text-left" data-chart-empty="true">
+          <p className="text-body-sm text-themed-muted">{emptyMessage}</p>
+          {emptyHint && (
+            <p className="text-label mt-1 max-w-[56ch] leading-relaxed text-themed-dim">
+              {emptyHint}
+            </p>
+          )}
         </div>
       ) : thin ? (
         // Deliberately NOT a chart. Saying "3 edits so far" is more useful than
         // a shape the reader would over-read, and it names the threshold so the
-        // absence looks like a rule rather than a bug.
-        <div className="mt-4 flex h-[220px] flex-col items-center justify-center px-4 text-center">
+        // absence looks like a rule rather than a bug. Left-aligned on the same
+        // strip geometry as the other two non-chart states — the message and
+        // the threshold are unchanged.
+        <div className="mt-4 min-w-0 py-1 text-left" data-chart-empty="true">
           <p className="text-body-sm text-themed-muted">
             Not enough data to show a spread yet.
           </p>
-          <p className="mt-1 font-mono text-micro uppercase text-themed-dim">
+          <p className="text-label mt-1 leading-relaxed text-themed-dim">
             {sampleCount} of {MIN_DISTRIBUTION_SAMPLES} {sampleNoun} needed
           </p>
         </div>

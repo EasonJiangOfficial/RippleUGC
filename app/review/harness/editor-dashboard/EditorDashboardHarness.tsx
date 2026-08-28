@@ -122,6 +122,22 @@ const CASES = {
     editTimeDistribution: EDIT_TIME_SPREAD,
     revisionDistribution: REVISION_SPREAD,
     earnedCentsForPeriod: 168_00,
+    // The hand-back card. `GET /api/editor/dashboard` returns `releaseStats`
+    // for any editor who has finished or handed back a job, so a "typical"
+    // fixture without it was not typical — and it meant the card the owner
+    // photographed ("Handed back (last 30 days)", alone in a full-width row
+    // with a large empty area to its right) could not be captured at all.
+    //
+    // ⚠️ `windowDays` is the SERVER's fixed release window, deliberately NOT
+    // the 7d/30d/90d selector — see `EditorReleaseStats` in
+    // `EditorDashboardView`.
+    releaseStats: {
+      releases: 3,
+      completions: 39,
+      decided: 42,
+      ratePct: 7,
+      windowDays: 30,
+    },
   },
   /** ~200 activity rows. The density claim in the redesign is testable here:
    *  the feed must scroll IN PLACE and never push the page to a mile long. */

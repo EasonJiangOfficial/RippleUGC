@@ -23,6 +23,13 @@ export interface WorkspacePersonBreakdownProps {
   rows: WorkspacePersonRow[];
   loading?: boolean;
   emptyMessage?: string;
+  /**
+   * The supporting line under `emptyMessage`: the fact behind the blank, then
+   * the next move. Same contract as the creator analytics page's `ChartEmpty`
+   * (`app/community/dashboard/charts/chart-kit.tsx`) — "an empty state that
+   * does not explain itself reads as a broken feature".
+   */
+  emptyHint?: string;
 }
 
 /** The ramp wraps — legible past more clients than a list this size shows. */
@@ -35,6 +42,7 @@ export function WorkspacePersonBreakdown({
   rows,
   loading,
   emptyMessage = "No data yet",
+  emptyHint,
 }: WorkspacePersonBreakdownProps) {
   const maxCount = rows.reduce((m, r) => Math.max(m, r.count), 0);
   const total = rows.reduce((n, r) => n + r.count, 0);
@@ -70,7 +78,14 @@ export function WorkspacePersonBreakdown({
           ))}
         </ul>
       ) : rows.length === 0 ? (
-        <p className="mt-4 text-body-sm text-themed-muted">{emptyMessage}</p>
+        <div className="mt-4 min-w-0 py-1 text-left" data-chart-empty="true">
+          <p className="text-body-sm text-themed-muted">{emptyMessage}</p>
+          {emptyHint && (
+            <p className="text-label mt-1 max-w-[56ch] leading-relaxed text-themed-dim">
+              {emptyHint}
+            </p>
+          )}
+        </div>
       ) : (
         <>
           {showDonut && (
