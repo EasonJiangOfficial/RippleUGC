@@ -34,7 +34,14 @@ export default function CheckEmailPage() {
       <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]">
         <Mail className="h-7 w-7" />
       </div>
-      <h1 className="mt-6 text-heading-1 text-themed">Check your email</h1>
+      {/* ⚠️ `text-heading-2` (32px / 400), not a DISPLAY size.
+            Owner, 2026-08-28: *"if theres any surfaces with that big ass ugly
+            bolded font fix it"*. `.text-heading-1` is 48px at weight 700 and
+            app/globals.css's own type scale classes it as a DISPLAY role — one
+            of three allowed past the 590 weight ceiling BECAUSE they are 40px
+            and up. This is a working screen, not a poster. Same change as
+            components/ui/PageHeader.tsx. */}
+      <h1 className="mt-6 text-heading-2 text-themed">Check your email</h1>
       <p className="mt-3 text-body text-themed-muted">
         We sent a private link to manage your portfolio and track its progress.
         It can take a couple of minutes to arrive, and check spam.

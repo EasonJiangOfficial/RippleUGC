@@ -154,7 +154,14 @@ export function StepHeading({ icon: Icon, kicker, title, sub }: StepHeadingProps
         <Icon className="h-4 w-4" />
         <span className="font-mono text-micro uppercase">{kicker}</span>
       </div>
-      <h1 className="mt-2 text-heading-1 text-themed">{title}</h1>
+      {/* ⚠️ `text-heading-2` (32px / 400), not a DISPLAY size.
+            Owner, 2026-08-28: *"if theres any surfaces with that big ass ugly
+            bolded font fix it"*. `.text-heading-1` is 48px at weight 700 and
+            app/globals.css's own type scale classes it as a DISPLAY role — one
+            of three allowed past the 590 weight ceiling BECAUSE they are 40px
+            and up. This is a working screen, not a poster. Same change as
+            components/ui/PageHeader.tsx. */}
+      <h1 className="mt-2 text-heading-2 text-themed">{title}</h1>
       <p className="mt-2 text-body text-themed-muted max-w-xl">{sub}</p>
     </motion.div>
   );

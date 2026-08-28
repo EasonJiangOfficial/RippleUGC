@@ -185,7 +185,14 @@ export default function ReconcilePage() {
             <AlertTriangle className="w-3.5 h-3.5" />
             Your plan changed: choose what to keep
           </div>
-          <h1 className="text-3xl sm:text-4xl font-bold text-themed tracking-tight leading-tight">
+          {/* ⚠️ `text-heading-2` (32px / 400), not 36-40px at font-bold.
+              Owner, 2026-08-28: *"if theres any surfaces with that big ass
+              ugly bolded font fix it"*. This is a forced-downgrade GATE the
+              creator is held on, not a marketing hero, and it was one of the
+              loudest headings left in the app. The shimmer span keeps its own
+              display face — that is the one emphasised word, not the whole
+              line. Same size as components/ui/PageHeader.tsx now uses. */}
+          <h1 className="text-heading-2 text-themed">
             Keep up to{" "}
             <span className="text-shimmer font-display italic font-normal">
               {limit} UGC deal{limit === 1 ? "" : "s"}
