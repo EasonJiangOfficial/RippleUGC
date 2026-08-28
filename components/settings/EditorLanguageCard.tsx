@@ -28,7 +28,7 @@ import { Card } from "@/components/shadcn/card";
 import { Languages } from "lucide-react";
 import { LOCALE_LIST, type Locale } from "@/lib/i18n/locales";
 import { hasTranslations } from "@/lib/i18n/catalogue";
-import { useEditorLocale } from "@/lib/i18n/useEditorLocale";
+import { useEditorLocale, useEditorT } from "@/lib/i18n/useEditorLocale";
 
 /**
  * ⚠️ A LANGUAGE WITH NO CATALOGUE IS OFFERED AS "not ready", NOT AS A CHOICE.
@@ -47,10 +47,9 @@ import { useEditorLocale } from "@/lib/i18n/useEditorLocale";
  * ⛔ NOT a hard-coded list. `hasTranslations` reads `TRANSLATIONS`, so landing
  * `lib/i18n/hi/*.ts` enables हिन्दी here with no edit to this file.
  */
-const NOT_READY_SUFFIX = " — not translated yet";
-
 export function EditorLanguageCard() {
   const { locale, loading, setLocale } = useEditorLocale();
+  const t = useEditorT("workspace");
   const [failed, setFailed] = useState(false);
 
   return (
@@ -59,26 +58,27 @@ export function EditorLanguageCard() {
         <div className="rounded-xl border border-themed bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] p-2.5 text-[var(--color-primary)]">
           <Languages className="h-5 w-5" />
         </div>
-        <h2 className="text-lg font-semibold text-themed">Language</h2>
+        <h2 className="text-lg font-semibold text-themed">
+          {t("settings.language.title")}
+        </h2>
       </div>
 
       <div className="flex items-center justify-between gap-4">
         <div>
           <p className="text-sm font-medium text-themed">
-            Your editor workspace language
+            {t("settings.language.rowLabel")}
           </p>
           <p className="mt-0.5 text-xs text-themed-muted">
-            This changes the words on your editor pages only. Video briefs,
-            names and links stay exactly as they were written.
+            {t("settings.language.help")}
           </p>
           {failed ? (
             <p role="alert" className="mt-1.5 text-xs font-medium text-[var(--color-danger)]">
-              Could not save that. Try again.
+              {t("settings.language.error.save")}
             </p>
           ) : null}
         </div>
         <select
-          aria-label="Your editor workspace language"
+          aria-label={t("settings.language.rowLabel")}
           data-testid="editor-language-select"
           disabled={loading}
           value={locale}
@@ -99,7 +99,9 @@ export function EditorLanguageCard() {
                 title={l.englishName}
                 disabled={!ready}
               >
-                {ready ? l.endonym : `${l.endonym}${NOT_READY_SUFFIX}`}
+                {ready
+                  ? l.endonym
+                  : t("settings.language.notReady", { language: l.endonym })}
               </option>
             );
           })}

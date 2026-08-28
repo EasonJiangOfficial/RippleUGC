@@ -20,6 +20,15 @@ interface ModalProps {
    * `SLIDEOUT_LAYER_ELEVATED` on InspirationPickerPanel.
    */
   layer?: ModalLayer;
+  /**
+   * Accessible name of the close button. Defaults to English "Close" so every
+   * existing caller is unchanged; an editor-side caller passes the translated
+   * string (lib/i18n/en/workspace.ts, "overlay.close"). NOT `useEditorT` in
+   * here: this modal renders on creator surfaces product-wide, and the hook is
+   * only safe in a component that never renders inside the editor provider for
+   * a creator, which has not been established for this one.
+   */
+  closeLabel?: string;
 }
 
 /** Root z-index class for one modal stacking layer. */
@@ -56,6 +65,7 @@ export const Modal = ({
   children,
   size = "lg",
   layer = MODAL_LAYER_BASE,
+  closeLabel = "Close",
 }: ModalProps) => {
   // Portal to <body>: layout wrappers (e.g. AppLayout's `main` with
   // `relative z-10`) create stacking contexts that trap the modal's z-50
@@ -147,7 +157,7 @@ export const Modal = ({
                 )}
                 <button
                   onClick={onClose}
-                  aria-label="Close"
+                  aria-label={closeLabel}
                   className="rounded-full p-2 text-themed-muted bg-themed-hover hover:text-themed transition-colors"
                 >
                   <X size={20} />

@@ -6,6 +6,8 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Bell, Check, ExternalLink } from "lucide-react";
 import { timeAgo } from "@/lib/relative-time";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
+import type { Translator } from "@/lib/i18n/catalogue";
 
 interface NotificationItem {
   readonly id: string;
@@ -58,11 +60,22 @@ function playChime() {
  * Fire an OS/browser notification for the newest item (only if the user granted
  * permission). Pulls the latest notification so the alert is specific — "Warm
  * up…", "Post published", "Post failed…".
+ *
+ * `t` is passed in rather than read here: this is not a component, so it
+ * cannot call the hook. The title is a COUNTED PAIR picked by this call site
+ * (see the "NO PLURAL ENGINE" note in lib/i18n/catalogue.ts). The BODY and the
+ * specific title both come from the API and are never keyed.
  */
-async function fireOsNotification(delta: number) {
+async function fireOsNotification(
+  delta: number,
+  t: Translator<"workspace">,
+) {
   try {
     if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
-    let title = delta > 1 ? `${delta} new notifications` : "New notification";
+    let title =
+      delta > 1
+        ? t("inbox.osTitle.many", { count: delta })
+        : t("inbox.osTitle.one");
     let body = "";
     try {
       const res = await fetch("/api/notifications?limit=1");
@@ -84,6 +97,9 @@ async function fireOsNotification(delta: number) {
 
 export function NotificationInbox() {
   const router = useRouter();
+  // Outside `EditorLocaleProvider` (every creator surface) this is the English
+  // translator, so the creator-side copy is byte-identical to what it was.
+  const t = useEditorT("workspace");
   const [open, setOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [notifications, setNotifications] = useState<readonly NotificationItem[]>([]);
@@ -103,7 +119,7 @@ export function NotificationInbox() {
         const prev = prevUnreadRef.current;
         if (prev !== null && next > prev) {
           playChime();
-          void fireOsNotification(next - prev);
+          void fireOsNotification(next - prev, t);
         }
         prevUnreadRef.current = next;
         setUnreadCount(next);
@@ -111,7 +127,7 @@ export function NotificationInbox() {
     } catch {
       // Silently fail polling
     }
-  }, []);
+  }, [t]);
 
   // Ask for OS-notification permission on first interaction with the bell (a
   // user gesture, which browsers require for the prompt).
@@ -217,7 +233,7 @@ export function NotificationInbox() {
         /* Control focus idiom (detached halo) — see Sidebar.tsx. The bell is
            the first stop on the keyboard path and had no focus style at all. */
         className="relative flex items-center justify-center w-10 h-10 rounded-lg hover:bg-[var(--surface-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
-        aria-label="Notifications"
+        aria-label={t("inbox.bell")}
       >
         <Bell className="w-5 h-5 text-themed-muted" />
         {unreadCount > 0 && (
@@ -244,14 +260,14 @@ export function NotificationInbox() {
           >
             {/* Header */}
             <div className="flex items-center justify-between px-4 py-3 border-b border-themed">
-              <h3 className="text-sm font-semibold text-themed">Notifications</h3>
+              <h3 className="text-sm font-semibold text-themed">{t("inbox.title")}</h3>
               {unreadCount > 0 && (
                 <button
                   onClick={handleMarkAllRead}
                   className="flex items-center gap-1 text-xs text-[var(--color-primary)] hover:text-[var(--color-primary-hover)] transition-colors"
                 >
                   <Check className="w-3 h-3" />
-                  Mark all read
+                  {t("inbox.markAllRead")}
                 </button>
               )}
             </div>
@@ -260,12 +276,12 @@ export function NotificationInbox() {
             <div className="flex-1 overflow-y-auto">
               {loading && notifications.length === 0 ? (
                 <div className="flex items-center justify-center py-12">
-                  <RippleLoader variant="inline" hideLabel label="Loading notifications" size={20} />
+                  <RippleLoader variant="inline" hideLabel label={t("inbox.loading")} size={20} />
                 </div>
               ) : notifications.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-12 gap-2">
                   <Bell className="w-8 h-8 text-themed-dim" />
-                  <p className="text-sm text-themed-dim">No notifications yet</p>
+                  <p className="text-sm text-themed-dim">{t("inbox.empty")}</p>
                 </div>
               ) : (
                 notifications.map((notification) => (

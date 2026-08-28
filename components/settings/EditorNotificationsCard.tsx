@@ -27,6 +27,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Card } from "@/components/shadcn/card";
 import { Bell } from "lucide-react";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 interface JobAlertPrefs {
   inScope: boolean;
@@ -34,6 +35,10 @@ interface JobAlertPrefs {
 }
 
 export function EditorNotificationsCard() {
+  // Mounted ONLY under app/editor/**, inside EditorLocaleProvider. Outside it
+  // (the component test renders it bare) `useEditorT` hands back the English
+  // translator rather than throwing, so the strings are identical there.
+  const t = useEditorT("workspace");
   const [prefs, setPrefs] = useState<JobAlertPrefs | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -82,23 +87,23 @@ export function EditorNotificationsCard() {
         <div className="p-2.5 rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] border border-themed text-[var(--color-primary)]">
           <Bell className="h-5 w-5" />
         </div>
-        <h2 className="text-lg font-semibold text-themed">Notifications</h2>
+        <h2 className="text-lg font-semibold text-themed">
+          {t("settings.notifications.title")}
+        </h2>
       </div>
 
       {loadFailed ? (
         <p className="text-sm text-themed-muted">
-          Could not load your notification preferences. Reload the page to try
-          again.
+          {t("settings.notifications.error.load")}
         </p>
       ) : (
         <div className="flex items-center justify-between gap-4">
           <div>
             <p className="text-sm font-medium text-themed">
-              Email me when a new job is posted
+              {t("settings.notifications.email.label")}
             </p>
             <p className="text-xs text-themed-muted mt-0.5">
-              One email per job, sent to every editor who can claim it. Turn
-              this off to stop the emails and keep everything else the same.
+              {t("settings.notifications.email.help")}
             </p>
           </div>
           <input
@@ -106,7 +111,7 @@ export function EditorNotificationsCard() {
             checked={prefs?.emailOnNewJobs ?? false}
             disabled={!prefs || saving}
             onChange={(e) => void toggleEmail(e.target.checked)}
-            aria-label="Email me when a new job is posted"
+            aria-label={t("settings.notifications.email.label")}
             className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--link)] disabled:opacity-50"
           />
         </div>
