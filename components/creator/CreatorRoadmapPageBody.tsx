@@ -97,37 +97,20 @@ export function CreatorRoadmapPageBody({
     setBusy(false);
   }, []);
 
-  if (dismissed) {
-    return (
-      <div className="mx-auto max-w-2xl px-6 py-8">
-        <PageHeader
-          className="mb-8"
-          icon={MapIcon}
-          title="Onboarding"
-          description="You put this away. It is still here whenever you want to check your setup."
-        />
-        <div className="rounded-2xl surface-card p-5">
-          {/* ⚠️ IT DOES NOT CLAIM THE SIDEBAR ENTRY IS GONE. The nav lives in
-              components/layout/Sidebar.tsx and reads this same roadmap object,
-              so hiding its entry is one `creatorRoadmapPutAway(roadmap)` call
-              there - but until that call exists the copy must not promise it. */}
-          <p className="text-sm text-themed-muted">
-            Onboarding is put away. Nothing was reset: every step still reads your live
-            setup, so bringing it back shows exactly where you stand.
-          </p>
-          <Button
-            variant="secondary"
-            size="sm"
-            className="mt-4"
-            isLoading={busy}
-            onClick={() => void setDismissal(false)}
-          >
-            Bring onboarding back
-          </Button>
-        </div>
-      </div>
-    );
-  }
+  // ⛔ NO "PUT AWAY" PAGE. Owner, 2026-08-28, shown exactly that: *"you
+  // misunderstand me, after onboaridng is put away the onboarding page sho8uld
+  // no longer show up"*. A placeholder that explains its own absence IS the
+  // page still showing up.
+  //
+  // `app/roadmap/page.tsx` redirects a dismissed creator to /dashboard before
+  // this component is reached, so this branch only fires in the same tick as
+  // the optimistic dismissal above — the press, before the router moves. It
+  // renders nothing rather than flashing a farewell card on the way out.
+  //
+  // Recovery is Settings -> Setup Guide -> "Bring onboarding back". It cannot
+  // live here any more: this page is the thing being removed.
+  if (dismissed) return null;
+
 
   return (
     <div className="mx-auto max-w-2xl px-6 py-8">

@@ -5,6 +5,7 @@ import { CreatorRoadmapPageBody } from "@/components/creator/CreatorRoadmapPageB
 import { authOptions } from "@/lib/auth";
 import { resolveActingUserId } from "@/lib/community/acting-user";
 import { getCreatorOnboardingRoadmap } from "@/lib/creator/onboarding-roadmap";
+import { creatorRoadmapPutAway } from "@/lib/creator/onboarding-roadmap-shared";
 
 export const metadata: Metadata = {
   title: "Onboarding",
@@ -36,10 +37,30 @@ export const metadata: Metadata = {
  * and an entry in `CREATOR_UNGATEABLE_PATHS`, which is what guarantees a
  * creator bounced here can always open it. Both routes keep working.
  *
- * ⚠️ It ALWAYS renders, finished or not (`alwaysShow`). The inline card hid
- * itself at 100%, so a finished creator — including the owner — had no way to
- * look at their own roadmap. The page going "away" means it stops INTERCEPTING
- * (see `creatorOnboardingBounce`), not that it 404s.
+ * ⚠️ It renders finished or not (`alwaysShow`) — UNTIL the creator puts it
+ * away. The inline card used to hide itself at 100%, so a finished creator had
+ * no way to look at their own roadmap; that is why the page exists at all.
+ *
+ * ═══ PUT AWAY MEANS GONE, NOT A PLACEHOLDER ═════════════════════════════════
+ * Owner, 2026-08-28, shown a "You put this away" page with a bring-it-back
+ * button: *"you misunderstand me, after onboaridng is put away the onboarding
+ * page sho8uld no longer show up"*.
+ *
+ * So a dismissed creator is REDIRECTED to /dashboard. Not a 404: the route is
+ * in `CREATOR_UNGATEABLE_PATHS`, a real destination the app still links to
+ * internally, and 404-ing a live route to express a preference turns a
+ * mis-timed click into a dead end.
+ *
+ * Recovery moved to Settings → Setup Guide → "Bring onboarding back", which is
+ * where "Replay Setup Guide" already lives. The page can no longer host its own
+ * undo, because the page is the thing being removed.
+ *
+ * ⚠️ THE REDIRECT IS A DISPLAY PREFERENCE AND MUST STAY ONE. It reads
+ * `creatorRoadmapPutAway` (display.dismissed), never progress, and it gates
+ * NOTHING else — `creatorOnboardingBounce` still sends an unfinished creator
+ * here from other surfaces off the LIVE predicates, and this redirect runs
+ * after that, so a creator who dismissed and then disconnected everything is
+ * still bounced, still lands, and still sees the real list.
  */
 export default async function CreatorRoadmapPage() {
   const session = await getServerSession(authOptions);
@@ -50,5 +71,8 @@ export default async function CreatorRoadmapPage() {
   if (("error" in acting && acting.error) || !acting.actingUserId) redirect("/login");
 
   const roadmap = await getCreatorOnboardingRoadmap(acting.actingUserId);
+  // Put away ⇒ the page is not here. See the docblock for why /dashboard and
+  // not a 404, and for why this can never become a gate.
+  if (creatorRoadmapPutAway(roadmap)) redirect("/dashboard");
   return <CreatorRoadmapPageBody roadmap={roadmap} />;
 }

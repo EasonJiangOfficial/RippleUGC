@@ -300,6 +300,12 @@ export async function GET() {
       hideDashboardTodos: true,
       autoEditingEnabled: true,
       joinDiscordDismissed: true,
+      // Served so Settings -> Setup Guide can offer "Bring onboarding back".
+      // The /roadmap page used to host its own undo; it cannot any more,
+      // because the page is what gets removed (owner 2026-08-28: *"after
+      // onboaridng is put away the onboarding page sho8uld no longer show
+      // up"*). Presentation only — it gates nothing.
+      roadmapDismissedAt: true,
       postingPausedBannerDismissed: true,
       reconnectBannerDismissed: true,
       /**

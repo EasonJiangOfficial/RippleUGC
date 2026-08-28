@@ -56,6 +56,7 @@ import {
   Moon,
   Camera,
   X,
+  Map as MapIcon,
   RotateCcw,
   Pencil,
 } from "lucide-react";
@@ -96,6 +97,8 @@ interface UserProfile {
   hasBillingAccount?: boolean;
   role: string;
   createdAt: string;
+  /** Set when the creator put the onboarding page away. Presentation only. */
+  roadmapDismissedAt?: string | null;
   creatorHeadline: string | null;
   creatorBio: string | null;
   /** SELF-ONLY marketplace About source for the "Use my marketplace bio" prefill. */
@@ -787,6 +790,48 @@ export function CreatorSettingsSections() {
             Replay
           </Button>
         </div>
+
+        {/* ── Bring onboarding back ─────────────────────────────────────
+            Owner, 2026-08-28: *"after onboaridng is put away the onboarding
+            page sho8uld no longer show up"*. /roadmap now redirects a
+            dismissed creator to /dashboard, so the undo cannot live on that
+            page any more — the page IS the thing removed. It lives here,
+            beside "Replay Setup Guide", because this card is already where a
+            creator comes to re-open setup.
+
+            Only rendered once it has actually been put away: a "bring it
+            back" button for something that never went away is noise.
+
+            ⚠️ It clears a DISPLAY stamp and nothing else. Every step still
+            reads live setup, so bringing it back shows exactly where the
+            creator stands rather than a list that was frozen when they
+            dismissed it. */}
+        {profile?.roadmapDismissedAt && (
+          <div className="mt-4 flex items-center justify-between gap-3 border-t border-themed pt-4">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-themed">Onboarding</p>
+              <p className="mt-0.5 text-xs text-themed-muted">
+                You put it away. Bring it back to check your setup.
+              </p>
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="shrink-0"
+              onClick={async () => {
+                await fetch("/api/user/profile", {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ roadmapDismissed: false }),
+                }).catch(() => {});
+                router.push("/roadmap");
+              }}
+            >
+              <MapIcon className="mr-2 h-4 w-4 shrink-0" />
+              Bring back
+            </Button>
+          </div>
+        )}
       </Card>
 
       {/* ── Auto editing (owner 2026-08-18) — default ON; off removes the

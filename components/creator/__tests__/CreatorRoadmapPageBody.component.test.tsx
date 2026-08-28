@@ -130,29 +130,28 @@ describe("CreatorRoadmapPageBody — the dismissal", () => {
     expect(patchBodies()).toContainEqual({ roadmapDismissed: true });
   });
 
-  it("renders a dismissed roadmap as put away, with the URL still working", () => {
-    render(
+  it("renders NOTHING once put away, not a farewell card", () => {
+    // ⚠️ RE-EXPRESSED 2026-08-28. This asserted a "You put this away" page with
+    // a bring-it-back button, and the owner was shown exactly that: *"you
+    // misunderstand me, after onboaridng is put away the onboarding page
+    // sho8uld no longer show up"*. A placeholder explaining its own absence IS
+    // the page still showing up.
+    //
+    // `app/roadmap/page.tsx` now redirects a dismissed creator to /dashboard
+    // before this component is reached, so this branch only fires in the same
+    // tick as an optimistic dismissal — the press, before the router moves.
+    // It must render nothing rather than flash a card on the way out.
+    const { container } = render(
       <CreatorRoadmapPageBody
         roadmap={roadmapFixture({ display: { celebrated: true, dismissed: true } })}
       />,
     );
-    // NOT a 404 and NOT a redirect: the page is reachable, it just stops being
-    // a checklist. This is the whole reversibility story.
+    expect(container).toBeEmptyDOMElement();
     expect(screen.queryByTestId("roadmap-card")).toBeNull();
     expect(screen.queryByTestId("confetti")).toBeNull();
-    expect(screen.getByRole("button", { name: /bring onboarding back/i })).toBeTruthy();
-  });
-
-  it("brings the page back, clearing the stamp", async () => {
-    const user = userEvent.setup();
-    render(
-      <CreatorRoadmapPageBody
-        roadmap={roadmapFixture({ display: { celebrated: true, dismissed: true } })}
-      />,
-    );
-    await user.click(screen.getByRole("button", { name: /bring onboarding back/i }));
-    await waitFor(() => expect(screen.getByTestId("roadmap-card")).toBeTruthy());
-    expect(patchBodies()).toContainEqual({ roadmapDismissed: false });
+    // The undo moved to Settings -> Setup Guide, because this page is the thing
+    // being removed and cannot host its own way back.
+    expect(screen.queryByRole("button", { name: /bring onboarding back/i })).toBeNull();
   });
 
   it("rolls the optimistic hide back when the write fails", async () => {
