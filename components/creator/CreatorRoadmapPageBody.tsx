@@ -1,23 +1,173 @@
 "use client";
 
-import { Map as MapIcon } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { useReducedMotion } from "framer-motion";
+import { Map as MapIcon, PartyPopper } from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { Confetti } from "@/components/ui/Confetti";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { CreatorOnboardingRoadmapCard } from "@/components/creator/CreatorOnboardingRoadmapCard";
 import type { CreatorOnboardingRoadmap } from "@/lib/creator/onboarding-roadmap-shared";
 
+/**
+ * Persist one of the two DISPLAY stamps. Best effort on purpose: this is
+ * chrome, and a failed write costs a repeated burst or a dismissal that did not
+ * stick, never a wrong answer about what the creator has actually set up.
+ *
+ * Rides `PATCH /api/user/profile` because that route is already the one place
+ * a per-user dismissal is persisted (`joinDiscordDismissed`,
+ * `v1NoticeDismissed`, the two app-shell banners). One column per dismissible
+ * surface, one session-scoped writer, no second way to dismiss a thing.
+ */
+async function patchRoadmapDisplay(
+  body: { roadmapCelebrated: true } | { roadmapDismissed: boolean },
+): Promise<boolean> {
+  try {
+    const res = await fetch("/api/user/profile", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The creator onboarding page's body.
+ *
+ * Owner, 2026-08-26: *"When onboarding finishes, the page should Throw up
+ * confetti or something when you go back to it and then there should be a
+ * button to basically dismiss onboarding or something That gets rid of the
+ * page"*.
+ *
+ * ═══ WHAT "GETS RID OF THE PAGE" COVERS, EXACTLY ════════════════════════════
+ *  1. THIS PAGE stops being a checklist and becomes a one-line "put away" note
+ *     with a way back. The URL keeps working, which is the whole reversibility
+ *     story: a page that reports live setup state must never be a one-way door.
+ *  2. THE SIDEBAR ENTRY, via `creatorRoadmapPutAway(roadmap)` — the Sidebar
+ *     already holds this same roadmap object, so that is one call there.
+ *  3. NOTHING ELSE NEEDS TOUCHING. Every other onboarding nudge renders
+ *     `CreatorOnboardingRoadmapCard` WITHOUT `alwaysShow`, and that card
+ *     already self-hides at `done >= total`. Dismissal is only offered once the
+ *     roadmap is complete, so by the time this stamp can exist those surfaces
+ *     have hidden themselves from the live predicates alone.
+ *
+ * ⛔ AND WHAT IT DOES NOT TOUCH. `roadmap.display` is attached AFTER
+ * `buildCreatorOnboardingRoadmap` runs (see `getCreatorOnboardingRoadmap`), so
+ * dismissal cannot move `pct`, `done`, `total`, `trail` or `nextStep`, and
+ * cannot unlock a nav-gated route. `creatorOnboardingBounce` reads `nextStep`
+ * and nothing else — so a dismissed creator who then disconnects every account
+ * is bounced back here and finds the real, unfinished checklist waiting, which
+ * is the correct behaviour and not a bug.
+ */
 export function CreatorRoadmapPageBody({
   roadmap,
 }: {
   roadmap: CreatorOnboardingRoadmap;
 }) {
+  const complete = roadmap.done >= roadmap.total;
+  const reduceMotion = useReducedMotion();
+
+  const [dismissed, setDismissed] = useState(roadmap.display?.dismissed === true);
+  const [busy, setBusy] = useState(false);
+  // Seeded from the SERVER stamp, so the burst survives neither a refresh nor a
+  // second device. Absent `display` (a fixture, a client rebuild) reads as
+  // "already celebrated": a missing stamp must not manufacture a burst.
+  const [celebrating, setCelebrating] = useState(false);
+
+  useEffect(() => {
+    if (!complete || dismissed) return;
+    if (roadmap.display === undefined || roadmap.display.celebrated) return;
+    // Stamped even under reduced motion. The celebration is the MOMENT, not the
+    // animation: a creator who asked for less motion still gets the line, and
+    // must not have a burst waiting for them the day they change that setting.
+    if (!reduceMotion) setCelebrating(true);
+    void patchRoadmapDisplay({ roadmapCelebrated: true });
+  }, [complete, dismissed, roadmap.display, reduceMotion]);
+
+  const setDismissal = useCallback(async (next: boolean) => {
+    setBusy(true);
+    // Optimistic: the write is chrome, and leaving the button spinning behind a
+    // round-trip is a worse failure than a dismissal that has to be repeated.
+    setDismissed(next);
+    const ok = await patchRoadmapDisplay({ roadmapDismissed: next });
+    if (!ok) setDismissed(!next);
+    setBusy(false);
+  }, []);
+
+  if (dismissed) {
+    return (
+      <div className="mx-auto max-w-2xl px-6 py-8">
+        <PageHeader
+          className="mb-8"
+          icon={MapIcon}
+          title="Onboarding"
+          description="You put this away. It is still here whenever you want to check your setup."
+        />
+        <div className="rounded-2xl surface-card p-5">
+          {/* ⚠️ IT DOES NOT CLAIM THE SIDEBAR ENTRY IS GONE. The nav lives in
+              components/layout/Sidebar.tsx and reads this same roadmap object,
+              so hiding its entry is one `creatorRoadmapPutAway(roadmap)` call
+              there - but until that call exists the copy must not promise it. */}
+          <p className="text-sm text-themed-muted">
+            Onboarding is put away. Nothing was reset: every step still reads your live
+            setup, so bringing it back shows exactly where you stand.
+          </p>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="mt-4"
+            isLoading={busy}
+            onClick={() => void setDismissal(false)}
+          >
+            Bring onboarding back
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto max-w-2xl px-6 py-8">
+      <Confetti active={celebrating} onComplete={() => setCelebrating(false)} />
       <PageHeader
         className="mb-8"
         icon={MapIcon}
         title="Onboarding"
         description="Everything to set up on Ripple, in order. This page stays here once you're done."
       />
+
+      {/* The celebration is a card, not a poster: 48px display type is barred
+          from in-app surfaces by __tests__/design/no-display-type-on-app-surfaces,
+          and a finished checklist does not need shouting at. */}
+      {complete && (
+        <div
+          data-testid="roadmap-celebration"
+          className="mb-4 rounded-2xl surface-card p-5"
+        >
+          <div className="flex items-center gap-2">
+            <PartyPopper className="h-4 w-4 shrink-0 text-[var(--color-success)]" />
+            <h2 className="text-heading-3 text-themed">You are set up</h2>
+          </div>
+          <p className="mt-2 text-sm text-themed-muted">
+            Every step is done. Put this page away when you are finished with it, and
+            bring it back here whenever you want to check your setup.
+          </p>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="mt-4"
+            data-testid="roadmap-dismiss"
+            isLoading={busy}
+            onClick={() => void setDismissal(true)}
+          >
+            Put onboarding away
+          </Button>
+        </div>
+      )}
+
       <CreatorOnboardingRoadmapCard alwaysShow initialRoadmap={roadmap} />
     </div>
   );

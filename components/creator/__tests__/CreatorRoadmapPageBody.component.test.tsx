@@ -1,0 +1,171 @@
+// @vitest-environment jsdom
+/**
+ * The onboarding page's two owner-requested behaviours (2026-08-26):
+ * confetti ONCE when a finished creator comes back, and a button that puts the
+ * page away without touching what the roadmap actually reports.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { CreatorRoadmapPageBody } from "../CreatorRoadmapPageBody";
+import type { CreatorOnboardingRoadmap } from "@/lib/creator/onboarding-roadmap-shared";
+
+// The checklist itself has its own suite; stub it so these cases are about the
+// celebration and the dismissal and nothing else.
+vi.mock("../CreatorOnboardingRoadmapCard", () => ({
+  CreatorOnboardingRoadmapCard: () => <div data-testid="roadmap-card" />,
+}));
+vi.mock("@/components/ui/Confetti", () => ({
+  Confetti: ({ active }: { active: boolean }) =>
+    active ? <div data-testid="confetti" /> : null,
+}));
+
+const step = {
+  id: "campaign" as const,
+  title: "Set up your deal",
+  description: "d",
+  href: "/campaigns",
+  completed: true,
+  skipped: false,
+};
+
+function roadmapFixture(
+  over: Partial<CreatorOnboardingRoadmap> = {},
+): CreatorOnboardingRoadmap {
+  return {
+    steps: [step],
+    trail: [{ status: "done", completed: true }],
+    done: 1,
+    total: 1,
+    pct: 100,
+    nextStep: null,
+    focusMode: false,
+    requiresDrive: false,
+    driveLinked: false,
+    effectivePlan: "LITE",
+    navRules: {},
+    display: { celebrated: false, dismissed: false },
+    ...over,
+  } as CreatorOnboardingRoadmap;
+}
+
+let fetchMock: ReturnType<typeof vi.fn>;
+
+beforeEach(() => {
+  fetchMock = vi.fn().mockResolvedValue({ ok: true });
+  vi.stubGlobal("fetch", fetchMock);
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+/** The PATCH bodies this component sent, parsed. */
+function patchBodies(): unknown[] {
+  return fetchMock.mock.calls.map((c) => JSON.parse(String(c[1].body)));
+}
+
+describe("CreatorRoadmapPageBody — the celebration", () => {
+  it("fires once on a finished, never-celebrated roadmap and stamps it", async () => {
+    render(<CreatorRoadmapPageBody roadmap={roadmapFixture()} />);
+    expect(screen.getByTestId("confetti")).toBeTruthy();
+    expect(screen.getByTestId("roadmap-celebration")).toBeTruthy();
+    await waitFor(() =>
+      expect(patchBodies()).toContainEqual({ roadmapCelebrated: true }),
+    );
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/user/profile");
+  });
+
+  it("does NOT fire again once the server says it already played", () => {
+    render(
+      <CreatorRoadmapPageBody
+        roadmap={roadmapFixture({ display: { celebrated: true, dismissed: false } })}
+      />,
+    );
+    // Still finished, still says so - just no burst. A burst every visit is
+    // noise, not celebration.
+    expect(screen.queryByTestId("confetti")).toBeNull();
+    expect(screen.getByTestId("roadmap-celebration")).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("does not fire mid-onboarding, and offers no dismiss button there", () => {
+    render(
+      <CreatorRoadmapPageBody
+        roadmap={roadmapFixture({
+          done: 0,
+          pct: 0,
+          nextStep: { ...step, completed: false },
+          steps: [{ ...step, completed: false }],
+        })}
+      />,
+    );
+    expect(screen.queryByTestId("confetti")).toBeNull();
+    expect(screen.queryByTestId("roadmap-celebration")).toBeNull();
+    // Nothing to put away yet, and hiding it would hide the creator's own way
+    // through the gate that is still holding them.
+    expect(screen.queryByTestId("roadmap-dismiss")).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("treats an ABSENT display stamp as already celebrated", () => {
+    // A fixture or a client-side rebuild resolved no stamp. Guessing "not yet"
+    // would replay the burst on every render of an unresolved roadmap.
+    render(<CreatorRoadmapPageBody roadmap={roadmapFixture({ display: undefined })} />);
+    expect(screen.queryByTestId("confetti")).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("CreatorRoadmapPageBody — the dismissal", () => {
+  it("hides the checklist and persists the dismissal", async () => {
+    const user = userEvent.setup();
+    render(
+      <CreatorRoadmapPageBody
+        roadmap={roadmapFixture({ display: { celebrated: true, dismissed: false } })}
+      />,
+    );
+    await user.click(screen.getByTestId("roadmap-dismiss"));
+    await waitFor(() => expect(screen.queryByTestId("roadmap-card")).toBeNull());
+    expect(patchBodies()).toContainEqual({ roadmapDismissed: true });
+  });
+
+  it("renders a dismissed roadmap as put away, with the URL still working", () => {
+    render(
+      <CreatorRoadmapPageBody
+        roadmap={roadmapFixture({ display: { celebrated: true, dismissed: true } })}
+      />,
+    );
+    // NOT a 404 and NOT a redirect: the page is reachable, it just stops being
+    // a checklist. This is the whole reversibility story.
+    expect(screen.queryByTestId("roadmap-card")).toBeNull();
+    expect(screen.queryByTestId("confetti")).toBeNull();
+    expect(screen.getByRole("button", { name: /bring onboarding back/i })).toBeTruthy();
+  });
+
+  it("brings the page back, clearing the stamp", async () => {
+    const user = userEvent.setup();
+    render(
+      <CreatorRoadmapPageBody
+        roadmap={roadmapFixture({ display: { celebrated: true, dismissed: true } })}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /bring onboarding back/i }));
+    await waitFor(() => expect(screen.getByTestId("roadmap-card")).toBeTruthy());
+    expect(patchBodies()).toContainEqual({ roadmapDismissed: false });
+  });
+
+  it("rolls the optimistic hide back when the write fails", async () => {
+    fetchMock.mockResolvedValue({ ok: false });
+    const user = userEvent.setup();
+    render(
+      <CreatorRoadmapPageBody
+        roadmap={roadmapFixture({ display: { celebrated: true, dismissed: false } })}
+      />,
+    );
+    await user.click(screen.getByTestId("roadmap-dismiss"));
+    // A dismissal the server never stored must not look stored: the next page
+    // load would bring the checklist straight back and read as a broken button.
+    await waitFor(() => expect(screen.getByTestId("roadmap-card")).toBeTruthy());
+  });
+});

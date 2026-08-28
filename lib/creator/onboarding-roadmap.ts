@@ -49,7 +49,7 @@ export async function loadCreatorOnboardingSignals(userId: string) {
     publishedPostCount,
     partnerCallBookingUrl,
     discordJoin,
-    inspirationVisitedAt,
+    roadmapUser,
   ] =
     await Promise.all([
       prisma.campaign.count({ where: { userId, archivedAt: null } }),
@@ -226,11 +226,25 @@ export async function loadCreatorOnboardingSignals(userId: string) {
       //
       // Selects the one column rather than the row: this loader runs on every
       // render of the roadmap card and the nav.
+      // ⚠️ ONE ROW, THREE COLUMNS, AND ONLY THE FIRST IS A SIGNAL. The two
+      // `roadmap*At` stamps ride this existing read rather than adding a
+      // second query on the roadmap's hot path — but they are returned on
+      // their own `display` key below, NOT mixed into the signals, and
+      // `getCreatorOnboardingRoadmap` destructures them out before the builder
+      // ever sees them. That separation is the guarantee that a dismissal
+      // cannot tick a step.
       prisma.user
-        .findUnique({ where: { id: userId }, select: { inspirationVisitedAt: true } })
-        .then((u) => u?.inspirationVisitedAt ?? null)
-        // Fails OPEN to null ⇒ step incomplete. A read error must not tick a
-        // step the creator has not earned; the opposite direction would.
+        .findUnique({
+          where: { id: userId },
+          select: {
+            inspirationVisitedAt: true,
+            roadmapCelebratedAt: true,
+            roadmapDismissedAt: true,
+          },
+        })
+        // Fails OPEN to nulls ⇒ step incomplete AND page visible. A read error
+        // must not tick a step the creator has not earned, and must not hide a
+        // page they never put away; both opposite directions would.
         .catch(() => null),
     ]);
 
@@ -255,7 +269,7 @@ export async function loadCreatorOnboardingSignals(userId: string) {
     accountCount,
     plannedPostCount,
     publishedPostCount,
-    inspirationVisited: inspirationVisitedAt !== null,
+    inspirationVisited: roadmapUser?.inspirationVisitedAt != null,
     requiresDrive,
     // ⚠️ MEMBERSHIP CONFIG, reading process.env, NOT the database. Re-keyed
     // 2026-08-14 from `isDiscordLinkConfigured()` (DISCORD_CLIENT_ID +
@@ -281,6 +295,18 @@ export async function loadCreatorOnboardingSignals(userId: string) {
     partnerCallSatisfied: partnerCall.satisfied,
     effectivePlan: plan,
     isTrialing,
+    /**
+     * ⛔ NOT A SIGNAL. Returned on its own key, beside the signals and never
+     * inside them, so `getCreatorOnboardingRoadmap` can strip it before
+     * `buildCreatorOnboardingRoadmap` runs. Presentation only: whether the
+     * completion burst already played, and whether the creator put the page
+     * away. Both fail OPEN (celebrate, and show the page) when the row read
+     * failed.
+     */
+    display: {
+      celebrated: roadmapUser?.roadmapCelebratedAt != null,
+      dismissed: roadmapUser?.roadmapDismissedAt != null,
+    },
   };
 }
 
@@ -411,8 +437,13 @@ export async function getCreatorOnboardingRoadmap(userId: string): Promise<Creat
     loadCreatorOnboardingSignals(userId),
     loadCreatorRoadmapOverrides(),
   ]);
-  const { effectivePlan, isTrialing: _t, ...signals } = loaded;
+  // ⛔ `display` IS DESTRUCTURED OUT HERE, WITH `effectivePlan` AND
+  // `isTrialing`, AND THAT LINE IS THE LOAD-BEARING ONE. The builder is a pure
+  // function of live predicates; handing it a dismissal is what would let
+  // "I put the page away" become "the step is done". It is re-attached AFTER
+  // the build, next to `media`, where it can only be read by a renderer.
+  const { effectivePlan, isTrialing: _t, display, ...signals } = loaded;
   const roadmap = buildCreatorOnboardingRoadmap(signals, effectivePlan, overrides);
   const mediaByStep = await resolveCreatorStepMedia(overrides);
-  return attachMediaToRoadmap(roadmap, mediaByStep);
+  return { ...attachMediaToRoadmap(roadmap, mediaByStep), display };
 }

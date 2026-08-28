@@ -83,6 +83,24 @@ const updateSchema = z
      * un-dismiss no surface asks for.
      */
     v1NoticeDismissed: z.literal(true).optional(),
+    /**
+     * THE ONBOARDING PAGE'S TWO DISPLAY STAMPS (/roadmap). Same reasoning as
+     * `v1NoticeDismissed` directly above - one column per dismissible surface,
+     * one session-scoped writer - and the SERVER stamps both clocks.
+     *
+     * ⛔ NEITHER IS A COMPLETION FLAG. The creator roadmap's six steps are live
+     * predicates over real state; these two only decide whether the page
+     * celebrates and whether it is being shown. Nothing here can tick a step or
+     * open a gated route.
+     *
+     * `roadmapCelebrated` is `literal(true)`: a burst plays once and there is no
+     * surface that un-plays it. `roadmapDismissed` is a full BOOLEAN, unlike
+     * every dismissal above it, because this one is REVERSIBLE by design -
+     * `false` clears the stamp and brings the page back. A one-way door on a
+     * page that shows real setup state is a support ticket.
+     */
+    roadmapCelebrated: z.literal(true).optional(),
+    roadmapDismissed: z.boolean().optional(),
   })
   .refine(
     (v) =>
@@ -101,7 +119,9 @@ const updateSchema = z
       v.joinDiscordDismissed !== undefined ||
       v.postingPausedBannerDismissed !== undefined ||
       v.reconnectBannerDismissed !== undefined ||
-      v.v1NoticeDismissed !== undefined,
+      v.v1NoticeDismissed !== undefined ||
+      v.roadmapCelebrated !== undefined ||
+      v.roadmapDismissed !== undefined,
     { message: "No fields to update" },
   );
 
@@ -144,6 +164,8 @@ export async function PATCH(req: NextRequest) {
     postingPausedBannerDismissed?: boolean;
     reconnectBannerDismissed?: boolean;
     v1NoticeDismissedAt?: Date;
+    roadmapCelebratedAt?: Date;
+    roadmapDismissedAt?: Date | null;
   } = {};
   if (parsed.data.name !== undefined) data.name = parsed.data.name;
   // Persist the creator About with real blank→null normalization (never "").
@@ -179,6 +201,13 @@ export async function PATCH(req: NextRequest) {
   // never an id off the body). The client sends a flag; the clock is ours.
   if (parsed.data.v1NoticeDismissed !== undefined)
     data.v1NoticeDismissedAt = new Date();
+  // Same rule for the roadmap stamps: the client sends a flag, the clock is
+  // ours. `roadmapDismissed: false` is the un-dismiss - it clears the column
+  // back to NULL rather than writing a second "un-dismissed at" fact nothing
+  // reads.
+  if (parsed.data.roadmapCelebrated !== undefined) data.roadmapCelebratedAt = new Date();
+  if (parsed.data.roadmapDismissed !== undefined)
+    data.roadmapDismissedAt = parsed.data.roadmapDismissed ? new Date() : null;
 
   const user = await prisma.user.update({
     where: { id: userId! },
@@ -205,6 +234,8 @@ export async function PATCH(req: NextRequest) {
       // Echo the dismissal back so the caller sees the stamped time it did not
       // get to choose.
       ...V1_MIGRATION_NOTICE_SELECT,
+      roadmapCelebratedAt: true,
+      roadmapDismissedAt: true,
     },
   });
 

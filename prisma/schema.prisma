@@ -585,6 +585,28 @@ model User {
   /// route stamps `new Date()` for the SESSION user only.
   v1NoticeDismissedAt DateTime?
 
+  /// ─── THE ONBOARDING PAGE'S TWO DISPLAY STAMPS (/roadmap) ────────────────
+  /// ⛔ NEITHER IS A COMPLETION FLAG, AND NEITHER MAY EVER BECOME ONE.
+  /// The creator roadmap is LIVE PREDICATES over real state (accounts
+  /// connected, a deal existing, a post published) — see
+  /// `buildCreatorOnboardingRoadmap`. These two columns are read AFTER that
+  /// build and hung on the finished object next to `media`, so they cannot
+  /// reach `pct`, `done`, `total`, `trail`, `nextStep`, or any nav gate. A
+  /// creator who dismisses the page and then disconnects every account has an
+  /// unfinished roadmap they are simply not being shown.
+  ///
+  /// WHEN the celebration burst was played, so it fires ONCE and not on every
+  /// return visit. Per-USER and not localStorage for the `v1NoticeDismissedAt`
+  /// reason directly above: a burst that replays on a second device is the
+  /// same noise the stamp exists to prevent.
+  roadmapCelebratedAt DateTime?
+
+  /// WHEN the creator put the onboarding page away. NULL = show it.
+  /// REVERSIBLE, unlike the write-once dismissals above: `/roadmap` keeps
+  /// working at its URL and offers "Bring it back", which clears this to NULL.
+  /// A one-way door on a page that shows real setup state is a support ticket.
+  roadmapDismissedAt DateTime?
+
   /// ─── Discord identity link (the ONLY thing that makes a membership check
   /// or a slash command possible) ─────────────────────────────────────────
   /// The user's Discord SNOWFLAKE, captured by the per-user link flow

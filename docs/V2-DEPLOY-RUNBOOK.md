@@ -383,7 +383,7 @@ those objects and will fail with "already exists". This MUST be resolved (idempo
 or a squash/baseline) before this branch is deployed. Pinned by
 `prisma/__tests__/migration-apply-order.adversarial.test.ts`.
 
-`prisma/migrations/` on this branch has **127** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **128** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
@@ -408,6 +408,20 @@ to their lagnguage on editing side"* and *"when theyre creating their eidtor acc
 should choose where theyre from"*). TWO statements, both
 `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS` — `"editorCountry" TEXT` and
 `"editorLocale" TEXT`.
+
+⚠️ **2026-08-28 — an eighteenth directory (127 → 128):
+`20260828120000_creator_roadmap_display_stamps`. This one IS pending.** The creator
+onboarding page's celebrate-once stamp and its dismissal (owner: *"When onboarding
+finishes, the page should Throw up confetti or something when you go back to it and then
+there should be a button to basically dismiss onboarding or something That gets rid of the
+page"*). TWO statements, both `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS` —
+`"roadmapCelebratedAt" TIMESTAMP(3)` and `"roadmapDismissedAt" TIMESTAMP(3)`.
+
+⛳ **NO PRE-FLIGHT QUERY.** Both nullable, no default, no index, no constraint and no FK, so
+they cannot reject a pre-existing row. NULL is the correct state for every row that exists
+today ("never celebrated" / "not dismissed"), which is why there is no backfill. Neither
+column is a completion flag: the roadmap's steps stay live predicates and these two are
+read after the roadmap is built.
 
 ⛳ **NO PRE-FLIGHT QUERY.** Both nullable, no default, no index, no constraint, no FK and no
 backfill, so neither can fail on apply and neither changes an existing row's behaviour. NULL
@@ -515,7 +529,7 @@ Production is unaffected (it applied main's copies first and will simply skip th
 Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 `migration_name`s recorded `applied`) and diffing against those directory names:
 
-**40 are pending**, in apply order (this is also filesystem/lexical order, which is what
+**41 are pending**, in apply order (this is also filesystem/lexical order, which is what
 `prisma migrate deploy` uses — Prisma does NOT reorder by dependency):
 
 ```
@@ -559,6 +573,7 @@ Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 20260827120000_campaign_boost_requested_at
 20260827140000_user_inspiration_visited_at
 20260827160000_editor_country_and_locale
+20260828120000_creator_roadmap_display_stamps
 ```
 
 `20260820120000_user_editors_may_work_outside` is additive only: ONE NOT NULL

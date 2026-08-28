@@ -163,7 +163,14 @@ const RUNBOOK_PATH = fileURLToPath(
 // failed-then-reapplied pairs rather than live blockers — but `migrate deploy`
 // reports an unfinished row as a failed migration, so confirm that before the
 // V2 deploy rather than discovering it mid-cutover.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 127;
+// 127 -> 128 on 2026-08-28: 20260828120000_creator_roadmap_display_stamps adds
+// TWO columns, "User"."roadmapCelebratedAt" and "User"."roadmapDismissedAt", both
+// TIMESTAMP(3). ADD COLUMN IF NOT EXISTS, nullable, no default and NO BACKFILL:
+// NULL is the correct state for every existing row ("never celebrated", "not
+// dismissed"). It cannot fail on apply. Neither column feeds the roadmap's live
+// step predicates - they only decide whether /roadmap celebrates and whether it
+// is being shown.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 128;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
@@ -207,6 +214,7 @@ const EXPECTED_PENDING = [
   "20260827120000_campaign_boost_requested_at",
   "20260827140000_user_inspiration_visited_at",
   "20260827160000_editor_country_and_locale",
+  "20260828120000_creator_roadmap_display_stamps",
 ];
 
 function migrationDirs(): string[] {

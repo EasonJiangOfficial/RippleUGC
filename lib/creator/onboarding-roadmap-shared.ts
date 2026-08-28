@@ -275,6 +275,55 @@ export interface CreatorOnboardingRoadmap {
    * rather than in three of the four.
    */
   navRules: CreatorNavRules;
+  /**
+   * THE ONBOARDING PAGE'S DISPLAY PREFERENCES — presentation, never progress.
+   *
+   * ⛔ IT MUST NEVER BE AN INPUT TO ANYTHING ABOVE IT IN THIS INTERFACE.
+   * `done`, `total`, `pct`, `trail`, `nextStep`, `focusMode` and `navRules` are
+   * computed by `buildCreatorOnboardingRoadmap` from live predicates, and this
+   * field is attached by the SERVER LOADER afterwards — the same "material is
+   * presentation" placement `media` gets through `attachMediaToRoadmap`. That
+   * ordering is the guarantee: the builder never receives it, so a dismissal
+   * cannot tick a step, move a percentage, or unlock a gated route. A creator
+   * who dismisses the page and then disconnects every account has an unfinished
+   * roadmap they are simply not being shown.
+   *
+   * OPTIONAL for the same reason `discord` is: a fixture or a client-side
+   * rebuild did not resolve it, and absent must read as "show the page", never
+   * as a guessed dismissal.
+   */
+  display?: CreatorRoadmapDisplay;
+}
+
+/**
+ * The two display-only stamps behind {@link CREATOR_ROADMAP_PATH}, flattened
+ * to booleans for the client (the columns are `User.roadmapCelebratedAt` and
+ * `User.roadmapDismissedAt`; the exact instants are of no interest to any
+ * surface, only whether they are set).
+ */
+export interface CreatorRoadmapDisplay {
+  /** The completion burst has already played once. Do not replay it. */
+  readonly celebrated: boolean;
+  /** The creator put the page away. REVERSIBLE - see `roadmapDismissedAt`. */
+  readonly dismissed: boolean;
+}
+
+/**
+ * Should the onboarding page and its nav entry be HIDDEN for this creator?
+ *
+ * The single predicate every surface asks, so hiding the sidebar entry
+ * (components/layout/Sidebar.tsx, which already holds this roadmap object) is
+ * one call and not a re-derivation. Absent `display` fails OPEN to visible.
+ *
+ * ⚠️ "Hidden" is the whole meaning. It says nothing about whether onboarding is
+ * finished - ask `creatorOnboardingUnfinished` for that, which reads only the
+ * live predicates. Do not use this one to gate a route, unlock a feature, or
+ * decide a bounce.
+ */
+export function creatorRoadmapPutAway(
+  roadmap: Pick<CreatorOnboardingRoadmap, "display"> | null | undefined,
+): boolean {
+  return roadmap?.display?.dismissed === true;
 }
 
 /**

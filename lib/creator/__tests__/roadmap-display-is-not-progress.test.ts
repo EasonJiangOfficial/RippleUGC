@@ -1,0 +1,132 @@
+/**
+ * THE ONE INVARIANT BEHIND THE ONBOARDING PAGE'S DISMISS BUTTON.
+ *
+ * Owner, 2026-08-26: *"there should be a button to basically dismiss onboarding
+ * or something That gets rid of the page"*. The page it gets rid of reports
+ * LIVE state: accounts connected, a deal existing, a post published. So the
+ * dismissal has to be a display preference and nothing else - the moment it
+ * becomes readable as "onboarding is done", a creator who put the page away and
+ * then disconnected every account is silently marked set up, and every gate
+ * downstream of `nextStep` opens on a lie.
+ *
+ * These cases pin the separation from BOTH ends: behaviourally (a dismissed
+ * roadmap answers every progress question exactly as an undismissed one does)
+ * and structurally (the pure builder and the two bounce predicates never name
+ * the field at all).
+ */
+import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import {
+  buildCreatorOnboardingRoadmap,
+  creatorOnboardingBounce,
+  creatorOnboardingUnfinished,
+  creatorRoadmapPutAway,
+  CREATOR_ROADMAP_PATH,
+  type CreatorOnboardingSignals,
+} from "../onboarding-roadmap-shared";
+
+const SHARED_SRC = readFileSync(
+  fileURLToPath(new URL("../onboarding-roadmap-shared.ts", import.meta.url)),
+  "utf8",
+);
+const SERVER_SRC = readFileSync(
+  fileURLToPath(new URL("../onboarding-roadmap.ts", import.meta.url)),
+  "utf8",
+);
+
+/** Nothing connected, nothing published: every required step outstanding. */
+const NOTHING_DONE: CreatorOnboardingSignals = {
+  campaignCount: 0,
+  driveLinked: false,
+  accountCount: 0,
+  plannedPostCount: 0,
+  publishedPostCount: 0,
+  inspirationVisited: false,
+  requiresDrive: false,
+  discordJoinConfigured: false,
+  discordJoined: false,
+  discordIndeterminate: false,
+  partnerCallRequired: false,
+  partnerCallSatisfied: true,
+};
+
+describe("creatorRoadmapPutAway", () => {
+  it("is true only for an explicit dismissal", () => {
+    expect(creatorRoadmapPutAway({ display: { celebrated: true, dismissed: true } })).toBe(true);
+    expect(creatorRoadmapPutAway({ display: { celebrated: true, dismissed: false } })).toBe(false);
+  });
+
+  it("fails OPEN: an absent, null or undefined roadmap is VISIBLE, never hidden", () => {
+    // A fixture, a client-side rebuild or a failed row read must never be
+    // rendered as "this creator dismissed it" - that would hide the page from
+    // someone who never asked for it to go away.
+    expect(creatorRoadmapPutAway({ display: undefined })).toBe(false);
+    expect(creatorRoadmapPutAway(null)).toBe(false);
+    expect(creatorRoadmapPutAway(undefined)).toBe(false);
+  });
+});
+
+describe("dismissal never touches progress", () => {
+  const roadmap = buildCreatorOnboardingRoadmap(NOTHING_DONE, "LITE");
+  const dismissed = {
+    ...roadmap,
+    display: { celebrated: true, dismissed: true } as const,
+  };
+
+  it("leaves every computed progress field byte-identical", () => {
+    expect(dismissed.done).toBe(roadmap.done);
+    expect(dismissed.total).toBe(roadmap.total);
+    expect(dismissed.pct).toBe(roadmap.pct);
+    expect(dismissed.trail).toEqual(roadmap.trail);
+    expect(dismissed.nextStep).toEqual(roadmap.nextStep);
+    expect(dismissed.steps).toEqual(roadmap.steps);
+    expect(dismissed.navRules).toEqual(roadmap.navRules);
+  });
+
+  it("still reports onboarding as UNFINISHED", () => {
+    expect(creatorOnboardingUnfinished(dismissed)).toBe(true);
+  });
+
+  it("still BOUNCES the creator back to the page they dismissed", () => {
+    // This looks like a contradiction and is not. Dismissal is only offered
+    // once every step is done, so an unfinished dismissed roadmap means the
+    // creator UNDID something real - disconnected every account, archived the
+    // deal. Bouncing them here is the correct answer: the gate never opened,
+    // and the page they land on shows the honest, unfinished checklist.
+    expect(creatorOnboardingBounce("/dashboard", dismissed)).toBe(CREATOR_ROADMAP_PATH);
+  });
+});
+
+describe("the source-level separation", () => {
+  it("buildCreatorOnboardingRoadmap never reads `display`", () => {
+    const start = SHARED_SRC.indexOf("export function buildCreatorOnboardingRoadmap");
+    const end = SHARED_SRC.indexOf("\nconst NAV_RULES", start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    expect(
+      SHARED_SRC.slice(start, end),
+      "The pure builder must stay a function of live predicates only. If it " +
+        "reads `display`, a dismissal can tick a step.",
+    ).not.toMatch(/\bdisplay\b/);
+  });
+
+  it("the two bounce predicates never read `display`", () => {
+    const start = SHARED_SRC.indexOf("export function creatorOnboardingUnfinished");
+    expect(start).toBeGreaterThan(-1);
+    expect(
+      SHARED_SRC.slice(start),
+      "A dismissal must not decide a redirect. `nextStep` is the only input.",
+    ).not.toMatch(/\bdisplay\b/);
+  });
+
+  it("the server loader strips `display` before it calls the builder", () => {
+    // The load-bearing line. If `display` were left in `...signals` it would be
+    // handed straight to the builder.
+    expect(SERVER_SRC).toContain(
+      "const { effectivePlan, isTrialing: _t, display, ...signals } = loaded;",
+    );
+    const call = SERVER_SRC.indexOf("buildCreatorOnboardingRoadmap(signals, effectivePlan, overrides)");
+    expect(call).toBeGreaterThan(-1);
+  });
+});
