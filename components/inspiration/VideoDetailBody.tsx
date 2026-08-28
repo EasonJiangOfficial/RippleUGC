@@ -132,6 +132,16 @@ export interface VideoDetailBodyProps {
    * B's). Keep the identity stable.
    */
   readonly onStoredTranscript?: (transcript: string | null) => void;
+  /**
+   * Forwarded to `VideoInsightsPanel.showPerformance`. FALSE hides the
+   * Performance and "Why it's trending" sections; the caption, the hashtags
+   * and the post details stay. Defaults to TRUE, so every creator-side caller
+   * keeps today's behaviour without passing anything.
+   *
+   * The one opt-out is the editor's job slide-out — owner, verbatim: *"why si
+   * the reference video performance here, it doesnt matter for the editor"*.
+   */
+  readonly showInsightsPerformance?: boolean;
 }
 
 export function VideoDetailBody({
@@ -148,6 +158,7 @@ export function VideoDetailBody({
   transcriptActions,
   transcriptExtra,
   onStoredTranscript,
+  showInsightsPerformance = true,
 }: VideoDetailBodyProps) {
   return (
     <div className="space-y-5" data-testid="video-detail-body">
@@ -191,6 +202,7 @@ export function VideoDetailBody({
           <VideoInsightsPanel
             item={{ id, source, platform }}
             onTranscript={onStoredTranscript}
+            showPerformance={showInsightsPerformance}
           />
         </div>
       </div>

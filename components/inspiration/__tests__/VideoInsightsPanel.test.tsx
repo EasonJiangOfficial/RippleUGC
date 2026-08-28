@@ -309,3 +309,83 @@ describe("VideoInsightsPanel — onTranscript hand-off (no local transcript rend
     ).not.toBeInTheDocument();
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("VideoInsightsPanel — showPerformance (the editor's opt-out)", () => {
+  /**
+   * Owner, verbatim: *"why si the reference video performance here, it doesnt
+   * matter for the editor"*. The panel is SHARED with the creator side, where
+   * those numbers are the point, so the sections are gated rather than
+   * deleted, and the flag DEFAULTS ON so every creator-side consumer keeps
+   * them without passing anything.
+   */
+  it("defaults to showing performance and why-it's-trending — no caller has to opt in", async () => {
+    mockFetchOnce(200, FULL_DATA);
+    render(<VideoInsightsPanel item={ITEM} />);
+    await screen.findByTestId("insights-section-performance");
+    expect(screen.getByTestId("insights-section-why-trending")).toBeTruthy();
+  });
+
+  it("showPerformance={false} drops BOTH sections and every number in them", async () => {
+    mockFetchOnce(200, FULL_DATA);
+    render(<VideoInsightsPanel item={ITEM} showPerformance={false} />);
+    await screen.findByTestId("insights-section-post-details");
+
+    expect(
+      screen.queryByTestId("insights-section-performance"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("insights-section-why-trending"),
+    ).not.toBeInTheDocument();
+    // The rendered TEXT, not just the two containers: views, velocity, likes,
+    // comments, the engagement rate and the creator rank must all be gone.
+    const text = document.body.textContent ?? "";
+    expect(text).not.toMatch(/views/i);
+    expect(text).not.toMatch(/velocity/i);
+    expect(text).not.toMatch(/likes/i);
+    expect(text).not.toMatch(/comments/i);
+    expect(text).not.toMatch(/engagement rate/i);
+    expect(text).not.toMatch(/Ranks/i);
+  });
+
+  it("showPerformance={false} KEEPS the brief — caption, hashtags, handle, date, platform", async () => {
+    mockFetchOnce(200, FULL_DATA);
+    render(<VideoInsightsPanel item={ITEM} showPerformance={false} />);
+    await screen.findByTestId("insights-section-post-details");
+
+    expect(screen.getByText(/the caption line one/)).toBeTruthy();
+    expect(screen.getByText("#fyp")).toBeTruthy();
+    expect(screen.getByText("#newformat")).toBeTruthy();
+    expect(screen.getByText("@bigcreator")).toBeTruthy();
+    expect(screen.getByText("Instagram")).toBeTruthy();
+  });
+
+  it("still hands the stored transcript up — the fetch is not gated, only the rendering", async () => {
+    mockFetchOnce(200, FULL_DATA);
+    const onTranscript = vi.fn();
+    render(
+      <VideoInsightsPanel
+        item={ITEM}
+        showPerformance={false}
+        onTranscript={onTranscript}
+      />,
+    );
+    await waitFor(() =>
+      expect(onTranscript).toHaveBeenCalledWith(
+        "This is the hook. This is the rest of the script.",
+      ),
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("sparse payload + showPerformance={false} still renders the platform line rather than an empty panel", async () => {
+    mockFetchOnce(200, EMPTY_DATA);
+    render(<VideoInsightsPanel item={ITEM} showPerformance={false} />);
+    // EMPTY_DATA has no caption, hashtags, date, handle or follower count, so
+    // the post-details section would be omitted on the creator side. Here it
+    // is the ONLY section left, and "which platform is this from" is real
+    // information for an editor.
+    const section = await screen.findByTestId("insights-section-post-details");
+    expect(section.textContent).toContain("Instagram");
+  });
+});

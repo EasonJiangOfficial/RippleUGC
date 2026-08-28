@@ -2808,6 +2808,14 @@ function EditorJobSlideout({
             posterUrl={reference.posterUrl}
             postUrl={reference.externalHref ?? undefined}
             title={reference.title}
+            // Owner, verbatim: "why si the reference video performance here,
+            // it doesnt matter for the editor". How many views the REFERENCE
+            // got changes nothing about the cut, so the Performance and "Why
+            // it's trending" sections are off on this surface only — the
+            // caption, the hashtags, the post details and the script stay,
+            // because those ARE the brief. Every creator-side caller passes
+            // nothing and keeps them.
+            showInsightsPerformance={false}
             subtitle={
               <>
                 <span className="uppercase tracking-wider">

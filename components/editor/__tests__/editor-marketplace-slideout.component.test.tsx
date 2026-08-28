@@ -532,3 +532,86 @@ describe("the deadline reads as time pressure", () => {
     ).toBe("danger");
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * 6 — THE REFERENCE VIDEO'S PERFORMANCE IS NOT THE EDITOR'S BUSINESS.
+ *
+ * Owner, verbatim: *"why si the reference video performance here, it doesnt
+ * matter for the editor"*. How many views the reference got, how fast they
+ * arrived, and where it ranks among the creator's own videos change nothing
+ * about the cut. The caption, the hashtags, the handle and the date do — they
+ * ARE the brief — so they stay.
+ *
+ * The gate is a prop on the SHARED body (`showInsightsPerformance`), defaulting
+ * to today's behaviour, opted out here only. The creator side asserting the
+ * other half of this contract lives in
+ * components/inspiration/__tests__/VideoInsightsPanel.test.tsx.
+ *
+ * ⚠️ The file-level `fetch` stub answers 500, which parks the insights panel in
+ * its error state — a state in which NOTHING renders, so it could not prove
+ * anything about what is hidden. This block installs its own 200.
+ */
+describe("6 — the editor never sees the reference video's performance", () => {
+  const INSIGHTS = {
+    viewCount: 250_000,
+    likeCount: 12_000,
+    commentCount: 430,
+    viewsPerHour: 8200,
+    engagementRate: 0.0497,
+    rank: { position: 74, of: 89 },
+    caption: "gym bag reveal, two second hook #fyp",
+    hashtags: ["#fyp"],
+    postedAt: "2026-07-20T12:00:00.000Z",
+    creatorHandle: "nova",
+    followerCount: 500_000,
+    transcript: "This is the hook.",
+  };
+
+  beforeEach(() => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/insights")) {
+          return new Response(JSON.stringify(INSIGHTS), { status: 200 });
+        }
+        return new Response("{}", { status: 500 });
+      }),
+    );
+  });
+
+  it("hides Performance and Why-it's-trending, and every number in them", async () => {
+    renderBoard({ queue: queue({ available: [job()] }) });
+    fireEvent.click(screen.getByTestId("editor-job-thumb"));
+
+    await screen.findByTestId("insights-section-post-details");
+
+    expect(
+      screen.queryByTestId("insights-section-performance"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("insights-section-why-trending"),
+    ).not.toBeInTheDocument();
+
+    const slideout = screen.getByTestId("editor-job-slideout");
+    const text = slideout.textContent ?? "";
+    expect(text).not.toMatch(/engagement rate/i);
+    expect(text).not.toMatch(/Ranks #74 of 89/);
+    expect(text).not.toMatch(/velocity/i);
+    // The formatted figures themselves, in case a section is ever re-added
+    // under a different testid.
+    expect(text).not.toContain("250K");
+    expect(text).not.toContain("12K");
+  });
+
+  it("keeps the brief: the caption, the hashtags, the handle and the date", async () => {
+    renderBoard({ queue: queue({ available: [job()] }) });
+    fireEvent.click(screen.getByTestId("editor-job-thumb"));
+
+    const details = await screen.findByTestId("insights-section-post-details");
+    expect(details.textContent).toContain("gym bag reveal, two second hook");
+    expect(details.textContent).toContain("#fyp");
+    expect(details.textContent).toContain("@nova");
+  });
+});
