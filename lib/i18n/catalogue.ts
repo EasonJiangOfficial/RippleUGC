@@ -134,3 +134,25 @@ export function translatorFor<N extends NamespaceName>(
 ): Translator<N> {
   return (key, vars) => translate(locale, namespace, key, vars);
 }
+
+/**
+ * DOES THIS LANGUAGE ACTUALLY SHIP ANY STRINGS YET?
+ *
+ * Every catalogue in `TRANSLATIONS` is empty: the plumbing landed, the
+ * translation CONTENT never did. Without this the selector is a lie — you pick
+ * हिन्दी, the choice is saved to the database, read back and applied, and then
+ * all 469 keys fall through to English, so the page does not change by one
+ * word and the feature reads as broken. It is not broken. It is unbuilt, and
+ * the UI has to say so instead of pretending.
+ *
+ * Derived FROM `TRANSLATIONS` rather than from a hand-kept list of "ready"
+ * locales, so the moment a real catalogue is dropped in the option turns
+ * itself on and there is no second place to remember to edit.
+ */
+export function hasTranslations(locale: Locale): boolean {
+  if (locale === DEFAULT_LOCALE) return true;
+  const catalogue = TRANSLATIONS[locale as Exclude<Locale, "en">];
+  return Object.values(catalogue ?? {}).some(
+    (namespace) => Object.keys(namespace).length > 0,
+  );
+}

@@ -27,7 +27,27 @@ import { useState } from "react";
 import { Card } from "@/components/shadcn/card";
 import { Languages } from "lucide-react";
 import { LOCALE_LIST, type Locale } from "@/lib/i18n/locales";
+import { hasTranslations } from "@/lib/i18n/catalogue";
 import { useEditorLocale } from "@/lib/i18n/useEditorLocale";
+
+/**
+ * ⚠️ A LANGUAGE WITH NO CATALOGUE IS OFFERED AS "not ready", NOT AS A CHOICE.
+ *
+ * The owner picked हिन्दी on 2026-08-27, it saved, and nothing on the page
+ * changed — because `TRANSLATIONS.hi` is `{}` and every string fell back to
+ * English. That is the feature being unbuilt, but a selector that accepts the
+ * click and then does nothing is indistinguishable from a broken one, and it
+ * cost a bug report. So the ones with no strings are DISABLED and say why.
+ *
+ * They are disabled rather than HIDDEN so the reader can see their language is
+ * coming rather than concluding it was never planned — and so that an editor
+ * whose stored locale is one of them still sees it selected instead of being
+ * silently shown a value that is not theirs.
+ *
+ * ⛔ NOT a hard-coded list. `hasTranslations` reads `TRANSLATIONS`, so landing
+ * `lib/i18n/hi/*.ts` enables हिन्दी here with no edit to this file.
+ */
+const NOT_READY_SUFFIX = " — not translated yet";
 
 export function EditorLanguageCard() {
   const { locale, loading, setLocale } = useEditorLocale();
@@ -70,11 +90,19 @@ export function EditorLanguageCard() {
           }}
           className="h-10 shrink-0 rounded-lg border border-[var(--glass-border)] bg-[var(--surface)] px-3 text-sm text-themed disabled:opacity-50"
         >
-          {LOCALE_LIST.map((l) => (
-            <option key={l.code} value={l.code} title={l.englishName}>
-              {l.endonym}
-            </option>
-          ))}
+          {LOCALE_LIST.map((l) => {
+            const ready = hasTranslations(l.code);
+            return (
+              <option
+                key={l.code}
+                value={l.code}
+                title={l.englishName}
+                disabled={!ready}
+              >
+                {ready ? l.endonym : `${l.endonym}${NOT_READY_SUFFIX}`}
+              </option>
+            );
+          })}
         </select>
       </div>
     </Card>

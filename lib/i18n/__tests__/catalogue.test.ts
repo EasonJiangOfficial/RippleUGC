@@ -18,9 +18,11 @@ import {
   localeDir,
   localeForCountry,
   toLocale,
+  type Locale,
 } from "../locales";
 import {
   TRANSLATIONS,
+  hasTranslations,
   humanizeKey,
   interpolate,
   translate,
@@ -200,5 +202,40 @@ describe("the catalogue skeleton phase 2 fills", () => {
     // would be a second source of truth for the same strings.
     expect(Object.keys(TRANSLATIONS).sort()).toEqual(["hi", "id", "tl", "ur"]);
     expect(TRANSLATIONS).not.toHaveProperty("en");
+  });
+});
+
+describe("⛔ a language with no strings must not look like a working choice", () => {
+  // Reported 2026-08-28: *"changing languages on the editor side does not
+  // work"*. It DID work — the choice reached the database and was read back —
+  // but every one of the English keys fell through unchanged, because no
+  // catalogue was ever written. `hasTranslations` is what lets the selector
+  // tell the truth about that instead of accepting a click that does nothing.
+  it("is true for English, which is the fallback and always present", () => {
+    expect(hasTranslations("en")).toBe(true);
+  });
+
+  it("is false for every locale whose catalogue is still empty", () => {
+    // Driven off TRANSLATIONS' own keys, so a locale added later is covered
+    // without editing this loop. English is absent from it by design.
+    for (const [code, catalogue] of Object.entries(TRANSLATIONS)) {
+      const anyStrings = Object.values(catalogue).some(
+        (ns) => Object.keys(ns ?? {}).length > 0,
+      );
+      expect(hasTranslations(code as Locale)).toBe(anyStrings);
+    }
+  });
+
+  it("turns itself ON the moment a namespace actually gains a string", () => {
+    // The point of deriving it from TRANSLATIONS: dropping in lib/i18n/hi/*.ts
+    // enables Hindi everywhere with no second list to update.
+    expect(hasTranslations("hi")).toBe(false);
+    TRANSLATIONS.hi.jobs = { "queue.title": "काम" };
+    try {
+      expect(hasTranslations("hi")).toBe(true);
+    } finally {
+      delete TRANSLATIONS.hi.jobs;
+    }
+    expect(hasTranslations("hi")).toBe(false);
   });
 });
