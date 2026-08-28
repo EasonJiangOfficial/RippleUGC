@@ -37,6 +37,7 @@ import {
   type EditorMarketplaceQueueDto,
   type EditorRequestDto,
 } from "@/components/editor/EditorMarketplaceBoard";
+import { VideoDetailBody } from "@/components/inspiration/VideoDetailBody";
 
 vi.mock("@/components/ImpersonationBanner", () => ({
   useImpersonation: () => ({ readOnly: false }),
@@ -60,6 +61,25 @@ const at = (ms: number) => new Date(NOW.getTime() + ms).toISOString();
 
 /** The id the owner actually saw printed on his card. */
 const RAW_ID = "f06qrxz7qjahi990i9bp70ks";
+
+/** The creator's own brief, carried on the JOB payload — not on /insights. */
+const JOB_CAPTION = "shoot the bag reveal in one take, no cuts before the hook";
+
+/** Everything `VideoInsightsPanel` can render, for the creator-side half. */
+const CREATOR_INSIGHTS = {
+  viewCount: 250_000,
+  likeCount: 12_000,
+  commentCount: 430,
+  viewsPerHour: 8200,
+  engagementRate: 0.0497,
+  rank: { position: 74, of: 89 },
+  caption: "gym bag reveal, two second hook #fyp",
+  hashtags: ["#fyp"],
+  postedAt: "2026-07-20T12:00:00.000Z",
+  creatorHandle: "nova",
+  followerCount: 500_000,
+  transcript: "This is the hook.",
+};
 
 function job(over: Partial<EditorRequestDto> = {}): EditorRequestDto {
   return {
@@ -213,19 +233,62 @@ describe("1 — a raw storage id is never shown to a human", () => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
-describe("2 — opening a card opens the slide-out, with the video in it", () => {
-  it("plays the reference through the shared inspiration body", () => {
-    renderBoard({ queue: queue({ available: [job()] }) });
+describe("2 — opening a card opens the slide-out, with the JOB in it", () => {
+  /**
+   * ⚠️ CONTRACT (2) WAS INVERTED ON PURPOSE, 2026-08-27. It used to read
+   * "opening a card opens the slide-out with the reference video present".
+   * Owner, verbatim: *"on the slideout move some of the stuff at the bottom to
+   * the area that was cleared out, remove all refernce post videos, it doesnt
+   * matter"*. So the shared body is now ABSENT here — and the paired
+   * assertion, that it is still whole for a CREATOR, is the test directly
+   * below. Both halves, or this is just a deletion nobody is guarding.
+   */
+  it("opens the slide-out and does NOT mount the shared inspiration body", () => {
+    renderBoard({
+      queue: queue({ available: [job({ caption: JOB_CAPTION })] }),
+    });
     expect(screen.queryByTestId("editor-job-slideout")).toBeNull();
 
     fireEvent.click(screen.getByTestId("editor-job-thumb"));
 
-    expect(screen.getByTestId("editor-job-slideout")).toBeTruthy();
-    // `VideoDetailBody` — the ONE shared "look at a video" body the creator
-    // side uses (VideoPreviewSlideout / ReferenceVideoViewer / the planner
-    // picker). Asserting ITS testid is what proves this is a reuse and not a
-    // fifth hand-rolled player.
+    const slideout = screen.getByTestId("editor-job-slideout");
+    expect(slideout).toBeTruthy();
+    expect(screen.queryByTestId("video-detail-body")).toBeNull();
+    expect(screen.queryByTestId("inline-video-player")).toBeNull();
+    // "Open the original" belonged to the reference block's subtitle.
+    expect(slideout.textContent ?? "").not.toMatch(/open the original/i);
+    // The brief the editor DOES need is untouched — it comes off the job
+    // payload, never off the insights response.
+    expect(screen.getByTestId("editor-job-caption").textContent).toContain(
+      JOB_CAPTION,
+    );
+  });
+
+  it("the SHARED body is untouched for a creator consumer — video, POST DETAILS and the numbers all still render", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input).includes("/insights")
+          ? new Response(JSON.stringify(CREATOR_INSIGHTS), { status: 200 })
+          : new Response("{}", { status: 500 }),
+      ),
+    );
+
+    render(
+      <VideoDetailBody
+        id="vid_1"
+        source="TREND_VIDEO"
+        platform="INSTAGRAM"
+        posterUrl={null}
+        title="Reference"
+      />,
+    );
+
     expect(screen.getByTestId("video-detail-body")).toBeTruthy();
+    const details = await screen.findByTestId("insights-section-post-details");
+    expect(details.textContent).toContain("@nova");
+    // The half the editor opted out of, before it was removed outright.
+    expect(screen.getByTestId("insights-section-performance")).toBeTruthy();
   });
 
   it("the WHOLE CARD is the target, on both card states", () => {
@@ -263,7 +326,10 @@ describe("2 — opening a card opens the slide-out, with the video in it", () =>
     expect(screen.queryByTestId("editor-job-slideout")).toBeNull();
   });
 
-  it("a reference with no backing model degrades honestly, not to a dead player", () => {
+  it("a link-only reference renders NO fallback block either — the whole reference half is gone, playable or not", () => {
+    // This used to assert the `editor-reference-unplayable` degradation card.
+    // That card existed only to explain why the VIDEO would not play; with no
+    // video offered at all there is nothing to explain, so it goes with it.
     renderBoard({
       queue: queue({
         available: [
@@ -279,11 +345,14 @@ describe("2 — opening a card opens the slide-out, with the video in it", () =>
     fireEvent.click(screen.getByTestId("editor-job-thumb"));
 
     expect(screen.queryByTestId("video-detail-body")).toBeNull();
-    const fallback = screen.getByTestId("editor-reference-unplayable");
-    expect(fallback.textContent).toMatch(/no video on ripple to play/i);
-    expect(fallback.querySelector("a")?.getAttribute("href")).toBe(
-      "https://www.instagram.com/reel/C8xQwErtYuI/",
-    );
+    expect(screen.queryByTestId("editor-reference-unplayable")).toBeNull();
+    const slideout = screen.getByTestId("editor-job-slideout");
+    expect(slideout.textContent ?? "").not.toMatch(/no video on ripple/i);
+    // The raw permalink must not leak into the panel now that the honest
+    // "open the original" affordance that carried it is gone.
+    expect(
+      slideout.querySelector('a[href*="instagram.com/reel"]'),
+    ).toBeNull();
   });
 });
 
@@ -535,83 +604,73 @@ describe("the deadline reads as time pressure", () => {
 
 // ═══════════════════════════════════════════════════════════════════════════
 /**
- * 6 — THE REFERENCE VIDEO'S PERFORMANCE IS NOT THE EDITOR'S BUSINESS.
+ * 6 — THE WHOLE REFERENCE HALF IS GONE, AND SO IS ITS ROUND TRIP.
  *
- * Owner, verbatim: *"why si the reference video performance here, it doesnt
- * matter for the editor"*. How many views the reference got, how fast they
- * arrived, and where it ranks among the creator's own videos change nothing
- * about the cut. The caption, the hashtags, the handle and the date do — they
- * ARE the brief — so they stay.
+ * This block used to assert that only the PERFORMANCE numbers were hidden
+ * (owner: *"why si the reference video performance here, it doesnt matter for
+ * the editor"*), while the caption, hashtags, handle and date stayed because
+ * they "ARE the brief". The owner then cut the rest of it too, verbatim: *"on
+ * the slideout move some of the stuff at the bottom to the area that was
+ * cleared out, remove all refernce post videos, it doesnt matter"*.
  *
- * The gate is a prop on the SHARED body (`showInsightsPerformance`), defaulting
- * to today's behaviour, opted out here only. The creator side asserting the
- * other half of this contract lives in
- * components/inspiration/__tests__/VideoInsightsPanel.test.tsx.
+ * So the assertion moves from "hides two sections" to "never asks". The
+ * caption survives because it was never the insights payload's to give: it is
+ * `request.caption`, off the job.
  *
- * ⚠️ The file-level `fetch` stub answers 500, which parks the insights panel in
- * its error state — a state in which NOTHING renders, so it could not prove
- * anything about what is hidden. This block installs its own 200.
+ * ⚠️ THE PAIRED HALF — that a CREATOR consumer still gets the player, POST
+ * DETAILS and the performance numbers — is asserted in block 2 above and in
+ * components/inspiration/__tests__/VideoInsightsPanel.test.tsx. Without it
+ * this file only proves something was deleted.
  */
-describe("6 — the editor never sees the reference video's performance", () => {
-  const INSIGHTS = {
-    viewCount: 250_000,
-    likeCount: 12_000,
-    commentCount: 430,
-    viewsPerHour: 8200,
-    engagementRate: 0.0497,
-    rank: { position: 74, of: 89 },
-    caption: "gym bag reveal, two second hook #fyp",
-    hashtags: ["#fyp"],
-    postedAt: "2026-07-20T12:00:00.000Z",
-    creatorHandle: "nova",
-    followerCount: 500_000,
-    transcript: "This is the hook.",
-  };
+describe("6 — the editor slide-out never fetches video insights at all", () => {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
+    String(input).includes("/insights")
+      ? new Response(JSON.stringify(CREATOR_INSIGHTS), { status: 200 })
+      : new Response("{}", { status: 500 }),
+  );
 
   beforeEach(() => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url.includes("/insights")) {
-          return new Response(JSON.stringify(INSIGHTS), { status: 200 });
-        }
-        return new Response("{}", { status: 500 });
-      }),
-    );
+    fetchMock.mockClear();
+    vi.stubGlobal("fetch", fetchMock);
   });
 
-  it("hides Performance and Why-it's-trending, and every number in them", async () => {
+  it("issues no /insights request when a job opens, so there is no error surface either", async () => {
     renderBoard({ queue: queue({ available: [job()] }) });
     fireEvent.click(screen.getByTestId("editor-job-thumb"));
 
-    await screen.findByTestId("insights-section-post-details");
+    await waitFor(() =>
+      expect(screen.getByTestId("editor-job-slideout")).toBeTruthy(),
+    );
 
+    expect(
+      fetchMock.mock.calls.filter(([u]) => String(u).includes("/insights")),
+    ).toHaveLength(0);
+    expect(
+      screen.queryByTestId("insights-section-post-details"),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByTestId("insights-section-performance"),
     ).not.toBeInTheDocument();
     expect(
       screen.queryByTestId("insights-section-why-trending"),
     ).not.toBeInTheDocument();
+  });
 
-    const slideout = screen.getByTestId("editor-job-slideout");
-    const text = slideout.textContent ?? "";
+  it("shows no reference figure, hashtag or handle anywhere in the panel — even with a 200 waiting to be asked for", async () => {
+    renderBoard({
+      queue: queue({ available: [job({ caption: JOB_CAPTION })] }),
+    });
+    fireEvent.click(screen.getByTestId("editor-job-thumb"));
+
+    const text = (await screen.findByTestId("editor-job-slideout")).textContent ?? "";
     expect(text).not.toMatch(/engagement rate/i);
     expect(text).not.toMatch(/Ranks #74 of 89/);
     expect(text).not.toMatch(/velocity/i);
-    // The formatted figures themselves, in case a section is ever re-added
-    // under a different testid.
     expect(text).not.toContain("250K");
     expect(text).not.toContain("12K");
-  });
-
-  it("keeps the brief: the caption, the hashtags, the handle and the date", async () => {
-    renderBoard({ queue: queue({ available: [job()] }) });
-    fireEvent.click(screen.getByTestId("editor-job-thumb"));
-
-    const details = await screen.findByTestId("insights-section-post-details");
-    expect(details.textContent).toContain("gym bag reveal, two second hook");
-    expect(details.textContent).toContain("#fyp");
-    expect(details.textContent).toContain("@nova");
+    expect(text).not.toContain("#fyp");
+    expect(text).not.toContain("@nova");
+    // The creator's OWN caption, off the job payload, is what remains.
+    expect(text).toContain(JOB_CAPTION);
   });
 });

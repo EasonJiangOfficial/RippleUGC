@@ -86,7 +86,6 @@ import { Modal } from "@/components/ui/Modal";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
-import { VideoDetailBody } from "@/components/inspiration/VideoDetailBody";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import {
   ViewsOverTimeChart,
@@ -108,7 +107,6 @@ import {
 } from "@/lib/editor/issue-reasons";
 import {
   safeExternalHref,
-  toPlayerPlatform,
 } from "@/lib/planner/reference-video";
 import {
   Countdown,
@@ -2709,17 +2707,39 @@ function formatAssetBytes(bytes: number): string {
  *                      the panel deliberately does not listen for it itself —
  *                      the identical four-line effect `VideoPreviewSlideout`
  *                      and `ReferenceVideoViewer` each carry.
- *   `VideoDetailBody`  the ONE shared "look at a video" body (commit d3f85bf2
- *                      unified four surfaces onto it so a fifth could not
- *                      diverge). It brings the inline player, the insights
- *                      column and the full-width script for free, and it is
- *                      what makes the video actually PLAY on RippleUGC —
- *                      TikTok mirrored to our own storage, no third-party
- *                      iframe, no link-out on the working path.
+ * ═══ THE REFERENCE VIDEO IS NOT HERE ANY MORE ═════════════════════════════
+ * Owner, verbatim: *"on the slideout move some of the stuff at the bottom to
+ * the area that was cleared out, remove all refernce post videos, it doesnt
+ * matter"*.
  *
- * This surface passes NO optional slots to it, exactly like
- * `VideoPreviewSlideout` — the editor-specific controls are siblings below the
- * body, not overrides inside it.
+ * This surface used to mount `VideoDetailBody` — the shared inspiration body —
+ * at the top: the inline player, POST DETAILS (platform, handle, date), the
+ * post's own caption and hashtags repeated, and an "Open the original" link.
+ * An earlier pass had already turned the performance numbers off here, which
+ * left that block's right column nearly empty; the owner then cut the rest.
+ *
+ * ⚠️ NOTHING THE EDITOR NEEDS WENT WITH IT. The caption is `request.caption`,
+ * rendered in the CAPTION box below out of the JOB payload — not out of the
+ * insights response. The creator's own files are `AssetDownloads`. So dropping
+ * the body also drops both of its fetches (GET .../insights and the player's
+ * media probe) from every job open, and with them the "Couldn't load video
+ * details / Try again" surface that could only ever fail on a panel that no
+ * longer shows video details.
+ *
+ * `VideoDetailBody` itself is untouched and every creator-side caller still
+ * renders it in full — see the paired assertions in
+ * `editor-marketplace-slideout.component.test.tsx`.
+ *
+ * ═══ WHAT FILLS THE SPACE ═════════════════════════════════════════════════
+ * *"move some of the stuff at the bottom to the area that was cleared out"*.
+ * The panel is `max-w-5xl` because it once held a portrait video beside a
+ * column of details; with the video gone, one narrow stack down the middle of
+ * it would be worse, not better. So the remaining halves sit SIDE BY SIDE at
+ * `lg`: the brief (title, deadline, caption, ingredients, schedule) on the
+ * left, and the editor's actual work — claim, or the creator's material plus
+ * the delivery upload, or the delivered cut's performance — on the right,
+ * where the insights column used to be. Below `lg` they stack, in the same
+ * order they read today.
  *
  * ═══ WHO MAY SEE WHAT, AND WHY IT IS THE STATUS THAT DECIDES ═══════════════
  * Three affordances, three separate gates:
@@ -2770,11 +2790,21 @@ function EditorJobSlideout({
   claimable: boolean;
   deliverable: boolean;
 }) {
-  const reference = readReference(request);
   const atCapacity = capacity.atCapacity;
   const isOpenJob = request.status === "AVAILABLE";
   // See the docblock: BOTH conditions, every time.
   const canDeliver = request.mine && request.status === "CLAIMED";
+  // ⚠️ A SECOND COLUMN NEEDS SOMETHING WORTH PUTTING IN IT, not merely a
+  // second thing. The three action blocks below are mutually exclusive
+  // (AVAILABLE / CLAIMED / DELIVERED), and only two of them have any bulk: the
+  // creator's material plus the delivery drop-zone, and the delivered cut's
+  // chart. An AVAILABLE job's action is ONE BUTTON — split the panel for that
+  // and you get a lone button stranded at the far right of a 5xl sheet with a
+  // rule between it and the brief, which is worse than the hole this change
+  // set out to close. So the claim stays in flow under the brief, and the
+  // panel narrows to match.
+  const twoUp =
+    canDeliver || (request.status === "DELIVERED" && Boolean(onLoadPerformance));
   const claimRemaining = msUntil(request.claimDeadlineAt, now);
   const deliverRemaining = msUntil(request.deliveryDeadlineAt, now);
 
@@ -2793,92 +2823,14 @@ function EditorJobSlideout({
       open
       onClose={onClose}
       title={request.title || request.caption || "Edit request"}
-      width="max-w-5xl"
+      width={twoUp ? "max-w-5xl" : "max-w-2xl"}
     >
-      <div data-testid="editor-job-slideout" className="flex flex-col gap-5">
-        {/* ── The reference video ───────────────────────────────────────── */}
-        {reference.playable ? (
-          // Keyed by the reference id so opening a DIFFERENT job resets the
-          // inline player's probe/retry state even if the panel never closed.
-          <VideoDetailBody
-            key={request.referenceVideoId}
-            id={request.referenceVideoId}
-            source={reference.source!}
-            platform={toPlayerPlatform(reference.platform)}
-            posterUrl={reference.posterUrl}
-            postUrl={reference.externalHref ?? undefined}
-            title={reference.title}
-            // Owner, verbatim: "why si the reference video performance here,
-            // it doesnt matter for the editor". How many views the REFERENCE
-            // got changes nothing about the cut, so the Performance and "Why
-            // it's trending" sections are off on this surface only — the
-            // caption, the hashtags, the post details and the script stay,
-            // because those ARE the brief. Every creator-side caller passes
-            // nothing and keeps them.
-            showInsightsPerformance={false}
-            subtitle={
-              <>
-                <span className="uppercase tracking-wider">
-                  {reference.platform ?? "—"}
-                </span>
-                {reference.externalHref && (
-                  <a
-                    href={reference.externalHref}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 underline"
-                  >
-                    Open the original
-                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                  </a>
-                )}
-              </>
-            }
-          />
-        ) : (
-          // HONEST DEAD END, NOT A DEAD PLAYER. No backing model ⇒ nothing to
-          // fetch media or insights from, so say which and offer the original.
-          <div
-            data-testid="editor-reference-unplayable"
-            className="flex flex-col gap-3 border border-[var(--hairline)] p-4 sm:flex-row sm:items-start"
-          >
-            <div className="aspect-[9/16] w-24 shrink-0 overflow-hidden border border-[var(--hairline)] bg-black">
-              <PostThumbnail
-                src={reference.posterUrl}
-                alt=""
-                imgClassName="h-full w-full object-cover"
-                fallback={
-                  <span className="flex h-full w-full items-center justify-center text-white/40">
-                    <Film className="h-6 w-6" aria-hidden="true" />
-                  </span>
-                }
-              />
-            </div>
-            <div className="flex min-w-0 flex-col gap-1.5">
-              <p className="text-body-sm font-medium text-themed">
-                {reference.title}
-              </p>
-              <p className="text-body-sm text-themed-muted">
-                This reference was attached as a plain link, so there is no video
-                on Ripple to play. Open the original to watch it.
-              </p>
-              {reference.externalHref && (
-                <a
-                  href={reference.externalHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-body-sm font-medium text-[var(--color-primary)] hover:underline"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" /> Open the
-                  original
-                </a>
-              )}
-            </div>
-          </div>
-        )}
-
+      <div
+        data-testid="editor-job-slideout"
+        className="flex flex-col gap-5 lg:flex-row lg:items-start"
+      >
         {/* ── The brief ─────────────────────────────────────────────────── */}
-        <div className="flex flex-col gap-3 border-t border-themed pt-5">
+        <div className="flex min-w-0 flex-1 flex-col gap-3">
           <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
             <RequestHeading request={request} prominent />
             <Countdown
@@ -2910,84 +2862,88 @@ function EditorJobSlideout({
           <div>
             <ScheduledLine request={request} now={now} />
           </div>
+
+          {/* ── Claim ─────────────────────────────────────────────────────── */}
+          {isOpenJob && (
+            <div className="flex flex-col gap-2 border-t border-themed pt-5">
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  onClick={onClaim}
+                  disabled={!claimable || atCapacity || state.busy || state.lost}
+                  data-testid="editor-slideout-claim-button"
+                  data-disabled-reason={
+                    atCapacity
+                      ? "AT_CAPACITY"
+                      : state.lost
+                        ? "LOST_RACE"
+                        : undefined
+                  }
+                  title={
+                    atCapacity
+                      ? `You're at your limit of ${capacity.maxActiveClaims} active jobs.`
+                      : undefined
+                  }
+                >
+                  {state.busy ? (
+                    <span className="inline-flex items-center gap-2">
+                      <RippleLoader
+                        variant="inline"
+                        hideLabel
+                        color="current"
+                        label="Claiming"
+                        size={14}
+                      />
+                      Claiming…
+                    </span>
+                  ) : (
+                    "Claim this job"
+                  )}
+                </Button>
+              </div>
+              <ClaimOutcomes
+                state={state}
+                atCapacity={atCapacity}
+                capacity={capacity}
+              />
+            </div>
+          )}
         </div>
 
-        {/* ── Claim ─────────────────────────────────────────────────────── */}
-        {isOpenJob && (
-          <div className="flex flex-col gap-2 border-t border-themed pt-5">
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              <Button
-                type="button"
-                onClick={onClaim}
-                disabled={!claimable || atCapacity || state.busy || state.lost}
-                data-testid="editor-slideout-claim-button"
-                data-disabled-reason={
-                  atCapacity
-                    ? "AT_CAPACITY"
-                    : state.lost
-                      ? "LOST_RACE"
-                      : undefined
-                }
-                title={
-                  atCapacity
-                    ? `You're at your limit of ${capacity.maxActiveClaims} active jobs.`
-                    : undefined
-                }
-              >
-                {state.busy ? (
-                  <span className="inline-flex items-center gap-2">
-                    <RippleLoader
-                      variant="inline"
-                      hideLabel
-                      color="current"
-                      label="Claiming"
-                      size={14}
-                    />
-                    Claiming…
-                  </span>
-                ) : (
-                  "Claim this job"
-                )}
-              </Button>
+        {twoUp && (
+          <div className="flex min-w-0 flex-1 flex-col gap-5 border-t border-themed pt-5 lg:border-l lg:border-themed lg:border-t-0 lg:pl-5 lg:pt-0">
+          {/* ── Your material, then your delivery — in that order ──────────── */}
+          {canDeliver && (
+            <div className="flex flex-col gap-3">
+              <AssetDownloads request={request} onLoadAssets={onLoadAssets} />
+              {state.done ? (
+                <p
+                  data-testid="editor-deliver-done"
+                  className="inline-flex items-center gap-1.5 text-body-sm font-medium text-[var(--color-success)]"
+                >
+                  <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />{" "}
+                  Delivered. The creator has been notified.
+                </p>
+              ) : (
+                <DeliverPanel
+                  busy={Boolean(state.busy)}
+                  deliverable={deliverable}
+                  onDeliver={onDeliver}
+                />
+              )}
+              {state.error && <RowError message={state.error} />}
             </div>
-            <ClaimOutcomes
-              state={state}
-              atCapacity={atCapacity}
-              capacity={capacity}
-            />
-          </div>
-        )}
+          )}
 
-        {/* ── Your material, then your delivery — in that order ──────────── */}
-        {canDeliver && (
-          <div className="flex flex-col gap-3 border-t border-themed pt-5">
-            <AssetDownloads request={request} onLoadAssets={onLoadAssets} />
-            {state.done ? (
-              <p
-                data-testid="editor-deliver-done"
-                className="inline-flex items-center gap-1.5 text-body-sm font-medium text-[var(--color-success)]"
-              >
-                <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />{" "}
-                Delivered. The creator has been notified.
-              </p>
-            ) : (
-              <DeliverPanel
-                busy={Boolean(state.busy)}
-                deliverable={deliverable}
-                onDeliver={onDeliver}
+          {/* ── Q17: how did the delivered cut do? ──────────────────────────── */}
+          {request.status === "DELIVERED" && (
+            <div className="flex flex-col gap-3">
+              <DeliveredPerformance
+                request={request}
+                onLoadPerformance={onLoadPerformance}
               />
-            )}
-            {state.error && <RowError message={state.error} />}
-          </div>
-        )}
-
-        {/* ── Q17: how did the delivered cut do? ──────────────────────────── */}
-        {request.status === "DELIVERED" && (
-          <div className="flex flex-col gap-3 border-t border-themed pt-5">
-            <DeliveredPerformance
-              request={request}
-              onLoadPerformance={onLoadPerformance}
-            />
+            </div>
+          )}
           </div>
         )}
       </div>
