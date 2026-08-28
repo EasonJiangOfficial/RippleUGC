@@ -91,7 +91,10 @@ import {
   CAMPAIGN_FULFILMENT,
   isPartnerRailCampaign,
 } from "@/lib/plan/boosted-campaigns";
-import { PremiumPostCostNote } from "@/components/credits/ActionCostNote";
+import {
+  PremiumPostCostNote,
+  PremiumPostCostSuffix,
+} from "@/components/credits/ActionCostNote";
 // Editing moved INTO this slideout on 2026-08-08 (owner). Everything about it
 // — transport, state, pixels — is behind this one component.
 import { PostEditRequestSection } from "@/components/posts/PostEditRequestSection";
@@ -2646,6 +2649,16 @@ export function PlannerSlideout({
               >
                 <CheckCircle2 className="w-4 h-4 mr-1.5" />
                 Approve &amp; schedule
+                {/* Approve is the CHARGE moment for a held boosted post
+                    (lib/plan/premium-rail.ts), so this button spends too. Same
+                    suffix component as Schedule Post, which also means the
+                    figure is metered-gated: a LITE creator sees no number. */}
+                <PremiumPostCostSuffix
+                  partnerRail={existingPost.premiumRail === true}
+                  boostLive={existingPost.premiumRail === true}
+                  platformCount={existingPost.targets.length}
+                  testId="self-approve-cost-label"
+                />
               </Button>
               <span className="text-xs text-themed-dim">
                 {existingPost.premiumRail
@@ -5150,6 +5163,10 @@ export function PlannerSlideout({
             activeCampaign?.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED
           }
           platformCount={selectedAccounts.size}
+          // A HELD post is not debited on create — `POST /api/posts` passes
+          // `willPublish: !needsApproval` — so the sentence must say WHEN, or
+          // it promises a charge that does not land until Approve is pressed.
+          chargedOnApproval={creatorHoldActive}
           className="text-center"
           testId="schedule-post-cost"
         />
@@ -5174,6 +5191,22 @@ export function PlannerSlideout({
           requiresPosting
         >
           Schedule Post
+          {/* ⛳ THE PRICE, ON THE CONTROL THAT SPENDS IT. Owner, a second time:
+              *"On boosted campaigns the schedule button on the planner slide
+              out should mention the credits. I don't understand why this is
+              not fixed yet. I already told you about this"* — the first fix
+              landed only as the sentence above, which is not the button.
+              Same component, same `selectedAccounts.size`, so the label and
+              the sentence cannot disagree. Renders nothing on a pending or
+              unboosted deal, which the server posts free. */}
+          <PremiumPostCostSuffix
+            partnerRail={campaignBoosted}
+            boostLive={
+              activeCampaign?.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED
+            }
+            platformCount={selectedAccounts.size}
+            testId="schedule-post-cost-label"
+          />
         </Button>
         <PostingPausedNote />
       </form>

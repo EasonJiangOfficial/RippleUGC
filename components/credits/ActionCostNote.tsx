@@ -124,10 +124,75 @@ export function EditCostNote({
  * server will not charge for is exactly as wrong as quoting nothing on one it
  * will.
  */
+/**
+ * The ONE formula for what a boosted post costs, so the sentence and the
+ * button label can never quote two different numbers.
+ *
+ * ⛔ `unitCredits` is ALWAYS `balance.postCostCredits` — i.e. the wire's
+ * `priceCredits("PREMIUM_POST", 1)`. Nothing here restates a rate.
+ *
+ * Floored at one platform for the same reason `evaluatePremiumRailOffer`
+ * floors it: a momentarily empty selection must show a real rate, not 0.
+ * `null` in means "the surface cannot know the count yet" and gets `null`
+ * back, which is the caller's cue to quote the per-platform rate alone.
+ */
+export function premiumPostTotalCredits(
+  unitCredits: number,
+  platformCount: number | null,
+): number | null {
+  if (platformCount === null) return null;
+  return unitCredits * Math.max(1, Math.trunc(platformCount));
+}
+
+/**
+ * The price ON the control that spends it, as a label suffix.
+ *
+ * Owner, twice, and the second time because the first fix landed only as the
+ * sentence ABOVE the button: *"On boosted campaigns the schedule button on the
+ * planner slide out should mention the credits. I don't understand why this is
+ * not fixed yet. I already told you about this"*.
+ *
+ * Deliberately the SAME shape and separator as
+ * `SendClipsToEditorButton`'s "Send to editors · 4 credits" rather than a
+ * second idiom. The number is this post's REAL total (per-platform unit ×
+ * selected platforms), not the 1-platform floor.
+ *
+ * ⚠️ `boostLive` false renders NOTHING. A pending boost posts on the free API
+ * rail (`app/api/posts/route.ts` stamps the rail from `fulfilment ===
+ * BOOSTED`), so a figure on that button would be a charge the server never
+ * takes. Spec Q8 and ADMIN fall out of the `metered` narrowing, exactly as in
+ * the notes above.
+ */
+export function PremiumPostCostSuffix({
+  partnerRail,
+  boostLive,
+  platformCount,
+  testId = "premium-post-cost-label",
+}: {
+  readonly partnerRail: boolean;
+  readonly boostLive: boolean;
+  readonly platformCount: number | null;
+  readonly testId?: string;
+}) {
+  const { balance } = useCreditBalance();
+  if (!partnerRail || !boostLive || !balance?.metered) return null;
+  const total = premiumPostTotalCredits(balance.postCostCredits, platformCount);
+  if (total === null) return null;
+  return (
+    // `ml-1` rather than a leading space: the button is a flex row, so a
+    // leading text-node space collapses and the label reads "Post· 2 credits".
+    <span data-testid={testId} className="font-mono nums ml-1">
+      {"\u00b7 "}
+      {credits(total)}
+    </span>
+  );
+}
+
 export function PremiumPostCostNote({
   partnerRail,
   boostLive,
   platformCount,
+  chargedOnApproval = false,
   className,
   testId = "premium-post-cost-note",
 }: {
@@ -140,6 +205,11 @@ export function PremiumPostCostNote({
   /** How many platforms this post targets. `null` when the surface genuinely
    *  cannot know yet, which quotes the per-platform rate instead of a total. */
   readonly platformCount: number | null;
+  /** True when this post is HELD (creator or brand approval), so the debit
+   *  happens at approve, not at schedule — `POST /api/posts` passes
+   *  `willPublish: !needsApproval` and a held post is not charged on create.
+   *  Only the WHEN changes; the amount is the same either way. */
+  readonly chargedOnApproval?: boolean;
   readonly className?: string;
   readonly testId?: string;
 }) {
@@ -159,23 +229,25 @@ export function PremiumPostCostNote({
     );
   }
 
-  // Floored at one platform for the same reason `evaluatePremiumRailOffer`
-  // floors it: a momentarily empty selection must show a real rate, not 0.
   const count = platformCount === null ? null : Math.max(1, Math.trunc(platformCount));
+  const total = premiumPostTotalCredits(unit, platformCount);
+  const taken = chargedOnApproval
+    ? "taken when it is approved"
+    : "taken when it is scheduled";
 
   return (
     <p className={cn(NOTE, className)} data-testid={testId}>
       Posting and auto-warmup cost <span className="font-mono nums">{rate}</span>
-      {count === null ? (
-        ", taken when it is scheduled."
+      {count === null || total === null ? (
+        `, ${taken}.`
       ) : (
         <>
           {": "}
           <span className="font-mono nums">
-            {credits(unit * count)}
+            {credits(total)}
           </span>{" "}
           for the {count === 1 ? "1 platform" : `${count} platforms`} selected,
-          taken when it is scheduled.
+          {` ${taken}.`}
         </>
       )}
     </p>

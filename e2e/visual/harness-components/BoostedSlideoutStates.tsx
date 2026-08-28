@@ -16,6 +16,10 @@
  *   ?state=create-boosted-ineligible    LITE: rail control hidden
  *   ?state=create-boosted-rail-locked   Sheet down: rail control hidden
  *   ?state=create-boosted-credit-short  zero balance: rail greyed
+ *   ?state=create-boosted-multi         live boost, FOUR platforms selected
+ *   ?state=create-boosted-pending       boost requested, not yet activated
+ *   ?state=existing-boosted-held        held boosted row: Approve & schedule,
+ *                                       which is the CHARGE moment
  *
  * Real component, stubbed transport (fidelity level 3 — e2e/visual/README.md).
  * Nothing here reaches a database, and the route 404s in production.
@@ -25,6 +29,7 @@ import { SessionProvider } from "next-auth/react";
 
 import { ToastProvider } from "@/lib/toast-context";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
+import { priceCredits } from "@/lib/credits/rates";
 import {
   HARNESS_CAMPAIGNS,
   HARNESS_PREMIUM_RAIL_GATES,
@@ -39,29 +44,56 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 const [BOOSTED, NORMAL] = HARNESS_CAMPAIGNS;
 
-function slideoutCampaign(boosted: boolean) {
+/**
+ * Extra platforms for the `-multi` capture. `PREMIUM_POST` multiplies by
+ * TARGET COUNT, so a one-account fixture can only ever show the 1-platform
+ * floor — which is exactly the number a flat-figure bug would also show.
+ */
+const EXTRA_BOOSTED_ACCOUNTS = [
+  // Deliberately all INSTAGRAM: TikTok and YouTube targets pull their own
+  // per-platform settings payloads this stub does not serve, and the capture
+  // is about the COUNT, not the platform mix.
+  { id: "acc-boosted-2", platform: "INSTAGRAM", username: "sleepgummies.uk", tokenExpiresAt: null, provider: "POST_FOR_ME" },
+  { id: "acc-boosted-3", platform: "INSTAGRAM", username: "sleepgummies.us", tokenExpiresAt: null, provider: "POST_FOR_ME" },
+  { id: "acc-boosted-4", platform: "INSTAGRAM", username: "sleepgummies.ca", tokenExpiresAt: null, provider: "POST_FOR_ME" },
+];
+
+function slideoutCampaign(boosted: boolean, state = "") {
   const c = boosted ? BOOSTED : NORMAL;
+  const multi = boosted && state.includes("multi");
+  // PENDING: `isPartnerRailCampaign` is true (boost requested) but the server
+  // stamps the premium rail from `fulfilment === BOOSTED`, so nothing is
+  // charged yet. That is the state the owner screenshotted.
+  const pending = boosted && state.includes("pending");
   return {
     id: c.id,
     name: c.name,
     color: c.color,
     defaultHashtags: undefined,
-    connectedAccounts: c.connectedAccounts,
+    connectedAccounts: multi
+      ? [...c.connectedAccounts, ...EXTRA_BOOSTED_ACCOUNTS]
+      : c.connectedAccounts,
     brandId: null,
     brand: null,
     requiredPlatforms: [],
-    fulfilment: c.fulfilment,
+    fulfilment: pending ? "NORMAL" : c.fulfilment,
+    ...(pending ? { boostRequestedAt: "2026-08-24T00:00:00.000Z" } : {}),
   };
 }
 
-function existingPost(boosted: boolean) {
+function existingPost(boosted: boolean, state = "") {
   const c = boosted ? BOOSTED : NORMAL;
+  // Approve is the charge moment for a HELD boosted post
+  // (lib/plan/premium-rail.ts), so this is the state that must name a figure
+  // on its own button.
+  const held = state.includes("held");
   return {
     id: POST_ID,
     description: "Three things I wish I knew before switching to the new serum",
     script: null,
     hashtags: "#routine",
-    status: "SCHEDULED",
+    status: held ? "PENDING_APPROVAL" : "SCHEDULED",
+    premiumRail: boosted,
     rejectionReason: null,
     scheduledAt: "2026-08-20T15:00:00.000Z",
     createdAt: "2026-08-14T09:00:00.000Z",
@@ -74,11 +106,11 @@ function existingPost(boosted: boolean) {
     },
     videoUrl: null,
     campaign: { id: c.id, name: c.name, color: c.color, brandId: null },
-    creatorRequireApproval: false,
+    creatorRequireApproval: held,
     targets: [
       {
         id: "target-1",
-        status: "SCHEDULED",
+        status: held ? "PENDING_APPROVAL" : "SCHEDULED",
         publishedAt: null,
         viewCount: null,
         platformPostId: null,
@@ -94,7 +126,7 @@ function existingPost(boosted: boolean) {
 }
 
 function installStubFetch(boosted: boolean, state: string) {
-  const post = existingPost(boosted);
+  const post = existingPost(boosted, state);
   const gate =
     HARNESS_PREMIUM_RAIL_GATES[premiumRailGateWorldFromSlideoutState(state)];
   window.fetch = (async (input: RequestInfo | URL) => {
@@ -104,8 +136,45 @@ function installStubFetch(boosted: boolean, state: string) {
     if (url.includes("/api/user/plan")) {
       return jsonResponse({ isPro: gate.planEligible });
     }
+    // `GET /api/credits/balance` is a DIFFERENT shape from the premium-rail
+    // gate (`metered`, not `creditMetered`), and the cost notes read this one.
+    // Serving the gate here rendered every cost figure as nothing at all.
+    // Prices are READ from the rate table, never restated.
+    if (url.includes("/api/credits/balance")) {
+      return jsonResponse(
+        gate.creditMetered
+          ? {
+              metered: true,
+              plan: gate.plan,
+              balanceCredits: gate.balanceCredits,
+              monthlyAllotmentCredits: 60,
+              postCostCredits: priceCredits("PREMIUM_POST", 1),
+              editCostCredits: priceCredits("EDIT", 1),
+              accountStatus: gate.accountStatus ?? "ACTIVE",
+              currentCycleKey: "2026-08",
+              lowBalance: gate.balanceCredits <= 0,
+            }
+          : { metered: false, plan: gate.plan },
+      );
+    }
     if (url.includes("/api/posts/premium-rail") || url.includes("/api/credits")) {
       return jsonResponse(gate);
+    }
+    // A TIKTOK target mounts `TikTokPostSettings`, which reads this and then
+    // dereferences `privacyLevelOptions.length`. The catch-all `{}` below
+    // crashed the whole slideout into its error boundary — which is why the
+    // NORMAL-campaign state could not be captured at all.
+    if (url.includes("tiktok-creator-info")) {
+      return jsonResponse({
+        creatorAvatarUrl: null,
+        creatorUsername: "deskdaily",
+        creatorNickname: "Desk Daily",
+        privacyLevelOptions: ["PUBLIC_TO_EVERYONE", "SELF_ONLY"],
+        commentDisabled: false,
+        duetDisabled: false,
+        stitchDisabled: false,
+        maxVideoPostDurationSec: 600,
+      });
     }
     if (url.includes(`/api/posts/${POST_ID}`)) return jsonResponse(post);
     if (url.includes("/api/campaigns")) return jsonResponse(HARNESS_CAMPAIGNS);
@@ -120,7 +189,7 @@ export function BoostedSlideoutStates({ state }: { state: string }) {
     return null;
   });
 
-  const campaign = slideoutCampaign(boosted);
+  const campaign = slideoutCampaign(boosted, state);
   const session = {
     user: {
       id: "harness-creator",
@@ -142,8 +211,8 @@ export function BoostedSlideoutStates({ state }: { state: string }) {
             campaignColor={campaign.color}
             campaignAccounts={campaign.connectedAccounts}
             campaigns={[
-              slideoutCampaign(true) as never,
-              slideoutCampaign(false) as never,
+              slideoutCampaign(true, state) as never,
+              slideoutCampaign(false, state) as never,
             ]}
             prefillDate="2026-08-20T15:00:00.000Z"
             {...(state.startsWith("existing") ? { existingPostId: POST_ID } : {})}

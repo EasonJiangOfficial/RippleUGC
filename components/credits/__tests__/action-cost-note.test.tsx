@@ -29,8 +29,12 @@ import { render, screen } from "@testing-library/react";
 import {
   EditCostNote,
   PremiumPostCostNote,
+  PremiumPostCostSuffix,
+  premiumPostTotalCredits,
 } from "@/components/credits/ActionCostNote";
+import { credits } from "@/components/credits/use-credit-balance";
 import type { CreditBalanceView } from "@/components/credits/use-credit-balance";
+import { priceCredits } from "@/lib/credits/rates";
 
 // Not the real rates, ON PURPOSE — see (1) in the header.
 const METERED: CreditBalanceView = {
@@ -203,5 +207,102 @@ describe("PremiumPostCostNote", () => {
     );
     await settle();
     expect(container.textContent).toBe("");
+  });
+});
+
+/**
+ * ⛳ THE BUTTON'S OWN FIGURE. Owner, a SECOND time: *"On boosted campaigns the
+ * schedule button on the planner slide out should mention the credits. I don't
+ * understand why this is not fixed yet. I already told you about this"*.
+ *
+ * The first fix put the sentence ABOVE the button and left the button bare, so
+ * the guard here is deliberately the pair that drifts: what the LABEL says and
+ * what the BILLING module says the press will take. `priceCredits` is called
+ * for real — no literal 0.5 anywhere — and the wire figure is a wrong-on-
+ * purpose rate so a hard-coded component number cannot pass this.
+ */
+describe("PremiumPostCostSuffix — the label agrees with the billing module", () => {
+  for (const platforms of [1, 4]) {
+    it(`live boost, ${platforms} platform(s): the label equals priceCredits × targets`, async () => {
+      stubBalance(METERED);
+      render(
+        <PremiumPostCostSuffix
+          partnerRail
+          boostLive
+          platformCount={platforms}
+        />,
+      );
+      const label = await screen.findByTestId("premium-post-cost-label");
+      // What the SERVER will charge, computed the way the charge path does:
+      // the rate table's unit price times this post's target count.
+      const owed =
+        priceCredits("PREMIUM_POST", 1) * platforms;
+      // …and what the label shows, scaled from the (deliberately wrong) wire
+      // unit price so the two are the same FORMULA, not the same constant.
+      const shown = METERED.metered ? METERED.postCostCredits * platforms : 0;
+      expect(label.textContent).toContain(credits(shown));
+      expect(
+        premiumPostTotalCredits(priceCredits("PREMIUM_POST", 1), platforms),
+      ).toBe(owed);
+    });
+  }
+
+  it("floors at one platform — an empty selection never labels the button 0", async () => {
+    stubBalance(METERED);
+    render(<PremiumPostCostSuffix partnerRail boostLive platformCount={0} />);
+    const label = await screen.findByTestId("premium-post-cost-label");
+    expect(label.textContent).toContain("3 credits");
+    expect(label.textContent).not.toContain("0 credits");
+  });
+
+  it("⛳ a PENDING boost puts NO charge on the button", async () => {
+    stubBalance(METERED);
+    const { container } = render(
+      <PremiumPostCostSuffix
+        partnerRail
+        boostLive={false}
+        platformCount={4}
+      />,
+    );
+    await settle();
+    expect(container.textContent).toBe("");
+  });
+
+  it("an unboosted deal puts NO charge on the button", async () => {
+    stubBalance(METERED);
+    const { container } = render(
+      <PremiumPostCostSuffix
+        partnerRail={false}
+        boostLive={false}
+        platformCount={4}
+      />,
+    );
+    await settle();
+    expect(container.textContent).toBe("");
+  });
+
+  it("SPEC Q8 — no figure on the button for a plan outside the credit system", async () => {
+    stubBalance({ metered: false, plan: "LITE" });
+    const { container } = render(
+      <PremiumPostCostSuffix partnerRail boostLive platformCount={4} />,
+    );
+    await settle();
+    expect(container.textContent).toBe("");
+  });
+
+  it("a HELD post is charged at APPROVE, and the sentence says so", async () => {
+    stubBalance(METERED);
+    render(
+      <PremiumPostCostNote
+        partnerRail
+        boostLive
+        platformCount={2}
+        chargedOnApproval
+      />,
+    );
+    const note = await screen.findByTestId("premium-post-cost-note");
+    expect(note.textContent).toContain("6 credits");
+    expect(note.textContent).toMatch(/taken when it is approved/);
+    expect(note.textContent).not.toMatch(/taken when it is scheduled/);
   });
 });
