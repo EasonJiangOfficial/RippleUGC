@@ -30,6 +30,7 @@ import type { Namespace } from "../catalogue";
 export const marketplace = {
   // ── The board shell ──────────────────────────────────────────────────────
   "board.title": "Editing marketplace",
+  "board.loading": "Loading the marketplace",
   "board.description":
     "Every request here is open to all editors in your scope. The first editor to claim a job owns it. Then upload the finished cut here to deliver it.",
   "board.openJobs.title": "Open jobs",
@@ -93,6 +94,7 @@ export const marketplace = {
 
   // ── /editor/queue's marketplace section ──────────────────────────────────
   "claimed.heading": "Marketplace jobs",
+  "claimed.loading": "Loading your marketplace jobs",
   "claimed.deadlineNote":
     "Miss a deadline and the job goes back to the pool, refunded.",
   "claimed.empty": "You have not claimed any marketplace jobs.",
@@ -127,6 +129,21 @@ export const marketplace = {
   "deliver.cta": "Deliver",
   "deliver.done": "Delivered. The creator has been notified.",
   "deliver.failed": "Could not deliver this job.",
+  // The attachment row: one file, four phases (empty, attached, uploading,
+  // failed). `deliver.sentOf` takes two ALREADY FORMATTED byte sizes, for the
+  // same reason `{pay}` arrives formatted: unit and figure order are not the
+  // same in every locale, so they are never assembled here.
+  "deliver.chosenFile": "The chosen cut",
+  "deliver.ready": "Ready to deliver",
+  "deliver.sentOf": "{sent} of {total}",
+  "deliver.finishing": "Finishing delivery",
+  "deliver.uploadFailedKept": "Upload failed. The file is still attached.",
+  "deliver.replace": "Replace",
+  "deliver.removeAria": "Remove the attached file",
+  "deliver.uploadingAria": "Uploading the cut",
+  "deliver.busy": "Delivering…",
+  "deliver.finishingBusy": "Finishing…",
+  "deliver.retry": "Try again",
 
   // ── The terminal, delivered section ──────────────────────────────────────
   "delivered.heading": "Delivered by you",

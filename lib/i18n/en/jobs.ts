@@ -36,11 +36,18 @@
  * `data-testid` value, and any string asserted verbatim by
  * components/editing/__tests__/* or components/editor/__tests__/*.
  *
- * ⚠️ ALSO NOT HERE, DELIBERATELY: every label EditingJobsList reads out of
+ * ⚠️ NOW HERE, AS OF THE "everything, pages, navbar items, across all editor
+ * side surfaces" widening: every label EditingJobsList reads out of
  * `lib/editing/jobs-list.ts` (JOB_FILTER_LABEL, JOB_SORT_LABEL, JOB_STEP_NAMES,
- * PAUSED_BADGE_LABEL, jobBadge, liveStateLine, submittedLabel, jobStepLabel)
- * and the duration units `formatDuration` renders ("4h 20m"). Those modules are
- * outside this group's owned paths and are shared with the creator surface.
+ * PAUSED_BADGE_LABEL, jobBadge, liveStateLine, jobStepLabel). That module is
+ * PURE and shared with the creator planner, so it holds no `t`: it exports a
+ * KEY per label and `EditingJobsList` resolves it. See the block below.
+ *
+ * ⚠️ STILL NOT HERE, AND NEVER WILL BE: the FORMATTED time itself. The units
+ * `durationLabel` ("1d 5h", "just now"), `formatDuration` ("4h 20m") and
+ * `submittedLabel` ("Sent Aug 17") render are compact notation, not prose. The
+ * first two ride into a `{duration}` token; `submittedLabel` is a bare chip
+ * with no sentence around it and is left whole.
  *
  * A flat Record<string, string>: dots are part of the KEY, not a nesting level.
  */
@@ -48,9 +55,9 @@ import type { Namespace } from "../catalogue";
 
 export const jobs = {
   // ── components/editing/EditingJobsList.tsx ────────────────────────────────
-  // `{step}` arrives already formed from `jobStepLabel` ("Step 2 of 4:
-  // Editing") and `{steps}` from JOB_STEP_NAMES, both of which stay English
-  // because lib/editing/jobs-list.ts is not this group's file.
+  // `{step}` is `list.step.at` already rendered ("Step 2 of 4: Editing") and
+  // `{steps}` the four `list.stepName.*` joined with ", ". Both are translated
+  // now; the call site builds them and passes them in.
   "list.stepper.aria": "{step}. Steps: {steps}.",
   "list.row.noCampaign": "No campaign",
   "list.row.unknownClient": "Unknown client",
@@ -75,6 +82,92 @@ export const jobs = {
   "list.summary.oneOfMany": "{yours} of {total} jobs is waiting on you.",
   "list.summary.manyOfMany": "{yours} of {total} jobs are waiting on you.",
   "list.filterEmpty": "Nothing under {filter}.",
+
+  // ── lib/editing/jobs-list.ts, RESOLVED AT THE CALL SITE ───────────────────
+  // These are the words that USED to be unreachable English. `jobs-list.ts` is
+  // a pure module shared with the CREATOR planner, so it cannot call a hook and
+  // must not be handed a locale. What it exports instead is a KEY per label,
+  // and `EditingJobsList` (which already holds a `t`) resolves it. A creator
+  // renders outside `EditorLocaleProvider`, where `useEditorT` returns the
+  // English translator, so the creator surface keeps its exact words for free
+  // and no `viewer === "EDITOR"` branch exists anywhere.
+  //
+  // ⚠️ The English here is the SINGLE SOURCE: `JOB_FILTER_LABEL`,
+  // `JOB_SORT_LABEL`, `JOB_STEP_NAMES`, `PAUSED_BADGE_LABEL`,
+  // `EDITOR_STATE_LABEL`, `jobStepLabel()` and `liveStateLine()` are all
+  // rendered FROM these strings through `translatorFor("en", "jobs")`. Change a
+  // word here and the pure module changes with it; there is no second copy to
+  // forget.
+
+  // The filter chips. `list.filterEmpty` lowercases the SAME key mid-sentence.
+  "list.filter.all": "All",
+  "list.filter.active": "Active",
+  "list.filter.review": "Ready to review",
+  "list.filter.done": "Done",
+
+  // The sort menu.
+  "list.sort.needsYou": "Needs you first",
+  "list.sort.newest": "Newest",
+  "list.sort.oldest": "Oldest",
+
+  // The four stepper segments, in order. Also joined with ", " into the
+  // `{steps}` token of `list.stepper.aria`.
+  "list.stepName.sent": "Sent",
+  "list.stepName.editing": "Editing",
+  "list.stepName.delivered": "Delivered",
+  "list.stepName.accepted": "Accepted",
+
+  // The stepper's own sentence, which becomes the `{step}` token above.
+  // `{total}` is JOB_STEP_TOTAL (4) and `{name}` a `list.stepName.*` above.
+  "list.step.at": "Step {done} of {total}: {name}",
+  "list.step.notStarted": "Not started. Step 1 of {total} is {name}",
+
+  // The second badge a row wears while an EditBreak is open.
+  "list.pausedBadge": "Clock paused",
+
+  // ── The row badge, in the EDITOR's voice ──────────────────────────────────
+  // The creator's half of the same seven states lives in
+  // CREATOR_EDITING_STATE_META and is NOT here: it renders only on /editing,
+  // outside the provider, so a key for it would be words moved and nothing
+  // translated. `jobBadge()` returns `labelKey: null` for that viewer.
+  //
+  // ⚠️ "You are editing" is deliberately the SAME sentence
+  // lib/editor/editor-request-state-meta.ts gives the other editing lane. One
+  // product, one voice. __tests__/editor-request-status-single-source.guard.ts
+  // pins the two together character for character.
+  "list.badge.readyToSend": "Not sent yet",
+  "list.badge.awaitingEditor": "Assigned to you",
+  "list.badge.editorWorking": "You are editing",
+  "list.badge.revising": "Back for changes",
+  "list.badge.delivered": "Delivered",
+  "list.badge.inUse": "Approved",
+  "list.badge.editorFinished": "Finished",
+
+  // ── The live state line, in the EDITOR's voice ────────────────────────────
+  // `{duration}` arrives already formed from `durationLabel` ("1d 5h", "just
+  // now"), which stays English for the same reason `formatDuration` does: it is
+  // compact unit notation, not prose.
+  //
+  // ⚠️ ONE SENTENCE, ONE KEY, INCLUDING THE PAUSED AND THE "for {duration}"
+  // FORMS. The old code glued " (paused)" and " for X" onto a head string,
+  // which hard-codes English clause order; a language that puts the span first
+  // could not be written at all. Four combinations is four keys.
+  "list.live.notSent": "Not sent yet",
+  "list.live.startOverdue": "Start overdue {duration}",
+  "list.live.deliveryOverdue": "Delivery overdue {duration}",
+  "list.live.waitingOnYou": "Waiting on you",
+  "list.live.waitingOnYou.for": "Waiting on you {duration}",
+  "list.live.editing": "Editing",
+  "list.live.editing.for": "Editing for {duration}",
+  "list.live.editing.paused": "Editing (paused)",
+  "list.live.editing.for.paused": "Editing for {duration} (paused)",
+  "list.live.revising": "Back with you for changes",
+  "list.live.revising.for": "Back with you for changes for {duration}",
+  "list.live.revising.paused": "Back with you for changes (paused)",
+  "list.live.revising.for.paused":
+    "Back with you for changes for {duration} (paused)",
+  "list.live.withCreator": "With the creator",
+  "list.live.withCreator.for": "With the creator {duration}",
 
   // ── components/editor/JobCountdown.tsx ─────────────────────────────────────
   "countdown.claim.unknown": "Claim window unknown",

@@ -249,4 +249,51 @@ export const workspace = {
 
   // ─── THE EDITOR COURSE (app/editor/course/page.tsx) ─────────────────────
   "course.loading": "Loading course",
+  // ─── THE LANGUAGE CARD (components/settings/EditorLanguageCard.tsx) ─────
+  // ⚠️ The five ENDONYMS (English, हिन्दी, Tagalog, اردو, Bahasa Indonesia)
+  // and the country names come from lib/i18n/locales.ts and are NEVER keyed:
+  // somebody who needs the Hindi option cannot necessarily read the word
+  // "Hindi". "settings.language.notReady" takes the endonym as `{language}`
+  // so the untranslated marker localises while the name itself does not.
+  "settings.language.title": "Language",
+  "settings.language.rowLabel": "Your editor workspace language",
+  "settings.language.help":
+    "This changes the words on your editor pages only. Video briefs, names and links stay exactly as they were written.",
+  "settings.language.error.save": "Could not save that. Try again.",
+  "settings.language.notReady": "{language} (not translated yet)",
+
+  // ─── THE NOTIFICATIONS CARD (EditorNotificationsCard.tsx) ───────────────
+  // ⚠️ "settings.notifications.email.label" is asserted VERBATIM in English by
+  // components/settings/__tests__/EditorNotificationsCard.test.tsx, which
+  // renders the card outside the provider. Its English value must not drift.
+  "settings.notifications.title": "Notifications",
+  "settings.notifications.error.load":
+    "Could not load your notification preferences. Reload the page to try again.",
+  "settings.notifications.email.label": "Email me when a new job is posted",
+  "settings.notifications.email.help":
+    "One email per job, sent to every editor who can claim it. Turn this off to stop the emails and keep everything else the same.",
+
+  // ─── THE NOTIFICATION INBOX (components/notifications/NotificationInbox.tsx)
+  // Product-wide component: it is mounted INSIDE the editor provider for an
+  // editor and OUTSIDE any provider for a creator, so `useEditorT` falls back
+  // to English there. Two keys for "Notifications" on purpose: one names the
+  // bell BUTTON, the other is the panel HEADING, and a translator may want an
+  // imperative for the first and a noun for the second.
+  // The two OS-notification titles are a counted pair chosen by the call site
+  // (see the "NO PLURAL ENGINE" note in lib/i18n/catalogue.ts). Notification
+  // BODIES come from the API and are not keyed here.
+  "inbox.bell": "Notifications",
+  "inbox.title": "Notifications",
+  "inbox.markAllRead": "Mark all read",
+  "inbox.empty": "No notifications yet",
+  "inbox.loading": "Loading notifications",
+  "inbox.osTitle.one": "New notification",
+  "inbox.osTitle.many": "{count} new notifications",
+
+  // ─── SHARED OVERLAY CHROME (components/ui/Modal.tsx, SlideoutPanel.tsx) ──
+  // Both components keep the hard-coded English "Close" as the DEFAULT of a
+  // new optional `closeLabel` prop, so no creator surface changes. This key is
+  // what an editor-side caller passes. No caller passes it yet.
+  "overlay.close": "Close",
+
 } satisfies Namespace;

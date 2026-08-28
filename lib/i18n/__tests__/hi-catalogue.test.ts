@@ -22,6 +22,7 @@
  * suite must be able to fail on the content before then.
  */
 import { describe, it, expect } from "vitest";
+import { PENDING_TRANSLATION } from "./pending-translations";
 import { en, type NamespaceName } from "../en";
 import { workspace as hiWorkspace } from "../hi/workspace";
 import { marketplace as hiMarketplace } from "../hi/marketplace";
@@ -74,8 +75,25 @@ describe.each(Object.keys(HI) as NamespaceName[])("hi/%s", (ns) => {
     expect(blank).toEqual([]);
   });
 
-  it("translates the whole namespace, not part of it", () => {
-    expect(Object.keys(hindi).sort()).toEqual(Object.keys(english).sort());
+  it("translates the whole namespace, minus the DECLARED gap", () => {
+    // ⚠️ NARROWED 2026-08-28, in one direction only, and not weakened.
+    //
+    // English GROWS whenever a screenful of hard-coded copy is extracted, and
+    // until four translators catch up this locale is legitimately behind. The
+    // product is correct throughout that window: `translate()` falls back to
+    // the English string. A test that goes red on a correct product is a test
+    // somebody deletes, and deleting THIS one is how the catalogue rots.
+    //
+    // So the outstanding keys are named in `pending-translations.ts` and
+    // `translation-gap.test.ts` asserts the REAL gap equals that list EXACTLY,
+    // in BOTH directions: an undeclared new key is red, and a declared key
+    // that has since been translated is also red. What this assertion still
+    // catches, and nothing else does, is the third case: a key that is neither
+    // translated NOR declared pending.
+    const expected = Object.keys(english)
+      .filter((key) => !PENDING_TRANSLATION[ns].includes(key))
+      .sort();
+    expect(Object.keys(hindi).sort()).toEqual(expected);
   });
 });
 
