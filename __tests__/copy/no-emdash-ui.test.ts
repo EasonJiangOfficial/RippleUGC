@@ -152,6 +152,17 @@ function copyViolations(rel: string): string[] {
     }
   };
 
+  /**
+   * A TRANSLATION CATALOGUE IS ALL COPY. `lib/i18n/en/**` holds nothing but
+   * namespace objects whose every value is a sentence a user reads, so there
+   * is no key or prop allowlist to apply and no false-positive class to dodge:
+   * scan every string literal in the file and stop. See CATALOGUE_FILES.
+   */
+  if (rel.startsWith("lib/i18n/en/")) {
+    recordLiterals(sf);
+    return found;
+  }
+
   const visit = (node: ts.Node) => {
     if (ts.isJsxText(node)) record(node);
 
@@ -249,7 +260,28 @@ function importedLibModules(files: readonly string[]): string[] {
 
 const FILES = [...collect(join(ROOT, "app")), ...collect(join(ROOT, "components"))];
 const LIB_FILES = importedLibModules(FILES);
-const ALL_FILES = [...FILES, ...LIB_FILES];
+
+/**
+ * ═══ THE TRANSLATION CATALOGUES (2026-08-27) ═══════════════════════════════
+ * `lib/i18n/en/**` is where the editor surface's copy MOVES TO as it is
+ * extracted for translation. That move takes every one of those strings OUT of
+ * this guard's reach in two ways at once, which is exactly the kind of silent
+ * coverage loss the docblock above is written against:
+ *
+ *   · they stop being JSX text, so the AST visitor no longer sees them;
+ *   · `importedLibModules` follows only a DIRECT `@/lib/x` import from an
+ *     app/components file, and a namespace file is reached transitively
+ *     (`@/lib/i18n/useEditorLocale` → `./catalogue` → `./en` → `./jobs`), so
+ *     the one-hop walk never lands on it either.
+ *
+ * A catalogue needs no key allowlist and no prop allowlist: EVERY string value
+ * in one is, by construction, a sentence a user reads. That makes it the
+ * strictest and simplest file class this guard has. Scanned in full.
+ */
+const CATALOGUE_DIR = join(ROOT, "lib", "i18n", "en");
+const CATALOGUE_FILES = existsSync(CATALOGUE_DIR) ? collect(CATALOGUE_DIR) : [];
+
+const ALL_FILES = [...FILES, ...LIB_FILES, ...CATALOGUE_FILES];
 
 describe("user-facing copy contains no em dashes", () => {
   it("found source files to check (guards the walk)", () => {
