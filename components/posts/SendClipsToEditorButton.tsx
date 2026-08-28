@@ -20,6 +20,7 @@ import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
 import { EDITOR_DELIVERY_PROMISE } from "@/lib/editor/windows";
 import { useHasEditAssets } from "@/components/posts/ClipsHandoffPanel";
 import { canSendClipsToEditor } from "@/lib/posts/editor-hold";
+import { useAwaitingEditorRefresh } from "@/components/posts/use-awaiting-editor";
 
 import {
   credits,
@@ -77,6 +78,14 @@ export function SendClipsToEditorButton({
   // first case, which is the whole planner slide-out.
   const panelHasAssets = useHasEditAssets();
   const toast = useToast();
+  /**
+   * ⛳ THE ENCLOSING CARD'S RE-READ. This control is passed into
+   * `RawClipsArea` (and the Plan step's `UploadArea`) as CHILDREN, so it can
+   * never reach that card's `useAwaitingEditor` state by prop. A no-op where
+   * there is no card — the planner table row has none. See
+   * components/posts/use-awaiting-editor.ts.
+   */
+  const refreshAwaiting = useAwaitingEditorRefresh();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /**
@@ -191,6 +200,13 @@ export function SendClipsToEditorButton({
         creativePhase?: string;
         editorState?: string;
         footageApprovedAt?: string | null;
+        /**
+         * The pool rail's answer: this press reused an EXISTING live request
+         * rather than raising one (the deterministic `clientKey` collapsing a
+         * genuine double press). Nothing was charged and nothing was created,
+         * so it must not be reported as a fresh send.
+         */
+        duplicate?: boolean;
       };
       if (!res.ok) {
         setError(
@@ -218,9 +234,30 @@ export function SendClipsToEditorButton({
       // against. A second hand-written "back in 24 hours" here is how a promise
       // outlives the timeout behind it, and this repo has already shipped that
       // exact drift once (72h enforced, 24h promised, for a week).
-      toast.success(
-        `${sentTo ? `Clips sent to ${sentTo}.` : "Clips sent to your editor."} ${EDITOR_DELIVERY_PROMISE}`,
-      );
+      //
+      // ⚠️ A PRESS THAT CHANGED NOTHING IS NOT A SEND. `duplicate` means the
+      // server matched an EXISTING live request and charged nothing, so
+      // "Clips sent" would be the second telling of a story that happened
+      // once. It is still not an ERROR — the job really is with the editors,
+      // which is a different sentence, not a red one.
+      if (data.duplicate) {
+        toast.info(
+          sentTo
+            ? `These clips are already with ${sentTo}.`
+            : "These clips are already with your editor.",
+        );
+      } else {
+        toast.success(
+          `${sentTo ? `Clips sent to ${sentTo}.` : "Clips sent to your editor."} ${EDITOR_DELIVERY_PROMISE}`,
+        );
+      }
+      // ⛳ RE-READ THE JOB, LAST. The section this button sits in decides
+      // between "upload your clips" and "awaiting final video" from server
+      // state, and until this line nothing told it to look again: the owner
+      // could press send over and over because the uploader and the button
+      // simply stayed there. It runs on the duplicate arm too — that arm means
+      // a job IS out, which is precisely the state the card must show.
+      refreshAwaiting();
     } catch {
       setError("Network error. Try again.");
     } finally {
@@ -237,6 +274,7 @@ export function SendClipsToEditorButton({
     onUpdated,
     pending,
     postId,
+    refreshAwaiting,
     toast,
     videoIdToAttach,
   ]);

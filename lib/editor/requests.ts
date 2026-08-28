@@ -552,7 +552,7 @@ export type CreateEditRequestResult =
   | { ok: true; editRequestId: string; creditsCharged: number; duplicate: boolean }
   | {
       ok: false;
-      status: 400 | 402 | 403;
+      status: 400 | 402 | 403 | 409;
       /** NO_REFERENCE_VIDEO — Q12.3's server-side precondition.
        *  PLAN_NOT_ELIGIBLE — LITE/FREE/ADMIN (and expired trials).
        *  TRIAL_EDIT_LIMIT — the free trial's SUBSIDISED edits are spent. A
@@ -573,6 +573,13 @@ export type CreateEditRequestResult =
         | "DISCORD_NOT_JOINED"
         /** `autoEdit: true` with an empty ingredient bundle (owner, 2026-08-08). */
         | "AUTO_EDIT_WITHOUT_MATERIAL"
+        /**
+         * The `clientKey` resolves to a request of THIS creator's that is no
+         * longer live (DELIVERED, or CANCELLED where the caller did not mint a
+         * fresh key). Reporting that as a duplicate is what made a press that
+         * changed nothing render as "sent" — see `resolveClientKeyCollision`.
+         */
+        | "REQUEST_ALREADY_FINISHED"
         | "PLAN_NOT_ELIGIBLE"
         | "TRIAL_EDIT_LIMIT"
         | "INSUFFICIENT_CREDITS"
@@ -606,6 +613,83 @@ export type CreateEditRequestResult =
  * `clientKey`, that id is DETERMINISTIC for (creator, key) so a double-click
  * reuses the same debit key and cannot charge 4 credits twice.
  */
+/**
+ * The two statuses that mean "this request is still out with the editors".
+ * Deliberately the same pair `components/posts/use-awaiting-editor.ts` calls
+ * LIVE: the server's idea of "your job is in flight" and the card the creator
+ * is looking at must not be able to disagree.
+ */
+const LIVE_EDIT_REQUEST_STATUSES: ReadonlySet<string> = new Set([
+  EDIT_REQUEST_STATUS.AVAILABLE,
+  EDIT_REQUEST_STATUS.CLAIMED,
+]);
+
+/**
+ * ═══ A `clientKey` COLLISION IS ONLY A DUPLICATE WHILE THE REQUEST IS LIVE ══
+ *
+ * `editRequestIdFromClientKey` is a HASH, so a key that has been used once
+ * resolves to that same row FOREVER. The duplicate short-circuit below then
+ * answered `ok: true, duplicate: true` no matter what had since happened to it,
+ * and that is how a real creator was told "Clips sent to Ripple editors" four
+ * times over a request that had already been DELIVERED hours earlier: no row
+ * was created, no credits moved, and the client saw `res.ok` and toasted.
+ *
+ * A response that changed nothing must never render as success. So:
+ *
+ *   · AVAILABLE / CLAIMED — a genuine double press (two tabs, a retry, two
+ *     clicks a frame apart). ONE request and ONE 4-credit debit, reported as a
+ *     duplicate exactly as before. That property is the whole reason the
+ *     deterministic key exists and it is UNCHANGED.
+ *   · DELIVERED / CANCELLED — the key points at finished work. REFUSE, with the
+ *     sentence that names the next real action, and let the caller's UI show it.
+ *
+ * ⚠️ WHY DELIVERED IS A REFUSAL AND NOT A FRESH KEY. A delivered cut already
+ * has a way back to the editor: `requestEditRevision` (DELIVERED → CLAIMED,
+ * below) returns it to the SAME editor with the creator's feedback, inside the
+ * request they already paid 4 credits for. Opening a new key would charge a
+ * SECOND 4 credits for the re-cut the revision loop does for free, on a press
+ * the creator makes believing nothing happened. Refusing is reversible; a
+ * surprise debit is not.
+ *
+ * ponytail: if paid re-cuts of a finished post are ever wanted, the smaller
+ * change is to advance the pool branch's key on DELIVERED the way it already
+ * advances on CANCELLED (app/api/posts/[id]/route.ts) — the charge then falls
+ * out of the normal create path. That is a pricing decision, not this one.
+ *
+ * Returns `null` when the row belongs to a DIFFERENT creator, which is not a
+ * collision this creator may be told anything about.
+ */
+function resolveClientKeyCollision(
+  existing: {
+    readonly id: string;
+    readonly creatorUserId: string;
+    readonly creditsCharged: number;
+    readonly status: string;
+  } | null,
+  creatorUserId: string,
+): CreateEditRequestResult | null {
+  if (!existing || existing.creatorUserId !== creatorUserId) return null;
+  if (LIVE_EDIT_REQUEST_STATUSES.has(existing.status)) {
+    return {
+      ok: true,
+      editRequestId: existing.id,
+      creditsCharged: existing.creditsCharged,
+      duplicate: true,
+    };
+  }
+  return {
+    ok: false,
+    // 409, not 400: nothing about the request is malformed and retrying it
+    // unchanged will never work. It conflicts with work that already exists.
+    status: 409,
+    reason: "REQUEST_ALREADY_FINISHED",
+    message:
+      existing.status === EDIT_REQUEST_STATUS.DELIVERED
+        ? "These clips have already been edited and the cut is back. Ask for changes on the delivered video instead of sending them again."
+        : "That edit request is closed. Start a new one to send these clips again.",
+  };
+}
+
 export async function createEditRequest(
   input: CreateEditRequestInput,
 ): Promise<CreateEditRequestResult> {
@@ -724,16 +808,15 @@ export async function createEditRequest(
   if (clientKey) {
     const existing = await prisma.editRequest.findUnique({
       where: { id: editRequestId },
-      select: { id: true, creatorUserId: true, creditsCharged: true },
+      select: {
+        id: true,
+        creatorUserId: true,
+        creditsCharged: true,
+        status: true,
+      },
     });
-    if (existing && existing.creatorUserId === input.creatorUserId) {
-      return {
-        ok: true,
-        editRequestId: existing.id,
-        creditsCharged: existing.creditsCharged,
-        duplicate: true,
-      };
-    }
+    const collision = resolveClientKeyCollision(existing, input.creatorUserId);
+    if (collision) return collision;
   }
 
   const outcome = await prisma.$transaction<CreateEditRequestResult>(
@@ -773,16 +856,21 @@ export async function createEditRequest(
       if (clientKey) {
         const existing = await tx.editRequest.findUnique({
           where: { id: editRequestId },
-          select: { id: true, creatorUserId: true, creditsCharged: true },
+          select: {
+            id: true,
+            creatorUserId: true,
+            creditsCharged: true,
+            status: true,
+          },
         });
-        if (existing && existing.creatorUserId === input.creatorUserId) {
-          return {
-            ok: true as const,
-            editRequestId: existing.id,
-            creditsCharged: existing.creditsCharged,
-            duplicate: true,
-          };
-        }
+        // Returning COMMITS (see the note above), and that is safe on both
+        // arms: the only statement so far is the advisory lock, and neither a
+        // duplicate nor a refusal has written anything to commit.
+        const collision = resolveClientKeyCollision(
+          existing,
+          input.creatorUserId,
+        );
+        if (collision) return collision;
       }
       const creator = await tx.user.findUnique({
         where: { id: input.creatorUserId },
@@ -892,16 +980,24 @@ export async function createEditRequest(
         if (clientKey && code === "P2002") {
           const raced = await tx.editRequest.findUnique({
             where: { id: editRequestId },
-            select: { id: true, creatorUserId: true, creditsCharged: true },
+            select: {
+              id: true,
+              creatorUserId: true,
+              creditsCharged: true,
+              status: true,
+            },
           });
-          if (raced && raced.creatorUserId === input.creatorUserId) {
-            return {
-              ok: true as const,
-              editRequestId: raced.id,
-              creditsCharged: raced.creditsCharged,
-              duplicate: true,
-            };
-          }
+          const collision = resolveClientKeyCollision(
+            raced,
+            input.creatorUserId,
+          );
+          // ⚠️ ONLY THE LIVE ARM MAY RETURN FROM HERE. A return COMMITS, and
+          // the debit is four statements up: answering a REFUSAL at this point
+          // would take the creator's 4 credits and create nothing. A row that
+          // lost this race was created moments ago and is therefore AVAILABLE,
+          // so the refusal arm is unreachable in practice; falling through to
+          // `throw err` rolls the debit back if it ever is reached.
+          if (collision && collision.ok) return collision;
         }
         throw err;
       }

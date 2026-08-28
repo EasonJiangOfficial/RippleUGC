@@ -970,4 +970,74 @@ describe("clientKey submit idempotency — same key must not double-charge", () 
     expect(debitTotal()).toBe(8);
   });
 
+  // ═════════════════════════════════════════════════════════════════════════
+  // A DUPLICATE OF A **FINISHED** REQUEST IS NOT A SUCCESS.
+  //
+  // The key is a HASH, so it resolves to the same row forever. Until this was
+  // fixed the short-circuit above answered `ok: true, duplicate: true` whatever
+  // had since happened to that row — which is how a real creator was told
+  // "Clips sent to Ripple editors" over and over on a post whose request had
+  // been DELIVERED hours earlier, while the database gained no row and no
+  // debit. A response that changed nothing must never render as sent.
+  // ═════════════════════════════════════════════════════════════════════════
+  function setStatus(id: string, status: string) {
+    const row = fake.editRequests.get(id);
+    if (!row) throw new Error(`no such request ${id}`);
+    row.status = status;
+  }
+
+  it("REFUSES a repeat press whose key resolves to a DELIVERED request", async () => {
+    await seedFundedCreator();
+    const first = await submitRequest({ clientKey: "post-handoff:p1" });
+    expect(first.ok).toBe(true);
+    if (!first.ok) throw new Error("unreachable");
+    setStatus(first.editRequestId, "DELIVERED");
+
+    const again = await submitRequest({ clientKey: "post-handoff:p1" });
+
+    // Not `ok`, so no client can render it as a send.
+    expect(again.ok).toBe(false);
+    if (again.ok) throw new Error("unreachable");
+    expect(again.reason).toBe("REQUEST_ALREADY_FINISHED");
+    expect(again.status).toBe(409);
+    // It names the next real action instead of restating the price.
+    expect(again.message).toMatch(/already been edited/i);
+    // And it stayed a refusal all the way down: nothing created, nothing taken.
+    expect(fake.editRequests.size).toBe(1);
+    expect(debitTotal()).toBe(4);
+  });
+
+  it("REFUSES one whose key resolves to a CANCELLED request", async () => {
+    await seedFundedCreator();
+    const first = await submitRequest({ clientKey: "k-cancelled" });
+    expect(first.ok).toBe(true);
+    if (!first.ok) throw new Error("unreachable");
+    setStatus(first.editRequestId, "CANCELLED");
+
+    const again = await submitRequest({ clientKey: "k-cancelled" });
+    expect(again.ok).toBe(false);
+    if (again.ok) throw new Error("unreachable");
+    expect(again.reason).toBe("REQUEST_ALREADY_FINISHED");
+    expect(fake.editRequests.size).toBe(1);
+    expect(debitTotal()).toBe(4);
+  });
+
+  // ⛳ THE PROPERTY THE DETERMINISTIC KEY EXISTS FOR, RESTATED AGAINST THE NEW
+  // RULE. A CLAIMED job is LIVE, so a second press is still one request and
+  // still one debit — the refusal above must never widen onto this.
+  it("a CLAIMED request is still a duplicate, not a refusal", async () => {
+    await seedFundedCreator();
+    const first = await submitRequest({ clientKey: "k-live-claimed" });
+    expect(first.ok).toBe(true);
+    if (!first.ok) throw new Error("unreachable");
+    setStatus(first.editRequestId, "CLAIMED");
+
+    const again = await submitRequest({ clientKey: "k-live-claimed" });
+    expect(again.ok).toBe(true);
+    if (!again.ok) throw new Error("unreachable");
+    expect(again.duplicate).toBe(true);
+    expect(again.editRequestId).toBe(first.editRequestId);
+    expect(fake.editRequests.size).toBe(1);
+    expect(debitTotal()).toBe(4);
+  });
 });

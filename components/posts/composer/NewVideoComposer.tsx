@@ -144,7 +144,10 @@ import { Toggle } from "@/components/ui/Toggle";
 import { ClipsHandoffPanel } from "@/components/posts/ClipsHandoffPanel";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
 import { AwaitingFinalVideoCard } from "@/components/posts/AwaitingFinalVideoCard";
-import { useAwaitingEditor } from "@/components/posts/use-awaiting-editor";
+import {
+  AwaitingEditorRefreshProvider,
+  useAwaitingEditor,
+} from "@/components/posts/use-awaiting-editor";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
 import {
   canSeeAutoEditingUi,
@@ -3834,13 +3837,21 @@ export function NewVideoComposer({
                   it: the assets ARE the hand-off now, so there is no one video
                   id to pin onto the post first. */}
               <ClipsHandoffPanel postId={postId} ensurePostId={ensureDraft}>
-                <SendClipsToEditorButton
-                  postId={postId}
-                  ensurePostId={ensureDraft}
-                  creativePhase="NOT_STARTED"
-                  hasVideo={false}
-                  size="panel"
-                />
+                {/* ⛳ THE SEND CONTROL'S WAY BACK TO `clipsEditing`. This step
+                    frames its own UploadArea rather than mounting
+                    `RawClipsArea`, so it has to hand `refresh` down itself or
+                    this surface alone would keep the send button up after a
+                    successful send while the slide-out flipped correctly. Same
+                    provider, same hook, so the two flows cannot drift. */}
+                <AwaitingEditorRefreshProvider value={clipsEditing.refresh}>
+                  <SendClipsToEditorButton
+                    postId={postId}
+                    ensurePostId={ensureDraft}
+                    creativePhase="NOT_STARTED"
+                    hasVideo={false}
+                    size="panel"
+                  />
+                </AwaitingEditorRefreshProvider>
               </ClipsHandoffPanel>
             </UploadArea>
           )}

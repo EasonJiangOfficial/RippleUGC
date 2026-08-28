@@ -1825,6 +1825,23 @@ async function patchHandler(
         // the four-value lifecycle — the DTO's WITHDRAWN / TIMED_OUT_* are all
         // `status = CANCELLED` with different `cancelReason`s, so counting the
         // status covers every way a job ends without a delivery.
+        //
+        // ⚠️ AND `DELIVERED` IS NOT ONE OF THEM, DELIBERATELY. The count above
+        // reasons carefully about CANCELLED and MISSED the other terminal
+        // shape: a DELIVERED request leaves the count at zero, so the key kept
+        // resolving to the FINISHED request and `createEditRequest` kept
+        // answering `duplicate: true` — a "success" that created nothing and
+        // charged nothing, which the client rendered as "Clips sent to Ripple
+        // editors". Verified on the owner's own row: one EditRequest, status
+        // DELIVERED, 4 credits, and a success toast on every later press.
+        //
+        // It is NOT fixed by counting DELIVERED here. A fresh key would open a
+        // SECOND 4-credit request for a re-cut that `requestEditRevision`
+        // already does inside the one the creator paid for. The ruling is that
+        // a delivered post is REFUSED, and it lives at the choke point every
+        // door goes through — `resolveClientKeyCollision` in lib/editor/requests.ts
+        // returns 409 REQUEST_ALREADY_FINISHED, which this branch forwards
+        // through `created.status` below with no extra query here.
         const spentAttempts = await prisma.editRequest.count({
           where: {
             creatorUserId: userId!,

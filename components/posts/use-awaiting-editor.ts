@@ -42,7 +42,7 @@
  * second press reuses one debit. This hook removes the control; it is not what
  * protects the money.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { CreatorRequestDto } from "@/components/editing/edit-request-dto";
 import { isOutAtEditor } from "@/lib/posts/editor-hold";
 import { shortDate } from "@/lib/editor/creator-request-state-meta";
@@ -61,6 +61,24 @@ const LIVE_REQUEST_STATES: ReadonlySet<string> = new Set([
   "CLAIMED",
 ]);
 
+/**
+ * The pool request came back and the creator has not accepted or rejected the
+ * cut yet. NOT "awaiting" (the video has arrived) and NOT "nothing happened"
+ * (a job ran and 4 credits were spent), which is why it is its own answer.
+ *
+ * ⚠️ IT IS THE STATE THE OWNER WAS STANDING IN. Their post's request was
+ * DELIVERED, so `isAwaitingEditor` said false, the raw-clips section drew its
+ * uploader and its send button again, and every further press hashed to the
+ * same finished request and was reported as a success that charged nothing and
+ * created nothing. The server refuses that press now
+ * (`REQUEST_ALREADY_FINISHED`); this is the half that stops OFFERING it.
+ */
+export function isFinishedByEditor(
+  request: Pick<CreatorRequestDto, "state"> | null,
+): boolean {
+  return request?.state === "DELIVERED";
+}
+
 /** Pure, so the rule is testable without a fetch, a session or a database. */
 export function isAwaitingEditor(
   post: AwaitingPostRow | null,
@@ -74,6 +92,13 @@ export interface AwaitingEditorState {
   /** Still resolving. Callers render nothing rather than flashing a control. */
   readonly loading: boolean;
   readonly awaiting: boolean;
+  /**
+   * The editor's cut is BACK and undecided. A surface that offers "send these
+   * clips" must not render at all in this state: the job is finished, the
+   * server refuses a second one, and the accept-or-reject decision lives in the
+   * final-video section. See {@link isFinishedByEditor}.
+   */
+  readonly finished: boolean;
   /** Has somebody picked it up? A named hand-off is claimed by definition. */
   readonly claimed: boolean;
   readonly destinationName: string | null;
@@ -94,6 +119,38 @@ export interface AwaitingEditorState {
    * `hasFinalVideo`). `null` while loading and on an unreadable read.
    */
   readonly post: AwaitingPostRow | null;
+}
+
+/**
+ * ═══ HOW A SEND GETS BACK TO THE CARD THAT HAS TO CHANGE ═══════════════════
+ *
+ * The state above lives in the CARD (`RawClipsArea`, the composer's clips
+ * step). The send control lives OUTSIDE it: both surfaces pass
+ * `SendClipsToEditorButton` in as `children`, so a successful send had no path
+ * back to `refresh()` and nothing re-read. The section kept showing the
+ * uploader and the send button until the creator reloaded the page by hand,
+ * which is exactly the "I can hit send clips to editor multiple times" the
+ * owner reported a second time after the first fix.
+ *
+ * ⚠️ IT IS A CONTEXT RATHER THAN A PROP BECAUSE THE TWO SURFACES ARE SHAPED
+ * DIFFERENTLY. `RawClipsArea` owns its own hook and its own children; the Plan
+ * flow frames its own `UploadArea` and holds the hook several hundred lines up
+ * in `NewVideoComposer`. A prop would have to be threaded by hand through both,
+ * and the surface that got missed is the one the owner would find. A provider
+ * either side of the button covers both with the same three lines, and the
+ * default no-op means a caller that mounts the button with no card around it
+ * (the planner table row) still works untouched.
+ */
+const AwaitingEditorRefreshContext = createContext<(() => void) | null>(null);
+
+export const AwaitingEditorRefreshProvider = AwaitingEditorRefreshContext.Provider;
+
+/** No-op when there is no card to re-read. Module scope: a stable identity. */
+const NO_REFRESH = () => {};
+
+/** The enclosing card's `refresh`, for a control that just mutated the job. */
+export function useAwaitingEditorRefresh(): () => void {
+  return useContext(AwaitingEditorRefreshContext) ?? NO_REFRESH;
 }
 
 export function useAwaitingEditor(
@@ -182,6 +239,7 @@ export function useAwaitingEditor(
   return {
     loading,
     awaiting,
+    finished: isFinishedByEditor(request),
     claimed,
     destinationName: request
       ? (request.editor?.name ?? RIPPLE_POOL_LABEL)

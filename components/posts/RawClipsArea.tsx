@@ -66,7 +66,10 @@ import {
 } from "@/lib/editor/send-clips-copy";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
 import { isOutAtEditor, hasUnacceptedEdit } from "@/lib/posts/editor-hold";
-import { useAwaitingEditor } from "@/components/posts/use-awaiting-editor";
+import {
+  AwaitingEditorRefreshProvider,
+  useAwaitingEditor,
+} from "@/components/posts/use-awaiting-editor";
 
 /** The three ScheduledPost columns that decide whether editing is finished. */
 export interface FinalVideoRow {
@@ -152,6 +155,27 @@ export function RawClipsArea({
   // The post is finished with editing, or we do not know yet.
   if (postId !== undefined && finalVideo !== false) return null;
 
+  // ── THE CUT IS BACK AND UNDECIDED ─────────────────────────────────────────
+  //
+  // Owner, 2026-08-27: they pressed send on a post whose pool request was
+  // already DELIVERED and were told "Clips sent to Ripple editors" every time,
+  // while the database gained no request and no charge. Their post reached
+  // here because `hasFinalVideo` deliberately KEEPS this block on an
+  // unaccepted cut (reason 3 in the docblock above) — a rule written for the
+  // NAMED rail, where there is no `EditRequest` at all.
+  //
+  // It does not survive contact with the pool rail: a DELIVERED request means
+  // the job ran, 4 credits were spent, and the only thing left to do with this
+  // post is accept or reject the cut — which is the FINAL VIDEO section, right
+  // below this one. An uploader and a send button here are an offer to start
+  // work that has already been done and that the server now refuses
+  // (`REQUEST_ALREADY_FINISHED`).
+  //
+  // This NARROWS the 2026-08-20 rule on a fact that rule never had, rather
+  // than reversing it: the named rail has no request, so `finished` is false
+  // there and its block still stays exactly as ruled.
+  if (editing.finished) return null;
+
   // THE WHOLE SECTION, REPLACED. Not the heading plus a notice under a live
   // drop zone: the heading names an upload that is no longer the thing to do.
   //
@@ -174,7 +198,13 @@ export function RawClipsArea({
     );
   }
 
+  // THE SEND CONTROL IS `children`, SO IT NEEDS A WAY BACK IN. Wrapping the
+  // section hands `refresh` to whatever the caller put inside it, and this
+  // component's next render then takes the `editing.awaiting` branch above
+  // instead of drawing another uploader over a job that has left. Without it
+  // nothing re-reads until a manual reload — see use-awaiting-editor.ts.
   return (
+    <AwaitingEditorRefreshProvider value={editing.refresh}>
     <section
       data-testid="raw-clips-area"
       className="mt-3 rounded-md border border-themed p-3"
@@ -206,5 +236,6 @@ export function RawClipsArea({
         </ClipsHandoffPanel>
       )}
     </section>
+    </AwaitingEditorRefreshProvider>
   );
 }
