@@ -38,6 +38,19 @@ export interface BatchResultsProps {
    * summary arithmetic is the same either way, so only the sentence forks.
    */
   readonly handsOff: boolean;
+  /**
+   * WHO it was handed to, when that is not the creator's own editor — today,
+   * `RIPPLE_POOL_LABEL`. `batchHandoffSummaryLine` says "your editor", which
+   * is a plain lie on the pool rail: those clips went to Ripple's editors and
+   * were paid for.
+   *
+   * ponytail: a substitution on the ONE sentence that names a destination,
+   * rather than a second copy of the summary arithmetic. If that sentence is
+   * ever reworded, this no-ops and the line degrades to "your editor" — the
+   * behaviour before the pool rail existed — instead of breaking. Give
+   * `batchHandoffSummaryLine` a name parameter if a third destination appears.
+   */
+  readonly destinationName?: string | null;
   /** Re-runs ONLY `retryableHandoffRefs(outcomes)`. */
   readonly onRetry: () => void;
   readonly onDone: () => void;
@@ -48,14 +61,19 @@ export function BatchResults({
   outcomes,
   labels,
   handsOff,
+  destinationName,
   onRetry,
   onDone,
   retrying,
 }: BatchResultsProps) {
   const summary = summarizeBatchHandoff(outcomes);
   const retryable = retryableHandoffRefs(outcomes);
+  const named = (text: string) =>
+    destinationName?.trim()
+      ? text.replace("your editor", destinationName.trim())
+      : text;
   const line = handsOff
-    ? batchHandoffSummaryLine(summary)
+    ? named(batchHandoffSummaryLine(summary))
     : summary.total === 0
       ? "Nothing to send."
       : summary.created === summary.total
