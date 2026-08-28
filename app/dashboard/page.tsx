@@ -1001,20 +1001,18 @@ export default function DashboardPage() {
                card on a new creator's dashboard into 300px of void, which is
                the opposite of "one focal point per screen" — the focal point
                was the hole. An empty card should be short. */
-            <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
-              <Folders className="h-6 w-6 text-themed-dim" aria-hidden="true" />
-              <p className="text-body-sm font-medium text-themed">
-                No UGC deal data yet
-              </p>
-              <p className="max-w-xs text-caption leading-relaxed text-themed-muted">
-                Views land here once a UGC deal of yours has published posts.
-              </p>
-              <Link href="/campaigns" className="mt-1">
-                <Button variant="primary" size="sm">
-                  Create a UGC deal
-                </Button>
-              </Link>
-            </div>
+            /* ⚠️ ONE QUIET LINE. Owner, 2026-08-28: *"what is this get rid of
+               this"* — about the PROMO this used to be: an icon, a heading, a
+               sentence and a filled "Create a UGC deal" button, stacked in the
+               middle of the dashboard's widest card.
+               A dashboard reports what happened. A card with nothing to report
+               says so in one line; it does not advertise. The creator reaches
+               UGC Deals from the nav and from onboarding, so nothing is lost.
+               The CARD itself stays — removing it entirely made the owner ask
+               where the graph had gone, which is the other failure mode. */
+            <p className="py-6 text-center text-body-sm text-themed-muted">
+              Views land here once a UGC deal of yours has published posts.
+            </p>
           )}
         </Card>
       </motion.div>

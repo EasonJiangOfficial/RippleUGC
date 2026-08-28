@@ -17,11 +17,23 @@ afterEach(cleanup);
 const Icon = (props: SVGProps<SVGSVGElement>) => <svg data-testid="icon" {...props} />;
 
 describe("PageHeader", () => {
-  it("renders the title as a real level-1 heading at the spec's page-title size", () => {
+  it("renders the title as a real level-1 heading at the PAGE-TITLE size, not a display size", () => {
     render(<PageHeader title="Settings" />);
     const h1 = screen.getByRole("heading", { level: 1 });
     expect(h1.textContent).toBe("Settings");
-    expect(h1.className).toContain("text-heading-1");
+    // ⚠️ RE-EXPRESSED 2026-08-28. This asserted `text-heading-1`, which
+    // app/globals.css defines as 48px at weight 700 — and that file's own type
+    // scale classes it as a DISPLAY role, one of only three allowed past the
+    // 590 weight ceiling BECAUSE they are 40px and up. A page title is the top
+    // of a working screen, not a display moment, so every one of this
+    // primitive's consumers shouted. Owner, looking at /roadmap: *"On this page
+    // why is there a huge-ass bold font?"*
+    //
+    // 32/400 is also what the already-shipped screens use (/pricing/decide
+    // hand-rolls exactly that), so this moves the primitive TO the de-facto
+    // standard rather than inventing another size.
+    expect(h1.className).toContain("text-heading-2");
+    expect(h1.className).not.toContain("text-heading-1");
   });
 
   it("accepts a ReactNode title, so a page can emphasise one word", () => {

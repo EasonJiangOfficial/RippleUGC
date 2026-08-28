@@ -47,9 +47,28 @@ export function PageHeader({
   return (
     <header className={cn("flex flex-wrap items-start justify-between gap-4", className)}>
       <div className="min-w-0">
-        <h1 className="flex items-center gap-2.5 text-heading-1 text-themed">
+        {/* ⚠️ `text-heading-2` (32px / 400), NOT `text-heading-1`.
+            Owner, 2026-08-28, looking at /roadmap: *"On this page why is there
+            a huge-ass bold font?"*
+
+            `.text-heading-1` is 48px at weight 700 — and app/globals.css's own
+            type-scale comment classes it as a DISPLAY role, one of the three
+            allowed past the 590 weight ceiling *because* they are 40px and up.
+            A page title is not a display moment; it is the top of a working
+            screen. Using the display role as the standard page header made
+            every one of this primitive's ~29 consumers shout.
+
+            It also made the app incoherent in the other direction: /dashboard
+            hand-rolls its own `<h1>` at `text-heading-3` (24px), and
+            /pricing/decide at 32px/400 — so page titles ranged 24px to 48px
+            across the product. 32/400 is the middle one and the one the
+            already-shipped screens use, so this moves the primitive TO the
+            de-facto standard rather than inventing a ninth size.
+
+            The icon drops 28px -> 24px to stay proportionate to 32px type. */}
+        <h1 className="flex items-center gap-2.5 text-heading-2 text-themed">
           {Icon && (
-            <Icon className="h-7 w-7 shrink-0 text-[var(--color-primary)]" aria-hidden="true" />
+            <Icon className="h-6 w-6 shrink-0 text-[var(--color-primary)]" aria-hidden="true" />
           )}
           <span className="min-w-0">{title}</span>
         </h1>
