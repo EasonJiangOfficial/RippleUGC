@@ -195,23 +195,6 @@ export const CREATOR_SELF_SCOPED_API_ROUTES = [
   "/api/creator/referrals/link",
   "/api/creator/referrals/withdraw",
 
-  // ── Discord IDENTITY LINK — the per-user link surfaced by the Discord card on
-  //    /settings. Session-self-scoped end to end: GET/DELETE /api/discord/link
-  //    key on `requireSession().userId` and read no id from the request; the
-  //    OAuth start mints a signed state bound to that same session user, and the
-  //    callback REQUIRES state.userId === session.userId before writing
-  //    `where: { id: userId }`. Nothing here is brand/org authority.
-  //
-  //    Unlisted, a flagged editor/VA on /settings (a creator PAGE) rendered the
-  //    Discord card and then got a middleware 403 on its status read, so the card
-  //    showed "We could not read your Discord connection just now" instead of a
-  //    Connect button — and pressing Connect would have 403'd too. The three
-  //    routes go in together; opening only the status read would fix the message
-  //    and leave the button dead.
-  "/api/discord/link",
-  "/api/oauth/discord/link",
-  "/api/oauth/discord/link/callback",
-
   // ── /api/drive — folders; requireProUser (session plan gate), userId-scoped ──
   "/api/drive/folders",
 
