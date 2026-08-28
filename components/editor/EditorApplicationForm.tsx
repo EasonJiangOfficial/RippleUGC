@@ -81,7 +81,7 @@ function Question({
         </span>
         <label
           htmlFor={htmlFor}
-          className="flex-1 text-left text-sm font-medium text-themed"
+          className="flex-1 text-start text-sm font-medium text-themed"
         >
           {label}
         </label>
@@ -125,7 +125,7 @@ function Select({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className={cn(
-          "glass-input h-11 w-full appearance-none px-3 pr-9 text-sm",
+          "glass-input h-11 w-full appearance-none px-3 pe-9 text-sm",
           invalid &&
             "border-[color-mix(in_srgb,var(--color-danger)_60%,transparent)]",
         )}
@@ -135,7 +135,7 @@ function Select({
       <ChevronDown
         size={16}
         aria-hidden
-        className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-themed-muted"
+        className="pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 text-themed-muted"
       />
     </div>
   );
@@ -309,11 +309,19 @@ export function EditorApplicationForm({
                 <Link2
                   size={15}
                   aria-hidden
-                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-themed-muted"
+                  className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-themed-muted"
                 />
                 <input
                   type="url"
                   inputMode="url"
+                  // ⚠️ THE VALUE IS A URL, SO IT IS LTR IN EVERY LANGUAGE.
+                  // Without this the field inherits `dir="rtl"` from the page
+                  // and the bidi algorithm reorders the neutrals: the
+                  // placeholder `https://…` renders as `…//:https`, and a
+                  // pasted link reads back scrambled. Verified in a live
+                  // browser at 900px, Urdu locale. Same reasoning as the two
+                  // email fields (EditorPayoutDestinationCard, EditorManager).
+                  dir="ltr"
                   aria-label={`Portfolio link ${i + 1}`}
                   placeholder="https://…"
                   value={link}
@@ -324,7 +332,7 @@ export function EditorApplicationForm({
                     )
                   }
                   className={cn(
-                    "glass-input h-11 w-full pl-9 pr-3 text-sm",
+                    "glass-input h-11 w-full ps-9 pe-3 text-sm",
                     errors.portfolioUrls &&
                       "border-[color-mix(in_srgb,var(--color-danger)_60%,transparent)]",
                   )}
@@ -546,7 +554,7 @@ export function EditorApplicationForm({
           onChange={(e) => setNotes(e.target.value)}
           className="glass-input w-full resize-y px-3 py-2.5 text-sm"
         />
-        <p className="mt-1 text-right font-mono text-micro text-themed-dim">
+        <p className="mt-1 text-end font-mono text-micro text-themed-dim">
           {notes.length}/1000
         </p>
       </Question>

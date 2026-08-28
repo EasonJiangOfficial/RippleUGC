@@ -195,28 +195,82 @@ export function useEditorT<N extends NamespaceName>(
 /**
  * ⚠️ URDU IS RIGHT TO LEFT, AND NOBODY ASKED FOR THAT — IT JUST IS.
  *
- * This is the whole RTL mechanism: one wrapper whose `dir` comes off the
- * locale record. `dir` is an INHERITED HTML attribute, so every descendant
- * flips with it and no component below needs to know a thing. Tailwind's
- * logical properties (`ms-*`, `me-*`, `ps-*`, `text-start`) follow it for
- * free; the physical ones (`ml-*`, `left-*`) do not, which is why the phase-1
- * report calls out what is NOT covered.
+ * Two mechanisms, because one is not enough:
  *
- * ⛔ IT CANNOT BE `<html dir>`. That tag is rendered by app/layout.tsx, the
- * ROOT server layout, which has no idea whether the request is for /editor or
+ *  1. THE SUBTREE. `<div dir className="contents">` around the workspace.
+ *     `dir` is an INHERITED HTML attribute, so every descendant flips with it
+ *     and no component below needs to know a thing. Tailwind's logical
+ *     utilities (`ms-*`, `me-*`, `ps-*`, `pe-*`, `start-*`, `end-*`,
+ *     `text-start`, `border-s-*`) follow it for free. `display: contents`
+ *     means the wrapper adds no box of its own, so it cannot disturb the
+ *     shell's grid. It renders on the SERVER pass, so the first paint is
+ *     already the right way round.
+ *
+ *  2. THE DOCUMENT. `useEffect` below sets `dir`, `lang` and `.locale-ur` on
+ *     `<html>` while an editor page is mounted, and puts them back on unmount.
+ *
+ * ═══ WHY (2) EXISTS: PORTALS ═══════════════════════════════════════════════
+ * Anything rendered through a React PORTAL lands on `document.body`, OUTSIDE
+ * the subtree in (1), and so it never inherits that `dir`. That is not a
+ * corner case here — it is every modal (`components/ui/Modal.tsx`), every
+ * slide-out (`components/ui/SlideoutPanel.tsx`), and the whole Radix surface
+ * the editor screens are built from: `dialog`, `alert-dialog`, `sheet`,
+ * `popover`, `select`, `dropdown-menu`, `tooltip`, plus Sonner toasts. An
+ * editor reading Urdu would get a mirrored page and left-to-right dialogs.
+ *
+ * ⛔ THE ALTERNATIVE WAS `dir` ON EVERY PORTAL, AND IT WAS REJECTED. Radix
+ * takes `dir` on a per-primitive `<DirectionProvider>` and each of the two
+ * hand-rolled portals would need its own prop; that is ~12 components to
+ * change, plus a standing obligation on every portal added later — the exact
+ * shape of bug that returns quietly. One attribute on the document covers all
+ * of them, including ones not written yet.
+ *
+ * ⛔ AND IT IS STILL NOT `<html dir>` IN THE MARKUP. app/layout.tsx is the
+ * ROOT SERVER layout; it does not know whether the request is for /editor or
  * for a creator page, and must never flip the whole product because one editor
- * reads Urdu.
+ * reads Urdu. This is a CLIENT effect scoped to the /editor subtree: it exists
+ * only while an editor page is mounted and reverts the moment it is not, so
+ * the attribute is never left on a surface that did not ask for it.
  *
- * ⚠️ WHAT ESCAPES IT: anything rendered through a React PORTAL lands on
- * `document.body`, OUTSIDE this subtree, and stays left to right — modals,
- * toasts and popovers. Those need their own `dir`, per component, and none of
- * them is in phase 1's scope.
+ * ⚠️ THE CLEANUP RESTORES, IT DOES NOT CLEAR. It captures whatever `<html>`
+ * carried on the way in and writes exactly that back. Assuming `ltr`/`en`
+ * would be this same bug pointed the other way if the root layout ever starts
+ * localising itself.
  */
 export function EditorDirection({ children }: { children: ReactNode }) {
-  const { dir } = useEditorLocale();
+  const { dir, locale } = useEditorLocale();
+
+  useEffect(() => {
+    const html = document.documentElement;
+    const priorDir = html.getAttribute("dir");
+    const priorLang = html.getAttribute("lang");
+    const hadUrduFont = html.classList.contains(URDU_FONT_CLASS);
+
+    html.setAttribute("dir", dir);
+    html.setAttribute("lang", locale);
+    // The Nastaliq face and its leading (app/globals.css). Class, not the
+    // `dir` attribute: Urdu is the only one of the five that wants this face,
+    // and a future RTL locale would not necessarily want it either.
+    html.classList.toggle(URDU_FONT_CLASS, locale === "ur");
+
+    return () => {
+      if (priorDir === null) html.removeAttribute("dir");
+      else html.setAttribute("dir", priorDir);
+      if (priorLang === null) html.removeAttribute("lang");
+      else html.setAttribute("lang", priorLang);
+      html.classList.toggle(URDU_FONT_CLASS, hadUrduFont);
+    };
+  }, [dir, locale]);
+
   return (
     <div dir={dir} className="contents">
       {children}
     </div>
   );
 }
+
+/**
+ * The hook into `app/globals.css`. Exported so the guard test asserts the
+ * SAME string the stylesheet defines, rather than two copies drifting apart.
+ */
+export const URDU_FONT_CLASS = "locale-ur";

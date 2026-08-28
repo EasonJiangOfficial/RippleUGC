@@ -207,6 +207,9 @@ export function EditorManager({
               className="flex-1 rounded-md border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed outline-none focus:border-[var(--color-primary)]"
             />
             <input
+              // An email address is LTR in every language — see the note on
+              // the portfolio URL field in EditorApplicationForm.tsx.
+              dir="ltr"
               type="text"
               placeholder="Name (optional)"
               value={inviteName}

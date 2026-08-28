@@ -189,7 +189,7 @@ function Chip({
     >
       {label}
       {count === undefined ? null : (
-        <span className="text-mono-data ml-1.5 text-themed-dim">{count}</span>
+        <span className="text-mono-data ms-1.5 text-themed-dim">{count}</span>
       )}
     </button>
   );
@@ -289,7 +289,7 @@ function JobRow({
       {tint.rail ? (
         <span
           aria-hidden="true"
-          className={`absolute inset-y-0 left-0 w-[2px] ${tint.rail}`}
+          className={`absolute inset-y-0 start-0 w-[2px] ${tint.rail}`}
         />
       ) : null}
 
@@ -301,7 +301,7 @@ function JobRow({
           screens of scrolling. Everything below the name is now ONE wrapping
           metadata line, which roughly halves the row without dropping a
           single fact. */}
-      <div className="flex items-center gap-2.5 px-3 py-2 pl-3.5">
+      <div className="flex items-center gap-2.5 px-3 py-2 ps-3.5">
         <Avatar className="h-7 w-7 shrink-0">
           {row.counterpartImage ? (
             <AvatarImage src={row.counterpartImage} alt="" />

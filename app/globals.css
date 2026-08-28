@@ -1586,6 +1586,89 @@
   }
 }
 
+/* ⚠️ THE URDU BLOCK MUST STAY ABOVE THE `:focus-visible` OVERRIDE THAT
+   FOLLOWS IT. __tests__/design/focus-ring-is-instant.test.ts asserts that
+   override is the LAST rule in this file — that is how it outranks Tailwind's
+   `transition-all` without a specificity hack, and appending after it is what
+   broke that guard once already. Everything below only needs to sit after
+   `@tailwind utilities` (line 3), which it does. */
+
+/* ═══ URDU: NASTALIQ, AND THE LEADING THAT MAKES IT READABLE ════════════════
+   Urdu is not merely right-to-left; it is written in NASTALIQ, a cursive
+   calligraphic form of the Perso-Arabic script that slopes down and to the
+   left across a word. Set in the Naskh face a default sans stack falls back
+   to, Urdu is legible but reads the way English set in Fraktur reads to us.
+   A native reader notices immediately.
+
+   ═══ SELF-HOSTED, AND NOT THROUGH next/font ═══════════════════════════════
+   Every other face here (Inter, JetBrains Mono, Libre Caslon in
+   app/layout.tsx; the three in app/fable/layout.tsx) comes through
+   `next/font/google`, which also self-hosts. This one deliberately does not,
+   for ONE reason: next/font has to be imported at MODULE scope, the only
+   module that could hold it is app/editor/layout.tsx, and that file is
+   imported by five existing component tests. `next/font/google` is a build-
+   time SWC transform — untransformed, its runtime import throws — so wiring
+   it there turns five green suites red to change a typeface. The file below
+   is the same bytes next/font would have emitted, fetched from the same
+   Google Fonts release (v23, the `arabic` subset), served from our own
+   origin. No runtime request to fonts.gstatic.com, no new third-party origin.
+
+   ⚠️ ARABIC SUBSET ONLY — 233 KB (239,212 bytes), and that size is the whole
+   reason this is not loaded globally. Nastaliq needs thousands of contextual
+   ligature forms, so it is an order of magnitude larger than a Latin subset.
+   The `latin` and `latin-ext` subsets of the same family are NOT downloaded:
+   Latin runs inside Urdu text fall through to `--font-inter` in the stack
+   below, which every reader already has.
+
+   ⚠️ THE 233 KB IS BILLED TO URDU READERS ONLY, and no `preload` link is what
+   guarantees it. A browser fetches a font file only when it paints an element
+   that actually uses the family, and `.locale-ur` is put on <html> by
+   `EditorDirection` (lib/i18n/useEditorLocale.tsx) only while the reader's
+   locale is `ur`. English, Hindi, Tagalog and Indonesian editors never
+   request this file. */
+@font-face {
+  font-family: "Noto Nastaliq Urdu";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/fonts/noto-nastaliq-urdu-arabic.woff2") format("woff2");
+}
+
+/* ⚠️ UNLAYERED AND LAST IN THE FILE ON PURPOSE, the same reason the
+   focus-visible rule above is. `line-height` is set by ~every Tailwind
+   `text-*` utility, and `.locale-ur *` TIES those on specificity (0,1,0), so
+   only source order decides the winner — and `@tailwind utilities` is
+   expanded at the top of this file. Move this block earlier and Urdu silently
+   goes back to `leading-tight`.
+
+   ⚠️ WHY `*` FOR THE LEADING BUT NOT FOR THE FAMILY. font-family INHERITS, so
+   declaring it once on <html> reaches everything — and leaves the `font-mono`
+   and `font-display` call sites free to keep their own face, which is right:
+   an invoice id or a timestamp is not Urdu prose. line-height does NOT
+   survive that way, because each text utility re-declares it on the element
+   itself.
+
+   ⚠️ ``.locale-ur body`` IS NOT REDUNDANT WITH ``.locale-ur``, and leaving it
+   out is how the first attempt shipped English metrics with Urdu text: the
+   base layer above sets `font-family` on `body` ITSELF, which stops the
+   family inheriting down from <html> no matter what <html> says. Verified in
+   a live browser — `getComputedStyle(document.body).fontFamily` read back
+   "Inter, …" with `.locale-ur` present on <html>. Naming `body` here (0,1,1,
+   and later in the file) is what actually wins. It is also what reaches the
+   PORTALS, which mount on `document.body`.
+
+   Nastaliq's ligature tails descend far below the baseline; at Tailwind's
+   `leading-tight` they are clipped by the line beneath. 2 is the ratio
+   Google's own Noto specimen sets Urdu at. */
+.locale-ur,
+.locale-ur body {
+  font-family: "Noto Nastaliq Urdu", var(--font-inter), system-ui, sans-serif;
+}
+
+.locale-ur * {
+  line-height: 2;
+}
+
 /* ── The focus halo must NEVER fade in ────────────────────────────────
    The halo above is a box-shadow, so any control carrying Tailwind's
    `transition-all` (119 call sites) animates it: the ring eases in over

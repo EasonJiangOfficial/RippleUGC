@@ -100,6 +100,9 @@ export function EditorPayoutDestinationCard({
             <input
               id="editor-paypal-email"
               type="email"
+              // An email address is LTR in every language — see the note on
+              // the portfolio URL field in EditorApplicationForm.tsx.
+              dir="ltr"
               value={emailInput}
               onChange={(e) => setEmailInput(e.target.value)}
               placeholder="you@example.com"

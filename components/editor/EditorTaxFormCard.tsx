@@ -369,7 +369,7 @@ export function EditorTaxFormCard({
                   e.target.value = "";
                   if (file) void upload(file);
                 }}
-                className="block w-full text-sm text-themed file:mr-3 file:rounded-lg file:border file:border-themed file:bg-[var(--surface-secondary)] file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-themed disabled:cursor-not-allowed disabled:opacity-50"
+                className="block w-full text-sm text-themed file:me-3 file:rounded-lg file:border file:border-themed file:bg-[var(--surface-secondary)] file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-themed disabled:cursor-not-allowed disabled:opacity-50"
               />
               <p className="text-xs text-themed-dim">
                 {/* ⚠️ THE ACCEPTED FORMATS AND THE PRIVACY RULE, in the one

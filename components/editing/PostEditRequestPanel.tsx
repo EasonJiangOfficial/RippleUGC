@@ -377,7 +377,7 @@ export function PostEditRequestPanel({
                   onClick={onBuyCredits}
                   data-testid="post-edit-request-buy-credits"
                 >
-                  <Coins className="w-4 h-4 mr-1.5" />
+                  <Coins className="w-4 h-4 me-1.5" />
                   Buy top-up credits
                 </Button>
               )}
@@ -406,7 +406,7 @@ export function PostEditRequestPanel({
                     is left afterwards. Q8: never rendered for a non-metered
                     plan, which is why it stays inside the same guard. */}
                 {gate?.creditMetered && (
-                  <span className="ml-auto text-caption text-themed-dim">
+                  <span className="ms-auto text-caption text-themed-dim">
                     {credits(gate.balanceCredits)} left
                   </span>
                 )}
@@ -563,7 +563,7 @@ function RequestState({
           delivery existed but not what was in it. */}
       {request.deliveryNote && (
         <p
-          className="mt-3 border-l-2 border-themed pl-3 text-body-sm text-themed-muted italic"
+          className="mt-3 border-s-2 border-themed ps-3 text-body-sm text-themed-muted italic"
           data-testid="post-edit-request-delivery-note"
         >
           {request.deliveryNote}

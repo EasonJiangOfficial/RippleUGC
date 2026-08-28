@@ -88,12 +88,20 @@ const URGENCY_FILL: Record<DeadlineUrgency, string> = {
  * ⚠️ ONLY LIVE ROWS MAY WEAR THE `ok` EDGE. `DeliveredRow` and `LapsedRow` are
  * history; a green edge on them says "plenty of time" about a job that is
  * already over. They pass their own `className` and never read this map.
+ *
+ * ⚠️ THE `rtl:` HALF IS NOT DECORATION. `box-shadow` has no logical form — no
+ * `shadow-s-*` exists — so the rail is the ONE leading edge in the editor
+ * surface that a logical utility cannot flip for Urdu. The negative x offset
+ * moves the same 2px to the right edge under `dir="rtl"`, which is the
+ * leading edge there. Tailwind's `rtl:` variant compiles to
+ * `:where([dir="rtl"], [dir="rtl"] *)`, so it follows the `dir` that
+ * `EditorDirection` sets and needs no locale check of its own.
  */
 export const URGENCY_EDGE: Record<DeadlineUrgency, string> = {
   unknown: "",
-  ok: "shadow-[inset_2px_0_0_var(--color-success)]",
-  warn: "shadow-[inset_2px_0_0_var(--color-warning)]",
-  danger: "shadow-[inset_2px_0_0_var(--color-danger)]",
+  ok: "shadow-[inset_2px_0_0_var(--color-success)] rtl:shadow-[inset_-2px_0_0_var(--color-success)]",
+  warn: "shadow-[inset_2px_0_0_var(--color-warning)] rtl:shadow-[inset_-2px_0_0_var(--color-warning)]",
+  danger: "shadow-[inset_2px_0_0_var(--color-danger)] rtl:shadow-[inset_-2px_0_0_var(--color-danger)]",
 };
 
 /** `36h` / `4h 20m` / `18m`. Deliberately coarse — a to-the-second countdown on

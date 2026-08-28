@@ -233,7 +233,7 @@ export function EscalationInbox(props: EscalationInboxProps) {
                   <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                     {isAdmin && item.brandId === null ? (
                       <Badge variant="glass" data-testid="escalation-platform-badge">
-                        <Building2 className="mr-1 inline h-3 w-3" />
+                        <Building2 className="me-1 inline h-3 w-3" />
                         Ripple queue
                       </Badge>
                     ) : null}

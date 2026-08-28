@@ -2023,7 +2023,7 @@ function ReferenceLine({
       onClick={stopAnd(onOpen)}
       data-testid="editor-request-reference"
       data-reference-playable={reference.playable ? "true" : "false"}
-      className="inline-flex max-w-full items-center gap-1.5 text-left text-body-sm font-medium text-[var(--color-primary)] hover:underline"
+      className="inline-flex max-w-full items-center gap-1.5 text-start text-body-sm font-medium text-[var(--color-primary)] hover:underline"
     >
       {reference.playable ? (
         <Play className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -2989,7 +2989,7 @@ function EditorJobSlideout({
         </div>
 
         {twoUp && (
-          <div className="flex min-w-0 flex-1 flex-col gap-5 border-t border-themed pt-5 lg:border-l lg:border-themed lg:border-t-0 lg:pl-5 lg:pt-0">
+          <div className="flex min-w-0 flex-1 flex-col gap-5 border-t border-themed pt-5 lg:border-s lg:border-themed lg:border-t-0 lg:ps-5 lg:pt-0">
           {/* ── Your material, then your delivery — in that order ──────────── */}
           {canDeliver && (
             <div className="flex flex-col gap-3">
