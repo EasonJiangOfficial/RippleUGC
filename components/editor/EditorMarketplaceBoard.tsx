@@ -918,34 +918,31 @@ export function EditorClaimedJobsPanel({
 
   return (
     <section data-testid="editor-queue-marketplace" className="flex flex-col gap-3">
-      <div>
+      {/* ⚠️ THE BLURB IS GONE, THE FACTS ARE NOT. Owner, 2026-08-27: *"this is
+          way too wordy no one is going to read this, make the ui better"*.
+          Four sentences of onboarding sat above a single card on a page an
+          editor opens every day. Deleted: "Jobs you claimed from the editing
+          marketplace" (the heading says it) and "you deliver these by
+          uploading the finished cut here" (the Deliver control says it). Kept,
+          because it changes what an editor does: missing the deadline returns
+          the job and refunds the creator. Kept because it is a number, not a
+          sentence: the capacity count, now a chip on the heading row. */}
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <h2 className="font-mono text-micro uppercase text-themed-muted">
           Marketplace jobs <span className="tabular-nums">({rows.length})</span>
         </h2>
-        <p className="mt-1.5 max-w-2xl text-body-sm text-themed-muted">
-          Jobs you claimed from the{" "}
-          <Link
-            href="/editor/marketplace"
-            className="font-medium text-[var(--color-primary)] hover:underline"
+        {capacity && (
+          <span
+            data-testid="editor-queue-marketplace-capacity"
+            data-active-claims={capacity.activeClaims}
+            data-max-active-claims={capacity.maxActiveClaims}
+            className="font-mono text-micro uppercase tabular-nums text-themed-muted"
           >
-            editing marketplace
-          </Link>
-          . You deliver these by uploading the finished cut here, and each one
-          has a deadline: miss it and the job returns to the pool and the
-          creator is refunded.
-          {capacity && (
-            <>
-              {" "}
-              <span
-                data-testid="editor-queue-marketplace-capacity"
-                data-active-claims={capacity.activeClaims}
-                data-max-active-claims={capacity.maxActiveClaims}
-                className="font-mono tabular-nums"
-              >
-                {capacity.activeClaims} of {capacity.maxActiveClaims} active jobs.
-              </span>
-            </>
-          )}
+            {capacity.activeClaims} of {capacity.maxActiveClaims} active jobs
+          </span>
+        )}
+        <p className="w-full text-body-sm text-themed-muted">
+          Miss a deadline and the job goes back to the pool, refunded.
         </p>
       </div>
 
@@ -1718,10 +1715,28 @@ function RequestHeading({
 }
 
 /**
- * ═══ "WHEN HAS THE CREATOR GOT THIS SCHEDULED?" ════════════════════════════
- * Owner, 2026-08-08, verbatim: *"for jobs editors should be able to see when
- * the creator has it scheduled and it should tell them how much time they have
- * to edit it."*
+ * ═══ THE CREATOR'S POST TIME, AS A CHIP ════════════════════════════════════
+ * Owner, 2026-08-08: *"for jobs editors should be able to see when the creator
+ * has it scheduled and it should tell them how much time they have to edit
+ * it."* Owner, 2026-08-27: *"this is way too wordy no one is going to read
+ * this, make the ui better"*.
+ *
+ * ⚠️ THIS USED TO BE TWO PARAGRAPHS AND IS NOW ONE CHIP. `ScheduledLine` said
+ * "Creator had this scheduled for X; that time has passed, so the post is held
+ * until the edit lands and the creator re-times it", and `BindingDeadline`
+ * (now deleted) added "The creator's post time comes first: aim for that, not
+ * the delivery deadline. Land it late and the post is held rather than
+ * published late." Fifty words for one fact. Every FACT survives, in the
+ * chip's suffix:
+ *   passed   ⇒ "passed, held for your edit"  (HELD, never "expired" — the edit
+ *              gates hold the post, so a late edit costs a reschedule, not the
+ *              video, and an editor told "expired" abandons recoverable work)
+ *   tighter  ⇒ "beat this, not the deadline" (the post time binds, not the SLA)
+ *   ahead    ⇒ "in 8h"                       (the arithmetic, done for them)
+ *
+ * It sits BESIDE the delivery countdown and wears the same pill shape, because
+ * both answer one question — when does this stop being useful — and a reader
+ * comparing two clocks should not have to look in two places.
  *
  * ⚠️ RENDERED IN THE VIEWER'S OWN TIMEZONE, NOT THE CREATOR'S AND NOT UTC. The
  * payload is a UTC instant; `toLocaleString` with NO explicit `timeZone` uses
@@ -1731,12 +1746,22 @@ function RequestHeading({
  * silently misread a bare "2:00 PM". The EMAILS do the opposite (explicit UTC)
  * for the opposite reason: an email has no client-side `Intl` at read time.
  *
- * ⚠️ NO SCHEDULED TIME IS ITS OWN SENTENCE. `scheduledAt` is null for every
- * request raised from the old standalone board and for any whose planner row
- * was deleted — far more often than not — and rendering that as an absent or
+ * ⚠️ NO SCHEDULED TIME IS ITS OWN CHIP. `scheduledAt` is null for every request
+ * raised from the old standalone board and for any whose planner row was
+ * deleted — far more often than not — and rendering that as an absent or
  * defaulted clock would read as "unknown", which is a different and wrong
  * claim.
  */
+/**
+ * ⚠️ `min-h-7` + `flex-wrap`, NEVER the countdown's fixed `h-7`. This chip
+ * carries a localised instant AND a suffix, and in a two-up card at 1440 that
+ * is wider than the column. At a fixed height the text simply spilled out of
+ * the pill and overlapped the row beneath it. `rounded-lg` rather than
+ * `rounded-full` for the same reason: a two-line lozenge reads as a mistake.
+ */
+const POST_TIME_CHIP =
+  "inline-flex min-h-7 max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-lg px-2.5 py-1 text-body-sm";
+
 function ScheduledLine({
   request,
   now,
@@ -1749,80 +1774,49 @@ function ScheduledLine({
 
   if (!valid) {
     return (
-      <p
+      <span
         data-testid="editor-scheduled-time"
         data-scheduled="none"
-        className="inline-flex items-center gap-1.5 text-body-sm text-themed-muted"
+        className={cn(POST_TIME_CHIP, "bg-[var(--surface-secondary)] text-themed-muted")}
       >
         <CalendarClock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        No scheduled post time yet: the creator hasn&apos;t picked one.
-      </p>
+        No post time yet
+      </span>
     );
   }
 
   const untilPost = valid.getTime() - now.getTime();
   const past = untilPost <= 0;
+  // Only when the creator's plan is TIGHTER than the SLA — the case an editor
+  // would otherwise have to work out from two timestamps. Never on a passed
+  // time: "beat this" is not advice anyone can act on about a moment gone by.
+  const tighter = !past && deriveDeadlines(request, now).scheduleIsTighter;
+
   return (
-    <p
+    <span
       data-testid="editor-scheduled-time"
       data-scheduled="set"
       className={cn(
-        "inline-flex flex-wrap items-center gap-x-1.5 text-body-sm",
-        past ? "text-[var(--color-warning)]" : "text-themed-muted",
+        POST_TIME_CHIP,
+        past || tighter
+          ? "bg-[color-mix(in_oklab,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]"
+          : "bg-[var(--surface-secondary)] text-themed-muted",
       )}
     >
       <CalendarClock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      Posts <span className="font-mono tabular-nums">{localInstant(valid)}</span>{" "}
+      {/* The `{" "}` is NOT cosmetic — flex `gap` spaces the boxes but leaves
+          `textContent` as "…PDTin 10h", which is what a screen reader says. */}
       {past ? (
-        <>
-          Creator had this scheduled for{" "}
-          <span className="font-mono tabular-nums">{localInstant(valid)}</span>; that
-          time has passed, so the post is held until the edit lands and the creator
-          re-times it.
-        </>
+        <span data-testid="editor-post-time-passed">passed, post held</span>
+      ) : tighter ? (
+        <span data-testid="editor-binding-deadline" data-binding="SCHEDULED">
+          beat this, not the deadline
+        </span>
       ) : (
-        <>
-          Creator has this scheduled for{" "}
-          <span className="font-mono tabular-nums">{localInstant(valid)}</span>
-          <span className="text-themed-dim">
-            ({formatDuration(untilPost)} from now)
-          </span>
-        </>
+        <span className="text-themed-dim">in {formatDuration(untilPost)}</span>
       )}
-    </p>
-  );
-}
-
-/**
- * ═══ THE BINDING CLOCK ON A JOB YOU ALREADY HOLD ═══════════════════════════
- * The SLA and the creator's post time can disagree, and that disagreement is
- * the whole point of showing both: an SLA that runs past the moment the creator
- * wanted to publish invites an editor to deliver at hour 71 work the creator
- * can no longer use on the day they planned.
- *
- * So the EARLIER clock is the headline and the other is stated underneath. The
- * copy for a passed post time is deliberately NOT "expired" — the edit gates
- * HOLD the post rather than publishing it late, so a late delivery costs a
- * reschedule, not the video.
- */
-function BindingDeadline({
-  request,
-  now,
-}: {
-  request: EditorRequestDto;
-  now: Date;
-}) {
-  const view = deriveDeadlines(request, now);
-  if (!view.scheduleIsTighter) return null;
-  return (
-    <p
-      data-testid="editor-binding-deadline"
-      data-binding={view.binding ?? "NONE"}
-      className="inline-flex items-start gap-1.5 text-body-sm text-[var(--color-warning)]"
-    >
-      <Hourglass className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-      The creator&apos;s post time comes first: aim for that, not the delivery
-      deadline. Land it late and the post is held rather than published late.
-    </p>
+    </span>
   );
 }
 
@@ -2123,12 +2117,6 @@ function PoolRow({
             )}
           </div>
 
-          {/* THE CREATOR'S SCHEDULED TIME, ON AN UNCLAIMED JOB. The owner asked
-              for it here specifically so an editor can judge BEFORE committing
-              a slot — which matters much more now that slots are capped at
-              six. */}
-          <ScheduledLine request={request} now={now} />
-
           {/* The creator's brief, CLAMPED on a pool row: this is a preview to
               help an editor decide whether to take the job, and ten unclamped
               briefs would bury the ten Claim buttons. The FULL text is in the
@@ -2148,11 +2136,17 @@ function PoolRow({
           {/* The action row: the controls end the content column instead of
               floating to the card's right edge. */}
           <div className="mt-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pt-2">
-            <Countdown
-              testId="editor-claim-deadline"
-              remainingMs={remaining}
-              kind="claim"
-            />
+            {/* THE CREATOR'S SCHEDULED TIME, ON AN UNCLAIMED JOB. The owner
+                asked for it so an editor can judge BEFORE committing a slot —
+                which matters more now that slots are capped at six. */}
+            <div className="flex flex-wrap items-center gap-2">
+              <Countdown
+                testId="editor-claim-deadline"
+                remainingMs={remaining}
+                kind="claim"
+              />
+              <ScheduledLine request={request} now={now} />
+            </div>
             <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
@@ -2323,23 +2317,19 @@ function ClaimedRow({
             <ReferenceLine reference={reference} onOpen={onOpen} />
           </div>
 
-          {/* Both clocks. `ScheduledLine` is the creator's plan;
-              `BindingDeadline` fires only when that plan is TIGHTER than the
-              countdown above, which is the case the editor would otherwise have
-              to work out from two timestamps. */}
-          <ScheduledLine request={request} now={now} />
-          <BindingDeadline request={request} now={now} />
-
           <div className="mt-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pt-2">
-            {/* The SAME countdown component as the pool card, in the same
-                place. It was a separate rendering that sat in Klein until it
-                was already past due, so a job with 40 minutes left looked
-                exactly like one with a day and a half. */}
-            <Countdown
-              testId="editor-delivery-deadline"
-              remainingMs={remaining}
-              kind="deliver"
-            />
+            {/* BOTH CLOCKS, SIDE BY SIDE, ONE PILL SHAPE EACH. The SLA is the
+                loud one; the creator's post time is the quiet one next to it.
+                They used to be a pill here and two paragraphs of prose further
+                up the card — same two facts, read in two places. */}
+            <div className="flex flex-wrap items-center gap-2">
+              <Countdown
+                testId="editor-delivery-deadline"
+                remainingMs={remaining}
+                kind="deliver"
+              />
+              <ScheduledLine request={request} now={now} />
+            </div>
             <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
@@ -2864,8 +2854,9 @@ function EditorJobSlideout({
           )}
 
           <CreatorBrief request={request} />
-          <ScheduledLine request={request} now={now} />
-          <BindingDeadline request={request} now={now} />
+          <div>
+            <ScheduledLine request={request} now={now} />
+          </div>
         </div>
 
         {/* ── Claim ─────────────────────────────────────────────────────── */}

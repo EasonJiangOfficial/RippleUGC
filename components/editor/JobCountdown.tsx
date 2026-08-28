@@ -137,7 +137,14 @@ export function Countdown({
         // and this sits in a flex row beside a `min-w-0` heading. Held at
         // max-content width they ran straight off the card edge at 390px — the
         // page did not scroll, the label was simply cut in half.
-        "inline-flex h-7 max-w-full items-center gap-1.5 rounded-full px-2.5",
+        //
+        // ⚠️ `min-h-7`, NEVER `h-7`. `max-w-full` let the label WRAP, but a
+        // fixed height then kept the pill one line tall and the second line
+        // rendered OUTSIDE it, over the row beneath — "PAST DUE: THIS RETURNS
+        // TO THE POOL" at 430px, in the danger tone, half out of its own
+        // background. `rounded-lg` for the same reason: a wrapped lozenge
+        // reads as a rendering fault.
+        "inline-flex min-h-7 max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-lg px-2.5 py-1",
         "font-mono uppercase tabular-nums text-body-sm font-semibold",
         URGENCY_FILL[urgency],
         URGENCY_TEXT[urgency],

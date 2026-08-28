@@ -483,10 +483,11 @@ describe("the creator's scheduled time and the binding deadline", () => {
     const lines = screen.getAllByTestId("editor-scheduled-time");
     const set = lines.filter((l) => l.getAttribute("data-scheduled") === "set");
     expect(set.length).toBeGreaterThan(0);
-    expect(set[0].textContent).toMatch(/creator has this scheduled for/i);
-    // The relative span too — an absolute instant alone makes the reader do the
-    // arithmetic.
-    expect(set[0].textContent).toMatch(/from now/i);
+    // RE-EXPRESSED 2026-08-27 for the chip that replaced the sentence. Owner:
+    // *"this is way too wordy no one is going to read this"*. Same two claims:
+    // the instant is shown, and so is the arithmetic on it.
+    expect(set[0].textContent).toMatch(/posts/i);
+    expect(set[0].textContent).toMatch(/\bin \d+[dhm]/i);
   });
 
   it("⚠️ NO scheduled time renders as that, never as a missing or defaulted clock", () => {
@@ -497,7 +498,9 @@ describe("the creator's scheduled time and the binding deadline", () => {
     // Most requests have no planner row at all — the standalone-board flow mints
     // one later — so this is the COMMON case, not an edge case.
     expect(none.length).toBeGreaterThan(0);
-    expect(none[0].textContent).toMatch(/no scheduled post time yet/i);
+    // RE-EXPRESSED 2026-08-27: "No scheduled post time yet: the creator hasn't
+    // picked one." shrank to "No post time yet". Same fact, half the words.
+    expect(none[0].textContent).toMatch(/no post time yet/i);
     expect(none[0].textContent).not.toMatch(/invalid date|nan|1970/i);
   });
 
@@ -517,7 +520,12 @@ describe("the creator's scheduled time and the binding deadline", () => {
     renderClaimedPanel();
     const binding = screen.getByTestId("editor-binding-deadline");
     expect(binding).toHaveAttribute("data-binding", "SCHEDULED");
-    expect(binding.textContent).toMatch(/creator's post time comes first/i);
+    // RE-EXPRESSED 2026-08-27. The two-sentence paragraph ("The creator's post
+    // time comes first: aim for that, not the delivery deadline. Land it late
+    // and the post is held rather than published late.") is now a five-word
+    // suffix on the post-time chip. The CLAIM is unchanged: aim at the post
+    // time, not the SLA.
+    expect(binding.textContent).toMatch(/beat this, not the deadline/i);
   });
 
   it("⚠️ a PASSED post time says HELD, never 'expired' — the job is still worth finishing", () => {
@@ -525,11 +533,13 @@ describe("the creator's scheduled time and the binding deadline", () => {
     renderClaimedPanel({ rows: MY_CLAIMED });
     const past = screen
       .getAllByTestId("editor-scheduled-time")
-      .find((l) => /that time has passed/i.test(l.textContent ?? ""));
+      .find((l) => /passed/i.test(l.textContent ?? ""));
     expect(past).toBeTruthy();
-    // The edit gates HOLD the post rather than publishing late, and the creator
-    // re-times it. "Expired" would make an editor abandon recoverable work.
-    expect(past!.textContent).toMatch(/post is held until the edit lands/i);
+    // RE-EXPRESSED 2026-08-27 for the chip. The edit gates HOLD the post rather
+    // than publishing late, and the creator re-times it, so the word "held"
+    // survives the cut verbatim — "expired" would make an editor abandon
+    // recoverable work, which is the whole reason this test exists.
+    expect(past!.textContent).toMatch(/post held/i);
     expect(past!.textContent).not.toMatch(/expired|useless|too late/i);
   });
 

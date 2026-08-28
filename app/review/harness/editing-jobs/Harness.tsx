@@ -1,6 +1,13 @@
 "use client";
 
 import { EditingJobsList } from "@/components/editing/EditingJobsList";
+import { EditorClaimedJobsPanel } from "@/components/editor/EditorMarketplaceBoard";
+import {
+  CLAIMED_ONLY_QUEUE,
+  MY_CLAIMED,
+  NOW,
+  POPULATED_QUEUE,
+} from "@/e2e/visual/fixtures/editor-marketplace";
 import type { EditingJobRow } from "@/lib/editing/jobs-list";
 
 const HOUR = 3_600_000;
@@ -278,10 +285,23 @@ export function EditingJobsHarness({
               viewer="EDITOR"
               rows={variant === "long" ? LONG_ROWS : []}
               emptyTitle="No jobs yet"
-              emptyBody="When a client you are assigned to sends clips for editing, the job shows up here with how long it has been waiting."
+              emptyBody="Client work you are assigned lands here."
               assetsEndpoint={(postId) =>
                 `/api/editor/posts/${encodeURIComponent(postId)}/edit-assets`
               }
+            />
+          </div>
+
+          {/* ⚠️ THE MARKETPLACE HALF, ON THE SAME FIXED CLOCK the component
+              tests use (`NOW`), so a screenshot of "23h to deliver" is
+              reproducible. `empty` shows the single-card queue from the owner's
+              screenshot; `long` shows the panel carrying every clock state at
+              once (ahead, tighter-than-SLA, passed). */}
+          <div className="mt-10">
+            <EditorClaimedJobsPanel
+              rows={variant === "long" ? MY_CLAIMED : [CLAIMED_ONLY_QUEUE.claimed[0]]}
+              capacity={POPULATED_QUEUE.capacity}
+              now={NOW}
             />
           </div>
         </div>
@@ -318,7 +338,7 @@ export function EditingJobsHarness({
           viewer="EDITOR"
           rows={ROWS}
           emptyTitle="No jobs yet"
-          emptyBody="When a client you are assigned to sends clips for editing, the job shows up here with how long it has been waiting."
+          emptyBody="Client work you are assigned lands here."
         />
       </Section>
 
@@ -337,7 +357,7 @@ export function EditingJobsHarness({
           viewer="EDITOR"
           rows={[]}
           emptyTitle="No jobs yet"
-          emptyBody="When a client you are assigned to sends clips for editing, the job shows up here with how long it has been waiting."
+          emptyBody="Client work you are assigned lands here."
         />
       </Section>
 

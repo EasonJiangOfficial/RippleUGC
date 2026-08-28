@@ -323,9 +323,13 @@ export function EditorJobsView() {
       {/* ONE heading size across every editor page. This hand-rolled a
           `text-heading-3` h1 while /editor/marketplace and /editor/orgs used
           `PageHeader`'s `text-heading-1` — three sizes across five pages. */}
+      {/* ⛔ NO `description`. It read "Everything you have in flight. Assigned
+          client work first, then the marketplace jobs you claimed, then what
+          you have already handed back." — a narration of the section order,
+          above the section headings that already show it. Owner, 2026-08-27:
+          *"this is way too wordy no one is going to read this"*. */}
       <PageHeader
         title="Jobs"
-        description="Everything you have in flight. Assigned client work first, then the marketplace jobs you claimed, then what you have already handed back."
         actions={
           capacity ? (
             <span
@@ -349,7 +353,7 @@ export function EditorJobsView() {
         error={error}
         onRetry={() => void load("initial")}
         emptyTitle="No jobs yet"
-        emptyBody="When a client you are assigned to sends clips for editing, the job shows up here with how long it has been waiting."
+        emptyBody="Client work you are assigned lands here."
         // The editor's own listing of the creator's hand-off files. The route
         // re-checks the assignment and is the authority.
         assetsEndpoint={(postId) =>
