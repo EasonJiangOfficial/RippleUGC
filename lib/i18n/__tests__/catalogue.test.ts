@@ -260,3 +260,50 @@ describe("⛔ a language with no strings must not look like a working choice", (
     }
   });
 });
+
+describe("⚠️ RTL substitution is bidi-isolated, LTR is left alone", () => {
+  // THE BUG: an Urdu editor saw their balance as `266.50$`. The catalogue was
+  // right and the DOM text node was right — the Unicode bidi algorithm moved
+  // the `$` at render time, because W2 types digits after Urdu as AN, W5 never
+  // fires (it only promotes ET beside EN), and the neutral `$` falls to the
+  // paragraph direction. FSI…PDI around the substituted value stops that.
+  const FSI = "\u2068";
+  const PDI = "\u2069";
+
+  it("wraps a substituted value for an RTL locale", () => {
+    const out = translate("ur", "earnings", "withdraw.open.held" as never, {
+      available: "$266.50",
+      held: "$266.50",
+    });
+    expect(out).toContain(`${FSI}$266.50${PDI}`);
+  });
+
+  it("⛔ does NOT wrap for any LTR locale — invisible characters would break exact-text assertions", () => {
+    // Not a style preference: `getByText("...")` across the existing suite
+    // stops matching if these appear, and an LTR paragraph never reorders an
+    // LTR value, so there is nothing to buy with the risk.
+    for (const locale of ["en", "hi", "tl", "id"] as const) {
+      const out = translate(locale, "earnings", "withdraw.open.held" as never, {
+        available: "$266.50",
+        held: "$266.50",
+      });
+      expect(out, locale).not.toContain(FSI);
+      expect(out, locale).not.toContain(PDI);
+    }
+  });
+
+  it("isolates the ENGLISH FALLBACK too, when the locale is RTL", () => {
+    // A half-translated Urdu page still renders English strings inside an RTL
+    // paragraph — which is precisely where the `$` flips. The fallback path
+    // must isolate as well, or the bug survives every gap in the catalogue.
+    const out = interpolate("Balance {amount}", { amount: "$10.00" }, true);
+    expect(out).toBe(`Balance ${FSI}$10.00${PDI}`);
+  });
+
+  it("leaves an unmatched token visible, isolated or not", () => {
+    // The existing contract: a token with no var stays on screen so the call
+    // site that forgot an argument is named. Isolation must not swallow it.
+    expect(interpolate("Hi {name}", {}, true)).toBe("Hi {name}");
+    expect(interpolate("Hi {name}", {}, false)).toBe("Hi {name}");
+  });
+});

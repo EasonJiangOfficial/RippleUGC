@@ -31,7 +31,7 @@
  * The same function serves a client hook and, if a server component ever needs
  * it, a server render. Nothing about it is client-only.
  */
-import { DEFAULT_LOCALE, type Locale } from "./locales";
+import { DEFAULT_LOCALE, localeDir, type Locale } from "./locales";
 import { en, type NamespaceName } from "./en";
 
 /** One namespace: a flat map of key to the string a user reads. */
@@ -113,16 +113,61 @@ export const TRANSLATIONS: Record<Exclude<Locale, "en">, PartialCatalogue> = {
 };
 
 /**
+ * ⚠️ THE `$` LANDS ON THE WRONG SIDE IN URDU WITHOUT THESE.
+ *
+ * `$266.50` renders as `266.50$` for an Urdu editor. It is not a font bug and
+ * not a typo in the catalogue — the text node is correct and the RENDERING is
+ * not. The Unicode bidi algorithm does it:
+ *
+ *   · W2 types the digits as AN (Arabic Number), because the nearest strong
+ *     character before them is Urdu.
+ *   · W5 would have absorbed the `$` into the number — but it only promotes a
+ *     European Terminator next to EN, and these are AN.
+ *   · W6 therefore leaves `$` a neutral, and it falls to the paragraph
+ *     direction, which is RTL. So it goes to the right of the figure.
+ *
+ * FIRST STRONG ISOLATE (U+2068) … POP DIRECTIONAL ISOLATE (U+2069) around the
+ * substituted value makes it its own bidi run, so the paragraph cannot reach
+ * inside and reorder it. One change here fixes every money figure, every `·`
+ * separator, every URL and every Latin brand name that arrives as a `{token}`,
+ * with no component edits and nothing added to any catalogue file.
+ *
+ * ⛔ RTL LOCALES ONLY. These are invisible characters, and adding them to every
+ * interpolated string in every language would break exact-text assertions
+ * across the existing suite (`getByText("Send clips to Dana")` stops matching)
+ * for no benefit — an LTR paragraph never reorders an LTR value. Gated in
+ * `translate()` on `localeDir(locale) === "rtl"`, so today only Urdu pays.
+ *
+ * ⚠️ This is also why the catalogues themselves hold NO bidi control
+ * characters: this repo strips control/bidi characters from input, so an
+ * isolate written into a catalogue file would be silent sabotage in a diff.
+ * `lib/i18n/__tests__/ur-catalogue.test.ts` pins their absence. The isolation
+ * belongs HERE, at substitution time, and nowhere else.
+ */
+const FSI = "\u2068";
+const PDI = "\u2069";
+
+/**
  * `{token}` to `vars.token`. A token with no matching var is LEFT IN PLACE
  * deliberately: blanking it silently produces "You have  jobs waiting", which
  * reads as a rendering bug with no clue in it, while a visible `{count}` names
  * the call site that forgot an argument.
  */
-export function interpolate(template: string, vars?: Vars): string {
+export function interpolate(
+  template: string,
+  vars?: Vars,
+  /**
+   * Wrap each substituted value in FSI…PDI so the surrounding paragraph's
+   * direction cannot reorder it. ONLY passed for an RTL locale — see below.
+   */
+  isolate = false,
+): string {
   if (!vars) return template;
-  return template.replace(/\{(\w+)\}/g, (whole, token: string) =>
-    token in vars ? String(vars[token]) : whole,
-  );
+  return template.replace(/\{(\w+)\}/g, (whole, token: string) => {
+    if (!(token in vars)) return whole;
+    const value = String(vars[token]);
+    return isolate ? `${FSI}${value}${PDI}` : value;
+  });
 }
 
 /**
@@ -157,15 +202,20 @@ export function translate<N extends NamespaceName>(
 ): string {
   // Narrowed rather than cast: `TRANSLATIONS` has no "en" entry BY DESIGN,
   // because English is the fallback and can never be a translation of itself.
+  // An RTL paragraph reorders a Latin value dropped into it, so every
+  // substitution in an RTL locale is isolated. Applies to the ENGLISH fallback
+  // too: a half-translated Urdu page still renders English inside an RTL
+  // paragraph, and that is exactly where the `$` flips.
+  const isolate = localeDir(locale) === "rtl";
   if (locale !== DEFAULT_LOCALE) {
     const translated = TRANSLATIONS[locale as Exclude<Locale, "en">]?.[namespace]?.[key];
     if (typeof translated === "string" && translated.length > 0) {
-      return interpolate(translated, vars);
+      return interpolate(translated, vars, isolate);
     }
   }
   const english = (en[namespace] as Namespace)[key];
   if (typeof english === "string" && english.length > 0) {
-    return interpolate(english, vars);
+    return interpolate(english, vars, isolate);
   }
   return humanizeKey(key);
 }
