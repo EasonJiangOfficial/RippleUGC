@@ -1,0 +1,224 @@
+/**
+ * HINDI — the `workspace` namespace. A translation of
+ * `lib/i18n/en/workspace.ts`; the English file stays the source of truth for
+ * which keys exist.
+ *
+ * ⚠️ THE APPLICATION IS READ BEFORE ANY LOCALE IS KNOWN. An applicant has no
+ * `User.editorLocale` yet, so the `application.*`, `become.*` and `summary.*`
+ * strings render in English by definition. They are translated here for
+ * completeness and for the day that changes; do not expect them on screen yet.
+ *
+ * ⛔ Never translated: Ripple, Discord, Drive, Google, PayPal, the country
+ * names and language endonyms in lib/i18n/locales.ts, and the IANA timezone
+ * example "Europe/London".
+ *
+ * ⚠️ NO EM DASHES in any value here, matching the English file.
+ *
+ * ⚠️ Two strings ("application.email.notice", "orgs.joined") put a token where
+ * the design drops a styled <span>; the call site splits on the token, so the
+ * token may move within the Hindi sentence but must keep its exact spelling.
+ */
+import type { Namespace } from "../catalogue";
+
+export const workspace = {
+  // ─── THE SHELL (app/editor/layout.tsx) ──────────────────────────────────
+  "shell.nav.dashboard": "डैशबोर्ड",
+  "shell.nav.jobs": "जॉब",
+  "shell.nav.marketplace": "मार्केटप्लेस",
+  "shell.nav.joinTeam": "टीम जॉइन करें",
+  "shell.nav.earnings": "कमाई",
+  "shell.nav.resources": "रिसोर्स",
+  "shell.nav.assignments": "असाइनमेंट",
+  "shell.nav.clients": "आपके क्लाइंट",
+  "shell.role.editor": "एडिटर",
+  "shell.role.headEditor": "हेड एडिटर",
+
+  // ─── SHARED FAILURE COPY (two files say exactly this) ───────────────────
+  "common.error.load": "लोड नहीं हो सका ({status})",
+  "common.error.generic": "कुछ गड़बड़ हो गई",
+
+  // ─── THE APPLICATION FORM (EditorApplicationForm.tsx) ───────────────────
+  "application.question.optional": "ज़रूरी नहीं",
+  "application.email.notice":
+    "हम {email} पर जवाब देते हैं। यही आपके Ripple अकाउंट का पता है। इसे Settings में बदलें, यहाँ नहीं।",
+  "application.email.fallback": "आपके Ripple अकाउंट का ईमेल",
+  "application.selectPrompt": "चुनें…",
+
+  "application.country.label": "आप कहाँ रहते हैं?",
+  "application.country.help":
+    "इससे तय होता है कि आपका एडिटर वर्कस्पेस किस भाषा में खुलेगा। भाषा आप कभी भी Settings में बदल सकते हैं।",
+  "application.country.placeholder": "देश चुनें",
+
+  "application.portfolio.label": "पोर्टफोलियो या रील के लिंक",
+  "application.portfolio.help":
+    "सबसे ज़्यादा यही मायने रखता है। एक रील, एक Drive फ़ोल्डर, एक चैनल: कहीं भी जहाँ आपका पूरा किया काम देखा जा सके। ज़्यादा से ज़्यादा {max}।",
+  "application.portfolio.linkLabel": "पोर्टफोलियो लिंक {index}",
+  "application.portfolio.linkPlaceholder": "https://…",
+  "application.portfolio.removeLink": "लिंक {index} हटाएँ",
+  "application.portfolio.addLink": "एक और लिंक जोड़ें",
+
+  "application.years.label": "शॉर्ट-फ़ॉर्म वीडियो एडिटिंग के कितने साल",
+
+  "application.software.label": "मुख्य सॉफ़्टवेयर",
+  "application.software.otherLabel": "कौन सा दूसरा सॉफ़्टवेयर",
+  "application.software.otherPlaceholder": "कौन सा?",
+
+  "application.capacity.label": "हफ़्ते में कितने वीडियो पूरे कर सकते हैं",
+  "application.capacity.help":
+    "सही-सही बताएँ: हम इसी के हिसाब से जॉब देते हैं। इससे अलग, Ripple आपको एक साथ {max} जॉब रखने देता है, इसलिए यहाँ बड़ा नंबर का मतलब है तेज़ काम, लंबी कतार नहीं।",
+  "application.capacity.option": "{count} हर हफ़्ते",
+
+  "application.turnaround.label": "एक वीडियो पर आम तौर पर कितना समय",
+  "application.turnaround.help":
+    "जॉब लेने से डिलीवर करने तक। Ripple की अपनी डेडलाइन {hours} घंटे है। सच बताएँ, हमें अभी जान लेना बेहतर लगेगा।",
+
+  "application.discord.label": "Discord हैंडल",
+  "application.discord.help":
+    "Ripple के एडिटर Discord से काम करते हैं। मंज़ूरी के बाद आपको अपना Discord अकाउंट जोड़ना ही होगा, इसलिए सर्वर में हम आपको ऐसे ही ढूँढेंगे।",
+  "application.discord.placeholder": "yourhandle",
+
+  "application.niches.label": "आपकी सबसे मज़बूत निच या स्टाइल",
+  "application.niches.help":
+    "फ़िटनेस, फ़ाइनेंस, टॉकिंग-हेड, गेमप्ले, फ़ेसलेस: जिसमें आप सबसे तेज़ हैं।",
+  "application.niches.placeholder": "जैसे फ़िटनेस, टॉकिंग-हेड, मीम एडिट",
+
+  "application.timezone.label": "टाइमज़ोन",
+
+  "application.notes.label": "और कुछ जो हमें पता होना चाहिए",
+  "application.notes.placeholder": "ज़रूरी नहीं। छोटा रखें।",
+
+  "application.submit.create": "मेरा आवेदन भेजें",
+  "application.submit.update": "मेरा आवेदन अपडेट करें",
+  "application.footnote":
+    "हर आवेदन एक व्यक्ति पढ़ता है। यहाँ कुछ भी सार्वजनिक नहीं है।",
+
+  "application.error.portfolioRequired": "अपने काम का कम से कम एक लिंक जोड़ें।",
+  "application.error.portfolioScheme":
+    "लिंक http:// या https:// से शुरू होने चाहिए",
+  "application.error.countryRequired": "चुनें कि आप कहाँ रहते हैं।",
+  "application.error.pickOne": "एक चुनें।",
+  "application.error.softwareRequired": "कम से कम एक चुनें।",
+  "application.error.softwareOther": "बताएँ कौन सा सॉफ़्टवेयर।",
+  "application.error.discordRequired": "हमें आपका Discord हैंडल चाहिए।",
+
+  // ─── THE APPLICATION CARD (BecomeEditorCard.tsx) ────────────────────────
+  "become.heading.none": "Ripple के लिए एडिटिंग करें",
+  "become.heading.pending": "आवेदन मिल गया",
+  "become.heading.approved": "आप Ripple एडिटर हैं",
+  "become.heading.revoked": "एडिटर एक्सेस बंद है",
+  "become.none.intro":
+    "Ripple पर एडिटर पूरे प्लेटफ़ॉर्म के क्रिएटर से एडिटिंग जॉब लेते हैं। इनके जवाब दें, एक व्यक्ति इन्हें हाथ से पढ़ता है, आम तौर पर एक दिन के अंदर। बाद में आप आम पूल के साथ-साथ किसी खास ब्रांड या कम्युनिटी से भी जुड़ सकते हैं।",
+  "become.pending.body":
+    "आपका आवेदन हमारे पास है। हर एडिटर को हाथ से मंज़ूरी मिलती है, इसलिए इसमें थोड़ा समय लगता है। मंज़ूरी मिलते ही आपको एडिटर वर्कस्पेस का एक्सेस मिल जाएगा।",
+  "become.pending.sentLabel": "आपने क्या भेजा",
+  "become.pending.edit": "मेरे जवाब बदलें",
+  "become.approved.body":
+    "आपको मंज़ूरी मिल गई है और आप आम Ripple पूल में हैं। अपनी पहली जॉब लेने के लिए मार्केटप्लेस खोलें।",
+  "become.approved.cta": "एडिटर मार्केटप्लेस पर जाएँ",
+  "become.revoked.body":
+    "इस अकाउंट पर एडिटर एक्सेस बंद है। अगर आपको लगता है कि यह गलती है, तो किसी भी Ripple ईमेल का जवाब दें और हम देख लेंगे।",
+  "become.backToDashboard": "अपने डैशबोर्ड पर वापस जाएँ",
+
+  // ─── THE ANSWERS, READ BACK (EditorApplicationSummary.tsx) ──────────────
+  "summary.empty":
+    "कोई आवेदन फ़ाइल पर नहीं है। इस एडिटर को एडमिन ने सीधे जोड़ा था।",
+  "summary.row.portfolio": "पोर्टफोलियो",
+  "summary.row.experience": "अनुभव",
+  "summary.row.software": "सॉफ़्टवेयर",
+  "summary.row.capacity": "क्षमता",
+  "summary.row.turnaround": "टर्नअराउंड",
+  "summary.row.discord": "Discord",
+  "summary.row.niches": "निच",
+  "summary.row.timezone": "टाइमज़ोन",
+  "summary.row.notes": "नोट",
+  "summary.portfolio.none": "कोई काम का लिंक नहीं।",
+  // Two keys, one per plural form, chosen by the call site.
+  "summary.portfolio.droppedOne":
+    "{count} लिंक http(s) नहीं था, इसलिए नहीं दिखाया गया।",
+  "summary.portfolio.droppedMany":
+    "{count} लिंक http(s) नहीं थे, इसलिए नहीं दिखाए गए।",
+  "summary.software.other": "अन्य",
+  "summary.capacity.one": "{count} वीडियो / हफ़्ता",
+  "summary.capacity.many": "{count} वीडियो / हफ़्ता",
+
+  // ─── DRIVE FOLDERS (DriveFoldersCard.tsx) ───────────────────────────────
+  "drive.title": "Drive फ़ोल्डर",
+  "drive.intro":
+    "बदलें कि इस क्रिएटर के लिए ऑटो-पोस्टर किन Google Drive फ़ोल्डर पर नज़र रखे। READY फ़ोल्डर से वीडियो इंपोर्ट होते हैं; RAW फ़ोल्डर से कभी इंपोर्ट नहीं होता।",
+  "drive.empty": "इस क्रिएटर की अभी कोई Drive-वॉच वाली UGC डील नहीं है।",
+  "drive.loading": "Drive फ़ोल्डर लोड हो रहे हैं",
+  "drive.status.active": "ऑटो-इंपोर्ट चालू",
+  "drive.status.paused": "ऑटो-इंपोर्ट रुका हुआ",
+  "drive.status.notConnected": "Drive जुड़ा नहीं है, सेव की पुष्टि नहीं हुई",
+  "drive.field.mainId": "मुख्य फ़ोल्डर ID",
+  "drive.field.mainName": "मुख्य फ़ोल्डर का नाम",
+  "drive.field.readyId": "READY फ़ोल्डर ID (इंपोर्ट का स्रोत)",
+  "drive.field.readyName": "READY फ़ोल्डर का नाम",
+  "drive.field.rawId": "RAW फ़ोल्डर ID (कभी इंपोर्ट नहीं होता)",
+  "drive.field.rawName": "RAW फ़ोल्डर का नाम",
+  "drive.save": "फ़ोल्डर सेव करें",
+  "drive.saved": "Drive फ़ोल्डर अपडेट हो गए",
+  "drive.error.save": "Drive फ़ोल्डर सेव नहीं हो सके",
+
+  // ─── JOIN A TEAM (EditorOrgsView.tsx) ───────────────────────────────────
+  "orgs.title": "टीम जॉइन करें",
+  "orgs.description":
+    "अपने ब्रांड या कम्युनिटी का दिया हुआ टीम कोड डालकर उनके वर्कस्पेस में जुड़ें।",
+  "orgs.joined":
+    "आप {name} में जुड़ गए हैं। जब तक कोई एडमिन इसे नहीं बदलता, आपका एक्टिव वर्कस्पेस आपका असली ऑर्ग ही रहेगा।",
+  "orgs.code.title": "आपके पास टीम कोड है?",
+  "orgs.code.subtitle":
+    "सीधे उनकी टीम में जुड़ने के लिए अपने ब्रांड या कम्युनिटी का दिया हुआ कोड डालें।",
+  "orgs.code.label": "टीम कोड",
+  "orgs.code.submit": "जॉइन करें",
+  "orgs.error.invalidCode":
+    "यह कोड सही नहीं है। अपनी टीम से एक बार और जाँच लें।",
+  "orgs.error.codeExpired":
+    "यह कोड एक्सपायर हो चुका है। अपनी टीम से नया कोड माँगें।",
+  "orgs.error.codeRevoked":
+    "यह कोड अब चालू नहीं है। अपनी टीम से नया कोड माँगें।",
+  "orgs.error.codeExhausted": "यह कोड अपनी इस्तेमाल की लिमिट तक पहुँच चुका है।",
+  "orgs.error.alreadyMember": "आप उस टीम के सदस्य पहले से हैं।",
+  "orgs.error.crossOrgConflict":
+    "आपके पास पहले से किसी दूसरी Ripple टीम में सीट है और आप एक ही एडिटर वर्कस्पेस रख सकते हैं। पहले किसी एडमिन से अपनी सीटें ठीक करवाएँ।",
+  "orgs.error.joinFailed": "उस कोड से जॉइन नहीं हो सका। फिर कोशिश करें।",
+  "orgs.error.network": "नेटवर्क में दिक्कत। कृपया फिर कोशिश करें।",
+
+  // ─── ONBOARDING (EditorOnboardingView.tsx + /editor/onboarding) ─────────
+  "onboarding.loading": "आपकी ऑनबोर्डिंग चेकलिस्ट लोड हो रही है",
+  "onboarding.error.body":
+    "आपकी ऑनबोर्डिंग चेकलिस्ट लोड नहीं हुई। फिर कोशिश करने के लिए रिफ़्रेश करें।",
+  "onboarding.error.retry": "फिर कोशिश करें",
+  "onboarding.checklist.title": "आपकी चेकलिस्ट",
+  "onboarding.checklist.complete":
+    "सब तैयार है: अब आप मार्केटप्लेस से जॉब क्लेम कर सकते हैं।",
+  "onboarding.checklist.incomplete":
+    "मार्केटप्लेस से जॉब क्लेम करने से पहले नीचे दी गई सब चीज़ें पूरी करें।",
+  "onboarding.discord.title": "Ripple Discord जॉइन करें",
+  "onboarding.discord.done":
+    "आप Ripple Discord में हैं। आपका एडिटर रोल और प्राइवेट चैनल तैयार हैं।",
+  "onboarding.page.title": "Ripple एडिटर के तौर पर तैयार हो जाएँ",
+  "onboarding.page.intro":
+    "नीचे दिए चार कार्ड पढ़ें, फिर चेकलिस्ट पूरी करें। चेकलिस्ट पूरी होते ही आप जॉब क्लेम कर सकते हैं।",
+  "onboarding.page.stepsLabel": "Ripple पर एडिटिंग कैसे चलती है",
+  "onboarding.page.loading": "लोड हो रहा है",
+  "onboarding.page.acknowledged": "आपने इसे पढ़ लिया है।",
+  "onboarding.page.acknowledge": "मैंने इसे पढ़ लिया है",
+  "onboarding.page.error": "कुछ गड़बड़ हो गई। फिर कोशिश करें।",
+
+  // ─── ONE CREATOR'S PLANNER (app/editor/[creatorId]/page.tsx) ────────────
+  "creator.error.notAssigned": "यह स्टूडेंट आपको असाइन नहीं है।",
+  "creator.loading": "यह स्टूडेंट लोड हो रहा है",
+  "creator.tile.inEditing": "एडिटिंग में",
+  "creator.tile.videosEdited": "एडिट किए वीडियो (30 दिन)",
+  "creator.tile.avgEditTime": "औसत एडिट समय",
+  "creator.tile.inEditingNow": "अभी एडिटिंग में",
+
+  // ─── SETTINGS (EditorSettingsView.tsx) ──────────────────────────────────
+  "settings.title": "सेटिंग्स",
+  "settings.description":
+    "आपकी भाषा, आपका Discord कनेक्शन और आपकी नोटिफ़िकेशन पसंद।",
+
+  // ─── THE EDITOR COURSE (app/editor/course/page.tsx) ─────────────────────
+  "course.loading": "कोर्स लोड हो रहा है",
+} satisfies Namespace;
