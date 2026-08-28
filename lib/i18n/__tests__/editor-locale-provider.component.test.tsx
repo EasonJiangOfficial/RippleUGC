@@ -18,6 +18,8 @@ import {
   useEditorLocale,
 } from "@/lib/i18n/useEditorLocale";
 import { EditorLanguageCard } from "@/components/settings/EditorLanguageCard";
+import { hasTranslations } from "@/lib/i18n/catalogue";
+import type { Locale } from "@/lib/i18n/locales";
 
 const fetchMock = vi.fn();
 
@@ -125,13 +127,45 @@ describe("the settings language selector", () => {
     const labels = Array.from(
       screen.getByTestId("editor-language-select").querySelectorAll("option"),
     ).map((o) => o.textContent);
+    // Every language is still named in its OWN script. The four with no
+    // catalogue yet carry the honest suffix rather than reading as a working
+    // choice — see the NOT_READY note in EditorLanguageCard.
     expect(labels).toEqual([
       "English",
-      "हिन्दी",
-      "Tagalog",
-      "اردو",
-      "Bahasa Indonesia",
+      "हिन्दी — not translated yet",
+      "Tagalog — not translated yet",
+      "اردو — not translated yet",
+      "Bahasa Indonesia — not translated yet",
     ]);
+  });
+
+  it("⛔ does not offer a language that has no strings as a working choice", async () => {
+    // THE BUG THIS ENCODES: the owner picked हिन्दी, it saved to the database,
+    // it was read back, and not one word on the page changed — because
+    // TRANSLATIONS.hi is {}. A selector that silently accepts that click is
+    // indistinguishable from a broken one. Every locale whose catalogue is
+    // empty must be visibly unavailable, and English must never be.
+    fetchMock.mockReturnValue(ok({ locale: "en", country: "US" }));
+    mount();
+    await waitFor(() =>
+      expect(screen.getByTestId("editor-language-select")).not.toBeDisabled(),
+    );
+    const options = Array.from(
+      screen
+        .getByTestId("editor-language-select")
+        .querySelectorAll("option"),
+    );
+    for (const option of options) {
+      const code = option.getAttribute("value") as Locale;
+      // Asserted against hasTranslations, not against a frozen list, so this
+      // test starts REQUIRING the option to be enabled the day its catalogue
+      // lands instead of having to be rewritten.
+      expect({ code, disabled: option.hasAttribute("disabled") }).toEqual({
+        code,
+        disabled: !hasTranslations(code),
+      });
+    }
+    expect(options.some((o) => o.hasAttribute("disabled"))).toBe(true);
   });
 
   it("persists the choice and takes effect without a reload", async () => {
