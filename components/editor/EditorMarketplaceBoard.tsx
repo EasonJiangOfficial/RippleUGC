@@ -117,6 +117,16 @@ import {
   URGENCY_EDGE,
   type DeadlineUrgency,
 } from "@/components/editor/JobCountdown";
+// ⚠️ THE ONE SOURCE FOR WHAT A JOB'S STATE IS CALLED. Every chip on this
+// surface prints `statusChipLabel()`; nothing here re-words a status. See that
+// module's docblock for the contradiction that made it necessary.
+import {
+  EDITOR_REQUEST_STATE_META,
+  editorRequestState,
+  editorRequestStateMeta,
+  statusChipLabel,
+  type EditorStatusIcon,
+} from "@/lib/editor/editor-request-state-meta";
 import { cn } from "@/lib/utils";
 import { editorPayCreditsLabel } from "@/lib/editor/earnings";
 
@@ -374,60 +384,58 @@ export interface EditorMarketplaceBoardProps {
 // ═══════════════════════════════════════════════════════════════════════════
 
 /**
- * Q14 — THE TWO TIMEOUT OUTCOMES, KEPT APART.
+ * ═══ THE STATUS CHIP — ONE COMPONENT, ONE SOURCE ═══════════════════════════
+ * Owner, 2026-08-28: *"The component says 'delivered' while the slide out says
+ * 'in progress'. Why do these contradict each other?"*
  *
- * Different label, different tone, different icon, different copy. `mine` flips
- * the DELIVERY_TIMEOUT copy from third person to second, because "an editor
- * missed this" and "you missed this" are not the same message.
+ * They contradicted because this file answered the question three times: a
+ * hand-written `Delivered ${date}` on the delivered card, a private
+ * `LAPSE_META` table for the lapsed card, and — in the slide-out — no status
+ * notion at all, only a deadline pill picked on `status === "AVAILABLE"`, which
+ * handed every finished job the DELIVERY clock and its "no clock" label,
+ * "In progress".
+ *
+ * All three are gone. `lib/editor/editor-request-state-meta.ts` names the
+ * state; this renders it, in the spec's tag shape (§ Status: *"micro mono label
+ * in the status color. Never a filled pill. Tag variant: 1px current-color
+ * border, 2px radius, transparent fill."*). Q14's two timeout outcomes stay as
+ * different from each other as they ever were — different label, tone, icon and
+ * copy — they are simply declared once now instead of here.
+ *
+ * `data-status` carries the derived state so a test can assert the CAUSE
+ * alongside the words, which is what `editor-lapse-badge`'s
+ * `data-lapse-reason` did for the lapsed rows and still does.
  */
-const LAPSE_META: Record<
-  string,
-  {
-    label: string;
-    /** Tag + icon colour. */
-    text: string;
-    /** The row's 2px status edge — declared, not parsed back out of `text`.
-     *  ⚠️ It MUST be an inset box-shadow, not a `border-l-2`: `.surface-card`
-     *  sets the `border` SHORTHAND and lives in the same `@layer utilities` as
-     *  Tailwind's border utilities, later in source order, so it overwrites any
-     *  `border-l-*` a caller adds. Measured: a `border-l-2` row computes
-     *  `border-left: 1px solid rgba(27,42,74,0.14)` — the status edge silently
-     *  does not paint. The inset edge is the spec's own idiom anyway (§ Tables:
-     *  "selection = sel tint + `inset 2px 0 0` accent edge"). */
-    edge: string;
-    icon: typeof Clock;
-    note: (r: EditorRequestDto) => string;
-  }
-> = {
-  // warn — Day #8A5A00 5.68:1, Night #E2C14B 11.34:1.
-  CLAIM_TIMEOUT: {
-    label: "Expired: nobody claimed it",
-    text: "text-[var(--color-warning)]",
-    edge: "shadow-[inset_2px_0_0_var(--color-warning)]",
-    icon: Hourglass,
-    note: () =>
-      "This sat in the pool until its claim window ran out. No editor took it, and the creator was refunded.",
-  },
-  // danger — Day #BE123C 6.02:1, Night #F26D7E 6.89:1.
-  DELIVERY_TIMEOUT: {
-    label: "Dropped: claimed, never delivered",
-    text: "text-[var(--color-danger)]",
-    edge: "shadow-[inset_2px_0_0_var(--color-danger)]",
-    icon: UserX,
-    note: (r) =>
-      r.mine
-        ? "You claimed this and the delivery window ran out before it came back. It was cancelled and the creator was refunded."
-        : "An editor claimed this and the delivery window ran out. It was cancelled and the creator was refunded.",
-  },
+const STATUS_ICON: Record<EditorStatusIcon, typeof Clock> = {
+  inbox: Inbox,
+  clock: Clock,
+  check: CheckCircle2,
+  hourglass: Hourglass,
+  userX: UserX,
+  alert: AlertTriangle,
 };
 
-const FALLBACK_LAPSE = {
-  label: "Cancelled",
-  text: "text-themed-dim",
-  edge: "shadow-[inset_2px_0_0_var(--border-strong)]",
-  icon: AlertTriangle,
-  note: () => "This request was cancelled.",
-};
+function StatusTag({
+  request,
+  testId = "editor-status-tag",
+}: {
+  request: EditorRequestDto;
+  testId?: string;
+}) {
+  const meta = editorRequestStateMeta(request);
+  const Icon = STATUS_ICON[meta.icon];
+  return (
+    <span
+      data-testid={testId}
+      data-status={editorRequestState(request)}
+      data-lapse-reason={request.cancelReason ?? "UNKNOWN"}
+      className={cn(TAG, "tabular-nums", meta.tone)}
+    >
+      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />{" "}
+      {statusChipLabel(request)}
+    </span>
+  );
+}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // THE TWO CLOCKS — "how much time do I have to edit it?"
@@ -1345,8 +1353,12 @@ export function EditorDeliveredJobsPanel({
           of size (`__tests__/design/typography-hierarchy.test.ts`, "never
           sets an interactive control in caps"; its own rule is to fix the
           code, never grow the allowlist). */}
+      {/* The heading takes the state's NAME from the same table the rows'
+          chips do, so a section can never be headed one word while the cards
+          under it wear another. */}
       <summary className="cursor-pointer font-mono text-micro text-themed-muted">
-        Delivered by you <span className="tabular-nums">({rows.length})</span>
+        {EDITOR_REQUEST_STATE_META.DELIVERED.label} by you{" "}
+        <span className="tabular-nums">({rows.length})</span>
       </summary>
       <p className="max-w-2xl text-body-sm text-themed-muted">
         Finished cuts you handed back. Delivered jobs don&apos;t count toward
@@ -2794,6 +2806,9 @@ function EditorJobSlideout({
 }) {
   const atCapacity = capacity.atCapacity;
   const isOpenJob = request.status === "AVAILABLE";
+  // The state, from the one source. `live` decides whether a clock is drawn at
+  // all — see the header block below for the defect that gate closes.
+  const statusMeta = editorRequestStateMeta(request);
   const reference = readReference(request);
   // See the docblock: BOTH conditions, every time.
   const canDeliver = request.mine && request.status === "CLAIMED";
@@ -2836,15 +2851,38 @@ function EditorJobSlideout({
         <div className="flex min-w-0 flex-1 flex-col gap-3">
           <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
             <RequestHeading request={request} prominent />
-            <Countdown
-              testId={
-                isOpenJob
-                  ? "editor-slideout-claim-deadline"
-                  : "editor-slideout-delivery-deadline"
-              }
-              remainingMs={isOpenJob ? claimRemaining : deliverRemaining}
-              kind={isOpenJob ? "claim" : "deliver"}
-            />
+            {/* ═══ THE STATE, THEN THE CLOCK — AND THE CLOCK ONLY IF ONE RUNS ══
+                Owner, 2026-08-28: *"The component says 'delivered' while the
+                slide out says 'in progress'."*
+
+                This slot used to hold ONLY a `Countdown`, chosen on a binary
+                (`AVAILABLE ? claim : deliver`). That binary has no idea a job
+                can be FINISHED, so a delivered row got the delivery clock, its
+                deadline had already been cleared, and the countdown's honest
+                label for a null clock — "In progress" — landed on a job the
+                card two panels away correctly called Delivered.
+
+                Now the state is named FIRST, from the same
+                `statusChipLabel()` the card prints, and the countdown is gated
+                on `meta.live` — a deadline is a claim that a clock still
+                decides something, which is false the moment a job is delivered
+                or lapsed. `EditingJobsList` had already reached this rule via
+                `showJobProgress`; it lives in the shared meta now so a third
+                surface cannot re-derive it a third way. */}
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <StatusTag request={request} testId="editor-slideout-status" />
+              {statusMeta.live && (
+                <Countdown
+                  testId={
+                    isOpenJob
+                      ? "editor-slideout-claim-deadline"
+                      : "editor-slideout-delivery-deadline"
+                  }
+                  remainingMs={isOpenJob ? claimRemaining : deliverRemaining}
+                  kind={statusMeta.clock ?? "deliver"}
+                />
+              )}
+            </div>
           </div>
 
           {request.caption && (
@@ -3450,12 +3488,9 @@ function DeliveredRow({
     <RowShell testId="editor-delivered-row" onClick={onOpen}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <RequestHeading request={request} />
-        <span className={cn(TAG, "tabular-nums text-[var(--color-success)]")}>
-          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          {request.deliveredAt
-            ? `Delivered ${shortDate(request.deliveredAt)}`
-            : "Delivered"}
-        </span>
+        {/* The SAME chip the slide-out prints for this row — same function,
+            same characters. That is the whole fix for the owner's report. */}
+        <StatusTag request={request} testId="editor-delivered-badge" />
       </div>
       {request.deliveryNote && (
         <p className="whitespace-pre-wrap text-body-sm text-themed-muted">
@@ -3492,22 +3527,14 @@ function DeliveredRow({
  * icon and body copy, plus a "This was your claim" marker when `mine`.
  */
 function LapsedRow({ request }: { request: EditorRequestDto }) {
-  const meta =
-    (request.cancelReason && LAPSE_META[request.cancelReason]) || FALLBACK_LAPSE;
-  const Icon = meta.icon;
+  const meta = editorRequestStateMeta(request);
   return (
     // The 2px inset edge is what a lapsed row wears instead of a tinted fill —
     // depth is structural in V2.1, and a wash behind body copy costs contrast.
     <RowShell testId="editor-lapsed-row" className={meta.edge}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <RequestHeading request={request} />
-        <span
-          data-testid="editor-lapse-badge"
-          data-lapse-reason={request.cancelReason ?? "UNKNOWN"}
-          className={cn(TAG, meta.text)}
-        >
-          <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> {meta.label}
-        </span>
+        <StatusTag request={request} testId="editor-lapse-badge" />
       </div>
       <p data-testid="editor-lapse-note" className="text-body-sm text-themed-muted">
         {meta.note(request)}
@@ -3573,8 +3600,7 @@ function localInstant(d: Date): string {
   }
 }
 
-function shortDate(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
+// `shortDate` LIVED HERE and is gone. Its one caller was the delivered chip's
+// hand-written `Delivered ${shortDate(deliveredAt)}`; the date is now a suffix
+// inside `statusChipLabel()` so the card and the slide-out print one string.
+// A local copy here is exactly how a second wording gets back in.
