@@ -493,6 +493,67 @@ describe("dual-account — dashboard-block-visibility reachable by a flagged edi
   });
 });
 
+describe("dual-account — Discord identity link reachable by a flagged editor/VA", () => {
+  // ROOT CAUSE this pins. /settings is a creator PAGE, so a flagged editor/VA
+  // reaches it and DiscordConnectionCard mounts and fetches its status. The
+  // three Discord identity-link routes were NOT in the fail-closed allowlist, so
+  // middleware 403'd the status read and the card rendered its "We could not
+  // read your Discord connection just now" branch — an ERROR message shown to an
+  // account that was simply not connected. Pressing Connect would have 403'd on
+  // the OAuth start for the same reason.
+  const STATUS = "/api/discord/link";
+  const START = "/api/oauth/discord/link";
+  // The callback carries `code`; without it the /api/oauth/**/callback crawler
+  // guard 404s any callback path, editor or not.
+  const CALLBACK = "/api/oauth/discord/link/callback?code=abc";
+
+  it("a FLAGGED editor reads the link status (200, not 403)", async () => {
+    mockGetToken.mockResolvedValue({ ...EDITOR_TOKEN_BASE, isCreatorEnabled: true });
+    expect((await middleware(reqFor(STATUS, undefined, "GET"))).status).toBe(200);
+  });
+
+  it("a FLAGGED editor can START and FINISH the OAuth link (both halves, not just the read)", async () => {
+    mockGetToken.mockResolvedValue({ ...EDITOR_TOKEN_BASE, isCreatorEnabled: true });
+    expect((await middleware(reqFor(START, undefined, "GET"))).status).toBe(200);
+    expect((await middleware(reqFor(CALLBACK, undefined, "GET"))).status).toBe(200);
+  });
+
+  it("a FLAGGED editor can DISCONNECT (the DELETE half of the same route)", async () => {
+    mockGetToken.mockResolvedValue({ ...EDITOR_TOKEN_BASE, isCreatorEnabled: true });
+    expect((await middleware(reqFor(STATUS, undefined, "DELETE"))).status).toBe(200);
+  });
+
+  it("a FLAGGED VA gets the same three routes", async () => {
+    mockGetToken.mockResolvedValue({ ...VA_TOKEN_BASE, isCreatorEnabled: true });
+    for (const p of [STATUS, START, CALLBACK]) {
+      expect((await middleware(reqFor(p, undefined, "GET"))).status).toBe(200);
+    }
+  });
+
+  it("an UNFLAGGED editor is STILL 403'd on all three (confinement unchanged)", async () => {
+    mockGetToken.mockResolvedValue(EDITOR_TOKEN_BASE);
+    for (const p of [STATUS, START, CALLBACK]) {
+      expect((await middleware(reqFor(p, undefined, "GET"))).status).toBe(403);
+    }
+  });
+
+  it("an UNFLAGGED VA is STILL 403'd on all three", async () => {
+    mockGetToken.mockResolvedValue(VA_TOKEN_BASE);
+    for (const p of [STATUS, START, CALLBACK]) {
+      expect((await middleware(reqFor(p, undefined, "GET"))).status).toBe(403);
+    }
+  });
+
+  it("stays MINIMAL — the BRAND BOT-INSTALL Discord routes are NOT opened by this", async () => {
+    // /api/oauth/discord (scope=bot, brand-session-scoped) is a different
+    // feature and must keep failing closed for a flagged editor/VA.
+    mockGetToken.mockResolvedValue({ ...EDITOR_TOKEN_BASE, isCreatorEnabled: true });
+    for (const p of ["/api/oauth/discord", "/api/discord/link/anything"]) {
+      expect((await middleware(reqFor(p, undefined, "GET"))).status).toBe(403);
+    }
+  });
+});
+
 describe("dual-account — creator multipart video uploads reachable by a flagged editor/VA", () => {
   // REGRESSION anchor: `/api/videos/presign` was already on the allowlist, so a
   // flagged editor could upload a file under 16 MiB. The matcher is
