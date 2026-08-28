@@ -10,8 +10,14 @@
  *    when it is not.
  *  - Req C: BOTH the EDITING and FEEDBACK sections render — a finished post
  *    lands in the amber Feedback section, not vanished, not still in Editing.
- *  - Req E: "Move to Feedback" fires the FINISH transition EXACTLY ONCE (never a
- *    stray START, never a double-submit) and re-homes the row into Feedback.
+ *  - Req E, REWRITTEN 2026-08-28: SENDING THE FINISHED VIDEO **IS** the FINISH
+ *    transition. The owner removed the separate "Move to Feedback" button —
+ *    *"why is there a move to feedback button if the editor submits the video
+ *    it should move to feedback automatically"*. So these cases now pin that
+ *    the button is ABSENT, that the delivery upload fires FINISH EXACTLY ONCE
+ *    carrying the cut's id (never a stray START, never a double-submit) and
+ *    re-homes the row into Feedback, and that a FAILED upload advances
+ *    NOTHING — no PATCH at all, the row stays in Editing.
  *  - Req F (display): the accumulated net-edit-time pill renders on a finished
  *    row ("took 42m · 2 breaks").
  *  - Req D, REVERSED 2026-08-26: there must be NO pause/resume affordance. The
@@ -35,6 +41,40 @@ import type {
 vi.mock("@/components/posts/VideoThumbnail", () => ({
   VideoThumbnail: () => null,
 }));
+
+// The delivery upload is the thing that now drives FINISH, so it is the seam
+// these tests control. Keep the real constants — the base URL an editor uploads
+// through is load-bearing (middleware confines them to /api/editor).
+const uploadVideoFileMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/upload/video-upload", async () => {
+  const real = await vi.importActual<typeof import("@/lib/upload/video-upload")>(
+    "@/lib/upload/video-upload",
+  );
+  return { ...real, uploadVideoFile: (...a: unknown[]) => uploadVideoFileMock(...a) };
+});
+
+/** The hidden <input type="file"> behind "Send finished video". */
+function deliveryInput(): HTMLInputElement {
+  const el = document.querySelector('input[type="file"]') as HTMLInputElement | null;
+  expect(el).not.toBeNull();
+  return el!;
+}
+
+function dropFile(input: HTMLInputElement, name = "final-cut.mp4") {
+  const file = new File(["x"], name, { type: "video/mp4" });
+  Object.defineProperty(input, "files", { value: [file], configurable: true });
+  fireEvent.change(input);
+}
+
+function finishCalls(fetchMock: ReturnType<typeof vi.fn>) {
+  return fetchMock.mock.calls.filter(
+    ([url, init]) =>
+      url === "/api/editor/videos/post-1" &&
+      (init as RequestInit | undefined)?.method === "PATCH" &&
+      typeof (init as RequestInit).body === "string" &&
+      ((init as RequestInit).body as string).includes("FINISH"),
+  );
+}
 
 type PostOverride = Partial<ViewerPlannerPost> & { id: string };
 
@@ -179,8 +219,35 @@ describe("Req C — both EDITING and FEEDBACK sections render", () => {
   });
 });
 
-describe("Req E — Move to Feedback IS the Finish transition, fired exactly once", () => {
-  it("PATCHes FINISH exactly once (no stray START, no double-submit) and re-homes the row into Feedback", async () => {
+/**
+ * Req E, REWRITTEN 2026-08-28 — the owner deleted the manual advance.
+ *
+ * *"why is there a move to feedback button if the editor submits the video it
+ * should move to feedback automatically"* / *"there shouldnt need to be a
+ * button for it"*. Sending the finished video IS the hand-off; a second,
+ * separate click was a step an editor could forget, which stranded the post in
+ * EDITING with the creator waiting.
+ *
+ * ⛔ These cases are NOT deleted. They are inverted: what used to assert the
+ * button EXISTS and works now asserts it is GONE and that the delivery does the
+ * same transition on its own.
+ */
+describe("Req E — sending the finished video IS the Finish transition", () => {
+  it("has NO 'Move to Feedback' button on an in-progress row — the delivery control is the only hand-off", async () => {
+    mockFetch(
+      payload([
+        makePost({ id: "post-1", creativePhase: "EDITING", editorState: "IN_PROGRESS" }),
+      ]),
+    );
+    render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
+
+    expect(await screen.findByTestId("viewer-deliver-edit")).toBeInTheDocument();
+    expect(screen.queryByTestId("viewer-move-feedback")).toBeNull();
+    expect(screen.queryByRole("button", { name: /move to feedback/i })).toBeNull();
+  });
+
+  it("uploading the cut PATCHes FINISH exactly once CARRYING the video id (no stray START, no double-submit) and re-homes the row into Feedback", async () => {
+    uploadVideoFileMock.mockResolvedValue({ videoId: "vid-delivered-1" });
     const fetchMock = mockFetch(
       payload([
         makePost({
@@ -193,22 +260,19 @@ describe("Req E — Move to Feedback IS the Finish transition, fired exactly onc
     );
     render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
 
-    const move = await screen.findByTestId("viewer-move-feedback");
-    expect(move).toHaveTextContent(/move to feedback/i);
-    fireEvent.click(move);
+    await screen.findByTestId("viewer-deliver-edit");
+    dropFile(deliveryInput());
 
-    // Exactly one FINISH PATCH to the editor workflow route.
+    // The cut rides the SAME request as the transition — one PATCH, not two.
     await waitFor(() => {
-      const finishCalls = fetchMock.mock.calls.filter(
-        ([url, init]) =>
-          url === "/api/editor/videos/post-1" &&
-          (init as RequestInit | undefined)?.method === "PATCH" &&
-          typeof (init as RequestInit).body === "string" &&
-          ((init as RequestInit).body as string).includes("FINISH"),
-      );
-      expect(finishCalls).toHaveLength(1);
+      const calls = finishCalls(fetchMock);
+      expect(calls).toHaveLength(1);
+      expect(JSON.parse((calls[0][1] as RequestInit).body as string)).toEqual({
+        action: "FINISH",
+        deliveredVideoId: "vid-delivered-1",
+      });
     });
-    // The move must NOT masquerade as a START.
+    // The delivery must NOT masquerade as a START.
     const startCalls = fetchMock.mock.calls.filter(
       ([url, init]) =>
         url === "/api/editor/videos/post-1" &&
@@ -217,13 +281,67 @@ describe("Req E — Move to Feedback IS the Finish transition, fired exactly onc
     );
     expect(startCalls).toHaveLength(0);
 
-    // Row moves to Feedback: the move button is gone, the Feedback section owns it.
-    await waitFor(() => expect(screen.queryByTestId("viewer-move-feedback")).toBeNull());
+    // Row moves to Feedback on its own: the delivery control is gone, the
+    // Feedback section owns the row.
+    await waitFor(() => expect(screen.queryByTestId("viewer-deliver-edit")).toBeNull());
     const feedbackSection = document.querySelector(
       'section[aria-labelledby="viewer-phase-FEEDBACK"]',
     ) as HTMLElement;
     expect(feedbackSection).not.toBeNull();
     expect(within(feedbackSection).getByText("Move me to feedback")).toBeInTheDocument();
+  });
+
+  it("a FAILED upload advances NOTHING — no PATCH at all, and no half-moved row", async () => {
+    uploadVideoFileMock.mockRejectedValue(new Error("Couldn't upload that video."));
+    const fetchMock = mockFetch(
+      payload([
+        makePost({ id: "post-1", creativePhase: "EDITING", editorState: "IN_PROGRESS" }),
+      ]),
+    );
+    render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
+
+    await screen.findByTestId("viewer-deliver-edit");
+    dropFile(deliveryInput());
+
+    await screen.findByText("Couldn't upload that video.");
+    // No FINISH was ever sent, so the server row cannot be FEEDBACK-with-no-cut.
+    expect(finishCalls(fetchMock)).toHaveLength(0);
+    // ...and there is no manual escape hatch on this board that could half-move it.
+    expect(screen.queryByTestId("viewer-move-feedback")).toBeNull();
+  });
+
+  it("a FINISH the server refuses leaves the row in Editing — it does not optimistically claim Feedback", async () => {
+    uploadVideoFileMock.mockResolvedValue({ videoId: "vid-delivered-1" });
+    const payloadObj = payload([
+      makePost({
+        id: "post-1",
+        creativePhase: "EDITING",
+        editorState: "IN_PROGRESS",
+        description: "Stays in editing",
+      }),
+    ]);
+    const fetchMock = vi.fn((url: string) => {
+      if (typeof url === "string" && url.startsWith("/api/editor/videos/")) {
+        return Promise.resolve({ ok: false, status: 409, json: async () => ({}) } as Response);
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => payloadObj } as Response);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
+
+    await screen.findByTestId("viewer-deliver-edit");
+    dropFile(deliveryInput());
+
+    await waitFor(() => expect(finishCalls(fetchMock)).toHaveLength(1));
+    // Still actionable, still in Editing — the editor can retry.
+    await waitFor(() =>
+      expect(screen.getByTestId("viewer-deliver-edit")).not.toBeDisabled(),
+    );
+    const editingSection = document.querySelector(
+      'section[aria-labelledby="viewer-phase-EDITING"]',
+    ) as HTMLElement;
+    expect(editingSection).not.toBeNull();
+    expect(within(editingSection).getByText("Stays in editing")).toBeInTheDocument();
   });
 });
 
@@ -241,8 +359,10 @@ describe("Req D REVERSED — no pause/resume affordance (owner removed it)", () 
     expect(screen.queryByTestId("viewer-pause-editing")).toBeNull();
     expect(screen.queryByRole("button", { name: /pause editing/i })).toBeNull();
     // ...and the row is still actionable, so removing the control did not
-    // remove the workflow.
-    expect(screen.getByTestId("viewer-move-feedback")).toBeInTheDocument();
+    // remove the workflow. (The hand-off is the delivery now — "Move to
+    // Feedback" was removed too, 2026-08-28.)
+    expect(screen.getByTestId("viewer-deliver-edit")).toBeInTheDocument();
+    expect(screen.queryByTestId("viewer-move-feedback")).toBeNull();
   });
 
   it("shows NO 'Resume editing' control and no Paused chip while a break is open — a paused row renders as plain in-progress, and FINISH closes the break server-side", async () => {
@@ -259,6 +379,7 @@ describe("Req D REVERSED — no pause/resume affordance (owner removed it)", () 
     expect(screen.queryByTestId("viewer-resume-editing")).toBeNull();
     expect(screen.queryByRole("button", { name: /resume editing/i })).toBeNull();
     expect(screen.queryByTestId("viewer-paused-chip")).toBeNull();
-    expect(screen.getByTestId("viewer-move-feedback")).toBeInTheDocument();
+    expect(screen.getByTestId("viewer-deliver-edit")).toBeInTheDocument();
+    expect(screen.queryByTestId("viewer-move-feedback")).toBeNull();
   });
 });

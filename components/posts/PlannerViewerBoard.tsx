@@ -28,7 +28,6 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowRight,
   CalendarDays,
   ChevronRight,
   Clock,
@@ -216,7 +215,6 @@ interface ViewerRowProps {
   readonly viewerRole: Exclude<PlannerViewerRole, "CREATOR">;
   readonly pending: boolean;
   readonly onStart: (postId: string) => void;
-  readonly onFinish: (postId: string) => void;
   readonly onDeliver: (postId: string, file: File) => void;
   readonly onOpen: (post: ViewerPlannerPost) => void;
 }
@@ -232,7 +230,6 @@ function ViewerRow({
   viewerRole,
   pending,
   onStart,
-  onFinish,
   onDeliver,
   onOpen,
 }: ViewerRowProps) {
@@ -334,11 +331,22 @@ function ViewerRow({
             )}
             {editorState === "IN_PROGRESS" && (
               <>
-                {/* The delivery. One press: pick the cut, it uploads, and
-                    the SAME request that finishes the row carries its id to
-                    the creator's post. "Move to Feedback" stays for the case
-                    where the file goes over some other way (Drive), which is
-                    how every delivery worked before this. */}
+                {/* THE ONLY hand-off control. One press: pick the cut, it
+                    uploads, and the SAME request that finishes the row carries
+                    its id to the creator's post — so the phase flip EDITING →
+                    FEEDBACK rides the delivery's own compare-and-set.
+
+                    NO "Move to Feedback" BUTTON — owner, 2026-08-28: *"why is
+                    there a move to feedback button if the editor submits the
+                    video it should move to feedback automatically"*, *"there
+                    shouldnt need to be a button for it"*. Sending the video IS
+                    the hand-off; a second click was a step that could be
+                    forgotten, stranding the post in EDITING.
+
+                    The Drive/out-of-band case (a cut that never uploads here)
+                    keeps its manual FINISH at /editor/jobs — see
+                    `jobActionsFor` in components/editing/EditorJobsView.tsx,
+                    which PATCHes the SAME route with no video id. */}
                 <button
                   type="button"
                   onClick={(e) => {
@@ -363,19 +371,6 @@ function ViewerRow({
                     if (f) onDeliver(post.id, f);
                   }}
                 />
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    stop(e);
-                    onFinish(post.id);
-                  }}
-                  disabled={pending}
-                  data-testid="viewer-move-feedback"
-                  className={ACTION_PRIMARY}
-                >
-                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                  {pending ? "Moving…" : "Move to Feedback"}
-                </button>
               </>
             )}
           </div>
@@ -408,7 +403,6 @@ interface PhaseSectionProps {
   readonly viewerRole: Exclude<PlannerViewerRole, "CREATOR">;
   readonly pendingId: string | null;
   readonly onStart: (postId: string) => void;
-  readonly onFinish: (postId: string) => void;
   readonly onDeliver: (postId: string, file: File) => void;
   readonly onOpen: (post: ViewerPlannerPost) => void;
   /** Set of `showAllKey(phase, brandKey)` the viewer has expanded. */
@@ -422,7 +416,6 @@ function PhaseSection({
   viewerRole,
   pendingId,
   onStart,
-  onFinish,
   onDeliver,
   onOpen,
   showAllSet,
@@ -500,7 +493,6 @@ function PhaseSection({
                       viewerRole={viewerRole}
                       pending={pendingId === p.id}
                       onStart={onStart}
-                      onFinish={onFinish}
                       onDeliver={onDeliver}
                       onOpen={onOpen}
                     />
@@ -642,7 +634,9 @@ export function PlannerViewerBoard({
    */
 
   /**
-   * FINISH, optionally CARRYING the cut the editor just uploaded.
+   * FINISH, ALWAYS CARRYING the cut the editor just uploaded — there is no
+   * other way to reach it from this board any more (the "Move to Feedback"
+   * button is gone; see the row's action block).
    *
    * Owner, 2026-08-18: *"when the editor gets done and attaches it on their
    * end it should show up on the creator's end"*. The file rides the same
@@ -653,17 +647,13 @@ export function PlannerViewerBoard({
    * route and the schema comment. The creator presses "Use this video" to make
    * it the one that publishes.
    */
-  const finishEditing = useCallback(async (postId: string, deliveredVideoId?: string) => {
+  const finishEditing = useCallback(async (postId: string, deliveredVideoId: string) => {
     setPendingId(postId);
     try {
       const res = await fetch(`/api/editor/videos/${postId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          deliveredVideoId
-            ? { action: "FINISH", deliveredVideoId }
-            : { action: "FINISH" },
-        ),
+        body: JSON.stringify({ action: "FINISH", deliveredVideoId }),
       });
       if (!res.ok) return;
       // FINISH flips the creator's phase EDITING → FEEDBACK. The board now shows
@@ -769,7 +759,6 @@ export function PlannerViewerBoard({
           viewerRole={viewerRole}
           pendingId={pendingId}
           onStart={startEditing}
-          onFinish={finishEditing}
           onDeliver={deliverEdit}
           onOpen={setSelected}
           showAllSet={showAllSet}

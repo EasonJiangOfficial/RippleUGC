@@ -13,8 +13,13 @@
  *    read-only detail opened by clicking the row (req B).
  *  - HIDES hashtags + connected-account handles + every posting control.
  *  - EDITOR: gets the video link + Start action; clicking Start PATCHes
- *    /api/editor/videos/[id] and advances the row to the "Move to Feedback"
- *    finish affordance (req E — same FINISH transition as the button).
+ *    /api/editor/videos/[id] and advances the row to the "Send finished video"
+ *    delivery control — which IS the FINISH transition (req E).
+ *    ⛔ There is deliberately NO "Move to Feedback" button any more. Owner,
+ *    2026-08-28: *"why is there a move to feedback button if the editor submits
+ *    the video it should move to feedback automatically"*. This case was NOT
+ *    deleted, it was inverted: it pins the delivery control's presence and the
+ *    manual button's absence.
  *  - VA: read-only — NO Start/Finish, NO raw-video link.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -139,7 +144,7 @@ describe("PlannerViewerBoard — EDITOR", () => {
     expect(screen.queryByText(/leaktag/i)).toBeNull();
   });
 
-  it("gives editors the raw video link + a Start action that advances to the Feedback move (req E)", async () => {
+  it("gives editors the raw video link + a Start action that advances to the delivery control, with NO manual 'Move to Feedback' (req E)", async () => {
     const fetchMock = mockFetchOnceWith(plannerPayload("https://cdn.example.com/clip.mp4"));
     render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
 
@@ -159,10 +164,15 @@ describe("PlannerViewerBoard — EDITOR", () => {
         }),
       );
     });
-    // Row advances to the "Move to Feedback" finish affordance (req E: this
-    // button IS the move action — same FINISH transition as the creator board).
-    const moveBtn = await screen.findByTestId("viewer-move-feedback");
-    expect(moveBtn).toHaveTextContent(/move to feedback/i);
+    // Row advances to the "Send finished video" affordance (req E: sending the
+    // cut IS the move — the FINISH request carries the video id, so the phase
+    // flip and the delivery land together and cannot disagree).
+    const deliverBtn = await screen.findByTestId("viewer-deliver-edit");
+    expect(deliverBtn).toHaveTextContent(/send finished video/i);
+    // The owner removed the second, manual click (2026-08-28) — an editor who
+    // uploaded and forgot it left the post stranded in EDITING.
+    expect(screen.queryByTestId("viewer-move-feedback")).toBeNull();
+    expect(screen.queryByRole("button", { name: /move to feedback/i })).toBeNull();
   });
 });
 
@@ -181,6 +191,7 @@ describe("PlannerViewerBoard — VA", () => {
     // No edit actions, no video file access, no posting.
     expect(screen.queryByRole("button", { name: /start editing/i })).toBeNull();
     expect(screen.queryByTestId("viewer-move-feedback")).toBeNull();
+    expect(screen.queryByTestId("viewer-deliver-edit")).toBeNull();
     expect(screen.queryByTestId("viewer-video-link")).toBeNull();
     expect(screen.queryByText(/secret_handle/)).toBeNull();
     expect(screen.queryByText(/leaktag/i)).toBeNull();

@@ -45,6 +45,20 @@ vi.mock("@/components/posts/ReadOnlyPostDetail", () => ({
   ReadOnlyPostDetail: () => null,
 }));
 
+/**
+ * ⚠️ EDITOR_WORKING -> ["FINISH"] IS NOW THE ONLY MANUAL ADVANCE IN THE PRODUCT.
+ *
+ * The editor PLANNER board (PlannerViewerBoard) lost its "Move to Feedback"
+ * button on 2026-08-28 — owner: *"why is there a move to feedback button if the
+ * editor submits the video it should move to feedback automatically"*. There,
+ * sending the finished video IS the transition.
+ *
+ * This row keeps a fileless FINISH on purpose, and it is the ONLY place the
+ * out-of-band case survives: a cut handed over some other way (a Drive link),
+ * or files already attached to the round's tray through
+ * /api/editor/posts/[id]/deliveries, which the route then promotes. Delete this
+ * and that delivery shape has nowhere to finish.
+ */
 describe("which controls a state earns", () => {
   const cases: Array<[CreatorEditingState, boolean, string[]]> = [
     ["READY_TO_SEND", false, []],
