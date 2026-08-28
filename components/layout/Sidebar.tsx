@@ -108,6 +108,24 @@ import { CreatorProgramNav } from "@/components/layout/CreatorProgramNav";
  */
 const UPGRADEABLE_PLANS: readonly string[] = ["FREE", "LITE", "PRO"];
 
+/**
+ * The plans that HAVE a subscription to manage, and therefore get the account
+ * menu's "Manage Subscription" entry rather than a sell.
+ *
+ * ⚠️ MAX WAS MISSING AND THAT IS THE BUG THIS CONSTANT EXISTS TO PREVENT. The
+ * menu tested `userPlan === "PRO" || userPlan === "ADMIN"` inline, so a MAX
+ * creator fell through the whole chain to the final else and was told
+ * **"Subscribe to Pro"** — an offer to downgrade, shown to the top paying tier.
+ * Owner, 2026-08-28: *"the subscribe to pro button is still showing up on my
+ * max local account"*.
+ *
+ * It is deliberately NOT the inverse of {@link UPGRADEABLE_PLANS}: PRO appears
+ * in BOTH, because a PRO creator can both manage a subscription and upgrade to
+ * MAX. Two different questions, two lists, and writing either as `!other` is
+ * how they drift.
+ */
+const SUBSCRIBED_PLANS: readonly string[] = ["PRO", "MAX", "ADMIN"];
+
 type CreatorNavItem = {
   name: string;
   href: string;
@@ -1532,7 +1550,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                   )}
                 </Link>
               )}
-              {isBrand ? null : (userPlan === "PRO" || userPlan === "ADMIN") && !isExpiring ? (
+              {isBrand ? null : SUBSCRIBED_PLANS.includes(userPlan) && !isExpiring ? (
                 <button
                   onClick={async () => {
                     setMenuOpen(false);
