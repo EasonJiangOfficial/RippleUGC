@@ -18,6 +18,7 @@ import {
   postChannelMessage,
   addGuildMemberRole,
   removeGuildMemberRole,
+  replaceChannelOverwrites,
   MAX_RETRY_AFTER_MS,
   DISCORD_REST_API,
 } from "../rest";
@@ -319,6 +320,40 @@ describe("removeGuildMemberRole — the revoke half", () => {
     expect(out.ok).toBe(false);
     if (out.ok) throw new Error("unreachable");
     expect(out.failure.kind).toBe("unavailable");
+  });
+});
+
+describe("replaceChannelOverwrites — and the category, on the same request", () => {
+  const OW = [{ id: "g1", type: 0 as const, allow: "0", deny: "1024" }];
+
+  it("PATCHes the overwrites and, when given one, the parent category", async () => {
+    fetchMock.mockResolvedValue(res(null, 204));
+    const out = await replaceChannelOverwrites("bot-token", "c1", OW, "cat1");
+
+    expect(out.ok).toBe(true);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`${DISCORD_REST_API}/channels/c1`);
+    expect(init.method).toBe("PATCH");
+    expect(JSON.parse(init.body)).toEqual({
+      permission_overwrites: OW,
+      parent_id: "cat1",
+    });
+  });
+
+  /**
+   * ⚠️ `parent_id: null` MOVES THE CHANNEL TO THE GUILD ROOT. It is not "leave
+   * it where it is". An unset category must therefore OMIT the key entirely —
+   * the same rule `buildChannelCreatePayload` follows on the create path.
+   */
+  it("OMITS parent_id entirely when no category is given — never sends null", async () => {
+    fetchMock.mockResolvedValue(res(null, 204));
+    for (const arg of [undefined, null, ""] as const) {
+      fetchMock.mockClear();
+      await replaceChannelOverwrites("bot-token", "c1", OW, arg);
+      const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+      expect(body).toEqual({ permission_overwrites: OW });
+      expect("parent_id" in body).toBe(false);
+    }
   });
 });
 

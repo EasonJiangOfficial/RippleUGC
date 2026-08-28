@@ -1380,6 +1380,91 @@ describe("repairChannelOverwrites — taking staff access back", () => {
     }
   });
 
+  /**
+   * ⛳ THE CATEGORY HALF OF THE PROMOTION, WHICH WAS MISSING.
+   *
+   * Owner, 2026-08-26: *"for editors they should get the editor role"* /
+   * *"creators are put in different category than editors too"*.
+   *
+   * `reconcileMemberRole` was already written for "somebody becomes an editor
+   * long after they join" — it re-decides the ROLE on every tick. The CATEGORY
+   * was only ever decided at CREATE time, so a member promoted to editor kept
+   * a staff room filed among the creators forever, and no amount of role
+   * correction moved it. The repair now re-asserts `parent_id` on the same
+   * PATCH it already makes, so it costs no extra request.
+   */
+  it("MOVES a promoted editor's existing channels into the editors' category", async () => {
+    seedRow(1, ALICE, new Date(0));
+    process.env.DISCORD_EDITOR_ROLE_ID = EDITOR_ROLE;
+    process.env.DISCORD_EDITOR_CATEGORY_ID = EDITOR_CATEGORY;
+    // ALICE holds an editor SEAT (BrandTeamMember EDITOR/HEAD_EDITOR). She may
+    // also be a creator — the seat wins, exactly as it does for the role.
+    store.editors = [{ userId: "ed_1", discordUserId: ALICE }];
+
+    const out = await repairChannelOverwrites(configured(), 5, NOW);
+    expect(out.repaired).toBe(2);
+
+    for (const call of restMock.replaceChannelOverwrites.mock.calls) {
+      expect(call[3]).toBe(EDITOR_CATEGORY);
+    }
+  });
+
+  it("moves a NON-editor's channels back to the creator categories, per kind", async () => {
+    seedRow(1, ALICE, new Date(0));
+    process.env.DISCORD_EDITOR_ROLE_ID = EDITOR_ROLE;
+    process.env.DISCORD_EDITOR_CATEGORY_ID = EDITOR_CATEGORY;
+    store.editors = []; // revoked, or never an editor
+
+    const out = await repairChannelOverwrites(configured(), 5, NOW);
+    expect(out.repaired).toBe(2);
+
+    const byChannel = Object.fromEntries(
+      restMock.replaceChannelOverwrites.mock.calls.map((c) => [c[1] as string, c[3]]),
+    );
+    expect(byChannel["sup-1"]).toBe(MEMBER_CATEGORY);
+    expect(byChannel["edt-1"]).toBe(CREATOR_EDITOR_CHAT_CATEGORY);
+    // The trap: a customer's room must never be filed among the staff rooms.
+    expect(byChannel["edt-1"]).not.toBe(EDITOR_CATEGORY);
+  });
+
+  /**
+   * ⚠️ `parent_id: null` is NOT "leave it alone" to Discord — it moves the
+   * channel to the guild ROOT. An unset category must therefore change nothing,
+   * which is the one way this repair could do damage rather than fix it.
+   */
+  it("passes NO category when DISCORD_EDITOR_CATEGORY_ID is unset for an editor", async () => {
+    seedRow(1, ALICE, new Date(0));
+    process.env.DISCORD_EDITOR_ROLE_ID = EDITOR_ROLE;
+    delete process.env.DISCORD_EDITOR_CATEGORY_ID;
+    store.editors = [{ userId: "ed_1", discordUserId: ALICE }];
+
+    await repairChannelOverwrites(configured(), 5, NOW);
+    for (const call of restMock.replaceChannelOverwrites.mock.calls) {
+      expect(call[3]).toBeNull();
+    }
+  });
+
+  /**
+   * REGRESSION GUARD. The editor set used to be loaded ONLY when
+   * DISCORD_EDITOR_ROLE_ID was set, because the role was the only thing it fed.
+   * It now also feeds the CATEGORY, so that shortcut would make every editor
+   * look like a creator and actively MOVE their staff rooms into the creator
+   * categories — a repair causing the exact damage it exists to prevent.
+   */
+  it("still knows who is an editor for the CATEGORY when only the category id is set", async () => {
+    seedRow(1, ALICE, new Date(0));
+    delete process.env.DISCORD_EDITOR_ROLE_ID;
+    process.env.DISCORD_EDITOR_CATEGORY_ID = EDITOR_CATEGORY;
+    store.editors = [{ userId: "ed_1", discordUserId: ALICE }];
+
+    await repairChannelOverwrites(configured(), 5, NOW);
+    for (const call of restMock.replaceChannelOverwrites.mock.calls) {
+      expect(call[3]).toBe(EDITOR_CATEGORY);
+      // And no role is invented out of a category id.
+      expect((call[2] as Array<{ id: string }>).map((o) => o.id)).not.toContain(EDITOR_ROLE);
+    }
+  });
+
   it("is BOUNDED per tick and rotates, so cost is constant rather than per-member", async () => {
     for (let i = 0; i < 20; i++) seedRow(i, `90000000000000000${i}`, new Date(i));
     const out = await repairChannelOverwrites(configured(), 3, NOW);

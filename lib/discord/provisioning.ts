@@ -47,6 +47,7 @@ import { EDITOR_STAFF_ROLES } from "@/lib/editor/session";
 import {
   categoryEnvVarFor,
   discordCreatorRoleId,
+  discordEditorCategoryId,
   discordEditorRoleId,
   resolveChannelCategoryId,
   getDiscordProvisioningConfig,
@@ -909,7 +910,15 @@ export async function repairChannelOverwrites(
   // effect here is that an editor's own channel is treated like a creator's;
   // that is the pre-existing failure shape of every caller of this function
   // and it self-heals on the next tick.
-  const rippleEditors = !editorRoleId
+  //
+  // ⚠️ THE ROLE ID IS NO LONGER THE ONLY REASON TO LOAD THE SET. The repair now
+  // also re-asserts the CATEGORY, which is decided by the SAME `isRippleEditor`
+  // flag. Skipping the load whenever DISCORD_EDITOR_ROLE_ID is unset would make
+  // every editor look like a creator to `resolveChannelCategoryId` and MOVE
+  // their staff rooms into the creator categories — a repair doing damage. So
+  // the set is loaded when EITHER the role or the category is configured, and
+  // skipped only when neither half of the editor split exists at all.
+  const rippleEditors = !editorRoleId && !discordEditorCategoryId()
     ? null
     : (rippleEditorsByDiscordId ?? (await loadRippleEditorsByDiscordId()));
 
@@ -937,7 +946,21 @@ export async function repairChannelOverwrites(
         staffRoleIds: staffRoleIdsForKind(kind, config.staffRoleIds, editorRoleId, isRippleEditor),
         botUserId: config.botUserId,
       });
-      const res = await replaceChannelOverwrites(config.botToken, channelId, desired);
+      // ⛳ AND THE CATEGORY, ON THE SAME PATCH. Where a channel is FILED is a
+      // function of whether its owner is a Ripple editor, and that answer
+      // changes: `reconcileMemberRole` already flips the ROLE when somebody is
+      // promoted or revoked, but the category was only ever decided at create
+      // time, so a promoted editor kept a staff room filed among the creators
+      // (and a revoked one kept a creator room filed among the staff) forever.
+      // `resolveChannelCategoryId` is the same single decider the create path
+      // uses, so the two can never drift. Null (category unset) omits
+      // `parent_id` entirely — see `replaceChannelOverwrites`.
+      const res = await replaceChannelOverwrites(
+        config.botToken,
+        channelId,
+        desired,
+        resolveChannelCategoryId(config, kind, isRippleEditor),
+      );
       if (!res.ok) {
         // Stop the tick on a real failure (unchanged behavior) — but nothing
         // needs to be "rotated past" any more: the NEXT tick's window is

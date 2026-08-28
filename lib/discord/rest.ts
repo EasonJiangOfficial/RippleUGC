@@ -415,17 +415,34 @@ export async function removeGuildMemberRole(
  * exists to remove. It also means anything hand-added in Discord is reverted,
  * which is the correct direction for a channel whose permissions are supposed
  * to be a function of configuration rather than of who last clicked something.
+ *
+ * ═══ `parentId` — THE CATEGORY, ON THE SAME REQUEST ════════════════════════
+ * A member's CATEGORY is decided at create time from whether they were a
+ * Ripple editor THEN, and somebody becomes an editor long after they join. The
+ * role reconciler already handles that; the category did not, so a promoted
+ * editor kept a room filed among the creators forever. Discord's PATCH
+ * /channels/{id} takes `parent_id` in the very same body, so re-asserting it
+ * costs NO extra request and no extra rate-limit budget.
+ *
+ * ⚠️ OMITTED WHEN NULL/UNDEFINED, NEVER SENT AS null. `parent_id: null` is not
+ * "leave it alone" to Discord — it MOVES the channel to the guild root, which
+ * is the exact loose-channel outcome `provisionMemberChannels` refuses to
+ * create in the first place. An unset category id must change nothing.
  */
 export async function replaceChannelOverwrites(
   botToken: string,
   channelId: string,
   overwrites: readonly DiscordPermissionOverwrite[],
+  parentId?: string | null,
 ): Promise<DiscordResult<null>> {
   try {
     await httpRequest<unknown>(`${DISCORD_REST_API}/channels/${encodeURIComponent(channelId)}`, {
       method: "PATCH",
       headers: botAuth(botToken),
-      body: JSON.stringify({ permission_overwrites: overwrites }),
+      body: JSON.stringify({
+        permission_overwrites: overwrites,
+        ...(parentId ? { parent_id: parentId } : {}),
+      }),
     });
     return { ok: true, value: null };
   } catch (err) {
