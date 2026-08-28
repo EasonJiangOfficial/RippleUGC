@@ -6,7 +6,7 @@ import { EditorMarketplaceStates } from "@/e2e/visual/harness-components/EditorM
  * (`components/editor/EditorMarketplaceBoard.tsx` and its container
  * `EditorMarketplaceView.tsx`, owner spec Q12.2 / Q12.4 / Q14).
  *
- * `?case=empty|populated|claimed|delivered|timeouts|inactive|capacity|error|live`
+ * `?case=empty|populated|claimed|claimed-uploading|claimed-failed|delivered|timeouts|inactive|capacity|error|live`
  *
  * `live` renders the REAL container over a stubbed `window.fetch`, so the
  * capture proves the page is wired end to end and not merely that a fixture
@@ -23,6 +23,10 @@ const CASES = [
   "empty",
   "populated",
   "claimed",
+  // The delivery box's own states — see `EditorMarketplaceStates`. `claimed`
+  // covers empty and (after attaching through the real picker) attached.
+  "claimed-uploading",
+  "claimed-failed",
   "delivered",
   "timeouts",
   "inactive",

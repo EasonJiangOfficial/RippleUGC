@@ -56,7 +56,7 @@
  * That is now two named fields, so the row edge and the tag colour are
  * declared rather than reconstructed.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -2968,6 +2968,7 @@ function EditorJobSlideout({
                 <DeliverPanel
                   busy={Boolean(state.busy)}
                   deliverable={deliverable}
+                  failed={Boolean(state.error)}
                   onDeliver={onDeliver}
                 />
               )}
@@ -3129,13 +3130,39 @@ function DeliveredPerformance({
  * `RippleLoader` plus a REAL bytes-transferred bar, the same honest-progress
  * pattern as `LessonAttachmentSlot`.
  */
+/**
+ * ⚠️ FOUR STATES, AND THEY MUST NOT LOOK ALIKE (owner, 2026-08-26: "the ui
+ * should look differnet when a video is finally uploaded" … "loading bar then a
+ * file attachement row or soemthign"). The box used to render ONE presentation
+ * for all of them — the same dashed drop-zone with the same upload arrow, with
+ * only the filename swapped in — so an editor watching a 152 MB transfer could
+ * not tell picked from sending from done.
+ *
+ *   empty      → the dashed drop-zone. Unchanged.
+ *   attached   → a settled file row: name, size, done mark, replace, remove.
+ *   uploading  → the same row plus a REAL bytes bar, percent, and cancel.
+ *   failed     → the same row in the danger tone, with "Try again". The file is
+ *                deliberately KEPT: dropping back to `empty` after a 152 MB
+ *                upload dies reads as "nothing happened", which is a lie.
+ *
+ * ⚠️ `uploading` SPLITS at 100%. The transport's last hop (mark delivered) runs
+ * after the final byte lands, so the label changes to "Finishing delivery" —
+ * delivering is a different action from uploading and the split is read off the
+ * real transport, not invented to fill a gap.
+ *
+ * The hidden `<input>` is mounted in EVERY state, not just under the drop-zone,
+ * which is what makes "Replace" one `htmlFor` instead of a second picker.
+ */
 function DeliverPanel({
   busy,
   deliverable,
+  failed = false,
   onDeliver,
 }: {
   busy: boolean;
   deliverable: boolean;
+  /** The last attempt failed. The message itself is the `RowError` below. */
+  failed?: boolean;
   onDeliver: (file: File, note: string | null, options: DeliverOptions) => void;
 }) {
   const [file, setFile] = useState<File | null>(null);
@@ -3143,6 +3170,7 @@ function DeliverPanel({
   const [dragging, setDragging] = useState(false);
   const [pct, setPct] = useState(0);
   const controllerRef = useRef<AbortController | null>(null);
+  const inputId = useId();
 
   const pick = useCallback((next: File | null) => {
     // A dropped file bypasses `accept`, so the same video-only filter is
@@ -3163,6 +3191,29 @@ function DeliverPanel({
     });
   }, [file, note, onDeliver]);
 
+  const phase = busy
+    ? "uploading"
+    : failed
+      ? "failed"
+      : file
+        ? "attached"
+        : "empty";
+
+  // Bytes done is READ OFF the real percent (which is real `loaded / size` from
+  // the PUT's progress event), not off a clock. It is rounded to the percent's
+  // resolution and is not offered as anything finer.
+  const sent = file ? Math.round((file.size * pct) / 100) : 0;
+  const RowIcon =
+    phase === "failed" ? AlertTriangle : phase === "attached" ? CheckCircle2 : FileVideo;
+  const meta =
+    phase === "uploading"
+      ? pct >= 100
+        ? "Finishing delivery"
+        : `${pct}% · ${formatAssetBytes(sent)} of ${formatAssetBytes(file?.size ?? 0)}`
+      : phase === "failed"
+        ? "Upload failed. The file is still attached."
+        : "Ready to deliver";
+
   return (
     <div
       data-testid="editor-deliver-form"
@@ -3172,48 +3223,170 @@ function DeliverPanel({
         Deliver the finished cut
       </span>
 
-      {/* The drop target. A `<label>` so a click opens the picker with no JS,
-          and the real input stays in the DOM (hidden, not removed) so it is
-          still reachable by keyboard and by tests. */}
-      <label
-        data-testid="editor-deliver-dropzone"
-        data-dragging={dragging ? "true" : "false"}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragging(true);
+      {/* The picker itself. Hidden, never unmounted — every state above needs
+          it, and it stays reachable by keyboard and by tests. */}
+      <input
+        id={inputId}
+        type="file"
+        accept="video/*"
+        className="hidden"
+        data-testid="editor-deliver-file"
+        onChange={(e) => {
+          pick(e.target.files?.[0] ?? null);
+          // Reset so picking the SAME file twice in a row still fires change.
+          e.target.value = "";
         }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setDragging(false);
-          pick(e.dataTransfer?.files?.[0] ?? null);
-        }}
-        className={cn(
-          "flex cursor-pointer flex-col items-center gap-1.5 border border-dashed px-4 py-6 text-center transition-colors",
-          dragging
-            ? "border-[var(--color-primary)] text-themed"
-            : "border-[var(--border-strong)] text-themed-muted hover:text-themed",
-        )}
-      >
-        <Upload className="h-5 w-5" aria-hidden="true" />
-        <span className="text-body-sm font-medium text-themed">
-          {file ? file.name : "Drop the finished cut here, or choose a file"}
-        </span>
-        <span className="font-mono text-micro uppercase tabular-nums text-themed-muted">
-          {file ? formatAssetBytes(file.size) : "MP4, MOV or any video file"}
-        </span>
-        <input
-          type="file"
-          accept="video/*"
-          className="hidden"
-          data-testid="editor-deliver-file"
-          onChange={(e) => {
-            pick(e.target.files?.[0] ?? null);
-            // Reset so picking the SAME file twice in a row still fires change.
-            e.target.value = "";
+      />
+
+      {phase === "empty" ? (
+        /* The drop target. A `<label>` so a click opens the picker with no JS. */
+        <label
+          htmlFor={inputId}
+          data-testid="editor-deliver-dropzone"
+          data-dragging={dragging ? "true" : "false"}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
           }}
-        />
-      </label>
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragging(false);
+            pick(e.dataTransfer?.files?.[0] ?? null);
+          }}
+          className={cn(
+            "flex cursor-pointer flex-col items-center gap-1.5 border border-dashed px-4 py-6 text-center transition-colors",
+            dragging
+              ? "border-[var(--color-primary)] text-themed"
+              : "border-[var(--border-strong)] text-themed-muted hover:text-themed",
+          )}
+        >
+          <Upload className="h-5 w-5" aria-hidden="true" />
+          <span className="text-body-sm font-medium text-themed">
+            Drop the finished cut here, or choose a file
+          </span>
+          <span className="font-mono text-micro uppercase tabular-nums text-themed-muted">
+            MP4, MOV or any video file
+          </span>
+        </label>
+      ) : (
+        <div
+          data-testid="editor-deliver-attachment"
+          data-phase={phase}
+          className={cn(
+            "flex flex-col gap-2 border p-3",
+            phase === "failed"
+              ? "border-[var(--color-danger)]"
+              : phase === "uploading"
+                ? "border-[var(--color-primary)]"
+                : "border-[var(--border-strong)]",
+          )}
+        >
+          <div className="flex items-center gap-3">
+            <RowIcon
+              className={cn(
+                "h-4 w-4 shrink-0",
+                phase === "failed"
+                  ? "text-[var(--color-danger)]"
+                  : phase === "attached"
+                    ? "text-[var(--color-success)]"
+                    : "text-themed-muted",
+              )}
+              aria-hidden="true"
+            />
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span
+                data-testid="editor-deliver-filename"
+                className="truncate text-body-sm font-medium text-themed"
+              >
+                {file?.name ?? "The chosen cut"}
+              </span>
+              {/* The state change itself is announced — an editor watching a
+                  152 MB upload should not have to guess where it got to. */}
+              <span
+                role="status"
+                aria-live="polite"
+                data-testid="editor-deliver-state"
+                className={cn(
+                  "font-mono text-micro uppercase tabular-nums",
+                  phase === "failed"
+                    ? "text-[var(--color-danger)]"
+                    : "text-themed-muted",
+                )}
+              >
+                {formatAssetBytes(file?.size ?? 0)} · {meta}
+              </span>
+            </span>
+
+            {phase === "uploading" ? (
+              <button
+                type="button"
+                data-testid="editor-deliver-cancel"
+                onClick={() => controllerRef.current?.abort()}
+                aria-label="Cancel the upload"
+                className="inline-flex items-center justify-center p-1 text-themed-muted hover:text-themed"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            ) : (
+              <span className="inline-flex shrink-0 items-center gap-1">
+                <label
+                  htmlFor={inputId}
+                  data-testid="editor-deliver-replace"
+                  className="cursor-pointer font-mono text-micro uppercase text-themed-muted hover:text-themed"
+                >
+                  Replace
+                </label>
+                <button
+                  type="button"
+                  data-testid="editor-deliver-remove"
+                  onClick={() => {
+                    setFile(null);
+                    setPct(0);
+                  }}
+                  aria-label="Remove the attached file"
+                  className="inline-flex items-center justify-center p-1 text-themed-muted hover:text-themed"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </span>
+            )}
+          </div>
+
+          {phase === "uploading" && (
+            <div
+              data-testid="editor-deliver-progress"
+              className="flex items-center gap-3"
+            >
+              <RippleLoader
+                variant="inline"
+                hideLabel
+                color="current"
+                label="Uploading the cut"
+                size={14}
+              />
+              {/* REAL bytes transferred, straight from the PUT — not an animation. */}
+              <span
+                role="progressbar"
+                aria-label="Delivery upload progress"
+                aria-valuenow={pct}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuetext={`${pct}%`}
+                className="h-1.5 min-w-0 flex-1 overflow-hidden bg-black/10 dark:bg-white/15"
+              >
+                <span
+                  className="block h-full bg-[var(--color-primary)] transition-[width] duration-200"
+                  style={{ width: `${pct}%` }}
+                />
+              </span>
+              <span className="font-mono text-micro tabular-nums text-themed-muted">
+                {pct}%
+              </span>
+            </div>
+          )}
+        </div>
+      )}
 
       <textarea
         rows={2}
@@ -3224,61 +3397,42 @@ function DeliverPanel({
         className="glass-input w-full resize-none px-3 py-2 text-body-sm"
       />
 
-      {busy ? (
-        <div
-          data-testid="editor-deliver-progress"
-          className="flex flex-wrap items-center gap-3"
+      <div className="flex items-center justify-end">
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          data-testid="editor-deliver-button"
+          data-phase={phase}
+          disabled={!deliverable || !file || busy}
+          onClick={start}
         >
-          <RippleLoader
-            variant="inline"
-            hideLabel
-            color="current"
-            label="Uploading the cut"
-            size={14}
-          />
-          {/* REAL bytes transferred, straight from the PUT — not an animation. */}
-          <span
-            role="progressbar"
-            aria-label="Delivery upload progress"
-            aria-valuenow={pct}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            className="h-1.5 min-w-0 flex-1 overflow-hidden bg-black/10 dark:bg-white/15"
-          >
-            <span
-              className="block h-full bg-[var(--color-primary)] transition-[width] duration-200"
-              style={{ width: `${pct}%` }}
-            />
-          </span>
-          <span className="font-mono text-micro tabular-nums text-themed-muted">
-            {pct}%
-          </span>
-          <button
-            type="button"
-            data-testid="editor-deliver-cancel"
-            onClick={() => controllerRef.current?.abort()}
-            aria-label="Cancel the upload"
-            className="inline-flex items-center justify-center p-1 text-themed-muted hover:text-themed"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
-      ) : (
-        <div className="flex items-center justify-end">
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            data-testid="editor-deliver-button"
-            disabled={!deliverable || !file}
-            onClick={start}
-          >
+          {busy ? (
             <span className="inline-flex items-center gap-2">
-              <Upload className="h-3.5 w-3.5" aria-hidden="true" /> Deliver
+              <RippleLoader
+                variant="inline"
+                hideLabel
+                color="current"
+                label="Delivering"
+                size={14}
+              />
+              {pct >= 100 ? "Finishing…" : "Delivering…"}
             </span>
-          </Button>
-        </div>
-      )}
+          ) : (
+            <span className="inline-flex items-center gap-2">
+              {phase === "failed" ? (
+                <>
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Try again
+                </>
+              ) : (
+                <>
+                  <Upload className="h-3.5 w-3.5" aria-hidden="true" /> Deliver
+                </>
+              )}
+            </span>
+          )}
+        </Button>
+      </div>
     </div>
   );
 }

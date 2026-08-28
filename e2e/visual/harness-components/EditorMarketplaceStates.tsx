@@ -27,6 +27,8 @@ import {
   EditorClaimedJobsPanel,
   EditorDeliveredJobsPanel,
   EditorMarketplaceBoard,
+  type ActionResult,
+  type DeliverOptions,
   type EditorMarketplaceQueueDto,
 } from "@/components/editor/EditorMarketplaceBoard";
 import { EditorMarketplaceView } from "@/components/editor/EditorMarketplaceView";
@@ -195,13 +197,42 @@ export function EditorMarketplaceStates({ kase }: { kase: string }) {
   // `EditorClaimedJobsPanel`, beside the assigned Drive pool. The `claimed`
   // case therefore captures THAT component, which is where the card, the
   // slide-out and the delivery upload now live.
-  if (kase === "claimed") {
+  //
+  // ⚠️ THREE `claimed` CASES, because the delivery box has four states and
+  // three of them are only reachable THROUGH a transport (owner, 2026-08-26:
+  // *"the ui should look differnet when a video is finally uploaded"*).
+  // `claimed` alone gives empty and, once a file is attached through the real
+  // picker, attached. `claimed-uploading` reports real progress and then never
+  // settles, so the capture holds mid-flight. `claimed-failed` refuses, so the
+  // failure treatment is a screenshot and not a description.
+  if (kase.startsWith("claimed")) {
+    const onDeliver =
+      kase === "claimed-uploading"
+        ? async (
+            _id: string,
+            _file: File,
+            _note: string | null,
+            options?: DeliverOptions,
+          ) => {
+            options?.onProgress?.(62);
+            // Deliberately never settles — a mid-transfer capture needs the
+            // upload to still be in flight when the shutter falls.
+            return new Promise<ActionResult>(() => {});
+          }
+        : kase === "claimed-failed"
+          ? async () => ({
+              ok: false,
+              status: 502,
+              error:
+                "Upload to storage failed (502). This can be an expired upload link, a storage/CORS problem, or the request being blocked - try again.",
+            })
+          : async () => ({ ok: true, status: 200 });
     return (
       <EditorClaimedJobsPanel
         rows={CLAIMED_ONLY_QUEUE.claimed}
         capacity={CLAIMED_ONLY_QUEUE.capacity}
         now={NOW}
-        onDeliver={async () => ({ ok: true, status: 200 })}
+        onDeliver={onDeliver}
         onRefresh={() => {}}
       />
     );
