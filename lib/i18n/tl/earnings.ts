@@ -39,7 +39,7 @@ export const earnings = {
   "withdraw.open.requestedOn":
     "Hiniling noong {date} · papunta sa {masked}. Binabayaran nang manu-mano, kaya hindi ito instant.",
   "withdraw.open.held":
-    "${held} ng balanse mo ay naka-hold, ${available} ang available. Isang bukas na hiling lang ang pwede sa isang pagkakataon: kapag nabayaran o nakansela na ito, pwede mo nang hingin ang natitira.",
+    "${available} pa rin ang balanse mo. Walang nababawas. Sa halagang iyon, ${held} ang naghihintay na aprubahan at bayaran ng Ripple, at mababawas lang ito kapag nabayaran na. Isang bukas na hiling lang ang pwede sa isang pagkakataon: kapag nabayaran o nakansela na ito, pwede mo nang hingin ang natitira.",
 
   // ═══ THE LEDGER ══════════════════════════════════════════════════════════
   "history.title": "History ng withdrawal",

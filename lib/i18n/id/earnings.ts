@@ -49,7 +49,7 @@ export const earnings = {
   // The honest arithmetic, and why there is no second form: a dead button with
   // no explanation reads as a broken product.
   "withdraw.open.held":
-    "${held} dari saldo Anda ditahan, ${available} tersedia. Anda hanya boleh punya satu pengajuan terbuka: setelah dibayar atau dibatalkan, Anda bisa mengajukan sisanya.",
+    "Saldo Anda tetap ${available}. Tidak ada yang dipotong. Dari jumlah itu, ${held} sedang menunggu persetujuan dan pembayaran dari Ripple, dan baru dipotong setelah dibayar. Anda hanya boleh punya satu pengajuan terbuka: setelah dibayar atau dibatalkan, Anda bisa mengajukan sisanya.",
 
   // ═══ THE LEDGER (EditorEarningsView) ═════════════════════════════════════
   "history.title": "Riwayat penarikan",
