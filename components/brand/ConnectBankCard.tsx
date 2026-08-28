@@ -397,7 +397,7 @@ export function ConnectBankCard({ onFundingChanged }: ConnectBankCardProps = {})
           layout
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
-          className="p-4 rounded-lg surface-card mb-4"
+          className="p-4 rounded-card surface-card mb-4"
         >
           <div className="flex items-center gap-3">
             <div className="p-2 rounded-lg bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)] shrink-0">

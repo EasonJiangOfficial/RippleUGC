@@ -203,7 +203,7 @@ function Feedback() {
   return (
     <div>
       <header className="mb-8 flex items-center gap-3">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]"><Brain className="h-5 w-5" /></div>
+        <div className="flex h-10 w-10 items-center justify-center rounded-control bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]"><Brain className="h-5 w-5" /></div>
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-[var(--foreground)]">AI Video Feedback</h1>
           <p className="text-xs text-[var(--glass-text-muted)]">Brain-response feedback on your videos, before you post.</p>

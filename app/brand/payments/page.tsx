@@ -1767,7 +1767,7 @@ export default function BrandCreatorPaymentsPage() {
                         e.target.value as PayCycleFrequency,
                       )
                     }
-                    className="glass-input w-full h-9 px-3 py-1 text-sm rounded-xl"
+                    className="glass-input w-full h-9 px-3 py-1 text-sm rounded-control"
                   >
                     <option value="NONE">None</option>
                     <option value="WEEKLY">Weekly</option>
@@ -1798,7 +1798,7 @@ export default function BrandCreatorPaymentsPage() {
                           parseInt(e.target.value, 10),
                         )
                       }
-                      className="glass-input w-full h-9 px-3 py-1 text-sm rounded-xl"
+                      className="glass-input w-full h-9 px-3 py-1 text-sm rounded-control"
                       aria-label="Monthly cycle start day"
                     >
                       {Array.from({ length: 28 }, (_, i) => i + 1).map(
@@ -1830,7 +1830,7 @@ export default function BrandCreatorPaymentsPage() {
                           parseInt(e.target.value, 10),
                         )
                       }
-                      className="glass-input w-full h-9 px-3 py-1 text-sm rounded-xl"
+                      className="glass-input w-full h-9 px-3 py-1 text-sm rounded-control"
                       aria-label="Weekly cycle start day"
                     >
                       {WEEKDAY_ORDER.map((weekday) => (

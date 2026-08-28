@@ -262,7 +262,7 @@ export function FeedbackForm({ onSwitchToHelp }: FeedbackFormProps) {
         type="button"
         onClick={handleSubmit}
         disabled={message.trim().length < 10 || submitting}
-        className="flex h-10 items-center justify-center rounded-xl bg-[var(--color-primary)] text-sm font-medium text-[var(--color-primary-foreground)] transition-opacity disabled:opacity-40"
+        className="flex h-10 items-center justify-center rounded-control bg-[var(--color-primary)] text-sm font-medium text-[var(--color-primary-foreground)] transition-opacity disabled:opacity-40"
       >
         {submitting ? (
           <span className="flex items-center gap-2">

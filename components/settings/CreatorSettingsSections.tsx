@@ -554,7 +554,7 @@ export function CreatorSettingsSections() {
 
           <div>
             <label className="text-sm text-themed-muted mb-1.5 block">Email</label>
-            <div className="flex items-center gap-3 h-12 px-4 glass-input rounded-xl">
+            <div className="flex items-center gap-3 h-12 px-4 glass-input rounded-control">
               <Mail className="h-4 w-4 text-themed-dim" />
               <span className="text-sm text-themed-muted">{profile?.email}</span>
             </div>
@@ -564,7 +564,7 @@ export function CreatorSettingsSections() {
             <label className="text-sm text-themed-muted mb-1.5 block">
               Member since
             </label>
-            <div className="flex items-center gap-3 h-12 px-4 glass-input rounded-xl">
+            <div className="flex items-center gap-3 h-12 px-4 glass-input rounded-control">
               <CalendarDays className="h-4 w-4 text-themed-dim" />
               <span className="text-sm text-themed-muted">
                 {profile?.createdAt

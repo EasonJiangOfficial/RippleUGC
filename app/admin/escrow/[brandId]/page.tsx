@@ -102,7 +102,7 @@ export default function AdminEscrowBrandDetailPage() {
   if (error && !data) {
     return (
       <div className="mx-auto max-w-3xl px-4 py-8">
-        <div className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] p-4 text-sm text-[var(--color-danger)]">
+        <div className="rounded-card border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] p-4 text-sm text-[var(--color-danger)]">
           {error}
         </div>
       </div>

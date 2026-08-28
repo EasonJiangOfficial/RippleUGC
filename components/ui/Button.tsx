@@ -63,6 +63,12 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     const baseStyles =
       "inline-flex items-center justify-center whitespace-nowrap font-medium transition-all duration-state ease-state focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] disabled:pointer-events-none";
 
+    // RADIUS IS 8px ON EVERY VARIANT (docs/design/NOTION-LAYER.md "Radius":
+    // buttons 8). `primary`/`secondary` already got it from `.glass-button`
+    // / `.glass-button-primary` (`rounded-md`, app/globals.css); ghost and
+    // danger carried `rounded-xl` = the 12px CARD radius, so one primitive
+    // rendered two different corners depending on the variant. `rounded-control`
+    // names the role so the next reader cannot pick the card radius by accident.
     const variants = {
       // Text color comes from glass-button-primary's theme-aware
       // color rule (--color-primary-foreground) — do NOT hardcode
@@ -70,9 +76,9 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       // contrast on light/cream brand primaries (community report).
       primary: "glass-button-primary font-semibold",
       secondary: "glass-button text-themed hover:text-themed",
-      ghost: "text-themed-muted hover:text-themed bg-themed-hover rounded-xl",
+      ghost: "text-themed-muted hover:text-themed bg-themed-hover rounded-control",
       danger:
-        "bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-danger)_25%,transparent)] text-[var(--color-danger)] border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] rounded-xl",
+        "bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-danger)_25%,transparent)] text-[var(--color-danger)] border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] rounded-control",
     };
 
     /**

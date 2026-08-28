@@ -231,8 +231,22 @@ const config: Config = {
   		// become the 8px control radius, `rounded-xl`/`2xl`/`3xl` (818) the
   		// 12px card radius, `rounded-sm` the 4px badge radius. No 16px+ on
   		// a card is then true by construction.
+  		// USE THE ROLE NAMES BELOW IN NEW CODE. Nine numeric aliases for five
+  		// real values is the whole reason radii drift: nothing about `lg` vs
+  		// `xl` tells you one is a CONTROL and the other a CARD, so a card
+  		// picks up 8px and an icon box picks up 12px and both look plausible
+  		// in review. `rounded-card` / `rounded-control` / `rounded-badge` /
+  		// `rounded-pill` name the ROLE, so the wrong one reads as wrong.
+  		// The numeric aliases below are LEGACY: ~2200 existing call sites use
+  		// them correctly and they are not going away, so they keep their
+  		// current mappings. Guarded by __tests__/design/radius-roles.test.ts.
   		borderRadius: {
   			none: '0px',
+  			card: 'var(--radius-card)',
+  			control: 'var(--radius-control)',
+  			badge: 'var(--radius-badge)',
+  			pill: 'var(--radius-pill)',
+  			// Legacy numeric aliases — prefer the role names above.
   			sm: 'var(--radius-badge)',
   			DEFAULT: 'var(--radius-control)',
   			md: 'var(--radius-control)',

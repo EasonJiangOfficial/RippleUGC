@@ -2059,10 +2059,10 @@ export default function CampaignDetailPage() {
               <ImageWithFallback
                 src={headerLogoUrl}
                 alt={`${headerOrgName || "Brand"} logo`}
-                className="h-11 w-11 shrink-0 rounded-xl object-contain ring-1 ring-[var(--glass-border)]"
+                className="h-11 w-11 shrink-0 rounded-control object-contain ring-1 ring-[var(--glass-border)]"
                 fallback={
                   <div
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg font-bold ring-1 ring-[var(--glass-border)]"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-lg font-bold ring-1 ring-[var(--glass-border)]"
                     style={{ backgroundColor: accentColor, color: accentTextColor }}
                     role="img"
                     aria-label={`${headerOrgName || "Program"} logo`}

@@ -43,7 +43,7 @@ export function CreatorCard({ creator, saved, onToggleSave }: CreatorCardProps) 
         className="group flex flex-col rounded-2xl surface-card p-5 transition hover:-translate-y-0.5 hover:border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
       >
         <div className="flex items-center gap-3">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl surface-secondary text-sm font-medium text-themed-muted ring-1 ring-[var(--glass-border)]">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-control surface-secondary text-sm font-medium text-themed-muted ring-1 ring-[var(--glass-border)]">
             <UserAvatar
               image={creator.avatarUrl}
               fallback={initials(creator.displayName)}

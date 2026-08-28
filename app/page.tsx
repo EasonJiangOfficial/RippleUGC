@@ -2105,7 +2105,7 @@ export default function LandingPage() {
               <div className="absolute inset-0 bg-gradient-to-br from-blue-100 to-blue-50 rounded-3xl" />
               <div className="absolute inset-6 bg-white rounded-2xl shadow-lg border border-gray-100 p-6 flex flex-col justify-center conic-border">
                 <div className="flex items-center gap-3 mb-6">
-                  <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center">
+                  <div className="w-10 h-10 rounded-control bg-blue-50 flex items-center justify-center">
                     <HardDrive className="w-5 h-5 text-blue-600" />
                   </div>
                   <div>

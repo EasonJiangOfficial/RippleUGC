@@ -1040,7 +1040,7 @@ export function AskPanel({
               at that width for the same reason. */}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
             <div className="flex items-start gap-3.5">
-              <span className="mt-0.5 hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] sm:flex">
+              <span className="mt-0.5 hidden h-10 w-10 shrink-0 items-center justify-center rounded-control bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] sm:flex">
                 <Sparkles
                   className="h-5 w-5 text-[var(--link)]"
                   aria-hidden

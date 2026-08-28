@@ -217,7 +217,7 @@ export default function AdminCostsTab() {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="rounded-xl border border-themed bg-[var(--surface)] p-5">
           <div className="flex items-center gap-3 mb-2">
-            <div className="w-10 h-10 rounded-xl bg-[var(--surface-secondary)] flex items-center justify-center">
+            <div className="w-10 h-10 rounded-control bg-[var(--surface-secondary)] flex items-center justify-center">
               <TrendingUp className="w-5 h-5 text-[var(--color-success)]" />
             </div>
             <div>
@@ -232,7 +232,7 @@ export default function AdminCostsTab() {
 
         <div className="rounded-xl border border-themed bg-[var(--surface)] p-5">
           <div className="flex items-center gap-3 mb-2">
-            <div className="w-10 h-10 rounded-xl bg-[var(--surface-secondary)] flex items-center justify-center">
+            <div className="w-10 h-10 rounded-control bg-[var(--surface-secondary)] flex items-center justify-center">
               <TrendingDown className="w-5 h-5 text-[var(--color-danger)]" />
             </div>
             <div>
@@ -247,7 +247,7 @@ export default function AdminCostsTab() {
 
         <div className="rounded-xl border border-themed bg-[var(--surface)] p-5">
           <div className="flex items-center gap-3 mb-2">
-            <div className="w-10 h-10 rounded-xl bg-[var(--surface-secondary)] flex items-center justify-center">
+            <div className="w-10 h-10 rounded-control bg-[var(--surface-secondary)] flex items-center justify-center">
               <DollarSign className={`w-5 h-5 ${summary.netProfit >= 0 ? "text-[var(--color-success)]" : "text-[var(--color-danger)]"}`} />
             </div>
             <div>
