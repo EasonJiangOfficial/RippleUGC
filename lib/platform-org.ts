@@ -134,6 +134,23 @@ export async function getOrCreatePlatformOrg(
     return created;
   } catch (err) {
     // Lost the create race — the winner now holds the single flagged row.
+    //
+    // ⚠️ THIS RE-READ RAISES 25P02 ON REAL POSTGRES AND THAT IS THE POINT.
+    // The failed INSERT above has already aborted this transaction, and a JS
+    // catch cannot un-abort it, so the `findFirst` below cannot run: it throws
+    // "current transaction is aborted" and the caller sees an error. That is
+    // the SAFE half of this failure mode — loud, and everything rolls back.
+    // What must never be written here is a bare `return` with no query, which
+    // would let COMMIT silently become ROLLBACK and lose the whole transaction
+    // with no error anywhere (see lib/editor/earnings.ts
+    // `recordEditorEarningInTx`, which cost every editor delivery, and
+    // __tests__/no-silent-unique-swallow-in-transaction.test.ts, which now
+    // fails the build on that shape).
+    //
+    // Reaching here at all needs two admins provisioning the platform org in
+    // the same instant, and the retry succeeds. Left as-is deliberately rather
+    // than restructured: an unreachable path that fails closed is not worth
+    // rewriting money-adjacent code for.
     if (isUniqueViolation(err)) {
       const winner = await tx.user.findFirst({
         where: { isPlatformOrg: true },
