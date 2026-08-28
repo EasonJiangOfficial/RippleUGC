@@ -44,6 +44,28 @@
  * stops getting new links on their next load; the outstanding one expires on
  * its own.
  *
+ * ═══ `?download=<assetId>` — SIGNED AT THE MOMENT OF THE PRESS ═════════════
+ * The JSON listing renders as soon as the tray opens, so its presigned URLs are
+ * the WRONG thing to hang a Download button on: they live
+ * `DOWNLOAD_URL_TTL_SEC` (600), and an editor is expected to sit on this panel
+ * far longer than ten minutes — reading the brief and watching the reference
+ * video IS the job. Auto-listing plus an expiring href is how you hand someone
+ * a row of buttons that are already dead.
+ *
+ * So the row's Download points HERE, and this mints a fresh signature per
+ * press. The link in the editor's DOM is a same-origin route that never
+ * expires; the capability it redirects to lives ten minutes and is spent in
+ * milliseconds. The TTL did not move and nobody had to widen it.
+ *
+ * It re-runs the SAME scoping and the SAME query above, so there is no second
+ * authorization path to keep in sync, and `assetId` is matched against the rows
+ * the caller is ALREADY entitled to rather than being trusted as an id.
+ *
+ * This is the identical shape `app/api/editor/requests/[id]/assets/route.ts`
+ * uses for the marketplace tray. Both exist because the two trays read
+ * DIFFERENT tables through different key namespaces (`PostEditAsset` here,
+ * `EditRequestAsset` there); the fix is shared, the data path is not.
+ *
  * Only CONFIRMED assets (`uploadedAt` non-null) are listed. A half-finished
  * drag on the creator's side must never reach an editor as a download that
  * 404s.
@@ -74,7 +96,7 @@ export interface EditorEditAssetView {
   downloadUrl: string | null;
 }
 
-async function getHandler(_req: unknown, { params }: Params) {
+async function getHandler(req: Request, { params }: Params) {
   const { userId, creatorUserIds, error } = await requireEditor();
   if (error) return error;
 
@@ -120,16 +142,48 @@ async function getHandler(_req: unknown, { params }: Params) {
     orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
   });
 
+  // ── `?download=<assetId>` ⇒ 302 to a signature minted just now. ──────────
+  // Matched against `rows` rather than trusted: an id this caller is not
+  // entitled to simply is not in the list they were just scoped to, and falls
+  // into the same refusal as a nonexistent one. `no-store` because the redirect
+  // TARGET expires — a cached 302 would replay a dead capability.
+  const wanted = new URL(req.url).searchParams.get("download");
+  if (wanted) {
+    const row = rows.find((r) => r.id === wanted);
+    if (!row) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
+    const fresh = await createSignedDownloadUrl(
+      row.storagePath,
+      DOWNLOAD_URL_TTL_SEC,
+      row.filename,
+    ).catch(() => null);
+    if (!fresh) {
+      return NextResponse.json(
+        { error: "That file isn't available to download right now." },
+        { status: 404 },
+      );
+    }
+    return NextResponse.redirect(fresh, {
+      status: 302,
+      headers: { "Cache-Control": "no-store" },
+    });
+  }
+
   const assets: EditorEditAssetView[] = await Promise.all(
     rows.map(async ({ storagePath, ...rest }) => ({
       ...rest,
-      // One bad key must not blank the whole list — the editor should still see
-      // the other seven clips and know which one is broken.
-      // SAVE, don't open in a tab. `<a download>` is ignored on a
-      // cross-origin href and this URL is always cross-origin S3, so
-      // `Content-Disposition` is the only thing that can force a download.
-      // Same fix as lib/editor/asset-bundle.ts; the helper sanitises the
-      // user-supplied filename before it enters the header.
+      // ⚠️ THIS IS NOW A HEALTH SIGNAL, NOT THE DOWNLOAD TARGET. The client
+      // links at `?download=<id>` above so the href cannot go stale; it reads
+      // this field only to know WHICH rows are unreachable, so a broken key
+      // renders "Link unavailable" instead of a button that 404s on press.
+      // Signing here is free (static creds, so `getSignedUrl` is a local
+      // SigV4 HMAC with no network call), and it is the only way to learn
+      // that a key is bad without pressing it.
+      // Still signed with the filename: the helper sanitises it into a
+      // `Content-Disposition: attachment`, which is the ONLY thing that makes
+      // a cross-origin S3 href save rather than open in a tab — `<a download>`
+      // is ignored cross-origin. Same fix as lib/editor/asset-bundle.ts.
       downloadUrl: await createSignedDownloadUrl(
         storagePath,
         DOWNLOAD_URL_TTL_SEC,

@@ -193,10 +193,16 @@ function IncomingAssets({ endpoint }: { readonly endpoint: string }) {
               </div>
               {asset.downloadUrl ? (
                 <a
-                  href={asset.downloadUrl}
-                  download={asset.filename}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  /* ⚠️ OUR ROUTE, NOT THE PRESIGNED URL. This tray renders the
+                     moment it opens, and `asset.downloadUrl` is a 10-minute
+                     presigned link signed at that moment — an editor who reads
+                     the brief and watches the reference video first would press
+                     a dead button. `?download=` re-signs on press, so the href
+                     in the DOM never expires while the capability still lives
+                     ten minutes. `downloadUrl` is now read ONLY as the health
+                     signal for the null branch below. Same shape as
+                     app/api/editor/requests/[id]/assets/route.ts. */
+                  href={`${endpoint}?download=${encodeURIComponent(asset.id)}`}
                   data-testid="editor-clip-asset-download"
                   aria-label={`Download ${asset.filename}`}
                   className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-md border border-themed px-2 text-[11px] font-medium text-themed hover:text-[var(--color-primary)]"
