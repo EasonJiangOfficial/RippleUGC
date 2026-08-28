@@ -30,6 +30,14 @@
  * paid, and a mail preference does not.
  *
  * ═══ SCOPE IS DELIBERATELY TIGHT ════════════════════════════════════════
+ * ═══ LANGUAGE LIVES HERE (owner, 2026-08-27) ═══════════════════════════
+ * Verbatim: *"also add a language selector in settings, hindi, tagalog,
+ * indonesian, and pakastani that trnaslates everythign to their lagnguage on
+ * editing side"*. It sits FIRST because it changes every other word on the
+ * page, so a reader who cannot read the page yet needs to reach it before
+ * anything else. The five options render in their own scripts; see
+ * `EditorLanguageCard`.
+ *
  * Only Notifications exists today (Task 2's `emailOnNewJobs` toggle). The
  * page is structured — one Card-shaped section per concern, stacked in a
  * `max-w-3xl` column exactly like `/settings` — so a later section (e.g. a
@@ -46,6 +54,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { Settings } from "lucide-react";
 import { DiscordConnectionCard } from "@/components/settings/DiscordConnectionCard";
 import { EditorNotificationsCard } from "@/components/settings/EditorNotificationsCard";
+import { EditorLanguageCard } from "@/components/settings/EditorLanguageCard";
 
 /** This page's own path. See the docblock — the link round-trip returns here. */
 const EDITOR_SETTINGS_PATH = "/editor/settings";
@@ -56,8 +65,9 @@ export function EditorSettingsView() {
       <PageHeader
         icon={Settings}
         title="Settings"
-        description="Your Discord connection and your notification preferences."
+        description="Your language, your Discord connection and your notification preferences."
       />
+      <EditorLanguageCard />
       <DiscordConnectionCard returnTo={EDITOR_SETTINGS_PATH} />
       <EditorNotificationsCard />
     </div>

@@ -65,6 +65,10 @@ import {
   sessionIsHeadEditor,
   type EditorSessionUser,
 } from "@/lib/editor/session";
+import {
+  EditorDirection,
+  EditorLocaleProvider,
+} from "@/lib/i18n/useEditorLocale";
 import { useEditorOnboardingRoadmap } from "@/components/editor/useEditorOnboardingRoadmap";
 import { isEditorOnboardingComplete } from "@/lib/editor/onboarding-roadmap-shared";
 
@@ -159,7 +163,11 @@ const EDITOR_NAV = [
   { name: "Resources", href: "/editor/resources", icon: FolderOpen },
 ] as const;
 
-export default function EditorLayout({ children }: { children: React.ReactNode }) {
+export default function EditorLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
   const { data: session, status } = useSession();
   const router = useRouter();
   const pathname = usePathname();
@@ -186,7 +194,10 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
   // discipline as the act-as check: admit only on a CONFIRMED preview, and
   // never bounce while the answer is loading or errored.
   const previewRole = usePreviewRoleStatus();
-  const previewingEditorSeat = isPreviewingRole(previewRole, EDITOR_STAFF_ROLES);
+  const previewingEditorSeat = isPreviewingRole(
+    previewRole,
+    EDITOR_STAFF_ROLES,
+  );
   const previewUndecided = previewRole.status === "loading";
   // Read-only "View as": a leader viewing one of their own members who holds an
   // editor seat IN THE BOUND ORG (owner, 2026-08-23 — "he cant see editor side
@@ -209,7 +220,13 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
     () => [
       ...EDITOR_NAV,
       ...(isHeadEditor
-        ? [{ name: "Assignments" as const, href: "/editor/assignments" as const, icon: UserCog }]
+        ? [
+            {
+              name: "Assignments" as const,
+              href: "/editor/assignments" as const,
+              icon: UserCog,
+            },
+          ]
         : []),
     ],
     [isHeadEditor],
@@ -275,27 +292,40 @@ export default function EditorLayout({ children }: { children: React.ReactNode }
       viewingAsEditorMember)
   ) {
     return (
-      <WorkspaceShell
-        roleLabel={isHeadEditor ? "Head editor" : "Editor"}
-        homeHref={EDITOR_HOME}
-        // Owner, 2026-08-27: *"editor settings shoudl be in the [account]
-        // popup"*. Not removed from the product, moved out of the nav — see
-        // the tombstone block above EDITOR_NAV.
-        settingsHref="/editor/settings"
-        navItems={navItems}
-        assigneeNav={assigneeNav}
-        assigneeNavPosition="bottom"
-        mobileBadge={
-          <span
-            data-testid="editor-mobile-role-badge"
-            className="shrink-0 rounded-sm border border-current px-1.5 py-0.5 font-mono text-micro uppercase text-themed-muted"
+      /**
+       * ═══ THE EDITOR'S LANGUAGE WRAPS THE WHOLE WORKSPACE ═══════════════
+       * Owner, 2026-08-27: *"a language selector in settings ... that
+       * trnaslates everythign to their lagnguage on editing side"*. The
+       * provider is OUTSIDE `WorkspaceShell` on purpose: the nav, the role
+       * label and the settings link are as much "everything" as the page
+       * body, and a provider inside the shell would leave the chrome in
+       * English. `EditorDirection` is what makes Urdu read right to left.
+       */
+      <EditorLocaleProvider>
+        <EditorDirection>
+          <WorkspaceShell
+            roleLabel={isHeadEditor ? "Head editor" : "Editor"}
+            homeHref={EDITOR_HOME}
+            // Owner, 2026-08-27: *"editor settings shoudl be in the [account]
+            // popup"*. Not removed from the product, moved out of the nav — see
+            // the tombstone block above EDITOR_NAV.
+            settingsHref="/editor/settings"
+            navItems={navItems}
+            assigneeNav={assigneeNav}
+            assigneeNavPosition="bottom"
+            mobileBadge={
+              <span
+                data-testid="editor-mobile-role-badge"
+                className="shrink-0 rounded-sm border border-current px-1.5 py-0.5 font-mono text-micro uppercase text-themed-muted"
+              >
+                {isHeadEditor ? "Head editor" : "Editor"}
+              </span>
+            }
           >
-            {isHeadEditor ? "Head editor" : "Editor"}
-          </span>
-        }
-      >
-        {children}
-      </WorkspaceShell>
+            {children}
+          </WorkspaceShell>
+        </EditorDirection>
+      </EditorLocaleProvider>
     );
   }
 

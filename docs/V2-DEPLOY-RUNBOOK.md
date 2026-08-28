@@ -400,6 +400,22 @@ already-listed entries, so despite landing LAST it sorts into the MIDDLE of the 
 list below — that list is disk/lexical order (what `prisma migrate deploy` actually uses),
 not landing order.
 
+⚠️ **2026-08-27, later still — a seventeenth directory (126 → 127):
+`20260827160000_editor_country_and_locale`. This one IS pending.** The editor's country and
+UI language, behind the language selector on the editor side (owner: *"add a language
+selector in settings, hindi, tagalog, indonesian, and pakastani that trnaslates everythign
+to their lagnguage on editing side"* and *"when theyre creating their eidtor account they
+should choose where theyre from"*). TWO statements, both
+`ALTER TABLE "User" ADD COLUMN IF NOT EXISTS` — `"editorCountry" TEXT` and
+`"editorLocale" TEXT`.
+
+⛳ **NO PRE-FLIGHT QUERY.** Both nullable, no default, no index, no constraint, no FK and no
+backfill, so neither can fail on apply and neither changes an existing row's behaviour. NULL
+is also the SAFE direction on both: a NULL language resolves to English, which is exactly
+what every editor page renders today, and a NULL country reads as "never asked" rather than
+as "United States". The columns are on `User` and not on `EditorProfile` because the existing
+editor roster has no `EditorProfile` row at all.
+
 ⚠️ **2026-08-27, later still — a sixteenth directory (125 → 126):
 `20260827140000_user_inspiration_visited_at`. This one IS pending.** The only signal
 behind the new "Use the inspiration library" onboarding step (owner: *"use inspiration

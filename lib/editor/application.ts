@@ -22,9 +22,11 @@
  *
  * ═══ PURE. NO PRISMA, NO next/*. ═══════════════════════════════════════════
  * The option lists are rendered by a CLIENT component and the schema runs in the
- * route, so this module imports nothing but `zod`.
+ * route, so this module imports nothing but `zod` and `lib/i18n/locales`, which
+ * is itself dependency-free.
  */
 import { z } from "zod";
+import { COUNTRY_CODES } from "@/lib/i18n/locales";
 
 /** Every answer is length-capped; a free-text box is an upload channel. */
 const MAX_PORTFOLIO_LINKS = 5;
@@ -118,6 +120,26 @@ export const editorApplicationSchema = z
     softwareOther: z.string().trim().max(60).optional(),
     weeklyVideoCapacity: z.number().int().min(1).max(MAX_WEEKLY_CAPACITY),
     turnaround: z.enum(optionValues(EDITOR_TURNAROUND_OPTIONS)),
+    /**
+     * ─── WHERE THEY ARE FROM (owner, 2026-08-27) ────────────────────────────
+     * Verbatim: *"when theyre creating their eidtor account they should choose
+     * where theyre from, u.s, india, philipines, pakistan, indonesia, and the
+     * languaeg switcher shoudl set the default language to whatever chioce they
+     * select"*.
+     *
+     * ⚠️ REQUIRED, not optional. It is the only input to the editor's starting
+     * language, and an applicant with no country gets no seeded language at
+     * all — which is the one outcome the owner's sentence rules out. The five
+     * codes are ISO 3166-1 alpha-2 and live in lib/i18n/locales.ts beside the
+     * country to language map, so the vocabulary cannot drift from the
+     * selector that renders it.
+     *
+     * ⚠️ It rides the APPLICATION payload but is NOT stored in the answers
+     * blob's own column set for its own sake: `applyToBecomeEditor` copies it
+     * onto `User.editorCountry` and seeds `User.editorLocale` from it. See
+     * lib/editor/provisioning.ts.
+     */
+    country: z.enum(COUNTRY_CODES, { message: "Pick where you are based." }),
     /** Optional: how a human finds them outside email. Not an identity. */
     discordHandle: z.string().trim().max(64).optional(),
     niches: z.string().trim().max(200).optional(),

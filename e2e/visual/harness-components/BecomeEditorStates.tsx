@@ -39,6 +39,7 @@ const ACCOUNT_EMAIL = "noa.ferreira@example.com";
 
 /** A filled application, as the route stores it. */
 const ANSWERS: EditorApplicationAnswers = {
+  country: "US",
   portfolioUrls: [
     "https://drive.google.com/drive/folders/1a2b3c-reel",
     "https://www.youtube.com/@noa.edits",

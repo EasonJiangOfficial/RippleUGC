@@ -59,6 +59,8 @@ const ADMIN = "u_admin";
  * one, which is why every call below carries it.
  */
 const ANSWERS: EditorApplicationAnswers = {
+  // Required since 2026-08-27: the country seeds the editor UI language.
+  country: "IN",
   portfolioUrls: ["https://example.com/reel"],
   yearsEditing: "THREE_TO_FIVE",
   software: ["CAPCUT"],

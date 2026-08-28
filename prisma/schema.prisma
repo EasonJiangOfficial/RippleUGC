@@ -649,6 +649,49 @@ model User {
   /// step for every existing creator who has never opened the page.
   inspirationVisitedAt DateTime?
 
+  /// ─── THE EDITOR'S COUNTRY AND UI LANGUAGE (owner, 2026-08-27) ───────────
+  /// Owner, verbatim: *"add a language selector in settings, hindi, tagalog,
+  /// indonesian, and pakastani that trnaslates everythign to their lagnguage on
+  /// editing side"* and *"when theyre creating their eidtor account they should
+  /// choose where theyre from, u.s, india, philipines, pakistan, indonesia, and
+  /// the languaeg switcher shoudl set the default language to whatever chioce
+  /// they select"*.
+  ///
+  /// ⚠️ WHY ON `User` AND NOT ON `EditorProfile` OR `BrandTeamMember` ────────
+  /// Three tables could have held these and only this one is correct for BOTH
+  /// populations of editor:
+  ///
+  ///   · `BrandTeamMember` is A SEAT. An editor who works for two orgs holds
+  ///     two rows, so a language set there is set twice and can DISAGREE with
+  ///     itself inside one workspace. The owner asked for "their language",
+  ///     which is a property of the person, not of an employment relationship.
+  ///   · `EditorProfile` is per-USER and would have been the natural home, but
+  ///     THE EXISTING EDITOR ROSTER HAS NO ROW IN IT — see the docblock on
+  ///     app/editor/layout.tsx, which says so in as many words and builds the
+  ///     onboarding nudge around it. Org-seat editors reach /editor through a
+  ///     `BrandTeamMember` seat alone. Putting the preference there would give
+  ///     every one of them nowhere to store it, and `setEditorJobEmails`
+  ///     already refuses to mint a profile for a preference write.
+  ///   · `User` is the ONE row every editor identity has, by both routes.
+  ///
+  /// It also matches the person-level preference columns already on this model
+  /// (`emailOnCreatorAlerts`, `inspirationVisitedAt` above).
+  ///
+  /// `editorCountry`  one of lib/i18n's COUNTRIES codes ("US" | "IN" | "PH" |
+  ///     "PK" | "ID"). Asked ONCE, on the application form. NULL ⇒ never asked
+  ///     (every pre-2026-08-27 editor), which is not "United States".
+  /// `editorLocale`   one of lib/i18n's LOCALES codes ("en" | "hi" | "tl" |
+  ///     "ur" | "id"). Seeded from the country at signup and then owned by the
+  ///     editor: the country default is a STARTING POINT, never a lock, so this
+  ///     is a SEPARATE column and never re-derived from `editorCountry`.
+  ///     NULL ⇒ never chosen ⇒ English, which is exactly what the UI already
+  ///     renders, so no backfill is needed or wanted.
+  ///
+  /// Deliberately NOT named `locale`: only the /editor surface reads it. A bare
+  /// `locale` would promise a translated creator/brand app that does not exist.
+  editorCountry String?
+  editorLocale  String?
+
   /// ⚠️⚠️ TOMBSTONE (2026-08-15) — NO LONGER READ BY THE PARTNER-CALL GATE.
   /// Superseded by `Campaign.partnerCallBookedAt`, which is the same
   /// self-attested marker keyed to the CAMPAIGN instead of the USER. Owner,

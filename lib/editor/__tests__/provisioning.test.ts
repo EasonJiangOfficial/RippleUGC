@@ -51,6 +51,8 @@ const ADMIN = "admin-1";
 const PLATFORM_ORG = "org-ripple";
 
 const ANSWERS = {
+  // Required since 2026-08-27: the country seeds the editor UI language.
+  country: "PH",
   portfolioUrls: ["https://example.com/reel", "https://example.com/second"],
   yearsEditing: "THREE_TO_FIVE",
   software: ["CAPCUT"],

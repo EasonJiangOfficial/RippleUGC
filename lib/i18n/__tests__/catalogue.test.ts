@@ -1,0 +1,204 @@
+/**
+ * The editor i18n plumbing. Phase 1 ships no translated strings, so what is
+ * worth testing is the MECHANISM: the fallback chain, the interpolation, the
+ * country to language seed, and the one fact that will break a layout if it is
+ * ever wrong — Urdu reads right to left.
+ */
+import { describe, it, expect } from "vitest";
+import {
+  COUNTRIES,
+  COUNTRY_CODES,
+  COUNTRY_LIST,
+  DEFAULT_LOCALE,
+  LOCALES,
+  LOCALE_CODES,
+  LOCALE_LIST,
+  isCountryCode,
+  isLocale,
+  localeDir,
+  localeForCountry,
+  toLocale,
+} from "../locales";
+import {
+  TRANSLATIONS,
+  humanizeKey,
+  interpolate,
+  translate,
+  translatorFor,
+} from "../catalogue";
+import { en, NAMESPACE_NAMES } from "../en";
+
+describe("the five languages the owner asked for", () => {
+  it("is exactly English, Hindi, Tagalog, Urdu and Indonesian", () => {
+    expect([...LOCALE_CODES]).toEqual(["en", "hi", "tl", "ur", "id"]);
+  });
+
+  it("shows every language in its own script, not in English", () => {
+    // Somebody who needs the Hindi option cannot necessarily read the word
+    // "Hindi", so an endonym that is just the English name is a bug for every
+    // language except English itself.
+    expect(LOCALES.hi.endonym).toBe("हिन्दी");
+    expect(LOCALES.ur.endonym).toBe("اردو");
+    expect(LOCALES.id.endonym).toBe("Bahasa Indonesia");
+    expect(LOCALE_LIST).toHaveLength(LOCALE_CODES.length);
+  });
+
+  it("⚠️ URDU IS RIGHT TO LEFT AND EVERY OTHER LANGUAGE IS NOT", () => {
+    expect(localeDir("ur")).toBe("rtl");
+    for (const code of LOCALE_CODES) {
+      if (code === "ur") continue;
+      expect(localeDir(code)).toBe("ltr");
+    }
+  });
+
+  it("resolves junk, null and a retired code to English rather than throwing", () => {
+    expect(toLocale(null)).toBe(DEFAULT_LOCALE);
+    expect(toLocale("klingon")).toBe(DEFAULT_LOCALE);
+    expect(toLocale(7)).toBe(DEFAULT_LOCALE);
+    // And a locale we cannot resolve must still have a direction.
+    expect(localeDir(undefined)).toBe("ltr");
+    expect(isLocale("hi")).toBe(true);
+    expect(isLocale("hi-IN")).toBe(false);
+  });
+});
+
+describe("country to language, the signup seed", () => {
+  it("is exactly the owner's five countries", () => {
+    expect([...COUNTRY_CODES]).toEqual(["US", "IN", "PH", "PK", "ID"]);
+    expect(COUNTRY_LIST.map((c) => c.name)).toEqual([
+      "United States",
+      "India",
+      "Philippines",
+      "Pakistan",
+      "Indonesia",
+    ]);
+  });
+
+  it("maps each country to the language the owner named for it", () => {
+    // "pakastani" is URDU. There is no language called Pakistani.
+    expect(localeForCountry("US")).toBe("en");
+    expect(localeForCountry("IN")).toBe("hi");
+    expect(localeForCountry("PH")).toBe("tl");
+    expect(localeForCountry("PK")).toBe("ur");
+    expect(localeForCountry("ID")).toBe("id");
+  });
+
+  it("every country seeds a language that actually exists", () => {
+    for (const c of COUNTRY_LIST) {
+      expect(LOCALE_CODES).toContain(c.defaultLocale);
+    }
+    expect(Object.keys(COUNTRIES)).toHaveLength(COUNTRY_CODES.length);
+  });
+
+  it("falls back to English for a country we do not offer", () => {
+    expect(localeForCountry("FR")).toBe(DEFAULT_LOCALE);
+    expect(localeForCountry(null)).toBe(DEFAULT_LOCALE);
+    expect(isCountryCode("US")).toBe(true);
+    expect(isCountryCode("us")).toBe(false);
+  });
+});
+
+describe("interpolation", () => {
+  it("replaces {token} with the variable of that name", () => {
+    expect(interpolate("You have {count} jobs", { count: 3 })).toBe(
+      "You have 3 jobs",
+    );
+    expect(interpolate("Hi {name}, {name}", { name: "Noa" })).toBe(
+      "Hi Noa, Noa",
+    );
+  });
+
+  it("leaves an unsupplied token visible instead of blanking it", () => {
+    // "You have  jobs" reads as a rendering bug with no clue in it. A visible
+    // {count} names the call site that forgot an argument.
+    expect(interpolate("You have {count} jobs", {})).toBe(
+      "You have {count} jobs",
+    );
+    expect(interpolate("No vars here")).toBe("No vars here");
+  });
+});
+
+describe("⛔ a user can never be shown a raw key", () => {
+  it("renders words, not a dotted path, for a key nothing defines", () => {
+    // Only reachable through a cast — the type refuses an unknown key — but
+    // this is the guarantee, so it is tested at the boundary types cannot see.
+    const missing = translate(
+      "en",
+      "jobs",
+      "deliver.cta" as never,
+    );
+    expect(missing).not.toContain(".");
+    expect(missing).toBe("Cta");
+  });
+
+  it("humanizes camelCase, kebab and snake key segments", () => {
+    expect(humanizeKey("jobs.claimButtonLabel")).toBe("Claim button label");
+    expect(humanizeKey("a.b.two_words")).toBe("Two words");
+    expect(humanizeKey("a.b.two-words")).toBe("Two words");
+    expect(humanizeKey("solo")).toBe("Solo");
+  });
+});
+
+describe("the fallback chain", () => {
+  const NS = "jobs" as const;
+  const KEY = "test.only.key" as never;
+
+  it("falls back to English when the locale has no translation", () => {
+    // Phase 1 ships an empty English catalogue, so populate BOTH sides here
+    // rather than depending on strings phase 2 has not written yet.
+    (en[NS] as Record<string, string>)["test.only.key"] = "Deliver by {when}";
+    try {
+      expect(translate("hi", NS, KEY, { when: "Friday" })).toBe(
+        "Deliver by Friday",
+      );
+
+      TRANSLATIONS.hi[NS] = { "test.only.key": "{when} तक भेजें" };
+      expect(translate("hi", NS, KEY, { when: "Friday" })).toBe(
+        "Friday तक भेजें",
+      );
+
+      // An EMPTY translation is a missing one, not an intentional blank.
+      TRANSLATIONS.hi[NS] = { "test.only.key": "" };
+      expect(translate("hi", NS, KEY, { when: "Friday" })).toBe(
+        "Deliver by Friday",
+      );
+
+      // English never reads its own translation table.
+      TRANSLATIONS.hi[NS] = { "test.only.key": "नहीं" };
+      expect(translate("en", NS, KEY, { when: "Friday" })).toBe(
+        "Deliver by Friday",
+      );
+    } finally {
+      delete TRANSLATIONS.hi[NS];
+      delete (en[NS] as Record<string, string>)["test.only.key"];
+    }
+  });
+
+  it("binds a namespace once, for the call sites", () => {
+    (en[NS] as Record<string, string>)["test.only.key"] = "Claim";
+    try {
+      const t = translatorFor("ur", NS);
+      expect(t(KEY)).toBe("Claim");
+    } finally {
+      delete (en[NS] as Record<string, string>)["test.only.key"];
+    }
+  });
+});
+
+describe("the catalogue skeleton phase 2 fills", () => {
+  it("has one namespace per translation group, and four of them", () => {
+    expect(NAMESPACE_NAMES.sort()).toEqual([
+      "earnings",
+      "jobs",
+      "marketplace",
+      "workspace",
+    ]);
+  });
+
+  it("gives every non-English locale a slot, and English none", () => {
+    // English is the fallback, so a table of English translations of English
+    // would be a second source of truth for the same strings.
+    expect(Object.keys(TRANSLATIONS).sort()).toEqual(["hi", "id", "tl", "ur"]);
+    expect(TRANSLATIONS).not.toHaveProperty("en");
+  });
+});

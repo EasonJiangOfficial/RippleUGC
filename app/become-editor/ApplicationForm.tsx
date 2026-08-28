@@ -10,6 +10,7 @@ import { useCallback, useMemo, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { COUNTRY_LIST, type CountryCode } from "@/lib/i18n/locales";
 import {
   EDITOR_SOFTWARE_OPTIONS,
   EDITOR_TURNAROUND_OPTIONS,
@@ -32,6 +33,11 @@ function blankAnswers(): EditorApplicationAnswers {
     software: [],
     weeklyVideoCapacity: 3,
     turnaround: EDITOR_TURNAROUND_OPTIONS[0].value,
+    // ⚠️ DELIBERATELY UNSET. Pre-selecting "United States" would answer "where
+    // are you from" on the applicant's behalf and seed the wrong language for
+    // everybody who does not notice a select they never touched. `required` on
+    // the control is what makes the blank a stop rather than a default.
+    country: "" as CountryCode,
   } as EditorApplicationAnswers;
 }
 
@@ -92,6 +98,30 @@ export function ApplicationForm({
 
   return (
     <form onSubmit={submit} className="space-y-6 text-left">
+      <div>
+        <label className={labelClass} htmlFor="application-country">
+          Where are you based?
+        </label>
+        <p className={helpClass}>
+          This sets the language your editor workspace opens in. You can change
+          the language any time in Settings.
+        </p>
+        <select
+          id="application-country"
+          required
+          className={selectClass}
+          value={answers.country ?? ""}
+          onChange={(e) => patch({ country: e.target.value as CountryCode })}
+        >
+          <option value="">Select a country</option>
+          {COUNTRY_LIST.map((c) => (
+            <option key={c.code} value={c.code}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+      </div>
+
       <div>
         <span className={labelClass}>Links to your work</span>
         <p className={helpClass}>

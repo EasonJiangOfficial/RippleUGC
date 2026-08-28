@@ -1,0 +1,136 @@
+/**
+ * lib/i18n/catalogue.ts — THE LOOKUP. Sixty lines, no dependency.
+ *
+ * ═══ A NAMESPACE IS A FLAT Record<string, string> ══════════════════════════
+ * Dots inside a key ("deliver.cta") are part of the KEY, not a nesting level.
+ * Nested catalogues need a walker, a "is this a leaf" check and a story for
+ * what a partial branch means; a flat map needs `obj[key]`. Nothing about the
+ * product needs the tree.
+ *
+ * ═══ A USER CAN NEVER SEE A RAW KEY, AND THAT IS ENFORCED BY THE TYPE ══════
+ * `MessageKey<N>` is `keyof (typeof en)[N]`, so a key that is not in the
+ * ENGLISH catalogue does not compile. A miss at RUNTIME can therefore only
+ * mean a missing TRANSLATION, and that falls back to the English string, which
+ * always exists. `humanizeKey` below is the last resort for the paths types
+ * cannot reach (a cast, an `as any`, a key built at runtime): it renders the
+ * last key segment as words, never `jobs.deliver.cta`.
+ *
+ * ═══ INTERPOLATION IS DUMB, ON PURPOSE ════════════════════════════════════
+ * `{token}` is replaced by `vars.token`. That is the whole feature.
+ *
+ * ⛔ NO PLURAL ENGINE. Not one string on the editor surface needs one today:
+ * the counted phrases in scope read "3 jobs" / "1 job" style and each side is
+ * its own key ("jobs.count.one" / "jobs.count.many") chosen by the CALL SITE,
+ * which costs one ternary and zero machinery. Hindi, Tagalog, Indonesian and
+ * Urdu all have simple plural rules that a two-key split covers. If a string
+ * ever genuinely needs three or more forms, add Intl.PluralRules HERE (it is
+ * in every runtime we target, so it is still not a dependency) rather than
+ * teaching every call site a new trick.
+ *
+ * ═══ PURE. NO react, NO next/*, NO prisma. ════════════════════════════════
+ * The same function serves a client hook and, if a server component ever needs
+ * it, a server render. Nothing about it is client-only.
+ */
+import { DEFAULT_LOCALE, type Locale } from "./locales";
+import { en, type NamespaceName } from "./en";
+
+/** One namespace: a flat map of key to the string a user reads. */
+export type Namespace = Record<string, string>;
+
+/** Every key the ENGLISH catalogue defines for a namespace. */
+export type MessageKey<N extends NamespaceName> = keyof (typeof en)[N] & string;
+
+/** Values a `{token}` may be replaced with. Numbers are formatted by the caller. */
+export type Vars = Record<string, string | number>;
+
+/**
+ * The non-English catalogues. Each is a PARTIAL of its English namespace: a
+ * half-translated namespace is the ordinary state, and every key it is missing
+ * falls through to English rather than to nothing.
+ *
+ * Empty today. Phase 3 adds `lib/i18n/<locale>/<namespace>.ts` and one import
+ * per file; nothing else in this module changes.
+ */
+export type PartialCatalogue = Partial<Record<NamespaceName, Namespace>>;
+
+export const TRANSLATIONS: Record<Exclude<Locale, "en">, PartialCatalogue> = {
+  hi: {},
+  tl: {},
+  ur: {},
+  id: {},
+};
+
+/**
+ * `{token}` to `vars.token`. A token with no matching var is LEFT IN PLACE
+ * deliberately: blanking it silently produces "You have  jobs waiting", which
+ * reads as a rendering bug with no clue in it, while a visible `{count}` names
+ * the call site that forgot an argument.
+ */
+export function interpolate(template: string, vars?: Vars): string {
+  if (!vars) return template;
+  return template.replace(/\{(\w+)\}/g, (whole, token: string) =>
+    token in vars ? String(vars[token]) : whole,
+  );
+}
+
+/**
+ * LAST RESORT for a key types could not check. "jobs.deliver.cta" becomes
+ * "Cta", not "jobs.deliver.cta".
+ *
+ * ponytail: last-segment humanising is a crude English guess, and it is only
+ * ever reached through a cast. If a real surface starts hitting it, the fix is
+ * the missing English string, not a smarter guesser.
+ */
+export function humanizeKey(key: string): string {
+  const last = key.split(".").pop() ?? key;
+  const words = last
+    .replace(/[_-]+/g, " ")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .trim();
+  if (!words) return "";
+  return words.charAt(0).toUpperCase() + words.slice(1).toLowerCase();
+}
+
+/**
+ * Resolve ONE string. The whole mechanism.
+ *
+ * Order: the active locale's translation, then English, then the humanised
+ * key. Every step interpolates, so a translated string keeps its `{name}`.
+ */
+export function translate<N extends NamespaceName>(
+  locale: Locale,
+  namespace: N,
+  key: MessageKey<N>,
+  vars?: Vars,
+): string {
+  // Narrowed rather than cast: `TRANSLATIONS` has no "en" entry BY DESIGN,
+  // because English is the fallback and can never be a translation of itself.
+  if (locale !== DEFAULT_LOCALE) {
+    const translated = TRANSLATIONS[locale as Exclude<Locale, "en">]?.[namespace]?.[key];
+    if (typeof translated === "string" && translated.length > 0) {
+      return interpolate(translated, vars);
+    }
+  }
+  const english = (en[namespace] as Namespace)[key];
+  if (typeof english === "string" && english.length > 0) {
+    return interpolate(english, vars);
+  }
+  return humanizeKey(key);
+}
+
+/** A namespace-bound `t`, which is what every call site actually holds. */
+export type Translator<N extends NamespaceName> = (
+  key: MessageKey<N>,
+  vars?: Vars,
+) => string;
+
+/**
+ * Bind a locale and a namespace. Used directly by anything OUTSIDE React (a
+ * server component, an API route, a test); the client hook wraps this.
+ */
+export function translatorFor<N extends NamespaceName>(
+  locale: Locale,
+  namespace: N,
+): Translator<N> {
+  return (key, vars) => translate(locale, namespace, key, vars);
+}

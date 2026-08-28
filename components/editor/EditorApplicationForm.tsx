@@ -45,6 +45,7 @@ import {
 // Pure module (no imports at all) — safe in a client bundle, unlike
 // lib/editor/capacity.ts which pulls in Prisma.
 import { EDIT_REQUEST_DELIVERY_WINDOW_HOURS } from "@/lib/editor/windows";
+import { COUNTRY_LIST, type CountryCode } from "@/lib/i18n/locales";
 
 type Errors = Partial<Record<keyof EditorApplicationAnswers, string>>;
 
@@ -177,6 +178,13 @@ export function EditorApplicationForm({
   const [niches, setNiches] = useState(initialAnswers?.niches ?? "");
   const [timezone, setTimezone] = useState(initialAnswers?.timezone ?? "");
   const [notes, setNotes] = useState(initialAnswers?.notes ?? "");
+  /**
+   * WHERE THEY ARE FROM. Owner, 2026-08-27: *"when theyre creating their eidtor
+   * account they should choose where theyre from"*. It is the seed for the
+   * editor's UI language (lib/i18n COUNTRY to LOCALE map), which is why it is
+   * asked here, once, and never again.
+   */
+  const [country, setCountry] = useState<string>(initialAnswers?.country ?? "");
   const [errors, setErrors] = useState<Errors>({});
 
   // The browser already knows. Filled after mount, never during render — the
@@ -210,6 +218,7 @@ export function EditorApplicationForm({
     } else if (!cleanedLinks.every(isHttpUrl)) {
       next.portfolioUrls = "Links must start with http:// or https://";
     }
+    if (!country) next.country = "Pick where you are based.";
     if (!years) next.yearsEditing = "Pick one.";
     if (software.length === 0) next.software = "Pick at least one.";
     if (software.includes("OTHER") && !softwareOther.trim()) {
@@ -223,6 +232,7 @@ export function EditorApplicationForm({
     if (Object.keys(next).length > 0) return;
 
     onSubmit({
+      country: country as CountryCode,
       portfolioUrls: cleanedLinks,
       yearsEditing: years as EditorApplicationAnswers["yearsEditing"],
       software,
@@ -261,6 +271,28 @@ export function EditorApplicationForm({
 
       <Question
         index="01"
+        label="Where are you based?"
+        htmlFor="ea-country"
+        error={errors.country}
+        help="This sets the language your editor workspace opens in. You can change the language any time in Settings."
+      >
+        <Select
+          id="ea-country"
+          value={country}
+          onChange={setCountry}
+          invalid={Boolean(errors.country)}
+        >
+          <option value="">Select a country</option>
+          {COUNTRY_LIST.map((c) => (
+            <option key={c.code} value={c.code}>
+              {c.name}
+            </option>
+          ))}
+        </Select>
+      </Question>
+
+      <Question
+        index="02"
         label="Portfolio or reel links"
         error={errors.portfolioUrls}
         help={
@@ -328,7 +360,7 @@ export function EditorApplicationForm({
       </Question>
 
       <Question
-        index="02"
+        index="03"
         label="Years editing short-form video"
         htmlFor="ea-years"
         error={errors.yearsEditing}
@@ -343,7 +375,7 @@ export function EditorApplicationForm({
         </Select>
       </Question>
 
-      <Question index="03" label="Primary software" error={errors.software}>
+      <Question index="04" label="Primary software" error={errors.software}>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {EDITOR_SOFTWARE_OPTIONS.map((o) => {
             const checked = software.includes(o.value);
@@ -391,7 +423,7 @@ export function EditorApplicationForm({
       </Question>
 
       <Question
-        index="04"
+        index="05"
         label="Videos you can turn around per week"
         htmlFor="ea-capacity"
         error={errors.weeklyVideoCapacity}
@@ -419,7 +451,7 @@ export function EditorApplicationForm({
       </Question>
 
       <Question
-        index="05"
+        index="06"
         label="Typical turnaround on one video"
         htmlFor="ea-turnaround"
         error={errors.turnaround}
@@ -447,7 +479,7 @@ export function EditorApplicationForm({
       </Question>
 
       <Question
-        index="06"
+        index="07"
         label="Discord handle"
         htmlFor="ea-discord"
         error={errors.discordHandle}
@@ -470,7 +502,7 @@ export function EditorApplicationForm({
       </Question>
 
       <Question
-        index="07"
+        index="08"
         label="Strongest niches or styles"
         htmlFor="ea-niches"
         optional
@@ -487,7 +519,7 @@ export function EditorApplicationForm({
         />
       </Question>
 
-      <Question index="08" label="Timezone" htmlFor="ea-timezone" optional>
+      <Question index="09" label="Timezone" htmlFor="ea-timezone" optional>
         <input
           id="ea-timezone"
           type="text"
@@ -500,7 +532,7 @@ export function EditorApplicationForm({
       </Question>
 
       <Question
-        index="09"
+        index="10"
         label="Anything else we should know"
         htmlFor="ea-notes"
         optional

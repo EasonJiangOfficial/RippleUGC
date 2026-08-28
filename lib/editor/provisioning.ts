@@ -25,6 +25,7 @@ import { prisma } from "@/lib/prisma";
 import { getOrCreatePlatformOrg } from "@/lib/platform-org";
 import { EDITOR_STAFF_ROLES, EDITOR_TEAM_ROLE } from "@/lib/editor/session";
 import type { EditorApplicationAnswers } from "@/lib/editor/application";
+import { localeForCountry } from "@/lib/i18n/locales";
 
 /**
  * `EditorProfile.status` — a plain String column (the `BrandTeamMember.role`
@@ -113,7 +114,7 @@ export async function applyToBecomeEditor(input: {
 }): Promise<ApplyResult> {
   const user = await prisma.user.findUnique({
     where: { id: input.userId },
-    select: { id: true },
+    select: { id: true, editorLocale: true },
   });
   if (!user) return { ok: false, status: 404, message: "No such user." };
 
@@ -149,6 +150,39 @@ export async function applyToBecomeEditor(input: {
         },
         select: { id: true, status: true },
       });
+
+  /**
+   * ─── THE COUNTRY, AND THE LANGUAGE IT SEEDS (owner, 2026-08-27) ──────────
+   * Verbatim: *"when theyre creating their eidtor account they should choose
+   * where theyre from ... and the languaeg switcher shoudl set the default
+   * language to whatever chioce they select"*.
+   *
+   * ⚠️ THE LANGUAGE IS SEEDED ONCE AND NEVER RE-SEEDED. `editorLocale` is
+   * written ONLY when it is still null, so an editor who applied from India,
+   * switched their workspace to English, and then edits a pending application
+   * keeps English. "Set the default" is a starting point; re-deriving it on
+   * every write would turn it into a lock, which is the opposite of the
+   * language SWITCHER the same owner asked for.
+   *
+   * ⚠️ ON `User`, NOT ON `EditorProfile`. The existing editor roster has no
+   * profile row at all (see app/editor/layout.tsx), and `User` is the one row
+   * every editor identity has. See the schema docblock.
+   *
+   * Only reached when the answers were actually stored: a decided application
+   * is not re-read, so it must not quietly rewrite the person's language
+   * either.
+   */
+  if (mayUpdateAnswers) {
+    await prisma.user.update({
+      where: { id: input.userId },
+      data: {
+        editorCountry: input.answers.country,
+        ...(user.editorLocale
+          ? {}
+          : { editorLocale: localeForCountry(input.answers.country) }),
+      },
+    });
+  }
 
   return {
     ok: true,
@@ -443,7 +477,7 @@ export async function registerSelfServeEditor(input: {
 }): Promise<SelfServeEditorResult> {
   const user = await prisma.user.findUnique({
     where: { id: input.userId },
-    select: { id: true, isCreatorEnabled: true },
+    select: { id: true, isCreatorEnabled: true, editorLocale: true },
   });
   if (!user) {
     return {
@@ -489,10 +523,38 @@ export async function registerSelfServeEditor(input: {
         select: { id: true, approvedAt: true, active: true },
       });
 
+  /**
+   * ⚠️ THE SAME COUNTRY/LANGUAGE WRITE AS `applyToBecomeEditor` ABOVE, AND
+   * THAT DUPLICATION IS NOT AN ACCIDENT. The 2026-08-26 catch-up merge left
+   * TWO writers of an editor application in this module — that one, which
+   * app/api/become-editor/route.ts actually calls, and this one, which the
+   * tests cover and no route reaches. Consolidating them is a real piece of
+   * work (they write different column sets: `answers`/`status` vs
+   * `applicationAnswers`/`approvedAt`) and doing it inside a translation
+   * feature would be the wrong place. So both writers persist the country,
+   * because the alternative is that whoever wires this one up later loses
+   * every applicant's language and nothing fails.
+   *
+   * Seeded ONCE, never re-seeded: see the twin's docblock for why.
+   */
+  const localeSeed = user.editorLocale
+    ? {}
+    : { editorLocale: localeForCountry(input.answers.country) };
+
   if (!user.isCreatorEnabled) {
     await prisma.user.update({
       where: { id: input.userId },
-      data: { isCreatorEnabled: true },
+      data: {
+        isCreatorEnabled: true,
+        ...(mayUpdateAnswers
+          ? { editorCountry: input.answers.country, ...localeSeed }
+          : {}),
+      },
+    });
+  } else if (mayUpdateAnswers) {
+    await prisma.user.update({
+      where: { id: input.userId },
+      data: { editorCountry: input.answers.country, ...localeSeed },
     });
   }
 
