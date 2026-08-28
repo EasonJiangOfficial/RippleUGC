@@ -207,6 +207,7 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
             avgRevisionsPerVideo?: number | null;
           };
           hasOrgRelationship?: boolean;
+          earnedCentsForPeriod?: number;
         };
         const p = perfData.performance;
         const inEditing = studentList.reduce((n, s) => n + s.videos.length, 0);
@@ -233,6 +234,11 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
           queue: [{ label: "Not started editing", count: inEditing }],
           activity: [],
           hasOrgRelationship: perfData.hasOrgRelationship,
+          // The FALLBACK path had the same hole as the primary one: GET
+          // /api/editor/performance returns `earnedCentsForPeriod` and this
+          // hand-built object simply did not copy it across, so an editor who
+          // fell back to this branch also saw $0.00 forever.
+          earnedCentsForPeriod: perfData.earnedCentsForPeriod,
         };
       }
 

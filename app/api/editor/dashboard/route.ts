@@ -107,5 +107,22 @@ export async function GET(req: Request) {
   return NextResponse.json({
     ...toResponse(dashboard),
     hasOrgRelationship,
+    // ⚠️ THESE TWO WERE COMPUTED AND THEN DROPPED ON THE FLOOR. Both awaits
+    // above existed, with docblocks explaining why the money is composed HERE
+    // rather than in the money-free data layer — and neither value was ever put
+    // in the response. The client reads `dash.earnedCentsForPeriod ?? 0`, so the
+    // "Earned" tile rendered $0.00 for EVERY editor, ALWAYS, no matter what they
+    // had accrued, and `dashboard.releaseStats` was permanently undefined so the
+    // hand-back card never rendered at all.
+    //
+    // Found 2026-08-27 by an editor with a live $3.50 RECORDED accrual reading
+    // $0.00 on this tile. The row was correct; the response was not. This file
+    // already carries a warning about "the lie review already caught once on the
+    // Earned tile" — this was the second one, and it survived because a fetch
+    // that goes nowhere is invisible to tsc and to every test that asserts on
+    // what the response DOES contain.
+    earnedCentsForPeriod: earnings.totalCents,
+    earningsSeries: earnings.points,
+    releaseStats,
   });
 }
