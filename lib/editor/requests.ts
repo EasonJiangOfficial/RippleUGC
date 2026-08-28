@@ -1358,6 +1358,93 @@ export type DeliverEditRequestResult =
  * 2026-08-15) and this function's `recordEditorEarningInTx` call is now a
  * backstop that normally does nothing — see the call site.
  */
+/**
+ * ═══ THE POOL DELIVERY BECOMES THE POST'S FINAL VIDEO, IN THE SAME TX ══════
+ *
+ * Owner, 2026-08-28, verbatim: *"This post on the creator's side was the one
+ * that the editor delivered already. Why is it not attached to this row on the
+ * creator's side once it was delivered? … It should be attached as the final
+ * video"*.
+ *
+ * Before this, `deliverEditRequest` stamped `deliveredAssetPath` on the REQUEST
+ * and stopped. Nothing anywhere wrote `ScheduledPost.editedVideoId` from a pool
+ * delivery, so the creator's planner row stayed on `NOT_STARTED` and the post's
+ * "Final video" section rendered an empty uploader for a cut that was already
+ * sitting in storage. "Delivered" and "attached" being separable IS the bug, so
+ * this runs INSIDE the delivery transaction — not in a sweep, not behind a
+ * button the creator has to find.
+ *
+ * ⚠️ ONLY FOR A REQUEST THAT ALREADY HAS A PLANNER ROW. `scheduledPostId` is
+ * non-null exactly when the composer's Plan path raised the request, i.e. the
+ * post exists and is the thing the creator is looking at. A request raised from
+ * /editing has NO post yet and cannot get one here: creating it needs a UGC Deal
+ * the creator must pick, which is `addDeliveredEditToPlanner`'s whole job. That
+ * path is unchanged.
+ *
+ * ═══ IT WRITES WHAT THE NAMED-EDITOR RAIL WRITES ═══════════════════════════
+ * `POST /api/editor/videos/[id]` (FINISH) sets `editedVideoId` +
+ * `editorDeliveredAt` and lands the row on `creativePhase: FEEDBACK` /
+ * `editorState: DONE` via `planEditorTransition`. Two rails ending in two
+ * different phases for one real-world event is the inconsistency the owner is
+ * complaining about, so this writes the same columns to the same values.
+ *
+ * It does NOT touch `videoId`. That column is the creator ACCEPTING the cut
+ * ("Use this video"), which `hasUnacceptedEdit` reads to hold the post — auto
+ * accepting would publish a cut nobody has watched.
+ *
+ * ═══ IDEMPOTENT, WITHOUT A CATCH ═══════════════════════════════════════════
+ * `Video.storagePath` is `@unique`, so the mint is `createMany({ skipDuplicates
+ * })` — ON CONFLICT DO NOTHING, which cannot raise and therefore cannot abort
+ * this transaction (see __tests__/no-silent-unique-swallow-in-transaction.test.ts
+ * and the 2026-08-27 25P02 incident it pins). The redelivery case is already
+ * unreachable one level up: the status flip is a compare-and-set on CLAIMED, so
+ * a second delivery of the same request writes nothing at all.
+ */
+async function attachDeliveredCutInTx(
+  tx: Prisma.TransactionClient,
+  args: { editRequestId: string; assetPath: string; now: Date },
+): Promise<void> {
+  const request = await tx.editRequest.findUnique({
+    where: { id: args.editRequestId },
+    select: { creatorUserId: true, scheduledPostId: true },
+  });
+  if (!request?.scheduledPostId) return;
+
+  await tx.video.createMany({
+    data: [
+      {
+        userId: request.creatorUserId,
+        filename: args.assetPath.split("/").pop() || "edited-video",
+        storagePath: args.assetPath,
+        // ⚠️ Placeholder size/MIME, matching `addDeliveredEditToPlanner`: the
+        // bytes are not re-verified here, and recording a client claim would be
+        // inventing a number this path cannot support.
+        sizeBytes: BigInt(0),
+        mimeType: "video/mp4",
+      },
+    ],
+    skipDuplicates: true,
+  });
+  const video = await tx.video.findUnique({
+    where: { storagePath: args.assetPath },
+    select: { id: true },
+  });
+  if (!video) return;
+
+  // Scoped on `userId` as well as the id: `EditRequest.scheduledPostId` is
+  // SetNull-on-delete, so it can name a row that has moved on or gone.
+  await tx.scheduledPost.updateMany({
+    where: { id: request.scheduledPostId, userId: request.creatorUserId },
+    data: {
+      editedVideoId: video.id,
+      editorDeliveredAt: args.now,
+      creativePhase: "FEEDBACK",
+      editorState: "DONE",
+      editDoneAt: args.now,
+    },
+  });
+}
+
 export async function deliverEditRequest(
   editRequestId: string,
   editorUserId: string,
@@ -1437,6 +1524,11 @@ export async function deliverEditRequest(
           message: `This request is ${row.status.toLowerCase()} and cannot be delivered.`,
         };
       }
+
+      // The cut is now the post's final video — see `attachDeliveredCutInTx`.
+      // Inside THIS transaction, deliberately: a delivery that commits without
+      // its attachment is precisely the bug being fixed.
+      await attachDeliveredCutInTx(tx, { editRequestId, assetPath, now });
 
       // ⚠️ NOT THE PAY POINT ANY MORE — A BACKSTOP, AND DELIBERATELY KEPT.
       //
@@ -2519,6 +2611,8 @@ export async function requestEditRevision(
           status: true,
           editorUserId: true,
           deliveredAssetPath: true,
+          // The planner row the rejected cut is currently attached to.
+          scheduledPostId: true,
         },
       });
       if (!row) {
@@ -2570,6 +2664,52 @@ export async function requestEditRevision(
           deliveryDeadlineAt,
         },
       });
+      // ── (d2) THE REJECTED CUT LEAVES THE POST TOO ────────────────────────
+      //
+      // `deliverEditRequest` attaches the cut to the planner row; a remake has
+      // to undo exactly that, or the post keeps advertising a video the creator
+      // has just rejected as its final one and the phase keeps saying FEEDBACK
+      // for a job that is back with the editor. The named rail's own remake
+      // (`footageAction: REQUEST_REVISION`, lib/footage/workflow.ts) nulls
+      // `editedVideoId` and rewinds to EDITING / NOT_STARTED; this is the same
+      // move on the pool rail.
+      //
+      // ⚠️ SCOPED TO THE EXACT VIDEO BEING SUPERSEDED. If the creator has
+      // already accepted this cut, or a later one is attached, the post is not
+      // ours to rewind — the `editedVideoId` term makes that a 0-row no-op
+      // rather than a judgement call.
+      //
+      // NOTHING IS ORPHANED. The `Video` row survives (it is only unhooked),
+      // and `supersededAssetPath` on the revision row created in (c) names its
+      // storage path forever — so round 2's cut replaces round 1's while round
+      // 1 stays addressable.
+      // The post check comes FIRST: a request with no planner row (the /editing
+      // flow) has nothing to unhook, so it must not pay for a video lookup
+      // either.
+      const superseded =
+        row.scheduledPostId && row.deliveredAssetPath
+          ? await tx.video.findUnique({
+              where: { storagePath: row.deliveredAssetPath },
+              select: { id: true },
+            })
+          : null;
+      if (row.scheduledPostId && superseded) {
+        await tx.scheduledPost.updateMany({
+          where: {
+            id: row.scheduledPostId,
+            userId: creatorUserId,
+            editedVideoId: superseded.id,
+          },
+          data: {
+            editedVideoId: null,
+            editorDeliveredAt: null,
+            creativePhase: "EDITING",
+            editorState: "NOT_STARTED",
+            editDoneAt: null,
+          },
+        });
+      }
+
       if (flipped.count === 0) {
         // ⚠️ THROW, NEVER `return`. Another call won the race between (a) and
         // (d), so the revision row created in (c) must not survive. A `return`
