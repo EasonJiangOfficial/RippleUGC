@@ -785,12 +785,32 @@ export async function middleware(req: NextRequest) {
 export const config = {
   matcher: [
     /*
-     * Match all request paths except:
-     * - _next/static (static files)
-     * - _next/image (image optimization)
-     * - favicon.ico, icon.png (browser icons)
-     * - public assets
+     * Match all request paths except genuine static assets:
+     * - _next/static (build output) and _next/image (the image optimizer)
+     * - the public/ asset DIRECTORIES (features, images, models, slider)
+     * - any SINGLE-SEGMENT dotted path — the files sitting at the root of
+     *   public/: favicon.ico, icon.png, robots.txt, og-image.png, the logos…
+     *
+     * ⚠️ SECURITY — an asset exclusion must NEVER span a "/". This read
+     * `.*\\.(?:svg|png|jpg|jpeg|gif|webp)$`, and in a JS regex "." matches "/"
+     * as well, so the lookahead swallowed WHOLE PATHS: /campaigns/x.png,
+     * /posts/x.png, /editor/x.png, /va/x.png, /brand/creators/x.png,
+     * /admin/anything.png and /api/admin/x.png never entered this middleware.
+     * Next still routed them to the real dynamic pages (a dynamic segment
+     * matches any non-slash string, dots included), and middleware is the ONLY
+     * server-side gate those pages have — their layouts are "use client"
+     * defence-in-depth. So appending ".png" to a URL skipped, in one move: the
+     * anonymous-visitor wall on creator pages, the editor and VA confinement,
+     * the brand and admin walls, the read-only impersonation non-GET wall, and
+     * the CSP header. Any control added to this file later inherited the hole
+     * for free — that is the class, not the single route.
+     *
+     * `[^/]+\\.[^/]+$` cannot cross a segment boundary, and the directory
+     * carve-outs are literal prefixes of public/ folders that have no route in
+     * app/. Both halves are pinned by
+     * __tests__/middleware-matcher-asset-bypass.test.ts, which also fails if an
+     * app route is ever added under one of those directory names.
      */
-    "/((?!_next/static|_next/image|favicon\\.ico|icon\\.png|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!_next/static|_next/image|features/|images/|models/|slider/|[^/]+\\.[^/]+$).*)",
   ],
 };
