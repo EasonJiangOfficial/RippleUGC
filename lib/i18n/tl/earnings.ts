@@ -16,10 +16,12 @@ import type { Namespace } from "../catalogue";
 export const earnings = {
   // ═══ THE BALANCE AND THE ASK ═════════════════════════════════════════════
   "withdraw.loading": "Nilo-load ang kita mo",
-  "withdraw.loadFailed": "Hindi na-load ang kita mo. I-refresh para subukan ulit.",
+  "withdraw.loadFailed":
+    "Hindi na-load ang kita mo. I-refresh para subukan ulit.",
   "withdraw.available.title": "Pwedeng i-withdraw",
   "withdraw.available.rate": "{credits} credits · 1 credit = $1.00",
-  "withdraw.minimum.shortfall": "Minimum ${minimum}. ${shortfall} pa ang kulang.",
+  "withdraw.minimum.shortfall":
+    "Minimum ${minimum}. ${shortfall} pa ang kulang.",
   "withdraw.minimum.met": "Lampas na sa ${minimum} na minimum.",
   "withdraw.amount.label": "Magkano (credits)",
   "withdraw.amount.hint.floor": "Kahit ${minimum} man lang para makahiling.",
@@ -137,4 +139,57 @@ export const earnings = {
   // ═══ /editor/assignments ═════════════════════════════════════════════════
   "assignments.title": "Mga assignment ng student",
   "assignments.blurb": "Magtalaga ng creator sa mga editor sa team mo.",
+  // ═══ THE EARNINGS CALENDAR ═══════════════════════════════════════════════
+  "calendar.title": "Kalendaryo ng kita",
+  "calendar.subtitle": "Naipon kada araw · {month}",
+  "calendar.overTime.title": "Kita sa paglipas ng panahon",
+  "calendar.overTime.subtitle": "Lingguhang kita",
+  "calendar.overTime.empty": "Walang kita sa window na ito",
+  "calendar.overTime.emptyHint":
+    "Palawakin ang range para maabot ang mga mas lumang post.",
+  "calendar.error.loadFailed": "Hindi na-load ang kalendaryo",
+
+  // The month pager and the Kalendaryo | Trend switch.
+  "calendar.tabs.ariaLabel": "View ng kita",
+  "calendar.tab.calendar": "Kalendaryo",
+  "calendar.tab.overTime": "Trend",
+  "calendar.pager.ariaLabel": "Buwan",
+  "calendar.pager.prev": "Nakaraang buwan",
+  "calendar.pager.next": "Susunod na buwan",
+
+  // ⚠️ ONE INITIAL PER COLUMN, from Linggo, Lunes, Martes, Miyerkules,
+  // Huwebes, Biyernes, Sabado. Filipino repeats L and M the way English
+  // repeats S and T; that is the day name, not a bug.
+  "calendar.weekday.sun": "L",
+  "calendar.weekday.mon": "L",
+  "calendar.weekday.tue": "M",
+  "calendar.weekday.wed": "M",
+  "calendar.weekday.thu": "H",
+  "calendar.weekday.fri": "B",
+  "calendar.weekday.sat": "S",
+
+  "calendar.legend":
+    "Ang mga araw na may bayad ay may money tint. May primary ring ang araw ngayon. Ang walang datos ay lumalabas na gitling, hindi $0.",
+  "calendar.dayCount.posts": "{count} na post",
+  "calendar.dayCount.jobs": "{count} na job",
+
+  "calendar.stat.viewsToday": "Views ngayon",
+  "calendar.stat.postsToday": "Mga post ngayon",
+  "calendar.stat.jobsToday": "Mga job ngayon",
+  "calendar.stat.avgPerVideo": "Avg kada video",
+  "calendar.stat.avgPerJob": "Avg kada job",
+  "calendar.stat.thisMonth": "Ngayong buwan",
+  "calendar.byDeal.title": "Ayon sa UGC Deal",
+  "calendar.byDeal.empty": "Walang kita mula sa deal ngayong buwan.",
+
+  "calendar.bestDay.label": "Pinakamagandang araw",
+  "calendar.bestDay.empty": "Wala pang araw na may bayad",
+  "calendar.bestWeek.label": "Pinakamagandang linggo",
+  "calendar.bestWeek.empty": "Wala pang 7 araw na tuloy-tuloy",
+  "calendar.bestWeek.hint": "Pinakamagandang 7 araw na sunod-sunod",
+  "calendar.bestWeek.range": "{start} hanggang {end}",
+  "calendar.paidDays.label": "Mga araw na may bayad",
+  "calendar.paidDays.hint": "Mga araw na may bayad ngayong buwan",
+  "calendar.topVideo.label": "Top video",
+  "calendar.topVideo.empty": "Walang video ngayong buwan",
 } satisfies Namespace;

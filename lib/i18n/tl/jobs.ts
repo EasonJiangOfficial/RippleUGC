@@ -31,7 +31,8 @@ export const jobs = {
   "list.summary.none": "Walang naghihintay sa iyo ngayon.",
   "list.summary.singleJob": "{yours} sa {total} job ang naghihintay sa iyo.",
   "list.summary.oneOfMany": "{yours} sa {total} na job ang naghihintay sa iyo.",
-  "list.summary.manyOfMany": "{yours} sa {total} na job ang naghihintay sa iyo.",
+  "list.summary.manyOfMany":
+    "{yours} sa {total} na job ang naghihintay sa iyo.",
   "list.filterEmpty": "Walang laman sa ilalim ng {filter}.",
 
   // ── The countdown ─────────────────────────────────────────────────────────
@@ -104,4 +105,51 @@ export const jobs = {
   "alert.detail.race": "Ang unang editor na mag-claim ng job ang may-ari nito.",
   "alert.cta": "Buksan ang marketplace",
   "alert.email.toggle": "I-email ako kapag may bagong job na na-post",
+  // ── The filter chips and the sort ─────────────────────────────────────────
+  "list.filter.all": "Lahat",
+  "list.filter.active": "Aktibo",
+  "list.filter.review": "Handa nang i-review",
+  "list.filter.done": "Tapos",
+  "list.sort.needsYou": "Kailangan ka muna",
+  "list.sort.newest": "Pinakabago",
+  "list.sort.oldest": "Pinakaluma",
+
+  // ── The four step names and the stepper line ──────────────────────────────
+  "list.stepName.sent": "Naipadala",
+  "list.stepName.editing": "Ini-edit",
+  "list.stepName.delivered": "Na-deliver",
+  "list.stepName.accepted": "Tinanggap",
+  "list.step.at": "Hakbang {done} sa {total}: {name}",
+  "list.step.notStarted":
+    "Hindi pa nagsisimula. Ang hakbang 1 sa {total} ay {name}",
+  "list.pausedBadge": "Naka-pause ang orasan",
+
+  // ── The row badge, in the EDITOR's voice ──────────────────────────────────
+  "list.badge.readyToSend": "Hindi pa naipapadala",
+  "list.badge.awaitingEditor": "Nakatalaga sa iyo",
+  "list.badge.editorWorking": "Ikaw ang nag-eedit",
+  "list.badge.revising": "Balik para sa pagbabago",
+  "list.badge.delivered": "Na-deliver",
+  "list.badge.inUse": "Aprubado",
+  "list.badge.editorFinished": "Tapos na",
+
+  // ── The live state line ───────────────────────────────────────────────────
+  "list.live.notSent": "Hindi pa naipapadala",
+  "list.live.startOverdue": "Lampas na sa simula nang {duration}",
+  "list.live.deliveryOverdue": "Lampas na sa delivery nang {duration}",
+  "list.live.waitingOnYou": "Naghihintay sa iyo",
+  "list.live.waitingOnYou.for": "Naghihintay sa iyo nang {duration}",
+  "list.live.editing": "Ini-edit",
+  "list.live.editing.for": "Ini-edit nang {duration}",
+  "list.live.editing.paused": "Ini-edit (naka-pause)",
+  "list.live.editing.for.paused": "Ini-edit nang {duration} (naka-pause)",
+  "list.live.revising": "Balik sa iyo para sa mga pagbabago",
+  "list.live.revising.for":
+    "Balik sa iyo para sa mga pagbabago nang {duration}",
+  "list.live.revising.paused":
+    "Balik sa iyo para sa mga pagbabago (naka-pause)",
+  "list.live.revising.for.paused":
+    "Balik sa iyo para sa mga pagbabago nang {duration} (naka-pause)",
+  "list.live.withCreator": "Nasa creator",
+  "list.live.withCreator.for": "Nasa creator nang {duration}",
 } satisfies Namespace;

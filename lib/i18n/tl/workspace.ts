@@ -139,7 +139,8 @@ export const workspace = {
   "drive.title": "Mga Drive folder",
   "drive.intro":
     "Palitan kung aling mga Google Drive folder ang binabantayan ng auto-poster para sa creator na ito. Ang READY folder ang pinagkukunan ng mga video; ang RAW folder ay hindi kailanman ini-import.",
-  "drive.empty": "Wala pang UGC deal na binabantayan sa Drive ang creator na ito.",
+  "drive.empty":
+    "Wala pang UGC deal na binabantayan sa Drive ang creator na ito.",
   "drive.loading": "Nilo-load ang mga Drive folder",
   "drive.status.active": "Aktibo ang auto-import",
   "drive.status.paused": "Naka-pause ang auto-import",
@@ -217,4 +218,118 @@ export const workspace = {
 
   // ─── THE EDITOR COURSE ──────────────────────────────────────────────────
   "course.loading": "Nilo-load ang course",
+  // ─── SETTINGS: LANGUAGE ─────────────────────────────────────────────────
+  "settings.language.title": "Wika",
+  "settings.language.rowLabel": "Wika ng editor workspace mo",
+  "settings.language.help":
+    "Binabago nito ang mga salita sa mga editor page mo lang. Ang mga video brief, pangalan at link ay nananatili nang eksakto kung paano isinulat.",
+  "settings.language.error.save": "Hindi na-save iyon. Subukan ulit.",
+  "settings.language.notReady": "{language} (hindi pa naisasalin)",
+
+  // ─── SETTINGS: NOTIFICATIONS ────────────────────────────────────────────
+  "settings.notifications.title": "Mga notification",
+  "settings.notifications.error.load":
+    "Hindi na-load ang mga notification preference mo. I-refresh ang page para subukan ulit.",
+  "settings.notifications.email.label":
+    "I-email ako kapag may bagong job na na-post",
+  "settings.notifications.email.help":
+    "Isang email kada job, ipinapadala sa bawat editor na pwedeng mag-claim nito. I-off ito para tumigil ang mga email at manatiling pareho ang lahat ng iba.",
+
+  // ─── THE NOTIFICATION INBOX ─────────────────────────────────────────────
+  "inbox.bell": "Mga notification",
+  "inbox.title": "Mga notification",
+  "inbox.markAllRead": "Markahang nabasa lahat",
+  "inbox.empty": "Wala pang notification",
+  "inbox.loading": "Nilo-load ang mga notification",
+  "inbox.osTitle.one": "Bagong notification",
+  "inbox.osTitle.many": "{count} na bagong notification",
+
+  // ─── SHARED OVERLAY CHROME ──────────────────────────────────────────────
+  "overlay.close": "Isara",
+
+  // ─── THE EDITOR DASHBOARD ───────────────────────────────────────────────
+  "dashboard.greeting.morning": "Magandang umaga, {name}",
+  "dashboard.greeting.afternoon": "Magandang hapon, {name}",
+  "dashboard.greeting.evening": "Magandang gabi, {name}",
+  "dashboard.subtitle":
+    "Ang editing workspace mo: throughput at queue sa isang tingin.",
+
+  "dashboard.period.label": "Panahon",
+  "dashboard.period.7d": "7 araw",
+  "dashboard.period.30d": "30 araw",
+  "dashboard.period.90d": "90 araw",
+
+  "dashboard.tile.earned": "Kinita ({period})",
+  "dashboard.tile.videosEdited": "Mga video na na-edit",
+  "dashboard.tile.avgEditTime": "Karaniwang oras ng edit",
+  "dashboard.tile.inEditing": "Ini-edit",
+
+  "dashboard.section.throughput.eyebrow": "Throughput",
+  "dashboard.section.throughput.title": "Mga edit at queue",
+  "dashboard.section.quality.eyebrow": "Kalidad",
+  "dashboard.section.quality.title": "Saan napupunta ang oras",
+  "dashboard.section.record.eyebrow": "Talaan",
+  "dashboard.section.record.title": "Ang mga natapos mo",
+  "dashboard.section.clients.eyebrow": "Mga kliyente",
+  "dashboard.section.clients.title": "Mga nakatalagang kliyente ({count})",
+
+  "dashboard.trend.title": "Mga natapos na edit ({period})",
+  "dashboard.trend.emptyHint":
+    "Bawat araw na may natapos kang edit ay nagdadagdag ng punto sa linyang ito.",
+
+  "dashboard.queue.title": "Snapshot ng queue",
+  "dashboard.queue.emptyHint":
+    "Lalabas dito ang mga video na naghihintay sa iyo, ini-edit, o nasa revision, sa oras na dumating sila.",
+  "dashboard.queue.emptyDefault": "Walang laman ang queue",
+  "dashboard.queue.centerLabel": "Kabuuan ng queue",
+  "dashboard.queue.total": "{count} sa kabuuan",
+  "dashboard.queue.notStarted": "Hindi pa nasisimulang i-edit",
+
+  "dashboard.editTime.title":
+    "Spread ng oras ng edit, bawas ang mga break ({period})",
+  "dashboard.editTime.emptyHint":
+    "Bawat natapos na edit ay nadadagdag dito, bawas ang mga break na kinuha mo.",
+  "dashboard.revisions.title": "Mga revision kada edit ({period})",
+  "dashboard.revisions.emptyHint":
+    "Mapupuno ito kapag nagsimula nang magbalik ang mga creator ng edit para sa pagbabago.",
+
+  "dashboard.distribution.sampleNoun": "natapos na edit",
+  "dashboard.distribution.sampleCount": "{count} na {noun}",
+  "dashboard.distribution.thin":
+    "Kulang pa ang datos para makapagpakita ng spread.",
+  "dashboard.distribution.thinNeeded":
+    "{count} sa {min} na {noun} ang kailangan",
+  "dashboard.distribution.tooltipUnit": "edit",
+
+  "dashboard.byClient.title": "Ayon sa kliyente ({period})",
+  "dashboard.byClient.empty": "Wala pang aktibidad ng kliyente",
+  "dashboard.byClient.emptyHint":
+    "Bawat creator na may natapos kang edit sa window na ito ay lalabas dito kasama ang bilang nila.",
+
+  "dashboard.person.emptyDefault": "Wala pang datos",
+  "dashboard.person.total": "Kabuuan",
+  "dashboard.person.inEditing": "ini-edit",
+
+  "dashboard.activity.title": "Kamakailang aktibidad",
+  "dashboard.activity.empty": "Walang kamakailang aktibidad",
+  "dashboard.activity.emptyHint":
+    "Ang mga edit na sinimulan at tinapos mo ay naitatala dito, pinakabago muna.",
+
+  "dashboard.handback.label": "Naisauli (huling {days} araw)",
+  "dashboard.handback.none": "Wala pang natapos o naisauling job.",
+  "dashboard.handback.count": "{releases} sa {decided} na job",
+  "dashboard.handback.rate":
+    "{pct}% ng mga job na tinapos o isinauli mo sa huling {days} araw.",
+  "dashboard.handback.note":
+    "Ang isang card na ito ay laging sumasaklaw sa huling {days} araw. Hindi ito sumusunod sa period selector sa itaas.",
+
+  "dashboard.clients.empty": "Wala pang nakatalagang kliyente",
+  "dashboard.clients.emptyHint":
+    "Sa oras na magtalaga ng kliyente sa iyo ang brand o community mo, lalabas sila dito.",
+
+  "dashboard.empty.noDataForPeriod": "Walang datos para sa panahong ito",
+
+  "dashboard.error.dashboard": "Hindi na-load ang dashboard ({status})",
+  "dashboard.error.students": "Hindi na-load ang mga student ({status})",
+  "dashboard.error.performance": "Hindi na-load ang performance ({status})",
 } satisfies Namespace;

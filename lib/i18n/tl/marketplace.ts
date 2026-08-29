@@ -172,4 +172,19 @@ export const marketplace = {
   "view.networkError": "May problema sa network. Pakisubukan ulit.",
   "view.presignFailed": "Hindi naihanda ang upload.",
   "view.uploadFailed": "Hindi natapos ang upload. Subukan ulit.",
+  // ── The upload panel, mid-flight ─────────────────────────────────────────
+  "board.loading": "Nilo-load ang marketplace",
+  "claimed.loading": "Nilo-load ang mga marketplace job mo",
+  "deliver.chosenFile": "Ang piniling edit",
+  "deliver.ready": "Handa nang i-deliver",
+  "deliver.sentOf": "{sent} sa {total}",
+  "deliver.finishing": "Tinatapos ang delivery",
+  "deliver.uploadFailedKept":
+    "Hindi natapos ang upload. Nakalakip pa rin ang file.",
+  "deliver.replace": "Palitan",
+  "deliver.removeAria": "Alisin ang nakalakip na file",
+  "deliver.uploadingAria": "Ina-upload ang edit",
+  "deliver.busy": "Idini-deliver…",
+  "deliver.finishingBusy": "Tinatapos…",
+  "deliver.retry": "Subukan ulit",
 } satisfies Namespace;
