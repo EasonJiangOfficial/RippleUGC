@@ -49,8 +49,17 @@ import { clearDiscordMembershipCache } from "@/lib/discord/membership";
 import {
   isSnowflake,
   getDiscordMembershipConfig,
+  getDiscordProvisioningConfig,
 } from "@/lib/discord/community-config";
-import { DISCORD_API, addGuildMember } from "@/lib/discord/rest";
+import {
+  DISCORD_API,
+  addGuildMember,
+  fetchGuildMember,
+  listGuildChannels,
+} from "@/lib/discord/rest";
+import { buildChannelCapacity } from "@/lib/discord/capacity";
+import { provisionMemberChannels } from "@/lib/discord/provisioning";
+import { EDITOR_STAFF_ROLES } from "@/lib/editor/session";
 import { appUrl } from "@/lib/email/app-url";
 import { sessionIsEditor, type EditorSessionUser } from "@/lib/editor/session";
 
@@ -123,6 +132,70 @@ async function joinCommunityGuild(
   return result.failure.kind === "forbidden" || result.failure.kind === "unauthorized"
     ? "blocked"
     : "failed";
+}
+
+/**
+ * Set the person up RIGHT NOW — role and both private channels — instead of
+ * leaving them to the ten-minute sweep.
+ *
+ * ═══ WHY THIS EXISTS ═══════════════════════════════════════════════════════
+ * Owner, 2026-08-29: *"I want it to be instantaneous or at least mention the
+ * delay in the ui"*. Before this, connecting put somebody in the guild in about
+ * a second and then left them role-less and channel-less for up to ten minutes,
+ * which reads as "nothing happened" — the exact confusion that prompted it.
+ *
+ * ═══ IT IS A FAST PATH, NOT A REPLACEMENT ══════════════════════════════════
+ * `runDiscordMemberProvisioning` remains the source of truth and the repair
+ * mechanism. Everything here is best effort: it is the SAME
+ * `provisionMemberChannels` the sweep calls, with the same arguments, so there
+ * is no second idea of how somebody gets set up. Anything this misses — a
+ * Discord blip, a rate limit, a full category, a deployment with no config —
+ * the next tick fixes, exactly as it does today. That is why every failure
+ * below returns quietly rather than changing the redirect: a link that
+ * succeeded must never be reported as a failure because the follow-up work was
+ * slow.
+ *
+ * ⚠️ NEVER THROWS, and never blocks the redirect for long. Four Discord calls
+ * at worst (member read, channel list, and the creates inside), on a path the
+ * person is already waiting on. `provisionMemberChannels` itself never throws;
+ * the try/catch is for the two reads and for anything Prisma might do.
+ */
+async function provisionNow(discordUserId: string, rippleUserId: string): Promise<void> {
+  try {
+    const config = getDiscordProvisioningConfig();
+    if (!config.configured) return;
+
+    const member = await fetchGuildMember(config.value.botToken, config.value.guildId, discordUserId);
+    if (!member.ok || !member.value) return;
+
+    // ⚠️ THE SAME EDITOR DEFINITION THE SWEEP USES — a `BrandTeamMember` whose
+    // role is in EDITOR_STAFF_ROLES (see loadRippleEditorsByDiscordId). Asked
+    // for ONE user here rather than the whole set, because we already know who
+    // just connected. A second, different idea of "who is an editor" is how an
+    // editor lands in the guild wearing the creator role.
+    const editorSeat = await prisma.brandTeamMember.findFirst({
+      where: { userId: rippleUserId, role: { in: [...EDITOR_STAFF_ROLES] } },
+      select: { id: true },
+    });
+    const editors = editorSeat ? new Map([[discordUserId, rippleUserId]]) : new Map<string, string>();
+
+    // Capacity, so a full category is skipped rather than failed into. Two of
+    // the owner's categories are already at the 50-channel cap, so this is a
+    // live concern and not a theoretical one. A listing we cannot read means
+    // `null`, which files into the first configured category — the sweep's own
+    // documented degradation, not a reason to deny somebody their channels.
+    const listing = await listGuildChannels(config.value.botToken, config.value.guildId);
+    const capacity = listing.ok ? buildChannelCapacity(listing.value) : null;
+
+    await provisionMemberChannels(config.value, member.value, new Date(), editors, 2, capacity);
+  } catch (err) {
+    // Best effort, and deliberately quiet in the response. Logged so an
+    // operator can see it; the sweep will pick the person up regardless.
+    console.error(
+      "[oauth/discord/link] immediate provisioning failed; the sweep will retry:",
+      err instanceof Error ? err.message : String(err),
+    );
+  }
 }
 
 /** The creator/brand home for the link outcome: the settings Discord card. */
@@ -247,6 +320,11 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   // THE LINK IS DONE AND STAYS DONE from here on. Everything below can only
   // change WHICH success message is shown.
   const join = await joinCommunityGuild(discordUserId, accessToken);
+
+  // Only worth attempting when they are actually in the guild. `skipped` means
+  // this deployment has no guild configured; `blocked`/`failed` mean they are
+  // not in it, and provisioning somebody who is absent would just fail slower.
+  if (join === "joined") await provisionNow(discordUserId, userId);
 
   // A "not_linked" (or "not_in_guild") answer may be memoised from moments ago;
   // drop it AFTER the join so the very next check reflects both halves.
