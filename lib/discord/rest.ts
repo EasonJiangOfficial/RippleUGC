@@ -120,7 +120,54 @@ export function discordErrorMessage(body: unknown): string | null {
   const { message, code } = body as { message?: unknown; code?: unknown };
   if (typeof message !== "string" || message.trim().length === 0) return null;
   const suffix = typeof code === "number" ? ` (code ${code})` : "";
-  return `${message.trim().slice(0, 200)}${suffix}`;
+  const nested = discordFieldErrors(body);
+  const detail = nested.length > 0 ? `: ${nested.join("; ")}` : "";
+  return `${message.trim().slice(0, 200)}${detail}${suffix}`;
+}
+
+/**
+ * ⚠️ THE SENTENCE THAT MATTERS IS NESTED, AND THROWING IT AWAY COST US FIVE
+ * STRANDED MEMBERS.
+ *
+ * Discord reports a full category as a FIELD error, not a top-level one:
+ *
+ *   { "code": 50035, "message": "Invalid Form Body",
+ *     "errors": { "parent_id": { "_errors": [
+ *       { "code": "CHANNEL_PARENT_MAX_CHANNELS",
+ *         "message": "Maximum number of channels in category reached (50)" } ] } } }
+ *
+ * `discordErrorMessage` read only `message` and `code`, so every affected
+ * production row recorded `unavailable: [HTTP 400] Invalid Form Body (code
+ * 50035)` — a sentence that names no cause at all — while the one that did was
+ * sitting one level down in the same body. #1467 added the HTTP status and the
+ * top-level message; this is the level below that.
+ *
+ * Walks the tree to a bounded depth and returns `"<field>: <message>"` lines.
+ * Discord's error bodies carry no credentials (the token is only ever an
+ * Authorization header), so quoting them leaks nothing.
+ */
+export function discordFieldErrors(body: unknown, maxDepth = 4): string[] {
+  const out: string[] = [];
+  const walk = (node: unknown, path: string, depth: number): void => {
+    if (out.length >= 4 || depth > maxDepth) return;
+    if (typeof node !== "object" || node === null) return;
+    const errors = (node as { _errors?: unknown })._errors;
+    if (Array.isArray(errors)) {
+      for (const entry of errors) {
+        if (out.length >= 4) return;
+        const m = (entry as { message?: unknown })?.message;
+        if (typeof m === "string" && m.trim().length > 0) {
+          out.push(path ? `${path}: ${m.trim().slice(0, 160)}` : m.trim().slice(0, 160));
+        }
+      }
+      return;
+    }
+    for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+      walk(value, path ? `${path}.${key}` : key, depth + 1);
+    }
+  };
+  walk((body as { errors?: unknown })?.errors, "", 0);
+  return out;
 }
 
 /**
@@ -253,6 +300,43 @@ export async function listGuildMembers(
       { method: "GET", headers: botAuth(botToken) },
     );
     return { ok: true, value: Array.isArray(page) ? page : [] };
+  } catch (err) {
+    return { ok: false, failure: classifyDiscordError(err) };
+  }
+}
+
+/** A guild channel as far as the capacity count cares. */
+export interface DiscordChannel {
+  readonly id: string;
+  readonly name?: string;
+  readonly type: number;
+  readonly parent_id?: string | null;
+}
+
+/**
+ * GET /guilds/{guild}/channels — EVERY channel in the guild, in ONE request.
+ *
+ * This is the whole capacity answer: each entry carries `parent_id`, so one
+ * response yields the child count of every category (against Discord's 50 cap)
+ * AND the guild's own channel total (against its 500 cap).
+ *
+ * ⚠️ ONE CALL PER TICK, NEVER ONE PER MEMBER. The provisioning sweep shares its
+ * rate-limit bucket with the user-facing membership check, so a per-member
+ * probe would degrade sign-up at the exact moment somebody is signing up. See
+ * `lib/discord/capacity.ts`.
+ *
+ * Needs no privileged intent — only View Channel on the guild.
+ */
+export async function listGuildChannels(
+  botToken: string,
+  guildId: string,
+): Promise<DiscordResult<DiscordChannel[]>> {
+  try {
+    const channels = await httpRequest<DiscordChannel[]>(
+      `${DISCORD_REST_API}/guilds/${encodeURIComponent(guildId)}/channels`,
+      { method: "GET", headers: botAuth(botToken) },
+    );
+    return { ok: true, value: Array.isArray(channels) ? channels : [] };
   } catch (err) {
     return { ok: false, failure: classifyDiscordError(err) };
   }
