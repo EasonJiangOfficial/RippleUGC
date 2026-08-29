@@ -120,7 +120,67 @@ export function discordErrorMessage(body: unknown): string | null {
   const { message, code } = body as { message?: unknown; code?: unknown };
   if (typeof message !== "string" || message.trim().length === 0) return null;
   const suffix = typeof code === "number" ? ` (code ${code})` : "";
-  return `${message.trim().slice(0, 200)}${suffix}`;
+  const nested = discordFieldErrors(body);
+  const detail = nested.length > 0 ? `: ${nested.join("; ")}` : "";
+  return `${message.trim().slice(0, 200)}${detail}${suffix}`;
+}
+
+/**
+ * ⚠️ THE SENTENCE THAT MATTERS IS NESTED, AND THROWING IT AWAY COST US THREE
+ * STRANDED MEMBERS.
+ *
+ * Discord reports a full category as a FIELD error, not a top-level one:
+ *
+ *   { "code": 50035, "message": "Invalid Form Body",
+ *     "errors": { "parent_id": { "_errors": [
+ *       { "code": "CHANNEL_PARENT_MAX_CHANNELS",
+ *         "message": "Maximum number of channels in category reached (50)" } ] } } }
+ *
+ * `discordErrorMessage` read only `message` and `code`, so three production
+ * rows recorded `unavailable: [HTTP 400] Invalid Form Body (code 50035)` — a
+ * sentence that names no cause at all — while the one that did was sitting one
+ * level down in the same body. #1467 added the HTTP status and the top-level
+ * message; this is the level below that.
+ *
+ * Walks the tree to a bounded depth and returns `"<field>: <message>"` lines.
+ * Discord's error bodies carry no credentials (the token is only ever an
+ * Authorization header), so quoting them leaks nothing.
+ */
+export function discordFieldErrors(body: unknown, maxDepth = 4): string[] {
+  const out: string[] = [];
+  const walk = (node: unknown, path: string, depth: number): void => {
+    if (out.length >= 4 || depth > maxDepth) return;
+    if (typeof node !== "object" || node === null) return;
+    const errors = (node as { _errors?: unknown })._errors;
+    if (Array.isArray(errors)) {
+      for (const entry of errors) {
+        if (out.length >= 4) return;
+        const m = (entry as { message?: unknown })?.message;
+        if (typeof m === "string" && m.trim().length > 0) {
+          out.push(path ? `${path}: ${m.trim().slice(0, 160)}` : m.trim().slice(0, 160));
+        }
+      }
+      return;
+    }
+    for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+      walk(value, path ? `${path}.${key}` : key, depth + 1);
+    }
+  };
+  walk((body as { errors?: unknown })?.errors, "", 0);
+  return out;
+}
+
+/**
+ * Does this failure mean "that category is full"?
+ *
+ * Discord's own signal is the field-error code `CHANNEL_PARENT_MAX_CHANNELS`
+ * under `parent_id`; the guild-wide 500 arrives as `MAX_CHANNELS` / code 30013.
+ * Matched on the MESSAGE we already stored rather than on a second parse, so it
+ * works on `DiscordMemberProvision.lastError` for a row that failed days ago.
+ */
+export function isCategoryFullMessage(message: string | null | undefined): boolean {
+  if (typeof message !== "string") return false;
+  return /channels in (a )?category reached|CHANNEL_PARENT_MAX_CHANNELS/i.test(message);
 }
 
 /**
@@ -583,6 +643,35 @@ export async function fetchChannel(
       };
     }
     return { ok: true, value: channel };
+  } catch (err) {
+    return { ok: false, failure: classifyDiscordError(err) };
+  }
+}
+
+/**
+ * GET /guilds/{guild}/channels — EVERY channel in the guild, in ONE request.
+ *
+ * This is the whole capacity answer: each entry carries `parent_id`, so one
+ * response yields the child count of every category (against Discord's 50 cap)
+ * AND the guild's own channel total (against its 500 cap).
+ *
+ * ⚠️ ONE CALL PER TICK, NEVER ONE PER MEMBER. The provisioning sweep shares its
+ * rate-limit bucket with the user-facing membership check, so a per-member
+ * probe would degrade sign-up at the exact moment somebody is signing up. See
+ * `lib/discord/capacity.ts`.
+ *
+ * Needs no privileged intent — only View Channel on the guild.
+ */
+export async function listGuildChannels(
+  botToken: string,
+  guildId: string,
+): Promise<DiscordResult<DiscordChannel[]>> {
+  try {
+    const channels = await httpRequest<DiscordChannel[]>(
+      `${DISCORD_API}/guilds/${encodeURIComponent(guildId)}/channels`,
+      { method: "GET", headers: botAuth(botToken) },
+    );
+    return { ok: true, value: Array.isArray(channels) ? channels : [] };
   } catch (err) {
     return { ok: false, failure: classifyDiscordError(err) };
   }

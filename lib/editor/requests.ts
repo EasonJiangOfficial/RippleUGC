@@ -2783,9 +2783,24 @@ export async function requestEditRevision(
  *      `NOTHING_TO_REFUND` refusal, which is NOT an error — the sweep must not
  *      crash on it.
  *
- * We deliberately do NOT hand-roll a "refundedAt is null" check as the guard.
- * `refundedAt` is stamped for diagnostics only; a mutable already-refunded flag
- * is exactly the drift-prone design lib/credits/refund.ts warns against.
+ * ⚠️ `refundedAt` IS LOAD-BEARING — BUT NOT AS THE IDEMPOTENCY GUARD.
+ * It is still NOT the thing that stops a double-refund (the three layers above
+ * are), and a hand-rolled "refundedAt is null" check would still be the
+ * drift-prone design lib/credits/refund.ts warns against. What it IS, since
+ * 2026-08-28, is the CURSOR the stranded-refund reclaim sweep reads
+ * (`sweepStrandedRefunds`, lib/editor/request-sweep.ts): every cancel path in
+ * this module commits the CANCELLED row and THEN refunds, so a worker SIGTERM
+ * (or any throw) between the two strands the creator's 4 credits on a row no
+ * other sweep will ever look at again. `CANCELLED AND creditsCharged > 0 AND
+ * refundedAt IS NULL` is exactly that set, so this stamp is what DRAINS it.
+ *
+ * Which is why the stamp below is no longer written on the `res.ok` path only.
+ * A reference the ledger reports as ALREADY FULLY REFUNDED is settled money —
+ * leaving it unstamped would make the reclaim sweep revisit the same row on
+ * every tick, forever. `chargedCredits === 0` (never charged, a non-metered
+ * creator) is deliberately NOT stamped: `refundedAt` means "the credits went
+ * back", and they never left. Those rows carry `creditsCharged = 0` and the
+ * sweep's own predicate excludes them.
  */
 export async function refundEditRequestCredits(
   editRequestId: string,
@@ -2802,18 +2817,34 @@ export async function refundEditRequestCredits(
   if (!res.ok) {
     // NOTHING_TO_REFUND: never charged (non-metered creator) or already fully
     // refunded. Both are correct end states, not failures.
+    //
+    // ALREADY FULLY REFUNDED still gets the stamp, because the money IS back
+    // and `refundedAt` is the reclaim sweep's cursor — see the docblock. This
+    // is the "the refund committed but the stamp below did not" case, and
+    // without it that row is re-examined by every future sweep tick.
+    if (res.chargedCredits > 0 && res.alreadyRefundedCredits >= res.chargedCredits) {
+      await stampEditRequestRefunded(editRequestId);
+    }
     return 0;
   }
 
-  // Diagnostic stamp only — see the docblock. Never the idempotency guard.
+  await stampEditRequestRefunded(editRequestId);
+
+  return res.refundedCredits;
+}
+
+/**
+ * Stamp `refundedAt` once. Best-effort: the credits are already back, so a
+ * failed stamp must never turn a committed refund into a thrown error — the
+ * reclaim sweep re-derives the same conclusion from the ledger next tick.
+ */
+async function stampEditRequestRefunded(editRequestId: string): Promise<void> {
   await prisma.editRequest
     .updateMany({
       where: { id: editRequestId, refundedAt: null },
       data: { refundedAt: new Date() },
     })
     .catch(() => ({ count: 0 }));
-
-  return res.refundedCredits;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

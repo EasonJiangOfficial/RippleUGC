@@ -79,9 +79,24 @@ export interface EditRequestSweepSummary {
   readonly cancelledAbandoned: number;
   /** Total credits actually given back this tick. */
   readonly refundedCredits: number;
+  /**
+   * Rows that were CANCELLED with their refund STRANDED (the cancel committed,
+   * the refund did not) and that this tick gave the credits back for. Steady
+   * state is 0; a non-zero value means a cancel/refund split actually broke.
+   */
+  readonly reclaimedRefunds: number;
   /** Rows that threw. Counted, never fatal. */
   readonly failed: number;
 }
+
+/**
+ * How long a CANCELLED row must sit unrefunded before the reclaim pass touches
+ * it. Every cancel path refunds within milliseconds of the flip, so anything
+ * shorter would race an in-flight refund for no benefit — and while that race
+ * is harmless (the ledger bound makes a double-refund impossible), losing it
+ * wastes a credit-account advisory lock on every single cancellation.
+ */
+export const EDIT_REQUEST_REFUND_RECLAIM_DELAY_MS = 5 * 60_000;
 
 /**
  * Run one sweep tick. Safe to call concurrently with itself.
@@ -97,14 +112,116 @@ export async function sweepEditRequestTimeouts(
 ): Promise<EditRequestSweepSummary> {
   const abandoned = await sweepAbandonedClaims(now);
   const unclaimed = await sweepUnclaimedRequests(now);
+  // LAST, so it can also catch a row this very tick cancelled-then-failed on
+  // the next tick rather than fighting the two passes above for the same row.
+  const stranded = await sweepStrandedRefunds(now);
 
   return {
     cancelledUnclaimed: unclaimed.cancelled,
     returnedToPool: abandoned.returned,
     cancelledAbandoned: abandoned.cancelled,
-    refundedCredits: unclaimed.refundedCredits + abandoned.refundedCredits,
-    failed: unclaimed.failed + abandoned.failed,
+    refundedCredits:
+      unclaimed.refundedCredits + abandoned.refundedCredits + stranded.refundedCredits,
+    reclaimedRefunds: stranded.reclaimed,
+    failed: unclaimed.failed + abandoned.failed + stranded.failed,
   };
+}
+
+/**
+ * ═══ THE RECLAIM PASS — STRANDED REFUNDS ═══════════════════════════════════
+ *
+ * ⚠️ WHY IT EXISTS. Every cancel in this feature is TWO writes, not one: the
+ * compare-and-set that flips the row to CANCELLED commits, and only THEN does
+ * `refundEditRequestCredits` run. That is true in all FOUR places —
+ * `sweepUnclaimedRequests` and `sweepAbandonedClaims` here, and
+ * `refundLateEditRequest` / `cancelEditRequest` in lib/editor/requests.ts.
+ * If the refund throws (a worker SIGTERM mid-deploy is enough), the row is
+ * already CANCELLED, so NOTHING revisits it: the unclaimed pass only reads
+ * `AVAILABLE`, the abandoned pass only reads `CLAIMED`, and the two HTTP paths
+ * are one-shot. The creator was silently charged 4 credits for a job that never
+ * happened, with no self-serve retry and no signal.
+ *
+ * ═══ WHY NOT JUST PUT THE REFUND IN THE CANCEL TRANSACTION ═════════════════
+ * Considered and rejected. `refundCredits` takes a per-account Postgres
+ * ADVISORY LOCK (`acquireCreditAccountLock`) and runs with its own
+ * `CREDIT_TX_OPTIONS`; folding it in would hold that lock across the forfeit
+ * write and the request-row write on every cancellation, and `cancelEditRequest`
+ * has no transaction to fold it into at all. It would also close the window in
+ * only the paths that were rewritten, which is cause #5 — one thing done in two
+ * places with different rules. This pass covers all four with one rule, and is
+ * the ONLY thing that can rescue rows already stranded in production.
+ *
+ * ═══ IT CANNOT DOUBLE-REFUND ═══════════════════════════════════════════════
+ *   1. The predicate is `refundedAt IS NULL`, and a successful refund stamps it.
+ *   2. `refundEditRequestCredits` is idempotent three ways regardless — the
+ *      per-reference LEDGER bound means a re-run of an already-refunded row
+ *      returns 0, whatever this predicate believes.
+ *   3. `creditsCharged > 0` excludes non-metered creators, who are never
+ *      stamped (there was no charge) and would otherwise be re-read forever.
+ * A second run over the same row is therefore a no-op, twice over.
+ */
+/**
+ * `EditRequest.cancelReason` is a plain `String?` column, so it is narrowed
+ * here rather than trusted. An unrecognised value falls back to the notify's
+ * own default instead of widening the notification's cause type.
+ */
+function cancelledCause(
+  raw: string | null,
+): (typeof EDIT_REQUEST_CANCEL_REASON)[keyof typeof EDIT_REQUEST_CANCEL_REASON] {
+  return raw === EDIT_REQUEST_CANCEL_REASON.CREATOR ||
+    raw === EDIT_REQUEST_CANCEL_REASON.DELIVERY_TIMEOUT
+    ? raw
+    : EDIT_REQUEST_CANCEL_REASON.CLAIM_TIMEOUT;
+}
+
+async function sweepStrandedRefunds(
+  now: Date,
+): Promise<{ reclaimed: number; refundedCredits: number; failed: number }> {
+  const cutoff = new Date(now.getTime() - EDIT_REQUEST_REFUND_RECLAIM_DELAY_MS);
+
+  const stranded = await prisma.editRequest.findMany({
+    where: {
+      status: EDIT_REQUEST_STATUS.CANCELLED,
+      // AUDIT MIRROR, but the RIGHT one to filter on: 0 means the creator was
+      // never credit-metered, so there is nothing to give back and nothing to
+      // stamp. Without this the pass would re-read those rows every tick.
+      creditsCharged: { gt: 0 },
+      refundedAt: null,
+      cancelledAt: { lte: cutoff },
+    },
+    select: { id: true, creatorUserId: true, cancelReason: true },
+    orderBy: { cancelledAt: "asc" },
+    take: EDIT_REQUEST_SWEEP_BATCH,
+  });
+
+  let reclaimed = 0;
+  let refundedCredits = 0;
+  let failed = 0;
+
+  for (const row of stranded) {
+    try {
+      const credits = await refundEditRequestCredits(row.id, row.creatorUserId);
+      // 0 ⇒ the ledger says this was already settled and the call has just
+      // stamped `refundedAt` to say so. Nothing was reclaimed and — crucially —
+      // the creator must NOT be told about a refund a second time.
+      if (credits <= 0) continue;
+      reclaimed += 1;
+      refundedCredits += credits;
+      // The original cancel path threw BEFORE its notify, so this is the first
+      // and only time the creator hears about it. The cause is read off the row
+      // rather than re-derived, so the copy matches the badge they can see.
+      await notifyCreatorRequestCancelled(
+        row.id,
+        row.creatorUserId,
+        credits,
+        cancelledCause(row.cancelReason),
+      ).catch(() => undefined);
+    } catch {
+      failed += 1;
+    }
+  }
+
+  return { reclaimed, refundedCredits, failed };
 }
 
 /**

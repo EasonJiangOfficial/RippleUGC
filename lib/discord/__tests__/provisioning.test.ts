@@ -160,6 +160,11 @@ const { prismaMock, restMock } = vi.hoisted(() => {
     },
     restMock: {
       listGuildMembers: vi.fn(),
+      // ⚠️ MOCKED FOR THE SAME REASON AS THE ROLE WRITES BELOW: the sweep now
+      // reads the guild's channel list once per tick to know which categories
+      // still have room, and `importOriginal` would otherwise send that GET to
+      // the live Discord API from this suite.
+      listGuildChannels: vi.fn(),
       createGuildChannel: vi.fn(),
       postChannelMessage: vi.fn(),
       // ⚠️ MUST BE MOCKED. `vi.mock("../rest")` below spreads the REAL module,
@@ -176,6 +181,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("../rest", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../rest")>()),
   listGuildMembers: restMock.listGuildMembers,
+  listGuildChannels: restMock.listGuildChannels,
   createGuildChannel: restMock.createGuildChannel,
   postChannelMessage: restMock.postChannelMessage,
   addGuildMemberRole: restMock.addGuildMemberRole,
@@ -306,6 +312,9 @@ beforeEach(() => {
   restMock.removeGuildMemberRole.mockResolvedValue({ ok: true, value: null });
   restMock.replaceChannelOverwrites.mockResolvedValue({ ok: true, value: null });
   restMock.listGuildMembers.mockResolvedValue({ ok: true, value: [] });
+  // An EMPTY guild: every category has all 50 slots free, so capacity never
+  // changes the outcome of any test that is not about capacity.
+  restMock.listGuildChannels.mockResolvedValue({ ok: true, value: [] });
 });
 
 afterEach(() => {

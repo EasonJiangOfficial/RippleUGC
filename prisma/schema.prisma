@@ -7786,10 +7786,14 @@ model EditRequest {
   /// Set when claimed, cleared when returned to the pool.
   deliveryDeadlineAt DateTime?
 
-  /// Stamped by the refund half of the sweep. Diagnostic only — idempotency is
-  /// guaranteed by refundCredits' per-reference ledger bound, NOT by this column
-  /// (a mutable "already refunded" flag is exactly the drift-prone design
-  /// lib/credits/refund.ts warns against).
+  /// Stamped once the credits are back. NOT the idempotency guard (the refund
+  /// bound is computed from the LEDGER) — but it IS load-bearing as the cursor
+  /// for the stranded-refund reclaim sweep, which reads exactly
+  /// `CANCELLED AND creditsCharged > 0 AND refundedAt IS NULL`. See
+  /// lib/editor/request-sweep.ts sweepStrandedRefunds. A mutable "already
+  /// refunded" flag is exactly the drift-prone design lib/credits/refund.ts
+  /// warns against, which is why this column selects candidates and the LEDGER
+  /// still decides whether anything is actually owed.
   refundedAt DateTime?
 
   /// ─── THE PLANNER ROW THIS REQUEST WAS RAISED FROM (composer Plan path) ──

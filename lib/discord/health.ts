@@ -68,6 +68,7 @@ import {
   fetchGuild,
   fetchGuildMember,
   fetchGuildRoles,
+  listGuildChannels,
   CHANNEL_TYPE_GUILD_CATEGORY,
   DISCORD_API,
   type DiscordFailure,
@@ -76,8 +77,19 @@ import {
 import {
   DEFAULT_DISCORD_COMMUNITY_INVITE_URL,
   isSnowflake,
+  overflowCategoryEnvVars,
   parseSnowflakeList,
 } from "./community-config";
+import {
+  buildChannelCapacity,
+  categoryRoom,
+  categoryUsed,
+  guildRoom,
+  DISCORD_CATEGORY_CHANNEL_CAP,
+  DISCORD_CATEGORY_WARN_ROOM,
+  DISCORD_GUILD_CHANNEL_CAP,
+  DISCORD_GUILD_WARN_ROOM,
+} from "./capacity";
 import {
   getDiscordWebhookPublicKey,
   isProdLikeDiscordRuntime,
@@ -132,8 +144,17 @@ export const DISCORD_ENV_VAR_NAMES = [
   "DISCORD_STAFF_ROLE_IDS",
   "DISCORD_COMMUNITY_GUILD_ID",
   "DISCORD_COMMUNITY_MEMBER_CATEGORY_ID",
+  // Overflow: a category holds 50 channels and this product files two per
+  // member, so capacity is added by setting the next one of these — no deploy.
+  // `_4` upward are read too (see MAX_OVERFLOW_CATEGORIES); only the ones an
+  // operator is realistically about to set are listed for presence.
+  "DISCORD_COMMUNITY_MEMBER_CATEGORY_ID_2",
+  "DISCORD_COMMUNITY_MEMBER_CATEGORY_ID_3",
   "DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID",
+  "DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID_2",
+  "DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID_3",
   "DISCORD_EDITOR_CATEGORY_ID",
+  "DISCORD_EDITOR_CATEGORY_ID_2",
   "DISCORD_COMMUNITY_STAFF_ROLE_IDS",
   "DISCORD_CREATOR_ROLE_ID",
   "DISCORD_EDITOR_ROLE_ID",
@@ -850,6 +871,94 @@ export async function runDiscordHealthChecks(): Promise<DiscordHealthReport> {
           : `Check ${spec.envVar}, and confirm the category still exists in this server.`,
     });
   });
+
+  // ── 8b. CAPACITY: how much room is left, BEFORE the wall ────────────────
+  //
+  // ⛔ THE OWNER FOUND THIS OUT FROM A HALF-PROVISIONED MEMBER. Discord caps a
+  // CATEGORY at 50 channels and a GUILD at 500; this product creates TWO
+  // channels per member, so the support category fills on the 50th creator and
+  // everybody after that gets `[HTTP 400] Invalid Form Body` — a sentence that
+  // names no cause. Every number below comes from ONE `listGuildChannels` call.
+  //
+  // Three states, so "nearly full" cannot be its own colour: 0 free is `fail`,
+  // and a thin margin is a `pass` whose detail leads with the warning and whose
+  // `fix` names the exact env var to set. Silence is reserved for real room.
+  const channelListing = guildReachable ? await listGuildChannels(botToken!, guildId!) : null;
+  if (channelListing && !channelListing.ok) note(channelListing.failure);
+  const capacity =
+    channelListing && channelListing.ok ? buildChannelCapacity(channelListing.value) : null;
+
+  const channelFailure = channelListing && !channelListing.ok ? channelListing.failure : null;
+  if (!capacity) {
+    checks.push({
+      id: "channel-capacity-guild",
+      label: `Server channel budget (${DISCORD_GUILD_CHANNEL_CAP} max)`,
+      state: "unknown",
+      detail: channelFailure
+        ? `Could not tell. ${describeFailure(channelFailure)}`
+        : "Not run: the server could not be reached.",
+      fix: guildReachable ? RETRY_FIX : "Resolve the server row above, then re-run.",
+    });
+  } else {
+    const free = guildRoom(capacity);
+    checks.push({
+      id: "channel-capacity-guild",
+      label: `Server channel budget (${DISCORD_GUILD_CHANNEL_CAP} max)`,
+      state: free === 0 ? "fail" : "pass",
+      detail:
+        free === 0
+          ? `This server holds ${capacity.guildTotal} channels, which is Discord's hard ceiling of ${DISCORD_GUILD_CHANNEL_CAP}. NO new channel can be created, for anyone. Adding an overflow category does NOT raise this.`
+          : free <= DISCORD_GUILD_WARN_ROOM
+            ? `⚠️ Only ${free} of ${DISCORD_GUILD_CHANNEL_CAP} channel slots are left (${capacity.guildTotal} used). This product creates TWO per member, so that is about ${Math.floor(free / 2)} more members. Overflow categories do NOT raise this ceiling.`
+            : `${capacity.guildTotal} of ${DISCORD_GUILD_CHANNEL_CAP} channels used, ${free} free (about ${Math.floor(free / 2)} more members at two channels each).`,
+      fix:
+        free > DISCORD_GUILD_WARN_ROOM
+          ? undefined
+          : "Delete channels the server no longer needs, or move to a second guild. More categories do not help: the 500 is per SERVER, and a category is itself one of the 500.",
+    });
+
+    for (const spec of CATEGORY_SPECS) {
+      // The CHAIN, in the order provisioning fills it: the base var, then the
+      // overflow vars. Same source of truth as `resolveChannelCategoryIds`.
+      const chain = [spec.envVar, ...overflowCategoryEnvVars(spec.envVar)]
+        .map((name) => ({ name, id: env(name) }))
+        .filter((e): e is { name: string; id: string } => isSnowflake(e.id));
+      const nextVar =
+        [spec.envVar, ...overflowCategoryEnvVars(spec.envVar)].find(
+          (name) => env(name) === null,
+        ) ?? `${spec.envVar}_10`;
+      const label = `${spec.label} has room`;
+      if (chain.length === 0) {
+        checks.push({
+          id: `${spec.id}-capacity`,
+          label,
+          state: "unknown",
+          detail: `${spec.envVar} is not set, so there is no category to measure. Provisioning refuses rather than dropping ${spec.holds} at the server root.`,
+          fix: `Set ${spec.envVar} to the category id.`,
+        });
+        continue;
+      }
+      const free = chain.reduce((sum, e) => sum + categoryRoom(capacity, e.id), 0);
+      const perCategory = chain
+        .map((e) => `${e.name} ${categoryUsed(capacity, e.id)}/${DISCORD_CATEGORY_CHANNEL_CAP}`)
+        .join(", ");
+      checks.push({
+        id: `${spec.id}-capacity`,
+        label,
+        state: free === 0 ? "fail" : "pass",
+        detail:
+          free === 0
+            ? `EVERY category in this chain is at Discord's ${DISCORD_CATEGORY_CHANNEL_CAP}-channel limit (${perCategory}). ${spec.holds} cannot be created, and the member is skipped rather than half provisioned.`
+            : free <= DISCORD_CATEGORY_WARN_ROOM
+              ? `⚠️ Only ${free} slot(s) left across ${chain.length} category(ies) — ${perCategory}. Add the next one BEFORE it runs out.`
+              : `${free} slot(s) free across ${chain.length} category(ies) — ${perCategory}.`,
+        fix:
+          free > DISCORD_CATEGORY_WARN_ROOM
+            ? undefined
+            : `Create another category in Discord and set ${nextVar} to its id. It is picked up on the next sweep — no deploy. Members skipped for room are NOT parked; they provision themselves once space exists.`,
+      });
+    }
+  }
 
   // ── 9. THE COMMUNITY INVITE ─────────────────────────────────────────────
   //

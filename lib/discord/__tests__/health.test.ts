@@ -18,6 +18,9 @@ const rest = vi.hoisted(() => ({
   fetchGuildMember: vi.fn(),
   fetchGuildRoles: vi.fn(),
   fetchChannel: vi.fn(),
+  // The CAPACITY read (one GET per report: every channel with its parent, so
+  // per-category occupancy and the guild's 500 budget come from one response).
+  listGuildChannels: vi.fn(),
 }));
 
 vi.mock("../rest", async (importOriginal) => ({
@@ -122,6 +125,8 @@ function stubHealthy() {
   rest.fetchGuild.mockResolvedValue(ok({ id: GUILD, name: "RippleUGC" }));
   rest.fetchGuildMember.mockResolvedValue(ok({ roles: [ROLE_BOT] }));
   rest.fetchGuildRoles.mockResolvedValue(ok(healthyRoles()));
+  // A roomy server by default, so capacity never colours an unrelated row.
+  rest.listGuildChannels.mockResolvedValue(ok([]));
   rest.fetchChannel.mockImplementation(async (_token: string, id: string) =>
     ok({
       id,
@@ -168,7 +173,7 @@ describe("runDiscordHealthChecks — a correctly configured guild", () => {
     expect(byId(report.checks, "guild-membership").detail).toContain("RippleUGC");
   });
 
-  it("spends at most eight live Discord requests (seven authenticated + one public invite read)", async () => {
+  it("spends at most nine live Discord requests (eight authenticated + one public invite read)", async () => {
     const fetchMock = stubFetch(HEALTHY_INVITE);
     await runDiscordHealthChecks();
     const calls =
@@ -177,8 +182,12 @@ describe("runDiscordHealthChecks — a correctly configured guild", () => {
       rest.fetchGuildMember.mock.calls.length +
       rest.fetchGuildRoles.mock.calls.length +
       rest.fetchChannel.mock.calls.length +
+      rest.listGuildChannels.mock.calls.length +
       fetchMock.mock.calls.length;
-    expect(calls).toBeLessThanOrEqual(8);
+    expect(calls).toBeLessThanOrEqual(9);
+    // ONE listing answers capacity for every category AND the guild total.
+    // Never one call per category, and never one per member.
+    expect(rest.listGuildChannels).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     // One roles call serves the name lookup, the existence check AND the
     // position comparison for every role. Never one call per role.
@@ -189,6 +198,91 @@ describe("runDiscordHealthChecks — a correctly configured guild", () => {
     const check = byId((await runDiscordHealthChecks()).checks, "staff-roles");
     expect(check.state).toBe("pass");
     expect(check.detail).toContain('"Admin"');
+  });
+});
+
+// ── CAPACITY: the ceiling the owner found out about from a half-provisioned
+//    member. A category holds 50 channels, a guild holds 500, and this product
+//    creates two per member — so the panel has to say the number BEFORE the
+//    wall, not explain the 400 afterwards.
+
+describe("channel capacity", () => {
+  const kids = (parent: string, n: number) =>
+    Array.from({ length: n }, (_, i) => ({ id: `c${parent}${i}`, type: 0, parent_id: parent }));
+
+  it("reports free slots per category chain and for the whole server", async () => {
+    rest.listGuildChannels.mockResolvedValue(ok(kids(CAT_CREATOR, 20)));
+    const checks = (await runDiscordHealthChecks()).checks;
+
+    const guild = byId(checks, "channel-capacity-guild");
+    expect(guild.state).toBe("pass");
+    expect(guild.detail).toContain("20 of 500");
+    expect(guild.fix).toBeUndefined();
+
+    const support = byId(checks, "category-creator-support-capacity");
+    expect(support.state).toBe("pass");
+    expect(support.detail).toContain("30 slot(s) free");
+    expect(support.detail).toContain("DISCORD_COMMUNITY_MEMBER_CATEGORY_ID 20/50");
+  });
+
+  it("FAILS a category chain that is full, and names the variable to add", async () => {
+    rest.listGuildChannels.mockResolvedValue(ok(kids(CAT_CREATOR, 50)));
+    const check = byId(
+      (await runDiscordHealthChecks()).checks,
+      "category-creator-support-capacity",
+    );
+    expect(check.state).toBe("fail");
+    expect(check.detail).toContain("50-channel limit");
+    expect(check.fix).toContain("DISCORD_COMMUNITY_MEMBER_CATEGORY_ID_2");
+    // The recovery promise, stated where the operator reads the problem.
+    expect(check.fix).toMatch(/provision themselves once space exists/i);
+  });
+
+  it("warns BEFORE the wall while there is still room", async () => {
+    rest.listGuildChannels.mockResolvedValue(ok(kids(CAT_CREATOR, 47)));
+    const check = byId(
+      (await runDiscordHealthChecks()).checks,
+      "category-creator-support-capacity",
+    );
+    // Three states, so a thin margin stays `pass` — but it must not be silent.
+    expect(check.state).toBe("pass");
+    expect(check.detail).toContain("Only 3 slot(s) left");
+    expect(check.fix).toContain("DISCORD_COMMUNITY_MEMBER_CATEGORY_ID_2");
+  });
+
+  it("counts an overflow category as part of the same chain", async () => {
+    process.env.DISCORD_COMMUNITY_MEMBER_CATEGORY_ID_2 = CAT_EDITOR_CHAT;
+    try {
+      rest.listGuildChannels.mockResolvedValue(
+        ok([...kids(CAT_CREATOR, 50), ...kids(CAT_EDITOR_CHAT, 10)]),
+      );
+      const check = byId(
+        (await runDiscordHealthChecks()).checks,
+        "category-creator-support-capacity",
+      );
+      expect(check.state).toBe("pass");
+      expect(check.detail).toContain("40 slot(s) free across 2 category(ies)");
+    } finally {
+      delete process.env.DISCORD_COMMUNITY_MEMBER_CATEGORY_ID_2;
+    }
+  });
+
+  it("FAILS the SERVER budget at 500 and says more categories will not help", async () => {
+    rest.listGuildChannels.mockResolvedValue(ok(kids("misc", 500)));
+    const check = byId((await runDiscordHealthChecks()).checks, "channel-capacity-guild");
+    expect(check.state).toBe("fail");
+    expect(check.detail).toContain("hard ceiling");
+    expect(check.fix).toMatch(/500 is per SERVER/);
+  });
+
+  it("says UNKNOWN, never green and never red, when the listing could not be read", async () => {
+    rest.listGuildChannels.mockResolvedValue(
+      fail({ kind: "unavailable", message: "Discord is unreachable right now." }),
+    );
+    const checks = (await runDiscordHealthChecks()).checks;
+    expect(byId(checks, "channel-capacity-guild").state).toBe("unknown");
+    // No per-category row can be computed either, and none may be invented.
+    expect(checks.find((c) => c.id === "category-creator-support-capacity")).toBeUndefined();
   });
 });
 
@@ -696,6 +790,7 @@ describe("a global fetch that REJECTS, through the real transport", () => {
       "fetchGuildMember",
       "fetchGuildRoles",
       "fetchChannel",
+      "listGuildChannels",
     );
     rejectingFetch();
 
