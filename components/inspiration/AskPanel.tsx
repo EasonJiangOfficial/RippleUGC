@@ -199,8 +199,9 @@ export interface AskPanelProps {
   /**
    * Which agent this creator gets. Defaults to "full" so every existing call
    * site and both review harnesses render EXACTLY as they do today —
-   * `InspirationCreatorsPage` only mounts this behind its own `isMax` gate, so
-   * the default is already the truth there.
+   * `InspirationCreatorsPage` passes the real level down (2026-08-29: resolved
+   * from `proFeaturesAvailable` / `softwareFeaturesAvailable`, the server's own
+   * predicates), so the default is only ever a test-harness convenience.
    *
    * ⚠️ PASSED IN, NEVER FETCHED HERE. Adding a `/api/user/plan` fetch to this
    * component's mount would mean every AskPanel test's fetch mock (which throws
@@ -773,8 +774,8 @@ export function AskPanel({
    *
    * A creator with no research entitlement is routed to help unconditionally —
    * not refused. The help agent has always been available on every plan, and
-   * the tier plate plus the docked upgrade notice already say what a Max plan
-   * adds. Sending them into a 403 instead would be a dead end.
+   * the tier plate plus the docked upgrade notice already say what the next
+   * plan up adds. Sending them into a 403 instead would be a dead end.
    */
   async function submit(question: string) {
     const trimmed = question.trim();

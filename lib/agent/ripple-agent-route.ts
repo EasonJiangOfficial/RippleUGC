@@ -173,47 +173,83 @@ export function classifyRippleAgentRoute(question: string): RippleAgentRoute {
 }
 
 /**
- * The two access levels the one agent renders, resolved from
+ * The three access levels the one agent renders, resolved from
  * GET /api/user/plan.
  *
- *   "full"   The creator may use BOTH paths: help plus corpus research with
- *            citations and pasted-link transcripts.
- *   "help"   The help agent only, which every signed-in user has always had.
+ *   "full"    Help plus UNCAPPED corpus research: all retrieved citations,
+ *             pasted-link transcription, script retrieval, and the propose
+ *             tools. PRO / MAX / ADMIN.
+ *   "limited" Help plus corpus research CAPPED to
+ *             `LIMITED_ASK_CITATION_CAP` (3) citations, with no pasted-link
+ *             transcription, no script retrieval and no proposals. LITE.
+ *   "help"    The help agent only, which every signed-in user has always had.
  *
- * ═══ WHY TWO LEVELS AND NOT V2'S THREE ═════════════════════════════════════
- * V2 had a third "limited" tier for a paying LITE subscriber, gated through
- * `lib/plan-entitlement.ts`. Neither the LITE plan nor that module exists here:
- * this codebase's plan enum is exactly FREE / PRO / MAX / ADMIN
- * (lib/plan.ts#Plan). There is nothing for a middle tier to mean, so there
- * isn't one, and no credit or per-message cost concept came across either —
- * the research path is metered by an hourly rate limit, not by a balance.
+ * ═══ CORRECTED 2026-08-29 — THIS SAID "WHY TWO LEVELS AND NOT V2'S THREE" ══
+ * The old text claimed *"Neither the LITE plan nor `lib/plan-entitlement.ts`
+ * exists here: this codebase's plan enum is exactly FREE / PRO / MAX / ADMIN"*.
+ * BOTH HALVES ARE FALSE and have been since the V2 catch-up merge:
+ * `prisma/schema.prisma` carries `LITE` in the `Plan` enum, and
+ * `lib/plan-entitlement.ts` is a real module holding
+ * `SOFTWARE_FEATURE_PLANS = ["LITE","PRO","MAX","ADMIN"]`.
+ *
+ * So the middle tier DOES mean something, and the server has been serving it
+ * all along — see `rippleAgentAccess` below for the live gate that was wrong
+ * because of this comment.
  */
-export type RippleAgentAccess = "full" | "help";
+export type RippleAgentAccess = "full" | "limited" | "help";
 
 /**
- * ⚠️ THE PREDICATE IS `isMax`, AND THAT IS NOT A TYPO FOR `isPro`.
+ * ⚠️ CORRECTED 2026-08-29 — THIS RESOLVER WAS `plan.isMax ? "full" : "help"`,
+ * AND IT LOCKED PAYING PRO AND LITE CREATORS OUT OF A FEATURE THE SERVER
+ * WOULD HAVE SERVED THEM.
  *
- * `app/api/inspiration/ask/route.ts` guards BOTH its GET and its POST with
- * `requireMaxUser()`. So MAX and ADMIN are the only plans whose research
- * request the server will actually serve; a PRO account posting a research
- * question gets a 403. Resolving access from anything wider than the server's
- * own gate would put a live composer in front of a creator whose every
- * research question is refused — the dead end this whole merge exists to
- * avoid. The client mirrors the server here; it never re-decides.
+ * The docblock it carried asserted that `app/api/inspiration/ask/route.ts`
+ * guards both methods with `requireMaxUser()`. It does not, and has not for
+ * some time: `requireMaxUser` is a TOMBSTONE with zero non-test callers
+ * (lib/plan.ts), enforced by `lib/__tests__/plan-pro-max-feature-parity.test.ts`,
+ * which asserts by name that both Ask routes call `requireSoftwareFeatureUser()`
+ * and that neither mentions `requireMaxUser`.
  *
- * `plan.isMax` comes straight from `getPlanStatus` (lib/plan.ts), which
- * derives it from `effectivePlan` — so an ACTIVE TRIAL, which `effectivePlan`
- * collapses to MAX, gets the full agent exactly as it gets every other
- * MAX-tier feature today. That is the existing behaviour of the inspiration
- * page's own gate (`InspirationCreatorsPage`), not a new grant.
+ * ═══ WHAT THE SERVER ACTUALLY DOES ═════════════════════════════════════════
+ *  1. ADMISSION — `requireSoftwareFeatureUser()` on both GET and POST, i.e.
+ *     `SOFTWARE_FEATURE_PLANS` = LITE / PRO / MAX / ADMIN.
+ *  2. TIER SPLIT — inside, `fullAgent = isProTierFeatureEligible(user)`
+ *     (PRO / MAX / ADMIN, minus trial-funded) decides pasted-link
+ *     transcription, script retrieval and `canPropose`. A LITE account is
+ *     admitted but its citations are capped by `capAskContext(retrieved,
+ *     LIMITED_ASK_CITATION_CAP)`.
  *
- * Fails to "help" on a missing or unreadable field: a working help agent beats
- * a wrongly-unlocked research composer.
+ * THE CLIENT MIRRORS THAT, NEVER RE-DECIDES IT, AND IS NEVER WIDER THAN IT.
+ * Both fields read here are computed BY the same two server predicates in
+ * `getPlanStatus` (lib/plan.ts) and shipped on the `/api/user/plan` payload:
+ * `proFeaturesAvailable = isProTierFeatureEligible(...)` and
+ * `softwareFeaturesAvailable = isSoftwareFeatureEligible(...)`. Reading them
+ * rather than a plan name is what keeps the two halves from drifting again —
+ * a policy change inside either predicate reaches this resolver for free.
+ *
+ * ⚠️ `isMax` IS DELIBERATELY NO LONGER READ. It is a TIER-MEMBERSHIP boolean
+ * that `effectivePlan` collapses an active trial into, so it granted the full
+ * research agent to trial-funded accounts the server refuses — the trial's
+ * entitlement is auto-posting / auto-warmup / auto-editing and nothing else
+ * (owner, 2026-08-14). Both fields above already exclude trial-funded, so
+ * narrowing that cohort is not a new restriction, it is the server's answer.
+ *
+ * Fails to "help" on a missing or unreadable payload: a working help agent
+ * beats a wrongly-unlocked research composer.
+ *
+ * Guarded by `lib/agent/__tests__/ripple-agent-access-mirrors-server.test.ts`,
+ * which reads the ask route's SOURCE so the two cannot drift apart silently.
  */
 export function rippleAgentAccess(plan: {
-  isMax?: boolean | null;
+  proFeaturesAvailable?: boolean | null;
+  softwareFeaturesAvailable?: boolean | null;
 }): RippleAgentAccess {
-  return plan.isMax ? "full" : "help";
+  // ADMISSION FIRST, then the tier split — the route's own order. Checking
+  // software access first is what makes the client structurally incapable of
+  // being WIDER than the server: nothing the ask route would refuse at the
+  // door can reach "full" here, whatever `proFeaturesAvailable` says.
+  if (!plan.softwareFeaturesAvailable) return "help";
+  return plan.proFeaturesAvailable ? "full" : "limited";
 }
 
 /**

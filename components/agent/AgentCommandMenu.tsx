@@ -19,11 +19,18 @@
  * There is deliberately NO slash-command menu and no hook for one.
  *
  * ═══ WHAT DID NOT COME ACROSS FROM V2, AND WHY ═════════════════════════════
- *  · The `pro: true` flag on four commands. It rode on `lib/plan-entitlement.ts`
- *    and a PRO/LITE split that does not exist in this codebase (the plan enum
- *    is FREE / PRO / MAX / ADMIN). Research access here is one line — see
- *    `rippleAgentAccess` — so a second, narrower flag inside it could never
- *    fire and would only be a lie waiting to be believed.
+ *  · ⚠️ REVERSED 2026-08-29 — THE `pro: true` FLAG IS BACK, AS
+ *    `FULL_ONLY_COMMAND_IDS`. This entry used to read: *"It rode on
+ *    `lib/plan-entitlement.ts` and a PRO/LITE split that does not exist in this
+ *    codebase (the plan enum is FREE / PRO / MAX / ADMIN) … a second, narrower
+ *    flag inside it could never fire and would only be a lie waiting to be
+ *    believed."* Every factual claim in that sentence was false:
+ *    `lib/plan-entitlement.ts` is a real module, `LITE` is in the `Plan` enum
+ *    (prisma/schema.prisma), and the ask route has a genuine two-step gate —
+ *    `requireSoftwareFeatureUser()` to admit, then `isProTierFeatureEligible`
+ *    for scripts, pasted links and proposals. The narrower flag fires for
+ *    every paying LITE creator. Dropping it is what left three commands live
+ *    for a tier the server quietly does nothing for.
  *  · The DO group used to be absent because "those sentences only mean anything
  *    against V2's propose-and-confirm planner layer, which is not on this
  *    branch". THAT STOPPED BEING TRUE. `AskProposalCard` over a proposal marker
@@ -189,8 +196,41 @@ const GROUPS: readonly {
  * What a locked command says instead of its description. It has to name the
  * plan AND the way out, in the width of one truncating line, because this is
  * the only refusal a creator ever sees for these commands.
+ *
+ * ⚠️ CORRECTED 2026-08-29 — this read "Max plan. See pricing". The ask route
+ * admits LITE (`requireSoftwareFeatureUser()`), and the pricing page has sold
+ * "Inspiration library & research agent" on the LITE card the whole time
+ * (lib/pricing-display.ts), so naming Max here upsold a creator three tiers
+ * past what they needed to buy.
  */
-export const AGENT_COMMAND_LOCKED_REASON = "Max plan. See pricing";
+export const AGENT_COMMAND_LOCKED_REASON = "Lite plan and up. See pricing";
+
+/**
+ * The SECOND refusal, for a paying LITE creator on the three commands that
+ * genuinely need the full agent. See `FULL_ONLY_COMMAND_IDS`.
+ */
+export const AGENT_COMMAND_FULL_ONLY_REASON = "Pro plan and up. See pricing";
+
+/**
+ * The commands a "limited" (LITE) creator must still see greyed, because the
+ * SERVER would take the question and then quietly not do the thing:
+ *
+ *  · `scripts` — script retrieval is `fullAgent`-gated
+ *    (app/api/inspiration/ask/route.ts, `retrieved.intent?.aspect === "script"`).
+ *  · the two DO sentences — they need `canPropose`, which the route sets from
+ *    `fullAgent`, so on LITE the agent has no propose tool to offer a card with.
+ *
+ * ⚠️ This IS V2's `pro: true` flag, restored. The docblock at the top of this
+ * file used to dismiss it as *"a lie waiting to be believed"* on the premise
+ * that a PRO/LITE split did not exist here. That premise was false — see the
+ * correction there — and dropping the flag is what made these three commands
+ * offerable to a creator they quietly do nothing for.
+ */
+const FULL_ONLY_COMMAND_IDS: ReadonlySet<string> = new Set([
+  "scripts",
+  "fill-my-week",
+  "clear-empty-rows",
+]);
 
 export function AgentCommandMenu({ access, onUseTemplate }: AgentCommandMenuProps) {
   const [open, setOpen] = useState(false);
@@ -220,15 +260,26 @@ export function AgentCommandMenu({ access, onUseTemplate }: AgentCommandMenuProp
   }, [open]);
 
   /**
-   * The gate. LEARN is the help path and is free on every plan; everything
-   * else is corpus research, which `app/api/inspiration/ask/route.ts` serves
-   * only to a MAX-tier account. A viewer without it sees every research
-   * command greyed for the plan reason rather than a menu that never says the
-   * agent can do more.
+   * The gate, in the SERVER'S OWN two steps
+   * (app/api/inspiration/ask/route.ts):
+   *
+   *  1. LEARN is the help path and is free on every plan.
+   *  2. Everything else is corpus research, admitted by
+   *     `requireSoftwareFeatureUser()` — LITE and up. A "help" viewer sees it
+   *     all greyed.
+   *  3. The three `FULL_ONLY_COMMAND_IDS` additionally need `fullAgent`
+   *     (`isProTierFeatureEligible`), so a "limited" viewer sees exactly those
+   *     greyed and the rest live.
+   *
+   * Greyed, never hidden — a creator who never learns a capability exists
+   * never buys it.
    */
   function reasonFor(command: AgentCommand): string | null {
     if (command.id.startsWith("learn-")) return null;
-    return access === "help" ? AGENT_COMMAND_LOCKED_REASON : null;
+    if (access === "help") return AGENT_COMMAND_LOCKED_REASON;
+    if (access === "limited" && FULL_ONLY_COMMAND_IDS.has(command.id))
+      return AGENT_COMMAND_FULL_ONLY_REASON;
+    return null;
   }
 
   return (

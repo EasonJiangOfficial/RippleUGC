@@ -114,8 +114,11 @@ export interface AskPanelFullPageProps {
  * Non-interactive on purpose. It is a label, not a control.
  */
 function RippleAgentTierMark({ access }: { access: RippleAgentAccess }) {
-  const full = access === "full";
-  const hue = full ? "var(--color-primary)" : "var(--color-warning)";
+  // ⚠️ 2026-08-29 — was `access === "full"`. A "limited" (LITE) creator DOES
+  // reach the research agent, just with a citation cap, so calling their agent
+  // the "Help agent" was the mark lying about a path they can actually use.
+  const research = access !== "help";
+  const hue = research ? "var(--color-primary)" : "var(--color-warning)";
   return (
     <span
       data-testid="ripple-agent-tier"
@@ -127,7 +130,11 @@ function RippleAgentTierMark({ access }: { access: RippleAgentAccess }) {
         className="h-[7px] w-[7px] shrink-0"
         style={{ backgroundColor: hue }}
       />
-      {full ? "Ripple agent" : "Help agent"}
+      {access === "full"
+        ? "Ripple agent"
+        : access === "limited"
+          ? "Ripple agent · Lite"
+          : "Help agent"}
     </span>
   );
 }
@@ -136,9 +143,13 @@ function RippleAgentTierMark({ access }: { access: RippleAgentAccess }) {
  * The way out of the tier limit. `null` for the full agent — a creator who is
  * not being refused anything must not be sold to.
  *
- * ⚠️ It says MAX, not Pro, because `app/api/inspiration/ask/route.ts` guards
- * both of its methods with `requireMaxUser()`. Naming a plan that would still
- * be refused is worse than naming none.
+ * ⚠️ CORRECTED 2026-08-29. This said *"It says MAX, not Pro, because
+ * `app/api/inspiration/ask/route.ts` guards both of its methods with
+ * `requireMaxUser()`."* The route does no such thing — it admits on
+ * `requireSoftwareFeatureUser()` (LITE and up) and splits on
+ * `isProTierFeatureEligible` (PRO and up). Naming Max sold a creator three
+ * tiers past what the feature costs, which is the same class of error the
+ * old sentence was written to avoid, pointing the other way.
  */
 function RippleAgentUpgradeNotice({ access }: { access: RippleAgentAccess }) {
   if (access === "full") return null;
@@ -148,11 +159,14 @@ function RippleAgentUpgradeNotice({ access }: { access: RippleAgentAccess }) {
       className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-themed surface-secondary px-3 py-2 text-xs text-themed-muted"
     >
       <span className="font-medium text-themed">
-        Asking how Ripple works is free on every plan.
+        {access === "limited"
+          ? "Researching your niches, with cited videos, is part of your plan."
+          : "Asking how Ripple works is free on every plan."}
       </span>
       <span>
-        Researching your niches, with cited videos and pasted link scripts,
-        is part of Max.
+        {access === "limited"
+          ? "Pro widens the sources on every answer and adds pasted link scripts and planner proposals."
+          : "Researching your niches, with cited videos, starts on Lite."}
       </span>
       <a
         href="/pricing"
@@ -342,7 +356,7 @@ export function AskPanelFullPage({
                   like data loss. */}
               {access === "help" && (
                 <p className="px-2 py-6 text-center text-xs leading-relaxed text-themed-dim">
-                  Research threads are saved here on the Max plan.
+                  Research threads are saved here from the Lite plan up.
                 </p>
               )}
 
@@ -497,9 +511,14 @@ export function AskPanelFullPage({
                         Ask the Ripple agent
                       </h2>
                       <p className="mx-auto mt-1.5 max-w-xl text-sm leading-relaxed text-themed-muted">
+                        {/* "limited" reaches the SAME grounded answer, capped
+                            to fewer sources — but not the planner proposals,
+                            which need `canPropose` (= `fullAgent`). */}
                         {access === "full"
                           ? "Ask what is working in your niches and get an answer grounded in real trending videos, creators, and formats. Or have the agent plan the rows for you."
-                          : "Ask how Ripple works, how to connect an account, or how billing works, and get an answer in a second."}
+                          : access === "limited"
+                            ? "Ask what is working in your niches and get an answer grounded in real trending videos, creators, and formats."
+                            : "Ask how Ripple works, how to connect an account, or how billing works, and get an answer in a second."}
                       </p>
                     </div>
 
@@ -610,10 +629,16 @@ export function AskPanelFullPage({
                     value={input}
                     onChange={(e) => onInputChange(e.target.value)}
                     onKeyDown={handleComposerKeyDown}
-                    // The paste-a-link clause is dropped for a help-only
-                    // viewer: that path genuinely does not run for them (the
-                    // ask route is Max-gated), so offering it would be the
-                    // composer promising something the server will not do.
+                    // The paste-a-link clause is offered ONLY on "full".
+                    // Pasted-link transcription is `fullAgent`-gated inside the
+                    // ask route (`videoUrls = fullAgent ? detected.urls : []`),
+                    // so a "limited" viewer's link would be silently ignored —
+                    // the composer must not promise what the server drops.
+                    //
+                    // ⚠️ 2026-08-29 — the old comment said "the ask route is
+                    // Max-gated". It is not; it admits LITE and up. The
+                    // `=== "full"` here is correct for a DIFFERENT reason,
+                    // which is why it did not change with the gate.
                     placeholder={
                       access === "full"
                         ? "Ask about hooks, formats, creators, or paste a TikTok or Instagram link for its script… (Shift+Enter for a new line)"

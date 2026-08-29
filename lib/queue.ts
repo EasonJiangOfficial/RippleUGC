@@ -588,14 +588,26 @@ export interface InspirationAskJobData {
   /**
    * ⛳ MAY THE AGENT OFFER TO ADD PLANNER ROWS FOR THIS ASK?
    *
-   * Set by `POST /api/inspiration/ask`, which is guarded by `requireMaxUser()`
-   * — so this carries the SERVER'S OWN research gate onto the queue rather than
-   * asking the worker to re-decide entitlement from a userId. `isMax` is
-   * derived from `effectivePlan`, so an ACTIVE TRIAL collapses to MAX and gets
-   * this exactly as it gets every other MAX-tier feature. It is the same
-   * predicate `rippleAgentAccess` (lib/agent/ripple-agent-route.ts) mirrors on
-   * the client, and it is deliberately NOT wider: there is no PRO/LITE tiering
-   * on main and `lib/plan-entitlement.ts` does not exist here.
+   * Set by `POST /api/inspiration/ask` from its own `fullAgent` flag — so this
+   * carries the SERVER'S OWN tier split onto the queue rather than asking the
+   * worker to re-decide entitlement from a userId.
+   *
+   * ⚠️ CORRECTED 2026-08-29. This said the route is *"guarded by
+   * `requireMaxUser()`"*, that the flag is `isMax`, and that *"there is no
+   * PRO/LITE tiering on main and `lib/plan-entitlement.ts` does not exist
+   * here"*. ALL THREE ARE FALSE. `requireMaxUser` is a tombstone with zero
+   * non-test callers; `lib/plan-entitlement.ts` is a real module; and `LITE`
+   * is in the `Plan` enum (prisma/schema.prisma).
+   *
+   * What the route really does: ADMIT on `requireSoftwareFeatureUser()`
+   * (LITE / PRO / MAX / ADMIN), then set this from
+   * `fullAgent = isProTierFeatureEligible(user)` — PRO / MAX / ADMIN, and NOT
+   * a trial-funded account, because the trial's entitlement is auto-posting /
+   * auto-warmup / auto-editing only (owner, 2026-08-14). A paying LITE
+   * subscriber is admitted to research but gets no proposals and a citation
+   * cap. `rippleAgentAccess` (lib/agent/ripple-agent-route.ts) mirrors the
+   * SAME two predicates on the client, via `proFeaturesAvailable` /
+   * `softwareFeaturesAvailable` on the `/api/user/plan` payload.
    *
    * Undefined on every job enqueued before this shipped, which is falsy and
    * reads as "no propose tool" — the safe direction. The worker additionally

@@ -10,15 +10,23 @@
  *   failure mode — it costs revenue silently, because a creator who never
  *   learns a capability exists never buys it.
  *
- * ⚠️ "Without the research plan" here means FREE **and PRO**, because
- * `app/api/inspiration/ask/route.ts` is guarded by `requireMaxUser()`. See
- * `rippleAgentAccess`'s docblock and its own test.
+ * ⚠️ CORRECTED 2026-08-29. This said: *"'Without the research plan' here means
+ * FREE **and PRO**, because `app/api/inspiration/ask/route.ts` is guarded by
+ * `requireMaxUser()`."* It is not — it admits `requireSoftwareFeatureUser()`
+ * (LITE / PRO / MAX / ADMIN) and then splits on `isProTierFeatureEligible`.
+ * There are THREE levels, and this file now renders all three:
+ *
+ *   "help"     FREE / lapsed — every research command greyed.
+ *   "limited"  a paying LITE creator — research live, but the three commands
+ *              that need `fullAgent` (scripts, and both DO sentences) greyed.
+ *   "full"     PRO / MAX / ADMIN — nothing greyed.
  */
 import { describe, it, expect, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import {
   AgentCommandMenu,
   AGENT_COMMAND_LOCKED_REASON,
+  AGENT_COMMAND_FULL_ONLY_REASON,
 } from "@/components/agent/AgentCommandMenu";
 import {
   classifyRippleAgentRoute,
@@ -44,15 +52,15 @@ const RESEARCH_LABELS = [
   "Adapt a script",
   "Write hooks",
   "Why did this work",
-  // The DO group. Research-gated like the rest: both sentences go to
-  // `POST /api/inspiration/ask`, which is `requireMaxUser()`.
+  // The DO group. Research-gated like the rest, and additionally
+  // `fullAgent`-gated: both sentences need `canPropose`.
   "Fill my week",
   "Clear the rows I will not film",
 ];
 
 describe("Ripple agent commands, by plan", () => {
   it("offers the same COMMANDS to every plan, so nothing is hidden", () => {
-    for (const access of ["full", "help"] as const) {
+    for (const access of ["full", "limited", "help"] as const) {
       const { unmount } = renderMenu(access);
       for (const label of RESEARCH_LABELS) {
         expect(screen.getByText(label), `${access}: ${label}`).toBeInTheDocument();
@@ -62,14 +70,17 @@ describe("Ripple agent commands, by plan", () => {
   });
 
   it("a plan without research: every research command is greyed and says what to do", () => {
-    // This is a FREE creator (and a PRO one — the ask route is Max-gated).
+    // This is a FREE / lapsed creator. A PRO one is "full" and a paying LITE
+    // one is "limited" — neither reaches this branch.
     renderMenu("help");
     for (const label of RESEARCH_LABELS) {
       const button = screen.getByText(label).closest("button")!;
       expect(button, label).toBeDisabled();
       // The refusal names the plan AND the way out, in the one line it has.
       expect(button.textContent, label).toContain(AGENT_COMMAND_LOCKED_REASON);
-      expect(AGENT_COMMAND_LOCKED_REASON).toMatch(/Max/);
+      // ⚠️ 2026-08-29 — was `/Max/`. The cheapest plan that actually reaches
+      // the research agent is LITE, and naming Max upsold three tiers past it.
+      expect(AGENT_COMMAND_LOCKED_REASON).toMatch(/Lite/);
       expect(AGENT_COMMAND_LOCKED_REASON).toMatch(/pricing/i);
     }
   });
@@ -154,5 +165,58 @@ describe("Ripple agent commands, by plan", () => {
     render(<AgentCommandMenu access="full" onUseTemplate={vi.fn()} />);
     expect(screen.queryByTestId("agent-command-menu")).not.toBeInTheDocument();
     expect(screen.queryByText("Top videos")).not.toBeInTheDocument();
+  });
+});
+
+/**
+ * THE MIDDLE TIER, RENDERED (added 2026-08-29 with the gate correction).
+ *
+ * A paying LITE creator is the cohort the old two-level gate erased: the
+ * server admits them (`requireSoftwareFeatureUser()`) and caps their citations,
+ * but the client sent them to the help engine. These cases pin the two halves
+ * of what LITE really gets, because "limited" collapsing back into either
+ * neighbour is silent in a diff.
+ */
+describe("LIMITED — a paying LITE creator", () => {
+  /** The three the SERVER would take and then quietly not do. */
+  const FULL_ONLY_LABELS = [
+    "Pull the scripts", // script retrieval is `fullAgent`-gated
+    "Fill my week", // needs canPropose = fullAgent
+    "Clear the rows I will not film", // same
+  ];
+
+  it("research commands are LIVE — they are not sent to the help engine", () => {
+    const { onUseTemplate } = renderMenu("limited");
+    const live = RESEARCH_LABELS.filter((l) => !FULL_ONLY_LABELS.includes(l));
+    expect(live.length).toBeGreaterThan(0);
+    for (const label of live) {
+      const button = screen.getByText(label).closest("button")!;
+      expect(button, label).not.toBeDisabled();
+      expect(button.textContent, label).not.toContain(
+        AGENT_COMMAND_LOCKED_REASON,
+      );
+    }
+    // …and one of them really fills the composer.
+    fireEvent.click(screen.getByText("Top videos").closest("button")!);
+    expect(onUseTemplate).toHaveBeenCalledTimes(1);
+  });
+
+  it("the three fullAgent-only commands are greyed, and name PRO not MAX", () => {
+    renderMenu("limited");
+    for (const label of FULL_ONLY_LABELS) {
+      const button = screen.getByText(label).closest("button")!;
+      expect(button, label).toBeDisabled();
+      expect(button.textContent, label).toContain(
+        AGENT_COMMAND_FULL_ONLY_REASON,
+      );
+    }
+    expect(AGENT_COMMAND_FULL_ONLY_REASON).toMatch(/Pro/);
+    expect(AGENT_COMMAND_FULL_ONLY_REASON).toMatch(/pricing/i);
+    expect(AGENT_COMMAND_FULL_ONLY_REASON).not.toMatch(/Max/);
+  });
+
+  it("is NOT the help tier — it never shows the paid-plan refusal", () => {
+    const { container } = renderMenu("limited");
+    expect(container.textContent).not.toContain(AGENT_COMMAND_LOCKED_REASON);
   });
 });

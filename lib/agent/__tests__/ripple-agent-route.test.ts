@@ -118,34 +118,85 @@ describe("classifyRippleAgentRoute", () => {
 
 describe("rippleAgentAccess", () => {
   /**
-   * ⚠️ THE PREDICATE IS `isMax`, DELIBERATELY, AND THIS TEST IS WHY.
+   * ⚠️ REWRITTEN 2026-08-29 — THESE CASES USED TO ASSERT THE BUG.
    *
-   * `app/api/inspiration/ask/route.ts` guards both of its methods with
-   * `requireMaxUser()`, so PRO is NOT a research plan on this branch — a PRO
-   * account's research question 403s. Widening this resolver to the PRO tier
-   * would put a live research composer in front of a creator whose every
-   * research question is refused, which is the dead end the merged agent
-   * exists to remove. If the route's own gate is ever widened, widen this with
-   * it and flip these cases; do not flip these alone.
+   * The block that stood here read: *"THE PREDICATE IS `isMax`, DELIBERATELY,
+   * AND THIS TEST IS WHY. `app/api/inspiration/ask/route.ts` guards both of
+   * its methods with `requireMaxUser()`, so PRO is NOT a research plan on this
+   * branch — a PRO account's research question 403s."* That was false: the
+   * route admits `requireSoftwareFeatureUser()` (LITE / PRO / MAX / ADMIN),
+   * and `requireMaxUser` is a tombstone with zero non-test callers.
+   *
+   * So the old cases pinned a CLIENT gate that was NARROWER than its server:
+   * a paying PRO creator was routed to the help engine for a research question
+   * the server would have answered. Its own instruction — *"If the route's own
+   * gate is ever widened, widen this with it and flip these cases"* — is what
+   * is being carried out here.
+   *
+   * The resolver now reads the two fields `getPlanStatus` computes with the
+   * server's OWN predicates, so no plan name is re-derived on the client.
    */
-  it("MAX (and ADMIN, which getPlanStatus also reports as isMax) get the full agent", () => {
-    expect(rippleAgentAccess({ isMax: true })).toBe("full");
+  it("PRO / MAX / ADMIN get the full agent (proFeaturesAvailable)", () => {
+    expect(
+      rippleAgentAccess({
+        proFeaturesAvailable: true,
+        softwareFeaturesAvailable: true,
+      }),
+    ).toBe("full");
   });
 
-  it("FREE and PRO get the help agent, because the ask route is Max-gated", () => {
-    expect(rippleAgentAccess({ isMax: false })).toBe("help");
+  it("a paying LITE subscriber gets the LIMITED agent, not the help agent", () => {
+    // The server admits them and caps their citations to
+    // LIMITED_ASK_CITATION_CAP; it does not refuse them.
+    expect(
+      rippleAgentAccess({
+        proFeaturesAvailable: false,
+        softwareFeaturesAvailable: true,
+      }),
+    ).toBe("limited");
+  });
+
+  it("FREE (and any lapsed account) gets the help agent", () => {
+    expect(
+      rippleAgentAccess({
+        proFeaturesAvailable: false,
+        softwareFeaturesAvailable: false,
+      }),
+    ).toBe("help");
   });
 
   it("fails closed to help on a missing or unreadable plan payload", () => {
     // A working help agent beats a wrongly-unlocked research composer.
     expect(rippleAgentAccess({})).toBe("help");
-    expect(rippleAgentAccess({ isMax: null })).toBe("help");
+    expect(
+      rippleAgentAccess({
+        proFeaturesAvailable: null,
+        softwareFeaturesAvailable: null,
+      }),
+    ).toBe("help");
   });
 
-  it("an ACTIVE TRIAL gets the full agent, because effectivePlan collapses it to MAX", () => {
-    // Not a new grant: getPlanStatus already derives isMax from effectivePlan,
-    // and the inspiration page's own gate has always read the same flag.
-    expect(rippleAgentAccess({ isMax: true })).toBe("full");
+  it("a TRIAL-FUNDED account gets the help agent, matching the server", () => {
+    // ⚠️ THE ONE CASE THAT NARROWED. `isMax` collapsed an active trial to MAX
+    // and handed it the full research agent; the server refuses it, because
+    // both `isProTierFeatureEligible` and `isSoftwareFeatureEligible` return
+    // false for a trial-funded user (the trial is auto-posting / auto-warmup /
+    // auto-editing, owner 2026-08-14). getPlanStatus therefore reports BOTH
+    // fields false, and the client now agrees.
+    expect(
+      rippleAgentAccess({
+        proFeaturesAvailable: false,
+        softwareFeaturesAvailable: false,
+      }),
+    ).toBe("help");
+  });
+
+  it("never reads isMax — a tier-membership flag is not an entitlement", () => {
+    expect(
+      rippleAgentAccess({ isMax: true } as Parameters<
+        typeof rippleAgentAccess
+      >[0]),
+    ).toBe("help");
   });
 });
 
