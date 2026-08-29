@@ -641,6 +641,21 @@ export const ALERT_CODES = {
   // A creator PAID for a credit pack and was not credited. Always CRITICAL —
   // it needs a hand-posted ADJUSTMENT, not a retry.
   CREDIT_TOPUP_UNCREDITED: "CREDIT_TOPUP_UNCREDITED",
+  // The other direction: a PAID credit pack was REFUNDED or CHARGED BACK and
+  // the credits are still spendable. Before this code existed the event fell
+  // through to STRIPE_PLAN_CHARGE_REVERSED, which matches by
+  // `stripeCustomerId` and told the operator "Plan charge refunded — review
+  // whether paid access should be revoked". So a $100 pack chargeback read as
+  // a SUBSCRIPTION refund and could prompt someone to revoke a live, fully
+  // paid plan while the credits it was never about stayed in the balance.
+  //
+  // ⚠️ ALERT-ONLY BY DESIGN. No automatic claw-back: the credits may already
+  // be spent, and a blind reversal drives the balance negative — a state the
+  // debit authority has no defined behaviour for. `context` carries what an
+  // operator needs to decide (credits granted, current balance, and how much
+  // of the grant the balance could still cover) plus the ADJUSTMENT they would
+  // post to act on it. See lib/stripe/credit-topup.ts.
+  CREDIT_TOPUP_CHARGE_REVERSED: "CREDIT_TOPUP_CHARGE_REVERSED",
   // `refundUnplaceableScheduledPost` (lib/scheduling/hooks.ts) threw while
   // trying to give back credits for a post that was charged but never
   // reached a publish rail. Until this code existed the failure was ONLY

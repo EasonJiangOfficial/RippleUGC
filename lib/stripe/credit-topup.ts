@@ -58,6 +58,7 @@ import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { getOrCreateCreditAccount, MAX_CREDIT_AMOUNT, postCreditEntry } from "@/lib/credits";
 import { resolveCreditHoldability } from "@/lib/credits/adjust";
 import { createNotification } from "@/lib/notification-service";
+import { prisma } from "@/lib/prisma";
 
 /** `session.metadata.kind` for a credit top-up. Mirrors `"portfolio"`. */
 export const CREDIT_TOPUP_KIND = "credit-topup";
@@ -266,4 +267,129 @@ export async function creditTopupFromCheckoutSession(
     // `.toNumber()`: `balanceCredits` is a `Prisma.Decimal` (2026-08-12).
     balanceCredits: posted.account.balanceCredits.toNumber(),
   };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE REVERSAL HALF — a paid credit pack that came back
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * `charge.refunded` / `charge.dispute.created` for a CREDIT PACK.
+ *
+ * ⚠️ WHAT WAS BROKEN. `STRIPE_TOPUP` appeared in exactly ONE place in the
+ * codebase — the grant above. Nothing ever looked for it again. So a refunded
+ * or charged-back credit pack fell straight through the webhook's dispatch to
+ * `alertPlatformChargeReversal`, which resolves the charge by the User's
+ * `stripeCustomerId` and files
+ * "Plan charge refunded — review whether paid access should be revoked".
+ *
+ * That is wrong twice over. The credits stay SPENDABLE (nobody is told to look
+ * at the ledger), and the alert points an operator at the buyer's SUBSCRIPTION
+ * — which was never refunded — so acting on it revokes paid access the customer
+ * is still entitled to. A $100 pack chargeback masquerading as a plan refund is
+ * a worse outcome than no alert at all.
+ *
+ * ═══ WHAT THIS DOES, AND WHAT IT DELIBERATELY DOES NOT ═════════════════════
+ * It IDENTIFIES and REPORTS. It does not claw anything back, and that is an
+ * owner decision, not an implementation gap:
+ *
+ *   - the credits may already be SPENT. A reversal larger than the balance
+ *     drives `balanceCredits` negative, and `debitCredits` has no defined
+ *     behaviour for a negative balance — it would either hard-block every
+ *     future action or silently treat it as zero, and neither is a policy
+ *     anyone has chosen;
+ *   - a refund can be PARTIAL or goodwill, and a dispute can still be WON.
+ *     Reversing on `charge.dispute.created` would claw back credits from a
+ *     customer we go on to bill successfully.
+ *
+ * This is the same alert-first stance `alertPlatformChargeReversal` already
+ * takes for plan and portfolio charges — it just does it with the RIGHT
+ * identity and the RIGHT numbers. The alert carries the granted credits, the
+ * live balance, and how much of the grant the balance could actually cover, so
+ * the operator posts one `ADJUSTMENT` (lib/credits/adjust.ts) and is done.
+ *
+ * ═══ HOW A CHARGE IS TIED BACK TO A PACK ═══════════════════════════════════
+ * The grant's `refId` is the CHECKOUT SESSION id, not the PaymentIntent (see
+ * the module docblock for why that is right). A `Stripe.Charge` only knows its
+ * PaymentIntent — so the caller resolves PI → session ids (it owns the Stripe
+ * client; this module stays free of one) and passes them in. `matched: false`
+ * means "not a credit pack", and the caller falls through to the plan alert
+ * exactly as before.
+ */
+export interface CreditTopupReversalResult {
+  /** True ⇒ this WAS a credit pack. The caller must NOT also file a plan alert. */
+  readonly matched: boolean;
+  /** Credits originally granted by the reversed purchase. 0 when unmatched. */
+  readonly grantedCredits: number;
+}
+
+export async function handleCreditTopupChargeReversal(
+  charge: Stripe.Charge,
+  kind: "refunded" | "disputed",
+  checkoutSessionIds: readonly string[],
+): Promise<CreditTopupReversalResult> {
+  if (checkoutSessionIds.length === 0) {
+    return { matched: false, grantedCredits: 0 };
+  }
+
+  // The grant is the authority, not the Stripe session: a session that never
+  // credited (BAD_METADATA, CANNOT_HOLD_CREDITS) has no ledger row, so there is
+  // nothing to claw back and nothing to confuse a plan refund with.
+  const grant = await prisma.creditLedgerEntry.findFirst({
+    where: {
+      type: "TOPUP",
+      refType: "STRIPE_TOPUP",
+      refId: { in: [...checkoutSessionIds] },
+    },
+    select: {
+      id: true,
+      refId: true,
+      userId: true,
+      amountCredits: true,
+      // The relation is `account`, and the LIVE balance has to come from it —
+      // `balanceAfterCredits` on the entry is a snapshot from grant time and
+      // says nothing about what is left to reclaim now.
+      account: { select: { balanceCredits: true } },
+    },
+  });
+
+  if (!grant) return { matched: false, grantedCredits: 0 };
+
+  // `.toNumber()`: both columns are `Prisma.Decimal` (2026-08-12).
+  const grantedCredits = grant.amountCredits.toNumber();
+  const balanceCredits = grant.account.balanceCredits.toNumber();
+  // How much of the grant the balance could still absorb WITHOUT going
+  // negative. `grantedCredits - reclaimable` is the shortfall — the number that
+  // makes this the owner's call rather than a mechanical reversal.
+  const reclaimableCredits = Math.max(0, Math.min(grantedCredits, balanceCredits));
+
+  await recordAlert({
+    severity: "CRITICAL",
+    source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+    code: ALERT_CODES.CREDIT_TOPUP_CHARGE_REVERSED,
+    message:
+      `Credit pack ${kind} — checkout session ${grant.refId}, user ` +
+      `${grant.userId}. ${grantedCredits} credits were granted and are ` +
+      `STILL SPENDABLE; the balance is ${balanceCredits}, so at most ` +
+      `${reclaimableCredits} can be reclaimed without going negative` +
+      (reclaimableCredits < grantedCredits
+        ? ` (${grantedCredits - reclaimableCredits} already spent).`
+        : ".") +
+      ` This is NOT a plan refund — the subscription was not reversed, so do not ` +
+      `revoke paid access. Decide the claw-back and post an ADJUSTMENT.`,
+    entityType: "user",
+    entityId: grant.userId,
+    context: {
+      kind,
+      chargeId: charge.id,
+      checkoutSessionId: grant.refId,
+      ledgerEntryId: grant.id,
+      userId: grant.userId,
+      grantedCredits,
+      balanceCredits,
+      reclaimableCredits,
+    },
+  });
+
+  return { matched: true, grantedCredits };
 }

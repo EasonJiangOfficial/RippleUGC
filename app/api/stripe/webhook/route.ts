@@ -45,6 +45,7 @@ import { syncConnectedPayoutAccountFromStripe } from "@/lib/stripe/connect-accou
 import { grantCreditsOnPlanActivation } from "@/lib/credits/activation";
 import {
   creditTopupFromCheckoutSession,
+  handleCreditTopupChargeReversal,
   isCreditTopupSession,
 } from "@/lib/stripe/credit-topup";
 import { recordConversion } from "@/lib/referral/attribution";
@@ -466,6 +467,50 @@ function chargePaymentIntentId(charge: Stripe.Charge): string | null {
 }
 
 /**
+ * A reversed CREDIT PACK, resolved and reported as itself.
+ *
+ * ⚠️ MUST RUN BEFORE `alertPlatformChargeReversal`. Without it a refunded or
+ * charged-back credit pack fell through to the PLAN reversal alert, which
+ * matches by `stripeCustomerId` and says "review whether paid access should be
+ * revoked" — pointing an operator at a subscription that was never refunded
+ * while the pack's credits stayed spendable. Same dispatch shape as the
+ * funding and escrow matchers above: a match short-circuits the plan alert.
+ *
+ * The PI → checkout-session hop lives HERE and not in lib/stripe/credit-topup.ts
+ * because the Stripe client does: the grant's `refId` is the SESSION id (see
+ * that module's docblock), and a `Stripe.Charge` only knows its PaymentIntent.
+ */
+async function handleCreditTopupReversal(
+  charge: Stripe.Charge | null,
+  kind: "refunded" | "disputed",
+): Promise<boolean> {
+  if (!charge) return false;
+  const paymentIntentId = chargePaymentIntentId(charge);
+  if (!paymentIntentId) return false;
+
+  let sessionIds: string[] = [];
+  try {
+    const sessions = await stripe.checkout.sessions.list({
+      payment_intent: paymentIntentId,
+      limit: 5,
+    });
+    sessionIds = sessions.data.map((s) => s.id);
+  } catch (err) {
+    // FAIL OPEN, LOUDLY. A Stripe lookup failure must not swallow the reversal
+    // entirely — returning false lets the generic plan alert still fire, which
+    // is the pre-existing (wrong-but-present) behaviour rather than silence.
+    console.error(
+      `[stripe/webhook] could not resolve checkout sessions for payment_intent ${paymentIntentId}:`,
+      err,
+    );
+    return false;
+  }
+
+  const result = await handleCreditTopupChargeReversal(charge, kind, sessionIds);
+  return result.matched;
+}
+
+/**
  * B2 — minimal PLATFORM (non-Connect) refund/dispute visibility. A refund or
  * chargeback on a PLAN or Portfolio charge silently leaves the buyer with paid
  * access / a live site. We deliberately do NOT auto-downgrade (a refund can be
@@ -715,6 +760,10 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
             ? (dispute.charge as Stripe.Charge)
             : await stripe.charges.retrieve(chargeId);
       }
+      // A disputed CREDIT PACK is not a disputed PLAN. Same reason as the
+      // refund branch below; a dispute is if anything the more urgent of the two.
+      if (await handleCreditTopupReversal(charge, "disputed")) break;
+
       await alertPlatformChargeReversal(charge, "disputed");
       break;
     }
@@ -747,6 +796,10 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
       // doesn't fall through to the platform alert below.
       const escrowRefund = await handleEscrowDepositChargeRefunded(refundedCharge);
       if (escrowRefund.matched) break;
+
+      // A refunded CREDIT PACK, matched by its checkout session, before the
+      // generic plan alert can misreport it as a subscription refund.
+      if (await handleCreditTopupReversal(refundedCharge, "refunded")) break;
 
       await alertPlatformChargeReversal(refundedCharge, "refunded");
       break;
