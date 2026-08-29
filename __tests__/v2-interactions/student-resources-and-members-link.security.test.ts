@@ -21,12 +21,19 @@ vi.mock("next-auth/jwt", () => ({
 const h = vi.hoisted(() => ({
   requireCommunityMember: vi.fn(),
   listFolderContents: vi.fn(),
+  refuseHiddenNavFeature: vi.fn(),
 }));
 vi.mock("@/lib/community/member-access", () => ({
   requireCommunityMember: (...a: unknown[]) => h.requireCommunityMember(...a),
 }));
 vi.mock("@/lib/org/resources", () => ({
   listFolderContents: (...a: unknown[]) => h.listFolderContents(...a),
+}));
+// The org-wide MASTER nav gate this door gained on 2026-08-28. Stubbed here
+// (it reads the DB) but still ASSERTED below — its own behaviour is covered by
+// app/api/community/[communityId]/resources/__tests__/route.test.ts.
+vi.mock("@/lib/org/nav-feature-guard", () => ({
+  refuseHiddenNavFeature: (...a: unknown[]) => h.refuseHiddenNavFeature(...a),
 }));
 
 import { middleware, config } from "@/middleware";
@@ -59,6 +66,8 @@ beforeEach(() => {
   mockGetToken.mockResolvedValue({ role: "CREATOR" });
   h.requireCommunityMember.mockReset();
   h.listFolderContents.mockReset();
+  h.refuseHiddenNavFeature.mockReset();
+  h.refuseHiddenNavFeature.mockResolvedValue(null);
   h.requireCommunityMember.mockResolvedValue({
     memberId: "student-1",
     joinedAt: new Date("2026-08-01T00:00:00.000Z"),
@@ -108,7 +117,17 @@ describe("GET /api/community/[id]/resources is the student library", () => {
       { params: Promise.resolve({ communityId: "comm-1" }) },
     );
     expect(res.status).toBe(200);
-    expect(h.requireCommunityMember).toHaveBeenCalledWith("comm-1");
+    // BOTH visibility gates run: the membership check carries the "resources"
+    // member block, and the org-wide nav gate is consulted for the proven
+    // member. This door served the library with neither until 2026-08-28.
+    expect(h.requireCommunityMember).toHaveBeenCalledWith("comm-1", {
+      block: "resources",
+    });
+    expect(h.refuseHiddenNavFeature).toHaveBeenCalledWith(
+      "comm-1",
+      "student-1",
+      "resources",
+    );
     expect(h.listFolderContents).toHaveBeenCalledWith("comm-1", null);
     const body = (await res.json()) as { resources: { title: string }[] };
     expect(body.resources[0]?.title).toBe("Brief");
@@ -127,6 +146,9 @@ describe("GET /api/community/[id]/resources is the student library", () => {
     );
     expect(res.status).toBe(403);
     expect(h.listFolderContents).not.toHaveBeenCalled();
+    // Membership is decided BEFORE the nav gate, so a non-member never learns
+    // the org's visibility config.
+    expect(h.refuseHiddenNavFeature).not.toHaveBeenCalled();
   });
 
   it("the member route exports GET only — writes stay on /api/org/resources", () => {
