@@ -396,7 +396,7 @@ export async function POST(
     type: "PAYOUT_SENT",
     title: "Payout on the way",
     body: `Your payout of $${toNum(payment.amount).toFixed(2)} from ${brandDisplayName} is on the way!`,
-    linkUrl: "/creator/earnings",
+    linkUrl: "/finances",
   });
   return NextResponse.json({ ok: true, payoutBatchId: result.payoutBatchId });
 }
@@ -704,7 +704,7 @@ async function dispatchEscrowBackedPayPal(p: {
       type: "PAYOUT_SENT",
       title: "Your payout is on the way!",
       body: `$${p.amountUsd.toFixed(2)} USD has been sent to your PayPal account.`,
-      linkUrl: "/creator/payments",
+      linkUrl: "/finances",
     });
     return NextResponse.json({
       ok: true,

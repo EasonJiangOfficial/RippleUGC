@@ -293,7 +293,7 @@ export async function PATCH(
         body: confirmed
           ? `Your payment has been confirmed (reference ${trimmedReference}).`
           : `Your payout has been marked sent (reference ${trimmedReference}).`,
-        linkUrl: "/creator/payments",
+        linkUrl: "/finances",
       });
     }
   }

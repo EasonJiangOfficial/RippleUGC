@@ -488,7 +488,7 @@ export async function POST(
     type: "PAYOUT_SENT",
     title: "Payout on the way",
     body: `Your payout of $${payment.amount.toFixed(2)} from ${brandDisplayName} is on the way!`,
-    linkUrl: "/creator/earnings",
+    linkUrl: "/finances",
   });
 
   return NextResponse.json({

@@ -283,7 +283,7 @@ export async function handlePayPalWebhookEvent(
           type: "PAYOUT_CONFIRMED",
           title: "Payout delivered",
           body: `Your payout of $${payment.amount.toFixed(2)} from ${brandName} has been delivered.`,
-          linkUrl: "/creator/earnings",
+          linkUrl: "/finances",
         });
       }
     } else if (result.kind === "FAILED") {
@@ -316,7 +316,7 @@ export async function handlePayPalWebhookEvent(
             type: "PAYOUT_FAILED",
             title: "Payout attempt failed",
             body: "A payout attempt failed. Please contact the brand to resolve.",
-            linkUrl: "/creator/earnings",
+            linkUrl: "/finances",
           });
         }
       }
