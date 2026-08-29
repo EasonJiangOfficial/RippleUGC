@@ -219,4 +219,104 @@ export const workspace = {
 
   // ─── THE EDITOR COURSE (app/editor/course/page.tsx) ─────────────────────
   "course.loading": "کورس لوڈ ہو رہا ہے",
+  // ─── THE DASHBOARD (EditorDashboardView.tsx) ────────────────────────────
+  "dashboard.subtitle":
+    "آپ کا ایڈیٹنگ ورک اسپیس: کام کی رفتار اور قطار ایک نظر میں۔",
+  // The name sits last so no token touches the sentence-final punctuation.
+  "dashboard.greeting.morning": "صبح بخیر، {name}",
+  "dashboard.greeting.afternoon": "دوپہر بخیر، {name}",
+  "dashboard.greeting.evening": "شام بخیر، {name}",
+  "dashboard.period.label": "دورانیہ",
+  "dashboard.period.7d": "7 دن",
+  "dashboard.period.30d": "30 دن",
+  "dashboard.period.90d": "90 دن",
+  "dashboard.empty.noDataForPeriod": "اس دورانیے کا کوئی ڈیٹا نہیں",
+  "dashboard.error.dashboard": "ڈیش بورڈ ناکام ({status})",
+  "dashboard.error.performance": "پرفارمنس لوڈ نہیں ہو سکی ({status})",
+  "dashboard.error.students": "اسٹوڈنٹس لوڈ نہیں ہو سکے ({status})",
+
+  // ── The section headers ─────────────────────────────────────────────────
+  "dashboard.section.record.eyebrow": "ریکارڈ",
+  "dashboard.section.record.title": "آپ نے کیا مکمل کیا",
+  "dashboard.section.throughput.eyebrow": "کام کی رفتار",
+  "dashboard.section.throughput.title": "ایڈٹس اور قطار",
+  "dashboard.section.quality.eyebrow": "معیار",
+  "dashboard.section.quality.title": "وقت کہاں جاتا ہے",
+  "dashboard.section.clients.eyebrow": "کلائنٹس",
+  "dashboard.section.clients.title": "تفویض کردہ کلائنٹس ({count})",
+
+  // ── The tiles ───────────────────────────────────────────────────────────
+  "dashboard.tile.videosEdited": "ایڈٹ کی گئی ویڈیوز",
+  "dashboard.tile.inEditing": "ایڈیٹنگ میں",
+  "dashboard.tile.avgEditTime": "اوسط ایڈٹ وقت",
+  "dashboard.tile.earned": "کمایا ({period})",
+
+  // ── The charts, and what each says when it is empty ─────────────────────
+  "dashboard.trend.title": "مکمل ہوئے ایڈٹس ({period})",
+  "dashboard.trend.emptyHint": "جس دن آپ ایڈٹ مکمل کرتے ہیں، اس لکیر پر ایک نقطہ بڑھ جاتا ہے۔",
+  "dashboard.queue.title": "قطار کی جھلک",
+  "dashboard.queue.centerLabel": "قطار کا کل",
+  "dashboard.queue.total": "کل {count}",
+  "dashboard.queue.notStarted": "ایڈیٹنگ شروع نہیں ہوئی",
+  "dashboard.queue.emptyDefault": "قطار خالی ہے",
+  "dashboard.queue.emptyHint":
+    "جو ویڈیوز آپ کے منتظر ہیں، ایڈیٹنگ میں ہیں، یا تبدیلی کے لیے واپس آئی ہیں، وہ آتے ہی یہاں نظر آتی ہیں۔",
+  "dashboard.editTime.title": "ایڈٹ وقت کا پھیلاؤ، وقفے نکال کر ({period})",
+  "dashboard.editTime.emptyHint":
+    "ہر مکمل ایڈٹ اس میں شامل ہوتا ہے، آپ کے لیے گئے وقفے نکال کر۔",
+  "dashboard.revisions.title": "فی ایڈٹ ریویژنز ({period})",
+  "dashboard.revisions.emptyHint":
+    "یہ تب بھرتا ہے جب کری ایٹرز تبدیلی کے لیے ایڈٹس واپس بھیجنا شروع کریں۔",
+  "dashboard.distribution.thin": "پھیلاؤ دکھانے کے لیے ابھی کافی ڈیٹا نہیں۔",
+  "dashboard.distribution.thinNeeded": "{min} {noun} چاہئیں، ابھی {count} ہیں",
+  "dashboard.distribution.sampleCount": "{count} {noun}",
+  "dashboard.distribution.sampleNoun": "مکمل ایڈٹس",
+  "dashboard.distribution.tooltipUnit": "ایڈٹس",
+  "dashboard.activity.title": "حالیہ سرگرمی",
+  "dashboard.activity.empty": "کوئی حالیہ سرگرمی نہیں",
+  "dashboard.activity.emptyHint":
+    "آپ جو ایڈٹ شروع اور مکمل کرتے ہیں وہ یہاں درج ہوتے ہیں، نئے پہلے۔",
+  "dashboard.byClient.title": "کلائنٹ کے حساب سے ({period})",
+  "dashboard.byClient.empty": "ابھی کسی کلائنٹ کی سرگرمی نہیں",
+  "dashboard.byClient.emptyHint":
+    "اس دورانیے میں آپ جس کری ایٹر کے لیے ایڈٹ مکمل کرتے ہیں، وہ اپنی گنتی کے ساتھ یہاں آ جاتا ہے۔",
+  "dashboard.clients.empty": "ابھی کوئی کلائنٹ تفویض نہیں",
+  "dashboard.clients.emptyHint":
+    "آپ کا برانڈ یا کمیونٹی جیسے ہی آپ کو کوئی کلائنٹ دیتی ہے، وہ یہاں نظر آنے لگتے ہیں۔",
+  "dashboard.person.total": "کل",
+  "dashboard.person.inEditing": "ایڈیٹنگ میں",
+  "dashboard.person.emptyDefault": "ابھی کوئی ڈیٹا نہیں",
+
+  // ── The hand-back card, which deliberately ignores the period selector ──
+  "dashboard.handback.label": "واپس کیے گئے (پچھلے {days} دن)",
+  "dashboard.handback.count": "{decided} جابز میں سے {releases}",
+  "dashboard.handback.rate":
+    "{pct}% ان جابز کا جو آپ نے پچھلے {days} دنوں میں مکمل یا واپس کیے۔",
+  "dashboard.handback.none": "ابھی کوئی جاب مکمل یا واپس نہیں ہوا۔",
+  "dashboard.handback.note":
+    "یہ کارڈ ہمیشہ پچھلے {days} دن دکھاتا ہے۔ یہ اوپر والے دورانیے کے انتخاب پر نہیں چلتا۔",
+
+  // ─── THE NOTIFICATION INBOX ─────────────────────────────────────────────
+  "inbox.title": "نوٹیفکیشنز",
+  "inbox.bell": "نوٹیفکیشنز",
+  "inbox.loading": "نوٹیفکیشنز لوڈ ہو رہے ہیں",
+  "inbox.empty": "ابھی کوئی نوٹیفکیشن نہیں",
+  "inbox.markAllRead": "سب کو پڑھا ہوا نشان زد کریں",
+  "inbox.osTitle.one": "نیا نوٹیفکیشن",
+  "inbox.osTitle.many": "{count} نئے نوٹیفکیشنز",
+  "overlay.close": "بند کریں",
+
+  // ─── SETTINGS: LANGUAGE AND NOTIFICATIONS ───────────────────────────────
+  "settings.language.title": "زبان",
+  "settings.language.rowLabel": "آپ کے ایڈیٹر ورک اسپیس کی زبان",
+  "settings.language.help":
+    "اس سے صرف آپ کے ایڈیٹر صفحات کے الفاظ بدلتے ہیں۔ ویڈیو بریف، نام اور لنکس ویسے ہی رہتے ہیں جیسے لکھے گئے تھے۔",
+  "settings.language.notReady": "{language} (ابھی ترجمہ نہیں ہوا)",
+  "settings.language.error.save": "یہ محفوظ نہیں ہو سکا۔ دوبارہ کوشش کریں۔",
+  "settings.notifications.title": "نوٹیفکیشنز",
+  "settings.notifications.email.label": "نیا جاب پوسٹ ہونے پر مجھے ای میل کریں",
+  "settings.notifications.email.help":
+    "ہر جاب پر ایک ای میل، ہر اس ایڈیٹر کو جو اسے کلیم کر سکتا ہے۔ ای میل بند کرنے کے لیے یہ آف کر دیں؛ باقی سب ویسا ہی رہے گا۔",
+  "settings.notifications.error.load":
+    "آپ کی نوٹیفکیشن پسند لوڈ نہیں ہو سکی۔ دوبارہ کوشش کے لیے صفحہ ریفریش کریں۔",
 } satisfies Namespace;

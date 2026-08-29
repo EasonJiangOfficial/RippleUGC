@@ -143,4 +143,57 @@ export const earnings = {
   // ═══ /editor/assignments ═════════════════════════════════════════════════
   "assignments.title": "اسٹوڈنٹ اسائنمنٹس",
   "assignments.blurb": "اپنی ٹیم کے ایڈیٹرز کو کری ایٹرز تفویض کریں۔",
+  // ═══ THE CALENDAR ITSELF (EditorEarningsCalendar) ════════════════════════
+  "calendar.title": "کمائی کا کیلنڈر",
+  "calendar.subtitle": "روزانہ جمع ہوئی · {month}",
+  "calendar.error.loadFailed": "کیلنڈر لوڈ نہیں ہو سکا",
+  "calendar.tabs.ariaLabel": "کمائی کا منظر",
+  "calendar.tab.calendar": "کیلنڈر",
+  "calendar.tab.overTime": "وقت کے ساتھ",
+  "calendar.pager.ariaLabel": "مہینہ",
+  "calendar.pager.next": "اگلا مہینہ",
+  "calendar.pager.prev": "پچھلا مہینہ",
+  // ⚠️ No currency symbol and no converted digits: the caller formats money.
+  "calendar.legend":
+    "کمائی والے دن پیسے والے رنگ میں ہوتے ہیں۔ آج کے دن پر مرکزی گھیرا ہوتا ہے۔ جس دن کا حساب موجود نہیں، وہاں ڈیش آتا ہے، صفر نہیں۔",
+
+  // ── The day initials. One letter each, exactly as the narrow column needs;
+  // جمعرات and جمعہ share ج the way English shares T and S.
+  "calendar.weekday.sun": "ا",
+  "calendar.weekday.mon": "پ",
+  "calendar.weekday.tue": "م",
+  "calendar.weekday.wed": "ب",
+  "calendar.weekday.thu": "ج",
+  "calendar.weekday.fri": "ج",
+  "calendar.weekday.sat": "ہ",
+
+  // ── The tiles above the grid ─────────────────────────────────────────────
+  "calendar.stat.thisMonth": "اس مہینے",
+  "calendar.stat.avgPerJob": "اوسط / جاب",
+  "calendar.stat.avgPerVideo": "اوسط / ویڈیو",
+  "calendar.stat.jobsToday": "آج کے جابز",
+  "calendar.stat.postsToday": "آج کی پوسٹس",
+  "calendar.stat.viewsToday": "آج کے ویوز",
+  "calendar.dayCount.jobs": "{count} جابز",
+  "calendar.dayCount.posts": "{count} پوسٹس",
+
+  // ── The records ──────────────────────────────────────────────────────────
+  "calendar.bestDay.label": "بہترین دن",
+  "calendar.bestDay.empty": "ابھی کمائی والا کوئی دن نہیں",
+  "calendar.bestWeek.label": "بہترین ہفتہ",
+  "calendar.bestWeek.hint": "لگاتار بہترین 7 دن",
+  "calendar.bestWeek.empty": "ابھی 7 دن کا کوئی سلسلہ نہیں",
+  "calendar.bestWeek.range": "{start} سے {end} تک",
+  "calendar.paidDays.label": "کمائی والے دن",
+  "calendar.paidDays.hint": "اس مہینے اب تک کمائی والے دن",
+  "calendar.topVideo.label": "بہترین ویڈیو",
+  "calendar.topVideo.empty": "اس مہینے کوئی ویڈیو نہیں",
+
+  // ── The two breakdowns ───────────────────────────────────────────────────
+  "calendar.byDeal.title": "UGC ڈیل کے حساب سے",
+  "calendar.byDeal.empty": "اس مہینے کسی ڈیل سے کمائی نہیں۔",
+  "calendar.overTime.title": "وقت کے ساتھ کمائی",
+  "calendar.overTime.subtitle": "ہفتہ وار کمائی",
+  "calendar.overTime.empty": "اس دورانیے میں کوئی کمائی نہیں",
+  "calendar.overTime.emptyHint": "پرانی پوسٹس تک پہنچنے کے لیے دورانیہ بڑھائیں۔",
 } satisfies Namespace;

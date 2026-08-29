@@ -174,4 +174,19 @@ export const marketplace = {
   "view.networkError": "نیٹ ورک کی خرابی۔ دوبارہ کوشش کریں۔",
   "view.presignFailed": "اپ لوڈ تیار نہیں ہو سکا۔",
   "view.uploadFailed": "اپ لوڈ مکمل نہیں ہوا۔ دوبارہ کوشش کریں۔",
+  // ── Delivering: the states the upload passes through ─────────────────────
+  "board.loading": "مارکیٹ پلیس لوڈ ہو رہا ہے",
+  "claimed.loading": "آپ کے مارکیٹ پلیس جابز لوڈ ہو رہے ہیں",
+  "deliver.busy": "ڈیلیور ہو رہا ہے…",
+  "deliver.chosenFile": "منتخب کردہ کٹ",
+  "deliver.finishing": "ڈیلیوری مکمل کی جا رہی ہے",
+  "deliver.finishingBusy": "مکمل ہو رہا ہے…",
+  "deliver.ready": "ڈیلیور کرنے کے لیے تیار",
+  "deliver.removeAria": "منسلک فائل ہٹائیں",
+  "deliver.replace": "بدلیں",
+  "deliver.retry": "دوبارہ کوشش کریں",
+  "deliver.sentOf": "{total} میں سے {sent}",
+  // ⚠️ The file survives a failed upload, so the second sentence is the point.
+  "deliver.uploadFailedKept": "اپ لوڈ نہیں ہو سکا۔ فائل اب بھی منسلک ہے۔",
+  "deliver.uploadingAria": "کٹ اپ لوڈ ہو رہا ہے",
 } satisfies Namespace;

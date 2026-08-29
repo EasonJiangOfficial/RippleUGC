@@ -112,4 +112,50 @@ export const jobs = {
   "alert.detail.race": "جو ایڈیٹر پہلے جاب کلیم کرے، جاب اسی کا۔",
   "alert.cta": "مارکیٹ پلیس کھولیں",
   "alert.email.toggle": "نیا جاب پوسٹ ہونے پر مجھے ای میل کریں",
+  // ── The row badges ────────────────────────────────────────────────────────
+  "list.badge.awaitingEditor": "آپ کو دیا گیا",
+  "list.badge.delivered": "ڈیلیور ہو گیا",
+  "list.badge.editorFinished": "مکمل",
+  "list.badge.editorWorking": "آپ ایڈٹ کر رہے ہیں",
+  "list.badge.inUse": "منظور شدہ",
+  "list.badge.readyToSend": "ابھی نہیں بھیجا",
+  "list.badge.revising": "تبدیلی کے لیے واپس",
+
+  // ── Filters and sorting ───────────────────────────────────────────────────
+  "list.filter.active": "ایکٹو",
+  "list.filter.all": "سب",
+  "list.filter.done": "مکمل",
+  "list.filter.review": "جائزے کے لیے تیار",
+  "list.sort.needsYou": "پہلے آپ کی ضرورت",
+  "list.sort.newest": "نئے پہلے",
+  "list.sort.oldest": "پرانے پہلے",
+
+  // ── The live clock line. One WHOLE sentence per state, because "(paused)"
+  // and "for {duration}" do not glue on the same way in Urdu.
+  // ⚠️ `{duration}` arrives already formed ("1d 5h"); it is never reworded.
+  "list.live.deliveryOverdue": "ڈیلیوری میں {duration} کی تاخیر",
+  "list.live.editing": "ایڈیٹنگ",
+  "list.live.editing.for": "{duration} سے ایڈیٹنگ",
+  "list.live.editing.for.paused": "{duration} سے ایڈیٹنگ (روکی ہوئی)",
+  "list.live.editing.paused": "ایڈیٹنگ (روکی ہوئی)",
+  "list.live.notSent": "ابھی نہیں بھیجا",
+  "list.live.revising": "تبدیلی کے لیے آپ کے پاس واپس",
+  "list.live.revising.for": "{duration} سے تبدیلی کے لیے آپ کے پاس واپس",
+  "list.live.revising.for.paused":
+    "{duration} سے تبدیلی کے لیے آپ کے پاس واپس (روکا ہوا)",
+  "list.live.revising.paused": "تبدیلی کے لیے آپ کے پاس واپس (روکا ہوا)",
+  "list.live.startOverdue": "شروع کرنے میں {duration} کی تاخیر",
+  "list.live.waitingOnYou": "آپ کا انتظار ہے",
+  "list.live.waitingOnYou.for": "{duration} سے آپ کا انتظار ہے",
+  "list.live.withCreator": "کری ایٹر کے پاس",
+  "list.live.withCreator.for": "{duration} سے کری ایٹر کے پاس",
+  "list.pausedBadge": "گھڑی روکی ہوئی",
+
+  // ── The stepper ───────────────────────────────────────────────────────────
+  "list.step.at": "{total} میں سے مرحلہ {done}: {name}",
+  "list.step.notStarted": "شروع نہیں ہوا۔ {total} میں سے پہلا مرحلہ {name} ہے",
+  "list.stepName.accepted": "قبول",
+  "list.stepName.delivered": "ڈیلیور",
+  "list.stepName.editing": "ایڈیٹنگ",
+  "list.stepName.sent": "بھیجا گیا",
 } satisfies Namespace;
