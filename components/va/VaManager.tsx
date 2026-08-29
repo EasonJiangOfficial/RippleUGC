@@ -4,11 +4,19 @@
  * Leader-facing VA management: invite VA staff and assign org creators to them.
  *
  * Rendered on the VAs tab of the unified Team page for both org kinds
- * (/brand/team and /community/team) — only the invite endpoint differs (VA
- * invites route through the
- * org's own team-invite API, which auto-provisions the coaching account). The
- * VA↔creator assignment API (/api/brand/team/va-assignments) is org-scoped
- * server-side via requireBrandOwner and serves BOTH org kinds.
+ * (/brand/team and /community/team). BOTH endpoints differ per org kind and
+ * BOTH must be passed by the lens:
+ *   - `inviteEndpoint` — the org's own team-invite API, which auto-provisions
+ *     the coaching account;
+ *   - `assignEndpoint` — the org's VA↔creator assignment API.
+ *
+ * ⚠️ `assignEndpoint` used to be a hardcoded `/api/brand/team/va-assignments`
+ * for both lenses. That route resolves its org with `requireBrandSession()`,
+ * which is brand-PREFERRED — so on /community/team?tab=vas a leader who also
+ * holds a brand seat saw the BRAND's VA roster here, under the COMMUNITY's
+ * overview, and "Assign" wrote against the brand roster. The community lens now
+ * passes /api/community/team/va-assignments. The default stays on the brand
+ * route so standalone brand callers are unchanged.
  *
  * MONEY-FREE: shows only names/emails — never pay/payout.
  */
@@ -37,10 +45,9 @@ interface VaData {
   maxPerVa: number;
 }
 
-const ASSIGN_ENDPOINT = "/api/brand/team/va-assignments";
-
 export function VaManager({
   inviteEndpoint,
+  assignEndpoint = "/api/brand/team/va-assignments",
   // When true (e.g. folded onto the unified team page, which already renders
   // its own invite card), hide ONLY this component's internal invite form —
   // the VA roster + creator assignment UI stays intact. Defaults to false so
@@ -53,6 +60,7 @@ export function VaManager({
   hideHeader = false,
 }: {
   inviteEndpoint: string;
+  assignEndpoint?: string;
   hideInvite?: boolean;
   hideHeader?: boolean;
 }) {
@@ -64,14 +72,14 @@ export function VaManager({
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch(ASSIGN_ENDPOINT);
+      const res = await fetch(assignEndpoint);
       if (!res.ok) throw new Error(`Failed to load (${res.status})`);
       setData(await res.json());
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong");
     }
-  }, []);
+  }, [assignEndpoint]);
 
   useEffect(() => {
     void load();
@@ -109,7 +117,7 @@ export function VaManager({
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(ASSIGN_ENDPOINT, {
+      const res = await fetch(assignEndpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ vaUserId, creatorUserId }),
@@ -128,7 +136,7 @@ export function VaManager({
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(ASSIGN_ENDPOINT, {
+      const res = await fetch(assignEndpoint, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ creatorUserId }),
