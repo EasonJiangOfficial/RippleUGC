@@ -1,3 +1,4 @@
+import { BOOSTED_CAMPAIGN_CREDITS_PER_MONTH } from "@/lib/plan/boosted-campaigns";
 import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 
 
@@ -18,7 +19,7 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 **Dashboard** (/dashboard) — Overview of your activity: scheduled posts, published today, failed posts, recent posts, quick actions, and XP/level progress.
 
-**Campaigns** (/campaigns) — Organize your work by brand/project. Each campaign can have its own videos, posting schedule, hashtags, earnings tracking, and inspiration sources. Lite, Pro and Max all get UNLIMITED campaigns (2026-08-08) — a normal campaign posts through the API and costs nothing to run. A "boosted" campaign is the paid kind: the accounts are warmed up and posted by hand. Pro includes 1 boosted campaign and Max includes 3; extras cost 50 credits a month each. Lite has none.
+**Campaigns** (/campaigns) — Organize your work by brand/project. Each campaign can have its own videos, posting schedule, hashtags, earnings tracking, and inspiration sources. Lite, Pro and Max all get UNLIMITED campaigns (2026-08-08) — a normal campaign posts through the API and costs nothing to run. A "boosted" campaign is the paid kind: the accounts are warmed up and posted by hand. Pro includes 1 boosted campaign and Max includes 3; extras cost ${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits a month each. Lite has none.
 
 **Campaign Detail** (/campaigns/[id]) — Manage a single campaign: add videos, schedule posts, set payment rates (per-video and view bonuses), configure hashtags, and add inspiration creators to study.
 
@@ -76,7 +77,7 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 **Max Plan** ($349/mo) — 100 posts/day, unlimited campaigns, 190 credits/month, and 3 boosted campaigns included. The Portfolio Maker is free on every plan, so it is not a Max perk.
 
-**What credits buy** — a warmed-up premium post costs 0.5 credits PER PLATFORM you post it to (1 platform = 0.5 credits, up to 4 platforms = 2 credits), so deselecting platforms lowers the price. An edit costs 4, and an extra boosted campaign costs 50 a month. Ordinary API posting costs NO credits on any plan.
+**What credits buy** — a warmed-up premium post costs 0.5 credits PER PLATFORM you post it to (1 platform = 0.5 credits, up to 4 platforms = 2 credits), so deselecting platforms lowers the price. An edit costs 4, and an extra boosted campaign costs ${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} a month. Ordinary API posting costs NO credits on any plan.
 
 To upgrade: go to Settings → Billing, or visit the Pricing page.
 

@@ -46,7 +46,8 @@
  * `boostCampaign` re-reads live state per call and only ever debits when the
  * REAL remaining allowance was genuinely 0, so a campaign charged through
  * this route really was the creator's Nth boosted campaign beyond their
- * plan's real inclusion, and 50 credits/month is the correct price for that.
+ * plan's real inclusion, and the rate table's price for that month is the
+ * correct price for it (30 credits/month today; it was 50 when this bug ran).
  * The bug was CONSENT, not ARITHMETIC: this screen let that charge happen
  * without ever showing a price. The fix for consent is refusing the request
  * before `boostCampaign` runs (below) — after this change, a selection this
@@ -161,7 +162,8 @@ export async function POST(req: NextRequest) {
   // "free" campaigns than were actually left. Each of those then went through
   // `boostCampaign` below, which prices correctly against the REMAINING count
   // (same arithmetic as `quoteCampaignBoost`) — so the picker silently
-  // produced a real charge (50 credits × however many were over) on a screen
+  // produced a real charge (the boost price × however many were over) on a
+  // screen
   // that said "N free included" and never showed a price. Comparing against
   // REMAINING here closes the gap: the route and the quoter now agree, and a
   // selection this route accepts can never cost anything.

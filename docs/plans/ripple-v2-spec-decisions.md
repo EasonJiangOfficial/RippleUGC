@@ -915,7 +915,8 @@ it must not say "Swello".
    return LITE today), and the new $149 / $349 prices have to be created in the Stripe dashboard
    before anything can be sold at them. Nobody is re-billed: existing subscribers keep renewing
    on their old prices via `STRIPE_PRICE_LEGACY_PRO` / `_MAX`.
-2. **Nothing charges for an extra boosted campaign.** The price (50 credits/month) is in the rate
+2. **Nothing charges for an extra boosted campaign.** The price (50 credits/month at the time this
+   was written; 30 since owner 2026-08-26 — see `lib/credits/rates.ts`) is in the rate
    table, but a RECURRING per-resource charge needs a driver this repo does not have — the credit
    cycle grants, it does not bill.
 3. **Nothing can set a campaign to BOOSTED.** No UI, no route. Deliberate: a boost granted

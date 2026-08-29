@@ -11,8 +11,8 @@
  *   BOOSTED  The partner's phone farm warms the connected accounts up and posts
  *            by hand. Costs Ripple **$25 PER MONTH**, every month the campaign
  *            exists. PRO includes 1 and MAX includes 3; every EXTRA one costs
- *            the customer **50 credits per month** ($50 of credit for $25 of
- *            cost).
+ *            the customer **30 credits per month** ($30 of credit for $25 of
+ *            cost — owner 2026-08-26; it was 50 from 2026-08-08).
  *
  * ═══ ⚠️ THE PROVIDER IS NOT IN THE DOMAIN MODEL, DELIBERATELY ══════════════
  * The current provider is **Swello** (owner, 2026-08-08: *"autowarmup means
@@ -152,9 +152,10 @@ export const BOOSTED_BENEFIT_POINTS = [
 export const BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH = 2500;
 
 /**
- * What a CUSTOMER pays for one EXTRA boosted campaign, per MONTH: **50 CREDITS**
- * (owner, 2026-08-08). A credit is $1 (lib/credits/cash-value.ts), so $50 of
- * credit against $25 of cost — $25 of margin per extra campaign, every month.
+ * What a CUSTOMER pays for one EXTRA boosted campaign, per MONTH: **30 CREDITS**
+ * (owner, 2026-08-26: *"for extra boosted campaigns make it 30"*; it was 50 from
+ * 2026-08-08). A credit is $1 (lib/credits/cash-value.ts), so $30 of credit
+ * against $25 of cost — $5 of margin per extra campaign, every month.
  *
  * ⚠️ PRICED IN CREDITS, NOT DOLLARS, AND THAT IS THE WHOLE INTEGRATION. It is a
  * real entry in the versioned rate table (`BOOSTED_CAMPAIGN`,
@@ -166,12 +167,17 @@ export const BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH = 2500;
  *   · the price cannot drift from what is debited, because this constant IS the
  *     rate table read back.
  *
- * ⚠️ 50 AND NOT 25 — THE MOST LOAD-BEARING NUMBER IN THIS FILE. At 25 credits a
+ * ⚠️ ABOVE 25, AND THAT IS THE FLOOR THIS NUMBER MUST CLEAR. At 25 credits a
  * boost would be exactly BREAK-EVEN ($25 of credit for $25 of cost), which makes
  * it instantly the worst thing a credit can buy: credits are fungible, so every
  * credit spent on a boost would return $0 of margin while the same credit spent
  * on an edit returns $0.125. Pricing the thing the owner most wants sold at zero
- * margin is the trap. At 50 it returns $0.50 per credit (50% margin).
+ * margin is the trap. At 30 it returns ~$0.167 per credit (a 20% markup — $5 of
+ * margin a month per campaign). Through v2 the price was 50 and this paragraph
+ * read "50 AND NOT 25", quoting $0.50 per credit at a 100% markup; the owner cut
+ * it to 30 on 2026-08-26 and the break-even argument is the half that survived
+ * unchanged. If the partner's cost ever rises above $30, this goes loss-making
+ * and {@link BOOSTED_CAMPAIGN_MARGIN_CENTS} goes negative.
  *
  * ⚠️ NO LONGER THE BEST RATE IN THE TABLE, AND THAT IS FINE — BECAUSE THE TWO
  * NO LONGER COMPETE. Through v2 this paragraph said 50 credits was the best
@@ -180,7 +186,8 @@ export const BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH = 2500;
  * either action, so pricing the boost second-best would have made it the
  * worse thing to spend a credit on. Since 2026-08-12's per-platform pricing
  * (`PREMIUM_POST` at 0.5 credits/platform, lib/credits/rates.ts v3) that
- * action returns a CONSTANT 60% per credit, ahead of a boost's 50% — which
+ * action returns a CONSTANT 60% per credit, ahead of a boost's ~17% (it was 50%
+ * until the 2026-08-26 cut to 30) — which
  * would still be the inverted-incentive problem, EXCEPT that the SAME date
  * gated `PREMIUM_POST` behind a boosted campaign (owner, verbatim: *"premium
  * posts are boosted posts from boosted campaigns enabled, if it's a normal
@@ -189,7 +196,7 @@ export const BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH = 2500;
  * longer choose between the two: buying ANY premium post requires the boost
  * FIRST, so the boost is the entitlement and the premium post is what it
  * buys, not a competing purchase. Ranking them against each other is now the
- * wrong question — the 50-not-25 argument above is the one that still holds,
+ * wrong question — the above-25 argument above is the one that still holds,
  * because it only ever compared against break-even, never against
  * PREMIUM_POST's rank.
  *
@@ -438,7 +445,7 @@ export function isPartnerRailCampaign(campaign: {
  * ⛳ FIRST COME, FIRST FREE — the order the inclusion is handed out in.
  *
  * A PRO creator includes ONE boosted campaign. If they run three, exactly one is
- * free and two cost 50 credits each — and SOMETHING has to decide which one is
+ * free and two cost 30 credits each — and SOMETHING has to decide which one is
  * the free one, every month, deterministically. This is that rule: the campaign
  * BOOSTED EARLIEST holds the free slot, ties broken by id.
  *
@@ -494,7 +501,7 @@ export const BOOSTED_CAMPAIGN_REF_TYPE = "BOOSTED_CAMPAIGN";
  *
  * This is the single most load-bearing function in the boosted-campaign billing
  * unit, because the thing it prevents is THEFT: a monthly charge that runs twice
- * takes 50 credits — $50 — that the customer never agreed to, and credits ROLL
+ * takes 30 credits — $30 — that the customer never agreed to, and credits ROLL
  * OVER (2026-07-31), so there is no end-of-cycle sweep left to wash it away.
  *
  * ═══ THE GUARD IS STRUCTURAL, NOT A CONVENTION ═════════════════════════════
@@ -524,9 +531,11 @@ export const BOOSTED_CAMPAIGN_REF_TYPE = "BOOSTED_CAMPAIGN";
  *   3. THE KEY DOES NOT NAME THE PRICE. Unlike the activation top-up's key
  *      (`credit-plan-topup:<account>:<cycle>:<allotment>`, which deliberately
  *      names its target so a re-run at a HIGHER allotment tops up again), a
- *      boosted campaign is one flat price per period. Putting 50 in the key
- *      would mean a future price change re-charged every already-paid campaign
- *      in the current period at the new number.
+ *      boosted campaign is one flat price per period. Putting the price in the
+ *      key would mean a future price change re-charged every already-paid
+ *      campaign in the current period at the new number — and the price HAS
+ *      since changed (50 → 30, owner 2026-08-26), so this is no longer
+ *      hypothetical.
  */
 export function boostedCampaignChargeKey(
   campaignId: string,
@@ -571,7 +580,8 @@ export interface BoostedCampaignRow {
 export interface BoostedCampaignRoster<T extends BoostedCampaignRow> {
   /** Inside the plan's inclusion — free, this period and every period. */
   readonly included: readonly T[];
-  /** Beyond the inclusion — 50 credits each, every period, per campaign. */
+  /** Beyond the inclusion — {@link BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits
+   *  each, every period, per campaign. */
   readonly chargeable: readonly T[];
   readonly entitledCount: number;
   /** Credits the WHOLE roster costs for one period. */
@@ -669,7 +679,8 @@ export interface BoostedCampaignQuote {
   readonly remainingIncluded: number;
   /** Does THIS boost fall inside the inclusion? */
   readonly withinInclusion: boolean;
-  /** Credits this boost costs NOW. 0 inside the inclusion, else 50. */
+  /** Credits this boost costs NOW. 0 inside the inclusion, else
+   *  {@link BOOSTED_CAMPAIGN_CREDITS_PER_MONTH}. */
   readonly chargeCredits: number;
   /** Credits it will cost EVERY period after this one, if left on. Same number
    *  — a boost is a recurring charge, and the quote says so out loud. */

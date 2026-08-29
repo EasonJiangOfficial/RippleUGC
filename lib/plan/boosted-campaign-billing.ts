@@ -3,8 +3,10 @@
  * campaign's boost ON, turning it OFF, and re-billing it every month.
  *
  * ═══ THE GAP THIS CLOSES ═══════════════════════════════════════════════════
- * `lib/plan/boosted-campaigns.ts` has priced a boosted campaign at 50 credits a
- * month since 2026-08-08, and until this module its own header said what was
+ * `lib/plan/boosted-campaigns.ts` has priced a boosted campaign in the rate
+ * table since 2026-08-08 (50 credits a month then, 30 since owner 2026-08-26 —
+ * always read via {@link BOOSTED_CAMPAIGN_CREDITS_PER_MONTH}, never retyped),
+ * and until this module its own header said what was
  * missing, verbatim: *"NOTHING CHARGES IT YET, AND NOTHING PRETENDS TO"*.
  * Nothing in the tree could set `Campaign.fulfilment` to BOOSTED either, and
  * that pairing was correct — a boost granted without being billed is the exact
@@ -62,9 +64,9 @@
  * {@link boostedCampaignChargeKey} — `boosted-campaign:<campaignId>:<cycleKey>`
  * on `CreditLedgerEntry.idempotencyKey`, which is UNIQUE, consulted by
  * `debitCreditsInTx` BEFORE every gate it has. Read that function's docblock
- * before touching anything here: a monthly charge that runs twice is 50 stolen
- * credits, and credits ROLL OVER, so there is no end-of-cycle sweep left to wash
- * it away.
+ * before touching anything here: a monthly charge that runs twice steals a
+ * second month's price (30 credits today, 50 before 2026-08-26), and credits
+ * ROLL OVER, so there is no end-of-cycle sweep left to wash it away.
  *
  * The `cycleKey` comes from `billingCycleKey` — the user's ANNIVERSARY billing
  * period, never wall-clock "now" — for the same reason the grant does
@@ -296,7 +298,7 @@ export type BoostRefusalReason =
    */
   | "TRIAL_BOOST_CAP"
   /**
-   * Owner 2026-08-15: the partner call sits BEFORE the 50-credit charge.
+   * Owner 2026-08-15: the partner call sits BEFORE the boost charge.
    * A booking URL is configured and this campaign has not been attested.
    * Not 402 — no top-up unblocks it. Book the call, then boost.
    */
@@ -319,7 +321,7 @@ export type BoostCampaignResult =
        * call each time to connect accounts on boosted campaigns"*).
        *
        * True when this campaign still needs a partner call booked. The
-       * campaign IS boosted and the 50 credits ARE spent by the time this is
+       * campaign IS boosted and the credits ARE spent by the time this is
        * returned — that is deliberate and it is why this field exists: the
        * creator has just bought a rail whose accounts only a partner can
        * attach, and this is the response that can say so, at the exact moment
@@ -346,7 +348,7 @@ export type BoostCampaignResult =
  * The debit and the `fulfilment` write are in ONE transaction, the same
  * discipline `lib/editor/requests.ts` and `lib/scheduling/hooks.ts` use. The two
  * failure modes that buys out of existence are both permanent:
- *   · charged but not boosted — the creator paid 50 credits for nothing, and no
+ *   · charged but not boosted — the creator paid for nothing, and no
  *     row exists to point at when they complain;
  *   · boosted but not charged — the owner pays the partner $25/month forever
  *     for a campaign nobody was billed for. This is THE leak.
@@ -467,7 +469,7 @@ export async function boostCampaign(input: {
 
       // ⛳ THE CALL GATE, BEFORE ANY DEBIT (owner 2026-08-15: the booked
       // meeting is required for every new boosted campaign, and it sits
-      // BEFORE the 50-credit charge). Already-boosted returns above, so this
+      // BEFORE the boost charge). Already-boosted returns above, so this
       // cannot re-lock an idempotent retry. Unset booking URL ⇒ gate ABSENT,
       // matching resolvePartnerCallState — a forced step with no destination
       // is a locked-out user.
@@ -605,8 +607,9 @@ export async function boostCampaign(input: {
       const boosted = justBoosted.current;
       await recordAlert({
         // ERROR so the health digest mails admin. WARN never leaves the inbox
-        // (digest stays CRITICAL + ERROR only). A creator just paid 50 credits
-        // for a partner-run campaign that cannot post until staff attach
+        // (digest stays CRITICAL + ERROR only). A creator just paid a month's
+        // boost price for a partner-run campaign that cannot post until staff
+        // attach
         // accounts — that is money/ops, not a quiet dashboard row.
         severity: "ERROR",
         source: ALERT_SOURCES.API_CAMPAIGN_BOOST,
@@ -1140,7 +1143,7 @@ export interface BoostPreview {
    * True when a booking URL is configured AND this campaign has not already
    * been attested. Folded into `blockedReason: "PARTNER_CALL_REQUIRED"` on
    * the same preview so the quote and the charge refuse the same way —
-   * owner 2026-08-15: the gate sits BEFORE the 50-credit charge.
+   * owner 2026-08-15: the gate sits BEFORE the boost charge.
    */
   partnerCallRequired: boolean;
   /**
@@ -1160,7 +1163,9 @@ export interface BoostPreview {
  * and {@link boostCampaign}, which stays the only authority — the same contract
  * `quoteCredits` states in lib/credits/debit.ts. It exists because the owner's
  * rule for the whole credit system is that a charge is visible BEFORE the act,
- * not after it, and because "50 credits a month, every month" is the single
+ * not after it, and because "N credits a month, every month" (N =
+ * {@link BOOSTED_CAMPAIGN_CREDITS_PER_MONTH}, 30 since owner 2026-08-26) is the
+ * single
  * fact about this feature a creator most needs to have been told.
  */
 export async function previewCampaignBoost(input: {
@@ -1243,7 +1248,7 @@ export async function previewCampaignBoost(input: {
 
     // A trial-funded account never holds a real balance (getCreditBalance
     // returns a zero-balance VIEW, spec Q8) — reading it here would show
-    // "you need 50 credits" for a cap that no top-up can ever lift.
+    // "you need N credits" for a cap that no top-up can ever lift.
     // The call gate still wins when both apply, matching boostCampaign.
     const balance = creditMetered
       ? await getCreditBalance(input.userId)
@@ -1347,7 +1352,8 @@ export interface BoostedChargeRunSummary {
   available: boolean;
   /** Creators with at least one live boosted campaign. */
   scanned: number;
-  /** Campaigns charged 50 credits by THIS run. */
+  /** Campaigns charged {@link BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits by
+   *  THIS run. */
   charged: number;
   chargedCredits: number;
   /** Campaigns whose charge for this period already existed — the steady state. */

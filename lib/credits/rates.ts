@@ -136,16 +136,17 @@ import { InvalidCreditEntryError, UnknownRateVersionError } from "./errors";
  * And one action that is neither a post nor an edit:
  *
  *   BOOSTED       an EXTRA boosted campaign, beyond the 1 (PRO) / 3 (MAX) a plan
- *   CAMPAIGN      includes. 50 credits PER MONTH, per campaign. A boosted
- *                 campaign is one the partner runs on the phone farm, at $25/month
- *                 of real cost to the owner — so 50 credits ($50) is $25 of
- *                 margin. See lib/plan/boosted-campaigns.ts.
+ *   CAMPAIGN      includes. 30 credits PER MONTH, per campaign (v3; it was 50
+ *                 in v1/v2 until owner 2026-08-26). A boosted campaign is one
+ *                 the partner runs on the phone farm, at $25/month of real cost
+ *                 to the owner — so 30 credits ($30) is $5 of margin.
+ *                 See lib/plan/boosted-campaigns.ts.
  *                 ⚠️ IT IS RECURRING, WHICH NOTHING ELSE IN THIS TABLE IS. The
  *                 other two actions are one-shot events; this one falls due every
- *                 month the campaign exists. There is no charge driver for it yet
- *                 (see the module), and the price is recorded here rather than in
- *                 dollars precisely so it cannot be billed at anything else when
- *                 one is written.
+ *                 month the campaign exists. The driver is
+ *                 lib/plan/boosted-campaign-billing.ts, and the price is recorded
+ *                 here rather than in dollars precisely so it cannot be billed at
+ *                 anything else.
  *
  * ═══ WHY `PREMIUM_POST` IS ONE ACTION AND NOT `POST` + `WARMUP` ════════════
  * The owner coupled them ("posting + autowarmup should be coupled together and

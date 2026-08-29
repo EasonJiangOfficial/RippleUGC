@@ -88,7 +88,8 @@ export type CreditMeteredPlan = (typeof CREDIT_METERED_PLANS)[number];
  *   what a credit buys         premium post     = 0.5 credits/platform → $0.40 / credit (CONSTANT — was a
  *                                                                          $0.265–$0.40 RANGE under the old flat 2-credit price)
  *                              edit             = 4 credits  →  $0.875 / credit
- *                              boosted campaign = 50 credits →  $0.500 / credit
+ *                              boosted campaign = 30 credits →  $0.167 / credit
+ *                                (v3, owner 2026-08-26; was 50 credits → $0.500)
  *
  * ⚠️ SIZED AGAINST THE **WORST CASE**, WHICH IS EDITING. Credits are fungible,
  * so the binding constraint is a customer who spends the entire allotment on

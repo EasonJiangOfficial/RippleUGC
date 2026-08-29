@@ -2,7 +2,8 @@
  * `/api/campaigns/[id]/boost` — THE ONLY WAY A CAMPAIGN BECOMES BOOSTED.
  *
  *   GET     what boosting this campaign costs, BEFORE the creator confirms
- *   POST    turn boosting ON  (charges 50 credits if beyond the inclusion)
+ *   POST    turn boosting ON  (charges BOOSTED_CAMPAIGN_CREDITS_PER_MONTH —
+ *                             30 credits today — if beyond the inclusion)
  *   DELETE  turn boosting OFF (stops future charges; refunds nothing)
  *
  * ═══ WHY THIS ROUTE EXISTS ═════════════════════════════════════════════════
