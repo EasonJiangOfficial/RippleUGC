@@ -171,6 +171,27 @@ describe("what the owner is actually told", () => {
     expect(mentions2).toEqual([]);
   });
 
+  it("a PLACEHOLDER owner id is treated as UNSET — no broken mention, no throw", async () => {
+    // ⚠️ THE REAL PRODUCTION STATE UNTIL 2026-08-28: every Discord variable
+    // held an 11-character placeholder, DISCORD_OWNER_USER_ID included. It is
+    // now a genuine snowflake, but the degradation has to stay pinned: a
+    // non-snowflake must produce a message with NO mention rather than a
+    // literal `<@PLACEHOLDER>` that Discord renders as dead text — and it must
+    // never stop the ping from sending.
+    process.env.DISCORD_OWNER_USER_ID = "PLACEHOLDER";
+    const res = await pingOwnerAboutWithdrawal(ALERT);
+
+    expect(res.sent).toBe(true);
+    const [, , content, mentions] = rest.postChannelMessage.mock.calls[0];
+    expect(content).not.toContain("<@");
+    expect(content).not.toContain("PLACEHOLDER");
+    // `allowed_mentions` is an ALLOWLIST — an unusable id must not get into it.
+    expect(mentions).toEqual([]);
+    // The three facts the owner needs are unaffected by a missing mention.
+    expect(content).toContain("ed.itor+pay@example.com");
+    expect(content).toContain("15.00");
+  });
+
   it("neuters a hostile display name — it cannot break the message open", () => {
     const content = buildOwnerWithdrawalPing(
       { ...ALERT, editorName: "```\n@everyone PAY ME" },

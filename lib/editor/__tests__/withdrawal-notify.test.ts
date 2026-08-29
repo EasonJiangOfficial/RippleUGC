@@ -371,6 +371,33 @@ describe("the Discord ping to the owner", () => {
     expect(result.editorChannelPinged).toBe(false);
   });
 
+  it("BOTH transports down: the call still RESOLVES and reports both misses", async () => {
+    // The withdrawal ROW is already committed before this function runs. A
+    // dead Discord AND a dead outbox together must still not throw back into
+    // the route — a notification failure may never roll back or 500 a request
+    // the editor has already made.
+    discordMock.pingOwnerAboutWithdrawal.mockResolvedValue({
+      sent: false,
+      reason: "SEND_FAILED",
+      detail: "discord 503",
+    });
+    userChannelMock.postToUserChannel.mockResolvedValue({
+      sent: false,
+      reason: "SEND_FAILED",
+    });
+    outboxMock.enqueueEmail.mockRejectedValue(new Error("outbox down"));
+
+    const result = await notifyOwnerOfWithdrawalRequest(INPUT);
+
+    expect(result.notified).toBe(false);
+    expect(result.reason).toBe("ENQUEUE_FAILED");
+    expect(result.discordPinged).toBe(false);
+    expect(result.editorChannelPinged).toBe(false);
+    // The in-app admin row is the third, cheapest path and it still went up —
+    // it is the only copy left when both transports are down.
+    expect(inAppMock.notifyAdminsInApp).toHaveBeenCalledTimes(1);
+  });
+
   it("an UNREADABLE destination pings nothing — there is nothing to pay to", async () => {
     const result = await notifyOwnerOfWithdrawalRequest({
       ...INPUT,
