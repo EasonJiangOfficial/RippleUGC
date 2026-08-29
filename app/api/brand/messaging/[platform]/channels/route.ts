@@ -14,6 +14,13 @@
  * THIS brand's master campaign, and verifies the target creator is in the
  * brand's roster before any write. A creator can never read or write another
  * creator's mapping; the brand can never map a non-member user.
+ *
+ * The WRITE takes THREE caller-supplied values and every one of them is
+ * checked: the platform (parsePlatform), the creator (isBrandCreator) and —
+ * since the guard was added — the channel itself (findChannelScopeViolation).
+ * The channel half was the one without a check: the bot token is app-wide, so
+ * an unvalidated snowflake routes a creator's approval card (signed raw-video
+ * link + live Approve/Reject buttons) into another tenant's Discord server.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -27,6 +34,11 @@ import {
   listCreatorChannels,
 } from "@/lib/approval/channels";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { findChannelScopeViolation } from "@/lib/messaging/channel-guard";
+
+// The channel guard decrypts a bot token (node crypto), so this route is not
+// edge-safe.
+export const runtime = "nodejs";
 
 type Platform = "DISCORD" | "SLACK";
 
@@ -35,19 +47,24 @@ function parsePlatform(raw: string): Platform | null {
   return upper === "DISCORD" || upper === "SLACK" ? (upper as Platform) : null;
 }
 
-/** Resolve the brand's connection id for a platform, or null if not connected. */
-async function resolveConnectionId(
-  brandId: string,
-  platform: Platform,
-): Promise<string | null> {
-  const row = await prisma.campaignMessaging.findFirst({
+/**
+ * Resolve the brand's connection for a platform, or null if not connected.
+ * Carries the credential columns so the write path can scope a caller-supplied
+ * channel id to this connection's own guild/workspace.
+ */
+async function resolveConnection(brandId: string, platform: Platform) {
+  return prisma.campaignMessaging.findFirst({
     where: {
       platform,
       campaign: { brandId, userId: brandId },
     },
-    select: { id: true },
+    select: {
+      id: true,
+      guildId: true,
+      botAccessToken: true,
+      slackBotToken: true,
+    },
   });
-  return row?.id ?? null;
 }
 
 export async function GET(
@@ -63,7 +80,7 @@ export async function GET(
     return NextResponse.json({ error: "Unknown platform" }, { status: 400 });
   }
 
-  const connectionId = await resolveConnectionId(brandId, platform);
+  const connectionId = (await resolveConnection(brandId, platform))?.id ?? null;
   const [creators, mappings] = await Promise.all([
     listBrandCreators(brandId),
     connectionId ? listCreatorChannels(connectionId) : Promise.resolve([]),
@@ -103,8 +120,8 @@ async function putHandler(
     );
   }
 
-  const connectionId = await resolveConnectionId(brandId, platform);
-  if (!connectionId) {
+  const connection = await resolveConnection(brandId, platform);
+  if (!connection) {
     return NextResponse.json(
       { error: `No ${platform} workspace connected` },
       { status: 404 },
@@ -112,7 +129,7 @@ async function putHandler(
   }
 
   // Defense in depth: confirm the connection is genuinely owned by this brand.
-  const owned = await getOwnedMessagingId(connectionId, brandId);
+  const owned = await getOwnedMessagingId(connection.id, brandId);
   if (!owned) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
@@ -125,8 +142,27 @@ async function putHandler(
     );
   }
 
+  // ...and the target CHANNEL must belong to this connection's own guild /
+  // workspace. Owning the connection does not make an arbitrary snowflake
+  // yours: the Discord bot token is app-wide, so a channel id copied from any
+  // other server the bot is in would accept the creator's approval card —
+  // signed raw-video link and live Approve/Reject buttons included. Same
+  // predicate the sibling Discord routes use. Runs last: it is the only check
+  // that costs a network round trip.
+  const violation = await findChannelScopeViolation(
+    platform,
+    connection,
+    channelId,
+  );
+  if (violation) {
+    return NextResponse.json(
+      { error: violation.error },
+      { status: violation.status },
+    );
+  }
+
   await upsertCreatorChannel({
-    campaignMessagingId: connectionId,
+    campaignMessagingId: connection.id,
     creatorUserId,
     channelId,
     channelName,
@@ -160,7 +196,9 @@ async function deleteHandler(
     );
   }
 
-  const connectionId = await resolveConnectionId(brandId, platform);
+  // DELETE takes no channelId — it removes the row keyed (connection, creator)
+  // — so there is nothing here for the channel-scope guard to check.
+  const connectionId = (await resolveConnection(brandId, platform))?.id ?? null;
   if (!connectionId) {
     return NextResponse.json(
       { error: `No ${platform} workspace connected` },

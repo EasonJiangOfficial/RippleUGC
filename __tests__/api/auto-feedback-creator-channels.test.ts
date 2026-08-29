@@ -5,6 +5,12 @@
  * Covers test-matrix E27 / INT-13: brand-auth only (a creator gets 403 via
  * requireBrandSession), a brand can only map creators in ITS OWN roster, and a
  * PUT/DELETE only touches a connection owned by the caller's brand.
+ *
+ * Plus the third caller-supplied value — the CHANNEL. Owning the connection
+ * does not make an arbitrary snowflake yours: the Discord bot token is
+ * app-wide, so an unvalidated channel id routes a creator's approval card
+ * (signed raw-video link + live Approve/Reject buttons) into another tenant's
+ * server. PUT must scope the id to this connection's own guild/workspace.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -21,6 +27,34 @@ const channelsLib = vi.hoisted(() => ({
 }));
 
 const store = vi.hoisted(() => ({ messaging: [] as any[] }));
+
+// The channels the connected bot can actually see, per platform. `throws`
+// simulates an unreachable Discord/Slack API (fail-closed check).
+const workspace = vi.hoisted(() => ({
+  discord: [{ id: "own-chan", name: "approvals" }] as { id: string; name: string }[],
+  slack: [{ id: "C-own", name: "approvals" }] as { id: string; name: string }[],
+  throws: false,
+  discordCalls: [] as Array<[string, string]>,
+}));
+
+vi.mock("@/lib/encrypt", () => ({
+  decrypt: (s: string) => s.replace(/^enc:/, ""),
+}));
+
+vi.mock("@/lib/messaging/discord", () => ({
+  fetchChannels: vi.fn(async (token: string, guildId: string) => {
+    workspace.discordCalls.push([token, guildId]);
+    if (workspace.throws) throw new Error("discord unreachable");
+    return workspace.discord;
+  }),
+}));
+
+vi.mock("@/lib/messaging/slack", () => ({
+  fetchChannels: vi.fn(async (_token: string) => {
+    if (workspace.throws) throw new Error("slack unreachable");
+    return workspace.slack;
+  }),
+}));
 
 vi.mock("@/lib/brand-auth", () => ({
   requireBrandSession: vi.fn(async () => {
@@ -81,11 +115,18 @@ beforeEach(() => {
   channelsLib.upsert.mockClear();
   channelsLib.remove.mockClear();
   store.messaging.length = 0;
+  workspace.discord = [{ id: "own-chan", name: "approvals" }];
+  workspace.slack = [{ id: "C-own", name: "approvals" }];
+  workspace.throws = false;
+  workspace.discordCalls.length = 0;
   // A Discord connection owned by brand-1's master campaign.
   store.messaging.push({
     id: "msg-1",
     platform: "DISCORD",
     campaign: { brandId: "brand-1", userId: "brand-1" },
+    guildId: "guild-own",
+    botAccessToken: "enc:bot-token",
+    slackBotToken: null,
   });
 });
 
@@ -112,9 +153,9 @@ describe("GET — roster + mappings", () => {
 });
 
 describe("PUT — upsert mapping", () => {
-  it("maps a roster creator to a channel", async () => {
+  it("maps a roster creator to a channel in the brand's OWN guild", async () => {
     const res = await PUT(
-      body({ creatorUserId: "creatorA", channelId: "chanA" }),
+      body({ creatorUserId: "creatorA", channelId: "own-chan" }),
       ctx("discord"),
     );
     expect(res.status).toBe(200);
@@ -122,7 +163,7 @@ describe("PUT — upsert mapping", () => {
       expect.objectContaining({
         campaignMessagingId: "msg-1",
         creatorUserId: "creatorA",
-        channelId: "chanA",
+        channelId: "own-chan",
       }),
     );
   });
@@ -149,6 +190,86 @@ describe("PUT — upsert mapping", () => {
       ctx("discord"),
     );
     expect(res.status).toBe(404);
+  });
+});
+
+describe("PUT — the channel id is guild/workspace scoped (cross-tenant write)", () => {
+  it("ATTACK: a channel snowflake from ANOTHER tenant's guild ⇒ 400, no upsert", async () => {
+    // The bot token is app-wide, so the bot is already in the victim's guild
+    // and a send to `victim-chan` would succeed. The only thing that can stop
+    // it is refusing to persist the mapping.
+    const res = await PUT(
+      body({ creatorUserId: "creatorA", channelId: "victim-chan" }),
+      ctx("discord"),
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "Channel is not in this workspace",
+    });
+    expect(channelsLib.upsert).not.toHaveBeenCalled();
+  });
+
+  it("scopes the channel list to THIS connection's own guild + token", async () => {
+    await PUT(
+      body({ creatorUserId: "creatorA", channelId: "own-chan" }),
+      ctx("discord"),
+    );
+    // Decrypted token, and the connection's OWN guildId — not a global list.
+    expect(workspace.discordCalls).toEqual([["bot-token", "guild-own"]]);
+  });
+
+  it("ATTACK (Slack): a channel outside the connected workspace ⇒ 400, no upsert", async () => {
+    store.messaging[0] = {
+      id: "msg-slack",
+      platform: "SLACK",
+      campaign: { brandId: "brand-1", userId: "brand-1" },
+      guildId: null,
+      botAccessToken: null,
+      slackBotToken: "enc:xoxb-1",
+    };
+    const res = await PUT(
+      body({ creatorUserId: "creatorA", channelId: "C-victim" }),
+      ctx("slack"),
+    );
+    expect(res.status).toBe(400);
+    expect(channelsLib.upsert).not.toHaveBeenCalled();
+
+    // ...and the workspace's own channel still maps.
+    const ok = await PUT(
+      body({ creatorUserId: "creatorA", channelId: "C-own" }),
+      ctx("slack"),
+    );
+    expect(ok.status).toBe(200);
+  });
+
+  it("fail-closed: platform unreachable ⇒ 502, no upsert", async () => {
+    workspace.throws = true;
+    const res = await PUT(
+      body({ creatorUserId: "creatorA", channelId: "own-chan" }),
+      ctx("discord"),
+    );
+    expect(res.status).toBe(502);
+    expect(channelsLib.upsert).not.toHaveBeenCalled();
+  });
+
+  it("fail-closed: half-connected row (no bot token) ⇒ 400, no upsert", async () => {
+    store.messaging[0].botAccessToken = null;
+    const res = await PUT(
+      body({ creatorUserId: "creatorA", channelId: "own-chan" }),
+      ctx("discord"),
+    );
+    expect(res.status).toBe(400);
+    expect(channelsLib.upsert).not.toHaveBeenCalled();
+  });
+
+  it("the cheap ownership checks still run FIRST (no upstream call on a 403)", async () => {
+    channelsLib.isCreator = false;
+    const res = await PUT(
+      body({ creatorUserId: "stranger", channelId: "own-chan" }),
+      ctx("discord"),
+    );
+    expect(res.status).toBe(403);
+    expect(workspace.discordCalls).toEqual([]);
   });
 });
 
