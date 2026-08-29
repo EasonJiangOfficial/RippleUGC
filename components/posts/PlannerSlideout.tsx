@@ -2799,8 +2799,27 @@ export function PlannerSlideout({
         {existingPost.video && (
           <div className="rounded-xl overflow-hidden bg-[var(--surface-secondary)]">
             <div className="aspect-video relative">
+              {/* ⚠️ `videoUrl` FIRST, `/stream` ONLY AS THE FALLBACK.
+                  `/api/videos/[id]/stream` is scoped to the SIGNED-IN OWNER of
+                  the `Video` row. Once the creator accepts an editor's cut,
+                  `videoId` points at a row owned by the EDITOR (both rails mint
+                  it under the editor's account), so the owner-scoped route 404s
+                  for the creator looking at their own post: black player,
+                  permanently blank thumbnail, no error.
+
+                  `videoUrl` is the storage PUBLIC url the same GET already
+                  computes and has always returned on this payload — it is what
+                  `EditorDeliveryCard` plays the delivered cut with, one section
+                  above. It was declared on `ExistingPost` and never read.
+
+                  The `/stream` fallback stays for the only case that produces a
+                  null url: `getPublicUrl` throwing (unconfigured bucket), where
+                  the creator's OWN upload still plays. */}
               <video
-                src={`/api/videos/${existingPost.video.id}/stream`}
+                src={
+                  existingPost.videoUrl ??
+                  `/api/videos/${existingPost.video.id}/stream`
+                }
                 className="w-full h-full object-contain"
                 controls
                 playsInline
@@ -4658,9 +4677,21 @@ export function PlannerSlideout({
               currentVideoId={
                 existingPost.video?.id ?? existingPost.videoId ?? null
               }
-              onUsed={(videoId) =>
-                setExistingPost((prev) => (prev ? { ...prev, videoId } : prev))
-              }
+              onUsed={(videoId) => {
+                setExistingPost((prev) => (prev ? { ...prev, videoId } : prev));
+                // ⚠️ THE REFETCH IS NOT OPTIONAL HERE EITHER. Accepting the cut
+                // rotates the review link SERVER-SIDE (PR #1371 mints it on
+                // every `videoId` change), and the share block ~30 lines above
+                // renders off `existingPost.reviewLink`. Patching `videoId`
+                // locally and stopping meant the link this branch is supposed
+                // to reveal never appeared — the sibling branch in
+                // `renderExistingPost` has always refetched. Nothing is minted
+                // here; this only reads what the accept already produced.
+                void (async () => {
+                  const updated = await refetchExistingPost(existingPost.id);
+                  if (updated) setExistingPost(updated);
+                })();
+              }}
               onDismissed={() =>
                 setExistingPost((prev) =>
                   prev

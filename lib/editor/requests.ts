@@ -1392,6 +1392,18 @@ export type DeliverEditRequestResult =
  * ("Use this video"), which `hasUnacceptedEdit` reads to hold the post — auto
  * accepting would publish a cut nobody has watched.
  *
+ * ⚠️ AND IT WRITES `editedByUserId`, WHICH IT USED NOT TO. That column is the
+ * ONLY record on the post of WHO cut it, and three surfaces read it:
+ * `lib/editor/analytics.ts` (the editor's own "videos edited" count),
+ * `lib/editor/leader-overview.ts` and `lib/editor/creator-roster.ts` (the admin
+ * and roster boards). Leaving it null on the pool rail made an editor's
+ * dashboard say "Videos edited 0" beside a correct "$35 earned", showed
+ * `editor: null` on the admin board, and — worst of the three — left whatever
+ * the NAMED rail had last written in place, so a pool cut was credited to the
+ * creator's assigned editor rather than the pool editor who actually made it.
+ * The named rail (`planEditorTransition`) has always stamped it at START; this
+ * stamps it at DELIVERY because the pool rail has no START.
+ *
  * ═══ IDEMPOTENT, WITHOUT A CATCH ═══════════════════════════════════════════
  * `Video.storagePath` is `@unique`, so the mint is `createMany({ skipDuplicates
  * })` — ON CONFLICT DO NOTHING, which cannot raise and therefore cannot abort
@@ -1402,7 +1414,13 @@ export type DeliverEditRequestResult =
  */
 async function attachDeliveredCutInTx(
   tx: Prisma.TransactionClient,
-  args: { editRequestId: string; assetPath: string; now: Date },
+  args: {
+    editRequestId: string;
+    assetPath: string;
+    now: Date;
+    /** Who cut it — stamped on the post as `editedByUserId`. */
+    editorUserId: string;
+  },
 ): Promise<void> {
   const request = await tx.editRequest.findUnique({
     where: { id: args.editRequestId },
@@ -1441,6 +1459,9 @@ async function attachDeliveredCutInTx(
       creativePhase: "FEEDBACK",
       editorState: "DONE",
       editDoneAt: args.now,
+      // Credit the POOL editor who delivered, never whoever the named rail
+      // last stamped here. See the docblock.
+      editedByUserId: args.editorUserId,
     },
   });
 }
@@ -1528,7 +1549,12 @@ export async function deliverEditRequest(
       // The cut is now the post's final video — see `attachDeliveredCutInTx`.
       // Inside THIS transaction, deliberately: a delivery that commits without
       // its attachment is precisely the bug being fixed.
-      await attachDeliveredCutInTx(tx, { editRequestId, assetPath, now });
+      await attachDeliveredCutInTx(tx, {
+        editRequestId,
+        assetPath,
+        now,
+        editorUserId,
+      });
 
       // ⚠️ NOT THE PAY POINT ANY MORE — A BACKSTOP, AND DELIBERATELY KEPT.
       //

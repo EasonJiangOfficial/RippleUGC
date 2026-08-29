@@ -141,6 +141,27 @@ import {
 export const EDITOR_MARKETPLACE_PATH = "/editor/marketplace";
 
 /**
+ * WHERE AN EDITOR LANDS FOR A JOB THEY ALREADY HOLD.
+ *
+ * ⚠️ NOT `EDITOR_MARKETPLACE_PATH`, AND THE TWO ARE NOT INTERCHANGEABLE.
+ * `/editor/marketplace` renders the OPEN POOL only (`EditorMarketplaceView` →
+ * `EditorMarketplaceBoard`). The CLAIMED and DELIVERED rows moved to
+ * `/editor/jobs`, which is the surface that mounts `EditorClaimedJobsPanel` /
+ * `EditorDeliveredJobsPanel` (see components/editing/EditorJobsView.tsx).
+ *
+ * So "You claimed this edit" and "Changes requested on your cut" — both about a
+ * job the recipient HOLDS — pointed at a page on which that job, by
+ * construction, does not appear, under an email button reading "Open the job".
+ * Every notification about the OPEN POOL ("New edit request available",
+ * "Your claim was returned") still points at the marketplace, because that IS
+ * where those jobs are.
+ *
+ * Same single-constant discipline as above: a dead notification link is worse
+ * than no notification.
+ */
+export const EDITOR_JOBS_PATH = "/editor/jobs";
+
+/**
  * WHERE A CREATOR LANDS FROM A REQUEST NOTIFICATION.
  *
  * ⚠️ THIS USED TO BE THE STANDALONE `/editing` BOARD, AND IS NOT ANY MORE.
@@ -374,7 +395,8 @@ export async function notifyEditorClaimConfirmed(
       type: "EDITOR_REQUEST_CLAIMED",
       title: "You claimed this edit",
       body: truncate(`${label} is yours to edit.${due}`, 200),
-      linkUrl: EDITOR_MARKETPLACE_PATH,
+      // The job is theirs now, so it lives on /editor/jobs — see the constant.
+      linkUrl: EDITOR_JOBS_PATH,
       dedupeKey: `editor-request-claimed:${editRequestId}:${editorUserId}`,
       skipEmail: true,
     });
@@ -391,7 +413,8 @@ export async function notifyEditorClaimConfirmed(
       editorUserId,
       activeClaims: opts.activeClaims,
       maxActiveClaims: EDITOR_MAX_ACTIVE_CLAIMS,
-      marketplacePath: EDITOR_MARKETPLACE_PATH,
+      // The email's button says "Open the job" — so send it to the jobs page.
+      marketplacePath: EDITOR_JOBS_PATH,
     }).catch(() => undefined);
     return res.ok;
   } catch {
@@ -582,7 +605,8 @@ export async function notifyEditorRevisionRequested(
       // The creator's own words, so the editor can act without opening
       // anything. Truncated for the inbox row; the email carries it in full.
       body: truncate(`${label}: ${opts.note}`, 200),
-      linkUrl: EDITOR_MARKETPLACE_PATH,
+      // Back on their plate, so back to /editor/jobs — see the constant.
+      linkUrl: EDITOR_JOBS_PATH,
       dedupeKey: `editor-revision-requested:${editRequestId}:${opts.revisionNumber}`,
       skipEmail: true,
     });
@@ -595,7 +619,8 @@ export async function notifyEditorRevisionRequested(
       revisionNumber: opts.revisionNumber,
       note: opts.note,
       deliveryDeadlineAt: opts.deliveryDeadlineAt,
-      marketplacePath: EDITOR_MARKETPLACE_PATH,
+      // The email's button says "Open the job" — so send it to the jobs page.
+      marketplacePath: EDITOR_JOBS_PATH,
     }).catch(() => undefined);
     return res.ok;
   } catch {

@@ -162,6 +162,13 @@ describe("pool delivery attaches the cut to the creator's post", () => {
     expect(post.creativePhase).toBe("FEEDBACK");
     expect(post.editorState).toBe("DONE");
     expect(post.editorDeliveredAt).not.toBeNull();
+    // WHO CUT IT. The only record on the post, and three surfaces read it:
+    // the editor's own "videos edited" count (lib/editor/analytics.ts), the
+    // admin board (leader-overview.ts) and the roster (creator-roster.ts).
+    // Left null, the pool rail showed "Videos edited 0" beside a correct
+    // "$35 earned" — or worse, left the NAMED rail's editor in place and
+    // credited a pool cut to the creator's assigned editor.
+    expect(post.editedByUserId).toBe(EDITOR_ID);
     // NOT auto-accepted: `videoId` is the creator's "Use this video".
     expect(post.videoId).toBeNull();
   });
