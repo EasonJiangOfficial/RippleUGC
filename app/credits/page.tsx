@@ -58,6 +58,7 @@ import {
   type PublicCreditPack,
 } from "@/lib/credits/packs";
 import { useCreditBalance, credits } from "@/components/credits/use-credit-balance";
+import { premiumPostTotalCredits } from "@/components/credits/ActionCostNote";
 import { CreditStatement } from "@/components/credits/CreditStatement";
 
 const SLIDER =
@@ -229,6 +230,18 @@ function CreditsPageInner() {
   const outsideCreditSystem =
     balance !== null && !balance.metered && !("unlimited" in balance);
 
+  /**
+   * WHAT ONE PREMIUM POST COSTS — the total, at this page's own platform
+   * assumption. `postCostCredits` is the PER-PLATFORM unit price, so the
+   * balance readout must multiply it exactly the way the point of spend does.
+   * The `?? postUnitCredits` arm is unreachable: `premiumPostTotalCredits`
+   * returns null only for a null platform count, and this one is a constant.
+   */
+  const postUnitCredits = metered ? balance.postCostCredits : postCost;
+  const postTotalCredits =
+    premiumPostTotalCredits(postUnitCredits, DEFAULT_PLATFORM_COUNT) ??
+    postUnitCredits;
+
   return (
     <div className="mx-auto max-w-5xl px-4 py-8 space-y-8">
       <div>
@@ -268,10 +281,22 @@ function CreditsPageInner() {
           >
             {credits(balance.balanceCredits)}
           </p>
+          {/* ⛳ THE POST TOTAL, NOT THE PER-PLATFORM UNIT (fixed 2026-08-28).
+              `postCostCredits` on the wire is the PER-PLATFORM rate — the
+              balance route's own docblock says so, and
+              components/credits/ActionCostNote.tsx makes the argument in full.
+              Dividing a balance by it quoted the ONE-PLATFORM FLOOR as the
+              number of posts: 10 credits read as "About 20 more premium
+              posts", while the estimator further down THIS SAME SCREEN priced
+              a month of posting at `DEFAULT_PLATFORM_COUNT`. One page, two
+              prices for one action, and the bigger one was the sales pitch.
+              `premiumPostTotalCredits` is the shared formula the point of
+              spend uses, and the platform assumption is LABELLED rather than
+              baked in — exactly as `credits-estimate-assumption` labels it. */}
           <p className="mt-2 text-body-sm text-themed-muted">
-            {balance.balanceCredits < balance.postCostCredits
-              ? "That is not enough for another premium post. A pack below unblocks you."
-              : `About ${Math.floor(balance.balanceCredits / balance.postCostCredits)} more premium posts, or ${Math.floor(balance.balanceCredits / (balance.postCostCredits + balance.editCostCredits))} more posted-and-edited videos.`}
+            {balance.balanceCredits < postTotalCredits
+              ? `That is not enough for another premium post across ${DEFAULT_PLATFORM_COUNT} platforms. A pack below unblocks you.`
+              : `About ${Math.floor(balance.balanceCredits / postTotalCredits)} more premium posts at ${DEFAULT_PLATFORM_COUNT} platforms each, or ${Math.floor(balance.balanceCredits / (postTotalCredits + balance.editCostCredits))} more posted-and-edited videos.`}
           </p>
           <p className="mt-2 text-body-sm text-themed-dim">
             {balance.monthlyAllotmentCredits} credits are added every month on

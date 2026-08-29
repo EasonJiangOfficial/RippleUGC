@@ -310,11 +310,12 @@ describe("a genuinely in-trial creator's in-flight posts still DO count", () => 
 // ═══════════════════════════════════════════════════════════════════════════
 describe("both counting paths ignore the same pre-migration history", () => {
   it("reports 0 used AND admits the post, on one shared fixture", async () => {
-    // `getPlanStatus` is the DISPLAY path (settled posts only, what the decide
-    // page shows); `canCreatePost` is the ADMISSION path (settled + in-flight).
-    // They legitimately differ in WHAT they count — they must never differ in
-    // WHICH WINDOW they count it over, or the app tells a migrated creator
-    // "0 of 5 used" on a page whose Post button the API refuses.
+    // ⬅️ COMMENT CORRECTED 2026-08-28. `getPlanStatus` is the DISPLAY path and
+    // `canCreatePost` is the ADMISSION path, and they no longer count
+    // DIFFERENT things: both are settled + in-flight, over the same window.
+    // They used to differ in WHAT they counted, which is the defect the case
+    // below pins — a creator holding five queued posts was shown "5 of 5 left"
+    // on a page whose Post button the API refuses. Same window AND same set.
     const fixture = [
       ...rows(9, "PUBLISHED", LONG_AGO),
       ...rows(6, "SCHEDULED", LONG_AGO),
@@ -332,5 +333,31 @@ describe("both counting paths ignore the same pre-migration history", () => {
     expect(status?.trial.postsRemaining).toBe(TRIAL_FREE_POSTS);
     expect(status?.needsDecision).toBe(false);
     expect(gate.allowed).toBe(true);
+  });
+
+  /**
+   * ⬅️ ADDED 2026-08-28 — the other half of "the two paths agree", and the one
+   * that was broken. The sidebar's counter came from `trialPostsPublished`
+   * (SETTLED rows only) while `canCreatePost` admits against settled +
+   * IN-FLIGHT, so a creator who had queued all five of their trial videos and
+   * published none was told "5 of your 5 free videos left" while every new
+   * post was refused with "you have posted all 5 videos in your free trial".
+   */
+  it("counts a QUEUED trial post as spent on BOTH paths", async () => {
+    // AFTER `GRANTED_NOW`, so these five really are this trial's commitments.
+    const AFTER_GRANT = new Date(Date.now() - 30_000);
+    const fixture = rows(TRIAL_FREE_POSTS, "SCHEDULED", AFTER_GRANT);
+
+    mockUser();
+    prismaMock.scheduledPost.count.mockImplementation(countingOver(fixture));
+    const status = await getPlanStatus("u1");
+
+    mockUser();
+    prismaMock.scheduledPost.count.mockImplementation(countingOver(fixture));
+    const gate = await canCreatePost("u1");
+
+    expect(status?.trial.postsUsed).toBe(TRIAL_FREE_POSTS);
+    expect(status?.trial.postsRemaining).toBe(0);
+    expect(gate.allowed).toBe(false);
   });
 });

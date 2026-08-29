@@ -391,8 +391,19 @@ export function SendClipsToEditorButton({
    * Spec Q8 falls out of the `metered` narrowing: a creator outside the credit
    * system, an ADMIN, an in-flight fetch and a failed one all leave `cost`
    * null and the label exactly as it was.
+   *
+   * ═══ ⛔ ONLY THE POOL RAIL CHARGES — `toPool` GATES IT (fixed 2026-08-28) ══
+   * A NAMED editor is FREE: the org already employs them, and `PATCH
+   * /api/posts/[id]`'s HAND_OFF branch only mints an `EditRequest` (and only
+   * `createEditRequest` charges the 4 `EDIT` credits) when the destination is
+   * the `RIPPLE_POOL_TARGET` sentinel. Quoting the pool's price on "Send clips
+   * to Dana" invented a charge the server never takes — the most expensive
+   * kind of wrong number, because it talks a creator out of a free action.
+   * `components/posts/composer/BatchSendToEditorPanel.tsx` already gates its
+   * own cost line on the same `toPool`; this is that rule, on this rail.
    */
-  const cost = balance?.metered ? credits(balance.editCostCredits) : null;
+  const cost =
+    toPool && balance?.metered ? credits(balance.editCostCredits) : null;
   const base = pending
     ? "Sending…"
     : toPool
@@ -450,8 +461,11 @@ export function SendClipsToEditorButton({
             things a bare number cannot say: WHEN it is taken, and that it
             comes back if nobody picks the job up. That refund promise is real
             and server-side, and it was traced before it was repeated here —
-            see components/credits/ActionCostNote.tsx. */}
-        <EditCostNote testId="send-clips-cost" />
+            see components/credits/ActionCostNote.tsx.
+            ⛔ POOL RAIL ONLY, for the same reason the label's figure is —
+            "Costs 4 credits, taken when it is sent" is false on a NAMED
+            editor, who is free. See the `cost` docblock above. */}
+        {toPool ? <EditCostNote testId="send-clips-cost" /> : null}
         {/* The reason is VISIBLE text, not only a `title`. A greyed control
             with a tooltip is invisible on touch and to a screen reader that
             never focuses a disabled button. */}

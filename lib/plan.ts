@@ -266,6 +266,36 @@ function trialPostBudgetLockKey(userId: string): string {
 }
 
 /**
+ * The IN-FLIGHT half of the trial meter: SCHEDULED / PENDING_APPROVAL /
+ * PUBLISHING rows inside the trial window — "a slot is spoken for".
+ *
+ * ⚠️ THE WINDOW IS `createdAt`, MATCHING lib/trial-posts.ts EXACTLY — one meter
+ * may not have two windows. `ScheduledPost` has no `publishedAt`, `updatedAt`
+ * is bumped by any write (one touch on a legacy row after the V2 cutover would
+ * re-enter the window and burn a slot) and `scheduledAt` is user-settable;
+ * `createdAt` is `@default(now())` and never rewritten. A NULL grant sends NO
+ * filter — the whole lifetime, identical to the settled half.
+ *
+ * Extracted 2026-08-28 so `getPlanStatus` can add it to the DISPLAYED budget
+ * without re-reading the settled half it already has on the user row. One
+ * formula, two callers; never a second hand-written copy of the status list.
+ */
+function countTrialPostsInFlight(
+  userId: string,
+  since: Date | null | undefined,
+  client: PrismaTx,
+): Promise<number> {
+  return client.scheduledPost.count({
+    where: {
+      userId,
+      status: { in: [...TRIAL_IN_FLIGHT_POST_STATUSES] },
+      // Spread, not `createdAt: undefined` — the null case must send NO filter.
+      ...(since ? { createdAt: { gte: since } } : {}),
+    },
+  });
+}
+
+/**
  * How much of the trial's 5-post budget is SPENT OR SPOKEN FOR.
  *
  * Settled posts alone cannot cap admissions: on day 1 nothing has published, so
@@ -310,15 +340,7 @@ async function countTrialPostBudgetUsed(userId: string): Promise<number> {
 
     return (
       (await countTrialPostsPublished(userId, client)) +
-      (await client.scheduledPost.count({
-        where: {
-          userId,
-          status: { in: [...TRIAL_IN_FLIGHT_POST_STATUSES] },
-          // Spread, not `createdAt: undefined` — the null case must send NO
-          // filter, matching lib/trial-posts.ts exactly.
-          ...(since ? { createdAt: { gte: since } } : {}),
-        },
-      }))
+      (await countTrialPostsInFlight(userId, since, client))
     );
   };
 
@@ -1190,6 +1212,29 @@ export async function getPlanStatus(userId: string) {
   // yes for exactly that cohort.
   const isTrialing = isTrialFunded({ ...user, trialPostsPublished });
 
+  // ═══ THE DISPLAYED BUDGET IS THE ADMISSION METER'S BUDGET (2026-08-28) ════
+  // `trialPostsPublished` counts SETTLED rows only, while `canCreatePost`
+  // admits against `countTrialPostBudgetUsed` = settled + IN-FLIGHT. A creator
+  // holding five SCHEDULED posts and nothing published was therefore shown
+  // "5 of your 5 free videos left" on the sidebar — the most-seen surface in
+  // the product — while every new post was refused with "you have posted all
+  // 5". One number, two meters, and the visible one was the wrong one.
+  //
+  // ⚠️ ONLY THE DISPLAY MOVES. `trialBudgetSpent`, `isTrialing` and
+  // `effectivePlan` above still derive from the SETTLED count: Ripple's
+  // subsidy ends when the five videos actually GO OUT, and ending entitlement
+  // on a queued row would revoke MAX for posts that may still FAIL or be
+  // CANCELLED — which frees the slot again.
+  //
+  // One extra `count` for trial accounts only; nobody else pays for it.
+  const trialInFlight = hasTrial
+    ? await countTrialPostsInFlight(userId, user.creatorTrialGrantedAt, prisma)
+    : 0;
+  const trialBudgetUsed = Math.min(
+    TRIAL_FREE_POSTS,
+    trialPostsPublished + trialInFlight,
+  );
+
   const plan = effectivePlan({
     plan: user.plan,
     trialEndsAt: user.trialEndsAt,
@@ -1413,11 +1458,15 @@ export async function getPlanStatus(userId: string) {
       // Production's explicit names for the SAME two numbers, kept because they
       // say which budget they mean at the call site and several suites read
       // them. They are aliases, not a second meter.
-      trialPostsUsed: trialPostsPublished,
+      // ⛳ ALL FOUR READ `trialBudgetUsed` — settled PLUS in-flight, the SAME
+      // meter `canCreatePost` admits against. See the block where it is
+      // computed: a counter that ignored queued posts told a walled creator
+      // they had all five left.
+      trialPostsUsed: trialBudgetUsed,
       trialPostsLimit: TRIAL_FREE_POSTS,
-      postsUsed: trialPostsPublished,
+      postsUsed: trialBudgetUsed,
       postsLimit: TRIAL_FREE_POSTS,
-      postsRemaining: Math.max(0, TRIAL_FREE_POSTS - trialPostsPublished),
+      postsRemaining: Math.max(0, TRIAL_FREE_POSTS - trialBudgetUsed),
       campaignsUsed: user.trialCampaignsUsed,
       campaignsLimit: limits.campaigns,
     },

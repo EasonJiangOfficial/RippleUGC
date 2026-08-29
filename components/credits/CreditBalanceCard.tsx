@@ -205,17 +205,27 @@ export function CreditBalanceCard({
             ) : balance.balanceCredits < balance.postCostCredits ? (
               <>
                 You&apos;re out of credits. A post costs{" "}
-                {credits(balance.postCostCredits)}. Top up to keep scheduling.
+                {credits(balance.postCostCredits)} per platform. Top up to keep
+                scheduling.
               </>
             ) : balance.lowBalance ? (
               <>
-                Running low. A post costs {credits(balance.postCostCredits)} and an
-                edit costs {credits(balance.editCostCredits)}.
+                Running low. A post costs {credits(balance.postCostCredits)} per
+                platform and an edit costs {credits(balance.editCostCredits)}.
               </>
             ) : (
+              /* ⛳ "PER PLATFORM", NOT "ACROSS EVERY PLATFORM" (fixed
+                 2026-08-28). This sentence said the exact OPPOSITE of the rate
+                 table: `PREMIUM_POST` has been priced PER PLATFORM TARGET
+                 since v3 (owner, 2026-08-12: "0.5 credits for each platform so
+                 when they de-select platforms to post on, it charges them
+                 less"), so "0.5 credits across every platform" quoted a
+                 four-platform post at a quarter of what it is charged. The
+                 wire field is the UNIT — see the balance route's docblock and
+                 components/credits/ActionCostNote.tsx. */
               <>
-                A post costs {credits(balance.postCostCredits)} across every
-                platform, and an edit costs {credits(balance.editCostCredits)}.
+                A post costs {credits(balance.postCostCredits)} per platform,
+                and an edit costs {credits(balance.editCostCredits)}.
               </>
             )}
           </p>
@@ -237,7 +247,10 @@ export function CreditBalanceCard({
           </p>
         </div>
         <div className="flex h-full flex-col justify-between rounded-xl border border-themed bg-black/5 p-3 dark:bg-white/5">
-          <p className="text-themed-muted">One post</p>
+          {/* The tile label names the UNIT the number is in. "One post" beside
+              the per-platform rate was the same misquote as the sentence
+              above — a post to four platforms costs four times this. */}
+          <p className="text-themed-muted">One post, per platform</p>
           <p className="mt-0.5 font-semibold text-themed">
             {credits(balance.postCostCredits)}
           </p>
