@@ -230,7 +230,7 @@ function makeAsset(overrides: Partial<Record<string, unknown>> = {}) {
   return {
     id: "a1",
     kind: "VIRAL_SCREENSHOT",
-    storagePath: "portfolio-assets/pf_live1/a1.jpg",
+    storagePath: "portfolio-assets/pflive1a1zzzzzzzzzzzzzzz.jpg",
     mimeType: "image/jpeg",
     sizeBytes: 100_000,
     width: null,

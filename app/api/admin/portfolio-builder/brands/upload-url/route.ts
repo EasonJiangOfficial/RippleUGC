@@ -8,6 +8,7 @@
  * Admin-only. Validates MIME + size.
  */
 import { NextRequest, NextResponse } from "next/server";
+import { portfolioBrandLogoKey } from "@/lib/portfolio/asset-paths";
 import { z } from "zod";
 import { createId } from "@paralleldrive/cuid2";
 import { createSignedUploadUrl } from "@/lib/storage";
@@ -60,9 +61,9 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const storagePath = `portfolio-assets/brand-logos/${createId()}.${extFor(
-    contentType,
-  )}`;
+  // Same module that validates it on the way back in — see the note in
+  // app/api/portfolio/upload-url/route.ts.
+  const storagePath = portfolioBrandLogoKey(createId(), extFor(contentType));
 
   try {
     // Task #131: bind the validated `sizeBytes` into the signature — the 5 MB
