@@ -33,7 +33,7 @@ describe("the Discord card offers the invite its audience needs", () => {
 
   it("the editor settings VIEW passes it to the card", () => {
     const view = read("components/editor/EditorSettingsView.tsx");
-    expect(view).toMatch(/<DiscordConnectionCard[^>]*inviteUrl=\{discordInviteUrl\}/s);
+    expect(view).toMatch(/<DiscordConnectionCard[^>]*inviteUrl=\{discordInviteUrl\}/);
   });
 
   it("the card renders the url it was given, not a hard-coded one", () => {
