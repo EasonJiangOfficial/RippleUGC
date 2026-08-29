@@ -115,34 +115,27 @@ describe("ConnectBankCard — flag gating", () => {
     );
     render(<BrandFundingSection />);
     expect(await screen.findByText("Funding source")).toBeInTheDocument();
-    expect(screen.queryByTestId("legacy-integrations")).not.toBeInTheDocument();
+    // The Wise/PayPal connect card mounts alongside the bank card. It is the
+    // app's ONLY Wise connect UI, and the chip that used to reveal it is gone.
+    expect(screen.getByTestId("legacy-integrations")).toBeInTheDocument();
   });
 });
 
 describe("BrandFundingSection — Wise connect reachability (circular-trap fix)", () => {
-  it("reveals the Wise/PayPal integrations card alongside the bank card when showWiseConnect is set", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockImplementation(() => okJson(sourceBody())),
-    );
-    render(<BrandFundingSection showWiseConnect />);
-    // The Stripe brand's own bank card stays primary…
-    expect(await screen.findByText("Funding source")).toBeInTheDocument();
-    // …and the Wise connect card is now reachable. Pre-fix, a Stripe-selected,
-    // Wise-unconnected brand had NO path to it (circular trap): the WISE rail
-    // needed a connected Wise integration whose connect UI only rendered once
-    // the brand was already on WISE.
-    expect(screen.getByTestId("legacy-integrations")).toBeInTheDocument();
-  });
-
-  it("keeps the default Stripe view uncluttered (no integrations card until revealed)", async () => {
+  it("mounts the Wise/PayPal connect card alongside the bank card by default", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockImplementation(() => okJson(sourceBody())),
     );
     render(<BrandFundingSection />);
+    // The Stripe brand's own bank card stays primary…
     expect(await screen.findByText("Funding source")).toBeInTheDocument();
-    expect(screen.queryByTestId("legacy-integrations")).not.toBeInTheDocument();
+    // …and the Wise connect card is reachable with no reveal step. Pre-fix, a
+    // Stripe-selected, Wise-unconnected brand had NO path to it (circular
+    // trap): the WISE rail needed a connected Wise integration whose connect UI
+    // only rendered once the brand was already on WISE. The chip that used to
+    // reveal it is gone, so the card is unconditional now.
+    expect(screen.getByTestId("legacy-integrations")).toBeInTheDocument();
   });
 });
 

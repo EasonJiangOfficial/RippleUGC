@@ -104,12 +104,12 @@ describe("formatAmount — currency + rounding", () => {
 // ─── notifyPayoutSent ───────────────────────────────────────────────────────
 
 describe("notifyPayoutSent", () => {
-  it("uses PAYOUT_SENT type + the creator earnings link by default", async () => {
+  it("uses PAYOUT_SENT type + the finances link by default", async () => {
     await notifyPayoutSent({ userId: "u1", amount: 25, brandName: "Acme" });
     const d = createdData();
     expect(d.type).toBe("PAYOUT_SENT");
     expect(d.title).toBe("Payout on the way");
-    expect(d.linkUrl).toBe("/creator/earnings");
+    expect(d.linkUrl).toBe("/finances");
     expect(d.body).toContain("Acme");
   });
 
@@ -133,7 +133,7 @@ describe("notifyPayoutConfirmed", () => {
     expect(d.type).toBe("PAYOUT_CONFIRMED");
     expect(d.title).toBe("Payout delivered");
     expect(d.body).toContain("has been delivered");
-    expect(d.linkUrl).toBe("/creator/earnings");
+    expect(d.linkUrl).toBe("/finances");
   });
 });
 

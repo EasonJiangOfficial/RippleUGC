@@ -72,16 +72,26 @@ export const POST = routeHandler(
       );
     }
 
-    const [creator, leads] = await Promise.all([
+    const orgIds = access.orgs.map((o) => o.id);
+    const [creator, leads, orgAccounts] = await Promise.all([
       prisma.user.findUnique({ where: { id: userId! }, select: { name: true } }),
       prisma.brandTeamMember.findMany({
         where: {
-          brandId: { in: access.orgs.map((o) => o.id) },
+          brandId: { in: orgIds },
           role: { in: [...CAN_ASSIGN_ROLES] },
         },
         select: { userId: true, brandId: true },
       }),
+      // The Team page exists TWICE, once per lens, and there is no `/team`.
+      // Which one this org's leadership actually has decides the link.
+      prisma.user.findMany({
+        where: { id: { in: orgIds } },
+        select: { id: true, isCoachingAccount: true },
+      }),
     ]);
+    const coachingOrgIds = new Set(
+      orgAccounts.filter((o) => o.isCoachingAccount).map((o) => o.id),
+    );
 
     const name = creator?.name?.trim() || "A creator";
     // The org ACCOUNT is always told, not only its team rows: a small community
@@ -97,7 +107,7 @@ export const POST = routeHandler(
         type: "EDITOR_ASSIGNMENT_REQUESTED",
         title: "A creator is waiting for an editor",
         body: `${name} asked to be assigned an editor so they can send clips for editing.`,
-        linkUrl: "/team",
+        linkUrl: coachingOrgIds.has(brandId) ? "/community/team" : "/brand/team",
         dedupeKey: `editor-request:${userId}:${brandId}:${day}`,
       });
     }

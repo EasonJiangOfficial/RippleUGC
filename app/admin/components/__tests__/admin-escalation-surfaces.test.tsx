@@ -127,16 +127,15 @@ describe("H3 — the Manage tab stops offering what it cannot do", () => {
     expect(screen.queryByTestId("create-account-row")).toBeNull();
   });
 
-  it("explains the empty directory instead of rendering blank space", () => {
-    renderManage({ canCreateOrg: false, directoryBlocked: true });
-    expect(screen.getByTestId("admin-manage-directory-blocked")).toBeTruthy();
-  });
+  // The "explain the empty directory" card this lane added was deleted at
+  // integration: GET /api/admin is now `requireAdminAny(["page:stats",
+  // "page:manage"])`, so a `page:manage` admin really does get the brand and
+  // creator lists and there is no empty directory left to explain. Keeping the
+  // card would have shown a permission apology to an admin who has the data.
+  // The money fields in that response are gated on `page:stats` instead.
 
-  it("is unchanged for a full admin (both props default open/quiet)", () => {
+  it("is unchanged for a full admin (the create cards default open)", () => {
     renderManage();
     expect(screen.getByTestId("create-account-row")).toBeTruthy();
-    // stats is null here only because it has not loaded yet — a full admin must
-    // never be told they lack permission during that first paint.
-    expect(screen.queryByTestId("admin-manage-directory-blocked")).toBeNull();
   });
 });

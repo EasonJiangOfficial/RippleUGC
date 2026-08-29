@@ -215,28 +215,20 @@ const UNRESOLVABLE_EXPRESSIONS = [
 ];
 
 /**
- * ⛔ DEAD LINKS THIS LANE WAS NOT ALLOWED TO TOUCH — a debt list, not a
- * pardon. Each entry is a REAL 404 that still ships. They are listed here
- * only so the guard can go green on the links it did fix while every NEW dead
- * link still fails, and a test below asserts each one is still dead, so the
- * entry must be DELETED the moment someone repoints it.
+ * ⛔ DEAD LINKS NOT YET REPOINTED — a debt list, not a pardon. Each entry is a
+ * REAL 404 that still ships. They are listed here only so the guard can go
+ * green on the links that ARE fixed while every NEW dead link still fails, and
+ * a test below asserts each one is still dead, so the entry must be DELETED
+ * the moment someone repoints it.
  *
- * `app/api/creator/editing-queue/request-editor/route.ts:100 → "/team"`
- *   There is no `/team` route. The team page exists twice, once per audience:
- *   `/brand/team` and `/community/team`. Owned by another lane.
- *
- * `lib/notification-service.ts:214,241 → "/creator/earnings"`
- *   The `params.linkUrl ?? "/creator/earnings"` DEFAULT of `notifyPayoutSent`
- *   and `notifyPayoutConfirmed` — the root cause of this whole class. LATENT,
- *   not live: nothing outside the tests calls either helper today, so no user
- *   has hit it. It should become `/finances` like the seventeen call sites
- *   already have. Owned by another lane.
+ * EMPTY as of 2026-08-28 — the three entries this list shipped with were all
+ * repointed at integration:
+ *   - `request-editor/route.ts → "/team"` now picks `/community/team` or
+ *     `/brand/team` from the org account's own lens.
+ *   - `notification-service.ts` `notifyPayoutSent` / `notifyPayoutConfirmed`
+ *     now default to `/finances`, the root-cause fix for this whole class.
  */
-const KNOWN_DEAD_OUTSIDE_THIS_LANE = [
-  "app/api/creator/editing-queue/request-editor/route.ts:100 → /team",
-  "lib/notification-service.ts:214 → /creator/earnings",
-  "lib/notification-service.ts:241 → /creator/earnings",
-];
+const KNOWN_DEAD_OUTSIDE_THIS_LANE: string[] = [];
 
 describe("notification linkUrl → real app-router route", () => {
   it("finds the app router's routes and the notification writers", () => {

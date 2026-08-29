@@ -243,9 +243,16 @@ export default function AdminPage() {
   const canSettings = can("page:settings") || can("page:creator-roadmap");
   const canManage = can("page:manage");
 
+  // `GET /api/admin` is `requireAdminAny(["page:stats", "page:manage"])`: the
+  // Manage tab's brand and creator lists ride in the same response as the Stats
+  // tiles (the money fields inside it are gated on `page:stats` server-side).
+  // Gating the fetch on `page:stats` alone left a Support admin's Manage tab
+  // permanently empty — it never asked for its own data.
+  const canLoadStats = canStats || canManage;
+
   useEffect(() => {
-    if (canStats) loadStats();
-  }, [canStats, loadStats]);
+    if (canLoadStats) loadStats();
+  }, [canLoadStats, loadStats]);
 
   useEffect(() => {
     if (canSettings) loadSettings();
@@ -820,10 +827,8 @@ export default function AdminPage() {
               onSetTrialDays={handleSetTrialDays}
               onCreateBrand={handleCreateBrand}
               onLoadStats={loadStats}
-              // The Create cards POST to a `manage.destructive` route, and every
-              // list on the tab comes from the `page:stats`-gated GET /api/admin.
+              // The Create cards POST to a `manage.destructive` route.
               canCreateOrg={can("manage.destructive")}
-              directoryBlocked={!canStats}
             />
           ) : effectiveTab === "stats" ? (
             <AdminStatsTab

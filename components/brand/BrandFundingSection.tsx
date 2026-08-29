@@ -12,8 +12,8 @@
  *     also carries a Stripe row (owner request 2026-07-23 — a WISE-routed brand had
  *     NO reachable path to the Stripe/bank funding card at all); clicking its
  *     Connect/Manage action calls `onManageStripe`, and `showStripeConnect` reveals
- *     the real ConnectBankCard alongside it — the mirror of the showWiseConnect
- *     reachability fix below, for the opposite direction.
+ *     the real ConnectBankCard alongside it — the mirror, for the opposite
+ *     direction, of the unconditional Wise card described below.
  *   - chosen method STRIPE_CONNECT (or unset): keep the original probe behaviour —
  *     flag ON (200) → the real Stripe ConnectBankCard (ACH bank connect + mandate),
  *     ALWAYS with the Wise/PayPal PaymentIntegrationsCard beneath it;
@@ -49,17 +49,10 @@ interface BrandFundingSectionProps {
    */
   payoutMethod?: "STRIPE_CONNECT" | "WISE";
   /**
-   * VESTIGIAL — accepted and ignored. The Wise/PayPal integrations card is now
-   * rendered unconditionally alongside the bank card, because the chip that used
-   * to flip this no longer exists on any rendered surface (see the file header).
-   * Kept only so existing callers/tests still typecheck; safe to delete once they
-   * stop passing it.
-   */
-  showWiseConnect?: boolean;
-  /**
    * Reveal the real Stripe ConnectBankCard alongside the Wise/PayPal
-   * integrations card for a WISE-routed brand — the mirror of
-   * `showWiseConnect` for the opposite rail. Fixes the same class of
+   * integrations card for a WISE-routed brand — the mirror, for the opposite
+   * rail, of the now-unconditional Wise card (see the file header). Fixes the
+   * same class of
    * reachability gap: a WISE-selected brand's PaymentIntegrationsCard shows a
    * Stripe row (owner request 2026-07-23), but with this false the card it
    * points at isn't mounted yet. The payments page flips this on when the

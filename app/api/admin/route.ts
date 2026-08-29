@@ -14,7 +14,7 @@ import {
 } from "@/lib/trial-gate";
 import { toNum } from "@/lib/money";
 import { startOfDay, subDays } from "date-fns";
-import { requireAdmin, callerAdminGrants } from "@/lib/admin-auth";
+import { requireAdmin, requireAdminAny, callerAdminGrants } from "@/lib/admin-auth";
 import {
   ADMIN_OVERRIDE_SUBSCRIPTION_ID,
   cancelStripeSubscription,
@@ -91,7 +91,20 @@ function mapUserRow(
 // ─── GET — return stats ──────────────────────────────────────────────────────
 
 export async function GET(_req: NextRequest) {
-  const { error } = await requireAdmin("page:stats");
+  /**
+   * ═══ TWO TABS READ THIS ONE HANDLER ════════════════════════════════════
+   * The Stats tab wants the revenue tiles; the Manage tab wants
+   * `posts.allUsers` and `brands.brandList`. Gating the whole route on
+   * `page:stats` alone meant a `page:manage`-only admin (the built-in Support
+   * preset) 403'd here and got a Manage tab with NO brand list and NO creator
+   * list — the same "read by two different tabs" case `requireAdminAny` was
+   * written for.
+   *
+   * Widening the door means narrowing the room: the money fields below are
+   * now gated on `page:stats` the way `allUsers` is already gated on
+   * `page:manage`, so neither grant leaks the other's data.
+   */
+  const { error } = await requireAdminAny(["page:stats", "page:manage"]);
   if (error) return error;
 
   /**
@@ -110,6 +123,15 @@ export async function GET(_req: NextRequest) {
    */
   const callerGrants = await callerAdminGrants();
   const canSeeAllUsers = callerGrants === null || callerGrants.includes("page:manage");
+  /**
+   * The mirror of `canSeeAllUsers`, for the same reason. `page:stats` is
+   * flagged sensitive in the surface registry precisely because it is the
+   * revenue dashboard, so a `page:manage`-only admin must not read MRR or
+   * payment volume off this response. Same discipline as above: the keys stay
+   * present and zeroed, so the shape never changes and no client branches on
+   * their absence.
+   */
+  const canSeeMoney = callerGrants === null || callerGrants.includes("page:stats");
 
   const now = new Date();
   const oneDayAgo = subDays(now, 1);
@@ -471,19 +493,19 @@ export async function GET(_req: NextRequest) {
       failed: failedSessions,
     },
     revenue: {
-      activeSubscriptions,
-      mrr,
+      activeSubscriptions: canSeeMoney ? activeSubscriptions : 0,
+      mrr: canSeeMoney ? mrr : 0,
       /** Subscribers inside `mrr` priced from LIST PRICE because their real
        *  amount is unknown (no recorded amount + missing/RETIRED price id). */
-      mrrEstimatedSubscribers,
+      mrrEstimatedSubscribers: canSeeMoney ? mrrEstimatedSubscribers : 0,
       /** How many dollars of `mrr` those estimated subscribers contribute. */
-      mrrEstimatedAmount,
+      mrrEstimatedAmount: canSeeMoney ? mrrEstimatedAmount : 0,
       /** Subscribers inside `mrr` priced at the PRE-V2 LEGACY plan price
        *  (lib/pricing-legacy.ts) — a known cohort figure, not a guess, and
        *  today that is expected to be nearly every paying Pro/Max account. */
-      mrrLegacySubscribers,
+      mrrLegacySubscribers: canSeeMoney ? mrrLegacySubscribers : 0,
       /** How many dollars of `mrr` those legacy subscribers contribute. */
-      mrrLegacyAmount,
+      mrrLegacyAmount: canSeeMoney ? mrrLegacyAmount : 0,
     },
     brands: {
       total: totalBrands,
@@ -505,8 +527,8 @@ export async function GET(_req: NextRequest) {
         total: totalPayments,
         sent: sentPayments,
         pending: pendingPayments,
-        totalVolume: toNum(totalPaymentVolume._sum.amount),
-        sentVolume: toNum(sentPaymentVolume._sum.amount),
+        totalVolume: canSeeMoney ? toNum(totalPaymentVolume._sum.amount) : 0,
+        sentVolume: canSeeMoney ? toNum(sentPaymentVolume._sum.amount) : 0,
       },
     },
   });

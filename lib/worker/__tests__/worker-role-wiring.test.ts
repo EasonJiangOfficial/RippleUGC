@@ -101,7 +101,7 @@ function extractWorkerSites(): WorkerSite[] {
 describe("worker/index.ts — new Worker( sites are gated per ROLE_QUEUES", () => {
   const sites = extractWorkerSites();
 
-  it("finds exactly 6 new Worker( construction sites — pinned; update ONLY when a queue is added to/removed from ROLE_QUEUES (and update ROLE_QUEUES + this count together)", () => {
+  it("finds exactly 7 new Worker( construction sites — pinned; update ONLY when a queue is added to/removed from ROLE_QUEUES (and update ROLE_QUEUES + this count together)", () => {
     // Cross-check: every non-comment line mentioning `new Worker` must have
     // been parsed as a site above. If this ever diverges from sites.length,
     // the regex failed to parse a real construction site — that is a defect
@@ -110,7 +110,11 @@ describe("worker/index.ts — new Worker( sites are gated per ROLE_QUEUES", () =
       (l) => /new Worker\b/.test(l) && !l.trim().startsWith("//"),
     );
     expect(rawLines.length).toBe(sites.length);
-    expect(sites.length).toBe(6);
+    // 6 -> 7 (2026-08-28): the "discord-trend-drop" Worker was registered. The
+    // queue and all of its producers had shipped, but nothing consumed it.
+    // discord-trend-drop was already owned by housekeeping in ROLE_QUEUES, so
+    // no roles.ts change is needed.
+    expect(sites.length).toBe(7);
   });
 
   it("every site resolved a queue name (parse sanity)", () => {

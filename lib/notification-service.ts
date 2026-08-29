@@ -211,7 +211,7 @@ export async function notifyPayoutSent(
   const brand = params.brandName ?? "the brand";
   const title = "Payout on the way";
   const body = `Your payout of ${formatAmount(params.amount, params.currency ?? "USD")} from ${brand} is on the way!`;
-  const linkUrl = params.linkUrl ?? "/creator/earnings";
+  const linkUrl = params.linkUrl ?? "/finances";
   const inbox = await createInAppNotification({
     userId: params.userId, type: "PAYOUT_SENT", title, body, linkUrl,
   });
@@ -238,7 +238,7 @@ export async function notifyPayoutConfirmed(
   const brand = params.brandName ?? "the brand";
   const title = "Payout delivered";
   const body = `Your payout of ${formatAmount(params.amount, params.currency ?? "USD")} from ${brand} has been delivered.`;
-  const linkUrl = params.linkUrl ?? "/creator/earnings";
+  const linkUrl = params.linkUrl ?? "/finances";
   const inbox = await createInAppNotification({
     userId: params.userId, type: "PAYOUT_CONFIRMED", title, body, linkUrl,
   });
