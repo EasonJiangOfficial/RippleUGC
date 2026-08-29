@@ -391,32 +391,60 @@ export async function reconcilePfmAccounts(args: {
   // is simply not theirs to make. Fails closed to NORMAL on a bad read, like
   // every other consumer of this predicate.
   //
-  // ⚠️ PASSES `null` — STILL REFUSES ON A BOOSTED DEAL, AND THIS IS THE ONE
-  // CREATOR CONNECT PATH THE 2026-08-29 NARROWING DID **NOT** REACH. Every
-  // account this function binds is a Post-for-Me OAuth account and therefore
-  // API-rail by construction, so the right answer here is "allowed" — but the
-  // question is asked ONCE, up front, before PFM's list has even been fetched,
-  // so there is no account id to prove it with yet. Passing `null` keeps
-  // EXACTLY today's behaviour (refuse) rather than guessing in the permissive
-  // direction on a money-adjacent path.
+  // ⚠️ ASKED PER ACCOUNT, INSIDE THE LOOP — NOT ONCE UP FRONT (2026-08-29).
+  // It used to be one call here, passing `null` for the account id, which the
+  // guard reads as "unproven ⇒ refuse". That was correct while a boosted deal
+  // had exactly ONE account set; it is wrong now that it carries two. The
+  // owner's ask (*"for normal api posting they have to connect their accounts
+  // again through api, there would be 2 sets of accounts for a ugc deal"*)
+  // makes THIS the main path for the second set — every account reconciled
+  // here is a Post-for-Me OAuth account — so a blanket refusal locked real
+  // users out of the feature.
   //
-  // THE FIX, for whoever picks this up: move this call down into the per-
-  // account attach branch (~line 527, `if (canAttach && attachCampaignId)`)
-  // where `existing?.id` is known, and treat `!existing` — a brand-new row
-  // upserted straight from PFM's OAuth list — as API-rail without a read. Do
-  // NOT add a "caller proves the rail" waiver argument to the guard; that is
-  // the second door this repo keeps paying for.
-  const boostedRefusal = await refuseAdminControlledCampaignWrite(
-    [args.attachCampaignId],
-    null,
-  );
-  if (boostedRefusal) {
-    console.log(
-      `[pfm-reconcile] not attaching to campaign ${boostedRefusal.campaignId} for ` +
-        `user ${userId}: it is admin-controlled (boosted). Syncing accounts only.`,
+  // The guard cannot be asked before PFM's list is fetched, because up there
+  // no account id exists to prove the rail with. So the question moved down to
+  // `mayMoveAccount` below, which is called once the row under consideration
+  // is known. No waiver argument was added to the guard: it still derives the
+  // answer itself, from the token it reads itself. See
+  // `lib/connected-account/campaign-bind-guard.ts`.
+  const requestedCampaignId = args.attachCampaignId;
+
+  /**
+   * May a creator-initiated PFM reconcile write `campaignId` on this row?
+   *
+   * `account === null` means PFM is about to CREATE the row, and that answer is
+   * "yes" without a read: a token-less `provider: "PARTNER"` handle is minted
+   * only by `upsertPartnerHandleAccount` in
+   * `lib/connected-account/admin-connect.ts` (`accessToken: ""`,
+   * `platformUserId: "partner:<handle>"`), never by this function — the upsert
+   * below always writes `encrypt("pfm:<id>")`, which is never empty, and a
+   * provider from `assignedProvider`, which throws on "PARTNER". So a
+   * brand-new PFM row is API-rail by construction, exactly as
+   * `resolveCreatorCampaignBinding` argues for the three OAuth callbacks.
+   *
+   * ⚠️ IT IS ALSO ASKED BEFORE A DETACH. A detach is a write: the
+   * just-connected branch below EVICTS whatever account holds the campaign's
+   * platform slot, and on a boosted deal that holder may be the partner's
+   * handle. Both ends of the move go in, per the guard's own contract.
+   */
+  async function mayMoveAccount(
+    campaignIds: ReadonlyArray<string | null>,
+    account: { id: string; campaignId: string | null } | null,
+  ): Promise<boolean> {
+    if (!account) return true;
+    const refusal = await refuseAdminControlledCampaignWrite(
+      [...campaignIds, account.campaignId],
+      account.id,
     );
+    if (!refusal) return true;
+    console.log(
+      `[pfm-reconcile] not moving account ${account.id} on campaign ` +
+        `${refusal.campaignId} for user ${userId}: the campaign is ` +
+        `admin-controlled (boosted) and the account is partner-managed. ` +
+        `Syncing accounts only.`,
+    );
+    return false;
   }
-  const attachCampaignId = boostedRefusal ? null : args.attachCampaignId;
 
   const apiKey = process.env.POST_FOR_ME_API_KEY;
   if (!apiKey) {
@@ -519,9 +547,20 @@ export async function reconcilePfmAccounts(args: {
     // Passive reconcile (connectedPlatform == null) attaches nothing, exactly
     // as the dedicated passive path always did.
     let canAttach =
-      attachCampaignId !== null &&
+      requestedCampaignId !== null &&
       connectedPlatform != null &&
       platform === connectedPlatform;
+
+    // ─── THE BOOSTED INVARIANT, NOW ASKED WITH THE ROW IN HAND ────────────
+    // Only reached when this account is actually a candidate to be bound, so
+    // a passive reconcile and every off-platform account still cost nothing —
+    // and a brand-new row (`existing == null`) costs nothing either, because
+    // `mayMoveAccount` answers it without a read. See its docblock.
+    const attachCampaignId =
+      canAttach && !(await mayMoveAccount([requestedCampaignId], existing))
+        ? null
+        : requestedCampaignId;
+    canAttach = canAttach && attachCampaignId !== null;
     // A NEWLY-connected account on the just-connected platform is the one the
     // user explicitly chose in PFM's chooser for THIS campaign — it must win
     // the slot over any older account already bound there.
@@ -549,10 +588,19 @@ export async function reconcilePfmAccounts(args: {
           disconnectedAt: null,
           ...(existing?.id ? { NOT: { id: existing.id } } : {}),
         },
-        select: { id: true },
+        // `campaignId` is here only so the bind guard sees both ends of the
+        // eviction; it is `attachCampaignId` by the where-clause above.
+        select: { id: true, campaignId: true },
       });
       if (conflict) {
-        if (isJustConnected) {
+        if (isJustConnected && !(await mayMoveAccount([attachCampaignId], conflict))) {
+          // ⛔ THE SLOT IS HELD BY THE PARTNER'S HANDLE ON A BOOSTED DEAL.
+          // Evicting it is the detach this guard exists to stop — a creator's
+          // stray reconnect must never unbind the account an admin set. The
+          // just-connected account does NOT take the slot either; it upserts
+          // orphaned, exactly like any other account that loses a conflict.
+          canAttach = false;
+        } else if (isJustConnected) {
           // Move the previously-bound account off this campaign so the
           // just-connected pick takes the slot (it stays connected, just
           // orphaned for reassignment).
