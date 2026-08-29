@@ -33,7 +33,7 @@
  *
  * PRISMA + FETCH, NO next/*: importable by the app and the Railway worker.
  */
-import { discordCommunityInviteUrl } from "./community-config";
+import { discordEditorInviteUrl } from "./community-config";
 import {
   checkDiscordMembershipForUser,
   type MembershipCheck,
@@ -47,7 +47,16 @@ export interface EditorPayoutDiscordGate {
   readonly reason: MembershipReason;
   /** One honest sentence, safe to render straight to the editor. */
   readonly message: string;
-  /** Always present, so the surface can keep a "Join the Discord" link. */
+  /**
+   * Always present, so the surface can keep a "Join the Discord" link.
+   *
+   * ⚠️ THE **EDITOR** INVITE, not the community one. This gate's audience is
+   * exactly one kind of person — an editor — so the link is chosen here, once,
+   * rather than by each surface. The community invite grants UGC Creator on
+   * join; sending an editor through it lands them with the wrong role until the
+   * provisioning sweep corrects it, and never at all if they do not link
+   * Discord. See `discordEditorInviteUrl` in ./community-config.
+   */
   readonly joinUrl: string;
   readonly actionLabel: string;
   /**
@@ -132,7 +141,7 @@ export function toEditorPayoutGate(check: MembershipCheck): EditorPayoutDiscordG
     allowed: check.member === true && check.reason === "member",
     reason: check.reason,
     message: copy.message,
-    joinUrl: discordCommunityInviteUrl(),
+    joinUrl: discordEditorInviteUrl(),
     actionLabel: copy.actionLabel,
     userActionable: copy.userActionable,
   };

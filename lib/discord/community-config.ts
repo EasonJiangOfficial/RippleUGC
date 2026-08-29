@@ -427,6 +427,31 @@ export function discordCommunityInviteUrl(): string {
 }
 
 /**
+ * ─── THE EDITOR INVITE — A DIFFERENT LINK BECAUSE IT GRANTS A DIFFERENT ROLE ─
+ *
+ * `DEFAULT_DISCORD_COMMUNITY_INVITE_URL` is not role-neutral: that invite
+ * grants **UGC Creator** on join. Sending an editor through it made every
+ * editor land in the guild as a creator, and only the provisioning sweep
+ * corrected them ~10 minutes later — and only if they had linked Discord at
+ * all. Someone who joined and never linked kept the wrong role forever.
+ *
+ * This invite grants **Editor** (role id `1537693562404208671`, the same id
+ * production sets as `DISCORD_EDITOR_ROLE_ID`, so the invite and the bot's
+ * reconciler agree rather than fight). Verified against Discord: RippleUGC,
+ * never expires.
+ *
+ * ⚠️ Same rotation rule as the community invite: the constant is a FALLBACK,
+ * and `DISCORD_EDITOR_INVITE_URL` is the knob. Rotating the env var is an env
+ * change; rotating the constant is a deploy.
+ */
+export const DEFAULT_DISCORD_EDITOR_INVITE_URL = "https://discord.gg/pTyZQC4uHK";
+
+/** The invite link shown to an EDITOR. Grants the Editor role on join. */
+export function discordEditorInviteUrl(): string {
+  return readTrimmed("DISCORD_EDITOR_INVITE_URL") ?? DEFAULT_DISCORD_EDITOR_INVITE_URL;
+}
+
+/**
  * ─── The OWNER-ONLY alert channel (owner 2026-08-14) ───────────────────────
  *
  * Owner, verbatim: *"when the editor hits the request button it should ping me

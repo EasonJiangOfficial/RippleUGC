@@ -171,6 +171,33 @@ export interface RequireEditorOptions {
  *
  * Fail-closed: a transient DB error resolving the membership surfaces as 403.
  */
+/**
+ * "IS THIS ACCOUNT AN EDITOR?" — the audience question, without the 401/403.
+ *
+ * `requireEditor` is the gate: it resolves seats, students, previews and
+ * impersonation, and answers with a `NextResponse` when the answer is no. A
+ * surface that only wants to know WHICH AUDIENCE it is rendering for cannot
+ * use it — a shared page like `/support` is legitimately reached by both a
+ * creator and an editor, and neither is an error.
+ *
+ * So this is the same predicate and nothing else: an editor is a
+ * `BrandTeamMember` whose role is in `EDITOR_STAFF_ROLES`, read from the DB
+ * (the JWT snapshot may be stale — same reason `requireEditor` re-reads it).
+ * It deliberately ignores preview/"view as", which change whose WORKSPACE you
+ * see, not which Discord invite is correct for the person clicking.
+ *
+ * FAILS CLOSED to `false`: a DB blip must not upgrade a creator's invite.
+ */
+export async function userHoldsEditorSeat(userId: string): Promise<boolean> {
+  const seat = await prisma.brandTeamMember
+    .findFirst({
+      where: { userId, role: { in: [...EDITOR_STAFF_ROLES] } },
+      select: { id: true },
+    })
+    .catch(() => null);
+  return seat !== null;
+}
+
 export async function requireEditor(
   options?: RequireEditorOptions,
 ): Promise<EditorSessionResult> {

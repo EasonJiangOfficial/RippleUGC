@@ -26,6 +26,13 @@
  * this file is exactly the bug community-config.ts spent a docblock on: the
  * previous invite was dead for weeks and every new creator hit it.
  *
+ * ⚠️ AND WHICH INVITE IS THE CALLER'S CALL. `/support` is reached by creators
+ * AND by editors, and the two invites grant DIFFERENT ROLES on join. This
+ * module cannot tell them apart — it is pure and takes no session — so it does
+ * not try: the caller resolves the audience server-side and passes the link.
+ * The default keeps the community invite, so every existing caller is
+ * unchanged.
+ *
  * PURE + PRISMA-FREE: state comes in as a plain object so every branch is
  * asserted directly (`lib/discord/__tests__/support-link.test.ts`).
  */
@@ -68,8 +75,9 @@ export function discordChannelUrl(guildId: string, channelId: string): string {
 
 export function resolveSupportDestination(
   state: SupportDiscordState,
+  inviteUrl: string = discordCommunityInviteUrl(),
 ): SupportDestination {
-  const invite = discordCommunityInviteUrl();
+  const invite = inviteUrl;
 
   // ONE BUTTON PER STATE — these are sequential steps, not a choice.
   //

@@ -62,6 +62,11 @@ import {
   type SupportAction,
   type SupportDiscordState,
 } from "@/lib/discord/support-link";
+import {
+  discordCommunityInviteUrl,
+  discordEditorInviteUrl,
+} from "@/lib/discord/community-config";
+import { userHoldsEditorSeat } from "@/lib/editor/auth";
 
 export const metadata: Metadata = {
   title: "Support",
@@ -117,6 +122,28 @@ async function loadDiscordState(): Promise<SupportDiscordState> {
   }
 }
 
+/**
+ * WHICH INVITE THIS VIEWER GETS — resolved by AUDIENCE, not by page.
+ *
+ * `/support` is one page reached by creators and editors alike, and the two
+ * Discord invites grant DIFFERENT ROLES on join (community → UGC Creator,
+ * editor → Editor). `resolveSupportDestination` is pure and takes no session,
+ * so the choice is made here and handed to it.
+ *
+ * `userHoldsEditorSeat` is the same predicate `requireEditor` uses — a
+ * `BrandTeamMember` with an editor role, NOT a global account role — so this
+ * can never disagree with the gate. A signed-out viewer, or any failure, gets
+ * the community invite: that is the status quo and the safe default.
+ */
+async function loadInviteUrl(): Promise<string> {
+  const session = await getServerSession(authOptions);
+  const userId = (session?.user as { id?: string } | undefined)?.id ?? null;
+  if (userId === null) return discordCommunityInviteUrl();
+  return (await userHoldsEditorSeat(userId))
+    ? discordEditorInviteUrl()
+    : discordCommunityInviteUrl();
+}
+
 const PRIMARY_ACTION_CLASS =
   "glass-button-primary inline-flex h-9 items-center justify-center gap-2 px-4 text-control font-semibold";
 const SECONDARY_ACTION_CLASS =
@@ -147,7 +174,11 @@ function ActionLink({
 }
 
 export default async function SupportPage() {
-  const destination = resolveSupportDestination(await loadDiscordState());
+  const [state, inviteUrl] = await Promise.all([
+    loadDiscordState(),
+    loadInviteUrl(),
+  ]);
+  const destination = resolveSupportDestination(state, inviteUrl);
   const sections = buildSupportFaqs();
 
   return (
