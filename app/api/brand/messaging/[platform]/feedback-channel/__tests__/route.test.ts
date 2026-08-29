@@ -9,6 +9,11 @@
  *    connected → current value.
  *  - PUT: persists { channelId, channelName }; null turns the feature off
  *    (and clears the stale name); invalid bodies 400; not connected 404.
+ *  - CROSS-TENANT WRITE: a channel snowflake from a FOREIGN guild/workspace is
+ *    refused before it is persisted. The Discord bot token on every row is the
+ *    same shared bot, so a row-scoped lookup alone would let a brand aim the
+ *    official bot at another tenant's channel. Fails closed on an unverifiable
+ *    channel list and on a half-connected row.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
@@ -24,9 +29,35 @@ const mockPrisma = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
+// The channel guard is exercised for real — only the provider HTTP calls and
+// the token decrypt are stubbed, so a test that persists a foreign channel id
+// really would have to get past the guard.
+const mockDiscordFetchChannels = vi.hoisted(() => vi.fn());
+const mockSlackFetchChannels = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/messaging/discord", () => ({
+  fetchChannels: (...args: unknown[]) => mockDiscordFetchChannels(...args),
+}));
+vi.mock("@/lib/messaging/slack", () => ({
+  fetchChannels: (...args: unknown[]) => mockSlackFetchChannels(...args),
+}));
+vi.mock("@/lib/encrypt", () => ({
+  decrypt: (v: string) => `dec(${v})`,
+  encrypt: (v: string) => `enc(${v})`,
+}));
+
 import { GET, PUT } from "@/app/api/brand/messaging/[platform]/feedback-channel/route";
 
 const BRAND = "brand-1";
+
+/** The brand's OWN connection row: its guild only contains `chan-9`. */
+const OWN_CONNECTION = {
+  id: "cm-1",
+  feedbackChannelId: null,
+  feedbackChannelName: null,
+  guildId: "guild-own",
+  botAccessToken: "cipher-bot",
+  slackBotToken: "cipher-slack",
+} as const;
 
 /** Owning brand user fixtures for the setup MAX+ gate (EFFECTIVE_PLAN_SELECT). */
 const PLAN_USER = {
@@ -55,12 +86,11 @@ function getReq() {
 beforeEach(() => {
   vi.clearAllMocks();
   mockRequireBrandSession.mockResolvedValue({ brandId: BRAND, error: null });
-  mockPrisma.campaignMessaging.findFirst.mockResolvedValue({
-    id: "cm-1",
-    feedbackChannelId: null,
-    feedbackChannelName: null,
-  });
+  mockPrisma.campaignMessaging.findFirst.mockResolvedValue({ ...OWN_CONNECTION });
   mockPrisma.campaignMessaging.update.mockResolvedValue({});
+  // The brand's own workspace holds exactly these channels.
+  mockDiscordFetchChannels.mockResolvedValue([{ id: "chan-9", name: "feedback" }]);
+  mockSlackFetchChannels.mockResolvedValue([{ id: "C123", name: "feedback" }]);
   // Default owning brand user is MAX so the existing "set channel" paths pass
   // the plan gate; the plan-gate suite overrides this per-case.
   mockPrisma.user.findUnique.mockResolvedValue({ ...PLAN_USER.MAX });
@@ -79,7 +109,14 @@ describe("feedback-channel · authz", () => {
     await GET(getReq(), ctx());
     expect(mockPrisma.campaignMessaging.findFirst).toHaveBeenCalledWith({
       where: { platform: "DISCORD", campaign: { brandId: BRAND, userId: BRAND } },
-      select: { id: true, feedbackChannelId: true, feedbackChannelName: true },
+      select: {
+        id: true,
+        feedbackChannelId: true,
+        feedbackChannelName: true,
+        guildId: true,
+        botAccessToken: true,
+        slackBotToken: true,
+      },
     });
   });
 
@@ -181,6 +218,67 @@ describe("feedback-channel · PUT", () => {
     const res = await PUT(putReq({ channelId: "chan-9" }), ctx());
     expect(res.status).toBe(404);
     expect(mockPrisma.campaignMessaging.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("feedback-channel · cross-tenant channel guard", () => {
+  const VICTIM_CHANNEL = "987654321098765432"; // a channel in ANOTHER org's guild
+
+  it("ATTACK: a MAX brand cannot aim the shared bot at a channel in another tenant's guild", async () => {
+    // The attacker's own guild holds only chan-9. The victim snowflake is one
+    // the SHARED Ripple bot can reach, but not through this connection.
+    const res = await PUT(
+      putReq({ channelId: VICTIM_CHANNEL, channelName: "general" }),
+      ctx(),
+    );
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/not in this workspace/i);
+    // The whole point: nothing is persisted, so lib/messaging/feedback.ts can
+    // never later send to it.
+    expect(mockPrisma.campaignMessaging.update).not.toHaveBeenCalled();
+  });
+
+  it("ATTACK (slack): a channel outside the connected workspace is refused", async () => {
+    const res = await PUT(putReq({ channelId: "C_FOREIGN" }), ctx("slack"));
+    expect(res.status).toBe(400);
+    expect(mockPrisma.campaignMessaging.update).not.toHaveBeenCalled();
+  });
+
+  it("validates against THIS connection's own guild, using its own bot token", async () => {
+    await PUT(putReq({ channelId: "chan-9" }), ctx());
+    expect(mockDiscordFetchChannels).toHaveBeenCalledWith(
+      "dec(cipher-bot)",
+      "guild-own",
+    );
+    expect(mockSlackFetchChannels).not.toHaveBeenCalled();
+  });
+
+  it("fails CLOSED when the channel list cannot be read (502, nothing written)", async () => {
+    mockDiscordFetchChannels.mockRejectedValue(new Error("discord 500"));
+    const res = await PUT(putReq({ channelId: "chan-9" }), ctx());
+    expect(res.status).toBe(502);
+    expect(mockPrisma.campaignMessaging.update).not.toHaveBeenCalled();
+  });
+
+  it("fails CLOSED on a half-connected row (no guild id / no bot token)", async () => {
+    mockPrisma.campaignMessaging.findFirst.mockResolvedValue({
+      ...OWN_CONNECTION,
+      guildId: null,
+    });
+    const res = await PUT(putReq({ channelId: "chan-9" }), ctx());
+    expect(res.status).toBe(400);
+    expect(mockDiscordFetchChannels).not.toHaveBeenCalled();
+    expect(mockPrisma.campaignMessaging.update).not.toHaveBeenCalled();
+  });
+
+  it("turning the feature OFF never needs the channel list (no guard call)", async () => {
+    const res = await PUT(putReq({ channelId: null }), ctx());
+    expect(res.status).toBe(200);
+    expect(mockDiscordFetchChannels).not.toHaveBeenCalled();
+    expect(mockPrisma.campaignMessaging.update).toHaveBeenCalledWith({
+      where: { id: "cm-1" },
+      data: { feedbackChannelId: null, feedbackChannelName: null },
+    });
   });
 });
 
