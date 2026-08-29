@@ -12,6 +12,7 @@ import { requireOrgLeader } from "@/lib/community/auth";
 import { findOwnedCourse } from "@/lib/community/courses";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
+import { refuseStaffWrite } from "@/lib/org/staff-write-guard";
 import { navFeatureKeyForCourseKind } from "@/lib/community/course-kind";
 
 const patchSchema = z
@@ -26,8 +27,21 @@ async function patchHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
+  // Keep this call on ONE line and in exactly this spelling —
+  // lib/org/__tests__/staff-content-guard-parity.test.ts regex-matches
+  // `await requireOrgLeader({ allowStaff: true })` and fails on any other form.
+  const { orgId, userId, teamRole, error } = await requireOrgLeader({ allowStaff: true });
   if (error) return error;
+
+  // `allowStaff: true` above ADMITS a confined VA / EDITOR / HEAD_EDITOR seat
+  // (teamRole "STAFF"), scoped to the oldest seat it holds — for a pool editor
+  // that is the Ripple platform org that owns the training curriculum. Staff
+  // may read and ADD org content, never rewrite or destroy it; see
+  // lib/org/staff-write-guard.ts. Runs BEFORE findOwnedCourse so a staff seat
+  // cannot probe which course ids exist.
+  const staffRefusal = refuseStaffWrite(teamRole);
+  if (staffRefusal) return staffRefusal;
+
   const { id } = await params;
 
   const owned = await findOwnedCourse(orgId!, id);
@@ -59,8 +73,21 @@ async function deleteHandler(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
+  // Keep this call on ONE line and in exactly this spelling —
+  // lib/org/__tests__/staff-content-guard-parity.test.ts regex-matches
+  // `await requireOrgLeader({ allowStaff: true })` and fails on any other form.
+  const { orgId, userId, teamRole, error } = await requireOrgLeader({ allowStaff: true });
   if (error) return error;
+
+  // `allowStaff: true` above ADMITS a confined VA / EDITOR / HEAD_EDITOR seat
+  // (teamRole "STAFF"), scoped to the oldest seat it holds — for a pool editor
+  // that is the Ripple platform org that owns the training curriculum. Staff
+  // may read and ADD org content, never rewrite or destroy it; see
+  // lib/org/staff-write-guard.ts. Runs BEFORE findOwnedCourse so a staff seat
+  // cannot probe which course ids exist.
+  const staffRefusal = refuseStaffWrite(teamRole);
+  if (staffRefusal) return staffRefusal;
+
   const { id } = await params;
 
   const owned = await findOwnedCourse(orgId!, id);
