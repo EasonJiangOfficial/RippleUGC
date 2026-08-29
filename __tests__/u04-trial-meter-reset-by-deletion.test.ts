@@ -152,6 +152,15 @@ const h = vi.hoisted(() => {
           return matchWhere(t as unknown as Record<string, unknown>, rest);
         }).length;
       },
+      /**
+       * `POST /api/tutorial/cleanup` asks the same question by id instead of
+       * through the relation (it already holds the candidate post ids), so no
+       * relation resolution is needed here.
+       */
+      findMany: async ({ where }: Args) =>
+        store.targets.filter((t) =>
+          matchWhere(t as unknown as Record<string, unknown>, where),
+        ),
     },
     connectedAccount: {
       findMany: async () => [],
