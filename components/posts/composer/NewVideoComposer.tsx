@@ -231,6 +231,7 @@ import {
   DealOptionRow,
   dealEdgeStyle,
 } from "@/components/posts/composer/DealOptionRow";
+import { PlanRefusalNotice } from "@/components/plan/PlanRefusalNotice";
 import { planRefusalAction, type PlanRefusalAction } from "@/lib/plan/refusal-action";
 import type {
   EditRequestGateDto,
@@ -695,6 +696,39 @@ export function NewVideoComposer({
   // Default to tomorrow morning-ish rather than "now": a schedule time must be
   // in the future, and a pre-filled past time is a guaranteed error toast.
   const [scheduledAt, setScheduledAt] = useState(() => localDatetimeIn(60));
+
+  /**
+   * ⛳ "CREATE ON THIS DAY" ACTUALLY LANDS ON THAT DAY.
+   *
+   * `PostCalendar` has always pushed `/posts/create?scheduledAt=<iso>` from its
+   * eight click/double-click-to-create affordances, and NOTHING read the
+   * parameter — so a creator who double-clicked the 14th got a composer
+   * pre-filled with now + 60 minutes. A plausible WRONG date is worse than a
+   * blank one: it reads as answered, so nobody re-checks it, and the video
+   * publishes today instead of on the day they picked.
+   *
+   * Read from `window.location.search` in an effect rather than
+   * `useSearchParams()`: this component is rendered by a page that already owns
+   * the Suspense boundary, and an effect keeps the seed CLIENT-ONLY, so the
+   * server's `localDatetimeIn(60)` and the first client render still agree
+   * (a hydration mismatch on a `datetime-local` value is a real bug, not a
+   * warning).
+   *
+   * ⚠️ FUTURE-ONLY, and that is the whole guard. The calendar can be scrolled
+   * to any month, so "create on this day" on a PAST day would seed a time the
+   * finish check rejects — the exact "guaranteed error toast" the default
+   * above exists to avoid. A past day falls back to the default silently.
+   */
+  useEffect(() => {
+    const raw = new URLSearchParams(window.location.search).get("scheduledAt");
+    if (!raw) return;
+    const ms = new Date(raw).getTime();
+    if (!Number.isFinite(ms) || ms <= Date.now()) return;
+    setScheduledAt(localDatetimeAt(ms));
+    // Once, on mount. A later edit of the field is the creator's, and
+    // re-applying the URL would fight them.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // The id and type are kept alongside the snapshot, not thrown away: the
   // editor handoff needs `referenceVideoId` (Q12.3 makes it REQUIRED, and it is
@@ -3472,6 +3506,29 @@ export function NewVideoComposer({
 
   return (
     <div className="mx-auto w-full max-w-2xl py-4 sm:py-6">
+      {/* ⛳ THE REFUSAL THE STATE ABOVE HELD, THAT NOTHING EVER READ.
+          `setPlanRefusal` was wired into both failure paths (`ensureDraft` and
+          the finish PATCH) but the panel was never mounted, so a plan/trial or
+          accounts-gate 403 un-busied the button and changed NOTHING on screen:
+          no toast (the toast is the `else` branch), no panel, no error. The
+          creator with a campaign but no linked account — a state this file
+          documents as normal and common — pressed Schedule and watched nothing
+          happen.
+
+          Placed here, above the progress dots rather than inside a step's
+          card, for the same reason `PostPlannerTable` puts it above its
+          toolbar: a refusal is a WALL that outlives the step you were on, and
+          it must survive the `goBack` the creator reaches for next. Same
+          component, same `planRefusalAction` decision — see
+          `components/accounts/AccountsContent.tsx` for the third caller. */}
+      {planRefusal && (
+        <PlanRefusalNotice
+          testId="composer-plan-refusal"
+          title={planRefusal.message}
+          action={planRefusal.action}
+          className="mb-3"
+        />
+      )}
       {/* Progress — dots, not a wizard chrome bar. Gone once the batch has
           run: there is nothing left to walk, and a Back button that could
           re-send ten posts is a trap. */}

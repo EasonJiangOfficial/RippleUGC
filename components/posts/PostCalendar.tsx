@@ -355,24 +355,34 @@ export function PostCalendar() {
 
   // ─── Click-to-create ───────────────────────────────────────────────────
 
+  /**
+   * ⛳ ONE ROUTE FOR ALL EIGHT "create on this day" AFFORDANCES.
+   *
+   * `tab=new` is stated rather than left to the page's default. The calendar is
+   * reached at `?tab=planner`, so a bare `?scheduledAt=` used to drop the tab
+   * and rely on "unknown tab falls back to the composer" — true today, and
+   * exactly the kind of default a later change silently reverses, which would
+   * land the creator back on the list they clicked out of.
+   *
+   * `scheduledAt` is an ISO instant; `NewVideoComposer` reads it on mount and
+   * ignores a past one (see its own note).
+   */
+  const openComposerAt = (when: Date) => {
+    router.push(
+      `/posts/create?tab=new&scheduledAt=${encodeURIComponent(when.toISOString())}`,
+    );
+  };
+
   const handleCreateOnDate = (date: Date) => {
-    const scheduledAt = set(date, {
-      hours: 12,
-      minutes: 0,
-      seconds: 0,
-      milliseconds: 0,
-    }).toISOString();
-    router.push(`/posts/create?scheduledAt=${encodeURIComponent(scheduledAt)}`);
+    openComposerAt(
+      set(date, { hours: 12, minutes: 0, seconds: 0, milliseconds: 0 }),
+    );
   };
 
   const handleCreateOnHour = (date: Date, hour: number) => {
-    const scheduledAt = set(date, {
-      hours: hour,
-      minutes: 0,
-      seconds: 0,
-      milliseconds: 0,
-    }).toISOString();
-    router.push(`/posts/create?scheduledAt=${encodeURIComponent(scheduledAt)}`);
+    openComposerAt(
+      set(date, { hours: hour, minutes: 0, seconds: 0, milliseconds: 0 }),
+    );
   };
 
   // ─── Navigation ────────────────────────────────────────────────────────
