@@ -86,7 +86,18 @@ interface EditorReleaseStats {
   completions: number;
   /** releases + completions. ZERO ⇒ there is no rate, not a rate of 0%. */
   decided: number;
-  ratePct: number;
+  /**
+   * releases / decided, as a FRACTION 0..1 — the shape
+   * `buildEditorReleaseStats` actually returns (lib/alerts/editor-releases.ts).
+   *
+   * ⚠️ This field was typed `ratePct` here and read as one, but the server has
+   * always sent `rate`. TypeScript could not catch it: the payload arrives as
+   * JSON through a hand-written interface, so the wrong name type-checked
+   * cleanly and rendered the literal string "undefined%" to every editor whose
+   * card had any decided job. Percent conversion is presentation and happens at
+   * the point of display, below.
+   */
+  rate: number;
   windowDays: number;
 }
 
@@ -160,14 +171,21 @@ function ReleaseStatCard({ stats }: { stats: EditorReleaseStats }) {
         </p>
       ) : (
         <>
-          <p className="text-heading-2 tabular-nums text-themed">
+          {/* `text-heading-3` (18px), NOT `text-heading-2` (32px). Owner:
+              *"this looks bad, why is the card so big for job count"*. This is
+              one stat card among siblings — VaShiftCard sets the house size for
+              a dashboard count and uses heading-3. At heading-2 this card's
+              number was the largest type on the page, which read as the most
+              important number on the dashboard when it is a secondary quality
+              stat. */}
+          <p className="text-heading-3 tabular-nums text-themed">
             {t("dashboard.handback.count", {
               releases: stats.releases,
               decided: stats.decided,
             })}
           </p>
           <p className="text-body-sm text-themed-muted">
-            {t("dashboard.handback.rate", { pct: stats.ratePct, days })}
+            {t("dashboard.handback.rate", { pct: Math.round(stats.rate * 100), days })}
           </p>
         </>
       )}

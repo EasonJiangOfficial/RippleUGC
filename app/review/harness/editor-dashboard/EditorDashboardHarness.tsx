@@ -135,7 +135,11 @@ const CASES = {
       releases: 3,
       completions: 39,
       decided: 42,
-      ratePct: 7,
+      // `rate` is the FRACTION the server sends, not a percent. This fixture said
+      // `ratePct: 7` and type-checked, because the view's own interface had the
+      // same wrong name — so the harness rendered "7%" while the real dashboard
+      // rendered "undefined%". A mock that agrees with a bug hides it.
+      rate: 0.07,
       windowDays: 30,
     },
   },
