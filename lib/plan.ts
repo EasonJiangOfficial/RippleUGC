@@ -39,6 +39,11 @@ import {
   PRO_TIER_PLANS,
   SOFTWARE_FEATURE_PLANS,
 } from "@/lib/plan-entitlement";
+import {
+  COMMUNITY_FUNDED_BRAND_ID,
+  COMMUNITY_FUNDING_ENDS_AT,
+  needsExpiredPlanDecision,
+} from "@/lib/plan-expiry";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { planForPriceId, stripe } from "@/lib/stripe";
@@ -1299,6 +1304,14 @@ export async function getPlanStatus(userId: string) {
   const needsReconcile =
     campaignLimit !== Infinity && campaignCount > campaignLimit;
 
+  // Has this row's recorded paid access run out? See lib/plan-expiry.ts for
+  // why the subscription id is deliberately not part of the question.
+  const planExpired = needsExpiredPlanDecision({
+    planExpiresAt: user.planExpiresAt,
+    plan: user.plan,
+    isCoachingAccount: user.isCoachingAccount,
+  });
+
   const needsDecision =
     needsTrialDecision(
       {
@@ -1333,7 +1346,50 @@ export async function getPlanStatus(userId: string) {
       needsFreePlanUpgrade({
         plan: user.plan,
         isCoachingAccount: user.isCoachingAccount,
-      }));
+      })) ||
+    // THE RECORDED ACCESS HAS ENDED (lib/plan-expiry.ts). OR'd in as a third
+    // independent wall for the same reason the free-plan one is: it asks its
+    // own question ("has this row's paid access run out?") and must not weaken
+    // either predicate above by being folded into them.
+    //
+    // ⚠️ THIS IS THE ONLY READER OF `planExpiresAt` THAT DECIDES ANYTHING.
+    // Before it, the column was written by four call sites and read by two
+    // PRESENTATION surfaces, so a past date walled nobody. That is why setting
+    // `cancel_at` in Stripe was not, by itself, enough to wind a cohort down.
+    planExpired;
+
+  // ═══ WHICH WALL IS THIS? THE CREATOR CATALYST CASE ═════════════════════════
+  // /pricing/decide has to name the reason it is blocking you, and for this
+  // cohort both existing reasons are false to their face (see
+  // COMMUNITY_FUNDING_ENDED_HEADLINE in app/trial-copy.ts). Membership of the
+  // Creator Catalyst brand plus an ENDED access window is the separator.
+  //
+  // ⚠️ IT KEYS ON `needsDecision`, NOT ON `planExpired`, AND THAT IS LOAD-
+  // BEARING. Which of the three walls actually fires for a wound-down member is
+  // not stable: `syncPlanFromStripe` runs immediately before this function on
+  // every GET /api/user/plan, and for a member holding a subscription id that
+  // no longer resolves in Stripe (six of them do) it writes `plan: "FREE",
+  // planExpiresAt: null` — moving them off the expiry wall and onto the
+  // free-plan wall, which would have handed them the "Ripple no longer has a
+  // free plan" sentence instead. They were never on a free plan. Asking "is
+  // this member being walled at all?" is immune to that.
+  //
+  // ⛳ AND IT IS DATE-BOUND, so the copy cannot appear before the funding has
+  // actually stopped. A member who spends their five trial videos next week is
+  // still on a live comped plan and gets the trial sentence, which is true.
+  //
+  // ⛳ THE READ IS GATED BEHIND `needsDecision`. GET /api/user/plan is one of
+  // the hottest endpoints here, so an unconditional extra round trip on it to
+  // serve one wind-down cohort would be the wrong trade. Gated, it costs an
+  // indexed existence check only for an account already being sent to the
+  // paywall, after a date that has not yet arrived.
+  const communityFunded =
+    needsDecision &&
+    Date.now() >= COMMUNITY_FUNDING_ENDS_AT.getTime() &&
+    (await prisma.brandMembership.count({
+      where: { creatorId: userId, brandId: COMMUNITY_FUNDED_BRAND_ID },
+      take: 1,
+    })) > 0;
 
   // ⚠️ NEW 2026-08-14 — THE SINGLE SOURCE OF TRUTH FOR CLIENT-SIDE PRO/MAX
   // FEATURE GATES. `isPro`/`isMax` below are TIER-membership booleans and
@@ -1434,6 +1490,10 @@ export async function getPlanStatus(userId: string) {
     trialUser,
     trialDecisionMade: user.trialDecisionMade,
     needsDecision,
+    // TRUE only for a Creator Catalyst member whose comped access has ended.
+    // /pricing/decide reads it to pick the honest headline. Deleted with
+    // COMMUNITY_FUNDED_BRAND_ID (lib/plan-expiry.ts).
+    communityFunded,
     // Forced downgrade reconcile gate (campaigns over the new cap). The client
     // ReconcileGate blocks the app and routes to /reconcile when this is true.
     needsReconcile,
@@ -1554,6 +1614,9 @@ export function impersonationViewPlanStatus() {
     trialUser: false,
     trialDecisionMade: true,
     needsDecision: false,
+    // Shape parity with getPlanStatus. An impersonation view is never walled,
+    // so it is never a wind-down cohort either.
+    communityFunded: false,
     // A read-only impersonation view (MAX, unlimited-ish) is never reconcile-gated.
     needsReconcile: false,
     // Signals to consumers that this status is a read-only impersonation grant,

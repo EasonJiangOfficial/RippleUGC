@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
+  COMMUNITY_FUNDING_ENDED_BODY,
+  COMMUNITY_FUNDING_ENDED_HEADLINE,
   FREE_PLAN_RETIRED_HEADLINE,
   TRIAL_ENDED_HEADLINE,
 } from "@/app/trial-copy";
@@ -113,20 +115,33 @@ export default function PricingDecidePage() {
   const [signingOut, setSigningOut] = useState(false);
 
   /**
-   * WHICH WALL IS THIS? Two different cohorts are routed here and only one of
-   * them ever had a trial — see FREE_PLAN_RETIRED_HEADLINE in app/trial-copy.ts.
+   * WHICH WALL IS THIS? THREE different cohorts are routed here and each one
+   * is told a different true thing. See app/trial-copy.ts for all three.
+   *
+   *   "trial"      the 5 free videos are spent.       TRIAL_ENDED_HEADLINE
+   *   "community"  somebody else was paying, and
+   *                stopped.                    COMMUNITY_FUNDING_ENDED_HEADLINE
+   *   "free"       a stored FREE plan, retired.  FREE_PLAN_RETIRED_HEADLINE
+   *
    * `null` = not yet known (we render the loader rather than flash the wrong
-   * sentence); a failed/blocked fetch resolves to `true`, the status-quo copy
-   * and by far the larger cohort, so a transient 500 never turns the paywall
-   * into an error card.
+   * sentence); a failed/blocked fetch resolves to `"trial"`, the status-quo
+   * copy and by far the largest cohort, so a transient 500 never turns the
+   * paywall into an error card.
+   *
+   * ⚠️ "community" IS CHECKED FIRST because it is the narrowest and the only
+   * one whose members ALSO satisfy another branch: 23 of these accounts carry a
+   * trial marker and would otherwise be told they posted five free videos,
+   * which is not what happened to them.
    */
-  const [hadTrial, setHadTrial] = useState<boolean | null>(null);
+  const [cohort, setCohort] = useState<
+    "trial" | "community" | "free" | null
+  >(null);
 
   useEffect(() => {
     // The ?status=success path renders its own full-page loader and then
     // navigates away — it never shows this copy, so don't make it wait.
     if (confirming) {
-      setHadTrial(true);
+      setCohort("trial");
       return;
     }
     let cancelled = false;
@@ -134,17 +149,29 @@ export default function PricingDecidePage() {
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (cancelled) return;
+        if (!data) return setCohort("trial");
+        // Set only for a Creator Catalyst member whose comped access has
+        // ended (lib/plan-expiry.ts). Absent on every other payload.
+        if (data.communityFunded) return setCohort("community");
         // `trial.trialEndsAt` is the MARKER that this account has a trial. It is
         // never compared to `now` (lib/plan.ts) — presence is the whole test.
-        setHadTrial(data ? data?.trial?.trialEndsAt != null : true);
+        setCohort(data?.trial?.trialEndsAt != null ? "trial" : "free");
       })
       .catch(() => {
-        if (!cancelled) setHadTrial(true);
+        if (!cancelled) setCohort("trial");
       });
     return () => {
       cancelled = true;
     };
   }, [confirming]);
+
+  /**
+   * The card CTAs ("Keep Max", "Downgrade to Pro", the "Your trial plan" badge)
+   * all ASSERT a trial, so only the trial cohort may see them. A community
+   * account was on comped Max, never on a trial plan, and the free cohort was
+   * never on Max at all.
+   */
+  const hadTrial = cohort === "trial";
 
   const handleSignOut = useCallback(async () => {
     setSigningOut(true);
@@ -186,7 +213,7 @@ export default function PricingDecidePage() {
     return <RippleLoader variant="drop" label="Confirming your subscription" />;
   }
 
-  if (hadTrial === null) {
+  if (cohort === null) {
     return <RippleLoader variant="drop" label="Loading your plan" />;
   }
 
@@ -231,15 +258,21 @@ export default function PricingDecidePage() {
       {/* ── One focal heading, left-aligned ─────────────────────────── */}
       <div className="max-w-[620px]">
         <p className="text-[13px] text-[var(--color-warning)]">
-          {hadTrial ? TRIAL_ENDED_HEADLINE : FREE_PLAN_RETIRED_HEADLINE}
+          {cohort === "community"
+            ? COMMUNITY_FUNDING_ENDED_HEADLINE
+            : hadTrial
+              ? TRIAL_ENDED_HEADLINE
+              : FREE_PLAN_RETIRED_HEADLINE}
         </p>
         <h1 className="mt-3 text-[32px] font-normal leading-[1.13] tracking-[-0.022em] text-[var(--text-primary)]">
           Choose your plan
         </h1>
         <p className="mt-3 text-[15px] leading-[1.6] tracking-[-0.011em] text-[var(--text-muted)]">
-          {hadTrial
-            ? "You've been on Max during your trial. Keep it, step down to Pro, or step down to Lite."
-            : "Pick the plan you want to post on. Lite, Pro and Max all post to your accounts."}{" "}
+          {cohort === "community"
+            ? COMMUNITY_FUNDING_ENDED_BODY
+            : hadTrial
+              ? "You've been on Max during your trial. Keep it, step down to Pro, or step down to Lite."
+              : "Pick the plan you want to post on. Lite, Pro and Max all post to your accounts."}{" "}
           <span className="text-[var(--text-body)]">
             No charge until you pick a paid plan.
           </span>

@@ -16,6 +16,8 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import {
+  COMMUNITY_FUNDING_ENDED_BODY,
+  COMMUNITY_FUNDING_ENDED_HEADLINE,
   FREE_PLAN_RETIRED_HEADLINE,
   TRIAL_ENDED_HEADLINE,
 } from "@/app/trial-copy";
@@ -31,11 +33,15 @@ vi.mock("next-auth/react", () => ({ signOut: vi.fn() }));
 
 import PricingDecidePage from "@/app/pricing/decide/page";
 
-/** One GET /api/user/plan response, only the field the page reads. */
-function planResponse(trialEndsAt: string | null) {
+/** One GET /api/user/plan response, only the fields the page reads. */
+function planResponse(trialEndsAt: string | null, communityFunded = false) {
   return {
     ok: true,
-    json: async () => ({ needsDecision: true, trial: { trialEndsAt } }),
+    json: async () => ({
+      needsDecision: true,
+      communityFunded,
+      trial: { trialEndsAt },
+    }),
   };
 }
 
@@ -107,5 +113,105 @@ describe("/pricing/decide names the wall the creator actually hit", () => {
     await waitFor(() =>
       expect(screen.getByText(FREE_PLAN_RETIRED_HEADLINE)).toBeTruthy(),
     );
+  });
+});
+
+/**
+ * ═══ THE THIRD COHORT: CREATOR CATALYST ════════════════════════════════════
+ *
+ * A community was PAYING for these accounts and has stopped. Both existing
+ * sentences are false to them: 23 of them carry a trial marker and would be
+ * told they posted five free videos (they did not; somebody stopped paying
+ * their bill), and the rest would be told their free plan was retired (they
+ * were never on a free plan, they were on comped Max).
+ *
+ * The separator is `communityFunded` on GET /api/user/plan, which lib/plan.ts
+ * sets only for a member of the Creator Catalyst brand who is BOTH being walled
+ * AND past the funding cutoff.
+ */
+describe("a community-funded plan that has ended says so", () => {
+  it("shows the community copy even though the account also has a trial marker", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => planResponse("2026-08-01T00:00:00.000Z", true)),
+    );
+    render(<PricingDecidePage />);
+
+    expect(
+      await screen.findByText(COMMUNITY_FUNDING_ENDED_HEADLINE),
+    ).toBeTruthy();
+    // The trial marker is present, so this is the case that would otherwise
+    // have lied to 23 real accounts.
+    expect(screen.queryByText(TRIAL_ENDED_HEADLINE)).toBeNull();
+    expect(screen.queryByText(FREE_PLAN_RETIRED_HEADLINE)).toBeNull();
+  });
+
+  it("states what happened, that their work is safe, and the two real choices", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => planResponse(null, true)));
+    render(<PricingDecidePage />);
+
+    const body = await screen.findByText(COMMUNITY_FUNDING_ENDED_BODY);
+    expect(body).toBeTruthy();
+    expect(COMMUNITY_FUNDING_ENDED_BODY).toMatch(/funding has ended/i);
+    expect(COMMUNITY_FUNDING_ENDED_BODY).toMatch(/safe/i);
+    expect(COMMUNITY_FUNDING_ENDED_BODY).toMatch(/pick a plan/i);
+    expect(COMMUNITY_FUNDING_ENDED_BODY).toMatch(/do nothing/i);
+
+    // Paying is a real, reachable choice on this screen.
+    expect(screen.getByRole("button", { name: "Choose Max" })).toBeTruthy();
+  });
+
+  it("never claims a trial this account did not have", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => planResponse("2026-08-01T00:00:00.000Z", true)),
+    );
+    render(<PricingDecidePage />);
+
+    await screen.findByText(COMMUNITY_FUNDING_ENDED_HEADLINE);
+    // These three all ASSERT a trial plan. A comped Max account never had one.
+    expect(screen.queryByText("Your trial plan")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Keep Max" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Downgrade to Pro" })).toBeNull();
+    expect(screen.queryByText(/on Max during your trial/i)).toBeNull();
+  });
+
+  it("shows NOBODY else the community copy", async () => {
+    // Every other payload shape the page can receive.
+    for (const res of [
+      planResponse("2026-08-01T00:00:00.000Z", false), // spent trial
+      planResponse(null, false), // retired free plan
+    ]) {
+      vi.stubGlobal("fetch", vi.fn(async () => res));
+      const { unmount } = render(<PricingDecidePage />);
+      await waitFor(() =>
+        expect(
+          screen.queryByText(TRIAL_ENDED_HEADLINE) ??
+            screen.queryByText(FREE_PLAN_RETIRED_HEADLINE),
+        ).toBeTruthy(),
+      );
+      expect(screen.queryByText(COMMUNITY_FUNDING_ENDED_HEADLINE)).toBeNull();
+      expect(screen.queryByText(COMMUNITY_FUNDING_ENDED_BODY)).toBeNull();
+      unmount();
+    }
+  });
+
+  it("a payload with no communityFunded field at all is unaffected", async () => {
+    // Older/other server shapes must keep the status-quo copy, not crash into
+    // the new branch.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => ({
+          needsDecision: true,
+          trial: { trialEndsAt: "2026-08-01T00:00:00.000Z" },
+        }),
+      })),
+    );
+    render(<PricingDecidePage />);
+
+    expect(await screen.findByText(TRIAL_ENDED_HEADLINE)).toBeTruthy();
+    expect(screen.queryByText(COMMUNITY_FUNDING_ENDED_HEADLINE)).toBeNull();
   });
 });

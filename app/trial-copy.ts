@@ -74,3 +74,38 @@ export function trialRemainingSentence(used: number): string {
   if (left === 0) return `You have posted all ${TRIAL_FREE_POSTS} of your free videos.`;
   return `${left} of your ${TRIAL_FREE_POSTS} free videos left`;
 }
+
+/**
+ * ═══ THE THIRD REASON A CREATOR LANDS ON /pricing/decide ═══════════════════
+ *
+ * Creator Catalyst, a community that was PAYING for its members' Ripple
+ * subscriptions, ended its partnership. Owner, verbatim: *"they shuoldnt get
+ * charged for the next month it goes to a screen where they decide to stay and
+ * then pay or just not pay and not use ripple for Creator Catalyst"*.
+ *
+ * Neither existing headline is true for them. {@link TRIAL_ENDED_HEADLINE}
+ * tells 23 accounts that hold a trial marker they posted five free videos, when
+ * what actually happened is that somebody else stopped paying their bill.
+ * {@link FREE_PLAN_RETIRED_HEADLINE} tells the rest their free plan was retired,
+ * and they were never on a free plan at all: they were on MAX, comped.
+ *
+ * The separator is `communityFunded` on the GET /api/user/plan payload, which
+ * is true only for a member of the Creator Catalyst brand whose access has
+ * expired (lib/plan-expiry.ts). It is deleted with that constant.
+ */
+export const COMMUNITY_FUNDING_ENDED_HEADLINE =
+  "Creator Catalyst is no longer covering your Ripple plan";
+
+/**
+ * The body, replacing the trial/free-plan sentence for this cohort. It has to
+ * carry three facts and nothing else: what actually happened, that their work
+ * is safe, and the two real choices the owner named.
+ *
+ * ⚠️ NO DATE IS NAMED HERE ON PURPOSE. This sentence is only ever rendered
+ * AFTER the access has already ended, so a date would be describing the past
+ * and would go stale the moment the cutoff moves. The date lives in exactly one
+ * place, `COMMUNITY_FUNDING_ENDS_AT` (lib/plan-expiry.ts), which is what the
+ * wind-down script writes.
+ */
+export const COMMUNITY_FUNDING_ENDED_BODY =
+  "Your Creator Catalyst membership was paying for this plan, and that funding has ended. Everything you have made is safe and stays in your account. Pick a plan below to keep posting, or do nothing and your access stops here.";
