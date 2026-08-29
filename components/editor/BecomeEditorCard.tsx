@@ -8,9 +8,25 @@
  * PURELY PRESENTATIONAL, and split out of app/become-editor/page.tsx for one
  * reason: three of its four states only exist behind a session and a database
  * row, so the only way to SEE them is to render the card from props. The page
- * owns the session, the fetch and the POST; this owns the pixels. Both the page
- * and the visual harness (e2e/visual/harness-components) render THIS component,
- * never a copy — a harness that copied the markup would prove the copy renders.
+ * owns the session, the fetch and the POST; this owns the pixels.
+ *
+ * ⛔ THE "BOTH THE PAGE AND THE HARNESS RENDER THIS COMPONENT, NEVER A COPY"
+ *    CLAIM THAT USED TO SIT HERE IS FALSE, AND IT IS FALSE IN THE WAY IT
+ *    WARNED ABOUT. Grep it: the only importers are
+ *    app/review/harness/become-editor/page.tsx and
+ *    e2e/visual/harness-components/BecomeEditorStates.tsx. `/become-editor`
+ *    itself renders its OWN inline panels and its OWN
+ *    app/become-editor/ApplicationForm.tsx — so what the applicant actually
+ *    sees IS a copy of this, and the harnesses are photographing the other
+ *    one. Two smaller copies come with it: `BECOME_EDITOR_HEADINGS` below
+ *    duplicates `become.heading.*` from lib/i18n/en/workspace.ts verbatim, and
+ *    the local form duplicates `application.*`.
+ *
+ *    ⚠️ SO A PIXEL FIX MADE HERE DOES NOT REACH USERS, and a copy fix made on
+ *    the page does not reach these screenshots. Do not "fix" that by editing
+ *    both — repoint app/become-editor/page.tsx at this component (that is what
+ *    the split was for), or retire this one. Until then, treat every sentence
+ *    below as harness-only.
  *
  * ⚠️ "REVOKED" MUST NEVER READ AS "PENDING". They come from different columns
  * (`EditorProfile.active` vs `approvedAt`), and telling someone whose access was

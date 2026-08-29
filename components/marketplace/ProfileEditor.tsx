@@ -658,23 +658,38 @@ export function ProfileEditor() {
         </Card>
 
         <Card className="p-4">
+          {/* ⚠️ THERE IS NO PUBLIC CREATOR MARKETPLACE TO BE LISTED IN.
+              `app/marketplace/page.tsx` has called `notFound()` since the owner
+              took the directory down on 2026-07-17, and the API 404s with it.
+              This copy went on promising discovery for another five weeks.
+              What `User.marketplaceHidden` STILL genuinely controls is the
+              creator's own `/portfolio/<slug>` page (lib/marketplace/public-about.ts
+              filters on it) and whether a brand or community roster shows a link
+              to it — so that, and only that, is what this card describes.
+
+              ⚠️ THE TOGGLE LABEL IS STILL WRONG AND IS LEFT WRONG ON PURPOSE.
+              "Hide me from the marketplace" names the same dead directory, but
+              it is pinned by five assertions in
+              components/marketplace/__tests__/ProfileEditor.test.tsx, which is
+              outside this change's ownership. Rename it to "Hide my public
+              portfolio" together with those assertions in one commit. */}
           <SettingsCardHeader
             icon={EyeOff}
             title="Visibility"
-            description="Your portfolio is shown in the public creator marketplace by default, so brands can discover you. Turn this on to hide yourself."
+            description="Your public portfolio page is live by default, and brands you work with see a link to it. Turn this on to take it down."
           />
           <Toggle
             checked={hidden}
             onChange={setHidden}
             label="Hide me from the marketplace"
-            description="When on, you won't appear in the directory and your public portfolio page won't be visible."
+            description="When on, your portfolio page stops loading for anyone but you, and rosters stop linking to it."
           />
           {hidden && (
             <div className="mt-4 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] p-4">
               <p className="text-sm text-themed">
                 You&apos;re hidden. Your public portfolio
                 {data.slug ? ` (${sharePath(data.slug)})` : ""} isn&apos;t visible
-                and you won&apos;t show up in the directory.
+                to anyone, and nothing links to it.
               </p>
             </div>
           )}

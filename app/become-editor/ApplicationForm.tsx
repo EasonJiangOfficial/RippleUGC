@@ -335,11 +335,17 @@ export function ApplicationForm({
         />
       </div>
 
+      {/* ⚠️ THIS SENTENCE HAS TO MATCH WHAT THE SYSTEM ACTUALLY SENDS. It used
+          to say "We reply to <address>" while approve AND decline sent nothing
+          at all. `reviewEditorApplication` (lib/editor/provisioning.ts) now
+          enqueues the approval email, so approval is promised and kept. There
+          is still no decline email, so no reply is promised for one — say
+          "when you're approved", never "we reply". */}
       {accountEmail ? (
         <p className="text-xs text-themed-muted">
-          We reply to <span className="text-themed">{accountEmail}</span>, the
-          address on your Ripple account. Change it in your settings if it is
-          wrong.
+          We email <span className="text-themed">{accountEmail}</span> as soon
+          as you&apos;re approved. That is the address on your Ripple account.
+          Change it in your settings if it is wrong.
         </p>
       ) : null}
 

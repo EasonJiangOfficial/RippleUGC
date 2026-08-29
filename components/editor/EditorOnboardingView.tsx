@@ -138,6 +138,22 @@ export function EditorOnboardingView() {
     );
   }
 
+  // ⚠️ ONE MEANING FOR "SKIPPED", ON BOTH HALVES OF THIS PAGE.
+  // `buildEditorOnboardingRoadmap` maps a `not_configured` bot to
+  // `not_required` and SKIPS the Discord step: it is not counted, not in the
+  // trail, and the header can therefore read 100% and "you're all set". This
+  // card used to disagree with that in the same viewport — an UNCHECKED step
+  // heading (`roadmap.discord.allowed` is false) above "Withdrawals are
+  // temporarily unavailable" and a Try-again button that can never come good,
+  // because there is nothing on this deployment to join. The roadmap's meaning
+  // wins: a step that does not apply is not shown.
+  //
+  // This is NOT the `optional` (indeterminate) case — a bot outage. That step
+  // still renders, with its notice and a Try again that genuinely works once
+  // the outage ends. Fail open on infrastructure, silent only on absence.
+  const discordSkipped =
+    roadmap.steps.find((s) => s.id === "discord")?.skipped === true;
+
   return (
     <div className="space-y-6">
       {banner && (
@@ -148,6 +164,26 @@ export function EditorOnboardingView() {
           {banner}
         </div>
       )}
+
+      {/* ⚠️ THE OUTCOME OF THE LINK THEY JUST FINISHED (2026-08-14).
+          The OAuth callback lands an EDITOR here (it used to send everyone to
+          /settings, which an editor is bounced off — see the callback's
+          `linkRedirect`). Without this the editor got the live gate state and
+          nothing else: a cancelled consent screen, an expired request and a
+          Discord account already claimed by another Ripple user ALL read as
+          the same flat "connect your Discord account". Creators have had the
+          specific sentence since link-status.ts shipped; this gives the
+          editor the identical nine-status copy from the identical source.
+
+          It sits OUTSIDE the Discord step card on purpose: the card is not
+          rendered when the step is skipped, and an outcome the editor just
+          lived through must not be swallowed by that. */}
+      {/* `useSearchParams()` forces a client bailout at build time unless it
+          sits under a Suspense boundary — the same wrapper
+          DiscordConnectionCard uses for the same reason. */}
+      <Suspense fallback={null}>
+        <DiscordLinkOutcome />
+      </Suspense>
 
       <Card className="p-6">
         <div className="mb-4 flex items-center justify-between gap-3">
@@ -179,35 +215,22 @@ export function EditorOnboardingView() {
         )}
       </Card>
 
-      {/* ── STEP 1: DISCORD ── */}
-      <Card className="p-6 space-y-3" data-testid="editor-onboarding-step-discord">
-        <StepHeading
-          title={t("onboarding.discord.title")}
-          done={roadmap.discord.allowed}
-        />
-        {/* ⚠️ THE OUTCOME OF THE LINK THEY JUST FINISHED (2026-08-14).
-            The OAuth callback lands an EDITOR here (it used to send everyone to
-            /settings, which an editor is bounced off — see the callback's
-            `linkRedirect`). Without this the editor got the live gate state and
-            nothing else: a cancelled consent screen, an expired request and a
-            Discord account already claimed by another Ripple user ALL read as
-            the same flat "connect your Discord account". Creators have had the
-            specific sentence since link-status.ts shipped; this gives the
-            editor the identical nine-status copy from the identical source. */}
-        {/* `useSearchParams()` forces a client bailout at build time unless it
-            sits under a Suspense boundary — the same wrapper
-            DiscordConnectionCard uses for the same reason. */}
-        <Suspense fallback={null}>
-          <DiscordLinkOutcome />
-        </Suspense>
-        {roadmap.discord.allowed ? (
-          <p className="text-body-sm text-themed-muted">
-            {t("onboarding.discord.done")}
-          </p>
-        ) : (
-          <AutoEditGateNoticeBody gate={roadmap.discord} onRetry={refresh} />
-        )}
-      </Card>
+      {/* ── STEP 1: DISCORD (absent when the step does not apply — see above) ── */}
+      {!discordSkipped && (
+        <Card className="p-6 space-y-3" data-testid="editor-onboarding-step-discord">
+          <StepHeading
+            title={t("onboarding.discord.title")}
+            done={roadmap.discord.allowed}
+          />
+          {roadmap.discord.allowed ? (
+            <p className="text-body-sm text-themed-muted">
+              {t("onboarding.discord.done")}
+            </p>
+          ) : (
+            <AutoEditGateNoticeBody gate={roadmap.discord} onRetry={refresh} />
+          )}
+        </Card>
+      )}
 
       {/* ── STEP 2: PAYPAL ── */}
       <div data-testid="editor-onboarding-step-paypal">
