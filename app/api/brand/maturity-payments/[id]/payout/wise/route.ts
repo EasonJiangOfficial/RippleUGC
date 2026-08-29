@@ -455,7 +455,7 @@ async function dispatchEscrowBackedWise(p: {
       type: "PAYOUT_SENT",
       title: "Your payout is on the way!",
       body: `$${p.amountUsd.toFixed(2)} USD has been sent to your Wise account.`,
-      linkUrl: `/creator/payments`,
+      linkUrl: "/finances",
     });
     return NextResponse.json({
       ok: true,
@@ -738,7 +738,7 @@ async function dispatchNonEscrowWise(p: {
     type: "PAYOUT_SENT",
     title: "Your payout is on the way!",
     body: `$${p.amountUsd.toFixed(2)} USD has been sent to your Wise account.`,
-    linkUrl: `/creator/payments`,
+    linkUrl: "/finances",
   });
   return NextResponse.json({
     ok: true,

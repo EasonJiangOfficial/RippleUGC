@@ -422,7 +422,10 @@ async function payOneCreator(
       type: "PAYMENT_FAILED",
       title: "Wise payout failed",
       body: `A creator payout in this cycle could not be sent: ${failureReason}`,
-      linkUrl: `/brand/payments/${e.paymentId}`,
+      // The list, not `/brand/payments/${e.paymentId}` — there is no per-payment
+      // page (`app/brand/payments/[id]` has never existed), so the deep link
+      // this used to build 404'd. The row is on the list.
+      linkUrl: "/brand/payments",
     });
     return "failed";
   }
@@ -474,7 +477,7 @@ async function payOneCreator(
     type: "PAYMENT_SENT",
     title: "Your payout is on the way!",
     body: `$${e.amount.toFixed(2)} USD has been sent to your Wise account.`,
-    linkUrl: `/creator/payments`,
+    linkUrl: "/finances",
   });
   return "sent";
 }

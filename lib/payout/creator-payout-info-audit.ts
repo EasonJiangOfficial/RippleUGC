@@ -91,7 +91,7 @@ export async function recordPayoutInfoChange(
     body: removed
       ? "Your saved payout destination for a brand was removed. If this wasn't you, contact support immediately."
       : "Your payout destination for a brand was changed. If this wasn't you, contact support immediately.",
-    linkUrl: "/creator/settings",
+    linkUrl: "/finances",
   });
 
   // Notify the brand — a creator changing where they are paid is fraud-relevant and the
