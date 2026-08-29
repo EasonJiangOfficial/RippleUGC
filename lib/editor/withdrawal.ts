@@ -60,12 +60,24 @@
  * path) and a negative balance must read as "nothing available", never as a
  * credit.
  *
- * ⚠️ WHAT THAT DERIVATION ASSUMES, STATED SO IT CAN BE CHECKED: that nothing
- * moves an `EditorEarning` out of RECORDED behind this lane's back except the
- * flag-gated admin payout path. That is true today (two writers, both audited).
- * It stops being true the moment a third writer appears — which is precisely
- * what the write-ownership guard exists to prevent, and why this module leans
- * on it rather than duplicating it.
+ * ⛔ CORRECTED 2026-08-28 — THIS DOCBLOCK USED TO CLAIM THAT NOTHING MOVES AN
+ * `EditorEarning` OUT OF RECORDED BEHIND THIS LANE'S BACK EXCEPT THE FLAG-GATED
+ * ADMIN PAYOUT PATH. THAT WAS NEVER TRUE, AND BELIEVING IT COST REAL CASH.
+ * Since 2026-08-15 an accrual is minted at CLAIM and FORFEITED when the editor
+ * RELEASES the job (`forfeitEditorEarningInTx`, lib/editor/earnings.ts — an
+ * allowed writer, so the write-ownership guard never fired). So the balance can
+ * legitimately FALL between the moment a request is created and the moment the
+ * owner settles it, entirely under the editor's own control:
+ *
+ *     claim 4 jobs → $14 accrues → request $14 (ceiling passes) →
+ *     release all 4 → accruals FORFEITED → balance $0 → owner marks paid → $14
+ *     leaves a human's PayPal for zero delivered edits.
+ *
+ * THE CEILING IS THEREFORE CHECKED TWICE: once at CREATE (`requestEditorWithdrawal`)
+ * and again at SETTLE (`settleEditorWithdrawalRequest`, refusal `BALANCE_FELL`).
+ * A create-time check alone is a check of a number that has not stopped moving.
+ * Both settle doors — `/paid` and app/api/admin/editor-withdrawals — go through
+ * that ONE function, so neither can be fixed without the other.
  *
  * ═══ THE LIFECYCLE, IN FULL ════════════════════════════════════════════════
  *   REQUESTED  the editor asked. The owner is pinged in Discord AND emailed
@@ -523,27 +535,54 @@ const REQUEST_VIEW_SELECT = {
  * editor never sees another org's or another student's data, earnings, or pay"
  * (lib/editor/auth.ts) holds here too.
  */
+/**
+ * ⛳ THE ONE PLACE THE WITHDRAWABLE CEILING IS DERIVED. Two callers — the
+ * summary an editor reads before asking, and the re-check `settleEditorWithdrawalRequest`
+ * runs before the owner is told he paid. They MUST be the same number: cause #5
+ * of this lane's audit was "one figure derived in two places with different
+ * rules", and a second derivation here is how a settle-time ceiling would drift
+ * back into agreeing with the bug it exists to catch.
+ *
+ * ⚠️ SETTLED ONLY — owner 2026-08-28, "it shoudlnt reduce the blaance they have
+ * until I have approved the payout". A REQUESTED row is money the editor still
+ * has. `EDITOR_WITHDRAWAL_COMMITTED_STATUSES` deliberately still names BOTH and
+ * is still read by the admin payout rail (lib/editor/payout.ts
+ * `assertWouldNotOverpay`), which must stay conservative: it may not send cash
+ * on an earning an open request is already asking for.
+ *
+ * Floored at zero: a negative balance must read as "nothing available", never as
+ * a credit.
+ */
+async function readEditorBalance(
+  editorUserId: string,
+  client: PrismaOrTx,
+): Promise<{ recordedCents: number; settledCents: number; availableCents: number }> {
+  const [recorded, settled] = await Promise.all([
+    client.editorEarning.aggregate({
+      where: { editorUserId, status: "RECORDED" },
+      _sum: { amountCents: true },
+    }),
+    client.editorWithdrawalRequest.aggregate({
+      where: { editorUserId, status: EDITOR_WITHDRAWAL_SETTLED_STATUS },
+      _sum: { amountCents: true },
+    }),
+  ]);
+  const recordedCents = recorded._sum.amountCents ?? 0;
+  const settledCents = settled._sum.amountCents ?? 0;
+  return {
+    recordedCents,
+    settledCents,
+    availableCents: Math.max(0, recordedCents - settledCents),
+  };
+}
+
 export async function getEditorWithdrawalSummary(
   editorUserId: string,
   client: PrismaOrTx = prisma,
 ): Promise<EditorWithdrawalSummary> {
-  const [recorded, settled, openRow, destination, tax, discord, history] =
+  const [balance, openRow, destination, tax, discord, history] =
     await Promise.all([
-      client.editorEarning.aggregate({
-        where: { editorUserId, status: "RECORDED" },
-        _sum: { amountCents: true },
-      }),
-      // ⚠️ SETTLED ONLY — owner 2026-08-28, "it shoudlnt reduce the blaance
-      // they have until I have approved the payout". A REQUESTED row is money
-      // the editor still has. `EDITOR_WITHDRAWAL_COMMITTED_STATUSES` deliberately
-      // still names BOTH and is still read by the admin payout rail
-      // (lib/editor/payout.ts `assertWouldNotOverpay`), which must stay
-      // conservative: it may not send cash on an earning an open request is
-      // already asking for.
-      client.editorWithdrawalRequest.aggregate({
-        where: { editorUserId, status: EDITOR_WITHDRAWAL_SETTLED_STATUS },
-        _sum: { amountCents: true },
-      }),
+      readEditorBalance(editorUserId, client),
       client.editorWithdrawalRequest.findFirst({
         where: { editorUserId, status: EDITOR_WITHDRAWAL_OPEN_STATUS },
         select: REQUEST_VIEW_SELECT,
@@ -561,17 +600,13 @@ export async function getEditorWithdrawalSummary(
       listEditorWithdrawalHistory(editorUserId, client),
     ]);
 
-  const recordedCents = recorded._sum.amountCents ?? 0;
-  const settledCents = settled._sum.amountCents ?? 0;
+  const { recordedCents, settledCents, availableCents } = balance;
   // At most ONE open row can exist (the partial unique index), so the row we
   // already fetched IS the whole pending total — no second aggregate for it.
   const pendingCents = openRow?.amountCents ?? 0;
   // Unchanged meaning: everything accounted for, open or paid. Kept because the
   // API serialises it; it is NOT what `availableCents` subtracts any more.
   const committedCents = settledCents + pendingCents;
-  // Floored at zero: see the header. A negative balance must read as "nothing
-  // available", never as a credit the editor can spend.
-  const availableCents = Math.max(0, recordedCents - settledCents);
   const shortfallCents = Math.max(
     0,
     EDITOR_WITHDRAWAL_MINIMUM_CENTS - availableCents,
@@ -911,7 +946,21 @@ export async function requestEditorWithdrawal(
 export type SettleEditorWithdrawalRefusal =
   | "NOT_FOUND"
   /** Already SETTLED or CANCELLED — a terminal row is never re-decided. */
-  | "NOT_OPEN";
+  | "NOT_OPEN"
+  /**
+   * ⛔ THE SETTLE-TIME CEILING. The editor no longer has this much coming: their
+   * accruals were FORFEITED (they released the jobs) after they asked. Marking
+   * it paid would tell the owner to send cash for work nobody delivered. See the
+   * file header.
+   */
+  | "BALANCE_FELL"
+  /**
+   * The acting admin IS the editor being paid or released. Four eyes is the
+   * control on this lane — `/paid` has always refused this and the admin panel
+   * did not, so the control existed on one surface only. It now lives HERE, in
+   * the shared function, so no future door can be opened without it.
+   */
+  | "SELF_DECISION";
 
 export type ResolveEditorWithdrawalResult =
   | { readonly ok: true; readonly request: EditorWithdrawalRequestView }
@@ -920,6 +969,86 @@ export type ResolveEditorWithdrawalResult =
       readonly refusal: SettleEditorWithdrawalRefusal;
       readonly error: string;
     };
+
+/**
+ * ⛔ THE TWO GATES BOTH ADMIN TRANSITIONS SHARE. Returns a refusal, or `null`
+ * when the acting admin may resolve this request.
+ *
+ *   SELF_DECISION  the admin IS the editor. Four eyes: one person may not be
+ *                  payer and payee on a payment nobody independent confirms.
+ *                  `/paid` has enforced this since 2026-08-14; the admin panel
+ *                  never did, and CANCEL — which RELEASES money back to the
+ *                  balance — had no actor check at all. It lives here now, in
+ *                  the ONE function both doors call, rather than on a surface.
+ *   BALANCE_FELL   (settle only) the ceiling, RE-CHECKED. See the file header:
+ *                  earnings mint at CLAIM and are FORFEITED on RELEASE, so the
+ *                  create-time check measured a number that had not stopped
+ *                  moving. CANCEL is exempt because it sends nothing outward —
+ *                  releasing an over-large request is exactly the right fix
+ *                  when the balance has fallen, and refusing it would leave the
+ *                  row wedged open forever with no legal transition.
+ *
+ * `findFirst` on `status: REQUESTED`, not `findUnique` on the id: a terminal or
+ * missing row yields `null` and falls straight through to the CAS below, which
+ * already tells NOT_FOUND and NOT_OPEN apart. Nothing here duplicates that.
+ *
+ * ⚠️ DELIBERATELY NOT WRAPPED IN A TRANSACTION, and that is not a shortcut. The
+ * CAS on `status: REQUESTED` is what makes the flip atomic — two admins still
+ * produce exactly one settlement. Postgres runs READ COMMITTED, so a forfeit
+ * committing between this read and that write is equally invisible inside a
+ * transaction as outside one; only SERIALIZABLE would change that, at a cost
+ * this path does not need. What this catches is the SLOW, HUMAN race — an
+ * editor who released their jobs on Tuesday and an owner clicking "I paid this"
+ * today — which is the one that actually happens. Same posture, and the same
+ * reasoning, as `assertWouldNotOverpay` in lib/editor/payout.ts.
+ */
+async function assertResolvable(
+  requestId: string,
+  actingUserId: string,
+  action: "settle" | "cancel",
+  client: PrismaOrTx,
+): Promise<Extract<ResolveEditorWithdrawalResult, { ok: false }> | null> {
+  const open = await client.editorWithdrawalRequest.findFirst({
+    where: { id: requestId, status: EDITOR_WITHDRAWAL_OPEN_STATUS },
+    select: { editorUserId: true, amountCents: true },
+  });
+  if (!open) return null;
+
+  if (open.editorUserId === actingUserId) {
+    return {
+      ok: false,
+      refusal: "SELF_DECISION",
+      error:
+        `You can't ${action === "settle" ? "mark your own withdrawal paid" : "cancel your own withdrawal"} — ` +
+        `someone else has to confirm what happened to the money. Ask another ` +
+        `Ripple admin to do it. Nothing was changed.`,
+    };
+  }
+
+  if (action === "cancel") return null;
+
+  const { availableCents } = await readEditorBalance(open.editorUserId, client);
+  if (open.amountCents > availableCents) {
+    // ⚠️ NAME ALL THREE NUMBERS AND SAY WHY. A refusal that only says "failed"
+    // is how this gets worked around by hand — the owner opens PayPal anyway
+    // and sends the money the software just refused to record.
+    return {
+      ok: false,
+      refusal: "BALANCE_FELL",
+      error:
+        `NOT marking this paid, and DO NOT send the money. This editor asked ` +
+        `for $${formatCredits(open.amountCents)} but only ` +
+        `$${formatCredits(availableCents)} is still owed to them — ` +
+        `$${formatCredits(open.amountCents - availableCents)} has gone since ` +
+        `they asked. Earnings are recorded when an editor CLAIMS a job and ` +
+        `forfeited when they RELEASE it, so that difference is work nobody ` +
+        `delivered. Cancel this request and ask them to request again for what ` +
+        `they actually have.`,
+    };
+  }
+
+  return null;
+}
 
 /**
  * ADMIN-ONLY: record that the owner paid this request BY HAND.
@@ -931,6 +1060,14 @@ export type ResolveEditorWithdrawalResult =
  *
  * The CAS is on `status: REQUESTED`, so two admins clicking "mark paid" produce
  * exactly one settlement — the loser gets NOT_OPEN rather than a second write.
+ * It is ALSO what makes settle→cancel harmless: once this row is SETTLED,
+ * `cancelEditorWithdrawalRequest` matches zero rows and cannot release money
+ * that has already left.
+ *
+ * ⛔ `assertResolvable` RE-CHECKS THE CEILING HERE, not only at create time. An
+ * editor can forfeit the accruals behind an open request by releasing the jobs,
+ * so the balance can fall between the ask and the settle. See the file header
+ * for the reproduction this closes.
  */
 export async function settleEditorWithdrawalRequest(
   requestId: string,
@@ -938,6 +1075,9 @@ export async function settleEditorWithdrawalRequest(
   settlementNote: string | null,
   client: PrismaOrTx = prisma,
 ): Promise<ResolveEditorWithdrawalResult> {
+  const refusal = await assertResolvable(requestId, settledByUserId, "settle", client);
+  if (refusal) return refusal;
+
   const updated = await client.editorWithdrawalRequest.updateMany({
     where: { id: requestId, status: EDITOR_WITHDRAWAL_OPEN_STATUS },
     data: {
@@ -957,12 +1097,23 @@ export async function settleEditorWithdrawalRequest(
  * This is the release path the lane needs precisely because it never claimed
  * any `EditorEarning` rows: there is nothing to un-claim, only an amount to
  * stop counting.
+ *
+ * ⛔ IT MOVES MONEY *INWARDS*, WHICH IS THE DOUBLE-PAY DIRECTION, so it takes
+ * an actor and refuses SELF_DECISION exactly like the settle above. Its caller
+ * also gates it on `editors.payout` now. It is deliberately NOT subject to the
+ * settle-time ceiling: releasing an over-large request is the correct action
+ * when the balance has fallen, and refusing it would wedge the row open with no
+ * legal transition left.
  */
 export async function cancelEditorWithdrawalRequest(
   requestId: string,
+  cancelledByUserId: string,
   cancelReason: string | null,
   client: PrismaOrTx = prisma,
 ): Promise<ResolveEditorWithdrawalResult> {
+  const refusal = await assertResolvable(requestId, cancelledByUserId, "cancel", client);
+  if (refusal) return refusal;
+
   const updated = await client.editorWithdrawalRequest.updateMany({
     where: { id: requestId, status: EDITOR_WITHDRAWAL_OPEN_STATUS },
     data: {

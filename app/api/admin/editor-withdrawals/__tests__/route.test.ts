@@ -202,6 +202,10 @@ describe("POST — marking a request settled or cancelled", () => {
     expect(res.status).toBe(200);
     expect(withdrawalMock.cancelEditorWithdrawalRequest).toHaveBeenCalledWith(
       "wr_1",
+      // ⛳ WHO cancelled. The shared function refuses SELF_DECISION on this, so
+      // a route that forgot to pass it would silently disarm the four-eyes rule
+      // on the release path — the direction that can double-pay.
+      "admin_1",
       "duplicate",
     );
     expect((await res.json()).request.status).toBe("CANCELLED");
@@ -242,6 +246,86 @@ describe("POST — marking a request settled or cancelled", () => {
     });
     const res = await POST(postRequest({ requestId: "wr_1", action: "SETTLE" }));
     expect(res.status).toBe(409);
+  });
+
+  it("409s BALANCE_FELL and PASSES THE SENTENCE THROUGH — the owner must not just see 'failed'", async () => {
+    // A bare failure is how this gets worked around by hand: the owner opens
+    // PayPal anyway. The refusal names the shortfall, so the body must carry it.
+    withdrawalMock.settleEditorWithdrawalRequest.mockResolvedValueOnce({
+      ok: false,
+      refusal: "BALANCE_FELL",
+      error:
+        "NOT marking this paid, and DO NOT send the money. This editor asked for $14.00 but only $0.00 is still owed to them.",
+    });
+    const res = await POST(postRequest({ requestId: "wr_1", action: "SETTLE" }));
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.refusal).toBe("BALANCE_FELL");
+    expect(body.error).toContain("DO NOT send the money");
+    expect(body.error).toContain("$0.00");
+  });
+
+  it("403s SELF_DECISION, on BOTH actions", async () => {
+    for (const action of ["SETTLE", "CANCEL"] as const) {
+      const mock =
+        action === "SETTLE"
+          ? withdrawalMock.settleEditorWithdrawalRequest
+          : withdrawalMock.cancelEditorWithdrawalRequest;
+      mock.mockResolvedValueOnce({
+        ok: false,
+        refusal: "SELF_DECISION",
+        error: "You can't decide your own withdrawal.",
+      });
+      const res = await POST(postRequest({ requestId: "wr_1", action }));
+      expect(res.status, action).toBe(403);
+    }
+  });
+});
+
+/**
+ * ⛔ M8 — `editors.payout` GATES BOTH DECISIONS, NOT JUST THE ONE THAT LOOKS
+ * LIKE A PAYMENT.
+ *
+ * CANCEL used to sit on `page:editors` alone. It RELEASES the amount back into
+ * the editor's withdrawable balance, which is the direction that can double-pay:
+ * settle, then cancel, and the money is both sent and restored. "Let this person
+ * see the editor queue" is not authority to put money back.
+ */
+describe("POST — the payout grant", () => {
+  /** `page:editors` granted, `editors.payout` refused. */
+  function asQueueViewerOnly() {
+    adminAuthMock.requireAdmin.mockImplementation(async (cap: string) =>
+      cap === "editors.payout"
+        ? {
+            userId: null,
+            error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
+          }
+        : { userId: "admin_1", error: null },
+    );
+  }
+
+  it("refuses SETTLE without `editors.payout`", async () => {
+    asQueueViewerOnly();
+    const res = await POST(postRequest({ requestId: "wr_1", action: "SETTLE" }));
+    expect(res.status).toBe(403);
+    expect(withdrawalMock.settleEditorWithdrawalRequest).not.toHaveBeenCalled();
+  });
+
+  it("⛔ refuses CANCEL without `editors.payout` too", async () => {
+    asQueueViewerOnly();
+    const res = await POST(postRequest({ requestId: "wr_1", action: "CANCEL" }));
+    expect(res.status).toBe(403);
+    expect(withdrawalMock.cancelEditorWithdrawalRequest).not.toHaveBeenCalled();
+  });
+
+  it("asks for BOTH grants on either action", async () => {
+    for (const action of ["SETTLE", "CANCEL"] as const) {
+      adminAuthMock.requireAdmin.mockClear();
+      await POST(postRequest({ requestId: "wr_1", action }));
+      const asked = adminAuthMock.requireAdmin.mock.calls.map((c) => c[0]);
+      expect(asked, action).toContain("page:editors");
+      expect(asked, action).toContain("editors.payout");
+    }
   });
 });
 

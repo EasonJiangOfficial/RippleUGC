@@ -573,6 +573,35 @@ describe("the admin transitions", () => {
     cancelledAt: null,
   };
 
+  /**
+   * Put a REAL open row in front of `assertResolvable`. Every pre-existing test
+   * in this block leaves `findFirst` at the `seed({})` default of `null`, which
+   * short-circuits the new gates and leaves them testing exactly what they
+   * always tested — the CAS.
+   */
+  function seedOpenRequest({
+    amountCents,
+    recordedCents,
+    settledCents = 0,
+    editorUserId = "ed_1",
+  }: {
+    amountCents: number;
+    recordedCents: number;
+    settledCents?: number;
+    editorUserId?: string;
+  }) {
+    db.editorWithdrawalRequest.findFirst.mockResolvedValue({
+      editorUserId,
+      amountCents,
+    });
+    db.editorEarning.aggregate.mockResolvedValue({
+      _sum: { amountCents: recordedCents },
+    });
+    db.editorWithdrawalRequest.aggregate.mockResolvedValue({
+      _sum: { amountCents: settledCents },
+    });
+  }
+
   it("SETTLE is a CAS on REQUESTED — two admins produce ONE settlement", async () => {
     db.editorWithdrawalRequest.updateMany
       .mockResolvedValueOnce({ count: 1 })
@@ -602,18 +631,35 @@ describe("the admin transitions", () => {
     expect(data.status).toBe("SETTLED");
   });
 
-  it("⛔ SETTLE NEVER TOUCHES AN EditorEarning ROW", async () => {
+  it("⛔ SETTLE NEVER *WRITES* AN EditorEarning ROW", async () => {
     // `EditorEarning.status = 'PAID'` means a PROVIDER accepted a send and the
     // row carries its reference (`EditorEarning_paid_requires_provenance`, plus
     // a UNIQUE payoutProviderId). One hand-made PayPal reference cannot legally
     // stamp the N earnings a withdrawal covers, so this lane does not try —
     // what stops the money being asked for twice is the SETTLED request
     // staying subtracted from the derived balance.
+    //
+    // ⚠️ REWRITTEN 2026-08-28, DELIBERATELY. This used to also assert
+    // `editorEarning.aggregate` was never CALLED, which is a read, not a write —
+    // and that assertion encoded the very bug the settle-time ceiling fixes:
+    // settle MUST re-derive the balance (RECORDED earnings minus SETTLED
+    // requests) before telling the owner he paid, or an editor can forfeit the
+    // accruals behind an open request and still be paid for them. The property
+    // `payout-write-ownership.test.ts` actually reserves is the WRITE, so that
+    // is what this asserts, and it stays exactly as strict.
+    seedOpenRequest({ amountCents: 1050, recordedCents: 1050 });
     db.editorWithdrawalRequest.updateMany.mockResolvedValue({ count: 1 });
     db.editorWithdrawalRequest.findUnique.mockResolvedValue(SETTLED_ROW);
     await settleEditorWithdrawalRequest("wr_1", "admin_1", null);
     expect(db.editorEarning).not.toHaveProperty("updateMany");
-    expect(db.editorEarning.aggregate).not.toHaveBeenCalled();
+    expect(db.editorEarning).not.toHaveProperty("update");
+    expect(db.editorEarning).not.toHaveProperty("create");
+    expect(db.editorEarning).not.toHaveProperty("delete");
+    // The READ is required and is the whole point of the settle-time ceiling.
+    expect(db.editorEarning.aggregate).toHaveBeenCalledWith({
+      where: { editorUserId: "ed_1", status: "RECORDED" },
+      _sum: { amountCents: true },
+    });
   });
 
   it("CANCEL releases the commitment", async () => {
@@ -624,7 +670,7 @@ describe("the admin transitions", () => {
       settledAt: null,
       cancelledAt: new Date("2026-08-10T09:00:00Z"),
     });
-    const result = await cancelEditorWithdrawalRequest("wr_1", "editor asked");
+    const result = await cancelEditorWithdrawalRequest("wr_1", "admin_1", "editor asked");
     expect(result.ok).toBe(true);
     const data = db.editorWithdrawalRequest.updateMany.mock.calls[0][0].data;
     expect(data.status).toBe("CANCELLED");
@@ -645,6 +691,205 @@ describe("the admin transitions", () => {
     const terminal = await settleEditorWithdrawalRequest("wr_1", "admin_1", null);
     expect(terminal.ok).toBe(false);
     if (!terminal.ok) expect(terminal.refusal).toBe("NOT_OPEN");
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * ⛔ THE SETTLE-TIME CEILING — the money bug this file exists to stop coming
+ * back.
+ *
+ * Earnings are minted when an editor CLAIMS a job and FORFEITED when they
+ * RELEASE it (owner 2026-08-15, `forfeitEditorEarningInTx`). The ceiling was
+ * checked only when the request was CREATED, so the whole exploit was
+ * editor-triggerable in minutes and needed no admin mistake at all:
+ *
+ *   claim 4 jobs → $14 accrues → request $14 (create-time ceiling PASSES) →
+ *   release all 4 → accruals FORFEITED → balance $0 → owner runs `/paid` or
+ *   clicks "I paid this" → $14 leaves a human's PayPal for zero delivered edits.
+ */
+describe("⛔ THE BALANCE CAN FALL BETWEEN THE ASK AND THE SETTLE", () => {
+  const SETTLED_ROW = {
+    id: "wr_1",
+    amountCents: 1400,
+    status: "SETTLED",
+    paypalEmailMasked: "ed****@example.com",
+    requestedAt: new Date("2026-08-09T12:00:00Z"),
+    settledAt: new Date("2026-08-10T09:00:00Z"),
+    cancelledAt: null,
+  };
+
+  /** claim → request → release → settle. The reproduction, end to end. */
+  function seedForfeitedAfterRequest() {
+    // The open request still asks for the $14 that accrued at CLAIM…
+    db.editorWithdrawalRequest.findFirst.mockResolvedValue({
+      editorUserId: "ed_1",
+      amountCents: 1400,
+    });
+    // …but every accrual behind it was FORFEITED when the editor released the
+    // jobs, so NOTHING is RECORDED any more.
+    db.editorEarning.aggregate.mockResolvedValue({ _sum: { amountCents: 0 } });
+    db.editorWithdrawalRequest.aggregate.mockResolvedValue({
+      _sum: { amountCents: 0 },
+    });
+    db.editorWithdrawalRequest.updateMany.mockResolvedValue({ count: 1 });
+    db.editorWithdrawalRequest.findUnique.mockResolvedValue(SETTLED_ROW);
+  }
+
+  it("REFUSES the settle, and WRITES NOTHING, when the accruals were forfeited", async () => {
+    seedForfeitedAfterRequest();
+
+    const result = await settleEditorWithdrawalRequest("wr_1", "admin_1", "PP-1");
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.refusal).toBe("BALANCE_FELL");
+    // ⛔ THE PART THAT IS THE MONEY: no status flip happened.
+    expect(db.editorWithdrawalRequest.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("tells the owner the balance FELL, by how much, and NOT to send it", async () => {
+    // A refusal that only says "failed" is how this gets worked around by hand:
+    // the owner opens PayPal anyway. The sentence has to carry the numbers.
+    seedForfeitedAfterRequest();
+    const result = await settleEditorWithdrawalRequest("wr_1", "admin_1", null);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toContain("DO NOT send the money");
+    expect(result.error).toContain("14.00"); // what they asked for
+    expect(result.error).toContain("0.00"); // what is actually left
+    expect(result.error).toContain("RELEASE"); // why it moved
+  });
+
+  it("STILL SETTLES when the balance genuinely covers the request", async () => {
+    db.editorWithdrawalRequest.findFirst.mockResolvedValue({
+      editorUserId: "ed_1",
+      amountCents: 1400,
+    });
+    // $20 recorded, $6 already paid out forever → $14 available, exactly enough.
+    db.editorEarning.aggregate.mockResolvedValue({ _sum: { amountCents: 2000 } });
+    db.editorWithdrawalRequest.aggregate.mockResolvedValue({
+      _sum: { amountCents: 600 },
+    });
+    db.editorWithdrawalRequest.updateMany.mockResolvedValue({ count: 1 });
+    db.editorWithdrawalRequest.findUnique.mockResolvedValue(SETTLED_ROW);
+
+    const result = await settleEditorWithdrawalRequest("wr_1", "admin_1", "PP-9");
+    expect(result.ok).toBe(true);
+    expect(db.editorWithdrawalRequest.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("⛔ A SETTLED REQUEST KEEPS SUBTRACTING FOREVER — it is not released by time", async () => {
+    // The whole reason SETTLED is terminal: it is money that LEFT. Here the
+    // editor earned $20 and $20 has already been settled, so a second $14 ask
+    // has nothing behind it.
+    db.editorWithdrawalRequest.findFirst.mockResolvedValue({
+      editorUserId: "ed_1",
+      amountCents: 1400,
+    });
+    db.editorEarning.aggregate.mockResolvedValue({ _sum: { amountCents: 2000 } });
+    db.editorWithdrawalRequest.aggregate.mockResolvedValue({
+      _sum: { amountCents: 2000 },
+    });
+    db.editorWithdrawalRequest.updateMany.mockResolvedValue({ count: 1 });
+    db.editorWithdrawalRequest.findUnique.mockResolvedValue(SETTLED_ROW);
+
+    const result = await settleEditorWithdrawalRequest("wr_1", "admin_1", null);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.refusal).toBe("BALANCE_FELL");
+    expect(db.editorWithdrawalRequest.updateMany).not.toHaveBeenCalled();
+    // And the ceiling it consulted is the SETTLED sum — the same aggregate the
+    // editor's own summary uses. One derivation, not two.
+    expect(db.editorWithdrawalRequest.aggregate).toHaveBeenCalledWith({
+      where: { editorUserId: "ed_1", status: "SETTLED" },
+      _sum: { amountCents: true },
+    });
+  });
+
+  it("⛔ SETTLE → CANCEL CANNOT RESTORE MONEY THAT WAS ALREADY SENT", async () => {
+    // The double-pay direction: send the cash, then release the amount back into
+    // the balance so it can be asked for again. The CAS on `status: REQUESTED`
+    // is what stops it — a SETTLED row matches zero rows on the way back.
+    db.editorWithdrawalRequest.findFirst
+      // settle: the row is open
+      .mockResolvedValueOnce({ editorUserId: "ed_1", amountCents: 1400 })
+      // cancel, afterwards: nothing is open any more
+      .mockResolvedValueOnce(null);
+    db.editorEarning.aggregate.mockResolvedValue({ _sum: { amountCents: 2000 } });
+    db.editorWithdrawalRequest.aggregate.mockResolvedValue({
+      _sum: { amountCents: 0 },
+    });
+    db.editorWithdrawalRequest.updateMany
+      .mockResolvedValueOnce({ count: 1 }) // the settle wins
+      .mockResolvedValueOnce({ count: 0 }); // the cancel matches nothing
+    db.editorWithdrawalRequest.findUnique.mockResolvedValue(SETTLED_ROW);
+
+    const settled = await settleEditorWithdrawalRequest("wr_1", "admin_1", "PP-1");
+    const released = await cancelEditorWithdrawalRequest("wr_1", "admin_2", "oops");
+
+    expect(settled.ok).toBe(true);
+    expect(released.ok).toBe(false);
+    if (!released.ok) expect(released.refusal).toBe("NOT_OPEN");
+    expect(db.editorWithdrawalRequest.updateMany.mock.calls[1][0].where).toEqual({
+      id: "wr_1",
+      status: "REQUESTED",
+    });
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * FOUR EYES, ON BOTH DOORS. `/paid` has refused a self-settle since 2026-08-14
+ * (check 4 in lib/discord/commands/paid.ts) and the admin panel never did — the
+ * control existed on ONE surface. It now lives in the shared function, so both
+ * doors have it and a third door could not be opened without it.
+ */
+describe("⛔ AN ADMIN CANNOT DECIDE THEIR OWN WITHDRAWAL", () => {
+  beforeEach(() => {
+    db.editorWithdrawalRequest.findFirst.mockResolvedValue({
+      editorUserId: "admin_who_edits",
+      amountCents: 1400,
+    });
+    db.editorEarning.aggregate.mockResolvedValue({ _sum: { amountCents: 9999 } });
+    db.editorWithdrawalRequest.aggregate.mockResolvedValue({
+      _sum: { amountCents: 0 },
+    });
+    db.editorWithdrawalRequest.updateMany.mockResolvedValue({ count: 1 });
+  });
+
+  it("refuses SETTLE when the acting admin IS the editor — plenty of balance or not", async () => {
+    const result = await settleEditorWithdrawalRequest(
+      "wr_1",
+      "admin_who_edits",
+      "PP-1",
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.refusal).toBe("SELF_DECISION");
+    expect(db.editorWithdrawalRequest.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("refuses CANCEL too — releasing your own money back is the double-pay direction", async () => {
+    const result = await cancelEditorWithdrawalRequest(
+      "wr_1",
+      "admin_who_edits",
+      "changed my mind",
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.refusal).toBe("SELF_DECISION");
+    expect(db.editorWithdrawalRequest.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("lets a DIFFERENT admin settle it", async () => {
+    db.editorWithdrawalRequest.findUnique.mockResolvedValue({
+      id: "wr_1",
+      amountCents: 1400,
+      status: "SETTLED",
+      paypalEmailMasked: "ed****@example.com",
+      requestedAt: new Date("2026-08-09T12:00:00Z"),
+      settledAt: new Date("2026-08-10T09:00:00Z"),
+      cancelledAt: null,
+    });
+    const result = await settleEditorWithdrawalRequest("wr_1", "someone_else", null);
+    expect(result.ok).toBe(true);
   });
 });
 

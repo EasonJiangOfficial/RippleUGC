@@ -349,6 +349,28 @@ describe("running it twice is normal, not an error", () => {
     expect(text(res)).toContain("marked that one paid");
   });
 
+  /**
+   * ⛔ THE SECOND SETTLE DOOR. `/paid` and app/api/admin/editor-withdrawals call
+   * the SAME `settleEditorWithdrawalRequest`, so the settle-time ceiling
+   * (BALANCE_FELL — the editor forfeited the accruals behind the request by
+   * releasing the jobs) reaches this surface too. A test that covered only the
+   * admin panel is exactly how this bug survived: one door fixed, one open.
+   */
+  it("⛔ surfaces BALANCE_FELL to the owner IN FULL — never a bare 'failed'", async () => {
+    withdrawal.settleEditorWithdrawalRequest.mockResolvedValue({
+      ok: false,
+      refusal: "BALANCE_FELL",
+      error:
+        "NOT marking this paid, and DO NOT send the money. This editor asked for $14.00 but only $0.00 is still owed to them.",
+    });
+    const res = await handlePaid(interaction());
+    // Not reported as "already paid" — nothing was paid, and the owner is about
+    // to move real cash by hand on the strength of this sentence.
+    expect(text(res)).not.toContain("marked that one paid");
+    expect(text(res)).toContain("DO NOT send the money");
+    expect(text(res)).toContain("$0.00");
+  });
+
   it("says so plainly when the editor has never requested anything", async () => {
     db.editorWithdrawalRequest.findFirst.mockResolvedValue(null);
     const res = await handlePaid(interaction());

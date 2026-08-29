@@ -100,7 +100,7 @@ const decisionSchema = z.object({
 });
 
 async function postHandler(req: Request) {
-  // The READ half. SETTLE re-checks below on `editors.payout` — see there.
+  // The READ half. BOTH decisions re-check below on `editors.payout` — see there.
   const { userId, error } = await requireAdmin("page:editors");
   if (error) return error;
 
@@ -115,30 +115,44 @@ async function postHandler(req: Request) {
   const { requestId, action, note } = parsed.data;
 
   /**
-   * ⚠️ SETTLE MOVES MONEY. `settleEditorWithdrawalRequest` marks the request
-   * paid and emails the editor to say so; there is no undo and no provider
-   * call to reverse. Escrow and Invoices both split their money action out of
-   * the page grant and Editors did not, so `page:editors` — a grant whose
-   * whole point is "let this person see the editor queue" — was paying people.
+   * ⚠️ BOTH DECISIONS ARE MONEY DECISIONS, AND CANCEL USED NOT TO BE TREATED AS
+   * ONE. SETTLE marks the request paid and emails the editor to say so; there is
+   * no undo and no provider call to reverse. CANCEL RELEASES the amount back
+   * into the editor's withdrawable balance — which is the direction that can
+   * DOUBLE-PAY, because the money can be sent and then restored. It sat on
+   * `page:editors`, a grant whose whole point is "let this person see the editor
+   * queue", with no payout grant and no actor check at all.
    *
-   * CANCEL deliberately stays on the page grant: it releases a request back to
-   * the editor's balance, moves nothing outward, and is the action support
-   * needs when a request is malformed.
+   * So `editors.payout` now gates BOTH. Support that only needs to LOOK at the
+   * queue keeps `page:editors` and loses nothing it could safely do.
    */
-  if (action === "SETTLE") {
-    const payout = await requireAdmin("editors.payout");
-    if (payout.error) return payout.error;
-  }
+  const payout = await requireAdmin("editors.payout");
+  if (payout.error) return payout.error;
 
+  /**
+   * ⛳ THE SELF-CHECK AND THE SETTLE-TIME CEILING BOTH LIVE IN
+   * `lib/editor/withdrawal.ts`, NOT HERE — deliberately. `/paid` and this route
+   * are two doors onto ONE settle function, and a control written on a surface
+   * is a control the other surface does not have. That is exactly how the admin
+   * panel came to be missing the four-eyes rule `/paid` has enforced since
+   * 2026-08-14. Passing `userId` is this route's whole half of it.
+   */
   const result =
     action === "SETTLE"
       ? await settleEditorWithdrawalRequest(requestId, userId!, note ?? null)
-      : await cancelEditorWithdrawalRequest(requestId, note ?? null);
+      : await cancelEditorWithdrawalRequest(requestId, userId!, note ?? null);
 
   if (!result.ok) {
     return NextResponse.json(
       { error: result.error, refusal: result.refusal },
-      { status: result.refusal === "NOT_FOUND" ? 404 : 409 },
+      {
+        status:
+          result.refusal === "NOT_FOUND"
+            ? 404
+            : result.refusal === "SELF_DECISION"
+              ? 403
+              : 409,
+      },
     );
   }
 
