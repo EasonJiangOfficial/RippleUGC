@@ -38,6 +38,7 @@ import { PlayCircle, CheckCircle2, FileText, FileType2, VideoOff, LinkIcon } fro
 import type { CourseKind } from "@/lib/community/course-kind";
 import { OrgResourceAttachmentList } from "@/components/community/OrgResourceAttachmentList";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 interface Resource {
   label: string;
@@ -110,6 +111,13 @@ export function MemberCourseView({
   kind?: CourseKind;
 }) {
   const isRecordedCalls = kind === "RECORDED_CALLS";
+  /**
+   * ⚠️ THE COMMUNITY AND BRAND MOUNTS OF THIS VIEW SIT OUTSIDE
+   * `EditorLocaleProvider`, where `useEditorT` returns the English translator,
+   * so only /editor/course changes language. RECORDED_CALLS is a community-only
+   * kind and keeps its English literals for the same reason.
+   */
+  const t = useEditorT("workspace");
   const [courses, setCourses] = useState<Course[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -156,7 +164,7 @@ export function MemberCourseView({
           color="current"
           size={24}
           className="text-themed-dim"
-          label={isRecordedCalls ? "Loading group calls" : "Loading course"}
+          label={isRecordedCalls ? "Loading group calls" : t("course.loading")}
         />
       </div>
     );
@@ -164,7 +172,7 @@ export function MemberCourseView({
   if (courses.length === 0 || allLessons.length === 0) {
     return (
       <p className="text-sm text-themed-muted">
-        {isRecordedCalls ? "No group calls yet." : "No course content yet."}
+        {isRecordedCalls ? "No group calls yet." : t("course.empty")}
       </p>
     );
   }

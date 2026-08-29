@@ -19,8 +19,18 @@
  * Pure data, imported by BOTH the page (client) and GET /api/editor/onboarding
  * (server), so the screen and the API can never describe different steps.
  */
+import type { MessageKey } from "@/lib/i18n/catalogue";
+
 export interface EditorOnboardingStep {
   id: string;
+  /**
+   * ⚠️ THE ENGLISH FALLBACK, NOT NECESSARILY WHAT THE SCREEN RENDERS. The page
+   * looks the card up by `id` in `EDITOR_ONBOARDING_STEP_KEYS` below and reads
+   * it through `useEditorT`, which resolves to exactly these words in English.
+   * The API (GET /api/editor/onboarding) is a SERVER route with no reader
+   * locale and keeps sending these, which is correct: it describes the list,
+   * it is not the screen.
+   */
   title: string;
   body: string;
 }
@@ -56,3 +66,29 @@ export const EDITOR_ONBOARDING_STEPS: readonly EditorOnboardingStep[] = [
       "Match the creator's existing style, keep the hook in the first two seconds, and deliver inside the window you told us about in your application. If something blocks you, say so on the post rather than going quiet.",
   },
 ] as const;
+
+/**
+ * Step id to its pair of catalogue keys. Separate from the data above so this
+ * file stays importable by the server route with no i18n dependency, and so a
+ * step added without a key still renders its English words rather than nothing.
+ */
+export const EDITOR_ONBOARDING_STEP_KEYS: Readonly<
+  Record<string, { title: MessageKey<"workspace">; body: MessageKey<"workspace"> }>
+> = {
+  "how-work-arrives": {
+    title: "onboarding.step.howWorkArrives.title",
+    body: "onboarding.step.howWorkArrives.body",
+  },
+  "the-round-trip": {
+    title: "onboarding.step.theRoundTrip.title",
+    body: "onboarding.step.theRoundTrip.body",
+  },
+  revisions: {
+    title: "onboarding.step.revisions.title",
+    body: "onboarding.step.revisions.body",
+  },
+  "the-bar": {
+    title: "onboarding.step.theBar.title",
+    body: "onboarding.step.theBar.body",
+  },
+};

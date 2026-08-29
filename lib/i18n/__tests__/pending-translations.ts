@@ -28,8 +28,10 @@ export const PENDING_TRANSLATION: Record<NamespaceName, readonly string[]> = {
   // ⚠️ EMPTY, 2026-08-28, AND THAT IS THE POINT.
   //
   // All 164 keys extracted by the editor-surface widening are now translated in
-  // hi, tl, ur and id. English is 566 keys across the four namespaces and every
-  // locale matches it exactly: verified independently of the four translator
+  // hi, tl, ur and id, and so are the 95 the SECOND pass added on 2026-08-28
+  // (found by rendering every editor page in Tagalog and diffing it against the
+  // same page in English, not by scanning source). English is 668 keys across
+  // the four namespaces and every locale matches it exactly: verified independently of the four translator
   // agents' own reports — 0 missing, 0 invented, 0 `{token}` mismatches, 0 empty
   // values, 0 em dashes, 0 bidi control characters, across all 2,264 strings.
   //

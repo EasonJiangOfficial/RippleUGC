@@ -23,9 +23,9 @@ import type { Namespace } from "../catalogue";
 
 export const workspace = {
   // ─── THE SHELL (app/editor/layout.tsx) ──────────────────────────────────
-  "shell.nav.dashboard": "Dashboard",
+  "shell.nav.dashboard": "Dasbor",
   "shell.nav.jobs": "Pekerjaan",
-  "shell.nav.marketplace": "Marketplace",
+  "shell.nav.marketplace": "Pasar kerja",
   "shell.nav.joinTeam": "Gabung tim",
   "shell.nav.earnings": "Penghasilan",
   "shell.nav.resources": "Sumber daya",
@@ -126,7 +126,7 @@ export const workspace = {
     "Tidak ada lamaran tersimpan. Editor ini ditambahkan langsung oleh admin.",
   "summary.row.portfolio": "Portofolio",
   "summary.row.experience": "Pengalaman",
-  "summary.row.software": "Software",
+  "summary.row.software": "Perangkat lunak",
   "summary.row.capacity": "Kapasitas",
   "summary.row.turnaround": "Waktu pengerjaan",
   "summary.row.discord": "Discord",
@@ -326,7 +326,7 @@ export const workspace = {
     "Setiap kreator yang editannya Anda selesaikan dalam rentang ini muncul di sini beserta jumlahnya.",
 
   "dashboard.person.emptyDefault": "Belum ada data",
-  "dashboard.person.total": "Total",
+  "dashboard.person.total": "Jumlah",
   // Lower case on purpose: it sits inside a stat row under a client's name.
   "dashboard.person.inEditing": "sedang diedit",
 
@@ -356,4 +356,130 @@ export const workspace = {
   "dashboard.error.dashboard": "Dashboard gagal ({status})",
   "dashboard.error.students": "Gagal memuat siswa ({status})",
   "dashboard.error.performance": "Gagal memuat performa ({status})",
+
+  // ═══ ADDED 2026-08-28 — the second translation pass. Owner: *"not everything
+  // is fully translated"*. Everything below was rendered in English on an
+  // editor screen before this pass; the sweep that found it is a locale-vs-
+  // English DIFF of the live pages, not a source scan.
+
+  "shell.account.menu": "Menu pengguna",
+  "shell.account.settings": "Pengaturan",
+  "shell.account.darkMode": "Mode gelap",
+  "shell.account.lightMode": "Mode terang",
+  "shell.account.signOut": "Keluar",
+  "shell.account.creator": "Creator",
+  "shell.account.disableCreator": "Nonaktifkan akun creator",
+  "course.empty": "Belum ada materi kursus.",
+  "dashboard.person.avg": "rata-rata",
+  "onboarding.step.howWorkArrives.title": "Bagaimana pekerjaan sampai ke Anda",
+  "onboarding.step.howWorkArrives.body":
+    "Pekerjaan sampai ke Anda lewat dua jalan. Kepala editor bisa menugaskan seorang creator kepada Anda: begitu creator itu menyerahkan klipnya, postingannya masuk ke antrean Anda tanpa Anda lakukan apa pun. Atau Anda buka Pasar kerja di sidebar dan mengambil sendiri pekerjaan yang terbuka. Pengambilan terbuka setelah Anda menyelesaikan halaman ini dan langkah penyiapan di bawahnya.",
+  "onboarding.step.theRoundTrip.title": "Putaran penuh",
+  "onboarding.step.theRoundTrip.body":
+    "Buka sebuah postingan, tekan Start, dan postingan itu berpindah ke In progress. Setelah hasil potongan Anda terunggah, tekan Finish. Itu mengirim postingan kembali ke creator untuk masukan. Sebelum Anda menekan Finish, postingan tertahan dan tidak ada yang terbit.",
+  "onboarding.step.revisions.title": "Revisi kembali ke Anda",
+  "onboarding.step.revisions.body":
+    "Creator bisa meminta revisi. Postingan kembali ke antrean Anda di posisi yang sama, lengkap dengan catatan mereka. Baca catatannya sebelum Anda membuka lagi timeline.",
+  "onboarding.step.theBar.title": "Standarnya",
+  "onboarding.step.theBar.body":
+    "Samakan dengan gaya yang sudah dipakai creator, jaga hook di dua detik pertama, dan kirimkan dalam rentang waktu yang Anda sebut di lamaran. Kalau ada yang menghambat, katakan di postingan itu, jangan diam.",
+  "planner.empty.title": "Belum ada yang bisa ditampilkan",
+  "planner.empty.editor":
+    "Saat seorang creator menyerahkan video untuk diedit, video itu muncul di sini.",
+  "planner.empty.staff":
+    "Postingan yang sedang dikerjakan creator Anda akan muncul di sini.",
+  "planner.count.one": "{count} postingan",
+  "planner.count.many": "{count} postingan",
+  "planner.total": "{count} postingan",
+  "planner.reference.none": "Tanpa referensi",
+  "planner.openVideo": "Buka video",
+  "planner.startEditing": "Mulai mengedit",
+  "planner.starting": "Memulai…",
+  "planner.deliver": "Kirim video jadi",
+  "planner.sending": "Mengirim…",
+  "planner.showLess": "Tampilkan lebih sedikit",
+  "planner.showAll": "Tampilkan semua ({count})",
+  "planner.openRow": "Buka detail postingan: {caption}",
+  "planner.brand.uncategorized": "tanpa kategori",
+  "planner.untitled": "(tanpa judul)",
+  "planner.phase.NOT_STARTED": "Belum dimulai",
+  "planner.phase.FILMING": "Pengambilan gambar",
+  "planner.phase.EDITING": "Pengeditan",
+  "planner.phase.FEEDBACK": "Masukan",
+  "planner.phase.ERROR": "Gagal terbit",
+  "planner.phase.POSTED": "Sudah diposting",
+  "planner.error.notYours":
+    "Sesi ini dipegang editor lain, jadi pengirimannya bukan lagi hak Anda.",
+  "planner.error.save": "Tidak bisa menyimpan itu ({status}). Coba lagi.",
+  "planner.error.network": "Gangguan jaringan. Coba lagi.",
+  "planner.error.load": "Gagal memuat",
+  "planner.state.notStarted": "Belum mulai diedit",
+  "planner.state.inProgress": "Pengeditan",
+  "planner.state.done": "Selesai",
+  "planner.revisions.none": "Tanpa revisi",
+  "planner.revisions.one": "1 revisi",
+  "planner.revisions.many": "2+ revisi",
+  "discord.description":
+    "Hubungkan akun Discord Anda supaya bot Ripple tahu siapa Anda saat Anda memakai /remind dan /note. Menghubungkan tidak membuka channel pribadi Anda. Channel itu dibuat setelah Anda {joinLink}.",
+  "discord.joinLink": "bergabung ke server Ripple",
+  "discord.checking": "Memeriksa koneksi Discord Anda...",
+  "discord.loadFailed": "Kami tidak bisa membaca koneksi Discord Anda saat ini.",
+  "discord.retry": "Coba lagi",
+  "discord.connectedAs": "Terhubung sebagai {name}",
+  "discord.connectedGeneric": "Akun Discord terhubung",
+  "discord.connectedOn": "Terhubung pada {date}",
+  "discord.connectedShort": "Terhubung",
+  "discord.disconnect": "Putuskan",
+  "discord.disconnect.title": "Putuskan akun Discord ini?",
+  "discord.disconnect.body1":
+    "Bot Ripple di Discord akan berhenti mengenali Anda, jadi /remind dan /note tidak akan bekerja untuk Anda sampai Anda menghubungkan akun lagi. Ringkasan harian dan pesan peringatan Anda di Discord tidak terpengaruh, karena semuanya dikirim ke satu channel.",
+  "discord.disconnect.body2":
+    "Memutuskan juga membebaskan akun Discord ini, jadi Anda atau orang lain bisa menghubungkannya lagi ke sebuah akun Ripple.",
+  "discord.disconnect.confirm": "Ya, putuskan",
+  "discord.disconnect.working": "Memutuskan...",
+  "discord.disconnect.cancel": "Batal",
+  "discord.notConfigured.title": "Penghubungan Discord belum diaktifkan",
+  "discord.notConfigured.body":
+    "Situs ini belum menyiapkan aplikasi Discord-nya, jadi belum ada yang bisa dihubungkan. Anda tidak melakukan kesalahan.",
+  "discord.notConnected":
+    "Belum terhubung. Kami hanya menyimpan id akun Discord Anda. Kami tidak pernah memposting atas nama Anda, dan tidak menyimpan token Discord. Channel pribadi dibuat setelah Anda {joinLink}.",
+  "discord.connect": "Hubungkan Discord",
+  "resources.title": "Sumber daya",
+  "resources.description":
+    "Materi yang dibagikan tim Anda. Buka atau unduh apa pun di sini.",
+  "resources.allResources": "Semua sumber daya",
+  "resources.empty.title": "Belum ada apa pun di sini",
+  "resources.empty.body":
+    "Tim Anda akan menambahkan materi di sini. Setelah itu, Anda bisa membuka dan mengunduhnya dari halaman ini.",
+  "resources.error.notFound":
+    "Folder itu sudah tidak ada di sini. Kembali ke Semua sumber daya.",
+
+  // ─── Resources: loading, the download action and every refusal class. ───
+
+  "resources.loading": "Memuat…",
+  "resources.download": "Unduh",
+  "resources.downloadTitle": "Unduh {title}",
+  "resources.retry": "Coba lagi",
+  "resources.hidden.title": "Sumber daya dimatikan",
+  "resources.hidden.body":
+    "Organisasi Anda mematikan Sumber daya untuk peran Anda. Minta pemilik atau manajer menyalakannya lagi.",
+  "resources.error.unauthenticated":
+    "Sesi Anda sudah berakhir. Masuk lagi untuk melihat Sumber daya.",
+  "resources.error.notEntitled":
+    "Anda tidak punya akses ke Sumber daya. Tanyakan kepada pemilik atau manajer organisasi Anda.",
+  "resources.error.refused":
+    "Sumber daya tidak bisa dibuka. Tidak ada yang berubah.",
+  "resources.error.server": "Ada masalah di sisi kami. Coba lagi sebentar lagi.",
+  "resources.error.network":
+    "Tidak bisa menjangkau server. Periksa koneksi Anda lalu coba lagi.",
+
+  // ─── How long an edit took, and how long ago it finished. ───────────────
+
+  "timing.took": "butuh {duration}",
+  "timing.tookWithBreak": "butuh {duration} · {count} jeda",
+  "timing.tookWithBreaks": "butuh {duration} · {count} jeda",
+  "activity.justNow": "Baru saja",
+  "activity.minutesAgo": "{count}m lalu",
+  "activity.hoursAgo": "{count}h lalu",
+  "activity.daysAgo": "{count}d lalu",
 } satisfies Namespace;

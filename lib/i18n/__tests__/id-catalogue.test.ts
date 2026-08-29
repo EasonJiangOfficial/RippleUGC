@@ -45,11 +45,16 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // translated. A floor is raised as work lands and is NEVER lowered: the
   // literal is what still catches a key silently disappearing from this
   // catalogue, which the pending-filtered `missing` check below cannot see.
-  workspace: 210,
+  // 210 -> 304 (2026-08-28, second pass): the account menu, the queue board,
+  // the onboarding brief cards, the Discord card and the Resources library,
+  // every one of which was found rendering in ENGLISH on a live editor page.
+  workspace: 304,
   // 117 -> 119 (2026-08-28): "brief.round" and "brief.revisionNote", the two
   // keys that let an editor see a job came BACK and why.
   marketplace: 119,
-  earnings: 129,
+  // 129 -> 135: the three withdrawal status words and the three tax `who`
+  // sentences, both re-keyed off values the SERVER still composes.
+  earnings: 135,
   jobs: 110,
 };
 

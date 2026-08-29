@@ -55,6 +55,7 @@ import { toggleCreatorAccount } from "@/lib/creator/toggle-account";
 import { useToast } from "@/lib/toast-context";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { useTheme } from "@/lib/theme-context";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import {
   WorkspaceAssigneeNav,
@@ -126,6 +127,13 @@ export const WorkspaceSidebarContent = ({
   const { data: session, update } = useSession();
   const toast = useToast();
   const { theme, toggle } = useTheme();
+  /**
+   * ⚠️ SHARED WITH /va, WHICH MOUNTS NO `EditorLocaleProvider`. `useEditorT`
+   * returns the ENGLISH translator when it finds no provider, so the VA
+   * sidebar renders byte-identical English and only the editor shell, which
+   * IS inside the provider, changes language.
+   */
+  const t = useEditorT("workspace");
   const [menuOpen, setMenuOpen] = useState(false);
   const [creatorSaving, setCreatorSaving] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -404,7 +412,7 @@ export const WorkspaceSidebarContent = ({
                   className="relative z-10 h-4 w-4 shrink-0 text-themed-dim transition-colors duration-state ease-state group-hover:text-themed-muted"
                   aria-hidden="true"
                 />
-                <span className="relative z-10">Creator</span>
+                <span className="relative z-10">{t("shell.account.creator")}</span>
               </Link>
             )}
 
@@ -422,7 +430,7 @@ export const WorkspaceSidebarContent = ({
                   <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} className="relative z-10 shrink-0" />
                 )}
                 <span className="relative z-10 text-left">
-                  Disable creator account
+                  {t("shell.account.disableCreator")}
                 </span>
               </button>
             )}
@@ -466,7 +474,7 @@ export const WorkspaceSidebarContent = ({
                     className="flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed lg:min-h-0"
                   >
                     <SettingsIcon className="h-4 w-4" />
-                    Settings
+                    {t("shell.account.settings")}
                   </Link>
                   <div className="my-1 border-t border-themed" />
                 </>
@@ -480,7 +488,9 @@ export const WorkspaceSidebarContent = ({
                 ) : (
                   <Moon className="h-4 w-4" />
                 )}
-                {theme === "dark" ? "Light Mode" : "Dark Mode"}
+                {theme === "dark"
+                  ? t("shell.account.lightMode")
+                  : t("shell.account.darkMode")}
               </button>
               <div className="my-1 border-t border-themed" />
               <button
@@ -488,7 +498,7 @@ export const WorkspaceSidebarContent = ({
                 className="flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-control text-[var(--color-danger)] transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] lg:min-h-0"
               >
                 <LogOut className="h-4 w-4" />
-                Sign out
+                {t("shell.account.signOut")}
               </button>
             </motion.div>
           )}
@@ -498,7 +508,8 @@ export const WorkspaceSidebarContent = ({
           const profileBtn = (
             <button
               onClick={() => setMenuOpen((p) => !p)}
-              aria-label="User menu"
+              aria-label={t("shell.account.menu")}
+              data-testid="workspace-account-menu"
               aria-expanded={menuOpen}
               className={cn(
                 "group flex w-full items-center rounded-md text-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed",

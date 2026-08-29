@@ -19,7 +19,7 @@ export const earnings = {
   "withdraw.loadFailed":
     "Hindi na-load ang kita mo. I-refresh para subukan ulit.",
   "withdraw.available.title": "Pwedeng i-withdraw",
-  "withdraw.available.rate": "{credits} credits · 1 credit = $1.00",
+  "withdraw.available.rate": "{credits} na credit · 1 credit = $1.00",
   "withdraw.minimum.shortfall":
     "Minimum ${minimum}. ${shortfall} pa ang kulang.",
   "withdraw.minimum.met": "Lampas na sa ${minimum} na minimum.",
@@ -125,7 +125,7 @@ export const earnings = {
     "Wala pang editor. Mag-imbita ng isa sa Roster tab para makapagsimula.",
   "staff.empty.above":
     "Wala pang editor. Mag-imbita ng isa sa itaas para makapagsimula.",
-  "staff.editor.studentCount.one": "{count} student",
+  "staff.editor.studentCount.one": "{count} estudyante",
   "staff.editor.studentCount.many": "{count} na student",
   "staff.editor.noStudents": "Walang nakatalagang student.",
   "staff.editor.unassign": "Alisin ang student",
@@ -190,6 +190,16 @@ export const earnings = {
   "calendar.bestWeek.range": "{start} hanggang {end}",
   "calendar.paidDays.label": "Mga araw na may bayad",
   "calendar.paidDays.hint": "Mga araw na may bayad ngayong buwan",
-  "calendar.topVideo.label": "Top video",
+  "calendar.topVideo.label": "Nangungunang video",
   "calendar.topVideo.empty": "Walang video ngayong buwan",
+
+  // ═══ ADDED 2026-08-28 — see the note in this locale's workspace.ts. ═══════
+
+  "withdraw.status.REQUESTED": "Nakabinbin",
+  "withdraw.status.SETTLED": "Bayad na",
+  "withdraw.status.CANCELLED": "Kanselado",
+  "tax.who.W9":
+    "Isang US person (mamamayan o residente ng US, o entidad na itinatag sa US).",
+  "tax.who.W8BEN": "Isang indibidwal na hindi US person.",
+  "tax.who.W8BENE": "Isang kompanya o ibang entidad na hindi US person.",
 } satisfies Namespace;

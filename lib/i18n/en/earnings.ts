@@ -53,6 +53,14 @@ export const earnings = {
   // ⚠️ BOTH UNITS, ALWAYS. A bare number is read in whichever unit the reader
   // already had in mind, and an editor earns credits but is paid dollars.
   "withdraw.available.rate": "{credits} credits · 1 credit = $1.00",
+  // ⚠️ SAME SHAPE AS `tax.who` ABOVE. `statusLabel` arrives from the server
+  // (lib/editor/withdrawal.ts `EDITOR_WITHDRAWAL_STATUS_LABELS`) so this card
+  // and the admin queue can never call one row two things; the view re-keys it
+  // off the STORED `status`, and an unknown status still renders the server's
+  // own word rather than being hidden behind a guess.
+  "withdraw.status.REQUESTED": "Pending",
+  "withdraw.status.SETTLED": "Paid",
+  "withdraw.status.CANCELLED": "Cancelled",
   "withdraw.minimum.shortfall": "Minimum ${minimum}. ${shortfall} more to go.",
   "withdraw.minimum.met": "Over the ${minimum} minimum.",
   "withdraw.amount.label": "How much (credits)",
@@ -131,6 +139,14 @@ export const earnings = {
   "tax.usPerson.hint": "(US citizen, US resident, or US company)",
   "tax.usPerson.yes": "US person",
   "tax.usPerson.no": "Non-US person",
+  // ⚠️ THE SERVER SENDS `forms[].who` ALREADY WRITTEN, and it stays that way:
+  // the payload is the authority on WHICH forms are offered. The card re-keys
+  // the sentence BY `formType`, and a form type with no key here renders
+  // exactly what the server sent. "US person", "W-9", "W-8BEN" and "W-8BEN-E"
+  // name real IRS documents and are never translated inside these sentences.
+  "tax.who.W9": "A US person (US citizen, resident, or US-formed entity).",
+  "tax.who.W8BEN": "An individual who is not a US person.",
+  "tax.who.W8BENE": "A company or other entity that is not a US person.",
   "tax.step1.title": "1 · Get the blank form and sign it",
   "tax.form.blankLink": "Form {label} (PDF, from the IRS)",
   "tax.form.instructions": "Instructions",

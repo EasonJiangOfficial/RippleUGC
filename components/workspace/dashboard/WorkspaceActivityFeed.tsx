@@ -6,6 +6,28 @@ import { VideoThumbnail } from "@/components/posts/VideoThumbnail";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import type { WorkspaceActivityItem } from "./types";
 import { formatActivityTime } from "./format";
+import { formatEditTimeLabel } from "@/components/posts/viewerPostTiming";
+import type { Translator } from "@/lib/i18n/catalogue";
+
+/**
+ * The row's "took 42m · 2 breaks" line, in the reader's language when the
+ * payload carried the raw figures and in whatever the builder wrote when it
+ * did not. See `WorkspaceActivityItem.durationLabel`.
+ */
+function durationLabel(
+  item: WorkspaceActivityItem,
+  t: Translator<"workspace">,
+): string | null {
+  if (item.editNetMs == null && item.editBreakCount == null) {
+    return item.durationLabel ?? null;
+  }
+  return (
+    formatEditTimeLabel(
+      { editNetMs: item.editNetMs ?? null, editBreakCount: item.editBreakCount ?? null },
+      t,
+    ) ?? item.durationLabel ?? null
+  );
+}
 
 export interface WorkspaceActivityFeedProps {
   title?: string;
@@ -110,14 +132,16 @@ export function WorkspaceActivityFeed({
                 )}
                 <div className="min-w-0 flex-1">
                   <p className="text-themed">{item.message}</p>
-                  {(item.subtitle || item.durationLabel) && (
+                  {(item.subtitle || durationLabel(item, t)) && (
                     <p className="mt-1 flex flex-wrap items-center gap-x-2 font-mono text-micro uppercase text-themed-muted">
                       {item.subtitle && <span className="truncate">{item.subtitle}</span>}
-                      {item.subtitle && item.durationLabel && (
+                      {item.subtitle && durationLabel(item, t) && (
                         <span aria-hidden className="text-themed-dim">·</span>
                       )}
-                      {item.durationLabel && (
-                        <span className="tabular-nums">{item.durationLabel}</span>
+                      {durationLabel(item, t) && (
+                        <span className="tabular-nums">
+                          {durationLabel(item, t)}
+                        </span>
                       )}
                     </p>
                   )}
@@ -126,7 +150,7 @@ export function WorkspaceActivityFeed({
                   className="shrink-0 font-mono text-micro uppercase tabular-nums text-themed-dim"
                   dateTime={item.timestamp}
                 >
-                  {formatActivityTime(item.timestamp)}
+                  {formatActivityTime(item.timestamp, t)}
                 </time>
               </div>
             );

@@ -15,7 +15,7 @@ import type { Namespace } from "../catalogue";
 
 export const marketplace = {
   // ── The board shell ──────────────────────────────────────────────────────
-  "board.title": "Editing marketplace",
+  "board.title": "Pamilihan ng pag-edit",
   "board.description":
     "Bukas sa lahat ng editor sa scope mo ang bawat request dito. Ang unang editor na mag-claim ng job ang may-ari nito. Pagkatapos, i-upload dito ang tapos na edit para ma-deliver ito.",
   "board.openJobs.title": "Mga bukas na job",
@@ -46,13 +46,13 @@ export const marketplace = {
   // ── The job heading ──────────────────────────────────────────────────────
   "request.untitled": "Edit request na walang pamagat",
   "request.anonymousCreator": "Isang Ripple creator",
-  "request.ingredients.one": "{count} ingredient",
+  "request.ingredients.one": "{count} sangkap",
   "request.ingredients.many": "{count} na ingredient",
   "request.ingredients.none": "walang nakalakip na ingredient",
 
   // ── The reference video ──────────────────────────────────────────────────
-  "reference.title": "Reference video",
-  "reference.titleForPlatform": "{platform} reference video",
+  "reference.title": "Video na sanggunian",
+  "reference.titleForPlatform": "Video na sanggunian sa {platform}",
   "reference.openAria": "Buksan ang {title}",
 
   // ── The creator's post time ──────────────────────────────────────────────
@@ -87,10 +87,10 @@ export const marketplace = {
   "claimed.deliverCta": "I-deliver ang edit",
 
   // ── The brief ────────────────────────────────────────────────────────────
-  "slideout.untitled": "Edit request",
-  "slideout.caption": "Caption",
+  "slideout.untitled": "Hiling na pag-edit",
+  "slideout.caption": "Kapsyon",
   "brief.heading": "Ang hiniling ng creator",
-  "brief.round": "Round {count}",
+  "brief.round": "Ikot {count}",
   "brief.revisionNote": "Ano ang babaguhin sa pagkakataong ito",
 
   // ── The creator's material ───────────────────────────────────────────────
@@ -126,7 +126,7 @@ export const marketplace = {
   "delivered.seePerformance": "Tingnan ang performance",
 
   // ── How the delivered cut did ────────────────────────────────────────────
-  "performance.heading": "Performance",
+  "performance.heading": "Pagganap",
   "performance.checking": "Tinitingnan kung na-post na ito…",
   "performance.failed": "Hindi na-load ang performance ng job na ito.",
   "performance.notPosted":

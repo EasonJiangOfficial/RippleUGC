@@ -24,14 +24,14 @@ export const workspace = {
   // ─── THE SHELL (app/editor/layout.tsx) ──────────────────────────────────
   "shell.nav.dashboard": "डैशबोर्ड",
   "shell.nav.jobs": "जॉब",
-  "shell.nav.marketplace": "मार्केटप्लेस",
+  "shell.nav.marketplace": "बाज़ार",
   "shell.nav.joinTeam": "टीम जॉइन करें",
   "shell.nav.earnings": "कमाई",
-  "shell.nav.resources": "रिसोर्स",
+  "shell.nav.resources": "संसाधन",
   "shell.nav.assignments": "असाइनमेंट",
   "shell.nav.clients": "आपके क्लाइंट",
   "shell.role.editor": "एडिटर",
-  "shell.role.headEditor": "हेड एडिटर",
+  "shell.role.headEditor": "मुख्य एडिटर",
 
   // ─── SHARED FAILURE COPY (two files say exactly this) ───────────────────
   "common.error.load": "लोड नहीं हो सका ({status})",
@@ -326,4 +326,129 @@ export const workspace = {
     "हर जॉब पर एक ईमेल, हर उस एडिटर को जो उसे क्लेम कर सकता है। ईमेल बंद करने के लिए इसे बंद कर दें, बाकी सब वैसा ही रहेगा।",
   "settings.notifications.error.load":
     "आपकी नोटिफ़िकेशन पसंद लोड नहीं हो सकीं। फिर कोशिश करने के लिए पेज रीलोड करें।",
+
+  // ═══ ADDED 2026-08-28 — the second translation pass. Owner: *"not everything
+  // is fully translated"*. Everything below was rendered in English on an
+  // editor screen before this pass; the sweep that found it is a locale-vs-
+  // English DIFF of the live pages, not a source scan.
+
+  "shell.account.menu": "उपयोगकर्ता मेनू",
+  "shell.account.settings": "सेटिंग्स",
+  "shell.account.darkMode": "गहरा मोड",
+  "shell.account.lightMode": "हल्का मोड",
+  "shell.account.signOut": "साइन आउट करें",
+  "shell.account.creator": "क्रिएटर",
+  "shell.account.disableCreator": "क्रिएटर अकाउंट बंद करें",
+  "course.empty": "अभी कोई कोर्स सामग्री नहीं है।",
+  "dashboard.person.avg": "औसत",
+  "onboarding.step.howWorkArrives.title": "काम आप तक कैसे पहुँचता है",
+  "onboarding.step.howWorkArrives.body":
+    "काम आप तक दो तरह से पहुँचता है। कोई मुख्य एडिटर आपको एक क्रिएटर सौंप सकता है: जैसे ही वह क्रिएटर अपनी क्लिप देता है, उसकी पोस्ट आपकी कतार में आ जाती हैं और आपको कुछ नहीं करना पड़ता। या आप साइडबार में बाज़ार खोलकर खुद कोई खुली जॉब ले सकते हैं। जॉब लेना तब खुलता है जब आप यह पेज और नीचे दिए सेटअप चरण पूरे कर लेते हैं।",
+  "onboarding.step.theRoundTrip.title": "पूरा चक्र",
+  "onboarding.step.theRoundTrip.body":
+    "कोई पोस्ट खोलें, Start दबाएँ, और वह In progress में चली जाती है। जब आपका कट अपलोड हो जाए, Finish दबाएँ। इससे पोस्ट फ़ीडबैक के लिए क्रिएटर के पास लौट जाती है। जब तक आप Finish नहीं दबाते, पोस्ट रुकी रहती है और कुछ भी पब्लिश नहीं होता।",
+  "onboarding.step.revisions.title": "रिवीज़न आपके पास लौटते हैं",
+  "onboarding.step.revisions.body":
+    "क्रिएटर रिवीज़न माँग सकता है। पोस्ट उसी जगह पर आपकी कतार में लौट आती है, उनके नोट्स के साथ। टाइमलाइन दोबारा खोलने से पहले नोट्स पढ़ लें।",
+  "onboarding.step.theBar.title": "कसौटी",
+  "onboarding.step.theBar.body":
+    "क्रिएटर की मौजूदा शैली से मेल खाएँ, हुक पहले दो सेकंड में रखें, और उसी समय-सीमा में डिलीवर करें जो आपने अपने आवेदन में बताई थी। अगर कुछ अटका रहे, तो चुप रहने के बजाय पोस्ट पर बता दें।",
+  "planner.empty.title": "अभी दिखाने को कुछ नहीं",
+  "planner.empty.editor":
+    "जब कोई क्रिएटर एडिटिंग के लिए वीडियो सौंपेगा, वह यहाँ दिखेगा।",
+  "planner.empty.staff":
+    "आपके क्रिएटर जिन पोस्ट पर काम कर रहे हैं, वे यहाँ दिखेंगी।",
+  "planner.count.one": "{count} पोस्ट",
+  "planner.count.many": "{count} पोस्ट",
+  "planner.total": "{count} पोस्ट",
+  "planner.reference.none": "कोई संदर्भ नहीं",
+  "planner.openVideo": "वीडियो खोलें",
+  "planner.startEditing": "एडिटिंग शुरू करें",
+  "planner.starting": "शुरू हो रहा है…",
+  "planner.deliver": "पूरा वीडियो भेजें",
+  "planner.sending": "भेजा जा रहा है…",
+  "planner.showLess": "कम दिखाएँ",
+  "planner.showAll": "सभी दिखाएँ ({count})",
+  "planner.openRow": "पोस्ट का विवरण खोलें: {caption}",
+  "planner.brand.uncategorized": "बिना श्रेणी",
+  "planner.untitled": "(बिना शीर्षक)",
+  "planner.phase.NOT_STARTED": "शुरू नहीं हुई",
+  "planner.phase.FILMING": "शूटिंग",
+  "planner.phase.EDITING": "एडिटिंग",
+  "planner.phase.FEEDBACK": "फ़ीडबैक",
+  "planner.phase.ERROR": "पब्लिश में गड़बड़ी",
+  "planner.phase.POSTED": "पोस्ट हो गई",
+  "planner.error.notYours":
+    "यह सेशन किसी और एडिटर के पास है, इसलिए इसे भेजना अब आपके हाथ में नहीं है।",
+  "planner.error.save": "यह सेव नहीं हो सका ({status})। फिर कोशिश करें।",
+  "planner.error.network": "नेटवर्क गड़बड़ी। फिर कोशिश करें।",
+  "planner.error.load": "लोड नहीं हो सका",
+  "planner.state.notStarted": "एडिटिंग शुरू नहीं हुई",
+  "planner.state.inProgress": "एडिटिंग",
+  "planner.state.done": "पूरा",
+  "planner.revisions.none": "कोई रिवीज़न नहीं",
+  "planner.revisions.one": "1 रिवीज़न",
+  "planner.revisions.many": "2+ रिवीज़न",
+  "discord.description":
+    "अपना Discord अकाउंट जोड़ें ताकि /remind और /note इस्तेमाल करते समय Ripple बॉट जान सके कि आप कौन हैं। जोड़ने से आपके निजी चैनल नहीं खुलते। वे तब बनते हैं जब आप {joinLink}।",
+  "discord.joinLink": "Ripple सर्वर से जुड़ते हैं",
+  "discord.checking": "आपका Discord कनेक्शन जाँचा जा रहा है...",
+  "discord.loadFailed": "हम अभी आपका Discord कनेक्शन नहीं पढ़ सके।",
+  "discord.retry": "फिर कोशिश करें",
+  "discord.connectedAs": "{name} के रूप में जुड़े हैं",
+  "discord.connectedGeneric": "Discord अकाउंट जुड़ा हुआ है",
+  "discord.connectedOn": "{date} को जुड़े",
+  "discord.connectedShort": "जुड़ा हुआ",
+  "discord.disconnect": "हटाएँ",
+  "discord.disconnect.title": "यह Discord अकाउंट हटाएँ?",
+  "discord.disconnect.body1":
+    "Discord में Ripple बॉट यह जानना बंद कर देगा कि आप कौन हैं, इसलिए जब तक आप दोबारा कोई अकाउंट नहीं जोड़ते, /remind और /note आपके लिए काम नहीं करेंगे। Discord में आपका रोज़ का डाइजेस्ट और अलर्ट संदेश इससे प्रभावित नहीं होते, क्योंकि वे पूरे चैनल पर जाते हैं।",
+  "discord.disconnect.body2":
+    "हटाने से यह Discord अकाउंट खाली भी हो जाता है, इसलिए आप या कोई और इसे किसी Ripple अकाउंट से दोबारा जोड़ सकता है।",
+  "discord.disconnect.confirm": "हाँ, हटाएँ",
+  "discord.disconnect.working": "हटाया जा रहा है...",
+  "discord.disconnect.cancel": "रद्द करें",
+  "discord.notConfigured.title": "Discord जोड़ना अभी चालू नहीं है",
+  "discord.notConfigured.body":
+    "इस साइट पर अपना Discord ऐप सेट नहीं है, इसलिए अभी जोड़ने को कुछ नहीं है। गलती आपकी नहीं है।",
+  "discord.notConnected":
+    "जुड़ा नहीं है। हम सिर्फ़ आपकी Discord अकाउंट id रखते हैं। हम आपके नाम से पोस्ट नहीं करते, और कोई Discord टोकन नहीं रखते। निजी चैनल तब बनते हैं जब आप {joinLink}।",
+  "discord.connect": "Discord जोड़ें",
+  "resources.title": "संसाधन",
+  "resources.description":
+    "आपकी टीम ने जो सामग्री साझा की है। यहाँ कुछ भी खोलें या डाउनलोड करें।",
+  "resources.allResources": "सभी संसाधन",
+  "resources.empty.title": "अभी यहाँ कुछ नहीं",
+  "resources.empty.body":
+    "आपकी टीम यहाँ सामग्री जोड़ेगी। जोड़ने के बाद आप उसे इस पेज से खोल और डाउनलोड कर सकेंगे।",
+  "resources.error.notFound": "वह फ़ोल्डर अब यहाँ नहीं है। सभी संसाधन पर लौटें।",
+
+  // ─── Resources: loading, the download action and every refusal class. ───
+
+  "resources.loading": "लोड हो रहा है…",
+  "resources.download": "डाउनलोड",
+  "resources.downloadTitle": "{title} डाउनलोड करें",
+  "resources.retry": "फिर कोशिश करें",
+  "resources.hidden.title": "संसाधन बंद हैं",
+  "resources.hidden.body":
+    "आपके संगठन ने आपकी भूमिका के लिए संसाधन बंद कर दिए हैं। किसी ओनर या मैनेजर से इसे फिर चालू करने को कहें।",
+  "resources.error.unauthenticated":
+    "आपका सेशन खत्म हो गया है। संसाधन देखने के लिए फिर साइन इन करें।",
+  "resources.error.notEntitled":
+    "आपके पास संसाधनों तक पहुँच नहीं है। अपने संगठन के किसी ओनर या मैनेजर से पूछें।",
+  "resources.error.refused": "संसाधन नहीं खुल सके। कुछ नहीं बदला।",
+  "resources.error.server":
+    "हमारी तरफ़ कुछ गड़बड़ हुई। थोड़ी देर बाद कोशिश करें।",
+  "resources.error.network":
+    "सर्वर तक नहीं पहुँच सके। अपना कनेक्शन देखें और फिर कोशिश करें।",
+
+  // ─── How long an edit took, and how long ago it finished. ───────────────
+
+  "timing.took": "{duration} लगे",
+  "timing.tookWithBreak": "{duration} लगे · {count} ब्रेक",
+  "timing.tookWithBreaks": "{duration} लगे · {count} ब्रेक",
+  "activity.justNow": "अभी-अभी",
+  "activity.minutesAgo": "{count}m पहले",
+  "activity.hoursAgo": "{count}h पहले",
+  "activity.daysAgo": "{count}d पहले",
 } satisfies Namespace;

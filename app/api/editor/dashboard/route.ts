@@ -66,10 +66,15 @@ function toResponse(dashboard: EditorDashboard): EditorDashboardResponse {
         )}`,
         timestamp: activity.editDoneAt.toISOString(),
         subtitle: subtitle || null,
+        // English, because this route has no reader locale. The two raw
+        // figures ride along so the FEED can re-compose the same label in the
+        // editor's own language; this stays the fallback.
         durationLabel: formatEditTimeLabel({
           editNetMs: activity.editNetMs,
           editBreakCount: activity.editBreakCount,
         }),
+        editNetMs: activity.editNetMs,
+        editBreakCount: activity.editBreakCount,
         thumbnailVideoId: activity.thumbnailVideoId,
         thumbnailUrl: activity.thumbnailUrl,
         post: activity.post,

@@ -42,9 +42,25 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { EditorOnboardingView } from "@/components/editor/EditorOnboardingView";
 import {
   EDITOR_ONBOARDING_STEPS,
+  EDITOR_ONBOARDING_STEP_KEYS,
   type EditorOnboardingStep,
 } from "@/app/editor/onboarding/steps";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
+import type { Translator } from "@/lib/i18n/catalogue";
+
+/**
+ * The card's words in the reader's language, or the step's own English if this
+ * step has no keys yet. `steps.ts` stays the authority on the LIST; this only
+ * decides which words render.
+ */
+function stepText(
+  step: EditorOnboardingStep,
+  field: "title" | "body",
+  t: Translator<"workspace">,
+): string {
+  const keys = EDITOR_ONBOARDING_STEP_KEYS[step.id];
+  return keys ? t(keys[field]) : step[field];
+}
 
 export default function EditorOnboardingPage() {
   const t = useEditorT("workspace");
@@ -122,9 +138,11 @@ export default function EditorOnboardingPage() {
                   {index + 1}
                 </span>
                 <div className="min-w-0">
-                  <h2 className="text-caption text-themed">{step.title}</h2>
+                  <h2 className="text-caption text-themed">
+                    {stepText(step, "title", t)}
+                  </h2>
                   <p className="mt-1 text-body-sm leading-relaxed text-themed-muted">
-                    {step.body}
+                    {stepText(step, "body", t)}
                   </p>
                 </div>
               </div>

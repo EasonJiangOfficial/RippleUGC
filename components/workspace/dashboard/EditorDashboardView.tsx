@@ -29,6 +29,9 @@ import { WorkspaceOverviewTiles } from "./WorkspaceOverviewTiles";
 import { WorkspacePersonBreakdown } from "./WorkspacePersonBreakdown";
 import { WorkspaceActivityFeed } from "./WorkspaceActivityFeed";
 import { WorkspaceQueueBars } from "./WorkspaceQueueBars";
+import { EDITOR_QUEUE_META } from "@/lib/editor/queue";
+import { REVISION_BUCKET_LABELS } from "@/lib/editor/edit-distribution";
+import type { MessageKey, Translator } from "@/lib/i18n/catalogue";
 import { ReadOnlyPostDetail } from "@/components/posts/ReadOnlyPostDetail";
 import type { ViewerPlannerPost } from "@/lib/planner/viewer-post";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
@@ -173,6 +176,38 @@ function ReleaseStatCard({ stats }: { stats: EditorReleaseStats }) {
       </p>
     </div>
   );
+}
+
+
+/**
+ * ═══ THE SERVER WRITES THESE THREE VOCABULARIES, AND KEEPS WRITING THEM ════
+ * The queue bars (lib/editor/queue.ts) and the revision buckets
+ * (lib/editor/edit-distribution.ts) arrive with their label already composed,
+ * because the API and the admin surfaces must never call one bucket two
+ * different things. Re-keying them HERE, off the constants both sides import,
+ * localises the word without moving that authority into the browser: a label
+ * these maps do not know renders exactly what the server sent.
+ */
+const QUEUE_LABEL_KEYS: Record<string, MessageKey<"workspace">> = {
+  [EDITOR_QUEUE_META.NOT_STARTED.label]: "planner.state.notStarted",
+  [EDITOR_QUEUE_META.IN_PROGRESS.label]: "planner.state.inProgress",
+};
+
+const REVISION_LABEL_KEYS: Record<string, MessageKey<"workspace">> = {
+  [REVISION_BUCKET_LABELS[0]]: "planner.revisions.none",
+  [REVISION_BUCKET_LABELS[1]]: "planner.revisions.one",
+  [REVISION_BUCKET_LABELS[2]]: "planner.revisions.many",
+};
+
+function relabel<T extends { readonly label: string }>(
+  rows: readonly T[],
+  keys: Record<string, MessageKey<"workspace">>,
+  t: Translator<"workspace">,
+): T[] {
+  return rows.map((row) => {
+    const key = keys[row.label];
+    return key ? { ...row, label: t(key) } : row;
+  });
 }
 
 export function EditorDashboardView({ initialData = null }: EditorDashboardViewProps) {
@@ -497,7 +532,7 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
             the other way. Same for the activity feed below. */}
         <WorkspaceQueueBars
           title={t("dashboard.queue.title")}
-          bars={dashboard?.queue ?? []}
+          bars={relabel(dashboard?.queue ?? [], QUEUE_LABEL_KEYS, t)}
           loading={loading}
           emptyMessage={t("dashboard.empty.noDataForPeriod")}
           emptyHint={t("dashboard.queue.emptyHint")}
@@ -531,7 +566,18 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
         />
         <WorkspaceDistributionChart
           title={t("dashboard.revisions.title", { period })}
-          distribution={dashboard?.revisionDistribution}
+          distribution={
+            dashboard?.revisionDistribution
+              ? {
+                  ...dashboard.revisionDistribution,
+                  buckets: relabel(
+                    dashboard.revisionDistribution.buckets,
+                    REVISION_LABEL_KEYS,
+                    t,
+                  ),
+                }
+              : dashboard?.revisionDistribution
+          }
           loading={loading}
           emptyHint={t("dashboard.revisions.emptyHint")}
         />

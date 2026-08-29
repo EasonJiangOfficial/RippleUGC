@@ -196,4 +196,13 @@ export const earnings = {
   "calendar.overTime.subtitle": "ہفتہ وار کمائی",
   "calendar.overTime.empty": "اس دورانیے میں کوئی کمائی نہیں",
   "calendar.overTime.emptyHint": "پرانی پوسٹس تک پہنچنے کے لیے دورانیہ بڑھائیں۔",
+
+  // ═══ ADDED 2026-08-28 — see the note in this locale's workspace.ts. ═══════
+
+  "withdraw.status.REQUESTED": "زیر التوا",
+  "withdraw.status.SETTLED": "ادا ہو گیا",
+  "withdraw.status.CANCELLED": "منسوخ",
+  "tax.who.W9": "ایک US person (US شہری، رہائشی، یا US میں بنی کوئی ادارہ)۔",
+  "tax.who.W8BEN": "ایسا فرد جو US person نہیں ہے۔",
+  "tax.who.W8BENE": "ایسی کمپنی یا ادارہ جو US person نہیں ہے۔",
 } satisfies Namespace;

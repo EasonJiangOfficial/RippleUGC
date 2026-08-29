@@ -65,6 +65,8 @@ import {
 } from "@/lib/discord/link-status";
 import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 import { DISCORD_INVITE_URL } from "@/components/layout/JoinDiscordCard";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
+import type { Translator } from "@/lib/i18n/catalogue";
 
 /**
  * Same invite JoinDiscordCard uses. That sidebar card is permanently
@@ -72,7 +74,7 @@ import { DISCORD_INVITE_URL } from "@/components/layout/JoinDiscordCard";
  * this settings card. Connecting does not create private channels; joining
  * the guild does (lib/discord/provisioning.ts).
  */
-function JoinRippleServerLink() {
+function JoinRippleServerLink({ label }: { label: string }) {
   return (
     <a
       href={DISCORD_INVITE_URL}
@@ -81,8 +83,31 @@ function JoinRippleServerLink() {
       data-testid="discord-join-server-link"
       className="font-medium text-[#5865F2] underline-offset-2 hover:underline"
     >
-      join the Ripple server
+      {label}
     </a>
+  );
+}
+
+/**
+ * A sentence whose `{joinLink}` token has to be a styled `<a>`, not text. The
+ * string is asked for WITHOUT vars and split on the token, so a translator
+ * still chooses where the link goes inside their own sentence. Exactly the
+ * shape `workspace.application.email.notice` already uses.
+ */
+function WithJoinLink({
+  sentenceKey,
+  t,
+}: {
+  sentenceKey: "discord.description" | "discord.notConnected";
+  t: Translator<"workspace">;
+}) {
+  const [before, after = ""] = t(sentenceKey).split("{joinLink}");
+  return (
+    <>
+      {before}
+      <JoinRippleServerLink label={t("discord.joinLink")} />
+      {after}
+    </>
   );
 }
 
@@ -174,6 +199,13 @@ export function DiscordConnectionCardView({
   onCancelDisconnect,
   onConfirmDisconnect,
 }: DiscordConnectionCardViewProps) {
+  /**
+   * ⚠️ ALSO MOUNTED BY THE CREATOR /settings PAGE, which is OUTSIDE
+   * `EditorLocaleProvider`. `useEditorT` returns the English translator there,
+   * so that surface renders byte-identical copy and only /editor/settings
+   * changes language.
+   */
+  const t = useEditorT("workspace");
   const linked = status?.linked === true;
   const linkedAtLabel = (() => {
     if (!status?.linkedAt) return null;
@@ -190,14 +222,7 @@ export function DiscordConnectionCardView({
       <SettingsCardHeader
         icon={DiscordIcon}
         title="Discord"
-        description={
-          <>
-            Connect your Discord account so the Ripple bot knows who you are
-            when you use /remind and /note. Connecting does not open your
-            private channels. Those are created after you{" "}
-            <JoinRippleServerLink />.
-          </>
-        }
+        description={<WithJoinLink sentenceKey="discord.description" t={t} />}
       />
 
       <div className="space-y-4">
@@ -217,7 +242,7 @@ export function DiscordConnectionCardView({
               label="Loading"
               size={16}
             />
-            Checking your Discord connection...
+            {t("discord.checking")}
           </div>
         ) : loadFailed ? (
           <div
@@ -225,14 +250,14 @@ export function DiscordConnectionCardView({
             className="flex flex-wrap items-center gap-3"
           >
             <p className="text-sm text-themed-muted">
-              We could not read your Discord connection just now.
+              {t("discord.loadFailed")}
             </p>
             <button
               type="button"
               onClick={onReload}
               className="inline-flex min-h-9 items-center rounded-md border border-themed px-2.5 text-sm text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed"
             >
-              Try again
+              {t("discord.retry")}
             </button>
           </div>
         ) : linked ? (
@@ -244,11 +269,15 @@ export function DiscordConnectionCardView({
               <div className="min-w-0">
                 <p className="text-sm font-medium text-themed">
                   {status?.discordUsername
-                    ? `Connected as ${status.discordUsername}`
-                    : "Discord account connected"}
+                    ? t("discord.connectedAs", {
+                        name: status.discordUsername,
+                      })
+                    : t("discord.connectedGeneric")}
                 </p>
                 <p className="mt-0.5 text-xs text-themed-dim">
-                  {linkedAtLabel ? `Connected on ${linkedAtLabel}` : "Connected"}
+                  {linkedAtLabel
+                    ? t("discord.connectedOn", { date: linkedAtLabel })
+                    : t("discord.connectedShort")}
                 </p>
               </div>
               {!confirmingDisconnect && (
@@ -258,7 +287,7 @@ export function DiscordConnectionCardView({
                   onClick={onStartDisconnect}
                   className="inline-flex min-h-9 shrink-0 items-center rounded-md border border-themed px-2.5 text-sm text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed"
                 >
-                  Disconnect
+                  {t("discord.disconnect")}
                 </button>
               )}
             </div>
@@ -269,7 +298,7 @@ export function DiscordConnectionCardView({
                 className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] p-3.5"
               >
                 <p className="text-sm font-medium text-themed">
-                  Disconnect this Discord account?
+                  {t("discord.disconnect.title")}
                 </p>
                 {/* The HONEST consequence, and only the honest one. The Discord
                     bot resolves a slash command to a Ripple account through
@@ -279,14 +308,10 @@ export function DiscordConnectionCardView({
                     this link, so they keep arriving, and the copy says so
                     rather than letting the user guess the worst. */}
                 <p className="mt-1 text-sm text-themed-muted">
-                  The Ripple bot in Discord will stop knowing who you are, so
-                  /remind and /note will not work for you until you connect an
-                  account again. Your daily digest and alert messages in Discord
-                  are not affected, because those go to a whole channel.
+                  {t("discord.disconnect.body1")}
                 </p>
                 <p className="mt-1 text-sm text-themed-muted">
-                  Disconnecting also frees this Discord account, so you or
-                  someone else can connect it to a Ripple account again.
+                  {t("discord.disconnect.body2")}
                 </p>
                 <div className="mt-2.5 flex flex-wrap items-center gap-2">
                   <button
@@ -296,7 +321,9 @@ export function DiscordConnectionCardView({
                     disabled={isDisconnecting}
                     className="inline-flex min-h-9 items-center rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] px-2.5 text-sm text-[var(--color-danger)] transition-colors hover:bg-[color-mix(in_srgb,var(--color-danger)_25%,transparent)] disabled:opacity-50"
                   >
-                    {isDisconnecting ? "Disconnecting..." : "Yes, disconnect"}
+                    {isDisconnecting
+                      ? t("discord.disconnect.working")
+                      : t("discord.disconnect.confirm")}
                   </button>
                   <button
                     type="button"
@@ -304,7 +331,7 @@ export function DiscordConnectionCardView({
                     disabled={isDisconnecting}
                     className="inline-flex min-h-9 items-center rounded-md px-2.5 text-sm text-themed-muted transition-colors hover:text-themed disabled:opacity-50"
                   >
-                    Cancel
+                    {t("discord.disconnect.cancel")}
                   </button>
                 </div>
               </div>
@@ -321,11 +348,10 @@ export function DiscordConnectionCardView({
             className="rounded-lg border border-themed bg-[var(--surface-secondary)] p-3.5 shadow-[inset_2px_0_0_var(--border-strong)]"
           >
             <p className="text-sm font-medium text-themed">
-              Discord connecting is not switched on yet
+              {t("discord.notConfigured.title")}
             </p>
             <p className="mt-1 text-sm text-themed-muted">
-              This site does not have its Discord app set up, so there is nothing
-              to connect to yet. You did nothing wrong.
+              {t("discord.notConfigured.body")}
             </p>
           </div>
         ) : (
@@ -334,9 +360,7 @@ export function DiscordConnectionCardView({
             className="flex flex-wrap items-center justify-between gap-3"
           >
             <p className="text-sm text-themed-muted">
-              Not connected. We only keep your Discord account id. We never post
-              as you, and we do not store a Discord token. Private channels are
-              created after you <JoinRippleServerLink />.
+              <WithJoinLink sentenceKey="discord.notConnected" t={t} />
             </p>
             <button
               type="button"
@@ -345,7 +369,7 @@ export function DiscordConnectionCardView({
               className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md border border-themed px-3.5 text-sm font-medium text-themed transition-colors hover:bg-[var(--surface-hover)]"
             >
               <DiscordIcon className="h-4 w-4" />
-              Connect Discord
+              {t("discord.connect")}
             </button>
           </div>
         )}

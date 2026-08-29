@@ -56,12 +56,15 @@ import {
 import { formatEditTimeLabel, readTiming } from "@/components/posts/viewerPostTiming";
 import {
   groupPosts,
+  UNCATEGORIZED_BRAND_LABEL,
   type CreativePhase,
   type PhaseGroup,
   type PlannerCampaign,
   type PlannerPost,
 } from "@/lib/planner/grouping";
 import { PHASE_PILL_STYLES } from "@/components/posts/phase-pill-styles";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
+import type { MessageKey, Translator } from "@/lib/i18n/catalogue";
 // Owner, 2026-08-26: *"there should be a load limit on these like whats on the
 // creator post planner"*. Same cap (ROW_LIMIT_PER_BRAND = 10), same slicing,
 // same "Show all (N)" / "Show less" copy and the same per-(phase, brand)
@@ -97,10 +100,10 @@ export interface PlannerViewerBoardProps {
 
 // ─── Presentational helpers ─────────────────────────────────────────────────
 
-function firstLine(text: string | null): string {
-  if (!text) return "(untitled)";
+function firstLine(text: string | null, untitled: string): string {
+  if (!text) return untitled;
   const trimmed = text.trim();
-  if (!trimmed) return "(untitled)";
+  if (!trimmed) return untitled;
   const line = trimmed.split("\n")[0];
   return line.length > 90 ? `${line.slice(0, 90)}…` : line;
 }
@@ -120,6 +123,29 @@ function formatScheduled(iso: string): string {
  * `lib/` is purged from the build. The label is data and survives; the tone is
  * declared here, where the scanner can see it.
  */
+/**
+ * The phase word for the group header. `PHASE_PILL_STYLES` stays the authority
+ * on which phases exist; a phase with no key here renders the label that file
+ * already carries rather than nothing.
+ */
+const PHASE_LABEL_KEYS: Record<string, MessageKey<"workspace">> = {
+  NOT_STARTED: "planner.phase.NOT_STARTED",
+  FILMING: "planner.phase.FILMING",
+  EDITING: "planner.phase.EDITING",
+  FEEDBACK: "planner.phase.FEEDBACK",
+  ERROR: "planner.phase.ERROR",
+  POSTED: "planner.phase.POSTED",
+};
+
+function phaseLabelFor(
+  phase: string,
+  fallback: string,
+  t: Translator<"workspace">,
+): string {
+  const key = PHASE_LABEL_KEYS[phase];
+  return key ? t(key) : fallback;
+}
+
 const PHASE_TONE: Record<string, string> = {
   NOT_STARTED: "text-themed-dim",
   FILMING: "text-themed-muted",
@@ -139,10 +165,13 @@ const PHASE_TONE: Record<string, string> = {
  * on — someone else holds the session — so it is the only one worth naming.
  * Module scope, and pure, so the `useCallback`s below can use it with no dep.
  */
-function patchFailure(status: number): string {
+function patchFailure(
+  status: number,
+  t: Translator<"workspace">,
+): string {
   return status === 403
-    ? "Another editor owns this session, so this is no longer yours to send."
-    : `Couldn't save that (${status}). Try again.`;
+    ? t("planner.error.notYours")
+    : t("planner.error.save", { status });
 }
 
 /** Compact row action. Primary = Klein fill; secondary = load-bearing outline. */
@@ -154,6 +183,7 @@ const ACTION_SECONDARY = `${ACTION_BASE} border border-[var(--border-strong)] te
 // ─── Read-only reference chip (reuses the creator planner's snapshot decode) ──
 
 function ReferenceChip({ post }: { post: ViewerPlannerPost }) {
+  const t = useEditorT("workspace");
   const snapshot = useMemo(
     () => decodeSnapshot(post.referenceVideoSnapshot),
     [post.referenceVideoSnapshot],
@@ -165,7 +195,7 @@ function ReferenceChip({ post }: { post: ViewerPlannerPost }) {
         className="font-mono text-micro uppercase text-themed-dim"
         data-testid="viewer-reference-empty"
       >
-        No reference
+        {t("planner.reference.none")}
       </span>
     );
   }
@@ -248,17 +278,20 @@ function ViewerRow({
   onDeliver,
   onOpen,
 }: ViewerRowProps) {
+  const t = useEditorT("workspace");
   const deliverInputRef = useRef<HTMLInputElement | null>(null);
   const videoUrl = safeExternalHref(post.video?.url ?? null);
   const editorState = post.editorState;
-  const editTime = formatEditTimeLabel(readTiming(post));
+  const editTime = formatEditTimeLabel(readTiming(post), t);
 
   return (
     <div
       role="button"
       tabIndex={0}
       data-testid="planner-viewer-row"
-      aria-label={`Open post details: ${firstLine(post.description)}`}
+      aria-label={t("planner.openRow", {
+        caption: firstLine(post.description, t("planner.untitled")),
+      })}
       onClick={() => onOpen(post)}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
@@ -287,7 +320,7 @@ function ViewerRow({
           className="truncate text-body-sm font-medium text-themed"
           data-testid="viewer-caption"
         >
-          {firstLine(post.description)}
+          {firstLine(post.description, t("planner.untitled"))}
         </p>
 
         {/* Meta line — schedule + reference, NO platforms/accounts. Script is
@@ -326,7 +359,7 @@ function ViewerRow({
                 className="inline-flex items-center gap-1.5 text-body-sm font-medium text-[var(--color-primary)] hover:underline"
               >
                 <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                Open video
+                {t("planner.openVideo")}
               </a>
             )}
             {editorState === "NOT_STARTED" && (
@@ -341,7 +374,7 @@ function ViewerRow({
                 className={ACTION_PRIMARY}
               >
                 <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                {pending ? "Starting…" : "Start editing"}
+                {pending ? t("planner.starting") : t("planner.startEditing")}
               </button>
             )}
             {editorState === "IN_PROGRESS" && (
@@ -373,7 +406,7 @@ function ViewerRow({
                   className="inline-flex items-center gap-1.5 rounded-control bg-[var(--success-fill)] px-2.5 py-1.5 text-xs font-medium text-[var(--success-fill-label)] transition hover:opacity-90 disabled:opacity-60"
                 >
                   <UploadCloud className="h-3.5 w-3.5" />
-                  {pending ? "Sending…" : "Send finished video"}
+                  {pending ? t("planner.sending") : t("planner.deliver")}
                 </button>
                 <input
                   ref={deliverInputRef}
@@ -450,8 +483,12 @@ function PhaseSection({
   showAllSet,
   onToggleShowAll,
 }: PhaseSectionProps) {
+  const t = useEditorT("workspace");
   const [expanded, setExpanded] = useState(true);
   const pill = PHASE_PILL_STYLES[group.phase];
+  // The phase word, if this locale has one. An unknown phase keeps the label
+  // `PHASE_PILL_STYLES` already carries rather than rendering nothing.
+  const phaseLabel = phaseLabelFor(group.phase, pill.label, t);
 
   return (
     <section aria-labelledby={`viewer-phase-${group.phase}`}>
@@ -472,10 +509,12 @@ function PhaseSection({
           }`}
         >
           <span className="h-[7px] w-[7px] shrink-0 bg-current" aria-hidden="true" />
-          {pill.label}
+          {phaseLabel}
         </span>
         <span className="font-mono text-micro nums uppercase text-themed-dim">
-          {group.totalPosts} {group.totalPosts === 1 ? "post" : "posts"}
+          {group.totalPosts === 1
+            ? t("planner.count.one", { count: group.totalPosts })
+            : t("planner.count.many", { count: group.totalPosts })}
         </span>
         <div className="ml-2 h-px flex-1 bg-[var(--surface-secondary)]" />
       </button>
@@ -504,7 +543,9 @@ function PhaseSection({
                     style={{ backgroundColor: brand.color }}
                     aria-hidden="true"
                   />
-                  {brand.label}
+                  {brand.label === UNCATEGORIZED_BRAND_LABEL
+                    ? t("planner.brand.uncategorized")
+                    : brand.label}
                 </span>
                 <span className="font-mono text-micro nums text-themed-dim">
                   {brand.posts.length}
@@ -543,7 +584,9 @@ function PhaseSection({
                   data-testid="viewer-show-all"
                   className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-control px-2.5 py-1.5 text-[12px] text-themed-dim transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--link)] sm:min-h-0"
                 >
-                  {expandedBrand ? "Show less" : `Show all (${slice.realCount})`}
+                  {expandedBrand
+                    ? t("planner.showLess")
+                    : t("planner.showAll", { count: slice.realCount })}
                 </button>
               )}
             </div>
@@ -561,6 +604,7 @@ export function PlannerViewerBoard({
   dataEndpoint,
   viewerRole,
 }: PlannerViewerBoardProps) {
+  const t = useEditorT("workspace");
   const [data, setData] = useState<ViewerPlanner | null>(null);
   const [error, setError] = useState<string | null>(null);
   /**
@@ -620,12 +664,13 @@ export function PlannerViewerBoard({
         }
       })
       .catch((e) => {
-        if (active) setError(e instanceof Error ? e.message : "Failed to load");
+        if (active)
+          setError(e instanceof Error ? e.message : t("planner.error.load"));
       });
     return () => {
       active = false;
     };
-  }, [dataEndpoint]);
+  }, [dataEndpoint, t]);
 
   const byId = useMemo(() => {
     const map = new Map<string, ViewerPlannerPost>();
@@ -654,7 +699,7 @@ export function PlannerViewerBoard({
         body: JSON.stringify({ action: "START" }),
       });
       if (!res.ok) {
-        setActionError({ postId, message: patchFailure(res.status) });
+        setActionError({ postId, message: patchFailure(res.status, t) });
         return;
       }
       setData((prev) =>
@@ -670,11 +715,11 @@ export function PlannerViewerBoard({
     } catch {
       // Leave state unchanged — the badge/button stays actionable — but SAY
       // so, or the press reads as a no-op.
-      setActionError({ postId, message: "Network error. Try again." });
+      setActionError({ postId, message: t("planner.error.network") });
     } finally {
       setPendingId(null);
     }
-  }, []);
+  }, [t]);
 
   /**
    * NO PAUSE CONTROL — owner, 2026-08-26: *"there should be no pause button
@@ -720,7 +765,7 @@ export function PlannerViewerBoard({
         // uploaded by the time this runs, so a bare `return` left the editor
         // watching an unchanged row after a complete upload — with no reason
         // and nothing to do but upload it again.
-        setActionError({ postId, message: patchFailure(res.status) });
+        setActionError({ postId, message: patchFailure(res.status, t) });
         return;
       }
       // FINISH flips the creator's phase EDITING → FEEDBACK. The board now shows
@@ -743,11 +788,11 @@ export function PlannerViewerBoard({
     } catch {
       // Leave the row in place so the editor can retry — and tell them why
       // they have to.
-      setActionError({ postId, message: "Network error. Try again." });
+      setActionError({ postId, message: t("planner.error.network") });
     } finally {
       setPendingId(null);
     }
-  }, []);
+  }, [t]);
 
   /**
    * Upload the finished cut, then FINISH the row carrying its id.
@@ -808,11 +853,11 @@ export function PlannerViewerBoard({
     return (
       <EmptyState
         icon={Inbox}
-        title="Nothing to show yet"
+        title={t("planner.empty.title")}
         description={
           viewerRole === "EDITOR"
-            ? "When a creator hands a video off for editing, it shows up here."
-            : "Posts your creators are working on will appear here."
+            ? t("planner.empty.editor")
+            : t("planner.empty.staff")
         }
       />
     );
@@ -823,7 +868,7 @@ export function PlannerViewerBoard({
       <div className="flex items-center gap-2">
         <Clock className="h-4 w-4 text-themed-dim" aria-hidden />
         <span className="font-mono text-micro nums uppercase text-themed-muted">
-          {totalPosts} posts
+          {t("planner.total", { count: totalPosts })}
         </span>
       </div>
       {grouped.map((group) => (

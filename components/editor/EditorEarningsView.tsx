@@ -79,7 +79,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { gateActionHref } from "@/components/discord/AutoEditGateNotice";
+import {
+  EDITOR_WITHDRAWAL_STATUS_LABELS,
+  EDITOR_WITHDRAWAL_OPEN_STATUS,
+  EDITOR_WITHDRAWAL_SETTLED_STATUS,
+  EDITOR_WITHDRAWAL_CANCELLED_STATUS,
+} from "@/lib/editor/withdrawal-status";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
+import type { MessageKey, Translator } from "@/lib/i18n/catalogue";
 import { EditorEarningsCalendar } from "./EditorEarningsCalendar";
 import { EditorPayoutDestinationCard } from "./EditorPayoutDestinationCard";
 import {
@@ -176,6 +183,37 @@ function credits(cents: number): string {
   const fraction = abs % 100;
   const whole = (abs - fraction) / 100;
   return `${negative ? "-" : ""}${whole}.${String(fraction).padStart(2, "0")}`;
+}
+
+
+/**
+ * ⚠️ THE SERVER STILL NAMES THE ROW, AND IT KEEPS NAMING IT.
+ * `components/editor/__tests__/editor-earnings-view.component.test.tsx` proves
+ * this view does NOT map `REQUESTED` to a word of its own: change only the
+ * server's `statusLabel` and the screen follows. That contract is why the
+ * lookup below is keyed by the ENGLISH LABEL and not by the stored status.
+ *
+ * So a label the shared helper (lib/editor/withdrawal.ts) actually produces
+ * gets the reader's language, and a label it does NOT produce — a fourth
+ * status, or a word somebody deliberately changed server-side — is rendered
+ * exactly as it arrived. The server remains the authority on WHAT the row is
+ * called; this only translates the three words it is known to say.
+ */
+const WITHDRAWAL_STATUS_KEYS: Record<string, MessageKey<"earnings">> = {
+  [EDITOR_WITHDRAWAL_STATUS_LABELS[EDITOR_WITHDRAWAL_OPEN_STATUS]]:
+    "withdraw.status.REQUESTED",
+  [EDITOR_WITHDRAWAL_STATUS_LABELS[EDITOR_WITHDRAWAL_SETTLED_STATUS]]:
+    "withdraw.status.SETTLED",
+  [EDITOR_WITHDRAWAL_STATUS_LABELS[EDITOR_WITHDRAWAL_CANCELLED_STATUS]]:
+    "withdraw.status.CANCELLED",
+};
+
+function withdrawalStatusWord(
+  serverLabel: string,
+  t: Translator<"earnings">,
+): string {
+  const key = WITHDRAWAL_STATUS_KEYS[serverLabel];
+  return key ? t(key) : serverLabel;
 }
 
 export function EditorEarningsView() {
@@ -470,7 +508,7 @@ export function EditorEarningsView() {
             >
               <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded-full bg-[color-mix(in_srgb,var(--color-warning)_18%,transparent)] px-2 py-0.5 text-xs font-medium text-[var(--color-warning)]">
-                  {summary.openRequest.statusLabel}
+                  {withdrawalStatusWord(summary.openRequest.statusLabel, t)}
                 </span>
                 <p className="text-sm font-medium text-themed">
                   {t("withdraw.open.asked", {
@@ -629,7 +667,7 @@ export function EditorEarningsView() {
                         HISTORY_STATUS_DOT_CLASS[row.status] ?? "bg-themed-dim"
                       }`}
                     />
-                    {row.statusLabel}
+                    {withdrawalStatusWord(row.statusLabel, t)}
                   </span>
                   {/* ⚠️ ONE WHOLE SENTENCE PER OUTCOME, never a stem plus a
                       glued-on tail: the date and the verb swap places in

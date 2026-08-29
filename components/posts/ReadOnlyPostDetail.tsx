@@ -32,6 +32,8 @@ import type { ViewerPlannerPost } from "@/lib/planner/viewer-post";
 import type { ViewerEditorState } from "@/lib/planner/viewer-post";
 import { formatEditTimeLabel, readTiming } from "@/components/posts/viewerPostTiming";
 import { EditorClipAssets } from "@/components/editor/EditorClipAssets";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
+import type { MessageKey } from "@/lib/i18n/catalogue";
 
 export interface ReadOnlyPostDetailProps {
   readonly post: ViewerPlannerPost | null;
@@ -70,17 +72,29 @@ export interface ReadOnlyPostDetailProps {
   readonly actions?: React.ReactNode;
 }
 
-const STATE_LABEL: Record<ViewerEditorState, { label: string; className: string }> = {
+/**
+ * ⚠️ `label` IS THE ENGLISH FALLBACK, NOT THE RENDERED STRING. `EditorStateTag`
+ * reads `labelKey` through `useEditorT`, which resolves to exactly this word
+ * outside `EditorLocaleProvider` (every creator and org-leader mount), so those
+ * surfaces are byte-identical and only the editor shell changes language.
+ */
+const STATE_LABEL: Record<
+  ViewerEditorState,
+  { label: string; labelKey: MessageKey<"workspace">; className: string }
+> = {
   NOT_STARTED: {
     label: "Not started editing",
+    labelKey: "planner.state.notStarted",
     className: "bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] text-[var(--text-muted)]",
   },
   IN_PROGRESS: {
     label: "Editing",
+    labelKey: "planner.state.inProgress",
     className: "bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--link)]",
   },
   DONE: {
     label: "Done",
+    labelKey: "planner.state.done",
     className: "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]",
   },
 };
@@ -95,12 +109,13 @@ export function EditorStateTag({
   readonly state: ViewerEditorState;
   readonly className?: string;
 }) {
+  const t = useEditorT("workspace");
   const tone = STATE_LABEL[state] ?? STATE_LABEL.NOT_STARTED;
   return (
     <span
       className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${tone.className} ${className ?? ""}`}
     >
-      {tone.label}
+      {t(tone.labelKey)}
     </span>
   );
 }
@@ -133,6 +148,7 @@ export function ReadOnlyPostDetail({
   const [rendered, setRendered] = useState<ViewerPlannerPost | null>(post);
   if (post !== null && post !== rendered) setRendered(post);
 
+  const t = useEditorT("workspace");
   const visible = open && post !== null;
   useEffect(() => {
     if (open && post === null) onClose();
@@ -157,7 +173,7 @@ export function ReadOnlyPostDetail({
     ? (STATE_LABEL[rendered.editorState] ?? STATE_LABEL.NOT_STARTED)
     : STATE_LABEL.NOT_STARTED;
   const timing = rendered ? readTiming(rendered) : null;
-  const editTime = timing ? formatEditTimeLabel(timing) : null;
+  const editTime = timing ? formatEditTimeLabel(timing, t) : null;
   const videoSrc = rendered
     ? rendered.video?.url ??
       (rendered.video?.id ? `/api/videos/${rendered.video.id}/stream` : null)

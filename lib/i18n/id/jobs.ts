@@ -54,7 +54,7 @@ export const jobs = {
   "assets.kind.video": "Klip",
   "assets.kind.image": "Foto",
   "assets.kind.audio": "Suara",
-  "assets.kind.other": "File",
+  "assets.kind.other": "Berkas",
   "assets.loading": "MEMUAT",
   "assets.empty":
     "Tidak ada file tambahan di sini. Kreator hanya mengirim videonya.",
@@ -62,7 +62,7 @@ export const jobs = {
   "assets.download": "Unduh",
   "assets.download.aria": "Unduh {filename}",
   "assets.linkUnavailable": "Link tidak tersedia",
-  "assets.total.one": "{count} file · {size}",
+  "assets.total.one": "{count} berkas · {size}",
   "assets.total.many": "{count} file · {size}",
 
   // ── components/editor/EditorClipAssets.tsx: OUT ───────────────────────────
@@ -133,7 +133,7 @@ export const jobs = {
   // "Editing" stays the loanword: it is the stage name this product already
   // uses in Indonesian ("pekerjaan editing", "tahap editing").
   "list.stepName.sent": "Dikirim",
-  "list.stepName.editing": "Editing",
+  "list.stepName.editing": "Pengeditan",
   "list.stepName.delivered": "Terkirim",
   "list.stepName.accepted": "Diterima",
 
@@ -162,7 +162,7 @@ export const jobs = {
   "list.live.deliveryOverdue": "Telat kirim {duration}",
   "list.live.waitingOnYou": "Menunggu Anda",
   "list.live.waitingOnYou.for": "Menunggu Anda {duration}",
-  "list.live.editing": "Editing",
+  "list.live.editing": "Pengeditan",
   "list.live.editing.for": "Editing selama {duration}",
   "list.live.editing.paused": "Editing (dijeda)",
   "list.live.editing.for.paused": "Editing selama {duration} (dijeda)",

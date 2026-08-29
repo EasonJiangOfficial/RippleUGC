@@ -219,4 +219,14 @@ export const earnings = {
   "calendar.paidDays.hint": "Hari berbayar sejauh ini bulan ini",
   "calendar.topVideo.label": "Video teratas",
   "calendar.topVideo.empty": "Tidak ada video bulan ini",
+
+  // ═══ ADDED 2026-08-28 — see the note in this locale's workspace.ts. ═══════
+
+  "withdraw.status.REQUESTED": "Menunggu",
+  "withdraw.status.SETTLED": "Dibayar",
+  "withdraw.status.CANCELLED": "Dibatalkan",
+  "tax.who.W9":
+    "Seorang US person (warga negara AS, penduduk AS, atau badan yang didirikan di AS).",
+  "tax.who.W8BEN": "Perorangan yang bukan US person.",
+  "tax.who.W8BENE": "Perusahaan atau badan lain yang bukan US person.",
 } satisfies Namespace;

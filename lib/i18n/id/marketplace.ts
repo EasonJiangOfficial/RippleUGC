@@ -93,7 +93,7 @@ export const marketplace = {
 
   // ── The brief, in the slide-out ──────────────────────────────────────────
   "slideout.untitled": "Permintaan edit",
-  "slideout.caption": "Caption",
+  "slideout.caption": "Takarir",
   "brief.heading": "Yang diminta kreator",
   "brief.round": "Putaran {count}",
   "brief.revisionNote": "Apa yang harus diubah kali ini",

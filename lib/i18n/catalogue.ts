@@ -59,7 +59,7 @@ export type PartialCatalogue = Partial<Record<NamespaceName, Namespace>>;
  * so the page was byte-identical in all five languages. Owner: *"the language
  * options says not translated yet, you should translate everything"*.
  *
- * All four locales now carry the FULL 402-key editor surface. They stay typed
+ * All four locales now carry the FULL 668-key editor surface. They stay typed
  * as `PartialCatalogue` on purpose — a namespace may legitimately fall behind
  * English when a new key lands, and falling through to English is the correct
  * behaviour for a missing key. Full today is not a promise of full forever.

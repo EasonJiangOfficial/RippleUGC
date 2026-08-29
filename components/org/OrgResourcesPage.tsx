@@ -33,6 +33,8 @@ import {
   readApiFailure,
   type ApiFailureKind,
 } from "@/lib/api/failure-reason";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
+import type { MessageKey, Translator } from "@/lib/i18n/catalogue";
 
 type ResourceKind = "IMAGE" | "PDF" | "VIDEO" | "LINK";
 
@@ -124,6 +126,12 @@ const HIDDEN_BY_ORG_MESSAGE =
  * when it is a sentence a person can act on; a bare token ("Forbidden",
  * "resources_hidden") is replaced by the copy for its class.
  */
+/**
+ * ⚠️ THE ENGLISH FALLBACK, NOT THE RENDERED SENTENCE. The read path passes a
+ * translator and `KIND_MESSAGE_KEYS` below is what actually renders; this map
+ * is what an authoring call site (org leader, outside `EditorLocaleProvider`)
+ * and any caller with no translator still get, byte for byte.
+ */
 const KIND_MESSAGE: Record<ApiFailureKind, string> = {
   unauthenticated: "Your session has expired. Sign in again to see Resources.",
   "not-entitled":
@@ -132,6 +140,15 @@ const KIND_MESSAGE: Record<ApiFailureKind, string> = {
   refused: "Resources could not be opened. Nothing was changed.",
   server: "Something went wrong on our end. Try again in a moment.",
   network: "Could not reach the server. Check your connection and try again.",
+};
+
+const KIND_MESSAGE_KEYS: Record<ApiFailureKind, MessageKey<"workspace">> = {
+  unauthenticated: "resources.error.unauthenticated",
+  "not-entitled": "resources.error.notEntitled",
+  "not-found": "resources.error.notFound",
+  refused: "resources.error.refused",
+  server: "resources.error.server",
+  network: "resources.error.network",
 };
 
 /**
@@ -154,7 +171,16 @@ type ResourcesFailure = {
   retryable: boolean;
 };
 
-async function readFailure(res: Response): Promise<ResourcesFailure> {
+async function readFailure(
+  res: Response,
+  /**
+   * Passed ONLY by the read path, which is the one a confined staff seat
+   * reaches. The authoring calls below are org-leader only and mount outside
+   * `EditorLocaleProvider`, so a translator there would resolve to exactly the
+   * English in `KIND_MESSAGE` anyway.
+   */
+  t?: Translator<"workspace">,
+): Promise<ResourcesFailure> {
   // `readApiFailure` already keeps machine tokens OUT of `reason` and puts them
   // in `code` (lib/api/failure-reason.ts), so `reason` is always safe to render
   // — this page only picks warmer, Resources-specific copy for the fallbacks.
@@ -164,10 +190,17 @@ async function readFailure(res: Response): Promise<ResourcesFailure> {
   return {
     code,
     message: hidden
-      ? HIDDEN_BY_ORG_MESSAGE
+      ? t
+        ? t("resources.hidden.body")
+        : HIDDEN_BY_ORG_MESSAGE
       : failure.fromServer
-        ? failure.reason
-        : KIND_MESSAGE[failure.kind],
+        ? // A sentence the SERVER wrote. It is already the only text specific
+          // enough to act on, so it is rendered as it arrives rather than
+          // guessed at from a code.
+          failure.reason
+        : t
+          ? t(KIND_MESSAGE_KEYS[failure.kind])
+          : KIND_MESSAGE[failure.kind],
     // A hidden feature is a choice, not a fault: never retryable either.
     retryable: !hidden && RETRYABLE_KINDS.has(failure.kind),
   };
@@ -238,6 +271,13 @@ export default function OrgResourcesPage({
 } = {}) {
   const [folderId, setFolderId] = useState<string | null>(null);
   const [contents, setContents] = useState<Contents | null>(null);
+  /**
+   * ⚠️ ALSO MOUNTED BY THE ORG-LEADER SURFACES (/brand, /community, /va), which
+   * are OUTSIDE `EditorLocaleProvider`: `useEditorT` returns the English
+   * translator there, so only /editor/resources changes language and the
+   * authoring half stays byte-identical.
+   */
+  const t = useEditorT("workspace");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -270,7 +310,7 @@ export default function OrgResourcesPage({
       const qs = id ? `?folderId=${encodeURIComponent(id)}` : "";
       const res = await apiFetch(`/api/org/resources${qs}`);
       if (!res.ok) {
-        const failure = await readFailure(res);
+        const failure = await readFailure(res, t);
         // Not an error: the org switched this off for the viewer's role.
         // Render the explanation, and no "Try again" — there is nothing to
         // retry, and offering one is what made this read as a broken page.
@@ -485,9 +525,9 @@ export default function OrgResourcesPage({
     return (
       <div className="mx-auto max-w-4xl px-5 py-16 text-center">
         <FolderOpen className="mx-auto mb-3 h-8 w-8 text-muted-foreground" />
-        <h1 className="text-body-sm">Resources is turned off</h1>
+        <h1 className="text-body-sm">{t("resources.hidden.title")}</h1>
         <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
-          {HIDDEN_BY_ORG_MESSAGE}
+          {t("resources.hidden.body")}
         </p>
       </div>
     );
@@ -499,11 +539,11 @@ export default function OrgResourcesPage({
         <div>
           <h1 className="flex items-center gap-2 text-heading-3">
             <FolderOpen className="h-6 w-6" />
-            Resources
+            {t("resources.title")}
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {readOnly
-              ? "Materials your team has shared. Open or download anything here."
+              ? t("resources.description")
               : "Folders for images, PDFs, videos, and links."}
           </p>
         </div>
@@ -563,7 +603,7 @@ export default function OrgResourcesPage({
           onClick={() => setFolderId(null)}
           className="hover:text-foreground"
         >
-          All resources
+          {t("resources.allResources")}
         </button>
         {crumbs.map((c) => (
           <span key={c.id} className="flex items-center gap-1">
@@ -592,7 +632,7 @@ export default function OrgResourcesPage({
               onClick={() => void reload(folderId)}
               className="shrink-0 rounded-md border border-destructive/40 px-2.5 py-1 text-xs font-medium hover:bg-destructive/10 disabled:opacity-50"
             >
-              Try again
+              {t("resources.retry")}
             </button>
           )}
         </div>
@@ -676,7 +716,7 @@ export default function OrgResourcesPage({
       {loading ? (
         <div className="text-caption flex items-center gap-2 py-16 text-themed-muted">
           <RippleLoader variant="inline" size={16} hideLabel color="current" />
-          Loading…
+          {t("resources.loading")}
         </div>
       ) : !contents ? null : (
         <div className="divide-y divide-border rounded-md border border-border">
@@ -695,10 +735,11 @@ export default function OrgResourcesPage({
                   locked at the server. Say who fills this instead. */}
               {readOnly ? (
                 <>
-                  <p className="text-sm font-medium">Nothing here yet</p>
+                  <p className="text-sm font-medium">
+                    {t("resources.empty.title")}
+                  </p>
                   <p className="mx-auto mt-1 max-w-sm text-sm text-muted-foreground">
-                    Your team will add materials here. Once they do, you can open
-                    and download them from this page.
+                    {t("resources.empty.body")}
                   </p>
                 </>
               ) : contents.folderId === null ? (
@@ -881,11 +922,11 @@ export default function OrgResourcesPage({
                       download={r.filename ?? r.title}
                       target="_blank"
                       rel="noopener noreferrer"
-                      title={`Download ${r.title}`}
+                      title={t("resources.downloadTitle", { title: r.title })}
                       className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs hover:bg-muted"
                     >
                       <Download className="h-3.5 w-3.5" />
-                      Download
+                      {t("resources.download")}
                     </a>
                   ) : null
                 ) : (

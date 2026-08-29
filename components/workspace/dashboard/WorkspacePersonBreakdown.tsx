@@ -14,6 +14,7 @@ import { Donut, type DonutSlice } from "@/app/community/dashboard/charts/chart-k
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import type { WorkspacePersonRow } from "./types";
 import { formatDurationMs } from "./format";
+import type { MessageKey, Translator } from "@/lib/i18n/catalogue";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 // The one monogram helper (components/ui/Avatar) — the inline copies this file
 // used to carry had the `??` bug that renders a blank plate for an empty name.
@@ -36,6 +37,20 @@ export interface WorkspacePersonBreakdownProps {
 /** The ramp wraps — legible past more clients than a list this size shows. */
 function shareColor(index: number): string {
   return `var(--chart-${(index % 4) + 1})`;
+}
+
+/**
+ * The SERVER writes these metric words (app/api/editor/dashboard/route.ts), so
+ * the row re-keys them off the English label rather than inventing a second
+ * vocabulary. A label with no key renders exactly what the server sent.
+ */
+const METRIC_LABEL_KEYS: Record<string, MessageKey<"workspace">> = {
+  "in editing": "dashboard.person.inEditing",
+};
+
+function metricWord(label: string, t: Translator<"workspace">): string {
+  const key = METRIC_LABEL_KEYS[label];
+  return key ? t(key) : label;
 }
 
 export function WorkspacePersonBreakdown({
@@ -151,7 +166,9 @@ export function WorkspacePersonBreakdown({
                     {m.label === "avg" || m.label === "avg edit"
                       ? formatDurationMs(typeof m.value === "number" ? m.value : null)
                       : m.value}
-                    {m.label !== "avg" && m.label !== "avg edit" ? ` ${m.label}` : " avg"}
+                    {m.label !== "avg" && m.label !== "avg edit"
+                      ? ` ${metricWord(m.label, t)}`
+                      : ` ${t("dashboard.person.avg")}`}
                   </span>
                 ))}
                 <span className="shrink-0 font-mono text-mono-data font-medium tabular-nums text-themed">

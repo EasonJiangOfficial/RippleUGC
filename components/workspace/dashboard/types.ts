@@ -79,8 +79,18 @@ export interface WorkspaceActivityItem {
   thumbnailUrl?: string | null;
   /** Secondary line, e.g. "Acme · Jane Doe". */
   subtitle?: string | null;
-  /** Duration/breaks label, e.g. "took 42m · 2 breaks". */
+  /**
+   * Duration/breaks label, e.g. "took 42m · 2 breaks", composed by whoever
+   * built the row. ⚠️ THE SERVER HAS NO READER LOCALE, so an API-built label
+   * is always ENGLISH. `editNetMs`/`editBreakCount` below are the same figures
+   * unformatted; when they are present the feed re-composes the label in the
+   * reader's language and this field is only the fallback.
+   */
   durationLabel?: string | null;
+  /** Net editing time in ms, for a locale-correct `durationLabel`. */
+  editNetMs?: number | null;
+  /** Closed-break count, for the same reason. */
+  editBreakCount?: number | null;
   /** Money-free post payload → clicking the row opens the read-only detail. */
   post?: ViewerPlannerPost | null;
 }

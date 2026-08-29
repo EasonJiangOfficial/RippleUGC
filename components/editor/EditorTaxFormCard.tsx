@@ -33,7 +33,9 @@
 import { useState } from "react";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { taxFormLinks } from "@/lib/editor/tax-form-catalog";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
+import type { MessageKey, Translator } from "@/lib/i18n/catalogue";
 
 /**
  * As `GET /api/editor/tax-form` serialises it (`EditorTaxFormStatusDto`).
@@ -63,6 +65,35 @@ export interface EditorTaxFormStatusDto {
   satisfied: boolean;
   filedFormMismatch: boolean;
   maxBytes: number;
+}
+
+
+/**
+ * ⚠️ THE SERVER STILL WRITES THIS SENTENCE, AND IT KEEPS WRITING IT. The
+ * payload is the authority on which forms are offered and how each is
+ * described, so the lookup is keyed by the ENGLISH SENTENCE the shared catalog
+ * (lib/editor/tax-form-catalog.ts) actually produces, NOT by `formType`. A
+ * sentence that catalog does not produce is rendered exactly as it arrived.
+ *
+ * ⛔ "US person", "W-9", "W-8BEN" and "W-8BEN-E" name real IRS documents and
+ * stay English inside every translation of these sentences.
+ */
+const TAX_WHO_KEYS: Record<string, MessageKey<"earnings">> = Object.fromEntries(
+  (
+    [
+      ["W9", "tax.who.W9"],
+      ["W8BEN", "tax.who.W8BEN"],
+      ["W8BENE", "tax.who.W8BENE"],
+    ] as const
+  ).map(([formType, key]) => [taxFormLinks(formType).who, key]),
+);
+
+function whoSentence(
+  serverSentence: string,
+  t: Translator<"earnings">,
+): string {
+  const key = TAX_WHO_KEYS[serverSentence];
+  return key ? t(key) : serverSentence;
 }
 
 export function EditorTaxFormCard({
@@ -314,7 +345,7 @@ export function EditorTaxFormCard({
                       {t("tax.form.instructions")}
                     </a>
                     <span className="block text-xs text-themed-dim">
-                      {f.who}
+                      {whoSentence(f.who, t)}
                     </span>
                   </li>
                 ))}

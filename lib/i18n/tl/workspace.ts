@@ -16,16 +16,16 @@ import type { Namespace } from "../catalogue";
 
 export const workspace = {
   // ─── THE SHELL (app/editor/layout.tsx) ──────────────────────────────────
-  "shell.nav.dashboard": "Dashboard",
+  "shell.nav.dashboard": "Buod",
   "shell.nav.jobs": "Mga job",
-  "shell.nav.marketplace": "Marketplace",
+  "shell.nav.marketplace": "Pamilihan",
   "shell.nav.joinTeam": "Sumali sa team",
   "shell.nav.earnings": "Kita",
-  "shell.nav.resources": "Resources",
+  "shell.nav.resources": "Mga materyal",
   "shell.nav.assignments": "Mga assignment",
   "shell.nav.clients": "Mga kliyente mo",
   "shell.role.editor": "Editor",
-  "shell.role.headEditor": "Head editor",
+  "shell.role.headEditor": "Punong editor",
 
   // ─── SHARED FAILURE COPY ────────────────────────────────────────────────
   "common.error.load": "Hindi na-load ({status})",
@@ -46,7 +46,7 @@ export const workspace = {
   "application.portfolio.label": "Mga link ng portfolio o reel",
   "application.portfolio.help":
     "Ito ang pinakamahalaga. Isang reel, isang Drive folder, isang channel: kahit saan mapapanood ang mga tapos mong trabaho. Hanggang {max}.",
-  "application.portfolio.linkLabel": "Portfolio link {index}",
+  "application.portfolio.linkLabel": "Link ng portfolio {index}",
   "application.portfolio.linkPlaceholder": "https://…",
   "application.portfolio.removeLink": "Alisin ang link {index}",
   "application.portfolio.addLink": "Magdagdag pa ng link",
@@ -66,7 +66,7 @@ export const workspace = {
   "application.turnaround.help":
     "Mula sa pagkuha ng job hanggang sa pag-deliver nito. Ang sariling deadline ng Ripple ay {hours} oras. Sumagot ka nang totoo, mas mabuting malaman namin ngayon pa lang.",
 
-  "application.discord.label": "Discord handle",
+  "application.discord.label": "Handle sa Discord",
   "application.discord.help":
     "Sa Discord nagtatrabaho ang mga editor ng Ripple. Kailangan mo rin namang i-link ang Discord account mo kapag na-approve ka, kaya ito ang paraan namin para hanapin ka sa server.",
   "application.discord.placeholder": "yourhandle",
@@ -76,7 +76,7 @@ export const workspace = {
     "Fitness, finance, talking-head, gameplay, faceless: kung saan ka man pinakamabilis.",
   "application.niches.placeholder": "hal. fitness, talking-head, meme edits",
 
-  "application.timezone.label": "Timezone",
+  "application.timezone.label": "Sona ng oras",
 
   "application.notes.label": "May iba pa bang dapat naming malaman",
   "application.notes.placeholder": "Opsyonal. Panatilihing maikli.",
@@ -121,10 +121,10 @@ export const workspace = {
   "summary.row.experience": "Karanasan",
   "summary.row.software": "Software",
   "summary.row.capacity": "Kapasidad",
-  "summary.row.turnaround": "Turnaround",
+  "summary.row.turnaround": "Oras ng pagtapos",
   "summary.row.discord": "Discord",
   "summary.row.niches": "Mga niche",
-  "summary.row.timezone": "Timezone",
+  "summary.row.timezone": "Sona ng oras",
   "summary.row.notes": "Mga tala",
   "summary.portfolio.none": "Walang magamit na link.",
   "summary.portfolio.droppedOne":
@@ -165,7 +165,7 @@ export const workspace = {
   "orgs.code.title": "May team code ka?",
   "orgs.code.subtitle":
     "Ilagay ang code na ibinigay sa iyo ng brand o community mo para direktang sumali sa team nila.",
-  "orgs.code.label": "Team code",
+  "orgs.code.label": "Code ng team",
   "orgs.code.submit": "Sumali",
   "orgs.error.invalidCode":
     "Hindi valid ang code na iyan. I-double check mo sa team mo.",
@@ -212,7 +212,7 @@ export const workspace = {
   "creator.tile.inEditingNow": "Ini-edit ngayon",
 
   // ─── SETTINGS ───────────────────────────────────────────────────────────
-  "settings.title": "Settings",
+  "settings.title": "Mga setting",
   "settings.description":
     "Ang wika mo, ang Discord connection mo at ang mga notification preference mo.",
 
@@ -264,7 +264,7 @@ export const workspace = {
   "dashboard.tile.avgEditTime": "Karaniwang oras ng edit",
   "dashboard.tile.inEditing": "Ini-edit",
 
-  "dashboard.section.throughput.eyebrow": "Throughput",
+  "dashboard.section.throughput.eyebrow": "Dami ng natapos",
   "dashboard.section.throughput.title": "Mga edit at queue",
   "dashboard.section.quality.eyebrow": "Kalidad",
   "dashboard.section.quality.title": "Saan napupunta ang oras",
@@ -332,4 +332,130 @@ export const workspace = {
   "dashboard.error.dashboard": "Hindi na-load ang dashboard ({status})",
   "dashboard.error.students": "Hindi na-load ang mga student ({status})",
   "dashboard.error.performance": "Hindi na-load ang performance ({status})",
+
+  // ═══ ADDED 2026-08-28 — the second translation pass. Owner: *"not everything
+  // is fully translated"*. Everything below was rendered in English on an
+  // editor screen before this pass; the sweep that found it is a locale-vs-
+  // English DIFF of the live pages, not a source scan.
+
+  "shell.account.menu": "Menu ng user",
+  "shell.account.settings": "Mga setting",
+  "shell.account.darkMode": "Madilim na tema",
+  "shell.account.lightMode": "Maliwanag na tema",
+  "shell.account.signOut": "Lumabas sa account",
+  "shell.account.creator": "Creator",
+  "shell.account.disableCreator": "I-off ang creator account",
+  "course.empty": "Wala pang laman ang course.",
+  "dashboard.person.avg": "karaniwan",
+  "onboarding.step.howWorkArrives.title": "Paano ka nakakakuha ng trabaho",
+  "onboarding.step.howWorkArrives.body":
+    "May dalawang paraan kung paano dumarating sa iyo ang trabaho. Puwede kang italaga ng punong editor sa isang creator: pumapasok sa queue mo ang mga post nila kapag naibigay na ng creator ang mga clip, at wala kang kailangang gawin. O buksan mo ang Pamilihan sa sidebar at ikaw mismo ang kukuha ng bukas na trabaho. Bubukas ang pagkuha kapag natapos mo na ang pahinang ito at ang mga hakbang sa ibaba nito.",
+  "onboarding.step.theRoundTrip.title": "Ang buong ikot",
+  "onboarding.step.theRoundTrip.body":
+    "Buksan ang post, pindutin ang Start, at lilipat ito sa In progress. Kapag na-upload mo na ang cut mo, pindutin ang Finish. Ibabalik nito ang post sa creator para sa feedback. Hangga't hindi mo pinipindot ang Finish, nakahawak ang post at walang naipa-publish.",
+  "onboarding.step.revisions.title": "Bumabalik sa iyo ang mga revision",
+  "onboarding.step.revisions.body":
+    "Puwedeng humingi ng revision ang creator. Babalik ang post sa queue mo sa parehong pwesto, kasama ang mga tala nila. Basahin muna ang mga tala bago mo muling buksan ang timeline.",
+  "onboarding.step.theBar.title": "Ang pamantayan",
+  "onboarding.step.theBar.body":
+    "Tumbasan ang dating istilo ng creator, panatilihin ang hook sa unang dalawang segundo, at ihatid ito sa loob ng oras na sinabi mo sa aplikasyon mo. Kung may humaharang sa iyo, sabihin mo ito sa post sa halip na manahimik.",
+  "planner.empty.title": "Wala pang maipapakita",
+  "planner.empty.editor":
+    "Kapag may ibinigay na video ang isang creator para i-edit, lalabas ito rito.",
+  "planner.empty.staff":
+    "Lalabas dito ang mga post na ginagawa ng mga creator mo.",
+  "planner.count.one": "{count} post",
+  "planner.count.many": "{count} na post",
+  "planner.total": "{count} na post",
+  "planner.reference.none": "Walang sanggunian",
+  "planner.openVideo": "Buksan ang video",
+  "planner.startEditing": "Simulan ang pag-edit",
+  "planner.starting": "Sinisimulan…",
+  "planner.deliver": "Ipadala ang tapos na video",
+  "planner.sending": "Ipinapadala…",
+  "planner.showLess": "Bawasan",
+  "planner.showAll": "Ipakita lahat ({count})",
+  "planner.openRow": "Buksan ang detalye ng post: {caption}",
+  "planner.brand.uncategorized": "walang kategorya",
+  "planner.untitled": "(walang pamagat)",
+  "planner.phase.NOT_STARTED": "Hindi pa nasisimulan",
+  "planner.phase.FILMING": "Kinukunan",
+  "planner.phase.EDITING": "Ini-edit",
+  "planner.phase.FEEDBACK": "Feedback",
+  "planner.phase.ERROR": "Error sa pag-publish",
+  "planner.phase.POSTED": "Nai-post na",
+  "planner.error.notYours":
+    "Ibang editor ang may hawak ng session na ito, kaya hindi na ito sa iyo para ipadala.",
+  "planner.error.save": "Hindi na-save iyon ({status}). Subukan ulit.",
+  "planner.error.network": "May problema sa network. Subukan ulit.",
+  "planner.error.load": "Hindi na-load",
+  "planner.state.notStarted": "Hindi pa nasisimulang i-edit",
+  "planner.state.inProgress": "Ini-edit",
+  "planner.state.done": "Tapos na",
+  "planner.revisions.none": "Walang revision",
+  "planner.revisions.one": "1 revision",
+  "planner.revisions.many": "2+ na revision",
+  "discord.description":
+    "Ikonekta ang Discord account mo para makilala ka ng Ripple bot kapag ginamit mo ang /remind at /note. Hindi binubuksan ng pagkonekta ang mga pribadong channel mo. Nagagawa ang mga iyon pagkatapos mong {joinLink}.",
+  "discord.joinLink": "sumali sa Ripple server",
+  "discord.checking": "Tinitingnan ang koneksyon mo sa Discord...",
+  "discord.loadFailed": "Hindi namin nabasa ang koneksyon mo sa Discord ngayon.",
+  "discord.retry": "Subukan ulit",
+  "discord.connectedAs": "Nakakonekta bilang {name}",
+  "discord.connectedGeneric": "Nakakonekta ang Discord account",
+  "discord.connectedOn": "Nakakonekta noong {date}",
+  "discord.connectedShort": "Nakakonekta",
+  "discord.disconnect": "Idiskonekta",
+  "discord.disconnect.title": "Idiskonekta ang Discord account na ito?",
+  "discord.disconnect.body1":
+    "Hindi na malalaman ng Ripple bot sa Discord kung sino ka, kaya hindi na gagana sa iyo ang /remind at /note hangga't hindi ka muling kumonekta ng account. Hindi apektado ang araw-araw na digest at mga alert mo sa Discord, dahil napupunta ang mga iyon sa buong channel.",
+  "discord.disconnect.body2":
+    "Pinapalaya rin ng pagdiskonekta ang Discord account na ito, kaya puwede itong ikonekta ulit sa isang Ripple account, ikaw man o iba.",
+  "discord.disconnect.confirm": "Oo, idiskonekta",
+  "discord.disconnect.working": "Idinidiskonekta...",
+  "discord.disconnect.cancel": "Kanselahin",
+  "discord.notConfigured.title": "Hindi pa naka-on ang pagkonekta sa Discord",
+  "discord.notConfigured.body":
+    "Wala pang naka-set up na Discord app ang site na ito, kaya wala pang mapagkokonektahan. Walang mali sa ginawa mo.",
+  "discord.notConnected":
+    "Hindi nakakonekta. Ang Discord account id mo lang ang itinatago namin. Hindi kami nagpo-post bilang ikaw, at hindi kami nag-iimbak ng Discord token. Nagagawa ang mga pribadong channel pagkatapos mong {joinLink}.",
+  "discord.connect": "Ikonekta ang Discord",
+  "resources.title": "Mga materyal",
+  "resources.description":
+    "Mga materyal na ibinahagi ng team mo. Buksan o i-download ang alinman dito.",
+  "resources.allResources": "Lahat ng materyal",
+  "resources.empty.title": "Wala pa rito",
+  "resources.empty.body":
+    "Magdadagdag ang team mo ng mga materyal dito. Kapag nagawa na nila, puwede mo nang buksan at i-download ang mga ito sa pahinang ito.",
+  "resources.error.notFound":
+    "Wala na ang folder na iyon. Bumalik sa Lahat ng materyal.",
+
+  // ─── Resources: loading, the download action and every refusal class. ───
+
+  "resources.loading": "Nilo-load…",
+  "resources.download": "I-download",
+  "resources.downloadTitle": "I-download ang {title}",
+  "resources.retry": "Subukan ulit",
+  "resources.hidden.title": "Naka-off ang mga materyal",
+  "resources.hidden.body":
+    "Ni-off ng organisasyon mo ang mga materyal para sa role mo. Hilingin sa isang owner o manager na i-on ito ulit.",
+  "resources.error.unauthenticated":
+    "Nag-expire na ang session mo. Mag-sign in ulit para makita ang mga materyal.",
+  "resources.error.notEntitled":
+    "Wala kang access sa mga materyal. Magtanong sa isang owner o manager ng organisasyon mo.",
+  "resources.error.refused": "Hindi mabuksan ang mga materyal. Walang nabago.",
+  "resources.error.server":
+    "May nagkamali sa panig namin. Subukan ulit maya-maya.",
+  "resources.error.network":
+    "Hindi maabot ang server. Tingnan ang koneksyon mo at subukan ulit.",
+
+  // ─── How long an edit took, and how long ago it finished. ───────────────
+
+  "timing.took": "tumagal ng {duration}",
+  "timing.tookWithBreak": "tumagal ng {duration} · {count} pahinga",
+  "timing.tookWithBreaks": "tumagal ng {duration} · {count} na pahinga",
+  "activity.justNow": "Ngayon lang",
+  "activity.minutesAgo": "{count}m ang nakalipas",
+  "activity.hoursAgo": "{count}h ang nakalipas",
+  "activity.daysAgo": "{count}d ang nakalipas",
 } satisfies Namespace;

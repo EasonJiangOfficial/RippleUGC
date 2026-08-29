@@ -57,6 +57,19 @@ export const workspace = {
   "shell.role.editor": "Editor",
   "shell.role.headEditor": "Head editor",
 
+  // ─── THE ACCOUNT MENU (components/layout/WorkspaceSidebar.tsx) ──────────
+  // ⚠️ SHARED WITH /va, WHICH HAS NO PROVIDER. `useEditorT` returns the English
+  // translator there, so the VA sidebar keeps rendering these exact strings.
+  // Owner, 2026-08-28: the menu was the one piece of chrome still in English
+  // for a Tagalog editor.
+  "shell.account.menu": "User menu",
+  "shell.account.settings": "Settings",
+  "shell.account.darkMode": "Dark Mode",
+  "shell.account.lightMode": "Light Mode",
+  "shell.account.signOut": "Sign out",
+  "shell.account.creator": "Creator",
+  "shell.account.disableCreator": "Disable creator account",
+
   // ─── SHARED FAILURE COPY (two files say exactly this) ───────────────────
   "common.error.load": "Failed to load ({status})",
   "common.error.generic": "Something went wrong",
@@ -249,6 +262,7 @@ export const workspace = {
 
   // ─── THE EDITOR COURSE (app/editor/course/page.tsx) ─────────────────────
   "course.loading": "Loading course",
+  "course.empty": "No course content yet.",
   // ─── THE LANGUAGE CARD (components/settings/EditorLanguageCard.tsx) ─────
   // ⚠️ The five ENDONYMS (English, हिन्दी, Tagalog, اردو, Bahasa Indonesia)
   // and the country names come from lib/i18n/locales.ts and are NEVER keyed:
@@ -375,6 +389,27 @@ export const workspace = {
   "dashboard.person.total": "Total",
   // Lower case on purpose: it sits inside a stat row under a client's name.
   "dashboard.person.inEditing": "in editing",
+  // Also lower case, and also a suffix: the person row renders
+  // "1h 56m avg". The SERVER sends these metric labels already written
+  // (app/api/editor/dashboard/route.ts), and the row re-keys them off the
+  // English word; a label with no key renders whatever the server sent.
+  "dashboard.person.avg": "avg",
+
+  // ─── HOW LONG AN EDIT TOOK, AND HOW LONG AGO ────────────────────────────
+  // ⚠️ `{duration}` ARRIVES ALREADY FORMATTED ("1h 56m", "45s") from
+  // `formatDurationMs`. It is a figure, not a phrase: never translate it and
+  // never re-format it inside a catalogue value.
+  // The break count is a two-key pair chosen by the call site, and the
+  // no-break case is its own whole sentence rather than a stem plus a tail.
+  "timing.took": "took {duration}",
+  "timing.tookWithBreak": "took {duration} · {count} break",
+  "timing.tookWithBreaks": "took {duration} · {count} breaks",
+  // The activity feed's relative stamp. Each band is one whole key: several of
+  // these languages put the unit and the number the other way round.
+  "activity.justNow": "Just now",
+  "activity.minutesAgo": "{count}m ago",
+  "activity.hoursAgo": "{count}h ago",
+  "activity.daysAgo": "{count}d ago",
 
   "dashboard.activity.title": "Recent activity",
   "dashboard.activity.empty": "No recent activity",
@@ -404,5 +439,150 @@ export const workspace = {
   "dashboard.error.dashboard": "Dashboard failed ({status})",
   "dashboard.error.students": "Failed to load students ({status})",
   "dashboard.error.performance": "Failed to load performance ({status})",
+
+
+  // ─── THE ONBOARDING BRIEF CARDS (app/editor/onboarding/steps.ts) ────────
+  // ⚠️ `steps.ts` IS SHARED WITH THE SERVER ROUTE (GET /api/editor/onboarding)
+  // and stays the ONE authority on which steps exist and in what order. Only
+  // the WORDS are keyed, mapped by step id at the call site, so the API and the
+  // screen can still never disagree about the list itself.
+  "onboarding.step.howWorkArrives.title": "How work reaches you",
+  "onboarding.step.howWorkArrives.body":
+    "Work reaches you two ways. A head editor can assign you a creator: their posts land in your queue when the creator hands their clips over, and you do nothing to get them. Or you open Marketplace in the sidebar and claim an open job yourself. Claiming opens up once you finish this page and the setup steps below it.",
+  "onboarding.step.theRoundTrip.title": "The round trip",
+  "onboarding.step.theRoundTrip.body":
+    "Open a post, press Start, and it moves to In progress. When your cut is uploaded, press Finish. That sends the post back to the creator for feedback. Until you press Finish, the post is held and nothing publishes.",
+  "onboarding.step.revisions.title": "Revisions come back to you",
+  "onboarding.step.revisions.body":
+    "A creator can ask for a revision. The post returns to your queue in the same place it was, with their notes attached. Read the notes before you re-open the timeline.",
+  "onboarding.step.theBar.title": "The bar",
+  "onboarding.step.theBar.body":
+    "Match the creator's existing style, keep the hook in the first two seconds, and deliver inside the window you told us about in your application. If something blocks you, say so on the post rather than going quiet.",
+
+  // ─── THE QUEUE BOARD (components/posts/PlannerViewerBoard.tsx) ──────────
+  // The board an editor meets on /editor/dashboard. SHARED with the org-leader
+  // team view (`viewerRole !== "EDITOR"`), which mounts outside the provider
+  // and so keeps this English with no branch.
+  "planner.empty.title": "Nothing to show yet",
+  "planner.empty.editor":
+    "When a creator hands a video off for editing, it shows up here.",
+  "planner.empty.staff": "Posts your creators are working on will appear here.",
+  // Counted pair chosen by the call site. See the "NO PLURAL ENGINE" note in
+  // lib/i18n/catalogue.ts.
+  "planner.count.one": "{count} post",
+  "planner.count.many": "{count} posts",
+  "planner.total": "{count} posts",
+  "planner.reference.none": "No reference",
+  "planner.openVideo": "Open video",
+  "planner.startEditing": "Start editing",
+  "planner.starting": "Starting…",
+  "planner.deliver": "Send finished video",
+  "planner.sending": "Sending…",
+  "planner.showLess": "Show less",
+  "planner.showAll": "Show all ({count})",
+  "planner.openRow": "Open post details: {caption}",
+  "planner.brand.uncategorized": "uncategorized",
+  "planner.untitled": "(untitled)",
+  // The creative-phase vocabulary. `PHASE_PILL_STYLES` (components/posts/
+  // phase-pill-styles.ts) stays the authority on WHICH phases exist and how
+  // they are painted; only the word is keyed, read by phase key, and a phase
+  // with no key here falls back to that file's own label.
+  "planner.phase.NOT_STARTED": "Not started",
+  "planner.phase.FILMING": "Filming",
+  "planner.phase.EDITING": "Editing",
+  "planner.phase.FEEDBACK": "Feedback",
+  "planner.phase.ERROR": "Publish error",
+  "planner.phase.POSTED": "Posted",
+  "planner.error.notYours":
+    "Another editor owns this session, so this is no longer yours to send.",
+  "planner.error.save": "Couldn't save that ({status}). Try again.",
+  "planner.error.network": "Network error. Try again.",
+  "planner.error.load": "Failed to load",
+
+  // The editor sub-state tag (components/posts/ReadOnlyPostDetail.tsx
+  // `EditorStateTag`) and the queue snapshot's own labels
+  // (lib/editor/queue.ts `EDITOR_QUEUE_META`) are THE SAME VOCABULARY, so they
+  // are one set of keys read by both call sites rather than two that can drift.
+  "planner.state.notStarted": "Not started editing",
+  "planner.state.inProgress": "Editing",
+  "planner.state.done": "Done",
+
+  // Revision-count buckets (lib/editor/edit-distribution.ts
+  // `REVISION_BUCKET_LABELS`). The server sends the label already written; the
+  // chart re-keys it BY INDEX, and an index it does not know renders whatever
+  // the server sent. The DURATION buckets ("< 1h", "1-2h", "3h+") are numeric
+  // and carry no word to translate, so they have no keys.
+  "planner.revisions.none": "No revisions",
+  "planner.revisions.one": "1 revision",
+  "planner.revisions.many": "2+ revisions",
+
+  // ─── THE DISCORD CARD (components/settings/DiscordConnectionCard.tsx) ────
+  // ⚠️ ALSO MOUNTED ON THE CREATOR /settings PAGE, which is outside the
+  // provider: `useEditorT` falls back to English there, so that surface is
+  // byte-identical and its existing tests keep passing.
+  // ⛔ "Discord" itself is a brand name and is NEVER keyed, here or anywhere.
+  // Neither are the slash commands /remind and /note, which are typed literally
+  // into Discord and would stop working if translated.
+  // `{joinLink}` is a styled <a>, so the call site asks for the string WITHOUT
+  // vars and splits on the token, exactly like "application.email.notice".
+  "discord.description":
+    "Connect your Discord account so the Ripple bot knows who you are when you use /remind and /note. Connecting does not open your private channels. Those are created after you {joinLink}.",
+  "discord.joinLink": "join the Ripple server",
+  "discord.checking": "Checking your Discord connection...",
+  "discord.loadFailed": "We could not read your Discord connection just now.",
+  "discord.retry": "Try again",
+  "discord.connectedAs": "Connected as {name}",
+  "discord.connectedGeneric": "Discord account connected",
+  "discord.connectedOn": "Connected on {date}",
+  "discord.connectedShort": "Connected",
+  "discord.disconnect": "Disconnect",
+  "discord.disconnect.title": "Disconnect this Discord account?",
+  "discord.disconnect.body1":
+    "The Ripple bot in Discord will stop knowing who you are, so /remind and /note will not work for you until you connect an account again. Your daily digest and alert messages in Discord are not affected, because those go to a whole channel.",
+  "discord.disconnect.body2":
+    "Disconnecting also frees this Discord account, so you or someone else can connect it to a Ripple account again.",
+  "discord.disconnect.confirm": "Yes, disconnect",
+  "discord.disconnect.working": "Disconnecting...",
+  "discord.disconnect.cancel": "Cancel",
+  "discord.notConfigured.title": "Discord connecting is not switched on yet",
+  "discord.notConfigured.body":
+    "This site does not have its Discord app set up, so there is nothing to connect to yet. You did nothing wrong.",
+  "discord.notConnected":
+    "Not connected. We only keep your Discord account id. We never post as you, and we do not store a Discord token. Private channels are created after you {joinLink}.",
+  "discord.connect": "Connect Discord",
+
+  // ─── THE RESOURCES LIBRARY (components/org/OrgResourcesPage.tsx) ────────
+  // The READ-ONLY editor view of the org's shared materials. The AUTHORING
+  // half of that component is org-leader only, mounted outside the provider,
+  // and is deliberately not keyed.
+  "resources.title": "Resources",
+  "resources.description":
+    "Materials your team has shared. Open or download anything here.",
+  "resources.allResources": "All resources",
+  "resources.empty.title": "Nothing here yet",
+  "resources.empty.body":
+    "Your team will add materials here. Once they do, you can open and download them from this page.",
+  "resources.error.notFound":
+    "That folder is no longer here. Go back to All resources.",
+  "resources.loading": "Loading…",
+  "resources.download": "Download",
+  "resources.downloadTitle": "Download {title}",
+  "resources.retry": "Try again",
+  "resources.hidden.title": "Resources is turned off",
+  "resources.hidden.body":
+    "Your organisation has turned Resources off for your role. Ask an owner or manager to switch it back on.",
+  // One sentence per REFUSAL CLASS, keyed off `ApiFailureKind`. A sentence the
+  // SERVER wrote is rendered as it arrives and is not keyed: it is already the
+  // only text specific enough to act on, and inventing a key for it would mean
+  // guessing which server sentence a code stands for.
+  "resources.error.unauthenticated":
+    "Your session has expired. Sign in again to see Resources.",
+  "resources.error.notEntitled":
+    "You do not have access to Resources. Ask an owner or manager of your organisation.",
+  "resources.error.refused":
+    "Resources could not be opened. Nothing was changed.",
+  "resources.error.server": "Something went wrong on our end. Try again in a moment.",
+  "resources.error.network":
+    "Could not reach the server. Check your connection and try again.",
 
 } satisfies Namespace;

@@ -22,14 +22,14 @@ export const workspace = {
   // ─── THE SHELL (app/editor/layout.tsx) ──────────────────────────────────
   "shell.nav.dashboard": "ڈیش بورڈ",
   "shell.nav.jobs": "جابز",
-  "shell.nav.marketplace": "مارکیٹ پلیس",
+  "shell.nav.marketplace": "بازار",
   "shell.nav.joinTeam": "ٹیم میں شامل ہوں",
   "shell.nav.earnings": "کمائی",
   "shell.nav.resources": "وسائل",
   "shell.nav.assignments": "اسائنمنٹس",
   "shell.nav.clients": "آپ کے کلائنٹس",
   "shell.role.editor": "ایڈیٹر",
-  "shell.role.headEditor": "ہیڈ ایڈیٹر",
+  "shell.role.headEditor": "مرکزی ایڈیٹر",
 
   // ─── SHARED FAILURE COPY (two files say exactly this) ───────────────────
   "common.error.load": "لوڈ نہیں ہو سکا ({status})",
@@ -213,7 +213,7 @@ export const workspace = {
   "creator.tile.inEditingNow": "ابھی ایڈیٹنگ میں",
 
   // ─── SETTINGS (EditorSettingsView.tsx) ──────────────────────────────────
-  "settings.title": "سیٹنگز",
+  "settings.title": "ترتیبات",
   "settings.description":
     "آپ کی زبان، آپ کا Discord کنکشن اور آپ کی نوٹیفکیشن پسند۔",
 
@@ -319,4 +319,131 @@ export const workspace = {
     "ہر جاب پر ایک ای میل، ہر اس ایڈیٹر کو جو اسے کلیم کر سکتا ہے۔ ای میل بند کرنے کے لیے یہ آف کر دیں؛ باقی سب ویسا ہی رہے گا۔",
   "settings.notifications.error.load":
     "آپ کی نوٹیفکیشن پسند لوڈ نہیں ہو سکی۔ دوبارہ کوشش کے لیے صفحہ ریفریش کریں۔",
+
+  // ═══ ADDED 2026-08-28 — the second translation pass. Owner: *"not everything
+  // is fully translated"*. Everything below was rendered in English on an
+  // editor screen before this pass; the sweep that found it is a locale-vs-
+  // English DIFF of the live pages, not a source scan.
+  // ⛔ NO BIDI CONTROL CHARACTERS. Isolation happens at substitution time in
+  // lib/i18n/catalogue.ts; ur-catalogue.test.ts pins their absence here.
+
+  "shell.account.menu": "صارف مینو",
+  "shell.account.settings": "ترتیبات",
+  "shell.account.darkMode": "تاریک موڈ",
+  "shell.account.lightMode": "روشن موڈ",
+  "shell.account.signOut": "سائن آؤٹ کریں",
+  "shell.account.creator": "کری ایٹر",
+  "shell.account.disableCreator": "کری ایٹر اکاؤنٹ بند کریں",
+  "course.empty": "ابھی کوئی کورس مواد نہیں ہے۔",
+  "dashboard.person.avg": "اوسط",
+  "onboarding.step.howWorkArrives.title": "کام آپ تک کیسے پہنچتا ہے",
+  "onboarding.step.howWorkArrives.body":
+    "کام آپ تک دو طریقوں سے پہنچتا ہے۔ کوئی مرکزی ایڈیٹر آپ کو ایک کری ایٹر سونپ سکتا ہے: جیسے ہی وہ کری ایٹر اپنی کلپس دیتا ہے، اس کی پوسٹس آپ کی قطار میں آ جاتی ہیں اور آپ کو کچھ نہیں کرنا پڑتا۔ یا آپ سائیڈبار میں بازار کھول کر خود کوئی کھلا جاب لے سکتے ہیں۔ جاب لینا اس وقت کھلتا ہے جب آپ یہ صفحہ اور نیچے دیے سیٹ اپ مراحل مکمل کر لیں۔",
+  "onboarding.step.theRoundTrip.title": "پورا چکر",
+  "onboarding.step.theRoundTrip.body":
+    "کوئی پوسٹ کھولیں، Start دبائیں، اور وہ In progress میں چلی جاتی ہے۔ جب آپ کا کٹ اپ لوڈ ہو جائے تو Finish دبائیں۔ اس سے پوسٹ فیڈبیک کے لیے کری ایٹر کے پاس واپس چلی جاتی ہے۔ جب تک آپ Finish نہیں دباتے، پوسٹ روکی رہتی ہے اور کچھ بھی شائع نہیں ہوتا۔",
+  "onboarding.step.revisions.title": "نظرثانیاں آپ کے پاس واپس آتی ہیں",
+  "onboarding.step.revisions.body":
+    "کری ایٹر نظرثانی مانگ سکتا ہے۔ پوسٹ اسی جگہ پر آپ کی قطار میں واپس آ جاتی ہے، ان کے نوٹس کے ساتھ۔ ٹائم لائن دوبارہ کھولنے سے پہلے نوٹس پڑھ لیں۔",
+  "onboarding.step.theBar.title": "معیار",
+  "onboarding.step.theBar.body":
+    "کری ایٹر کے موجودہ انداز سے مطابقت رکھیں، ہک پہلے دو سیکنڈ میں رکھیں، اور اسی مدت میں پہنچائیں جو آپ نے اپنی درخواست میں بتائی تھی۔ اگر کوئی چیز رکاوٹ بنے تو خاموش رہنے کے بجائے پوسٹ پر بتا دیں۔",
+  "planner.empty.title": "ابھی دکھانے کو کچھ نہیں",
+  "planner.empty.editor":
+    "جب کوئی کری ایٹر ایڈیٹنگ کے لیے ویڈیو دے گا، وہ یہاں نظر آئے گی۔",
+  "planner.empty.staff":
+    "آپ کے کری ایٹرز جن پوسٹس پر کام کر رہے ہیں وہ یہاں نظر آئیں گی۔",
+  "planner.count.one": "{count} پوسٹ",
+  "planner.count.many": "{count} پوسٹس",
+  "planner.total": "{count} پوسٹس",
+  "planner.reference.none": "کوئی حوالہ نہیں",
+  "planner.openVideo": "ویڈیو کھولیں",
+  "planner.startEditing": "ایڈیٹنگ شروع کریں",
+  "planner.starting": "شروع ہو رہا ہے…",
+  "planner.deliver": "مکمل ویڈیو بھیجیں",
+  "planner.sending": "بھیجا جا رہا ہے…",
+  "planner.showLess": "کم دکھائیں",
+  "planner.showAll": "سب دکھائیں ({count})",
+  "planner.openRow": "پوسٹ کی تفصیل کھولیں: {caption}",
+  "planner.brand.uncategorized": "بغیر زمرہ",
+  "planner.untitled": "(بلا عنوان)",
+  "planner.phase.NOT_STARTED": "شروع نہیں ہوئی",
+  "planner.phase.FILMING": "شوٹنگ",
+  "planner.phase.EDITING": "ایڈیٹنگ",
+  "planner.phase.FEEDBACK": "فیڈبیک",
+  "planner.phase.ERROR": "اشاعت میں خرابی",
+  "planner.phase.POSTED": "پوسٹ ہو گئی",
+  "planner.error.notYours":
+    "یہ سیشن کسی اور ایڈیٹر کے پاس ہے، اس لیے اسے بھیجنا اب آپ کے اختیار میں نہیں۔",
+  "planner.error.save": "یہ محفوظ نہیں ہو سکا ({status})۔ دوبارہ کوشش کریں۔",
+  "planner.error.network": "نیٹ ورک کی خرابی۔ دوبارہ کوشش کریں۔",
+  "planner.error.load": "لوڈ نہیں ہو سکا",
+  "planner.state.notStarted": "ایڈیٹنگ شروع نہیں ہوئی",
+  "planner.state.inProgress": "ایڈیٹنگ",
+  "planner.state.done": "مکمل",
+  "planner.revisions.none": "کوئی نظرثانی نہیں",
+  "planner.revisions.one": "1 نظرثانی",
+  "planner.revisions.many": "2+ نظرثانیاں",
+  "discord.description":
+    "اپنا Discord اکاؤنٹ جوڑیں تاکہ /remind اور /note استعمال کرتے وقت Ripple بوٹ جان سکے کہ آپ کون ہیں۔ جوڑنے سے آپ کے نجی چینلز نہیں کھلتے۔ وہ اس وقت بنتے ہیں جب آپ {joinLink}۔",
+  "discord.joinLink": "Ripple سرور میں شامل ہوتے ہیں",
+  "discord.checking": "آپ کا Discord کنکشن جانچا جا رہا ہے...",
+  "discord.loadFailed": "ہم ابھی آپ کا Discord کنکشن نہیں پڑھ سکے۔",
+  "discord.retry": "دوبارہ کوشش کریں",
+  "discord.connectedAs": "{name} کے طور پر جڑے ہیں",
+  "discord.connectedGeneric": "Discord اکاؤنٹ جڑا ہوا ہے",
+  "discord.connectedOn": "{date} کو جڑے",
+  "discord.connectedShort": "جڑا ہوا",
+  "discord.disconnect": "الگ کریں",
+  "discord.disconnect.title": "یہ Discord اکاؤنٹ الگ کریں؟",
+  "discord.disconnect.body1":
+    "Discord میں Ripple بوٹ یہ جاننا بند کر دے گا کہ آپ کون ہیں، اس لیے جب تک آپ دوبارہ کوئی اکاؤنٹ نہ جوڑیں، /remind اور /note آپ کے لیے کام نہیں کریں گے۔ Discord میں آپ کا روزانہ ڈائجسٹ اور الرٹ پیغامات اس سے متاثر نہیں ہوتے، کیونکہ وہ پورے چینل پر جاتے ہیں۔",
+  "discord.disconnect.body2":
+    "الگ کرنے سے یہ Discord اکاؤنٹ خالی بھی ہو جاتا ہے، اس لیے آپ یا کوئی اور اسے کسی Ripple اکاؤنٹ سے دوبارہ جوڑ سکتا ہے۔",
+  "discord.disconnect.confirm": "ہاں، الگ کریں",
+  "discord.disconnect.working": "الگ کیا جا رہا ہے...",
+  "discord.disconnect.cancel": "منسوخ کریں",
+  "discord.notConfigured.title": "Discord جوڑنا ابھی چالو نہیں ہے",
+  "discord.notConfigured.body":
+    "اس سائٹ پر اپنی Discord ایپ ترتیب نہیں دی گئی، اس لیے ابھی جوڑنے کو کچھ نہیں۔ غلطی آپ کی نہیں ہے۔",
+  "discord.notConnected":
+    "جڑا ہوا نہیں۔ ہم صرف آپ کی Discord اکاؤنٹ id رکھتے ہیں۔ ہم آپ کے نام سے پوسٹ نہیں کرتے، اور کوئی Discord ٹوکن محفوظ نہیں کرتے۔ نجی چینلز اس وقت بنتے ہیں جب آپ {joinLink}۔",
+  "discord.connect": "Discord جوڑیں",
+  "resources.title": "وسائل",
+  "resources.description":
+    "آپ کی ٹیم نے جو مواد شیئر کیا ہے۔ یہاں کچھ بھی کھولیں یا ڈاؤن لوڈ کریں۔",
+  "resources.allResources": "تمام وسائل",
+  "resources.empty.title": "ابھی یہاں کچھ نہیں",
+  "resources.empty.body":
+    "آپ کی ٹیم یہاں مواد شامل کرے گی۔ اس کے بعد آپ اسے اسی صفحے سے کھول اور ڈاؤن لوڈ کر سکیں گے۔",
+  "resources.error.notFound":
+    "وہ فولڈر اب یہاں نہیں ہے۔ تمام وسائل پر واپس جائیں۔",
+
+  // ─── Resources: loading, the download action and every refusal class. ───
+
+  "resources.loading": "لوڈ ہو رہا ہے…",
+  "resources.download": "ڈاؤن لوڈ",
+  "resources.downloadTitle": "{title} ڈاؤن لوڈ کریں",
+  "resources.retry": "دوبارہ کوشش کریں",
+  "resources.hidden.title": "وسائل بند ہیں",
+  "resources.hidden.body":
+    "آپ کی تنظیم نے آپ کے کردار کے لیے وسائل بند کر دیے ہیں۔ کسی مالک یا مینیجر سے دوبارہ چالو کرنے کو کہیں۔",
+  "resources.error.unauthenticated":
+    "آپ کا سیشن ختم ہو گیا ہے۔ وسائل دیکھنے کے لیے دوبارہ سائن ان کریں۔",
+  "resources.error.notEntitled":
+    "آپ کو وسائل تک رسائی نہیں ہے۔ اپنی تنظیم کے کسی مالک یا مینیجر سے پوچھیں۔",
+  "resources.error.refused": "وسائل کھولے نہیں جا سکے۔ کچھ تبدیل نہیں ہوا۔",
+  "resources.error.server": "ہماری طرف کچھ غلط ہو گیا۔ تھوڑی دیر بعد کوشش کریں۔",
+  "resources.error.network":
+    "سرور تک نہیں پہنچ سکے۔ اپنا کنکشن دیکھیں اور دوبارہ کوشش کریں۔",
+
+  // ─── How long an edit took, and how long ago it finished. ───────────────
+
+  "timing.took": "{duration} لگے",
+  "timing.tookWithBreak": "{duration} لگے · {count} وقفہ",
+  "timing.tookWithBreaks": "{duration} لگے · {count} وقفے",
+  "activity.justNow": "ابھی ابھی",
+  "activity.minutesAgo": "{count}m پہلے",
+  "activity.hoursAgo": "{count}h پہلے",
+  "activity.daysAgo": "{count}d پہلے",
 } satisfies Namespace;

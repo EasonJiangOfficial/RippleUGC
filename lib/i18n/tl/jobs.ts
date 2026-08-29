@@ -45,7 +45,7 @@ export const jobs = {
   "countdown.deliver.left": "{duration} para mag-deliver",
 
   // ── The source files ──────────────────────────────────────────────────────
-  "assets.kind.video": "Clip",
+  "assets.kind.video": "Klip",
   "assets.kind.image": "Litrato",
   "assets.kind.audio": "Tunog",
   "assets.kind.other": "File",
@@ -63,7 +63,7 @@ export const jobs = {
   "delivery.heading": "Mga file na na-deliver mo",
   "delivery.empty":
     "Wala pang naipadala pabalik. Idagdag ang edit at lahat ng kasama nito.",
-  "delivery.round": "Round {round} · {size}",
+  "delivery.round": "Ikot {round} · {size}",
   "delivery.round.unfinished": "Round {round} · {size} · hindi natapos",
   "delivery.remove.aria": "Alisin ang {filename}",
   "delivery.working": "GINAGAWA",
