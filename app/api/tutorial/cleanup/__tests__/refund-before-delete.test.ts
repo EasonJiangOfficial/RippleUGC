@@ -55,14 +55,24 @@ const posts = new Map<string, { id: string; premiumRail: boolean }>();
 
 const scheduledPost = {
   findMany: vi.fn(async ({ where }: { where: Record<string, unknown> }) => {
-    // The route makes two DIFFERENT scheduledPost.findMany calls: the
-    // settled-video lookup (only reached when tutorialVideos is non-empty —
-    // never true here, we seed zero fake accounts/videos) and the tutorial
-    // POSTS lookup (`description: { startsWith }`). Only the latter is
-    // reachable in this fixture, so returning every seeded id is exact, not
-    // a shortcut.
+    // The route makes ONE `scheduledPost.findMany` call: the candidate lookup
+    // (`description: { startsWith }` OR `videoId: { in: tutorialVideoIds }`).
+    // We seed zero fake videos, so only the description arm can match here and
+    // returning every seeded row is exact, not a shortcut.
+    //
+    // Each row carries the fields the route's live/in-flight guard reads. They
+    // describe an UNSETTLED, un-published tutorial row — which is the case this
+    // file is about (the money path), and the only case the janitor may delete
+    // at all. The refusal cases live in
+    // `__tests__/u04-trial-meter-reset-by-deletion.test.ts` and
+    // `./in-flight-publication.test.ts`.
     void where;
-    return [...posts.keys()].map((id) => ({ id }));
+    return [...posts.keys()].map((id) => ({
+      id,
+      videoId: null,
+      status: "PENDING_APPROVAL",
+      description: "[Tutorial] seeded demo row",
+    }));
   }),
   deleteMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) => {
     for (const id of where.id.in) posts.delete(id);
@@ -72,6 +82,8 @@ const scheduledPost = {
 const connectedAccount = { findMany: vi.fn(async () => []), deleteMany: vi.fn(async () => ({ count: 0 })) };
 const video = { findMany: vi.fn(async () => []), deleteMany: vi.fn(async () => ({ count: 0 })) };
 const platformPost = { deleteMany: vi.fn(async () => ({ count: 0 })) };
+/** No target ever reached a platform in this fixture — see `scheduledPost.findMany`. */
+const postTarget = { findMany: vi.fn(async () => []) };
 const userUpdate = vi.fn(async () => ({}));
 
 // `any`: merges the cleanup route's hand-rolled model surface with the
@@ -86,6 +98,7 @@ merged = {
   connectedAccount,
   video,
   platformPost,
+  postTarget,
   // `findUnique` is the REAL fake (reads `premiumPostChargeState`'s
   // fail-closed "not paid unless a User row exists AND is credit-metered"
   // branch — nothing is seeded via `fp.seedUser` in this file, so it
