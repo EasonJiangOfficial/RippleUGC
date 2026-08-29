@@ -686,7 +686,29 @@ describe("the Discord gate", () => {
     actionLabel: "Join the Discord",
     userActionable: true,
   };
+  /**
+   * ⬅️ REASON CORRECTED 2026-08-28 — the fixture was `not_configured`, which is
+   * NOT a "we could not check" outcome at all. `editorDiscordRequirement`
+   * (lib/editor/onboarding.ts) maps it to `not_required`, so
+   * `getEditorWithdrawalSummary` leaves `canRequest` TRUE — a deployment with
+   * no bot token simply has no Discord requirement, and the onboarding roadmap
+   * SKIPS the step. Pairing it with `canRequest: false` made this suite assert
+   * a state the server never produces, and it is what kept an outage notice
+   * rendering above a live Request button in the real product.
+   * `unreachable` is a genuine indeterminate answer, which really does close
+   * the money gate — the case this test was always about. Nothing was dropped:
+   * the `not_configured` shape is now pinned by its own case below.
+   */
   const CANNOT_CHECK = {
+    allowed: false,
+    reason: "unreachable",
+    message: "We couldn't reach Discord to confirm your membership, so we can't open the withdrawal yet. Nothing you did.",
+    joinUrl: "https://discord.gg/KCC4QztBh",
+    actionLabel: "Join the Discord",
+    userActionable: false,
+  };
+  /** No bot token on this deployment ⇒ no requirement, and nothing to say. */
+  const NOT_CONFIGURED = {
     allowed: false,
     reason: "not_configured",
     message: "Withdrawals are temporarily unavailable: the Discord check isn't set up on our side yet. Nothing you did.",
@@ -725,13 +747,36 @@ describe("the Discord gate", () => {
     render(<EditorEarningsView />);
     const gate = await screen.findByTestId("editor-withdrawal-discord-gate");
 
-    expect(gate).toHaveTextContent("temporarily unavailable");
+    expect(gate).toHaveTextContent("couldn't reach Discord");
     expect(gate).toHaveTextContent("Nothing you did");
     // ⛔ NO ACCUSATION, and nothing to click — clicking "Join" would not help
-    // somebody whose only problem is our missing bot token.
+    // somebody whose only problem is that we could not ask Discord.
     expect(gate).not.toHaveTextContent("Join the Ripple Discord with");
     expect(screen.queryByRole("link", { name: "Join the Discord" })).toBeNull();
     expect(gate).toHaveAttribute("data-user-actionable", "false");
+  });
+
+  /**
+   * ⬅️ ADDED 2026-08-28. `not_configured` is `allowed: false` and it is NOT a
+   * block: there is no Discord requirement on a deployment with no bot token,
+   * so `canRequest` stays true and the editor may withdraw right now. Reading
+   * `allowed` raw put "Withdrawals are temporarily unavailable" directly above
+   * a working, enabled Request button — an outage notice over a live product,
+   * which teaches an editor to distrust both. Nothing is the right thing to
+   * say about a requirement that does not exist.
+   */
+  it("SAYS NOTHING when this deployment has no Discord requirement", async () => {
+    stubFetch({
+      summary: () => summary({ canRequest: true, discord: NOT_CONFIGURED }),
+    });
+    render(<EditorEarningsView />);
+    await screen.findByText("Available to withdraw");
+
+    expect(
+      screen.queryByTestId("editor-withdrawal-discord-gate"),
+    ).not.toBeInTheDocument();
+    // …and the button the notice used to sit above really is live.
+    expect(screen.getByRole("button", { name: /Request \$/ })).toBeEnabled();
   });
 });
 

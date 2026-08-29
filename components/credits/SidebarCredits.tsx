@@ -204,13 +204,22 @@ export function SidebarCredits({
    *
    * `credits()` rather than a hard-coded plural: a rate table can price an
    * action at exactly 1, and "1 credits" reads as a bug to the person seeing it.
+   *
+   * ⛳ "PER PLATFORM" IS PART OF THE PRICE TOO (fixed 2026-08-28). This read
+   * `Post 0.5 credits`, which is the PER-PLATFORM UNIT — not what a post
+   * costs. `PREMIUM_POST` has been priced per platform target since rate table
+   * v3, so a creator posting to four platforms is charged 2, four times the
+   * figure this rail quoted them. The rail cannot know the fan-out (it is not
+   * attached to any composer), so it does what `PremiumPostCostNote` does for
+   * a `null` platform count: state the RATE, which is true at every fan-out,
+   * rather than a total it cannot compute. Never re-add a bare unit here.
    */
-  const costs = `Costs: Post ${credits(balance.postCostCredits)} · Edit ${credits(
-    balance.editCostCredits,
-  )}`;
+  const costs = `Costs: Post ${credits(
+    balance.postCostCredits,
+  )} per platform · Edit ${credits(balance.editCostCredits)}`;
   const costsSpoken = `A premium post costs ${credits(
     balance.postCostCredits,
-  )}, an edit costs ${credits(balance.editCostCredits)}`;
+  )} per platform, an edit costs ${credits(balance.editCostCredits)}`;
 
   if (collapsed) {
     // Sane degrade, not a clipped bar: the figure survives, the meter and the

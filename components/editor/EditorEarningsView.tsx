@@ -409,8 +409,21 @@ export function EditorEarningsView() {
               header. `userActionable` is the ONLY thing decided here: when the
               block is our bot token or a Discord outage there is nothing for the
               editor to click, and offering "Join the Discord" to somebody who is
-              already in it is the accusation this whole design avoids. */}
-          {!summary.discord.allowed && (
+              already in it is the accusation this whole design avoids.
+
+              ⛔ `not_configured` IS NOT A BLOCK, AND IT MUST NOT LOOK LIKE ONE
+              (fixed 2026-08-28). `allowed` is false on it — the membership was
+              never CONFIRMED — but this deployment has no Discord requirement
+              at all, so `editorDiscordRequirement` answers "not_required",
+              `getEditorWithdrawalSummary` leaves `canRequest` TRUE and the
+              onboarding roadmap SKIPS the step. Reading `allowed` raw put
+              "Withdrawals are temporarily unavailable" directly above a live,
+              enabled Request button: an outage notice over a working product,
+              which teaches an editor to distrust both. The reason check is
+              inline rather than imported because `editorDiscordRequirement`
+              lives in `lib/editor/onboarding.ts`, which imports Prisma and
+              cannot be pulled into a client bundle. */}
+          {!summary.discord.allowed && summary.discord.reason !== "not_configured" && (
             <div
               data-testid="editor-withdrawal-discord-gate"
               data-discord-reason={summary.discord.reason}

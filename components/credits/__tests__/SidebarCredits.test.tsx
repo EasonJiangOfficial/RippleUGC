@@ -127,8 +127,14 @@ describe("metered (PRO/MAX)", () => {
     // The UNIT is part of the price — bare numbers name nothing. Pinned as
     // "credit(s)" via the same helper the component uses, so a rate table that
     // prices an action at exactly 1 cannot produce "1 credits".
+    // ⬅️ UPDATED 2026-08-28: "per platform" is now part of the price, because
+    // it is part of the CHARGE. `postCostCredits` is the per-platform unit
+    // (rate table v3), so the old bare "Post 0.5 credits" quoted a
+    // four-platform creator a quarter of what they are billed. This rail
+    // cannot know a fan-out, so it states the RATE — true at every fan-out —
+    // the same way `PremiumPostCostNote` does for a null platform count.
     expect(costs.textContent).toContain(
-      `Costs: Post ${credits(METERED.postCostCredits)} · Edit ${credits(
+      `Costs: Post ${credits(METERED.postCostCredits)} per platform · Edit ${credits(
         METERED.editCostCredits,
       )}`,
     );
@@ -146,7 +152,7 @@ describe("metered (PRO/MAX)", () => {
       <SidebarCredits balance={{ ...METERED, postCostCredits: 7, editCostCredits: 9 }} />,
     );
     expect(screen.getByTestId("sidebar-credits-costs").textContent).toContain(
-      "Costs: Post 7 credits · Edit 9 credits",
+      "Costs: Post 7 credits per platform · Edit 9 credits",
     );
   });
 

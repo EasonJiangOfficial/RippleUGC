@@ -45,6 +45,7 @@ vi.mock("next/navigation", () => ({
 import CreditsPage from "@/app/credits/page";
 import { priceCredits } from "@/lib/credits/rates";
 import { CREDIT_PACKS, DEFAULT_PLATFORM_COUNT } from "@/lib/credits/packs";
+import { premiumPostTotalCredits } from "@/components/credits/ActionCostNote";
 import type { CreditBalanceView } from "@/components/credits/use-credit-balance";
 
 const METERED: CreditBalanceView = {
@@ -217,24 +218,39 @@ describe("balance visibility", () => {
     );
   });
 
-  it("turns the balance into an ACTION count, not just a number", async () => {
+  /**
+   * ⬅️ REWRITTEN 2026-08-28. This case used to divide the balance by
+   * `postCostCredits`, i.e. by the PER-PLATFORM UNIT — so it asserted the
+   * defect: 38 credits read as "About 76 more premium posts" while the
+   * estimator on the SAME page priced a post at `DEFAULT_PLATFORM_COUNT`
+   * platforms. The count now goes through `premiumPostTotalCredits`, the
+   * shared formula the point of spend uses, and the expectation is derived
+   * from it rather than from the raw unit. No case was dropped; the arithmetic
+   * it pins changed because the arithmetic was wrong.
+   */
+  it("turns the balance into an ACTION count, at a REAL post price", async () => {
     stubFetch({ balance: METERED });
     render(<CreditsPage />);
 
     await waitFor(() => expect(screen.getByTestId("credits-page-balance")).toBeTruthy());
-    // 38 / 0.5 = 76 more (single-platform) premium posts;
-    // 38 / (0.5+4) = 8 posted-and-edited videos.
+    const postTotal = premiumPostTotalCredits(
+      METERED.postCostCredits,
+      DEFAULT_PLATFORM_COUNT,
+    )!;
+    // 38 / (0.5 × 3) = 25 more 3-platform premium posts;
+    // 38 / (1.5 + 4) = 6 posted-and-edited videos.
     const text = screen.getByTestId("credits-page-balance").textContent ?? "";
+    expect(text).toContain(String(Math.floor(METERED.balanceCredits / postTotal)));
     expect(text).toContain(
+      String(Math.floor(METERED.balanceCredits / (postTotal + METERED.editCostCredits))),
+    );
+    // ⛔ AND NOT THE ONE-PLATFORM FLOOR. Without this the case passes on the
+    // old, four-times-too-generous number the moment the fixture changes.
+    expect(text).not.toContain(
       String(Math.floor(METERED.balanceCredits / METERED.postCostCredits)),
     );
-    expect(text).toContain(
-      String(
-        Math.floor(
-          METERED.balanceCredits / (METERED.postCostCredits + METERED.editCostCredits),
-        ),
-      ),
-    );
+    // The assumption is LABELLED, never baked in silently.
+    expect(text).toContain(`${DEFAULT_PLATFORM_COUNT} platforms`);
   });
 
   it("says plainly when the balance cannot buy another post", async () => {
