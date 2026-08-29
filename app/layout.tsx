@@ -7,6 +7,7 @@ import { isPostingPaused } from "@/lib/posting/maintenance";
 import { PostingPausedProvider } from "@/components/PostingPausedGate";
 import { ThemeProvider } from "@/lib/theme-context";
 import { MotionProvider } from "@/components/providers/MotionProvider";
+import { MONTHLY_LIST_PRICE } from "@/lib/pricing-display";
 import { Analytics } from "@vercel/analytics/next";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import "./globals.css";
@@ -92,11 +93,24 @@ export default async function RootLayout({
               url: "https://rippleugc.com",
               description:
                 "Schedule videos, auto-post to Instagram, TikTok, YouTube & Facebook, track views & earnings, and manage UGC deals.",
+              // ⚠️ READ FROM `MONTHLY_LIST_PRICE`, NEVER HAND-TYPED. This tag is
+              // emitted in the head of EVERY page, /pricing included, so a stale
+              // figure here is a price we publish to search engines and never
+              // charge. It used to say `price: "0"` and "Pro starts at $20/month"
+              // long after the V2 restructure (Lite $49 / Pro $149 / Max $349).
+              //
+              // AggregateOffer, not Offer: three sold tiers cannot honestly
+              // collapse into one `price`, and low/high is the schema.org way to
+              // say "a range" without inventing a figure.
               offers: {
-                "@type": "Offer",
-                price: "0",
+                "@type": "AggregateOffer",
                 priceCurrency: "USD",
-                description: "Free trial available. Pro starts at $20/month.",
+                lowPrice: String(MONTHLY_LIST_PRICE.lite),
+                highPrice: String(MONTHLY_LIST_PRICE.max),
+                offerCount: 3,
+                description:
+                  `Free trial available. Monthly plans: Lite $${MONTHLY_LIST_PRICE.lite}, ` +
+                  `Pro $${MONTHLY_LIST_PRICE.pro}, Max $${MONTHLY_LIST_PRICE.max}.`,
               },
               aggregateRating: {
                 "@type": "AggregateRating",

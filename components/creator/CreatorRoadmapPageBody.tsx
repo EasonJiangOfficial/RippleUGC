@@ -107,7 +107,7 @@ export function CreatorRoadmapPageBody({
   // the optimistic dismissal above — the press, before the router moves. It
   // renders nothing rather than flashing a farewell card on the way out.
   //
-  // Recovery is Settings -> Setup Guide -> "Bring onboarding back". It cannot
+  // Recovery is Settings -> Setup Guide -> the "Bring back" button. It cannot
   // live here any more: this page is the thing being removed.
   if (dismissed) return null;
 
@@ -134,9 +134,16 @@ export function CreatorRoadmapPageBody({
             <PartyPopper className="h-4 w-4 shrink-0 text-[var(--color-success)]" />
             <h2 className="text-heading-3 text-themed">You are set up</h2>
           </div>
+          {/* ⚠️ NAME THE PLACE. This used to say "bring it back HERE", which is
+              the one place it cannot be brought back: `app/roadmap/page.tsx`
+              redirects a dismissed creator to /dashboard before this component
+              renders, so the promise sent them to a page they can no longer
+              open. The undo lives in Settings, exactly as the comment above the
+              `dismissed` early-return says. */}
           <p className="mt-2 text-sm text-themed-muted">
-            Every step is done. Put this page away when you are finished with it, and
-            bring it back here whenever you want to check your setup.
+            Every step is done. Put this page away when you are finished with it.
+            To bring it back, go to Settings &rarr; Setup Guide and press
+            &ldquo;Bring back&rdquo;.
           </p>
           <Button
             variant="secondary"

@@ -26,6 +26,8 @@ import { getOrCreatePlatformOrg } from "@/lib/platform-org";
 import { EDITOR_STAFF_ROLES, EDITOR_TEAM_ROLE } from "@/lib/editor/session";
 import type { EditorApplicationAnswers } from "@/lib/editor/application";
 import { localeForCountry } from "@/lib/i18n/locales";
+import { enqueueEmail } from "@/lib/email/outbox";
+import { buildEditorApplicationApprovedEmail } from "@/lib/email/editor-marketplace";
 
 /**
  * `EditorProfile.status` — a plain String column (the `BrandTeamMember.role`
@@ -242,9 +244,11 @@ export async function reviewEditorApplication(input: {
     };
   }
 
+  // The applicant's address rides along on the lookup that is already
+  // happening — see `notifyApprovedEditor` for why it is read at all.
   const existing = await prisma.editorProfile.findUnique({
     where: { userId: input.targetUserId },
-    select: { id: true },
+    select: { id: true, user: { select: { email: true, name: true } } },
   });
   if (!existing) {
     return { ok: false, status: 404, message: "No application for that user." };
@@ -272,12 +276,68 @@ export async function reviewEditorApplication(input: {
     select: { id: true, status: true },
   });
 
+  // AFTER the decision is committed, and it can never undo it. See below.
+  if (approved) await notifyApprovedEditor(input.targetUserId, existing.user);
+
   return {
     ok: true,
     editorProfileId: profile.id,
     status: profile.status as EditorProfileStatus,
     platformSeatId,
   };
+}
+
+/**
+ * TELL THE APPLICANT THEY GOT IN.
+ *
+ * `/become-editor` promises "we email you when your application is approved",
+ * and until this existed the promise was empty: approve and decline both sent
+ * NOTHING — no email, no notification — so an applicant had to keep re-opening
+ * the page to find out. `buildEditorApplicationApprovedEmail` had been written
+ * for exactly this and had ZERO callers.
+ *
+ * ⚠️ BEST-EFFORT, AND STRICTLY AFTER THE WRITE. The seat and the APPROVED row
+ * are the durable facts; this is only how the person finds out. It is awaited
+ * (never floated — a rejected floating promise is an unhandled rejection that
+ * fails a test run at teardown) and it swallows its own failure, so a mail
+ * outage can never 500 the admin, and can never tempt anyone into rolling an
+ * approval back — an editor who is approved in the database and un-emailed is
+ * recoverable; one whose approval was reverted because the mailer blipped is a
+ * seat that silently vanished.
+ *
+ * ⚠️ IT DOES NOT SAY "YOU CAN CLAIM JOBS NOW" — the template's own docblock
+ * explains why (approval is not the last gate; the onboarding roadmap is).
+ *
+ * ⛔ THERE IS NO DECLINE EMAIL, because there is no decline TEMPLATE, so the
+ * form copy promises a reply only on approval. If one is ever written, send it
+ * from here — not from a route — so both provisioning paths get it.
+ */
+async function notifyApprovedEditor(
+  userId: string,
+  user: { email: string | null; name: string | null } | null | undefined,
+): Promise<void> {
+  if (!user?.email) return;
+  try {
+    const { subject, html } = buildEditorApplicationApprovedEmail({
+      name: user.name,
+      marketplacePath: "/editor/marketplace",
+      onboardingPath: "/editor/onboarding",
+    });
+    await enqueueEmail({
+      // Keyed on the USER, not the review: re-approving is idempotent
+      // (`reviewedAt` just moves), so a second approval must not send a
+      // second "you're approved".
+      messageKey: `editor-application-approved:${userId}`,
+      to: user.email,
+      subject,
+      html,
+    });
+  } catch (err) {
+    console.error(
+      `[editor/provisioning] approval email enqueue failed for ${userId}:`,
+      err instanceof Error ? err.message : String(err),
+    );
+  }
 }
 
 /**
