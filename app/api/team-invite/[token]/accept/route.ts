@@ -46,6 +46,11 @@ import { prisma } from "@/lib/prisma";
 import { sendVerificationEmail } from "@/lib/notifications";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { teamInviteState } from "@/lib/team/invite-link";
+import {
+  findCrossOrgConfinedSeatTx,
+  isConfinedStaffRole,
+  preserveCreatorAccess,
+} from "@/lib/team/seat-conflict";
 
 /** Same bcrypt cost as register + provision.ts — keep in lockstep. */
 const BCRYPT_COST = 12;
@@ -215,6 +220,25 @@ export async function POST(
       });
 
       if (!existingMember) {
+        // Cross-org confined-workspace guard — the SAME predicate POST
+        // /api/brand/team runs (lib/team/seat-conflict.ts), which this door
+        // simply never called. Without it a link hands an existing editor a VA
+        // seat that middleware makes unreachable forever, and the roster shows
+        // an active VA who can never open the workspace. Refused BEFORE the
+        // create and BEFORE the use-count claim, so a blocked join costs the
+        // link nothing.
+        if (isConfinedStaffRole(invite.role)) {
+          const conflictingRole = await findCrossOrgConfinedSeatTx(
+            tx,
+            invite.brandId,
+            joinerId,
+            invite.role,
+          );
+          if (conflictingRole) {
+            return { kind: "cross-org-staff" as const };
+          }
+        }
+
         await tx.brandTeamMember.create({
           data: {
             brandId: invite.brandId,
@@ -222,6 +246,13 @@ export async function POST(
             role: invite.role,
           },
         });
+
+        // A confined seat would otherwise lock an existing CREATOR out of their
+        // own account (dashboard/posts/campaigns/finances/billing/settings) via
+        // the middleware confinement. Same moment, same reason as the invite
+        // door — see preserveCreatorAccess. Inside THIS transaction, so it rolls
+        // back with the seat if the use-count claim below loses its race.
+        await preserveCreatorAccess(tx, joinerId, invite.role);
 
         // Consume ONE use, guarded so we can't exceed maxUses under
         // concurrency AND so a revoke landing between the validity check above
@@ -315,6 +346,17 @@ export async function POST(
         return NextResponse.json(
           { error: "You already own this organization." },
           { status: 400 },
+        );
+      case "cross-org-staff":
+        // 409, matching POST /api/brand/team's answer to the identical grant.
+        // Names the constraint without naming the other org.
+        return NextResponse.json(
+          {
+            error:
+              "Your account already staffs another Ripple team and can hold only one VA or editor workspace. Ask an admin to resolve your seats first.",
+            reason: "cross-org-staff",
+          },
+          { status: 409 },
         );
       case "pending-verification":
         // 200, UNIFORM for both brand-new and already-registered emails: the

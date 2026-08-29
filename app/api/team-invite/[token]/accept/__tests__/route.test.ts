@@ -33,8 +33,15 @@ const mocks = vi.hoisted(() => ({
       updateMany: vi.fn(),
       update: vi.fn(),
     },
-    user: { findUnique: vi.fn(), create: vi.fn() },
-    brandTeamMember: { findUnique: vi.fn(), create: vi.fn() },
+    // `user.update` + `brandTeamMember.findFirst` are the two reads/writes the
+    // staff-seat gate added to this door (H9/M9): the cross-org confined-seat
+    // guard and the creator-access preservation.
+    user: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
+    brandTeamMember: {
+      findUnique: vi.fn(),
+      findFirst: vi.fn(),
+      create: vi.fn(),
+    },
   },
 }));
 
@@ -104,7 +111,10 @@ beforeEach(() => {
   mocks.tx.user.findUnique.mockResolvedValue(null); // email free by default
   mocks.tx.user.create.mockResolvedValue({ id: "new-user" });
   mocks.tx.brandTeamMember.findUnique.mockResolvedValue(null);
+  // No conflicting confined seat in another org by default.
+  mocks.tx.brandTeamMember.findFirst.mockResolvedValue(null);
   mocks.tx.brandTeamMember.create.mockResolvedValue({ id: "m-new" });
+  mocks.tx.user.update.mockResolvedValue({ id: "joiner" });
   mocks.tx.teamInvite.updateMany.mockResolvedValue({ count: 1 });
   mocks.tx.teamInvite.update.mockResolvedValue({});
 });
@@ -467,6 +477,86 @@ describe("logged-out input validation", () => {
       body: "{not json",
     });
     expect((await POST(bad, params())).status).toBe(400);
+  });
+});
+
+/**
+ * M9 — this door skipped the cross-org confined-seat guard that POST
+ * /api/brand/team has always run (lib/team/seat-conflict.ts). Handing an
+ * existing editor a VA invite link minted a VA seat middleware makes
+ * unreachable forever: the roster showed an active VA who could never open the
+ * workspace, and the invite use was spent doing it.
+ */
+describe("cross-org confined-seat guard (M9) — the same 409 the invite API gives", () => {
+  it("refuses a VA link for an account that already holds an EDITOR seat elsewhere", async () => {
+    // ── Self-mutation sentinel: drop the guard and this MUST fail. ──
+    stubInvite({ role: "VA" });
+    loggedIn("joiner-editor");
+    mocks.tx.brandTeamMember.findFirst.mockResolvedValue({ role: "EDITOR" });
+
+    const res = await POST(req(), params());
+
+    expect(res.status).toBe(409);
+    expect((await res.json()).reason).toBe("cross-org-staff");
+    // The guard scoped the lookup to OTHER orgs only.
+    expect(mocks.tx.brandTeamMember.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          userId: "joiner-editor",
+          brandId: { not: BRAND_ID },
+        }),
+      }),
+    );
+    // No unreachable seat, and the link costs the org NOTHING.
+    expect(mocks.tx.brandTeamMember.create).not.toHaveBeenCalled();
+    expect(mocks.tx.teamInvite.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("does NOT run the guard for a MANAGER link (managers are not confined)", async () => {
+    stubInvite({ role: "MANAGER" });
+    loggedIn("joiner-mgr");
+
+    const res = await POST(req(), params());
+
+    expect(res.status).toBe(200);
+    expect(mocks.tx.brandTeamMember.findFirst).not.toHaveBeenCalled();
+    expect(mocks.tx.brandTeamMember.create).toHaveBeenCalled();
+  });
+});
+
+/**
+ * H9 — the same seat, minted through the LINK door, used to swallow an existing
+ * creator's account. See preserveCreatorAccess in lib/team/seat-conflict.ts.
+ */
+describe("staff seat keeps an existing creator's account (H9)", () => {
+  it("sets isCreatorEnabled inside the join transaction for an EDITOR link", async () => {
+    // ── Self-mutation sentinel: drop preserveCreatorAccess and this fails. ──
+    loggedIn("joiner-creator");
+    mocks.tx.user.findUnique.mockResolvedValue({
+      role: "CREATOR",
+      isCreatorEnabled: false,
+    });
+
+    const res = await POST(req(), params());
+
+    expect(res.status).toBe(200);
+    expect(mocks.tx.user.update).toHaveBeenCalledWith({
+      where: { id: "joiner-creator" },
+      data: { isCreatorEnabled: true },
+    });
+  });
+
+  it("leaves the flag alone for a MANAGER link", async () => {
+    stubInvite({ role: "MANAGER" });
+    loggedIn("joiner-creator");
+    mocks.tx.user.findUnique.mockResolvedValue({
+      role: "CREATOR",
+      isCreatorEnabled: false,
+    });
+
+    await POST(req(), params());
+
+    expect(mocks.tx.user.update).not.toHaveBeenCalled();
   });
 });
 
