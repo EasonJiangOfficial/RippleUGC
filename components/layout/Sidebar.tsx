@@ -89,8 +89,10 @@ import { staffNavHiddenForViewer } from "@/lib/org/staff-nav-access";
 import {
   staffNavHiddenForRole,
   staffRoadmapHiddenForRole,
+  staffRoleFromSeat,
   viewerStaffRoleFromMemberships,
 } from "@/lib/org/staff-role-visibility";
+import { hasAnyAdminGrant, isFullAdminRole } from "@/lib/admin/surfaces";
 import { CreatorProgramNav } from "@/components/layout/CreatorProgramNav";
 
 /**
@@ -639,19 +641,37 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     return null;
   })();
 
+  // ═══ ONLY A LEADER SEAT EARNS THE ORG'S LEADER NAV ═══════════════════════
+  // `brandNavigation` / `communityNavigation` are the OWNER-AND-MANAGER nav:
+  // Creators, Creator Payments, Team, Settings. An EDITOR / HEAD_EDITOR / VA
+  // seat holds none of that — middleware confines those seats to /editor and
+  // /va, so every one of those rows bounced straight back the moment it was
+  // clicked. Every approved editor with a creator account of their own saw a
+  // whole "Brand" section of ten dead rows.
+  //
+  // Not a data leak (the edge blocks it), but ten rows that cannot work is a
+  // broken sidebar. `staffRoleFromSeat` is the same mapping the visibility
+  // seam uses — OWNER / role=BRAND / MANAGER → "manager" — so "leader seat"
+  // means exactly what it means everywhere else, and an unrecognised seat
+  // grants nothing (fail closed).
+  const leaderMemberships = teamMemberships.filter(
+    (m) => staffRoleFromSeat(m.role) === "manager",
+  );
+
   // HYBRID creator+coach (a creator who was ALSO added to a brand/community
-  // staff team): one sidebar with BOTH full tab sets — their creator tabs
-  // plus the tabs of EVERY org they verifiably belong to, under labeled
-  // section dividers (owner: "creators that are also coaches should be able
-  // to see both creator tabs and tabs for that community on their nav bar").
+  // staff team AS A LEADER): one sidebar with BOTH full tab sets — their
+  // creator tabs plus the tabs of EVERY org they verifiably lead, under
+  // labeled section dividers (owner: "creators that are also coaches should be
+  // able to see both creator tabs and tabs for that community on their nav
+  // bar" — a "coach" here is a manager, not an editor or a VA).
   // Brand section before community, matching the home rule's order. Replaces
   // the old single "workspace" jump-link and the old path-scoped nav swap.
   const isHybridCoach =
     !isBrand &&
     !impersonating &&
     !coachOnlyNav &&
-    (hasBrandMembership(teamMemberships) ||
-      hasCommunityMembership(teamMemberships));
+    (hasBrandMembership(leaderMemberships) ||
+      hasCommunityMembership(leaderMemberships));
 
   // Dual-account (round-3 combined nav): an org OWNER — a brand owner (isBrand
   // with a non-community orgType) OR a community leader (isCommunity) — who has
@@ -761,14 +781,18 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // for the leader's own org: nothing about the impersonated member is
   // consulted here, and `isHybridCoach` still excludes impersonation so the
   // MEMBER's sections can never be drawn from the leader's memberships.
+  // `leaderMemberships`, not `teamMemberships` — these two decide which org
+  // nav is DRAWN, and an editor/VA seat draws none. They must stay in step
+  // with `navSections` below or a section's alert badges would be polled for a
+  // nav that is never rendered.
   const showsBrandNav =
     (isBrand && !isCommunity) ||
     coachOnlyNav === brandNavigation ||
-    (isHybridCoach && hasBrandMembership(teamMemberships));
+    (isHybridCoach && hasBrandMembership(leaderMemberships));
   const showsCommunityNav =
     isCommunity ||
     coachOnlyNav === communityNavigation ||
-    (isHybridCoach && hasCommunityMembership(teamMemberships));
+    (isHybridCoach && hasCommunityMembership(leaderMemberships));
   // Community program group (leader-UX item 5, extended to OWNED communities).
   //
   // This gate decides ONLY whether <CreatorProgramNav> mounts (its single use,
@@ -982,20 +1006,36 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           : isHybridCoach
             ? [
                 { label: "Creator", items: creatorCoreItems },
-                ...(hasBrandMembership(teamMemberships)
+                ...(hasBrandMembership(leaderMemberships)
                   ? [{ label: "Brand", items: filteredBrandNavigation }]
                   : []),
-                ...(hasCommunityMembership(teamMemberships)
+                ...(hasCommunityMembership(leaderMemberships)
                   ? [{ label: "Community", items: filteredCommunityNavigation }]
                   : []),
               ]
             : [{ label: null, items: creatorCoreItems }];
 
-  // Admin panel link — shown for any account whose adminRole is ADMIN, but
-  // never while acting-as / impersonating another user (owner ask 2026-07-02).
+  // Admin panel link — never while acting-as / impersonating another user
+  // (owner ask 2026-07-02).
+  //
+  // ⚠️ IT USED TO BE `adminRole === "ADMIN"` ALONE, so a SCOPED admin had NO
+  // in-app link to /admin at all and had to know the URL. There is deliberately
+  // no `UserRole` member for a scoped admin — "is a scoped admin" is
+  // `adminCapabilities` being non-empty (lib/admin/surfaces.ts), which is
+  // exactly what the partner accounts the owner asked for on 2026-08-26 hold.
+  // `hasAnyAdminGrant` runs the SAME sanitiser the server wall runs, so a
+  // stale or unrecognised grant string still shows no row.
+  //
+  // VISIBILITY ONLY: /admin and every route under it re-check for themselves,
+  // and the panel already renders only the tabs the grants cover
+  // (`scopedAdminTabs`).
+  const adminSessionUser = session?.user as
+    | { adminRole?: string; adminCapabilities?: string[] }
+    | undefined;
   const isAdmin =
     !impersonating &&
-    (session?.user as { adminRole?: string })?.adminRole === "ADMIN";
+    (isFullAdminRole(adminSessionUser?.adminRole) ||
+      hasAnyAdminGrant(adminSessionUser?.adminCapabilities));
   if (isAdmin) {
     navSections.push({
       label: navSections.some((sec) => sec.label !== null) ? "Admin" : null,

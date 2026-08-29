@@ -103,10 +103,31 @@ describe("notificationSurfaceFor — the surface table", () => {
   });
 });
 
+/**
+ * The VA half of the same leak. `va` was missing from STAFF_SEGMENTS, so a
+ * VA's work items fell through to the creator branch and rang the CREATOR bell
+ * of anyone wearing both hats.
+ */
+describe("notificationSurfaceFor — the VA surface", () => {
+  it("VA_VIDEO_SCHEDULED (/va) is the VA surface, not the creator's", () => {
+    expect(notificationSurfaceFor("/va")).toBe("va");
+    expect(notificationSurfaceFor("/va/approvals")).toBe("va");
+  });
+
+  it("classifies the VA workspace PATHNAME the same way", () => {
+    expect(notificationSurfaceFor("/va/dashboard")).toBe("va");
+  });
+
+  it("matches whole segments, so /vas is NOT the VA surface", () => {
+    expect(notificationSurfaceFor("/vas")).toBe("creator");
+  });
+});
+
 describe("parseNotificationSurface", () => {
-  it("accepts the three surfaces", () => {
+  it("accepts the four surfaces", () => {
     expect(parseNotificationSurface("admin")).toBe("admin");
     expect(parseNotificationSurface("editor")).toBe("editor");
+    expect(parseNotificationSurface("va")).toBe("va");
     expect(parseNotificationSurface("creator")).toBe("creator");
   });
 
@@ -134,5 +155,38 @@ describe("notificationSurfaceWhere", () => {
         { linkUrl: { startsWith: "/admin?" } },
       ],
     });
+  });
+
+  /**
+   * ⚠️ THE ONE ASYMMETRY, ASSERTED SO IT CANNOT BE "TIDIED UP". A confined VA
+   * has no creator app to fall back on, so a strict /va-only filter would put
+   * every link-less row somewhere they can never open. See the docblock on
+   * notificationSurfaceWhere.
+   */
+  it("the VA surface ALSO carries the creator catch-all", () => {
+    const where = notificationSurfaceWhere("va") as {
+      OR: ReadonlyArray<Record<string, unknown>>;
+    };
+    expect(where.OR).toContainEqual({ linkUrl: "/va" });
+    expect(where.OR).toContainEqual({ linkUrl: { startsWith: "/va/" } });
+    // The link-less branch, which a strict staff filter would have dropped.
+    expect(where.OR).toContainEqual({ linkUrl: null });
+  });
+
+  it("CONTRAST: editor and admin stay strict — they have a creator app", () => {
+    for (const surface of ["admin", "editor"] as const) {
+      const where = notificationSurfaceWhere(surface) as {
+        OR: ReadonlyArray<Record<string, unknown>>;
+      };
+      expect(where.OR).not.toContainEqual({ linkUrl: null });
+    }
+  });
+
+  it("a /va row is excluded from the CREATOR surface", () => {
+    const where = notificationSurfaceWhere("creator") as {
+      OR: ReadonlyArray<{ AND?: ReadonlyArray<Record<string, unknown>> }>;
+    };
+    const negations = where.OR.flatMap((clause) => clause.AND ?? []);
+    expect(negations).toContainEqual({ NOT: { linkUrl: "/va" } });
   });
 });
