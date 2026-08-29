@@ -44,7 +44,13 @@ import AdminEditJobQueue from "./components/AdminEditJobQueue";
 import AdminBoostedAccountsTab from "./components/AdminBoostedAccountsTab";
 import AdminPartnerCallsTab from "./components/AdminPartnerCallsTab";
 import { AdminAdminsTab } from "./components/AdminAdminsTab";
-import { sanitizeGrants, scopedAdminTabs, type AdminGrant } from "@/lib/admin/surfaces";
+import {
+  ADMIN_SURFACES,
+  ADMIN_SURFACE_IDS,
+  sanitizeGrants,
+  scopedAdminTabs,
+  type AdminGrant,
+} from "@/lib/admin/surfaces";
 import AdminEditorsTab from "./components/AdminEditorsTab";
 import AdminEditorCourseTab from "./components/AdminEditorCourseTab";
 import AdminEditorRoadmapTab from "./components/AdminEditorRoadmapTab";
@@ -690,6 +696,30 @@ export default function AdminPage() {
     ? navItems.filter((item) => allowedTabs.includes(item.id))
     : navItems;
 
+  /**
+   * ── SURFACES THAT OWN A PATH AND NO TAB ─────────────────────────────────
+   * Escrow is the only one: `ADMIN_SURFACES.escrow` has `tabs: []` and
+   * `paths: ["/admin/escrow"]`, so it appears in NO tab strip and was linked
+   * from nowhere in the whole app — you reached it by typing the URL.
+   *
+   * For a scoped admin granted ONLY `page:escrow` that was a dead end, not an
+   * inconvenience: `allowedTabs` came back empty, the strip rendered with no
+   * buttons, `effectiveTab` fell back to `activeTab` ("stats"), and the body
+   * below rendered AdminStatsTab with `stats === null` — a permanent
+   * "Loading stats…" for a screen that was never going to load. Nothing had
+   * failed; there was simply nothing to click.
+   */
+  const pathOnlySurfaces = ADMIN_SURFACE_IDS.filter(
+    (id) =>
+      ADMIN_SURFACES[id].tabs.length === 0 &&
+      ADMIN_SURFACES[id].paths.length > 0 &&
+      (isFullAdmin || grants.includes(`page:${id}` as AdminGrant)),
+  );
+  // Every grant this admin holds is a path-only surface, so the strip is empty
+  // and `effectiveTab` points at a tab they cannot use. Render the links, not
+  // a tab body that can only spin.
+  const stripIsEmpty = allowedTabs !== null && visibleNavItems.length === 0;
+
   const handleSelectTab: (next: typeof activeTab) => void = (next) => {
     setActiveTab(next);
   };
@@ -722,6 +752,24 @@ export default function AdminPage() {
           onSelect={handleSelectTab}
         />
 
+        {pathOnlySurfaces.length > 0 && (
+          <div
+            className="flex flex-wrap items-center gap-x-4 gap-y-2"
+            data-testid="admin-path-only-links"
+          >
+            <span className="text-caption text-themed-muted">Other pages:</span>
+            {pathOnlySurfaces.map((id) => (
+              <a
+                key={id}
+                href={ADMIN_SURFACES[id].paths[0]}
+                className="text-caption font-medium text-[var(--color-primary)] hover:underline"
+              >
+                {ADMIN_SURFACES[id].label}
+              </a>
+            ))}
+          </div>
+        )}
+
         {droppedSettings.length > 0 && (
           <p
             role="status"
@@ -741,8 +789,17 @@ export default function AdminPage() {
           </p>
         )}
 
+        {stripIsEmpty && (
+          <p className="text-caption text-themed-muted" data-testid="admin-no-tabs">
+            None of your permissions have a tab.{" "}
+            {pathOnlySurfaces.length > 0
+              ? "Use the page links above."
+              : "Ask a full admin to widen your access."}
+          </p>
+        )}
+
         <AnimatePresence mode="wait">
-          {effectiveTab === "manage" ? (
+          {stripIsEmpty ? null : effectiveTab === "manage" ? (
             <AdminManageTab
               stats={stats}
               deletingId={deletingId}
@@ -763,6 +820,10 @@ export default function AdminPage() {
               onSetTrialDays={handleSetTrialDays}
               onCreateBrand={handleCreateBrand}
               onLoadStats={loadStats}
+              // The Create cards POST to a `manage.destructive` route, and every
+              // list on the tab comes from the `page:stats`-gated GET /api/admin.
+              canCreateOrg={can("manage.destructive")}
+              directoryBlocked={!canStats}
             />
           ) : effectiveTab === "stats" ? (
             <AdminStatsTab
