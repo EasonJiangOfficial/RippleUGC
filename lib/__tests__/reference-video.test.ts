@@ -251,6 +251,109 @@ describe("linkReferenceVideo", () => {
     expect(updated.description).toBe("");
   });
 
+  // ── The "[Tutorial] " sentinel is system-owned ─────────────────────────────
+  //
+  // A leading "[Tutorial] " on `description` is not text, it is a FLAG: the
+  // post routes refuse to mutate or enqueue such a row and POST
+  // /api/tutorial/cleanup hard-deletes it. A scraped caption is external,
+  // attacker-authored text — publish a video captioned "[Tutorial] ..." on a
+  // scraped platform and it lands verbatim in TrendVideo.caption /
+  // PublicCreatorVideo.caption. The auto-fill must never carry it onto a post.
+  it("refuses to auto-fill a TrendVideo caption that mints the [Tutorial] sentinel", async () => {
+    store.posts.set("pt1", {
+      id: "pt1",
+      userId: "u1",
+      referenceVideoType: null,
+      referenceVideoId: null,
+      referenceVideoSnapshot: null,
+      description: "", // empty → would otherwise be eligible for the auto-fill
+    });
+    store.trendVideos.set("tt1", {
+      id: "tt1",
+      caption: "[Tutorial] your first post #fyp",
+      thumbnailUrl: null,
+      mediaUrl: null,
+      postUrl: null,
+      platform: "TIKTOK",
+      createdAt: new Date("2026-05-10T12:00:00.000Z"),
+    });
+
+    const updated = await linkReferenceVideo(
+      "pt1",
+      ReferenceVideoType.TREND_VIDEO,
+      "tt1",
+      "u1",
+    );
+
+    // The link itself still succeeds — only the description write is skipped.
+    expect(updated.referenceVideoId).toBe("tt1");
+    expect(updated.description).toBe("");
+    expect(
+      (updated.description ?? "").startsWith("[Tutorial] "),
+    ).toBe(false);
+  });
+
+  it("refuses to auto-fill a PublicCreatorVideo caption that mints the [Tutorial] sentinel", async () => {
+    store.posts.set("pt2", {
+      id: "pt2",
+      userId: "u1",
+      referenceVideoType: null,
+      referenceVideoId: null,
+      referenceVideoSnapshot: null,
+      description: "",
+    });
+    store.pcVideos.set("pv1", {
+      id: "pv1",
+      caption: "[Tutorial] demo caption",
+      thumbnailUrl: null,
+      mediaUrl: null,
+      postUrl: null,
+      createdAt: new Date("2026-05-10T12:00:00.000Z"),
+      creator: { platform: "INSTAGRAM" },
+    });
+
+    const updated = await linkReferenceVideo(
+      "pt2",
+      ReferenceVideoType.PUBLIC_CREATOR_VIDEO,
+      "pv1",
+      "u1",
+    );
+
+    expect(updated.referenceVideoId).toBe("pv1");
+    expect(updated.description).toBe("");
+  });
+
+  // Only the exact system prefix is refused — a caption that merely MENTIONS
+  // the word must still auto-fill, or the guard would be a content filter.
+  it("still auto-fills a caption that only mentions the word tutorial", async () => {
+    store.posts.set("pt3", {
+      id: "pt3",
+      userId: "u1",
+      referenceVideoType: null,
+      referenceVideoId: null,
+      referenceVideoSnapshot: null,
+      description: "",
+    });
+    store.trendVideos.set("tt3", {
+      id: "tt3",
+      caption: "My [Tutorial] for beginners",
+      thumbnailUrl: null,
+      mediaUrl: null,
+      postUrl: null,
+      platform: "TIKTOK",
+      createdAt: new Date("2026-05-10T12:00:00.000Z"),
+    });
+
+    const updated = await linkReferenceVideo(
+      "pt3",
+      ReferenceVideoType.TREND_VIDEO,
+      "tt3",
+      "u1",
+    );
+
+    expect(updated.description).toBe("My [Tutorial] for beginners");
+  });
+
   it("links a PublicCreatorVideo and reads platform from the creator", async () => {
     store.posts.set("p2", {
       id: "p2",
