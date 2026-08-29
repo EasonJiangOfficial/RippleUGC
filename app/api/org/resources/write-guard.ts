@@ -15,17 +15,18 @@
  * Hiding the buttons is not authorization; this is.
  */
 import { NextResponse } from "next/server";
-import { STAFF_TEAM_ROLE } from "@/lib/org/staff-content-access";
+import { isConfinedStaffRole } from "@/lib/org/staff-content-access";
 
 /**
- * A 403 when `teamRole` is the confined staff seat (VA / EDITOR / HEAD_EDITOR,
- * all collapsed to STAFF by `requireOrgLeader({ allowStaff: true })`), or null
+ * A 403 when `teamRole` is EITHER confined staff seat (VA / EDITOR / HEAD_EDITOR,
+ * collapsed to STAFF by `requireOrgLeader({ allowStaff: true })`, or the
+ * read-only PLATFORM_STAFF a pool editor resolves on the Ripple org), or null
  * for a real org authority (OWNER / MANAGER) and the platform admin.
  */
 export function refuseStaffResourceWrite(
   teamRole: string | null,
 ): NextResponse | null {
-  if (teamRole !== STAFF_TEAM_ROLE) return null;
+  if (!isConfinedStaffRole(teamRole)) return null;
   return NextResponse.json(
     {
       error:

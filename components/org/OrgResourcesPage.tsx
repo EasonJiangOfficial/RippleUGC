@@ -29,6 +29,10 @@ import {
 } from "lucide-react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { adminPlatformScopeHeader } from "@/lib/community/admin-platform-scope";
+import {
+  readApiFailure,
+  type ApiFailureKind,
+} from "@/lib/api/failure-reason";
 
 type ResourceKind = "IMAGE" | "PDF" | "VIDEO" | "LINK";
 
@@ -106,10 +110,67 @@ function KindIcon({ kind }: { kind: ResourceKind }) {
 const HIDDEN_BY_ORG_MESSAGE =
   "Your organisation has turned Resources off for your role. Ask an owner or manager to switch it back on.";
 
-/** The raw `error` code from an API response body, or "" when there is none. */
-async function readErrorCode(res: Response): Promise<string> {
-  const data = await res.json().catch(() => ({}));
-  return (data as { error?: string })?.error ?? "";
+/**
+ * ═══ NO RAW `error` CODE EVER REACHES THE SCREEN ═══════════════════════════
+ * The `*_hidden` case above was fixed one code at a time, and the NEXT code
+ * walked straight through the same hole: an editor opening this page got a red
+ * box reading **"Forbidden"** beside a "Try again" that could not work, because
+ * `readError` fell through to `code || "Request failed"` — i.e. it printed
+ * whatever string the route happened to put in `{ error }`, HTTP reason phrases
+ * included. (The 403 itself was lib/community/auth.ts; this is the leak.)
+ *
+ * So the fallback is now per-CLASS, not per-code, using the shared classifier
+ * in lib/api/failure-reason.ts. The server's own `error` string is shown ONLY
+ * when it is a sentence a person can act on; a bare token ("Forbidden",
+ * "resources_hidden") is replaced by the copy for its class.
+ */
+const KIND_MESSAGE: Record<ApiFailureKind, string> = {
+  unauthenticated: "Your session has expired. Sign in again to see Resources.",
+  "not-entitled":
+    "You do not have access to Resources. Ask an owner or manager of your organisation.",
+  "not-found": "That folder is no longer here. Go back to All resources.",
+  refused: "Resources could not be opened. Nothing was changed.",
+  server: "Something went wrong on our end. Try again in a moment.",
+  network: "Could not reach the server. Check your connection and try again.",
+};
+
+/**
+ * Retrying the SAME request can only ever help when the refusal was not about
+ * the request. A 401/403/404/4xx will answer identically forever, and offering
+ * a button that cannot work is what made this page read as broken.
+ */
+const RETRYABLE_KINDS: ReadonlySet<ApiFailureKind> = new Set([
+  "server",
+  "network",
+]);
+
+/** A refused response, reduced to what this page has to decide. */
+type ResourcesFailure = {
+  /** The server's machine tag — for the `*_hidden` branch ONLY, never rendered. */
+  code: string;
+  /** One sentence, safe to show. */
+  message: string;
+  /** Whether a "Try again" button could possibly change the outcome. */
+  retryable: boolean;
+};
+
+async function readFailure(res: Response): Promise<ResourcesFailure> {
+  // `readApiFailure` already keeps machine tokens OUT of `reason` and puts them
+  // in `code` (lib/api/failure-reason.ts), so `reason` is always safe to render
+  // — this page only picks warmer, Resources-specific copy for the fallbacks.
+  const failure = await readApiFailure(res);
+  const code = failure.code ?? "";
+  const hidden = isHiddenByOrgCode(code);
+  return {
+    code,
+    message: hidden
+      ? HIDDEN_BY_ORG_MESSAGE
+      : failure.fromServer
+        ? failure.reason
+        : KIND_MESSAGE[failure.kind],
+    // A hidden feature is a choice, not a fault: never retryable either.
+    retryable: !hidden && RETRYABLE_KINDS.has(failure.kind),
+  };
 }
 
 /** Any `<navKey>_hidden` code — the visibility 404, whatever the key. */
@@ -117,10 +178,9 @@ function isHiddenByOrgCode(code: string): boolean {
   return code.endsWith("_hidden");
 }
 
+/** One human sentence for a failed mutation — for toasts and the error box. */
 async function readError(res: Response): Promise<string> {
-  const code = await readErrorCode(res);
-  if (isHiddenByOrgCode(code)) return HIDDEN_BY_ORG_MESSAGE;
-  return code || "Request failed";
+  return (await readFailure(res)).message;
 }
 
 /**
@@ -181,6 +241,9 @@ export default function OrgResourcesPage({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Whether "Try again" is offered beside `error`. False for every refusal the
+  // server will repeat verbatim — see RETRYABLE_KINDS.
+  const [retryable, setRetryable] = useState(true);
   // The org hid this feature for the viewer's role — a whole-page state, not
   // an error. See HIDDEN_BY_ORG_MESSAGE above.
   const [hiddenByOrg, setHiddenByOrg] = useState(false);
@@ -200,20 +263,24 @@ export default function OrgResourcesPage({
   const reload = useCallback(async (id: string | null) => {
     setLoading(true);
     setError(null);
+    // A thrown network failure below never reached the server, so it IS worth
+    // retrying — reset to that before the request, and let a refusal say no.
+    setRetryable(true);
     try {
       const qs = id ? `?folderId=${encodeURIComponent(id)}` : "";
       const res = await apiFetch(`/api/org/resources${qs}`);
       if (!res.ok) {
-        const code = await readErrorCode(res);
+        const failure = await readFailure(res);
         // Not an error: the org switched this off for the viewer's role.
         // Render the explanation, and no "Try again" — there is nothing to
         // retry, and offering one is what made this read as a broken page.
-        if (isHiddenByOrgCode(code)) {
+        if (isHiddenByOrgCode(failure.code)) {
           setHiddenByOrg(true);
           setContents(null);
           return;
         }
-        throw new Error(code || "Request failed");
+        setRetryable(failure.retryable);
+        throw new Error(failure.message);
       }
       const data = (await res.json()) as Contents;
       setHiddenByOrg(false);
@@ -516,15 +583,18 @@ export default function OrgResourcesPage({
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
           <p>{error}</p>
           {/* A failed load used to leave the page blank with a browser reload
-              as the only recovery. */}
-          <button
-            type="button"
-            disabled={busy || loading}
-            onClick={() => void reload(folderId)}
-            className="shrink-0 rounded-md border border-destructive/40 px-2.5 py-1 text-xs font-medium hover:bg-destructive/10 disabled:opacity-50"
-          >
-            Try again
-          </button>
+              as the only recovery — but only offer this when repeating the
+              request could actually change the answer. */}
+          {retryable && (
+            <button
+              type="button"
+              disabled={busy || loading}
+              onClick={() => void reload(folderId)}
+              className="shrink-0 rounded-md border border-destructive/40 px-2.5 py-1 text-xs font-medium hover:bg-destructive/10 disabled:opacity-50"
+            >
+              Try again
+            </button>
+          )}
         </div>
       )}
 

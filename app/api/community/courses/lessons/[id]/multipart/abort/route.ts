@@ -28,6 +28,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireOrgLeader } from "@/lib/community/auth";
+import { refusePlatformStaffWrite } from "@/lib/org/staff-write-guard";
 import { findOwnedLesson } from "@/lib/community/courses";
 import {
   abortMultipartUpload,
@@ -50,8 +51,13 @@ async function postHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
+  const { orgId, userId, error, teamRole } = await requireOrgLeader({ allowStaff: true });
   if (error) return error;
+  // The RIPPLE PLATFORM pool seat writes NOTHING. A real employing org's
+  // staff may still add content (owner, 2026-08-19). See
+  // lib/org/staff-write-guard.ts.
+  const platformStaffDenied = refusePlatformStaffWrite(teamRole);
+  if (platformStaffDenied) return platformStaffDenied;
   const { id } = await params;
 
   const owned = await findOwnedLesson(orgId!, id);

@@ -22,6 +22,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireOrgLeader } from "@/lib/community/auth";
+import { refusePlatformStaffWrite } from "@/lib/org/staff-write-guard";
 import { findOwnedLesson, lessonHasContent, resourceSchema } from "@/lib/community/courses";
 import { recomputeStepsForAllMembers } from "@/lib/community/roadmap";
 import {
@@ -85,8 +86,13 @@ async function patchHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
+  const { orgId, userId, error, teamRole } = await requireOrgLeader({ allowStaff: true });
   if (error) return error;
+  // The RIPPLE PLATFORM pool seat writes NOTHING. A real employing org's
+  // staff may still add content (owner, 2026-08-19). See
+  // lib/org/staff-write-guard.ts.
+  const platformStaffDenied = refusePlatformStaffWrite(teamRole);
+  if (platformStaffDenied) return platformStaffDenied;
   const { id } = await params;
 
   const owned = await findOwnedLesson(orgId!, id);
@@ -401,8 +407,13 @@ async function deleteHandler(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
+  const { orgId, userId, error, teamRole } = await requireOrgLeader({ allowStaff: true });
   if (error) return error;
+  // The RIPPLE PLATFORM pool seat writes NOTHING. A real employing org's
+  // staff may still add content (owner, 2026-08-19). See
+  // lib/org/staff-write-guard.ts.
+  const platformStaffDenied = refusePlatformStaffWrite(teamRole);
+  if (platformStaffDenied) return platformStaffDenied;
   const { id } = await params;
 
   const owned = await findOwnedLesson(orgId!, id);

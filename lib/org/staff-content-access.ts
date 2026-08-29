@@ -62,3 +62,29 @@ export function isStaffOrgContentApi(pathname: string): boolean {
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
   );
 }
+
+/**
+ * The `teamRole` a confined staff seat resolves to when the seat it resolved
+ * is the RIPPLE PLATFORM ORG's — a self-serve pool editor reading the training
+ * material `ensurePlatformEditorSeat` seated them for.
+ *
+ * SEPARATE FROM {@link STAFF_TEAM_ROLE} BECAUSE READ ≠ WRITE. The 2026-08-19
+ * directive lets a REAL employing org's staff "read AND add" that org's
+ * content. The platform pool employs nobody's content, so this seat READS the
+ * shared library and writes NOTHING — see `refusePlatformStaffWrite` in
+ * lib/org/staff-write-guard.ts, which every write verb under
+ * {@link STAFF_ORG_CONTENT_API_PREFIXES} must call.
+ *
+ * Denying the read outright (2026-08-28) was the fail-closed half of that fix
+ * and it locked pool editors out of /editor/resources with a bare "Forbidden".
+ */
+export const PLATFORM_STAFF_TEAM_ROLE = "PLATFORM_STAFF" as const;
+
+/** Either confined staff seat — the two roles that hold no org authority. */
+export function isConfinedStaffRole(
+  teamRole: string | null | undefined,
+): boolean {
+  return (
+    teamRole === STAFF_TEAM_ROLE || teamRole === PLATFORM_STAFF_TEAM_ROLE
+  );
+}

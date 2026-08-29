@@ -635,3 +635,100 @@ describe("Resources hidden for this role", () => {
     expect(screen.queryByText(/turned Resources off/i)).toBeNull();
   });
 });
+
+/**
+ * ═══ A RAW CODE IS NEVER THE COPY, AND A REFUSAL IS NEVER RETRYABLE ════════
+ *
+ * The owner opened /editor/resources as `editor@ripple.local` and read:
+ *
+ *     Forbidden                                        [ Try again ]
+ *
+ * Two separate defects in one box. The 403 was lib/community/auth.ts handing
+ * a pool editor's platform seat a blanket refusal (fixed there — the seat now
+ * READS and only writes are refused). This describe pins the OTHER half: the
+ * page printed the server's raw `error` string, so an HTTP reason phrase became
+ * user copy, and it offered a retry for a refusal that will answer identically
+ * forever.
+ *
+ * `resources_hidden` had already been special-cased one code at a time; the
+ * next code walked through the same hole. So this asserts the CLASS behaviour,
+ * not another single code.
+ *
+ * Every case here FAILS against the pre-fix component: it rendered `{error}`
+ * straight from `code || "Request failed"` with an unconditional button.
+ */
+describe("a refusal never leaks a code and never offers a dead retry", () => {
+  function stubRefusal(status: number, body: unknown) {
+    const fn = vi.fn(async (url: unknown) => {
+      if (String(url).startsWith("/api/org/resources")) {
+        return new Response(JSON.stringify(body), {
+          status,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fn);
+    return fn;
+  }
+
+  it("turns a bare 403 `Forbidden` into a sentence a person can act on", async () => {
+    stubRefusal(403, { error: "Forbidden" });
+    render(<OrgResourcesPage readOnly />);
+
+    expect(await screen.findByText(/do not have access/i)).toBeTruthy();
+    expect(screen.queryByText(/^Forbidden$/)).toBeNull();
+  });
+
+  it("offers NO retry on a 403 — repeating it cannot change the answer", async () => {
+    stubRefusal(403, { error: "Forbidden" });
+    render(<OrgResourcesPage readOnly />);
+
+    await screen.findByText(/do not have access/i);
+    expect(
+      screen.queryByRole("button", { name: /try again|retry/i }),
+    ).toBeNull();
+  });
+
+  it("does the same for 401 and 404, not just the one code that was reported", async () => {
+    for (const [status, code, expected] of [
+      [401, "Unauthorized", /session has expired/i],
+      [404, "NotFound", /no longer here/i],
+    ] as const) {
+      stubRefusal(status, { error: code });
+      const view = render(<OrgResourcesPage readOnly />);
+      expect(await screen.findByText(expected)).toBeTruthy();
+      expect(screen.queryByText(new RegExp(`^${code}$`))).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: /try again|retry/i }),
+      ).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it("KEEPS the server's own message when it is a real sentence", async () => {
+    // app/api/org/resources/write-guard.ts already answers in plain English —
+    // the class fallback must not overwrite a better, route-specific reason.
+    stubRefusal(403, {
+      error:
+        "Resources are managed by your org. You can view and download them, but not change them.",
+    });
+    render(<OrgResourcesPage readOnly />);
+
+    expect(await screen.findByText(/managed by your org/i)).toBeTruthy();
+  });
+
+  it("CONTRAST: a 500 is our fault and IS retryable", async () => {
+    stubRefusal(500, { error: "Boom" });
+    render(<OrgResourcesPage readOnly />);
+
+    expect(
+      await screen.findByRole("button", { name: /try again|retry/i }),
+    ).toBeTruthy();
+    // ...and still not the raw token.
+    expect(screen.queryByText(/^Boom$/)).toBeNull();
+  });
+});

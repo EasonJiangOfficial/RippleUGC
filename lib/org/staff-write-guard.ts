@@ -27,13 +27,63 @@
  * own explicit, commented allowance — not a hole here.
  */
 import { NextResponse } from "next/server";
-import { STAFF_TEAM_ROLE } from "@/lib/org/staff-content-access";
+import {
+  PLATFORM_STAFF_TEAM_ROLE,
+  isConfinedStaffRole,
+} from "@/lib/org/staff-content-access";
 
-/** `null` to proceed, or the 403 to short-circuit on. */
+/**
+ * `null` to proceed, or the 403 to short-circuit on.
+ *
+ * Refuses BOTH confined seats — a real employing org's `STAFF` and the
+ * platform pool's read-only `PLATFORM_STAFF`. Use on the verbs that REWRITE or
+ * DESTROY an existing row.
+ */
 export function refuseStaffWrite(
   teamRole: string | null | undefined,
 ): NextResponse | null {
-  return teamRole === STAFF_TEAM_ROLE
-    ? NextResponse.json({ error: "Org leader access required" }, { status: 403 })
+  return isConfinedStaffRole(teamRole)
+    ? NextResponse.json(
+        {
+          error:
+            "Only an owner or manager of this organisation can change this.",
+        },
+        { status: 403 },
+      )
+    : null;
+}
+
+/**
+ * The NARROWER half: refuse only the RIPPLE PLATFORM pool seat, leaving a real
+ * employing org's staff free to add content (owner directive 2026-08-19,
+ * "read AND add").
+ *
+ * WHY IT IS SEPARATE FROM {@link refuseStaffWrite}: the creation verbs under
+ * `/api/community/courses` are deliberately open to a customer org's VA or
+ * editor. What must never happen is a self-serve pool editor authoring inside
+ * the RIPPLE org — `ensurePlatformEditorSeat` gives every approved editor a
+ * seat there, so that one shared tenant holds the editor-training curriculum
+ * they are seated to WATCH, and one editor's write is every editor's write.
+ *
+ * `requireOrgLeader` used to refuse that seat outright, which also took the
+ * READ away and left /editor/resources showing a bare "Forbidden" (2026-08-29).
+ * Read is now admitted at the resolver and refused HERE instead, so the seat
+ * keeps exactly the reach it was minted for.
+ *
+ * ⚠️ EVERY non-GET handler under `STAFF_ORG_CONTENT_API_PREFIXES` must call
+ * this or {@link refuseStaffWrite}. Enforced by
+ * lib/org/__tests__/staff-content-write-guard-parity.test.ts.
+ */
+export function refusePlatformStaffWrite(
+  teamRole: string | null | undefined,
+): NextResponse | null {
+  return teamRole === PLATFORM_STAFF_TEAM_ROLE
+    ? NextResponse.json(
+        {
+          error:
+            "Ripple's own training material is read-only for editors. You can open and download it, but not change it.",
+        },
+        { status: 403 },
+      )
     : null;
 }

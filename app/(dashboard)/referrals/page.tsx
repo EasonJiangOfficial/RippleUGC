@@ -19,6 +19,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { ConnectPayoutsCard } from "@/components/creator/ConnectPayoutsCard";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
+import { readApiFailure, apiFailureToast } from "@/lib/api/failure-reason";
 
 interface ReferralStats {
   clicks: number;
@@ -165,11 +166,17 @@ export default function ReferralsPage() {
       const res = await fetch("/api/creator/referrals/withdraw", {
         method: "POST",
       });
-      const json = (await res.json()) as { error?: string; amountCents?: number };
       if (!res.ok) {
-        toast.error(json.error ?? "Withdrawal failed");
+        // This route answers 403 `{ error: "Forbidden" }` and 404
+        // `{ error: "Not found" }`, and both used to become the toast VERBATIM.
+        // `readApiFailure` keeps a bare token out of `reason` and appends the
+        // status, which is what turns a support screenshot into a diagnosis.
+        toast.error(
+          apiFailureToast("Withdrawal failed", await readApiFailure(res)),
+        );
         return;
       }
+      const json = (await res.json()) as { amountCents?: number };
       toast.success(
         json.amountCents != null
           ? `Withdrawal started (${formatUsd(json.amountCents)})`

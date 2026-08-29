@@ -59,7 +59,12 @@ export interface ApiFailure {
   readonly kind: ApiFailureKind;
   /** HTTP status, or `null` when the request never reached the server. */
   readonly status: number | null;
-  /** Machine-readable tag the server attached (`{ code }`), when present. */
+  /**
+   * Machine-readable tag the server attached — `{ code }` when it sent one,
+   * otherwise an `{ error }` string that was a bare token rather than a
+   * sentence (`"Forbidden"`, `"resources_hidden"`). Branch on this; never
+   * render it. See `looksLikeErrorCode`.
+   */
   readonly code: string | null;
   /**
    * The reason to SHOW. The server's own message whenever it sent one that we
@@ -176,6 +181,34 @@ function readPath(body: Record<string, unknown>, path: string[]): unknown {
 }
 
 /**
+ * A machine token rather than a sentence a reader can act on.
+ *
+ * ── Why this exists (owner report, 2026-08-29) ─────────────────────────────
+ * An editor opened /editor/resources and read a red box saying, in full:
+ *
+ *     Forbidden                                        [ Try again ]
+ *
+ * `reason` is documented above as "the reason to SHOW", and every caller
+ * treats it that way — so the moment a route answers `{ error: "Forbidden" }`
+ * (or `{ error: "resources_hidden" }`, or any other tag), this module was
+ * handing an internal token straight to a user as if it were copy. The page
+ * that reported it had already special-cased ONE such code by hand, and the
+ * next code walked through the same hole, which is what makes this a CLASS
+ * rather than a bug.
+ *
+ * Two shapes, deliberately crude: no whitespace at all ("Forbidden",
+ * "Unauthorized", "NotFound") or snake_case ("resources_hidden",
+ * "folder_not_selected"). A false positive costs a slightly less specific
+ * sentence; a false negative leaks internals to a user. The token itself is
+ * NOT thrown away — it moves to `code`, where machine-readable tags belong and
+ * where a caller that branches on it (the `*_hidden` page state) still finds it.
+ */
+export function looksLikeErrorCode(text: string): boolean {
+  const trimmed = text.trim();
+  return trimmed.length === 0 || !/\s/.test(trimmed) || /_/.test(trimmed);
+}
+
+/**
  * Classify a non-ok `Response`, reading its body for the server's own reason.
  *
  * NEVER throws: an empty body, an HTML error page, or a body that was already
@@ -194,8 +227,12 @@ export async function readApiFailure(res: Response): Promise<ApiFailure> {
   } catch {
     payload = undefined;
   }
-  const reason = messageFromErrorPayload(payload);
-  const code = firstString((payload as { code?: unknown } | undefined)?.code);
+  const raw = messageFromErrorPayload(payload);
+  // A machine token is a `code`, never a `reason` — see `looksLikeErrorCode`.
+  const token = raw !== null && looksLikeErrorCode(raw) ? raw.trim() : null;
+  const reason = token === null ? raw : null;
+  const code =
+    firstString((payload as { code?: unknown } | undefined)?.code) ?? token;
   return {
     kind,
     status: res.status,

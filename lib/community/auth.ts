@@ -19,14 +19,25 @@ import { prisma } from "@/lib/prisma";
 import { requireOrgSession, requireOrgStaffSession } from "@/lib/brand-auth";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/gating";
 import { canManageTeamInvites } from "@/lib/team/invite-link-http";
-import { STAFF_TEAM_ROLE } from "@/lib/org/staff-content-access";
+import {
+  STAFF_TEAM_ROLE,
+  PLATFORM_STAFF_TEAM_ROLE,
+} from "@/lib/org/staff-content-access";
 import { requireAdmin } from "@/lib/admin-auth";
 import { getOrCreatePlatformOrg, isPlatformOrgId } from "@/lib/platform-org";
 import { ADMIN_PLATFORM_SCOPE_HEADER } from "@/lib/community/admin-platform-scope";
 
 type TeamRole = "OWNER" | "MANAGER";
-/** Org-content seat — see lib/org/staff-content-access.ts. */
-type OrgContentRole = TeamRole | typeof STAFF_TEAM_ROLE;
+/**
+ * Org-content seat — see lib/org/staff-content-access.ts.
+ *
+ * `PLATFORM_STAFF` is the READ-ONLY half: a pool editor whose only seat is on
+ * the Ripple platform org. Every write verb refuses it (`refusePlatformStaffWrite`).
+ */
+type OrgContentRole =
+  | TeamRole
+  | typeof STAFF_TEAM_ROLE
+  | typeof PLATFORM_STAFF_TEAM_ROLE;
 
 export interface CommunityLeaderSuccess {
   userId: string;
@@ -347,16 +358,28 @@ export async function requireOrgLeader({
   // `isPlatformOrg` column read.
   //
   // KNOWN GAP (not a hole): a staffer who holds BOTH a platform seat and a real
-  // org seat is denied here rather than resolved to the real org, because
+  // org seat resolves the PLATFORM one here rather than the real org, because
   // `requireOrgStaffSession` has no non-platform seat preference (the one
   // lib/editor/auth.ts implements at `realOrgSeat`). Closing that belongs in
-  // lib/brand-auth.ts; denying is the fail-closed half and is what today's
-  // behaviour (silently acting on the platform org) should have been.
-  if (viaStaffFallback && (await isPlatformOrgId(prisma, org.brandId))) {
-    return orgLeaderError(
-      NextResponse.json({ error: "Forbidden" }, { status: 403 }),
-    );
-  }
+  // lib/brand-auth.ts. Until it is closed such a staffer reads the platform
+  // library and cannot write EITHER org's content through this guard — a
+  // narrower reach than the seat is entitled to, never a wider one.
+  //
+  // ⚠️ IT IS A READ SEAT, NOT A REFUSAL (fixed 2026-08-29). The first cut of
+  // this guard returned a bare 403 `{ error: "Forbidden" }`, which is right
+  // about the WRITE and wrong about the READ: `ensurePlatformEditorSeat` mints
+  // that seat precisely so a pool editor can OPEN Ripple's shared library, and
+  // /editor/resources is nothing but that library. The owner hit it the same
+  // day — a red "Forbidden" and a "Try again" that could never work.
+  //
+  // So the seat is admitted with a DISTINCT `teamRole`, and the write verbs
+  // refuse that role: `refusePlatformStaffWrite` in lib/org/staff-write-guard.ts,
+  // required on every non-GET handler under `STAFF_ORG_CONTENT_API_PREFIXES` by
+  // lib/org/__tests__/staff-content-write-guard-parity.test.ts. Same shape as
+  // the STAFF seat's own write refusal — one admitted seat, guarded verbs —
+  // rather than a second authorization mechanism beside it.
+  const platformStaff =
+    viaStaffFallback && (await isPlatformOrgId(prisma, org.brandId));
 
   const row = await prisma.user.findUnique({
     where: { id: org.brandId },
@@ -368,7 +391,7 @@ export async function requireOrgLeader({
     orgId: org.brandId,
     orgName: row?.brandName ?? null,
     orgType: row?.orgType ?? "BRAND",
-    teamRole: org.teamRole,
+    teamRole: platformStaff ? PLATFORM_STAFF_TEAM_ROLE : org.teamRole,
     // Fail CLOSED (not ?? true) to match the server-side gate design
     // elsewhere in this feature — a missing org row is a data anomaly, not
     // grounds to leave Roadmap in effect.
