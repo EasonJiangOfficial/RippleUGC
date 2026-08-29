@@ -277,6 +277,16 @@ async function resolvePublicCreatorVideoItem(
     throw new Error("transcription is not configured on this server");
   }
 
+  // ADMISSION CHECK ONLY. `transcribeFromMedia` books its OWN minutes
+  // immediately before the real Groq call (lib/transcription.ts's
+  // reserveTranscriptionBudget) and that inner booking is the authoritative
+  // meter. This hold exists to fail fast — before the expensive download —
+  // when the day is already spent, so it must be RELEASED once transcription
+  // has taken over, on success as well as failure: keeping both booked charges
+  // the shared daily cap TWICE for one transcription and manufactures capacity
+  // denials at half the real spend. Same reasoning, same shape as
+  // app/api/transcribe/route.ts's release-after-enqueue. Releasing a
+  // failed-open (noop) reservation is a documented no-op.
   const reservation = await reserveDailyAsrBudget(NOMINAL_ASR_SEC);
   if (!reservation.allowed) {
     throw new Error(ASR_BUDGET_EXHAUSTED_MESSAGE);
@@ -289,10 +299,11 @@ async function resolvePublicCreatorVideoItem(
     // check above, instantly, without spending ASR budget again.
     transcript = await transcribeFromMedia(id);
   } catch (err) {
-    await reservation.release();
     throw new Error(
       `could not transcribe this video (${err instanceof Error ? err.message : "unknown error"})`,
     );
+  } finally {
+    await reservation.release();
   }
 
   return {

@@ -279,6 +279,75 @@ describe("resolveUserVideoLinks — PublicCreatorVideo path", () => {
     expect(reservation.release).toHaveBeenCalledTimes(1);
   });
 
+  // Regression: the outer hold here is an ADMISSION CHECK only —
+  // transcribeFromMedia books its own minutes immediately before the Groq
+  // call, and that inner booking is the authoritative meter. If the outer
+  // hold survives a SUCCESSFUL transcription, one pasted link charges the
+  // shared daily cap twice and exhausts it at half the real spend.
+  it("a SUCCESSFUL transcription charges the day once: the admission hold is released, never reconciled", async () => {
+    resolvePublicCreatorVideoFromUrlMock.mockResolvedValue({
+      type: ReferenceVideoType.PUBLIC_CREATOR_VIDEO,
+      referenceVideoId: "pcv3b",
+      created: true,
+    });
+    prismaMock.publicCreatorVideo.findUniqueOrThrow.mockResolvedValue({
+      transcript: null,
+      caption: null,
+      postUrl: URL,
+      viewCount: 0,
+      likeCount: 0,
+      creator: { username: "user", platform: "TIKTOK" },
+    });
+    const reservation = allowedReservation();
+    reserveDailyAsrBudgetMock.mockResolvedValue(reservation);
+    transcribeFromMediaMock.mockResolvedValue("fresh transcript");
+
+    const { items, failures } = await resolveUserVideoLinks([URL]);
+
+    expect(failures).toEqual([]);
+    expect(items[0]).toMatchObject({ transcript: "fresh transcript" });
+    // Exactly one admission hold taken...
+    expect(reserveDailyAsrBudgetMock).toHaveBeenCalledTimes(1);
+    // ...and given back once transcription took over, so the ONLY minutes
+    // that stay booked for this link are transcribeFromMedia's own.
+    expect(reservation.release).toHaveBeenCalledTimes(1);
+    // Reconciling here would keep a second booking alive — the double charge.
+    expect(reservation.reconcile).not.toHaveBeenCalled();
+  });
+
+  // Fail-open: Redis down → reserveDailyAsrBudget hands back a noop handle
+  // whose release() is a documented no-op. The unconditional release must stay
+  // harmless there (no throw, link still resolves).
+  it("fail-open (noop reservation): releasing the admission hold is harmless", async () => {
+    resolvePublicCreatorVideoFromUrlMock.mockResolvedValue({
+      type: ReferenceVideoType.PUBLIC_CREATOR_VIDEO,
+      referenceVideoId: "pcv3c",
+      created: true,
+    });
+    prismaMock.publicCreatorVideo.findUniqueOrThrow.mockResolvedValue({
+      transcript: null,
+      caption: null,
+      postUrl: URL,
+      viewCount: 0,
+      likeCount: 0,
+      creator: { username: "user", platform: "TIKTOK" },
+    });
+    // Exactly what asr-budget.ts's `noop` looks like when Redis is unreachable.
+    const noop = {
+      allowed: true,
+      release: vi.fn(async () => {}),
+      reconcile: vi.fn(async () => {}),
+    };
+    reserveDailyAsrBudgetMock.mockResolvedValue(noop);
+    transcribeFromMediaMock.mockResolvedValue("fresh transcript");
+
+    const { items, failures } = await resolveUserVideoLinks([URL]);
+
+    expect(failures).toEqual([]);
+    expect(items[0]).toMatchObject({ transcript: "fresh transcript" });
+    expect(noop.release).toHaveBeenCalledTimes(1);
+  });
+
   it("no ASR key configured — fails the link without touching the budget", async () => {
     resolvePublicCreatorVideoFromUrlMock.mockResolvedValue({
       type: ReferenceVideoType.PUBLIC_CREATOR_VIDEO,
