@@ -449,19 +449,22 @@ export function EditorEarningsView() {
               editor to click, and offering "Join the Discord" to somebody who is
               already in it is the accusation this whole design avoids.
 
-              ⛔ `not_configured` IS NOT A BLOCK, AND IT MUST NOT LOOK LIKE ONE
-              (fixed 2026-08-28). `allowed` is false on it — the membership was
-              never CONFIRMED — but this deployment has no Discord requirement
-              at all, so `editorDiscordRequirement` answers "not_required",
-              `getEditorWithdrawalSummary` leaves `canRequest` TRUE and the
-              onboarding roadmap SKIPS the step. Reading `allowed` raw put
-              "Withdrawals are temporarily unavailable" directly above a live,
-              enabled Request button: an outage notice over a working product,
-              which teaches an editor to distrust both. The reason check is
-              inline rather than imported because `editorDiscordRequirement`
-              lives in `lib/editor/onboarding.ts`, which imports Prisma and
-              cannot be pulled into a client bundle. */}
-          {!summary.discord.allowed && summary.discord.reason !== "not_configured" && (
+              ⛔ `not_configured` IS SHOWN AGAIN, AND THAT IS THE FIX
+              (owner, 2026-08-29). It was suppressed here on 2026-08-28 because
+              the server ALSO waived it: `editorDiscordRequirement` answered
+              "not_required", `canRequest` stayed TRUE and the roadmap skipped
+              the step, so an outage notice really did sit above a live Request
+              button. The server was the half that was wrong. A misconfigured
+              Discord meant the owner's payout rule ("only if theyre on the
+              discord they should be able to be paid out") was silently waived
+              for every editor — which was production's real state. The gate now
+              answers `indeterminate`, `canRequest` is FALSE, and the honest
+              "this is on our side, your balance is untouched" sentence belongs
+              directly above the button it explains. Every closed gate renders,
+              with no reason-specific exception, which is also why there is no
+              longer a second copy of the verdict to drift from — the one this
+              file needed was the only reason the inline check existed. */}
+          {!summary.discord.allowed && (
             <div
               data-testid="editor-withdrawal-discord-gate"
               data-discord-reason={summary.discord.reason}

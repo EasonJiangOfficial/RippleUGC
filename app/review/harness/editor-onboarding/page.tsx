@@ -6,7 +6,8 @@ import { EditorOnboardingHarness } from "./EditorOnboardingHarness";
  * Visual-verification harness for the EDITOR ONBOARDING ROADMAP.
  * Gated out of production. Fixture only. No network.
  *
- * ?case=fresh | discord-unmet | discord-indeterminate | paypal-missing | complete
+ * ?case=fresh | discord-unmet | discord-indeterminate | discord-not-configured
+ *      | paypal-missing | complete
  * ?theme=dark renders the dark palette SERVER-SIDE — a post-load
  * classList.add("dark") is reverted on boot, so a "dark" screenshot would lie.
  */

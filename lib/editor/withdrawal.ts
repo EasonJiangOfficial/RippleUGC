@@ -145,9 +145,14 @@
  *
  * ⚠️ THREE OUTCOMES, NOT TWO, AND THE MONEY DIRECTION IS THE OPPOSITE OF THE
  * REST OF THE FEATURE:
- *   not_required  → no Discord requirement on this deployment. ALLOW.
+ *   not_required  → no Discord requirement at all. ALLOW. ⚠️ NO LONGER REACHABLE
+ *                   from a real membership answer (owner, 2026-08-29):
+ *                   `not_configured` used to land here and silently waived the
+ *                   owner's payout rule for every editor on a misconfigured
+ *                   deployment — which is what production was. It is now
+ *                   `indeterminate`. See `editorDiscordRequirement`.
  *   unmet         → Discord answered about this editor: no. `NO_DISCORD`.
- *   indeterminate → we could not ask (bad token, 429, outage). Everywhere else
+ *   indeterminate → we could not ask (unset env, bad token, 429, outage). Everywhere else
  *                   in this feature that fails OPEN, because the cost is
  *                   somebody briefly kept from work. HERE it fails CLOSED —
  *                   cash does not move on a guess — but as `DISCORD_UNVERIFIED`
@@ -201,7 +206,10 @@ import { getEditorPayoutAccountView } from "./payout-account";
 import { getEditorTaxFormStatus, getFiledEditorTaxFormId } from "./tax-form";
 // ⛳ THE SAME FUNCTION THE ONBOARDING ROADMAP READS. See its docblock — this
 // import IS the fix for "onboards fine, works, earns, cannot be paid".
-import { editorDiscordRequirement } from "./onboarding";
+import {
+  editorDiscordRequirement,
+  noteEditorDiscordGateConfig,
+} from "./onboarding";
 
 type PrismaOrTx = typeof prisma | Prisma.TransactionClient;
 
@@ -580,10 +588,17 @@ export async function getEditorWithdrawalSummary(
     0,
     EDITOR_WITHDRAWAL_MINIMUM_CENTS - availableCents,
   );
-  // Money moves only on "met" (confirmed member) or "not_required" (this
-  // deployment has no Discord requirement — and onboarding said so).
+  // Money moves only on "met" (confirmed member) or "not_required" (there is no
+  // Discord requirement at all — no live membership answer produces that any
+  // more; see the header and `editorDiscordRequirement`).
   const requirement = editorDiscordRequirement(discord);
   const discordSatisfied = requirement === "met" || requirement === "not_required";
+
+  // ⛳ An UNCONFIGURED gate blocks every editor's money and cannot fix itself,
+  // so it raises an operator incident here rather than failing quietly the way
+  // it did until 2026-08-29. One deduped row, prod-like runtimes only, and it
+  // closes itself the moment the config comes back — see the helper.
+  await noteEditorDiscordGateConfig(discord);
 
   return {
     recordedCents,
@@ -749,11 +764,15 @@ export async function requestEditorWithdrawal(
   // while nobody reaches the insert without a confirmed membership.
   //
   // ⛳ THE SHARED VERDICT DECIDES, AND IT DECIDES THREE WAYS, NOT TWO.
-  //   not_required  → this deployment has no Discord requirement and onboarding
-  //                   never asked for one. Refusing here is the trap that let
-  //                   an editor work, earn, and never be paid. Falls through.
+  //   not_required  → there is no Discord requirement at all. Falls through.
+  //                   ⚠️ NOT REACHABLE from a live membership answer any more.
+  //                   `not_configured` used to land here, which meant a
+  //                   misconfigured deployment silently waived the owner's rule
+  //                   for every editor — production's real state until
+  //                   2026-08-29. It is `indeterminate` now.
   //   unmet         → a real answer about them. NO_DISCORD, and it is fair.
-  //   indeterminate → we could not ask. Fail CLOSED (money), but say so.
+  //   indeterminate → we could not ask (unset env included). Fail CLOSED
+  //                   (money), but say so, and never as an accusation.
   const discordRequirement = editorDiscordRequirement(summary.discord);
   if (discordRequirement === "unmet" || discordRequirement === "indeterminate") {
     return {

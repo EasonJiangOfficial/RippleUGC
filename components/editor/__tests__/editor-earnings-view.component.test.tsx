@@ -687,17 +687,10 @@ describe("the Discord gate", () => {
     userActionable: true,
   };
   /**
-   * ⬅️ REASON CORRECTED 2026-08-28 — the fixture was `not_configured`, which is
-   * NOT a "we could not check" outcome at all. `editorDiscordRequirement`
-   * (lib/editor/onboarding.ts) maps it to `not_required`, so
-   * `getEditorWithdrawalSummary` leaves `canRequest` TRUE — a deployment with
-   * no bot token simply has no Discord requirement, and the onboarding roadmap
-   * SKIPS the step. Pairing it with `canRequest: false` made this suite assert
-   * a state the server never produces, and it is what kept an outage notice
-   * rendering above a live Request button in the real product.
-   * `unreachable` is a genuine indeterminate answer, which really does close
-   * the money gate — the case this test was always about. Nothing was dropped:
-   * the `not_configured` shape is now pinned by its own case below.
+   * `unreachable` — Discord is down, or our egress is. A genuine indeterminate
+   * answer, which closes the money gate. Since 2026-08-29 `not_configured`
+   * behaves identically here (see its case below), but both are kept: they
+   * reach this screen through different server reasoning.
    */
   const CANNOT_CHECK = {
     allowed: false,
@@ -707,7 +700,7 @@ describe("the Discord gate", () => {
     actionLabel: "Join the Discord",
     userActionable: false,
   };
-  /** No bot token on this deployment ⇒ no requirement, and nothing to say. */
+  /** No usable bot token ⇒ we cannot verify anyone, so nobody is paid. */
   const NOT_CONFIGURED = {
     allowed: false,
     reason: "not_configured",
@@ -757,26 +750,36 @@ describe("the Discord gate", () => {
   });
 
   /**
-   * ⬅️ ADDED 2026-08-28. `not_configured` is `allowed: false` and it is NOT a
-   * block: there is no Discord requirement on a deployment with no bot token,
-   * so `canRequest` stays true and the editor may withdraw right now. Reading
-   * `allowed` raw put "Withdrawals are temporarily unavailable" directly above
-   * a working, enabled Request button — an outage notice over a live product,
-   * which teaches an editor to distrust both. Nothing is the right thing to
-   * say about a requirement that does not exist.
+   * ⬅️ INVERTED 2026-08-29 BY THE OWNER, AND THE OLD ASSERTION WAS THE BUG.
+   *
+   * Until today this pinned "SAYS NOTHING when this deployment has no Discord
+   * requirement": `not_configured` left `canRequest` TRUE and this card
+   * suppressed the notice, so an editor withdrew with the owner's Discord rule
+   * silently switched off. Production ran that way on placeholder config.
+   *
+   * A misconfiguration is not the absence of a requirement, so the money gate
+   * now closes — and the notice has to come back with it, because the thing it
+   * once contradicted (a live Request button) is now disabled. Nothing is the
+   * wrong thing to say about a withdrawal that will not happen.
+   *
+   * ⛔ And it still must not accuse: no Join link, no "you did not join".
    */
-  it("SAYS NOTHING when this deployment has no Discord requirement", async () => {
+  it("SHOWS the honest on-our-side notice, and disables the button, when Discord is unconfigured", async () => {
     stubFetch({
-      summary: () => summary({ canRequest: true, discord: NOT_CONFIGURED }),
+      summary: () => summary({ canRequest: false, discord: NOT_CONFIGURED }),
     });
     render(<EditorEarningsView />);
-    await screen.findByText("Available to withdraw");
+    const gate = await screen.findByTestId("editor-withdrawal-discord-gate");
 
-    expect(
-      screen.queryByTestId("editor-withdrawal-discord-gate"),
-    ).not.toBeInTheDocument();
-    // …and the button the notice used to sit above really is live.
-    expect(screen.getByRole("button", { name: /Request \$/ })).toBeEnabled();
+    expect(gate).toHaveTextContent("isn't set up on our side yet");
+    expect(gate).toHaveTextContent("Nothing you did");
+    expect(gate).toHaveAttribute("data-discord-reason", "not_configured");
+    // ⛔ OURS, NOT THEIRS: nothing to click, and no accusation.
+    expect(gate).toHaveAttribute("data-user-actionable", "false");
+    expect(screen.queryByRole("link", { name: "Join the Discord" })).toBeNull();
+    expect(gate).not.toHaveTextContent("Join the Ripple Discord with");
+    // The two surfaces agree: the button really is off.
+    expect(screen.getByRole("button", { name: /Request \$/ })).toBeDisabled();
   });
 });
 

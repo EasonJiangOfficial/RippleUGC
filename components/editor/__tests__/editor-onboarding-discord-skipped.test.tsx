@@ -2,27 +2,27 @@
 /**
  * components/editor/__tests__/editor-onboarding-discord-skipped.test.tsx
  *
- * ONE MEANING FOR "SKIPPED", ON BOTH HALVES OF /editor/onboarding.
+ * ONE MEANING FOR EACH DISCORD STEP STATE, ON BOTH HALVES OF /editor/onboarding.
  *
- * `buildEditorOnboardingRoadmap` maps a `not_configured` Discord bot to
- * `not_required` and SKIPS the step: it is not counted, it is not in the trail,
- * so the header can legitimately read 100% and "you're all set". The card used
- * to contradict that in the same viewport — an UNCHECKED step heading above
- * "Withdrawals are temporarily unavailable" and a Try-again button that could
- * never come good, because there is nothing on that deployment to join.
+ * ⬅️ REWRITTEN 2026-08-29. This file used to pin `not_configured` ⇒ the Discord
+ * card is ABSENT, because the server mapped it to `not_required` and skipped the
+ * step. The owner reversed that: an unconfigured Discord does not waive the
+ * payout rule, it means WE CANNOT VERIFY, so the money gate closes and the step
+ * is `optional` — SHOWN, unenforced, and honest about whose fault it is. The old
+ * assertion is kept, inverted, as the first case below; nothing was deleted.
  *
- * Pinned here, not in editor-onboarding-view.component.test.tsx, because that
- * file's fixtures pair `reason: "not_configured"` with `skipped: false` — a
- * combination the server never produces. Its three states stay as they are;
- * this adds the two the mismatch turned on:
- *   · skipped ⇒ the Discord card is ABSENT (the roadmap's meaning wins);
- *   · optional (an outage: bot_misconfigured / rate_limited / unreachable) ⇒
- *     the card STAYS, with its notice and a Try again that works once the
- *     outage ends. Fail open on infrastructure, silent only on absence.
+ * The property that survives unchanged is the one this file exists for: THE TWO
+ * HALVES OF THE PAGE MUST NEVER CONTRADICT EACH OTHER IN ONE VIEWPORT. Before,
+ * that meant hiding a card whose notice could never come good. Now it means
+ * showing it, because the withdrawal it describes really is refused.
  *
- * ⚠️ And the `?discord=` outcome must survive a skipped step: it now renders
- * ABOVE the step cards, so an outcome the editor just lived through is not
- * swallowed by the card being gone.
+ *   · not_configured / an outage ⇒ optional ⇒ the card STAYS, with its notice
+ *     and a Try again, and no Join button to blame the editor with.
+ *   · skipped ⇒ the card is ABSENT (still the builder's contract for a step
+ *     that does not apply; no live membership answer produces it any more).
+ *
+ * ⚠️ And the `?discord=` outcome must survive either shape: it renders ABOVE the
+ * step cards, so an outcome the editor just lived through is never swallowed.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
@@ -60,9 +60,10 @@ const NOT_CONFIGURED_GATE = {
 } as const;
 
 /**
- * A roadmap as the SERVER builds it when the bot is unconfigured: the Discord
- * step skipped and therefore out of the count and the trail, so PayPal and tax
- * are the only two steps that exist.
+ * A roadmap with the Discord step SKIPPED — out of the count and the trail, so
+ * PayPal and tax are the only two steps that exist. The builder still supports
+ * this on a `not_required` verdict; since 2026-08-29 no live membership answer
+ * produces one, so this is the pure-contract shape, not the unconfigured one.
  */
 function skippedDiscordRoadmap(): EditorOnboardingRoadmap {
   return {
@@ -94,19 +95,19 @@ function skippedDiscordRoadmap(): EditorOnboardingRoadmap {
   } as EditorOnboardingRoadmap;
 }
 
-/** The OUTAGE shape: the step applies, is unenforced, and still renders. */
-function optionalDiscordRoadmap(): EditorOnboardingRoadmap {
+/** The UNVERIFIABLE shape: the step applies, is unenforced, and still renders.
+ *  This is what the server now builds for an unconfigured bot AND for an
+ *  outage — the two are the same verdict. */
+function optionalDiscordRoadmap(
+  discord: EditorOnboardingRoadmap["discord"] = { ...NOT_CONFIGURED_GATE },
+): EditorOnboardingRoadmap {
   const base = skippedDiscordRoadmap();
   return {
     ...base,
     steps: base.steps.map((s) =>
       s.id === "discord" ? { ...s, skipped: false, optional: true } : s,
     ),
-    discord: {
-      ...NOT_CONFIGURED_GATE,
-      reason: "rate_limited",
-      message: "We couldn't reach Discord just now. Try again in a minute.",
-    },
+    discord,
   } as EditorOnboardingRoadmap;
 }
 
@@ -146,6 +147,45 @@ beforeEach(() => {
   routerReplace.mockClear();
   refresh.mockClear();
   stubFetch();
+});
+
+describe("EditorOnboardingView — an UNCONFIGURED Discord bot", () => {
+  /**
+   * ⬅️ THE INVERSION. This assertion used to be `queryByTestId(...)` is null:
+   * the card was hidden because the server had already waived the requirement.
+   * It is not waived any more, so hiding the card would leave the editor with a
+   * refused withdrawal and no explanation anywhere on the page they were sent to.
+   */
+  it("SHOWS the Discord step, pending on us, rather than hiding it", async () => {
+    roadmapState = { status: "ready", roadmap: optionalDiscordRoadmap() };
+
+    render(<EditorOnboardingView />);
+
+    const step = await screen.findByTestId("editor-onboarding-step-discord");
+    expect(screen.getByText(/isn't set up on our side yet/i)).toBeInTheDocument();
+    // ⛔ NOT DONE, and ⛔ NOT the editor's fault: no clickable Join at all.
+    expect(step.querySelector("a")).toBeNull();
+    // The other two steps still render, so this is the whole page, not a stub.
+    expect(screen.getByTestId("editor-onboarding-step-paypal")).toBeInTheDocument();
+  });
+
+  /**
+   * THE SURFACES AGREE. The header's sentence is about CLAIMING JOBS, which an
+   * optional step genuinely does not block (enforcing it would lock every
+   * editor out of earning during an outage — see the roadmap docblock). So 100%
+   * stands, and the Discord step below it is openly unfinished and openly ours.
+   * What must never happen is the reverse: the step reading DONE while the
+   * money is refused.
+   */
+  it("never marks the Discord step done while the withdrawal is refused", async () => {
+    roadmapState = { status: "ready", roadmap: optionalDiscordRoadmap() };
+
+    render(<EditorOnboardingView />);
+
+    const step = await screen.findByTestId("editor-onboarding-step-discord");
+    expect(step).not.toHaveTextContent(/You're in the Ripple Discord/i);
+    expect(step).toHaveTextContent(/isn't set up on our side yet/i);
+  });
 });
 
 describe("EditorOnboardingView — a SKIPPED Discord step", () => {
@@ -188,7 +228,14 @@ describe("EditorOnboardingView — a SKIPPED Discord step", () => {
 
 describe("EditorOnboardingView — an OPTIONAL Discord step is NOT skipped", () => {
   it("keeps the card, its notice and its retry through a Discord outage", async () => {
-    roadmapState = { status: "ready", roadmap: optionalDiscordRoadmap() };
+    roadmapState = {
+      status: "ready",
+      roadmap: optionalDiscordRoadmap({
+        ...NOT_CONFIGURED_GATE,
+        reason: "rate_limited",
+        message: "We couldn't reach Discord just now. Try again in a minute.",
+      }),
+    };
 
     render(<EditorOnboardingView />);
 

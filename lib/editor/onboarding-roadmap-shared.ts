@@ -39,6 +39,13 @@
  * failing open is an editor briefly not in the Discord, which the provisioning
  * sweep reconciles the moment the outage ends. The cost of failing closed is
  * every editor locked out of work, and out of pay.
+ *
+ * ⚠️ AND `not_configured` JOINED THE INDETERMINATE SET ON 2026-08-29. It used to
+ * SKIP the step, on the reading that an unconfigured deployment has no Discord.
+ * That silently waived the owner's payout rule for every editor whenever the
+ * config was merely WRONG — see `not_required` below. The step now shows for it
+ * too, unenforced and honest: pending on us, not done, and not the editor's
+ * fault. WORK still flows; the money gate is the half that closes.
  */
 
 /**
@@ -54,10 +61,23 @@ export type EditorDiscordRequirement =
   /** Discord affirmatively confirmed the linked account is in the guild. */
   | "met"
   /**
-   * The membership check is not configured on this deployment, so there is no
-   * Discord requirement to meet and nothing for the editor to join. The step is
-   * SKIPPED — and the payout gate must not refuse on it either, or an editor
-   * onboards successfully and then can never be paid.
+   * There is no Discord requirement at all, so the step is SKIPPED and the
+   * payout gate does not refuse on it.
+   *
+   * ⛔ NO LIVE MEMBERSHIP ANSWER PRODUCES THIS ANY MORE (owner, 2026-08-29).
+   * `not_configured` used to map here, on the reasoning that a deployment with
+   * no bot token has nothing to join. That reasoning let a MISCONFIGURATION
+   * silently waive the owner's payout rule for every editor — production's real
+   * state until 2026-08-29, where the config was placeholder text and nothing on
+   * any surface said the rule was off. We cannot tell "there is no Discord" from
+   * "we forgot to configure ours" by reading env vars, and only one of the two
+   * is safe to pay out on, so `editorDiscordRequirement` now answers
+   * `indeterminate` there instead. Pinned by a guard test: if a future edit
+   * makes any membership reason produce `not_required` again, it goes red.
+   *
+   * The value stays in the union (and `buildEditorOnboardingRoadmap` still
+   * honours it) as the pure builder's way to express a genuinely absent
+   * requirement — but adding a producer for it is re-adding the money waiver.
    */
   | "not_required"
   /** `not_linked` / `not_in_guild` — a real answer ABOUT THE EDITOR. Blocks. */
@@ -86,8 +106,9 @@ export interface EditorOnboardingStep {
   title: string;
   description: string;
   completed: boolean;
-  /** See the module docblock — only ever true for "discord", and only when
-   *  the bot is unconfigured on this deployment. */
+  /** See the module docblock — only ever true for "discord", and only on a
+   *  `not_required` verdict, which no live membership answer produces any more
+   *  (owner, 2026-08-29). An unconfigured bot is `indeterminate` ⇒ `optional`. */
   skipped: boolean;
   /**
    * SHOWN, but not required: it applies, we just cannot enforce it honestly.

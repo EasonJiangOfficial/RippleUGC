@@ -71,6 +71,22 @@ const RATE_LIMITED: EditorOnboardingDiscordGate = {
   userActionable: false,
 };
 
+/**
+ * ⚠️ OUR CONFIGURATION, not the editor's doing, and not "no requirement".
+ * Until 2026-08-29 this state SKIPPED the step and waived the payout rule for
+ * every editor. It is `indeterminate` now: shown, unenforced, honest.
+ */
+const NOT_CONFIGURED: EditorOnboardingDiscordGate = {
+  allowed: false,
+  reason: "not_configured",
+  message:
+    "Withdrawals are temporarily unavailable: the Discord check isn't set up " +
+    "on our side yet. Nothing you did, your balance is untouched, and we're on it.",
+  joinUrl: "https://discord.gg/harness",
+  actionLabel: "Join the Discord",
+  userActionable: false,
+};
+
 interface HarnessCase {
   id: string;
   label: string;
@@ -118,6 +134,16 @@ const CASES: HarnessCase[] = [
     label:
       "Discord INDETERMINATE (our bot, rate limited) — shown, honest, NOT blocking",
     roadmap: build(RATE_LIMITED, "indeterminate", {
+      hasDestination: true,
+      hasTaxForm: true,
+    }),
+    payout: { hasDestination: true, paypalEmailMasked: "ed****@example.com" },
+  },
+  {
+    id: "discord-not-configured",
+    label:
+      "Discord UNCONFIGURED (our env, not their doing) — shown, honest, NOT blocking work; the withdrawal IS refused",
+    roadmap: build(NOT_CONFIGURED, "indeterminate", {
       hasDestination: true,
       hasTaxForm: true,
     }),

@@ -82,11 +82,16 @@ const DISCORD_NOT_A_MEMBER = {
   userActionable: true,
 };
 /**
- * ⚠️ `not_configured` IS NOT "WE COULD NOT CHECK". It is "THERE IS NOTHING TO
- * CHECK ON THIS DEPLOYMENT" — the bot token / guild id are unset, so the
- * onboarding roadmap SKIPS the Discord step entirely and tells the editor they
- * are all set. See `DISCORD_NOT_LINKED` / `discordUnverifiable` below for the
- * two states that genuinely refuse.
+ * ⛔ `not_configured` IS "WE COULD NOT CHECK" — CHANGED BY THE OWNER 2026-08-29.
+ *
+ * It used to mean "there is nothing to check on this deployment": the roadmap
+ * skipped the Discord step and the money gate let everything through. That made
+ * a MISCONFIGURATION silently waive the owner's payout rule ("only if theyre on
+ * the discord they should be able to be paid out") for every editor — and it is
+ * what production actually did, with placeholder env vars, until 2026-08-29.
+ * Reading env vars cannot tell "there is no Discord" from "ours is misconfigured",
+ * so this now refuses like any other unverifiable answer: DISCORD_UNVERIFIED,
+ * never NO_DISCORD, and the step shows as pending on us rather than skipped.
  */
 const DISCORD_NOT_CONFIGURED = {
   allowed: false,
@@ -1213,17 +1218,34 @@ describe("the Discord membership gate", () => {
    * Discord step from `reason` while this file decided it from `discord.allowed`
    * — two predicates over ONE fact. They agree only when the answer is exactly
    * "member"; on every other answer the roadmap can read "all set" while the
-   * payout refuses. All five Discord vars ARE set on this deployment, so
-   * `not_configured` is NOT the live path: the reachable reproduction is an
-   * INDETERMINATE answer (`rate_limited` / `unreachable`), covered by the next
-   * test. This case pins the other end of the same one-predicate rule — if
-   * onboarding does not require Discord at all, the payout must not either.
+   * payout refuses. The reachable reproduction is an INDETERMINATE answer
+   * (`rate_limited` / `unreachable`), covered by the next test.
    *
    * A requirement for being paid MUST be enforced at onboarding. Proven by
    * construction in the `editorDiscordRequirement` block below.
    */
-  it("REGRESSION (launch blocker 3): `not_configured` — onboarding did not require Discord, so payout must not either", async () => {
+
+  /**
+   * ⛔ REGRESSION — THE MONEY GATE FAILED OPEN ON A MISCONFIGURATION.
+   *
+   * ⬅️ THIS TEST ASSERTED THE OPPOSITE UNTIL 2026-08-29, and what it asserted
+   * was the bug. It pinned `not_configured` ⇒ the withdrawal SUCCEEDS, on the
+   * reasoning that a deployment with no bot token has no Discord requirement to
+   * enforce. The reasoning has one fatal step: an unset env var and a WRONG env
+   * var read identically from here, so a misconfiguration silently waived the
+   * owner's rule (2026-08-14: *"only if theyre on the discord they should be
+   * able to be paid out"*) for every editor, on every surface, saying so
+   * nowhere. Production ran exactly that way — placeholder Discord config — so
+   * the rule the owner asked for applied to nobody at all.
+   *
+   * The owner changed it: cash does not move on a guess. Note what does NOT
+   * change — the editor is not accused (`DISCORD_UNVERIFIED`, never
+   * `NO_DISCORD`), and they can still claim and deliver work; see
+   * edit-request-discord-gate.test.ts.
+   */
+  it("REGRESSION: `not_configured` REFUSES the money — a misconfiguration must not waive the payout rule", async () => {
     discordGate.current = { ...DISCORD_NOT_CONFIGURED };
+    db.editorWithdrawalRequest.create.mockClear();
     db.editorWithdrawalRequest.create.mockResolvedValue({
       id: "wr_1",
       amountCents: 5000,
@@ -1234,8 +1256,18 @@ describe("the Discord membership gate", () => {
       cancelledAt: null,
     });
     const result = await requestEditorWithdrawal("ed_1");
-    expect(result.ok).toBe(true);
-    expect((await getEditorWithdrawalSummary("ed_1")).canRequest).toBe(true);
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    // ⛔ NOT an accusation: nobody told this editor they failed to join.
+    expect(result.refusal).toBe("DISCORD_UNVERIFIED");
+    expect(result.refusal).not.toBe("NO_DISCORD");
+    expect(result.error).toMatch(/on our side|we're on it/i);
+    expect(result.error).not.toMatch(/you (are not|aren't|haven't|have not)/i);
+    expect(result.summary.discord.userActionable).toBe(false);
+    // No row was written, and the button says so too.
+    expect(db.editorWithdrawalRequest.create).not.toHaveBeenCalled();
+    expect((await getEditorWithdrawalSummary("ed_1")).canRequest).toBe(false);
   });
 
   /**
@@ -1316,7 +1348,8 @@ describe("the Discord membership gate", () => {
 describe("editorDiscordRequirement — ONE predicate, both surfaces", () => {
   const CASES = [
     { reason: "member", allowed: true, requirement: "met" },
-    { reason: "not_configured", allowed: false, requirement: "not_required" },
+    // ⬅️ WAS "not_required" (money allowed) until the owner changed it 2026-08-29.
+    { reason: "not_configured", allowed: false, requirement: "indeterminate" },
     { reason: "not_linked", allowed: false, requirement: "unmet" },
     { reason: "not_in_guild", allowed: false, requirement: "unmet" },
     { reason: "bot_misconfigured", allowed: false, requirement: "indeterminate" },
@@ -1344,6 +1377,24 @@ describe("editorDiscordRequirement — ONE predicate, both surfaces", () => {
       expect(isEditorOnboardingComplete(roadmap), `reason=${c.reason}`).toBe(
         c.requirement !== "unmet",
       );
+    }
+  });
+
+  /**
+   * ⛔ THE WAIVER MUST NOT COME BACK (owner, 2026-08-29).
+   *
+   * `not_required` means MONEY ALLOWED. It is still in the type, because the
+   * pure roadmap builder needs a way to say "this step does not apply" — but
+   * nothing that reads a real Discord answer may ever produce it again. This is
+   * the guard: it fails on the exact one-line edit that reintroduced the bug,
+   * whatever reason a future author decides is harmless.
+   */
+  it("NEVER answers `not_required` for any membership answer — that is the money waiver", () => {
+    for (const c of CASES) {
+      expect(
+        editorDiscordRequirement({ allowed: c.allowed, reason: c.reason }),
+        `reason=${c.reason}: an unverifiable Discord must never waive the payout rule`,
+      ).not.toBe("not_required");
     }
   });
 

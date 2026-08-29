@@ -104,6 +104,12 @@ export const ALERT_SOURCES = {
   // Editor-pool stale sweep (lib/editor/stale-nudge.ts): claimed >6h nudges the
   // editor, unclaimed >2h alerts an admin that the pool is not being drained.
   CRON_EDITOR_POOL_STALE_SWEEP: "cron/editor-pool-stale-sweep",
+  // The Discord half of "may this editor be paid?" (lib/editor/onboarding.ts's
+  // `noteEditorDiscordGateConfig`, fired from the two surfaces that read the
+  // gate). NOT a worker: this condition is only ever observed on an editor's
+  // own page load, so there is no sweep to hang it off. See
+  // EDITOR_PAYOUT_DISCORD_NOT_CONFIGURED below for why it had to exist at all.
+  EDITOR_PAYOUT_DISCORD_GATE: "editor/payout-discord-gate",
   // their VA-tz day end and alerts admin per creator when the backlog builds.
   // Overdue-SCHEDULED recovery sweep (worker/index.ts, every 60s;
   // lib/posts/recover-scheduled.ts) — surfaces posts stranded past the
@@ -1109,6 +1115,16 @@ export const ALERT_CODES = {
   // A scheduled Discord health tick found one or more DEFINITIVE fails
   // (or the sweep threw). Unknown/unconfigured is not this code.
   DISCORD_HEALTH_CHECK_FAILED: "DISCORD_HEALTH_CHECK_FAILED",
+  // ⛔ THE MONEY GATE IS OFF, AND UNTIL 2026-08-29 THAT WAS SILENT.
+  // The owner's rule (2026-08-14) is that an editor is paid only if they are in
+  // the Ripple Discord. With the membership env unset the gate cannot ask, so
+  // NO editor can be paid — an OPERATOR fault, and the loudest thing about it
+  // used to be nothing at all: the old code answered "not_required" and waived
+  // the rule for everyone instead. ERROR, not CRITICAL: nobody's money is lost
+  // or misdirected, it is queued behind a config change. Fired from an editor
+  // page load, so the fingerprint (source+code, no entity) is what keeps a
+  // per-request condition to ONE open row with an occurrence count.
+  EDITOR_PAYOUT_DISCORD_NOT_CONFIGURED: "EDITOR_PAYOUT_DISCORD_NOT_CONFIGURED",
 } as const;
 
 export type AlertCode = (typeof ALERT_CODES)[keyof typeof ALERT_CODES];

@@ -47,9 +47,16 @@ const OPEN_DISCORD = {
   userActionable: false,
 };
 
+/**
+ * ⚠️ THE REAL REASON, NOT AN INVENTED ONE (2026-08-29). This was `check_failed`,
+ * which `MembershipReason` has never had — so the harness could not show the
+ * state that actually shipped. `not_configured` is the one the owner ruled on:
+ * an unconfigured Discord no longer waives the payout rule, so the notice
+ * renders and the Request button beneath it is off.
+ */
 const SHUT_DISCORD = {
   allowed: false,
-  reason: "check_failed",
+  reason: "not_configured",
   message:
     "Withdrawals are temporarily unavailable: the Discord check isn't set up on our side yet, so we cannot confirm you are a member.",
   joinUrl: "https://discord.gg/example",

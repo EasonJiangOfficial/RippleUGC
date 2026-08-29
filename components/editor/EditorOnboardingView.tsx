@@ -138,19 +138,26 @@ export function EditorOnboardingView() {
     );
   }
 
-  // ⚠️ ONE MEANING FOR "SKIPPED", ON BOTH HALVES OF THIS PAGE.
-  // `buildEditorOnboardingRoadmap` maps a `not_configured` bot to
-  // `not_required` and SKIPS the Discord step: it is not counted, not in the
-  // trail, and the header can therefore read 100% and "you're all set". This
-  // card used to disagree with that in the same viewport — an UNCHECKED step
-  // heading (`roadmap.discord.allowed` is false) above "Withdrawals are
-  // temporarily unavailable" and a Try-again button that can never come good,
-  // because there is nothing on this deployment to join. The roadmap's meaning
-  // wins: a step that does not apply is not shown.
+  // ⚠️ ONE MEANING FOR "SKIPPED", ON BOTH HALVES OF THIS PAGE — and it is now
+  // a meaning nothing on the server produces.
   //
-  // This is NOT the `optional` (indeterminate) case — a bot outage. That step
-  // still renders, with its notice and a Try again that genuinely works once
-  // the outage ends. Fail open on infrastructure, silent only on absence.
+  // `not_configured` (no bot token / no guild id) used to map to `not_required`
+  // and SKIP this step, so the card vanished. On 2026-08-29 the owner ruled the
+  // other way: an unset Discord config does not waive the payout rule, it means
+  // WE CANNOT VERIFY. So it maps to `indeterminate` ⇒ `optional`, the same as a
+  // bot outage, and the step RENDERS — unchecked, carrying the gate's own
+  // "this is on our side, your balance is untouched" sentence, with no Join
+  // button to click. That is deliberate, because the earnings card now refuses
+  // the withdrawal for the same reason: both surfaces say the Discord step is
+  // PENDING ON US, and neither says it is done.
+  //
+  // The header can still read 100% / "you're all set", and that stays honest:
+  // its sentence is about CLAIMING JOBS, which an optional step genuinely does
+  // not block (fail open on infrastructure — see the roadmap's docblock, where
+  // enforcing it locked every editor out of earning).
+  //
+  // The branch below is kept because `skipped` is still the builder's contract
+  // for a step that does not apply at all; it simply has no live producer now.
   const discordSkipped =
     roadmap.steps.find((s) => s.id === "discord")?.skipped === true;
 
