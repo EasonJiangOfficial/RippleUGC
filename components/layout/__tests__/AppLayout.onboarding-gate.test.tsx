@@ -410,6 +410,64 @@ describe("AppLayout — onboarding-completion bounce", () => {
     expect(replace).not.toHaveBeenCalledWith("/roadmap");
   });
 
+  /**
+   * A SCOPED admin carries `adminRole = "USER"` and a non-empty
+   * `adminCapabilities` — there is deliberately no `UserRole` member for one
+   * (lib/admin/surfaces.ts). So the `adminRole === "ADMIN"` exemption above
+   * cannot see them, and every partner admin the owner created on 2026-08-26
+   * was pushed into the creator roadmap before they could reach /admin.
+   */
+  it("a SCOPED admin is never pulled into the creator roadmap", async () => {
+    currentPathname.value = "/dashboard";
+    useSession.mockReturnValue({
+      data: {
+        user: {
+          id: "u1",
+          role: "CREATOR",
+          adminRole: "USER",
+          adminCapabilities: ["page:manage"],
+        },
+      },
+      status: "authenticated",
+    });
+    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
+      jsonRes({ onboardingCompleted: false, role: "CREATOR", adminRole: "USER" }),
+    );
+
+    render(<AppLayout>content</AppLayout>);
+
+    await new Promise((r) => setTimeout(r, 30));
+    expect(global.fetch).not.toHaveBeenCalledWith(
+      "/api/creator/onboarding-roadmap",
+    );
+    expect(replace).not.toHaveBeenCalledWith("/roadmap");
+  });
+
+  /** An UNRECOGNISED grant string is not a scoped admin — same sanitiser the
+   *  server wall runs, so a stale capability exempts nobody. */
+  it("a bogus adminCapabilities entry does NOT exempt anyone", async () => {
+    currentPathname.value = "/dashboard";
+    useSession.mockReturnValue({
+      data: {
+        user: {
+          id: "u1",
+          role: "CREATOR",
+          adminRole: "USER",
+          adminCapabilities: ["page:not-a-real-grant"],
+        },
+      },
+      status: "authenticated",
+    });
+    mockProfileAndRoadmap(
+      { onboardingCompleted: false, role: "CREATOR", adminRole: "USER" },
+      blankRoadmap,
+    );
+
+    render(<AppLayout>content</AppLayout>);
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/roadmap"));
+  });
+
   it("an EDITOR seat on /editor is untouched — a shell-less staff surface", async () => {
     currentPathname.value = "/editor";
     mockCreatorSession();

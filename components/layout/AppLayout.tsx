@@ -5,6 +5,7 @@ import { Sidebar, SidebarContent, RippleWordmark } from "./Sidebar";
 import { TrialGate } from "./TrialGate";
 import { ReconcileGate } from "./ReconcileGate";
 import { useSession } from "next-auth/react";
+import { hasAnyAdminGrant } from "@/lib/admin/surfaces";
 import { useRouter, usePathname } from "next/navigation";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { ToastProvider } from "@/lib/toast-context";
@@ -54,6 +55,9 @@ export const AppLayout = ({
   postingPaused?: boolean;
 }) => {
   const { data: session, status } = useSession();
+  const adminCapabilities = (
+    session?.user as { adminCapabilities?: string[] } | undefined
+  )?.adminCapabilities;
   const router = useRouter();
   const pathname = usePathname();
 
@@ -240,6 +244,20 @@ export const AppLayout = ({
           // revoking admin restores normal behaviour rather than leaving a
           // permanently-skipped account behind.
           if (profile.adminRole === "ADMIN") return;
+          // ⚠️ AND A SCOPED ADMIN, WHICH `adminRole` CANNOT SEE. There is
+          // deliberately no `UserRole` member for one: "is a scoped admin" is
+          // `adminCapabilities` being non-empty (lib/admin/surfaces.ts), and
+          // such an account carries `adminRole = "USER"`. So the partner
+          // accounts the owner asked for on 2026-08-26 fell straight through
+          // this exemption into the creator roadmap bounce, and could not
+          // reach /admin at all — the other half of the same defect that hid
+          // their /admin sidebar row.
+          //
+          // Read off the SESSION, exactly like components/layout/Sidebar.tsx,
+          // and through the SAME sanitiser the server wall runs, so a stale or
+          // unrecognised grant string exempts nobody. Identity only: /admin and
+          // every route under it re-check for themselves.
+          if (hasAnyAdminGrant(adminCapabilities)) return;
           if (profile.role === "BRAND") {
             // The brand tour is still driven by the STORED flag, deliberately.
             // It is a driver.js walkthrough with no live predicate behind it —
@@ -336,6 +354,7 @@ export const AppLayout = ({
     adminActingAs,
     adminActAsLoading,
     adminActAsTarget,
+    adminCapabilities,
   ]);
 
   // Close mobile sidebar on route change
