@@ -373,7 +373,7 @@ export default function CourseBuilderPage({
             We couldn&apos;t load this list
           </p>
           <p className="mx-auto mt-1.5 max-w-md text-sm text-themed-muted">
-            {error ?? RESOURCE_ERROR} Nothing has been deleted — this page just
+            {error ?? RESOURCE_ERROR} Nothing has been deleted. This page just
             could not read it.
           </p>
           <button

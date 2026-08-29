@@ -243,12 +243,19 @@ function grantsNamedIn(rel: string): string[] {
   const direct = [...src.matchAll(/await require(?:Admin|AdminAny)\(\s*"([^"]+)"/g)].map(
     (m) => m[1],
   );
+  // `requireAdminAny(["a", "b"])` — an INLINE array. Without this the scanner
+  // silently under-reports a route's grants, which in a guard whose whole job
+  // is to notice an ungated route is the wrong direction to be wrong in.
+  const inline: string[] = [];
+  for (const m of src.matchAll(/await requireAdminAny\(\s*\[([^\]]*)\]/g)) {
+    inline.push(...[...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]));
+  }
   const viaConst: string[] = [];
   for (const m of src.matchAll(/await requireAdminAny\((\w+)\)/g)) {
     const decl = new RegExp(`${m[1]}[^=]*=\\s*\\[([^\\]]*)\\]`, "s").exec(src);
     if (decl) viaConst.push(...[...decl[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]));
   }
-  return [...new Set([...direct, ...viaConst])].sort();
+  return [...new Set([...direct, ...inline, ...viaConst])].sort();
 }
 
 const ADMIN_ROUTE_FILES = listRouteFiles("app/api/admin");

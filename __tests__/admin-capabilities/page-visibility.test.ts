@@ -111,7 +111,13 @@ describe("the dead password gate is gone", () => {
   });
 
   it("the data loaders are gated so a scoped admin fires no 403-ing requests", () => {
-    expect(src).toContain("if (canStats) loadStats();");
+    // `canLoadStats`, not `canStats`: GET /api/admin is
+    // requireAdminAny(["page:stats", "page:manage"]) now, because the Manage
+    // tab's brand and creator lists ride in the same response as the Stats
+    // tiles. Gating the FETCH on page:stats alone left a page:manage admin's
+    // Manage tab permanently empty. Still a gate, just the route's real one.
+    expect(src).toContain("const canLoadStats = canStats || canManage;");
+    expect(src).toContain("if (canLoadStats) loadStats();");
     expect(src).toContain("if (canSettings) loadSettings();");
     expect(src).toContain("canManage && effectiveTab === \"manage\"");
   });

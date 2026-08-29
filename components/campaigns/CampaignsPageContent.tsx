@@ -622,7 +622,7 @@ export function CampaignsPageContent({
           >
             <Folders className="w-5 h-5 mx-auto mb-3 text-themed-dim" />
             <p className="text-sm font-medium text-themed">We couldn&apos;t load your UGC deals.</p>
-            <p className="text-[13px] mt-1">Nothing has been deleted — this page just could not read them.</p>
+            <p className="text-[13px] mt-1">Nothing has been deleted. This page just could not read them.</p>
             <button
               onClick={loadCampaigns}
               className="inline-block mt-3 text-[13px] text-[var(--link)] hover:text-[var(--color-primary)] transition-colors"

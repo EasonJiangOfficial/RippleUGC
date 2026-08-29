@@ -708,7 +708,7 @@ export function EditingQueueView() {
             We couldn&apos;t load your editing queue
           </h2>
           <p className="mx-auto mt-2 max-w-md text-caption leading-relaxed text-themed-muted">
-            {error ?? RESOURCE_ERROR} Nothing has been lost — any job already
+            {error ?? RESOURCE_ERROR} Nothing has been lost. Any job already
             with your editor is still there.
           </p>
           <Button

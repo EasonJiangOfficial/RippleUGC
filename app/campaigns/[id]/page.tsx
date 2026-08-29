@@ -1952,7 +1952,7 @@ export default function CampaignDetailPage() {
         </h1>
         <p className="max-w-md text-sm text-themed-muted">
           {loadError
-            ? "Nothing has been deleted — this page just could not read it. Your posts, earnings and connected accounts are untouched."
+            ? "Nothing has been deleted. This page just could not read it. Your posts, earnings and connected accounts are untouched."
             : "Taking you back to your UGC deals."}
         </p>
         <div className="flex items-center gap-3">

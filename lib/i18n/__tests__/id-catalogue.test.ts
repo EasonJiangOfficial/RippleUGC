@@ -46,7 +46,9 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // literal is what still catches a key silently disappearing from this
   // catalogue, which the pending-filtered `missing` check below cannot see.
   workspace: 210,
-  marketplace: 117,
+  // 117 -> 119 (2026-08-28): "brief.round" and "brief.revisionNote", the two
+  // keys that let an editor see a job came BACK and why.
+  marketplace: 119,
   earnings: 129,
   jobs: 110,
 };

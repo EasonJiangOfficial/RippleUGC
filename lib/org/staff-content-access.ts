@@ -36,6 +36,11 @@ export const STAFF_TEAM_ROLE = "STAFF" as const;
  *   /api/org/resources        — the shared Resources library (folders + items)
  *   /api/community/courses    — Courses AND Recorded calls (one builder, one
  *                               API, discriminated by `kind`)
+ *   /api/org/nav-visibility   — which of those content rows the org has
+ *                               switched OFF for this seat's role, so the
+ *                               /editor and /va shells stop rendering a row
+ *                               whose route then answers `<key>_hidden`.
+ *                               Returns nav keys only, never settings.
  *
  * Prefix-matched, so the nested upload/multipart/reorder children are covered.
  * Every one of these routes is guarded by `requireOrgLeader({ allowStaff: true })`,
@@ -48,6 +53,7 @@ export const STAFF_TEAM_ROLE = "STAFF" as const;
 export const STAFF_ORG_CONTENT_API_PREFIXES = [
   "/api/org/resources",
   "/api/community/courses",
+  "/api/org/nav-visibility",
 ] as const;
 
 /** True when `pathname` is an org-content API a confined staff seat may call. */

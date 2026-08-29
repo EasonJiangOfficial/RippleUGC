@@ -832,7 +832,7 @@ export default function FinancesPage() {
         <h1 className="text-2xl font-bold text-themed">Finances</h1>
         <p className="max-w-md text-themed-muted">
           {loadError ?? "We couldn't load your earnings."} Nothing has been
-          lost — this page just could not read them.
+          lost. This page just could not read them.
         </p>
         <Button variant="secondary" onClick={fetchFinances}>
           Try again
