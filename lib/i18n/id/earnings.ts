@@ -153,4 +153,70 @@ export const earnings = {
   // ═══ /editor/assignments ═════════════════════════════════════════════════
   "assignments.title": "Penugasan siswa",
   "assignments.blurb": "Tugaskan kreator ke editor di tim Anda.",
+
+  // ═══ THE SHARED MONEY CALENDAR (components/finances/EarningsCalendar.tsx) ═
+  // ⚠️ ONE COMPONENT, TWO AUDIENCES. The CREATOR's /finances calendar mounts
+  // the same file OUTSIDE `EditorLocaleProvider`, so it keeps the English.
+  //
+  // ⛔ NO DATE, MONEY OR COUNT IS ASSEMBLED HERE. Every figure arrives as an
+  // already formatted token; nothing adds a symbol or reorders a number.
+  "calendar.title": "Kalender penghasilan",
+  "calendar.subtitle": "Terkumpul per hari · {month}",
+  "calendar.overTime.title": "Penghasilan seiring waktu",
+  "calendar.overTime.subtitle": "Penghasilan mingguan",
+  "calendar.overTime.empty": "Tidak ada penghasilan pada rentang ini",
+  "calendar.overTime.emptyHint":
+    "Perlebar rentangnya untuk menjangkau posting yang lebih lama.",
+  "calendar.error.loadFailed": "Gagal memuat kalender",
+
+  // The month pager and the Kalender | Seiring waktu switch.
+  "calendar.tabs.ariaLabel": "Tampilan penghasilan",
+  "calendar.tab.calendar": "Kalender",
+  "calendar.tab.overTime": "Seiring waktu",
+  "calendar.pager.ariaLabel": "Bulan",
+  "calendar.pager.prev": "Bulan sebelumnya",
+  "calendar.pager.next": "Bulan berikutnya",
+
+  // ⚠️ ONE INITIAL PER COLUMN, from the Indonesian day names: Minggu, Senin,
+  // Selasa, Rabu, Kamis, Jumat, Sabtu. Indonesian repeats S three times, which
+  // is exactly why there are seven keys and not six.
+  "calendar.weekday.sun": "M",
+  "calendar.weekday.mon": "S",
+  "calendar.weekday.tue": "S",
+  "calendar.weekday.wed": "R",
+  "calendar.weekday.thu": "K",
+  "calendar.weekday.fri": "J",
+  "calendar.weekday.sat": "S",
+
+  // ⚠️ THE `$0` IS AN EXAMPLE, NOT AN AMOUNT: the figure we refuse to print
+  // for a day nobody measured, so it stays inside the sentence.
+  "calendar.legend":
+    "Hari berbayar memakai warna uang. Hari ini punya lingkaran utama. Data yang tidak ada tampil sebagai tanda hubung, bukan $0.",
+
+  // The little count on a day tile. TWO KEYS, ONE PER AUDIENCE: a creator
+  // posts, an editor delivers jobs.
+  "calendar.dayCount.posts": "{count} posting",
+  "calendar.dayCount.jobs": "{count} pekerjaan",
+
+  // The sidebar stats. Views and the top video are CREATOR ONLY.
+  "calendar.stat.viewsToday": "Tayangan hari ini",
+  "calendar.stat.postsToday": "Posting hari ini",
+  "calendar.stat.jobsToday": "Pekerjaan hari ini",
+  "calendar.stat.avgPerVideo": "Rata-rata / video",
+  "calendar.stat.avgPerJob": "Rata-rata / pekerjaan",
+  "calendar.stat.thisMonth": "Bulan ini",
+  "calendar.byDeal.title": "Per Deal UGC",
+  "calendar.byDeal.empty": "Tidak ada penghasilan deal di bulan ini.",
+
+  // The highlight blocks under the grid.
+  "calendar.bestDay.label": "Hari terbaik",
+  "calendar.bestDay.empty": "Belum ada hari berbayar",
+  "calendar.bestWeek.label": "Minggu terbaik",
+  "calendar.bestWeek.empty": "Belum ada rentang 7 hari",
+  "calendar.bestWeek.hint": "7 hari berturut-turut terbaik",
+  "calendar.bestWeek.range": "{start} sampai {end}",
+  "calendar.paidDays.label": "Hari berbayar",
+  "calendar.paidDays.hint": "Hari berbayar sejauh ini bulan ini",
+  "calendar.topVideo.label": "Video teratas",
+  "calendar.topVideo.empty": "Tidak ada video bulan ini",
 } satisfies Namespace;

@@ -115,4 +115,62 @@ export const jobs = {
   "alert.detail.race": "Editor pertama yang mengambil pekerjaan jadi pemiliknya.",
   "alert.cta": "Buka marketplace",
   "alert.email.toggle": "Kirimi saya email saat ada pekerjaan baru",
+
+  // ── lib/editing/jobs-list.ts, RESOLVED AT THE CALL SITE ───────────────────
+  // The filter chips. `list.filterEmpty` reuses the SAME key mid-sentence, so
+  // these read naturally after "Tidak ada apa pun di …".
+  "list.filter.all": "Semua",
+  "list.filter.active": "Aktif",
+  "list.filter.review": "Siap ditinjau",
+  "list.filter.done": "Selesai",
+
+  // The sort menu.
+  "list.sort.needsYou": "Butuh Anda dulu",
+  "list.sort.newest": "Terbaru",
+  "list.sort.oldest": "Terlama",
+
+  // The four stepper segments, in order. Also joined with ", " into `{steps}`.
+  // "Editing" stays the loanword: it is the stage name this product already
+  // uses in Indonesian ("pekerjaan editing", "tahap editing").
+  "list.stepName.sent": "Dikirim",
+  "list.stepName.editing": "Editing",
+  "list.stepName.delivered": "Terkirim",
+  "list.stepName.accepted": "Diterima",
+
+  // The stepper's own sentence, which becomes the `{step}` token above.
+  "list.step.at": "Langkah {done} dari {total}: {name}",
+  "list.step.notStarted": "Belum dimulai. Langkah 1 dari {total} adalah {name}",
+
+  // The second badge a row wears while an EditBreak is open.
+  "list.pausedBadge": "Waktu dijeda",
+
+  // ── The row badge, in the EDITOR's voice ──────────────────────────────────
+  "list.badge.readyToSend": "Belum dikirim",
+  "list.badge.awaitingEditor": "Ditugaskan kepada Anda",
+  "list.badge.editorWorking": "Anda sedang mengedit",
+  "list.badge.revising": "Kembali untuk revisi",
+  "list.badge.delivered": "Terkirim",
+  "list.badge.inUse": "Disetujui",
+  "list.badge.editorFinished": "Selesai",
+
+  // ── The live state line, in the EDITOR's voice ────────────────────────────
+  // `{duration}` arrives ALREADY FORMED ("1d 5h", "just now") and is never
+  // reformatted here. ONE SENTENCE PER KEY, including the paused and the
+  // "for {duration}" forms, so the clause order is chosen in Indonesian.
+  "list.live.notSent": "Belum dikirim",
+  "list.live.startOverdue": "Telat mulai {duration}",
+  "list.live.deliveryOverdue": "Telat kirim {duration}",
+  "list.live.waitingOnYou": "Menunggu Anda",
+  "list.live.waitingOnYou.for": "Menunggu Anda {duration}",
+  "list.live.editing": "Editing",
+  "list.live.editing.for": "Editing selama {duration}",
+  "list.live.editing.paused": "Editing (dijeda)",
+  "list.live.editing.for.paused": "Editing selama {duration} (dijeda)",
+  "list.live.revising": "Kembali ke Anda untuk revisi",
+  "list.live.revising.for": "Kembali ke Anda untuk revisi selama {duration}",
+  "list.live.revising.paused": "Kembali ke Anda untuk revisi (dijeda)",
+  "list.live.revising.for.paused":
+    "Kembali ke Anda untuk revisi selama {duration} (dijeda)",
+  "list.live.withCreator": "Di tangan kreator",
+  "list.live.withCreator.for": "Di tangan kreator {duration}",
 } satisfies Namespace;

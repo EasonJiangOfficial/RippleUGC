@@ -225,4 +225,135 @@ export const workspace = {
 
   // ─── THE EDITOR COURSE (app/editor/course/page.tsx) ─────────────────────
   "course.loading": "Memuat kursus",
+
+  // ─── THE LANGUAGE CARD (components/settings/EditorLanguageCard.tsx) ─────
+  // ⚠️ The five ENDONYMS and the country names come from lib/i18n/locales.ts
+  // and are NEVER keyed: somebody who needs the Hindi option cannot
+  // necessarily read the word "Hindi". Only the marker around `{language}`
+  // localises.
+  "settings.language.title": "Bahasa",
+  "settings.language.rowLabel": "Bahasa ruang kerja editor Anda",
+  "settings.language.help":
+    "Ini hanya mengubah kata-kata di halaman editor Anda. Brief video, nama dan link tetap persis seperti yang ditulis.",
+  "settings.language.error.save": "Tidak bisa menyimpan itu. Coba lagi.",
+  "settings.language.notReady": "{language} (belum diterjemahkan)",
+
+  // ─── THE NOTIFICATIONS CARD (EditorNotificationsCard.tsx) ───────────────
+  // The email toggle says the SAME sentence as jobs."alert.email.toggle": one
+  // product, one voice.
+  "settings.notifications.title": "Notifikasi",
+  "settings.notifications.error.load":
+    "Tidak bisa memuat preferensi notifikasi Anda. Muat ulang halaman untuk mencoba lagi.",
+  "settings.notifications.email.label":
+    "Kirimi saya email saat ada pekerjaan baru",
+  "settings.notifications.email.help":
+    "Satu email per pekerjaan, dikirim ke setiap editor yang bisa mengambilnya. Matikan ini untuk menghentikan emailnya tanpa mengubah hal lain.",
+
+  // ─── THE NOTIFICATION INBOX (components/notifications/NotificationInbox.tsx)
+  // Two keys for "Notifications" on purpose: the bell BUTTON and the panel
+  // HEADING. Indonesian uses the same noun for both.
+  "inbox.bell": "Notifikasi",
+  "inbox.title": "Notifikasi",
+  "inbox.markAllRead": "Tandai semua dibaca",
+  "inbox.empty": "Belum ada notifikasi",
+  "inbox.loading": "Memuat notifikasi",
+  "inbox.osTitle.one": "Notifikasi baru",
+  "inbox.osTitle.many": "{count} notifikasi baru",
+
+  // ─── SHARED OVERLAY CHROME (components/ui/Modal.tsx, SlideoutPanel.tsx) ──
+  "overlay.close": "Tutup",
+
+  // ─── THE EDITOR DASHBOARD (components/workspace/dashboard/**) ───────────
+  // The greeting is ONE key per time band with a {name} token, so the name can
+  // sit wherever Indonesian wants it.
+  "dashboard.greeting.morning": "Selamat pagi, {name}",
+  "dashboard.greeting.afternoon": "Selamat siang, {name}",
+  "dashboard.greeting.evening": "Selamat malam, {name}",
+  "dashboard.subtitle":
+    "Ruang kerja editing Anda: hasil kerja dan antrean dalam sekali lihat.",
+
+  "dashboard.period.label": "Rentang waktu",
+  "dashboard.period.7d": "7 hari",
+  "dashboard.period.30d": "30 hari",
+  "dashboard.period.90d": "90 hari",
+
+  // ⚠️ `{period}` is the raw selector value (7d / 30d / 90d) and is NOT
+  // translated. Every windowed label is one key with the token inside it.
+  "dashboard.tile.earned": "Penghasilan ({period})",
+  "dashboard.tile.videosEdited": "Video diedit",
+  "dashboard.tile.avgEditTime": "Rata-rata waktu edit",
+  "dashboard.tile.inEditing": "Sedang diedit",
+
+  "dashboard.section.throughput.eyebrow": "Hasil kerja",
+  "dashboard.section.throughput.title": "Editing dan antrean",
+  "dashboard.section.quality.eyebrow": "Kualitas",
+  "dashboard.section.quality.title": "Ke mana waktunya habis",
+  "dashboard.section.record.eyebrow": "Rekam jejak",
+  "dashboard.section.record.title": "Yang sudah Anda selesaikan",
+  "dashboard.section.clients.eyebrow": "Klien",
+  "dashboard.section.clients.title": "Klien yang ditugaskan ({count})",
+
+  "dashboard.trend.title": "Editing selesai ({period})",
+  "dashboard.trend.emptyHint":
+    "Setiap hari Anda menyelesaikan satu editan, satu titik bertambah di garis ini.",
+
+  // The queue is a LIVE snapshot and deliberately carries no {period}.
+  "dashboard.queue.title": "Cuplikan antrean",
+  "dashboard.queue.emptyHint":
+    "Video yang menunggu Anda, sedang diedit, atau sedang direvisi muncul di sini begitu masuk.",
+  "dashboard.queue.emptyDefault": "Antrean kosong",
+  "dashboard.queue.centerLabel": "Total antrean",
+  "dashboard.queue.total": "Total {count}",
+  "dashboard.queue.notStarted": "Belum mulai diedit",
+
+  "dashboard.editTime.title": "Sebaran waktu edit, di luar jeda ({period})",
+  "dashboard.editTime.emptyHint":
+    "Setiap editan yang selesai menambah data di sini, di luar jeda yang Anda ambil.",
+  "dashboard.revisions.title": "Revisi per editan ({period})",
+  "dashboard.revisions.emptyHint":
+    "Ini terisi setelah kreator mulai mengirim editan kembali untuk revisi.",
+
+  "dashboard.distribution.sampleNoun": "editan selesai",
+  "dashboard.distribution.sampleCount": "{count} {noun}",
+  "dashboard.distribution.thin":
+    "Data belum cukup untuk menampilkan sebaran.",
+  "dashboard.distribution.thinNeeded": "Butuh {count} dari {min} {noun}",
+  "dashboard.distribution.tooltipUnit": "editan",
+
+  "dashboard.byClient.title": "Per klien ({period})",
+  "dashboard.byClient.empty": "Belum ada aktivitas klien",
+  "dashboard.byClient.emptyHint":
+    "Setiap kreator yang editannya Anda selesaikan dalam rentang ini muncul di sini beserta jumlahnya.",
+
+  "dashboard.person.emptyDefault": "Belum ada data",
+  "dashboard.person.total": "Total",
+  // Lower case on purpose: it sits inside a stat row under a client's name.
+  "dashboard.person.inEditing": "sedang diedit",
+
+  "dashboard.activity.title": "Aktivitas terbaru",
+  "dashboard.activity.empty": "Belum ada aktivitas terbaru",
+  "dashboard.activity.emptyHint":
+    "Editan yang Anda mulai dan selesaikan dicatat di sini, yang terbaru lebih dulu.",
+
+  // The hand-back card. `{days}` is the server's fixed release window and
+  // never follows the period selector above.
+  "dashboard.handback.label": "Dikembalikan ({days} hari terakhir)",
+  "dashboard.handback.none":
+    "Belum ada pekerjaan yang selesai atau dikembalikan.",
+  "dashboard.handback.count": "{releases} dari {decided} pekerjaan",
+  "dashboard.handback.rate":
+    "{pct}% dari pekerjaan yang Anda selesaikan atau kembalikan dalam {days} hari terakhir.",
+  "dashboard.handback.note":
+    "Kartu ini selalu mencakup {days} hari terakhir. Kartu ini tidak mengikuti pemilih rentang di atas.",
+
+  "dashboard.clients.empty": "Belum ada klien yang ditugaskan",
+  "dashboard.clients.emptyHint":
+    "Begitu brand atau komunitas Anda menugaskan seorang klien kepada Anda, klien itu muncul di sini.",
+
+  // One page, one phrase for nothing.
+  "dashboard.empty.noDataForPeriod": "Tidak ada data untuk rentang ini",
+
+  "dashboard.error.dashboard": "Dashboard gagal ({status})",
+  "dashboard.error.students": "Gagal memuat siswa ({status})",
+  "dashboard.error.performance": "Gagal memuat performa ({status})",
 } satisfies Namespace;

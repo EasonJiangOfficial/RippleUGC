@@ -179,4 +179,22 @@ export const marketplace = {
   "view.networkError": "Kesalahan jaringan. Silakan coba lagi.",
   "view.presignFailed": "Tidak bisa menyiapkan unggahan.",
   "view.uploadFailed": "Unggahan tidak selesai. Coba lagi.",
+
+  // ── The 164-key catch-up: the extracted editor surface ───────────────────
+  "board.loading": "Memuat marketplace",
+  "claimed.loading": "Memuat pekerjaan marketplace Anda",
+
+  // The attachment row: one file, four phases. `deliver.sentOf` takes two
+  // ALREADY FORMATTED byte sizes and never assembles a unit here.
+  "deliver.chosenFile": "Hasil edit yang dipilih",
+  "deliver.ready": "Siap dikirim",
+  "deliver.sentOf": "{sent} dari {total}",
+  "deliver.finishing": "Menyelesaikan pengiriman",
+  "deliver.uploadFailedKept": "Unggahan gagal. File masih terlampir.",
+  "deliver.replace": "Ganti",
+  "deliver.removeAria": "Hapus file terlampir",
+  "deliver.uploadingAria": "Mengunggah hasil edit",
+  "deliver.busy": "Mengirim…",
+  "deliver.finishingBusy": "Menyelesaikan…",
+  "deliver.retry": "Coba lagi",
 } satisfies Namespace;

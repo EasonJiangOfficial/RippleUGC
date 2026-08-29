@@ -41,10 +41,14 @@ function tokensOf(value: string): Set<string> {
 
 /** The key count each namespace was translated at, as a regression floor. */
 const EXPECTED_KEYS: Record<NamespaceName, number> = {
-  workspace: 136,
-  marketplace: 104,
-  earnings: 88,
-  jobs: 74,
+  // ⚠️ RAISED 2026-08-28, when the 164 outstanding editor keys were
+  // translated. A floor is raised as work lands and is NEVER lowered: the
+  // literal is what still catches a key silently disappearing from this
+  // catalogue, which the pending-filtered `missing` check below cannot see.
+  workspace: 210,
+  marketplace: 117,
+  earnings: 129,
+  jobs: 110,
 };
 
 describe("the Indonesian catalogue", () => {
@@ -124,6 +128,15 @@ describe("⛔ the strings are actually translated, not copied", () => {
     ["jobs", "list.error.title"],
     ["jobs", "view.empty.body"],
     ["jobs", "alert.detail.race"],
+    // The 164-key catch-up, one sampled sentence per newly translated surface.
+    ["workspace", "settings.notifications.email.help"],
+    ["workspace", "dashboard.queue.emptyHint"],
+    ["workspace", "dashboard.handback.note"],
+    ["marketplace", "deliver.uploadFailedKept"],
+    ["earnings", "calendar.legend"],
+    ["earnings", "calendar.overTime.emptyHint"],
+    ["jobs", "list.step.notStarted"],
+    ["jobs", "list.live.revising.for.paused"],
   ];
 
   for (const [ns, key] of SENTENCES) {
