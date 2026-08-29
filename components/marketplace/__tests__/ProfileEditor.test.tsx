@@ -161,7 +161,6 @@ describe("ProfileEditor", () => {
     expect(screen.getByRole("link", { name: "jane@public.example" }).getAttribute("href")).toBe(
       "mailto:jane@public.example",
     );
-    expect(screen.queryByText(/View your public portfolio/)).toBeNull();
     expect(screen.getByText("Hide my public portfolio")).toBeTruthy();
     expect(
       screen.getByRole("switch", { name: /Hide my public portfolio/ }).getAttribute("aria-checked"),
@@ -278,7 +277,16 @@ describe("ProfileEditor", () => {
       ).toBe("true"),
     );
     expect(screen.getByText(/You're hidden/)).toBeTruthy();
-    expect(screen.queryByText(/View your public portfolio/)).toBeNull();
+    // ⚠️ THESE ARE THE REAL CONTROLS. This assertion used to be
+    // `queryByText(/View your public portfolio/)` — a string that exists
+    // nowhere in the repo, so "no public link" passed vacuously while the
+    // header link and the whole Share-link card still rendered, both pointing
+    // at a URL that 404s for a hidden creator.
+    expect(screen.queryByRole("link", { name: "View Portfolio" })).toBeNull();
+    // (The slug itself still appears — inside the "You're hidden" warning,
+    //  which names the URL that is now down. That is the point of the warning.)
+    expect(screen.queryByText("Share link")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Copy$/ })).toBeNull();
   });
 
   it("PUTs the edited payload, niches chips, public email, preserving curation, sending hidden", async () => {

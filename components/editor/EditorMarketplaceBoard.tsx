@@ -105,6 +105,7 @@ import {
   EDITOR_RELEASE_REASONS,
   EDIT_REQUEST_ISSUE_NOTE_MAX,
   ISSUE_REASON_OTHER,
+  RELEASE_REFUSAL,
   type IssueReasonOption,
 } from "@/lib/editor/issue-reasons";
 import {
@@ -948,9 +949,9 @@ export function EditorClaimedJobsPanel({
    * The open hand-back / flag dialog, held as `{id, mode}` for the SAME reason
    * `openJobId` is an id: the row is refetched under the dialog. `mode` lives
    * up here (not inside the dialog) because a release that comes back
-   * `ALREADY_EARNED` switches the open dialog to escalate — the editor was
-   * already paid for that job, so it cannot go back to the pool and flagging it
-   * is the only move left.
+   * `ALREADY_PAID_OUT` switches the open dialog to escalate — the editor has
+   * already been paid out for that job, so it cannot go back to the pool and
+   * flagging it is the only move left.
    */
   const [issue, setIssue] = useState<{ id: string; mode: IssueMode } | null>(null);
   const issueJob = issue === null
@@ -1218,11 +1219,18 @@ function EditorIssueDialog({
       const body = await safeJson<IssueResponse>(res);
       if (!res.ok || !body?.ok) {
         toast.error(body?.error ?? t(copy.failureKey));
-        // ALREADY_EARNED (409) is not a retryable failure: the editor has
-        // already been paid for this job (it came back for revisions), so it
-        // can never return to the pool. The only useful next move is to flag
-        // it, so the dialog stays open and becomes that.
-        if (mode === "release" && body?.reason === "ALREADY_EARNED") {
+        // ALREADY_PAID_OUT (409) is not a retryable failure: the money for this
+        // job has physically left, so it can never return to the pool. The only
+        // useful next move is to flag it, so the dialog stays open and becomes
+        // that.
+        //
+        // ⚠️ COMPARED AGAINST THE SERVER'S OWN CONSTANT, NOT A LITERAL. This
+        // line read `"ALREADY_EARNED"` for a whole release cycle after the
+        // server renamed the code — a string nothing emitted, which disabled
+        // the ONLY entry into escalate mode with no error anywhere. The import
+        // is what makes the next rename a build failure instead of a dead
+        // branch.
+        if (mode === "release" && body?.reason === RELEASE_REFUSAL.ALREADY_PAID_OUT) {
           onModeChange("escalate");
         }
         return;

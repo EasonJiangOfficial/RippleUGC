@@ -1,9 +1,17 @@
 "use client";
 
 /**
- * Visual harness for the REAL `components/editor/BecomeEditorCard.tsx`.
+ * Visual harness for `components/editor/BecomeEditorCard.tsx`.
  *
- * The component is IMPORTED, never copied.
+ * ⛔ IT IS IMPORTED, NOT COPIED — BUT THAT IS NOT THE SAME AS "THIS IS WHAT
+ *    APPLICANTS SEE", WHICH IS WHAT THIS SENTENCE USED TO IMPLY.
+ *    `/become-editor` renders its OWN inline panels and its OWN
+ *    app/become-editor/ApplicationForm.tsx and imports BecomeEditorCard
+ *    nowhere, so these screenshots prove nothing about the applicant's screen
+ *    and the two have already drifted ("Which software?" here vs "Which one?"
+ *    there; no `rejected` state here, one there). See the ⛔ block at the top
+ *    of BecomeEditorCard.tsx for the fix — repoint the page at the component,
+ *    or retire the component.
  *
  * ⚠️ THE PAIR TO LOOK AT IS "PENDING" AND "REVOKED". They are the two states the
  * owner's manual-approval ruling created (2026-08-11), they come from different

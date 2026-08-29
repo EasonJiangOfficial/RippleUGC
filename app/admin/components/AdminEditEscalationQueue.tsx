@@ -160,19 +160,25 @@ export default function AdminEditEscalationQueue() {
           data-testid="admin-edit-escalations-empty"
           className="py-6 text-center text-sm text-themed-muted"
         >
-          {/* ⚠️ THE OLD COPY NAMED A BUTTON THAT NO LONGER EXISTS. "Editors flag
-              a revision from their job board" described the ghost "Flag
-              request" button in components/editor/EditorMarketplaceBoard.tsx,
-              deleted 2026-08-27 (owner: "remove the flag request button I
-              dont even know what that is"). Only the button went; POST
-              /api/editor/requests/{id}/escalate is still live and is still
-              reached ONE way — an editor tries to hand a job back, the release
-              comes back ALREADY_EARNED because they were paid for it on an
-              earlier round, and the dialog turns into the flag. That is the
-              only path that fills this list, so it is what the empty state
-              now says. */}
+          {/* ⚠️ THIS EMPTY STATE PROMISES NOTHING, AND THAT IS DELIBERATE.
+              It has now been wrong twice. First it said "Editors flag a
+              revision from their job board", naming the ghost "Flag request"
+              button deleted 2026-08-27 (owner: "remove the flag request button
+              I dont even know what that is"). Then it was rewritten to describe
+              the one remaining producer — an editor hands a job back, the
+              release refuses, and the dialog turns into the flag — which is
+              also not true TODAY: that refusal is `ALREADY_PAID_OUT`, and
+              `lib/editor/requests.ts` can only return it for an accrual that
+              has physically been paid, which `EDITOR_PAYOUT_ENABLED` makes
+              impossible. So no editor action can currently add a row here.
+
+              The queue still renders (rows written before the button was
+              deleted are real, and the producer comes back the week payouts are
+              switched on), but the copy no longer teaches an admin a mechanism
+              they cannot trigger. If editors are ever given a flag control
+              again, describe THAT — not this comment. */}
           {filter === "open"
-            ? "No open escalations. One lands here when an editor tries to hand back a job they were already paid for, and flags it instead."
+            ? "No open escalations."
             : "No escalations yet."}
         </p>
       ) : (

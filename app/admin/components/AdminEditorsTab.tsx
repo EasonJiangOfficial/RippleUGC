@@ -89,6 +89,15 @@ interface EditorRow {
    * judged.
    */
   applicationAnswers: EditorApplicationAnswers | null;
+  /**
+   * ⚠️ THE SECOND COLUMN THE SAME BLOB LIVES IN. `applyToBecomeEditor` — the
+   * live /become-editor door — writes `EditorProfile.answers`; the older admin
+   * path wrote `applicationAnswers`. Both are the same validated shape
+   * (lib/editor/application.ts). Reading only one meant a real applicant's
+   * answers rendered as "added directly, never filled a form in". Use
+   * `applicationOf(row)`, never either field on its own.
+   */
+  answers?: EditorApplicationAnswers | null;
   /** Promoted out of the blob so the ROW can draw itself without parsing JSON. */
   portfolioUrl: string | null;
   weeklyVideoCapacity: number | null;
@@ -134,6 +143,14 @@ export function editorRowState(row: {
   return "active";
 }
 
+/** The application blob, from whichever of the two columns holds it. */
+function applicationOf(row: {
+  applicationAnswers: EditorApplicationAnswers | null;
+  answers?: EditorApplicationAnswers | null;
+}): EditorApplicationAnswers | null {
+  return row.applicationAnswers ?? row.answers ?? null;
+}
+
 type EditorsView = "editors" | "jobs" | "escalations";
 
 export default function AdminEditorsTab() {
@@ -176,7 +193,7 @@ export default function AdminEditorsTab() {
         setOpenIds(
           new Set(
             rows
-              .filter((r) => editorRowState(r) === "pending" && r.applicationAnswers)
+              .filter((r) => editorRowState(r) === "pending" && applicationOf(r))
               .map((r) => r.id),
           ),
         );
@@ -213,7 +230,9 @@ export default function AdminEditorsTab() {
       const res = await fetch("/api/admin/editors", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: trimmed, globalScope }),
+        // `decision: "GRANT"` — see the route. A body with no decision is a
+        // 400 there on purpose, so nobody mints a seat by forgetting a field.
+        body: JSON.stringify({ email: trimmed, decision: "GRANT", globalScope }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -294,7 +313,11 @@ export default function AdminEditorsTab() {
       const res = await fetch("/api/admin/editors", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: row.userId, globalScope: row.globalScope }),
+        body: JSON.stringify({
+          userId: row.userId,
+          decision: "GRANT",
+          globalScope: row.globalScope,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -312,12 +335,19 @@ export default function AdminEditorsTab() {
   }
 
   /**
-   * APPROVE A SELF-SERVE APPLICANT. The same POST as adding an editor, because
-   * it is the same write: `provisionMarketplaceEditor` stamps `approvedAt` and
-   * mints the workspace seat.
+   * APPROVE A SELF-SERVE APPLICANT.
    *
-   * `source: "EDITOR_SIGNUP_APPROVAL"` is passed for the record it leaves, not
-   * for behaviour — both sources default to the general Ripple pool now.
+   * ⚠️ `decision: "APPROVE"`, NOT THE `GRANT` THE ADD FORM SENDS, AND THE
+   * DIFFERENCE IS AN EMAIL. Approving an APPLICATION runs
+   * `reviewEditorApplication`, which stamps `status`, `approvedAt` and `active`
+   * in one write, mints the platform seat, AND enqueues the
+   * "your application is approved" email that /become-editor promises. A GRANT
+   * is an admin adding somebody who never applied — same access, no application
+   * to review and no such email to send.
+   *
+   * This button used to POST `{ userId, source: "EDITOR_SIGNUP_APPROVAL" }`,
+   * a body the route rejects with a 400, so nobody could be approved at all and
+   * the promised email had no reachable sender.
    */
   async function handleApprove(row: EditorRow) {
     setBusyId(row.id);
@@ -327,7 +357,7 @@ export default function AdminEditorsTab() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           userId: row.userId,
-          source: "EDITOR_SIGNUP_APPROVAL",
+          decision: "APPROVE",
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -540,7 +570,8 @@ export default function AdminEditorsTab() {
                 {editors.map((row) => {
                   const rowBusy = busyId === row.id;
                   const state = editorRowState(row);
-                  const hasApplication = Boolean(row.applicationAnswers);
+                  const application = applicationOf(row);
+                  const hasApplication = Boolean(application);
                   const open = openIds.has(row.id);
                   return (
                     <Fragment key={row.id}>
@@ -742,7 +773,7 @@ export default function AdminEditorsTab() {
                             {row.user.name || row.user.email}&apos;s application
                           </p>
                           <EditorApplicationSummary
-                            answers={row.applicationAnswers}
+                            answers={application}
                             testId={`editor-application-${row.id}`}
                           />
                         </td>

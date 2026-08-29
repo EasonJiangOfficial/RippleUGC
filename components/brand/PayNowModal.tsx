@@ -3,7 +3,6 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import Link from "next/link";
 import {
   AlertCircle,
   ArrowRightLeft,
@@ -656,12 +655,30 @@ function MissingIntegrationBody({
           Close
         </Button>
         {!isPaypal && (
-          <Link href="/brand/payments#brand-funding-source">
-            <Button variant="primary">
-              <Settings className="h-4 w-4 mr-1.5" />
-              Connect Wise
-            </Button>
-          </Link>
+          /* ⚠️ IT CLOSES THE MODAL FIRST, AND IT IS NOT A LINK.
+             This was `<Link href="/brand/payments#brand-funding-source">`,
+             which is the page the modal is ALREADY mounted on
+             (app/brand/payments/page.tsx is its only mount site). Navigating
+             to the route you are on left this full-viewport overlay open —
+             `fixed inset-0 z-50` plus `body { overflow: hidden }` — over the
+             card it was sending the brand to, so the original dead end
+             survived the fix with a different cause. Closing and scrolling is
+             the same idiom the page's own `revealStripeConnect` uses for the
+             same anchor. */
+          <Button
+            variant="primary"
+            onClick={() => {
+              onClose();
+              if (typeof document !== "undefined") {
+                document
+                  .getElementById("brand-funding-source")
+                  ?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }
+            }}
+          >
+            <Settings className="h-4 w-4 mr-1.5" />
+            Connect Wise
+          </Button>
         )}
       </div>
     </div>

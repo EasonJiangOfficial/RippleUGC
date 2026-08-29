@@ -74,7 +74,9 @@ import {
 } from "@/lib/editor/notifications";
 import {
   EDIT_REQUEST_ISSUE_KIND,
+  RELEASE_REFUSAL,
   validateIssueReason,
+  type ReleaseRefusal,
 } from "@/lib/editor/issue-reasons";
 // WORKER-SAFE: lib/alerts/record.ts is Prisma + crypto + the Redis throttle, and
 // is already called from worker-side lib code (lib/editor/stale-nudge.ts).
@@ -1590,33 +1592,17 @@ export async function deliverEditRequest(
 // EDITOR RELEASE — HANDING A CLAIMED JOB BACK TO THE POOL
 // ═══════════════════════════════════════════════════════════════════════════
 
-export const RELEASE_REFUSAL = {
-  /** Not a marketplace editor, or switched off. */
-  NOT_ELIGIBLE: "NOT_ELIGIBLE",
-  /** No such request, or out of this editor's scope (deliberately the same). */
-  NOT_FOUND: "NOT_FOUND",
-  /** Someone else is holding it. */
-  NOT_YOURS: "NOT_YOURS",
-  /** It is not CLAIMED — already delivered, cancelled, or back in the pool. */
-  NOT_CLAIMED: "NOT_CLAIMED",
-  /**
-   * ⚠️ The accrual on this job has already been PAID OUT, so it cannot be
-   * forfeited and the job cannot be re-pooled. See the docblock.
-   *
-   * ⚠️ THIS IS NOT THE OLD `ALREADY_EARNED`. That one refused EVERY job
-   * carrying an accrual, which under pay-on-delivery meant "delivered once and
-   * sent back for changes". Under pay-on-claim every claimed job carries an
-   * accrual, so that refusal would have blocked ALL releases. This one fires
-   * only when the money has physically left, which
-   * `EDITOR_PAYOUT_ENABLED`/`EDITOR_PAYOUTS_ENABLED` make unreachable today.
-   */
-  ALREADY_PAID_OUT: "ALREADY_PAID_OUT",
-  /** No reason given, an unknown code, or "OTHER" with no sentence. */
-  BAD_REASON: "BAD_REASON",
-} as const;
-
-export type ReleaseRefusal =
-  (typeof RELEASE_REFUSAL)[keyof typeof RELEASE_REFUSAL];
+/**
+ * ⚠️ THE CODES THEMSELVES LIVE IN `lib/editor/issue-reasons.ts`, THE LEAF WITH
+ * NO IMPORTS — the release dialog is a client component and cannot import this
+ * module (Prisma). Re-exported here so every existing
+ * `import { RELEASE_REFUSAL } from "@/lib/editor/requests"` keeps resolving,
+ * and so the board compares against the SAME object the server returns instead
+ * of a string literal that can drift (it did: the client sat on the pre-rename
+ * `ALREADY_EARNED` and silently disabled escalate mode).
+ */
+export { RELEASE_REFUSAL } from "@/lib/editor/issue-reasons";
+export type { ReleaseRefusal } from "@/lib/editor/issue-reasons";
 
 export type ReleaseEditRequestResult =
   | {

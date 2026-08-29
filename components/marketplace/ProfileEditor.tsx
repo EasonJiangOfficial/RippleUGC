@@ -329,7 +329,14 @@ export function ProfileEditor() {
             Edit how brands see you.
           </p>
         </div>
-        {shareUrl && (
+        {/* ⚠️ `!hidden` IS LOAD-BEARING. `/portfolio/<slug>` 404s for a hidden
+            creator — `resolveCreatorBySlug` filters `marketplaceHidden: false`
+            with NO session, so there is no owner bypass and the page 404s for
+            the creator themselves too. Rendering this button while hidden
+            offered the one person who WILL click it a link to their own 404,
+            and contradicted the warning three cards down that says "nothing
+            links to it". */}
+        {shareUrl && !hidden && (
           <a
             href={shareUrl}
             target="_blank"
@@ -473,7 +480,9 @@ export function ProfileEditor() {
           )}
         </Card>
 
-        {data.slug && shareUrl && (
+        {/* Hidden ⇒ no share card either: handing a brand this URL sends them
+            to a 404. Same reason as the header button above. */}
+        {data.slug && shareUrl && !hidden && (
           <Card className="p-4">
             <SettingsCardHeader
               icon={Link2}
@@ -672,11 +681,18 @@ export function ProfileEditor() {
             title="Visibility"
             description="Your public portfolio page is live by default, and brands you work with see a link to it. Turn this on to take it down."
           />
+          {/* ⛔ THE DESCRIPTION DOES NOT SAY "for anyone but you". There is no
+              owner bypass anywhere in this path: `getPublicCreatorProfile` →
+              `resolveCreatorBySlug` filters `marketplaceHidden: false` with no
+              session at all, and app/portfolio/[slug]/page.tsx `notFound()`s on
+              a null profile — so a hidden creator 404s on their OWN page. The
+              warning below already said "isn't visible to anyone"; this line
+              was the half that disagreed. */}
           <Toggle
             checked={hidden}
             onChange={setHidden}
             label="Hide my public portfolio"
-            description="When on, your portfolio page stops loading for anyone but you, and rosters stop linking to it."
+            description="When on, your portfolio page stops loading for anyone, and rosters stop linking to it."
           />
           {hidden && (
             <div className="mt-4 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] p-4">

@@ -10,6 +10,9 @@ const h = vi.hoisted(() => ({
   profileFindMany: vi.fn(),
   userFindUnique: vi.fn(),
   reviewEditorApplication: vi.fn(),
+  provisionMarketplaceEditor: vi.fn(),
+  revokeMarketplaceEditor: vi.fn(),
+  setMarketplaceEditorScope: vi.fn(),
 }));
 
 vi.mock("@/lib/admin-auth", () => ({ requireAdmin: h.requireAdmin }));
@@ -20,10 +23,16 @@ vi.mock("@/lib/editor/provisioning", async (importOriginal) => {
   const actual = await importOriginal<
     typeof import("@/lib/editor/provisioning")
   >();
-  return { ...actual, reviewEditorApplication: h.reviewEditorApplication };
+  return {
+    ...actual,
+    reviewEditorApplication: h.reviewEditorApplication,
+    provisionMarketplaceEditor: h.provisionMarketplaceEditor,
+    revokeMarketplaceEditor: h.revokeMarketplaceEditor,
+    setMarketplaceEditorScope: h.setMarketplaceEditorScope,
+  };
 });
 
-import { GET, POST } from "@/app/api/admin/editors/route";
+import { GET, POST, PATCH, DELETE } from "@/app/api/admin/editors/route";
 
 /**
  * These handlers go through `routeHandler` (lib/api/json-boundary.ts), whose
@@ -45,6 +54,33 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.requireAdmin.mockResolvedValue({ userId: "admin-1", error: null });
   h.profileFindMany.mockResolvedValue([]);
+  h.reviewEditorApplication.mockResolvedValue({
+    ok: true,
+    editorProfileId: "p1",
+    status: "APPROVED",
+    platformSeatId: "seat-1",
+  });
+  h.provisionMarketplaceEditor.mockResolvedValue({
+    ok: true,
+    editorProfileId: "p1",
+    globalScope: true,
+    created: true,
+    platformSeatId: "seat-1",
+  });
+  h.revokeMarketplaceEditor.mockResolvedValue({
+    ok: true,
+    editorProfileId: "p1",
+    globalScope: true,
+    created: false,
+    platformSeatId: null,
+  });
+  h.setMarketplaceEditorScope.mockResolvedValue({
+    ok: true,
+    editorProfileId: "p1",
+    globalScope: false,
+    created: false,
+    platformSeatId: null,
+  });
 });
 
 describe("admin guard", () => {
@@ -136,5 +172,95 @@ describe("POST", () => {
     expect(
       (await POST(post({ userId: "u", decision: "APPROVE" }))).status,
     ).toBe(403);
+  });
+});
+
+/**
+ * ⛔ THE GAP THAT LET THE ADMIN EDITOR TAB BREAK IN PRODUCTION WHILE EVERY TEST
+ * STAYED GREEN. app/admin/components/AdminEditorsTab.tsx is tested against a
+ * stubbed `fetch`, and this route is tested against mocked provisioning — so
+ * after a merge reshaped the route, the tab's four writes 400'd or 405'd and
+ * nothing failed. These cases send THIS ROUTE the exact bodies THAT COMPONENT
+ * builds, through the real zod schema and the real verb exports.
+ *
+ * If you change a body in AdminEditorsTab, change it here too — that is the
+ * whole point of the duplication.
+ */
+describe("the bodies AdminEditorsTab actually sends", () => {
+  function req(method: string, body: unknown) {
+    return new Request("http://localhost/api/admin/editors", {
+      method,
+      body: JSON.stringify(body),
+    });
+  }
+
+  it("Approve (handleApprove) reviews the application — the door the approval email is behind", async () => {
+    const res = await POST(req("POST", { userId: "u-1", decision: "APPROVE" }));
+    expect(res.status).toBe(200);
+    expect(h.reviewEditorApplication).toHaveBeenCalledWith(
+      expect.objectContaining({ targetUserId: "u-1", decision: "APPROVE" }),
+    );
+  });
+
+  it("Add editor (handleAdd) grants by email", async () => {
+    h.userFindUnique.mockResolvedValue({ id: "u-2" });
+    const res = await POST(
+      req("POST", {
+        email: "new@example.com",
+        decision: "GRANT",
+        globalScope: true,
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(h.provisionMarketplaceEditor).toHaveBeenCalledWith(
+      expect.objectContaining({ targetUserId: "u-2", globalScope: true }),
+    );
+    expect(h.reviewEditorApplication).not.toHaveBeenCalled();
+  });
+
+  it("Reactivate (handleReactivate) grants by userId", async () => {
+    const res = await POST(
+      req("POST", { userId: "u-3", decision: "GRANT", globalScope: false }),
+    );
+    expect(res.status).toBe(200);
+    expect(h.provisionMarketplaceEditor).toHaveBeenCalledWith(
+      expect.objectContaining({ targetUserId: "u-3", globalScope: false }),
+    );
+  });
+
+  it("Scope badge (handleSetScope) PATCHes — the verb existed, then did not", async () => {
+    const res = await PATCH(
+      req("PATCH", { userId: "u-4", globalScope: false }),
+    );
+    expect(res.status).toBe(200);
+    expect(h.setMarketplaceEditorScope).toHaveBeenCalledWith(
+      expect.objectContaining({ targetUserId: "u-4", globalScope: false }),
+    );
+  });
+
+  it("Revoke / Decline (handleRevoke) DELETEs", async () => {
+    const res = await DELETE(req("DELETE", { userId: "u-5" }));
+    expect(res.status).toBe(200);
+    expect(h.revokeMarketplaceEditor).toHaveBeenCalledWith(
+      expect.objectContaining({ targetUserId: "u-5" }),
+    );
+  });
+
+  it("still 400s a POST with no decision at all — forgetting the field never grants a seat", async () => {
+    expect((await POST(req("POST", { userId: "u-6" }))).status).toBe(400);
+    expect(h.provisionMarketplaceEditor).not.toHaveBeenCalled();
+    expect(h.reviewEditorApplication).not.toHaveBeenCalled();
+  });
+
+  it("passes requireAdmin's refusal through PATCH and DELETE too", async () => {
+    const { NextResponse } = await import("next/server");
+    h.requireAdmin.mockResolvedValue({
+      userId: null,
+      error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
+    });
+    expect((await PATCH(req("PATCH", { userId: "u", globalScope: true }))).status).toBe(403);
+    expect((await DELETE(req("DELETE", { userId: "u" }))).status).toBe(403);
+    expect(h.setMarketplaceEditorScope).not.toHaveBeenCalled();
+    expect(h.revokeMarketplaceEditor).not.toHaveBeenCalled();
   });
 });

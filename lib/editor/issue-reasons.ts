@@ -171,3 +171,45 @@ export function validateIssueReason(
 
   return { ok: true, note: note || null };
 }
+
+/**
+ * ─── THE RELEASE REFUSAL CODES ────────────────────────────────────────────
+ *
+ * ⚠️ THEY LIVE HERE FOR THE SAME REASON THE REASON LISTS DO: the release
+ * dialog is a CLIENT component and cannot import `lib/editor/requests.ts`
+ * (Prisma). Restating the codes as string literals over there is exactly how
+ * the board silently stopped matching its server — the client kept comparing
+ * against the pre-rename `ALREADY_EARNED` for a whole release cycle, which
+ * disabled the ONLY entry into escalate mode with no error anywhere.
+ *
+ * `lib/editor/requests.ts` re-exports this object, so every existing
+ * `import { RELEASE_REFUSAL } from "@/lib/editor/requests"` still resolves.
+ */
+export const RELEASE_REFUSAL = {
+  /** Not a marketplace editor, or switched off. */
+  NOT_ELIGIBLE: "NOT_ELIGIBLE",
+  /** No such request, or out of this editor's scope (deliberately the same). */
+  NOT_FOUND: "NOT_FOUND",
+  /** Someone else is holding it. */
+  NOT_YOURS: "NOT_YOURS",
+  /** It is not CLAIMED — already delivered, cancelled, or back in the pool. */
+  NOT_CLAIMED: "NOT_CLAIMED",
+  /**
+   * ⚠️ The accrual on this job has already been PAID OUT, so it cannot be
+   * forfeited and the job cannot be re-pooled. See the docblock in
+   * `lib/editor/requests.ts`.
+   *
+   * ⚠️ THIS IS NOT THE OLD `ALREADY_EARNED`. That one refused EVERY job
+   * carrying an accrual, which under pay-on-delivery meant "delivered once and
+   * sent back for changes". Under pay-on-claim every claimed job carries an
+   * accrual, so that refusal would have blocked ALL releases. This one fires
+   * only when the money has physically left, which
+   * `EDITOR_PAYOUT_ENABLED`/`EDITOR_PAYOUTS_ENABLED` make unreachable today.
+   */
+  ALREADY_PAID_OUT: "ALREADY_PAID_OUT",
+  /** No reason given, an unknown code, or "OTHER" with no sentence. */
+  BAD_REASON: "BAD_REASON",
+} as const;
+
+export type ReleaseRefusal =
+  (typeof RELEASE_REFUSAL)[keyof typeof RELEASE_REFUSAL];

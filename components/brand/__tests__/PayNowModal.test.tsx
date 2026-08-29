@@ -253,13 +253,18 @@ describe("PayNowModal — G15 reconciling send outcome", () => {
 // control on it: a dead end at the end of a money flow. Wise keeps its CTA,
 // because the Wise connect row is genuinely there.
 //
-// UPDATED (H4): the Wise CTA's href changed from `/brand/settings#integrations`
-// to `/brand/payments#brand-funding-source`. `/brand/settings` is a server
-// redirect to `/settings` and drops the fragment, and no `#integrations` anchor
-// exists anywhere — so the old target was itself a dead end. The Wise connect
-// row is rendered by PaymentIntegrationsCard, which BrandFundingSection mounts
-// on /brand/payments inside `#brand-funding-source`. These assertions now pin
-// the real destination, and still assert PayPal offers no link at all.
+// UPDATED (H4): the Wise CTA was a `<Link href="/brand/settings#integrations">`.
+// `/brand/settings` is a server redirect to `/settings` and drops the fragment,
+// and no `#integrations` anchor exists anywhere — a dead end.
+//
+// UPDATED AGAIN (H4 verify): re-pointing that Link at
+// `/brand/payments#brand-funding-source` did not fix it either, because
+// app/brand/payments/page.tsx is the ONLY place PayNowModal is mounted — the
+// CTA navigated to the page it was already on and left this full-viewport
+// overlay covering the destination. It is now a BUTTON that closes the modal
+// and scrolls to `#brand-funding-source`, so the test drives the click and
+// asserts both halves instead of reading an href string (an href assertion is
+// exactly what let the same dead end survive a fix).
 // ───────────────────────────────────────────────────────────────────────────
 describe("PayNowModal — missing integration has no dead-end CTA", () => {
   const LIVE: PayNowPaymentRecord = {
@@ -291,11 +296,11 @@ describe("PayNowModal — missing integration has no dead-end CTA", () => {
     );
   }
 
-  function renderModal() {
+  function renderModal(onClose: () => void = vi.fn()) {
     render(
       <ToastProvider>
         <ToastWrapper />
-        <PayNowModal payment={LIVE} onClose={vi.fn()} onPaid={vi.fn()} />
+        <PayNowModal payment={LIVE} onClose={onClose} onPaid={vi.fn()} />
       </ToastProvider>,
     );
   }
@@ -317,15 +322,31 @@ describe("PayNowModal — missing integration has no dead-end CTA", () => {
     expect(screen.getByText(/switch their payout method to Wise/i)).toBeInTheDocument();
   });
 
-  it("WISE: keeps its Connect CTA — pointed at the page that really renders the Wise connect row", async () => {
+  it("WISE: its Connect CTA CLOSES the modal and scrolls to the funding card it covers", async () => {
     stubDisconnected("WISE");
-    renderModal();
+    const onClose = vi.fn();
+    // The real anchor, as app/brand/payments/page.tsx renders it around
+    // BrandFundingSection. jsdom has no scrollIntoView, so it is stubbed here.
+    const anchor = document.createElement("div");
+    anchor.id = "brand-funding-source";
+    const scrollIntoView = vi.fn();
+    (anchor as unknown as { scrollIntoView: () => void }).scrollIntoView =
+      scrollIntoView;
+    document.body.appendChild(anchor);
+
+    renderModal(onClose);
 
     expect(await screen.findByText("Wise not connected")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Connect Wise/i })).toBeInTheDocument();
-    expect(
-      document.querySelector('a[href="/brand/payments#brand-funding-source"]'),
-    ).not.toBeNull();
+    const cta = screen.getByRole("button", { name: /Connect Wise/i });
+    // ⛔ NOT A LINK. A link here navigates to the page the modal is mounted on.
+    expect(cta.closest("a")).toBeNull();
+
+    fireEvent.click(cta);
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+
+    anchor.remove();
   });
 });
 

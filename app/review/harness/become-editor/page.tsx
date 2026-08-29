@@ -11,8 +11,12 @@ import { BecomeEditorStates } from "@/e2e/visual/harness-components/BecomeEditor
  *
  * Gated out of production builds (`next build` / `next start` / any Vercel
  * deploy always run with NODE_ENV=production): this route only renders under
- * `next dev`. It renders the REAL component from props — no session, no fetch,
+ * `next dev`. It renders the component from props — no session, no fetch,
  * never a live query, never the (production) database.
+ *
+ * ⛔ AND NOT THE CARD `/become-editor` RENDERS. That page has its own inline
+ * copy (see the ⛔ block in components/editor/BecomeEditorCard.tsx), so what is
+ * photographed here is not what an applicant sees.
  */
 export default function BecomeEditorHarnessPage() {
   if (process.env.NODE_ENV === "production") notFound();

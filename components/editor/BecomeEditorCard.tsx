@@ -55,7 +55,15 @@ import type { EditorApplicationAnswers } from "@/lib/editor/application";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import type { MessageKey } from "@/lib/i18n/catalogue";
 
-/** Mirrors `EditorApplicationState` in app/api/become-editor/route.ts. */
+/**
+ * ⚠️ A SUBSET of `EditorApplicationState` (lib/editor/provisioning.ts:51) — NOT
+ * a mirror, and it is not in app/api/become-editor/route.ts, which is where
+ * this comment used to send people. The real union has FIVE members; the one
+ * missing here is `"rejected"`, which app/become-editor/page.tsx does render.
+ * That is one more way this card and the page an applicant actually sees have
+ * drifted apart (see the ⛔ block above) — not a state to bolt on here, since
+ * nothing but the harnesses renders this component at all.
+ */
 export type ApplicationState = "none" | "pending" | "approved" | "revoked";
 
 /**

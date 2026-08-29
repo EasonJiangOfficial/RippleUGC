@@ -318,7 +318,7 @@ describe("AdminEditorsTab", () => {
     expect(screen.getByText("Active")).toBeTruthy();
   });
 
-  it("adding an editor POSTs {email, globalScope} and refreshes the list", async () => {
+  it("adding an editor POSTs {email, decision: GRANT, globalScope} and refreshes the list", async () => {
     let listed: EditorRow[] = [];
     const { calls } = stubFetch({ listEditors: () => listed });
     render(<AdminEditorsTab />);
@@ -342,7 +342,16 @@ describe("AdminEditorsTab", () => {
     // on the platform should be already included in general for Ripple… Don't
     // limit them"). The toggle now starts ON, so unticking it is the deliberate
     // act. This assertion used to read `false`.
-    expect(post?.body).toEqual({ email: "new@example.com", globalScope: true });
+    //
+    // ⚠️ `decision: "GRANT"` — the route 400s a POST with no decision, on
+    // purpose, so a client that forgets the field can never mint a seat. This
+    // body had no decision at all and was rejected in production while this
+    // assertion stayed green against a stubbed fetch.
+    expect(post?.body).toEqual({
+      email: "new@example.com",
+      decision: "GRANT",
+      globalScope: true,
+    });
   });
 
   it("clicking the scope badge PATCHes the flipped globalScope for that userId", async () => {

@@ -218,11 +218,15 @@ export type ReviewResult =
  * unreadable actor is not an admin.
  *
  * ⚠️ APPROVING IS IDEMPOTENT AND `reviewedAt` MOVES. The seat upsert is safe to
- * repeat; re-approving simply re-stamps who last reviewed. Declining an already
- * approved editor writes `REJECTED` but deliberately does NOT remove their seat
- * — seat removal is org staff management (`/api/brand/team`), and a review
- * decision quietly deleting somebody's access from a different surface is how
- * two systems start disagreeing about who is an editor.
+ * repeat; re-approving simply re-stamps who last reviewed (and never moves the
+ * original `approvedAt`). Declining writes `REJECTED` for someone who was never
+ * approved and `REVOKED` for someone who was — the two are different sentences
+ * to the person reading /become-editor, and `approvedAt` is what tells them
+ * apart. It clears `active`, so the decision reaches the pool gate, but
+ * deliberately does NOT remove their seat — seat removal is org staff
+ * management (`/api/brand/team`), and a review decision quietly deleting
+ * somebody's access from a different surface is how two systems start
+ * disagreeing about who is an editor.
  */
 export async function reviewEditorApplication(input: {
   actorUserId: string;
@@ -248,7 +252,11 @@ export async function reviewEditorApplication(input: {
   // happening — see `notifyApprovedEditor` for why it is read at all.
   const existing = await prisma.editorProfile.findUnique({
     where: { userId: input.targetUserId },
-    select: { id: true, user: { select: { email: true, name: true } } },
+    select: {
+      id: true,
+      approvedAt: true,
+      user: { select: { email: true, name: true } },
+    },
   });
   if (!existing) {
     return { ok: false, status: 404, message: "No application for that user." };
@@ -263,13 +271,29 @@ export async function reviewEditorApplication(input: {
     ? await ensurePlatformEditorSeat(input.targetUserId)
     : null;
 
+  const now = new Date();
   const profile = await prisma.editorProfile.update({
     where: { userId: input.targetUserId },
     data: {
       status: approved
         ? EDITOR_PROFILE_STATUS.APPROVED
-        : EDITOR_PROFILE_STATUS.REJECTED,
-      reviewedAt: new Date(),
+        : existing.approvedAt
+          ? EDITOR_PROFILE_STATUS.REVOKED
+          : EDITOR_PROFILE_STATUS.REJECTED,
+      // ⚠️ THE GATE COLUMNS, NOT JUST `status`. Every surface that decides
+      // whether an approved editor can actually DO anything reads `approvedAt`
+      // and `active` — lib/editor/scope.ts, lib/editor/course-access.ts,
+      // app/editor/roadmap/page.tsx, app/editor/course/page.tsx. Stamping only
+      // `status` produced an editor who had been told they were in (by the
+      // email sent below) and could open nothing the email links to.
+      //
+      // The FIRST approval instant is the audit fact and is never overwritten,
+      // matching `provisionMarketplaceEditor`. A decline leaves it alone, so
+      // (approvedAt, active) still distinguishes a rejected applicant from a
+      // revoked editor.
+      approvedAt: approved ? (existing.approvedAt ?? now) : undefined,
+      active: approved,
+      reviewedAt: now,
       reviewedByUserId: input.actorUserId,
       reviewNote: input.note?.trim() || null,
     },
@@ -708,11 +732,19 @@ export async function provisionMarketplaceEditor(input: {
       globalScope,
       active: true,
       approvedAt: now,
+      // ⚠️ BOTH MODELS, ONE WRITE. `approvedAt` is what the editor GATES read
+      // (lib/editor/scope.ts, course-access.ts, the roadmap page); `status` is
+      // what the APPLICANT's own /become-editor screen reads and what
+      // `completeEditorOnboarding` requires. Stamping only one produced an
+      // editor who was let into the pool and still told "under review" — or
+      // approved and locked out of the onboarding the approval email links to.
+      status: EDITOR_PROFILE_STATUS.APPROVED,
       grantedByUserId: input.actorUserId,
     },
     update: {
       globalScope,
       active: true,
+      status: EDITOR_PROFILE_STATUS.APPROVED,
       // The FIRST approval is the audit fact and is never overwritten; a
       // re-grant of someone already approved leaves it where it is. A REVOKED
       // editor being re-admitted keeps their original date too — `active` is
@@ -762,7 +794,7 @@ export async function revokeMarketplaceEditor(input: {
 
   const existing = await prisma.editorProfile.findUnique({
     where: { userId: input.targetUserId },
-    select: { id: true },
+    select: { id: true, approvedAt: true },
   });
   if (!existing) {
     return {
@@ -775,7 +807,18 @@ export async function revokeMarketplaceEditor(input: {
 
   const profile = await prisma.editorProfile.update({
     where: { userId: input.targetUserId },
-    data: { active: false, grantedByUserId: input.actorUserId },
+    data: {
+      active: false,
+      // ⚠️ REVOKED AND REJECTED ARE NOT THE SAME SENTENCE, and `approvedAt`
+      // already tells them apart — the schema's own table: (set, false) =
+      // revoked, (null, false) = rejected. Turning off `active` without moving
+      // `status` left a revoked editor reading "approved" on /become-editor,
+      // which is the exact lie the two-column design exists to prevent.
+      status: existing.approvedAt
+        ? EDITOR_PROFILE_STATUS.REVOKED
+        : EDITOR_PROFILE_STATUS.REJECTED,
+      grantedByUserId: input.actorUserId,
+    },
     select: { id: true, globalScope: true },
   });
 
