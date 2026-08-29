@@ -14,6 +14,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import { getPublicUrl } from "@/lib/storage";
 import { normalizeSlug } from "@/lib/portfolio/slug";
+import { isPortfolioBrandLogoPath } from "@/lib/portfolio/asset-paths";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const createSchema = z.object({
@@ -58,6 +59,18 @@ async function postHandler(req: NextRequest) {
     );
   }
   const data = parsed.data;
+
+  // `logoPath` is a client-supplied string that lands in a column
+  // `getPublicUrl` later publishes (see the GET above). Unvalidated, it named
+  // ANY key in the shared bucket — this route and its PATCH were both doors
+  // onto `PortfolioBrand.logoPath` with no lock, while the newer twin at
+  // app/api/admin/portfolio-builder/brands/route.ts checked its POST. Admin
+  // -gated is not a substitute for validated: the guard is about what the key
+  // may NAME, not who is asking.
+  if (!isPortfolioBrandLogoPath(data.logoPath)) {
+    return NextResponse.json({ error: "Invalid logo path" }, { status: 400 });
+  }
+
   const slug = normalizeSlug(data.name) || `brand-${Date.now()}`;
 
   const existing = await prisma.portfolioBrand.findFirst({
@@ -100,6 +113,11 @@ async function patchHandler(req: NextRequest) {
     );
   }
   const { id, ...rest } = parsed.data;
+
+  // Same check as POST — the update path is a writer too.
+  if (rest.logoPath !== undefined && !isPortfolioBrandLogoPath(rest.logoPath)) {
+    return NextResponse.json({ error: "Invalid logo path" }, { status: 400 });
+  }
 
   const exists = await prisma.portfolioBrand.findUnique({
     where: { id },

@@ -24,6 +24,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import { getPublicUrl, headObject } from "@/lib/storage";
 import { normalizeSlug } from "@/lib/portfolio/slug";
+import { isPortfolioBrandLogoPath } from "@/lib/portfolio/asset-paths";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 /**
@@ -40,7 +41,6 @@ const LOGO_ALLOWED_MIME = new Set([
   "image/svg+xml",
 ]);
 const LOGO_MAX_SIZE = 5 * 1024 * 1024; // 5 MB
-const LOGO_PATH_PREFIX = "portfolio-assets/brand-logos/";
 
 const SOURCES: PortfolioBrandSource[] = ["ADMIN", "USER_SUBMITTED"];
 const STATUSES: PortfolioBrandStatus[] = ["PENDING", "APPROVED", "REJECTED"];
@@ -116,7 +116,14 @@ async function postHandler(req: NextRequest) {
   // this admin's own upload-url call could have minted is accepted, and only
   // after `headObject` confirms real bytes exist there within the allowlisted
   // type/size — never the request body's (absent) claims about them.
-  if (!data.logoPath.startsWith(LOGO_PATH_PREFIX)) {
+  //
+  // UPGRADED from a bare `startsWith("portfolio-assets/brand-logos/")` to the
+  // full shape check. A bare prefix test is satisfied by
+  // `portfolio-assets/brand-logos/../../<someone-elses-prefix>/x`, which S3
+  // stores literally but which any normalising hop can collapse back out of the
+  // prefix. `isPortfolioBrandLogoPath` pins the remainder to exactly
+  // `<cuid2>.<ext>`, so nothing survives to climb with.
+  if (!isPortfolioBrandLogoPath(data.logoPath)) {
     return NextResponse.json({ error: "Invalid logo path" }, { status: 400 });
   }
   const head = await headObject(data.logoPath);
@@ -232,6 +239,18 @@ async function patchHandler(req: NextRequest) {
   }
 
   // ── Standard update / moderation path. ──
+  //
+  // THE SAME CHECK THE POST HANDLER MAKES. This was the second door onto
+  // `logoPath` and it had no lock at all: POST validated the key and PATCH
+  // wrote whatever it was sent, so the guard above bought nothing — an admin
+  // could create a brand with a legitimate logo and then PATCH the column to
+  // any key in the shared bucket, which `getPublicUrl` then publishes on the
+  // portfolio site. Every writer of a storage key must validate; see
+  // `__tests__/security/storage-key-writers-guard.test.ts`.
+  if (rest.logoPath !== undefined && !isPortfolioBrandLogoPath(rest.logoPath)) {
+    return NextResponse.json({ error: "Invalid logo path" }, { status: 400 });
+  }
+
   const updated = await prisma.portfolioBrand.update({
     where: { id },
     data: {
