@@ -29,6 +29,7 @@ import {
   findCrossOrgConfinedSeat,
   findCrossOrgConfinedSeatTx,
   isConfinedStaffRole,
+  preserveCreatorAccess,
   CONFINED_STAFF_ROLES,
   CROSS_ORG_STAFF_ERROR,
 } from "@/lib/team/seat-conflict";
@@ -197,5 +198,91 @@ describe("findCrossOrgConfinedSeatTx (in-transaction variant)", () => {
       },
       select: { role: true },
     });
+  });
+});
+
+/**
+ * H9 — an existing creator who takes a staff seat must NOT lose their account.
+ *
+ * middleware.ts confines a VA/editor seat to /va|/editor unless
+ * `isCreatorEnabled` is set, so the flag written HERE is the only thing keeping
+ * an ordinary creator's dashboard, posts, campaigns, finances, billing and
+ * settings reachable after an org adds them by email. The account-role scoping
+ * is equally load-bearing in the other direction: flipping the flag for a BRAND
+ * owner would hand them creator capability they never opted into
+ * (lib/creator/capability.ts).
+ *
+ * Takes an explicit client, so these use a local spy pair rather than the
+ * module's mocked singleton.
+ */
+describe("preserveCreatorAccess — H9 staff-seat creator preservation", () => {
+  function fakeClient(
+    user: { role: string; isCreatorEnabled: boolean } | null,
+  ) {
+    const findUnique = vi.fn(async () => user);
+    const update = vi.fn(async () => ({}));
+    const client = { user: { findUnique, update } };
+    return {
+      findUnique,
+      update,
+      client: client as unknown as Parameters<typeof preserveCreatorAccess>[0],
+    };
+  }
+
+  const creator = { role: "CREATOR", isCreatorEnabled: false };
+
+  it.each(CONFINED_STAFF_ROLES)(
+    "sets isCreatorEnabled when a CREATOR takes a %s seat",
+    async (role) => {
+      // ── Self-mutation sentinel: drop the update and this MUST fail. ──
+      const { update, client } = fakeClient(creator);
+      await preserveCreatorAccess(client, USER, role);
+      expect(update).toHaveBeenCalledWith({
+        where: { id: USER },
+        data: { isCreatorEnabled: true },
+      });
+    },
+  );
+
+  it("does NOTHING for a MANAGER seat — managers are not workspace-confined", async () => {
+    const { findUnique, update, client } = fakeClient(creator);
+    await preserveCreatorAccess(client, USER, "MANAGER");
+    expect(findUnique).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("does NOT flip the flag for a BRAND org owner (that flag is their creator OPT-IN)", async () => {
+    const { update, client } = fakeClient({
+      role: "BRAND",
+      isCreatorEnabled: false,
+    });
+    await preserveCreatorAccess(client, USER, "EDITOR");
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("does NOT flip the flag for a dedicated VA account (never creator-capable)", async () => {
+    const { update, client } = fakeClient({
+      role: "VA",
+      isCreatorEnabled: false,
+    });
+    await preserveCreatorAccess(client, USER, "VA");
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("is idempotent — no write when the flag is already set", async () => {
+    const { update, client } = fakeClient({
+      role: "CREATOR",
+      isCreatorEnabled: true,
+    });
+    await preserveCreatorAccess(client, USER, "EDITOR");
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("no-ops (does not throw) when the user row has vanished", async () => {
+    const { update, client } = fakeClient(null);
+    await expect(
+      preserveCreatorAccess(client, USER, "EDITOR"),
+    ).resolves.toBeUndefined();
+    expect(update).not.toHaveBeenCalled();
   });
 });

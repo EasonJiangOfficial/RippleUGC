@@ -17,6 +17,7 @@ import type { TeamMemberSummary } from "@/lib/team/provision";
 import {
   findCrossOrgConfinedSeat,
   isConfinedStaffRole,
+  preserveCreatorAccess,
 } from "@/lib/team/seat-conflict";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 
@@ -260,6 +261,13 @@ export async function changeTeamRole(
   // still attributed to them, and the work still gets done. Deleting them would
   // now be silent loss of the ORG's data because one person's role changed.
   const updated = await applyRoleUpdate(prisma, orgId, memberId, role);
+
+  // PROMOTING into a confined seat traps an existing CREATOR behind the
+  // middleware /va|/editor confinement exactly as the invite door does — this
+  // is the third minting path and runs the same preservation. Demotions
+  // (MANAGER/OWNER targets) are not confined, so this is a no-op for them; the
+  // flag is deliberately never un-set, since it only ADDS creator surfaces.
+  await preserveCreatorAccess(prisma, member.userId, role);
 
   return {
     status: "updated",

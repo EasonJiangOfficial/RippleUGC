@@ -10,7 +10,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const mocks = vi.hoisted(() => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const prisma: any = {
-    user: { findUnique: vi.fn() },
+    // `user.update` backs the H9 creator-access preservation on the role-change
+    // door (preserveCreatorAccess in lib/team/seat-conflict.ts).
+    user: { findUnique: vi.fn(), update: vi.fn() },
     brandTeamMember: {
       findUnique: vi.fn(),
       findFirst: vi.fn(),
@@ -266,6 +268,62 @@ describe("changeTeamRole", () => {
     expect(result.status).toBe("updated");
     expect(mocks.prisma.brandTeamMember.findFirst).not.toHaveBeenCalled();
     expect(mocks.prisma.brandTeamMember.update).toHaveBeenCalledTimes(1);
+  });
+
+  // H9 — the THIRD minting path. Promoting a member into a confined seat traps
+  // an existing creator behind the middleware /va|/editor confinement exactly
+  // as the invite door does, so it runs the same preservation.
+  it.each(["EDITOR", "HEAD_EDITOR", "VA"] as const)(
+    "keeps an existing creator's own account reachable when promoted to %s",
+    async (role) => {
+      // ── Self-mutation sentinel: drop preserveCreatorAccess and this fails. ──
+      mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+        brandId: ORG_ID,
+        userId: "u-2",
+        role: "MANAGER",
+      });
+      mocks.prisma.brandTeamMember.findFirst.mockResolvedValue(null);
+      mocks.prisma.brandTeamMember.update.mockResolvedValue({
+        id: "m-2",
+        userId: "u-2",
+        role,
+        user: { name: "Staff", email: "s@example.com", image: null },
+      });
+      mocks.prisma.user.findUnique.mockResolvedValue({
+        role: "CREATOR",
+        isCreatorEnabled: false,
+      });
+
+      const result = await changeTeamRole(ORG_ID, "m-2", role);
+
+      expect(result.status).toBe("updated");
+      expect(mocks.prisma.user.update).toHaveBeenCalledWith({
+        where: { id: "u-2" },
+        data: { isCreatorEnabled: true },
+      });
+    },
+  );
+
+  it("does NOT touch the flag when demoting to MANAGER (not workspace-confined)", async () => {
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue({
+      brandId: ORG_ID,
+      userId: "u-2",
+      role: "EDITOR",
+    });
+    mocks.prisma.brandTeamMember.update.mockResolvedValue({
+      id: "m-2",
+      userId: "u-2",
+      role: "MANAGER",
+      user: { name: "Staff", email: "s@example.com", image: null },
+    });
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      role: "CREATOR",
+      isCreatorEnabled: false,
+    });
+
+    await changeTeamRole(ORG_ID, "m-2", "MANAGER");
+
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
   });
 
   it("disables creator-alert emails when assigned EDITOR", async () => {

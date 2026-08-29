@@ -19,7 +19,11 @@ import { Prisma } from "@prisma/client";
 
 const mocks = vi.hoisted(() => ({
   prisma: {
-    user: { findUnique: vi.fn() },
+    // `user.update` backs the H9 creator-access preservation
+    // (preserveCreatorAccess in lib/team/seat-conflict.ts). Unmocked reads
+    // return undefined → no CREATOR row → no write, so the MANAGER paths are
+    // unchanged.
+    user: { findUnique: vi.fn(), update: vi.fn() },
     brandTeamMember: {
       findUnique: vi.fn(),
       // findFirst backs the cross-org confined-seat guard
@@ -645,5 +649,69 @@ describe("attachTeamMemberTx — in-tx seat attach (round-3 MED-LOW: seat-role g
         role: "VA",
       }),
     ).rejects.toMatchObject({ code: "P2002" });
+  });
+});
+
+/**
+ * H9 — inviting an EXISTING creator onto a confined staff seat must not lock
+ * them out of their own account. middleware.ts pins a VA/editor seat to
+ * /va|/editor unless `isCreatorEnabled` is set, and the victim has no
+ * self-serve exit (enable-creator 403s them, and nobody can drop their own
+ * seat). See preserveCreatorAccess in lib/team/seat-conflict.ts.
+ */
+describe("inviteTeamMember — H9: a staff seat must not swallow a creator account", () => {
+  /** An existing CREATOR (flag off) with no seat in THIS org. */
+  function wireExistingCreator(role = "CREATOR", isCreatorEnabled = false) {
+    // Call 1 = the invitee lookup; call 2 = preserveCreatorAccess's read.
+    mocks.prisma.user.findUnique
+      .mockResolvedValueOnce({
+        id: "u-creator",
+        name: "Casey Creator",
+        email: "coach@example.com",
+        image: null,
+      })
+      .mockResolvedValueOnce({ role, isCreatorEnabled });
+    mocks.prisma.brandTeamMember.findUnique.mockResolvedValue(null);
+    mocks.prisma.brandTeamMember.findFirst.mockResolvedValue(null);
+    mocks.prisma.brandTeamMember.create.mockResolvedValue({
+      id: "m-created",
+      userId: "u-creator",
+      role: "EDITOR",
+      user: { name: "Casey Creator", email: "coach@example.com", image: null },
+    });
+    mocks.sendTeamAddedEmail.mockResolvedValue(undefined);
+  }
+
+  it.each(["EDITOR", "HEAD_EDITOR", "VA"] as const)(
+    "keeps every creator surface reachable when adding them as %s",
+    async (role) => {
+      // ── Self-mutation sentinel: drop preserveCreatorAccess and this fails. ──
+      wireExistingCreator();
+
+      const result = await inviteTeamMember(baseParams({ role }));
+
+      expect(result.status).toBe("added");
+      expect(mocks.prisma.user.update).toHaveBeenCalledWith({
+        where: { id: "u-creator" },
+        data: { isCreatorEnabled: true },
+      });
+    },
+  );
+
+  it("does NOT touch the flag for a MANAGER invite (managers are not confined)", async () => {
+    wireExistingCreator();
+
+    const result = await inviteTeamMember(baseParams({ role: "MANAGER" }));
+
+    expect(result.status).toBe("added");
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("does NOT grant creator capability to a BRAND org owner taking an EDITOR seat", async () => {
+    wireExistingCreator("BRAND");
+
+    await inviteTeamMember(baseParams({ role: "EDITOR" }));
+
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
   });
 });
