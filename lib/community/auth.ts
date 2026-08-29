@@ -21,7 +21,7 @@ import { COMMUNITY_ORG_TYPE } from "@/lib/community/gating";
 import { canManageTeamInvites } from "@/lib/team/invite-link-http";
 import { STAFF_TEAM_ROLE } from "@/lib/org/staff-content-access";
 import { requireAdmin } from "@/lib/admin-auth";
-import { getOrCreatePlatformOrg } from "@/lib/platform-org";
+import { getOrCreatePlatformOrg, isPlatformOrgId } from "@/lib/platform-org";
 import { ADMIN_PLATFORM_SCOPE_HEADER } from "@/lib/community/admin-platform-scope";
 
 type TeamRole = "OWNER" | "MANAGER";
@@ -258,6 +258,9 @@ export interface OrgLeaderOptions {
    * `requireOrgLeader` route (roadmap, editor-productivity) at the server layer
    * and left the edge allowlist as the only thing closing them — one layer of
    * defense where the code claimed two.
+   *
+   * NEVER resolves the Ripple platform org, whatever seats the caller holds —
+   * see the guard in {@link requireOrgLeader}.
    */
   allowStaff?: boolean;
 }
@@ -292,10 +295,9 @@ export async function requireOrgLeader({
   // allowlisted content routes only — and only after that guard has already
   // declined. A 401 (no session at all) is returned untouched; only a 403 is
   // retried as staff. See lib/org/staff-content-access.ts.
-  const org =
-    allowStaff && authority.error && authority.error.status === 403
-      ? await requireOrgStaffSession()
-      : authority;
+  const viaStaffFallback =
+    allowStaff && !!authority.error && authority.error.status === 403;
+  const org = viaStaffFallback ? await requireOrgStaffSession() : authority;
   if (org.error) {
     // PLATFORM ADMIN → THE RIPPLE ORG (owner, 2026-08-14: the editor-training
     // course). A platform admin owns no org and holds no team seat, so
@@ -321,6 +323,39 @@ export async function requireOrgLeader({
     const asPlatformAdmin = await resolvePlatformOrgForAdmin();
     if (asPlatformAdmin) return asPlatformAdmin;
     return orgLeaderError(org.error);
+  }
+
+  // ─── The staff fallback may NEVER resolve the RIPPLE PLATFORM ORG ─────────
+  // `requireOrgStaffSession` picks the OLDEST confined seat with no org
+  // predicate, and `ensurePlatformEditorSeat` (lib/editor/provisioning.ts)
+  // mints a `BrandTeamMember{brandId: <platform org>, role: EDITOR}` for EVERY
+  // self-serve editor the moment an admin approves them. For a pool-only
+  // editor that is their only — therefore oldest — seat, so the fallback above
+  // handed them `orgId === <platform org>` and, with it, author+DELETE
+  // authority over Ripple's OWN content on all of `STAFF_ORG_CONTENT_API_PREFIXES`
+  // (Resources, Courses, Recorded calls) — the training material they are
+  // seated to WATCH. Every pool editor resolves the same shared org, so it was
+  // also editor-to-editor cross-write inside one tenant.
+  //
+  // The 2026-08-19 directive was "the org that EMPLOYS them"; the platform pool
+  // employs nobody's content. Scoped to the fallback ONLY: a genuine OWNER /
+  // MANAGER authority seat on the platform org (how admins author the training
+  // course) is untouched, because that path never reaches here.
+  //
+  // Reuses `isPlatformOrgId` — the one predicate the VA/editor assignment paths
+  // already ask this question with. Do not re-implement it as an
+  // `isPlatformOrg` column read.
+  //
+  // KNOWN GAP (not a hole): a staffer who holds BOTH a platform seat and a real
+  // org seat is denied here rather than resolved to the real org, because
+  // `requireOrgStaffSession` has no non-platform seat preference (the one
+  // lib/editor/auth.ts implements at `realOrgSeat`). Closing that belongs in
+  // lib/brand-auth.ts; denying is the fail-closed half and is what today's
+  // behaviour (silently acting on the platform org) should have been.
+  if (viaStaffFallback && (await isPlatformOrgId(prisma, org.brandId))) {
+    return orgLeaderError(
+      NextResponse.json({ error: "Forbidden" }, { status: 403 }),
+    );
   }
 
   const row = await prisma.user.findUnique({

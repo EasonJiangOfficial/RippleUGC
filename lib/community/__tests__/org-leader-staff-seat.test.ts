@@ -179,3 +179,96 @@ describe("the widening is CONTENT ONLY", () => {
     });
   }
 });
+
+/**
+ * ═══ THE PLATFORM-ORG ESCALATION ═══════════════════════════════════════════
+ *
+ * `ensurePlatformEditorSeat` (lib/editor/provisioning.ts) mints an EDITOR seat
+ * in the RIPPLE PLATFORM ORG for every self-serve editor an admin approves.
+ * `requireOrgStaffSession` takes the OLDEST confined seat with NO org
+ * predicate, so for a pool-only editor that seat IS the platform org — and the
+ * staff fallback then handed them author + DELETE authority over Ripple's own
+ * Resources / Courses / Recorded calls (the training material their seat only
+ * entitles them to WATCH), across all of `STAFF_ORG_CONTENT_API_PREFIXES`.
+ * Every pool editor resolves the SAME org, so it was cross-write between
+ * editors inside one shared tenant too.
+ *
+ * These fail against the unguarded fallback: it returned `error: null` with
+ * `orgId === PLATFORM_ORG_ID`, which is exactly what every one of those route
+ * handlers scopes its writes to.
+ */
+const PLATFORM_ORG_ID = "ripple-platform-org";
+
+/** The org row lookup answers per-id, so platform and real orgs coexist. */
+function seedOrgRows() {
+  mockUserFindUnique.mockImplementation(
+    ({ where }: { where: { id: string } }) =>
+      Promise.resolve(
+        where.id === PLATFORM_ORG_ID
+          ? {
+              isPlatformOrg: true,
+              orgType: "BRAND",
+              brandName: "Ripple",
+              roadmapEnabled: true,
+            }
+          : {
+              isPlatformOrg: false,
+              orgType: "COMMUNITY",
+              brandName: "Local Community",
+              roadmapEnabled: true,
+            },
+      ),
+  );
+}
+
+describe("the staff fallback never resolves the Ripple platform org", () => {
+  beforeEach(seedOrgRows);
+
+  for (const role of ["VA", "EDITOR", "HEAD_EDITOR"] as const) {
+    it(`403s a pool-only ${role} seat instead of handing it the platform org`, async () => {
+      seed([{ brandId: PLATFORM_ORG_ID, role }]);
+      const res = await requireOrgLeader({ allowStaff: true });
+      expect(res.error?.status).toBe(403);
+      // The load-bearing half: no route may scope a write to the platform org.
+      expect(res.orgId).toBeNull();
+      expect(res.teamRole).toBeNull();
+    });
+  }
+
+  it("403s an approved pool editor whose platform seat is the OLDEST of several", async () => {
+    // `requireOrgStaffSession` orders by invitedAt asc, so the seat minted at
+    // approval wins — holding a real org seat too does not rescue them.
+    seed([
+      { brandId: PLATFORM_ORG_ID, role: "EDITOR" },
+      { brandId: ORG_ID, role: "EDITOR" },
+    ]);
+    const res = await requireOrgLeader({ allowStaff: true });
+    expect(res.error?.status).toBe(403);
+    expect(res.orgId).toBeNull();
+  });
+
+  it("still resolves a staff seat in a REAL employing org", async () => {
+    seed([{ brandId: ORG_ID, role: "EDITOR" }]);
+    const res = await requireOrgLeader({ allowStaff: true });
+    expect(res.error).toBeNull();
+    expect(res.orgId).toBe(ORG_ID);
+    expect(res.teamRole).toBe("STAFF");
+  });
+
+  it("does NOT block a real authority seat on the platform org (admins author there)", async () => {
+    // The guard is scoped to the staff FALLBACK: `requireOrgSession` succeeds
+    // for an OWNER/MANAGER, so that path never reaches the platform check.
+    seed([{ brandId: PLATFORM_ORG_ID, role: "MANAGER" }]);
+    const res = await requireOrgLeader({ allowStaff: true });
+    expect(res.error).toBeNull();
+    expect(res.orgId).toBe(PLATFORM_ORG_ID);
+    expect(res.teamRole).toBe("MANAGER");
+  });
+
+  it("requireOrgManager still 403s a platform pool editor", async () => {
+    seed([{ brandId: PLATFORM_ORG_ID, role: "EDITOR" }]);
+    const res = await requireOrgManager();
+    expect(res.error?.status).toBe(403);
+    expect(res.orgId).toBeNull();
+  });
+});
