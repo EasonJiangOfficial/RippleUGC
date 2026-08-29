@@ -246,6 +246,18 @@ export const workspace = {
   "onboarding.page.acknowledged": "You have read this.",
   "onboarding.page.acknowledge": "I have read this",
   "onboarding.page.error": "Something went wrong. Try again.",
+  // ─── PUT THE PAGE AWAY / BRING IT BACK (owner, 2026-08-29) ──────────────
+  // *"After the editor completes the onboarding they should be able to dismiss
+  // the page and it should disappear"*. `onboarding.title` doubles as the NAV
+  // ROW label (app/editor/layout.tsx) and the Settings card heading — one word,
+  // one key, so the two can never disagree.
+  "onboarding.title": "Onboarding",
+  "onboarding.putAway.body":
+    "Every step is done. Put this page away when you are finished with it. You can bring it back in Settings.",
+  "onboarding.putAway.action": "Put onboarding away",
+  "onboarding.bringBack.body":
+    "You put onboarding away. Bring it back to check your setup.",
+  "onboarding.bringBack.action": "Bring back",
 
   // ─── ONE CREATOR'S PLANNER (app/editor/[creatorId]/page.tsx) ────────────
   "creator.error.notAssigned": "This student isn't assigned to you.",

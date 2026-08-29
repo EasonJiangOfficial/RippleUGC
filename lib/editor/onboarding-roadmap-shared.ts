@@ -139,6 +139,44 @@ export interface EditorOnboardingRoadmap {
   paypalEmailMasked: string | null;
   usPerson: boolean | null;
   hasTaxForm: boolean;
+  /**
+   * PRESENTATION ONLY, and attached AFTER the build — see `editorOnboardingPutAway`.
+   *
+   * Optional because `buildEditorOnboardingRoadmap` never produces it: the pure
+   * builder cannot see a database. Exactly one place hangs it on,
+   * `GET /api/editor/onboarding`, which is why the claim gate
+   * (`claimEditRequest` → `getEditorOnboardingRoadmap`) is structurally unable
+   * to read it.
+   */
+  display?: EditorOnboardingDisplay;
+}
+
+/**
+ * The editor's DISPLAY preferences for the onboarding page, as booleans for the
+ * client (the column is `EditorProfile.onboardingDismissedAt`; the exact instant
+ * is of no interest to any surface, only whether it is set).
+ */
+export interface EditorOnboardingDisplay {
+  /** The editor put the page away. REVERSIBLE — editor Settings brings it back. */
+  readonly dismissed: boolean;
+}
+
+/**
+ * Should the onboarding page and its nav row be HIDDEN for this editor?
+ *
+ * The single predicate every surface asks, mirroring `creatorRoadmapPutAway`
+ * (lib/creator/onboarding-roadmap-shared.ts) deliberately so the two cannot
+ * drift. Absent `display` fails OPEN to visible.
+ *
+ * ⚠️ "Hidden" is the whole meaning. It says nothing about whether onboarding is
+ * finished — ask `isEditorOnboardingComplete` for that, which reads only the
+ * live predicates. ⛔ DO NOT use this one to gate a claim, a withdrawal, the
+ * `app/editor/layout.tsx` workspace lock, or any other requirement.
+ */
+export function editorOnboardingPutAway(
+  roadmap: Pick<EditorOnboardingRoadmap, "display"> | null | undefined,
+): boolean {
+  return roadmap?.display?.dismissed === true;
 }
 
 export interface EditorOnboardingSignals {

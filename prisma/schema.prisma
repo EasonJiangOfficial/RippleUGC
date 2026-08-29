@@ -7674,6 +7674,24 @@ model EditorProfile {
   reviewNote            String?   @db.Text
   onboardingCompletedAt DateTime?
 
+  /// ─── THE ONBOARDING PAGE'S DISPLAY STAMP (/editor/onboarding) ───────────
+  /// WHEN the editor put the onboarding page away. NULL = show it.
+  ///
+  /// ⛔ IT IS NOT A COMPLETION FLAG AND MAY NEVER BECOME ONE. `onboardingCompletedAt`
+  /// directly above stays the truth for "the brief was acknowledged", and the
+  /// roadmap's three steps (Discord / PayPal / tax) stay LIVE PREDICATES —
+  /// see `buildEditorOnboardingRoadmap`. This column is read AFTER that build,
+  /// in `GET /api/editor/onboarding` only, and hung on the finished object as
+  /// `display.dismissed`. It cannot reach `pct`, `done`, `total`, `trail`,
+  /// `nextStep` or `complete`, so it can never let an editor claim a job,
+  /// withdraw money, or clear any requirement. It only decides whether the
+  /// page and its nav row are SHOWN.
+  ///
+  /// REVERSIBLE, exactly like `User.roadmapDismissedAt` which this mirrors:
+  /// editor Settings offers "Bring back", which clears this to NULL. A one-way
+  /// door on a page that reports real setup state is a support ticket.
+  onboardingDismissedAt DateTime?
+
   /// The global-pool fan-out read: every ACTIVE editor with global scope.
 
   @@index([status, appliedAt])

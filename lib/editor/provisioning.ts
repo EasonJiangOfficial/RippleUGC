@@ -442,6 +442,44 @@ export async function completeEditorOnboarding(
 }
 
 /**
+ * PUT THE ONBOARDING PAGE AWAY, OR BRING IT BACK. Display only.
+ *
+ * Owner, 2026-08-29: *"After the editor completes the onboarding they should be
+ * able to dismiss the page and it should disappear"*.
+ *
+ * ⛔ IT WRITES `onboardingDismissedAt` AND NOTHING ELSE, DELIBERATELY. This is
+ * not a general-purpose profile updater and must never grow into one: this
+ * module is the SINGLE WRITER of `EditorProfile` precisely so "can this make
+ * somebody an editor?" is answerable by reading one file, and that invariant is
+ * pinned by `editor-profile-single-writer.test.ts` and
+ * `admin-only-provisioning.test.ts`. A narrow, purpose-named function is how a
+ * display preference gets persisted without opening that boundary.
+ *
+ * ⚠️ NOT A COMPLETION FLAG. `onboardingCompletedAt` (directly above) stays the
+ * truth for the acknowledged brief, and the roadmap's Discord / PayPal / tax
+ * steps stay live predicates. Setting this changes NOTHING an editor may do.
+ *
+ * ⚠️ THE COUNT IS READ. An editor seated the old way has no `EditorProfile`
+ * row at all, so 0 matched rows is a legitimate answer and is reported as
+ * `false` rather than thrown — the caller answers 200 either way, because there
+ * is nothing to hide for somebody with no profile. What is NOT acceptable is
+ * ignoring the count entirely, which is how this repo has twice shipped a write
+ * that silently did nothing.
+ *
+ * @returns true when a row was actually stamped.
+ */
+export async function setEditorOnboardingDismissed(
+  userId: string,
+  dismissed: boolean,
+): Promise<boolean> {
+  const { count } = await prisma.editorProfile.updateMany({
+    where: { userId },
+    data: { onboardingDismissedAt: dismissed ? new Date() : null },
+  });
+  return count > 0;
+}
+
+/**
  * EVERY editor reaches the whole Ripple pool. Owner, verbatim: *"All the editors
  * on the platform should be already included in general for Ripple"* and *"Don't
  * limit them."*

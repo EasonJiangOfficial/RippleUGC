@@ -35,6 +35,7 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Map as MapIcon, CheckCircle2 } from "lucide-react";
+import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/shadcn/card";
 import { DiscordLinkCallbackNotice } from "@/components/settings/DiscordConnectionCard";
 import {
@@ -49,6 +50,7 @@ import { AutoEditGateNoticeBody } from "@/components/discord/AutoEditGateNotice"
 import { EditorPayoutDestinationCard } from "./EditorPayoutDestinationCard";
 import { EditorTaxFormCard, type EditorTaxFormStatusDto } from "./EditorTaxFormCard";
 import { useEditorOnboardingRoadmap } from "./useEditorOnboardingRoadmap";
+import { editorOnboardingPutAway } from "@/lib/editor/onboarding-roadmap-shared";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 /** The subset of `EditorWithdrawalSummaryDto` this page's cards need. Not the
@@ -65,6 +67,33 @@ export function EditorOnboardingView() {
   const [payout, setPayout] = useState<EditorPayoutSummaryForOnboarding | null>(null);
   const [tax, setTax] = useState<EditorTaxFormStatusDto | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
+  const [putawayBusy, setPutawayBusy] = useState(false);
+  const putawayRouter = useRouter();
+
+  /**
+   * Put the page away, then leave it. `/editor/dashboard` and not a farewell
+   * card: owner, on being shown exactly that on the creator side — *"after
+   * onboaridng is put away the onboarding page sho8uld no longer show up"*.
+   * Best effort, like the creator's `patchRoadmapDisplay`: this is chrome, and
+   * a failed write costs a repeated press, never a wrong answer about setup.
+   */
+  const putAway = useCallback(async () => {
+    setPutawayBusy(true);
+    try {
+      const res = await fetch("/api/editor/onboarding", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dismissed: true }),
+      });
+      if (res.ok) {
+        putawayRouter.replace("/editor/dashboard");
+        return;
+      }
+    } catch {
+      // fall through — the button simply re-enables
+    }
+    setPutawayBusy(false);
+  }, [putawayRouter]);
 
   // Same monotonic-token unmount guard as EditorEarningsView.tsx — see that
   // file's docblock for why a plain boolean flag is the wrong fix here.
@@ -180,7 +209,7 @@ export function EditorOnboardingView() {
           Discord account already claimed by another Ripple user ALL read as
           the same flat "connect your Discord account". Creators have had the
           specific sentence since link-status.ts shipped; this gives the
-          editor the identical nine-status copy from the identical source.
+          editor the identical eleven-status copy from the identical source.
 
           It sits OUTSIDE the Discord step card on purpose: the card is not
           rendered when the step is skipped, and an outcome the editor just
@@ -219,6 +248,39 @@ export function EditorOnboardingView() {
           <p className="mt-4 text-body-sm text-themed-muted">
             {t("onboarding.checklist.incomplete")}
           </p>
+        )}
+
+        {/* ═══ PUT THE PAGE AWAY ════════════════════════════════════════════
+            Owner, 2026-08-29: *"After the editor completes the onboarding they
+            should be able to dismiss the page and it should disappear"*.
+
+            ⚠️ ONLY ONCE THE CHECKLIST IS GENUINELY COMPLETE. `roadmap.complete`
+            is the LIVE predicate (`isEditorOnboardingComplete`), never the
+            stamp this button writes — offering "put it away" to an editor who
+            still cannot claim a job would hide the one screen that tells them
+            why.
+
+            ⛔ AND IT GATES NOTHING. The PATCH writes one nullable timestamp
+            that `GET /api/editor/onboarding` hangs on as `display.dismissed`
+            AFTER the build; claiming, withdrawing and the workspace lock all
+            read the roadmap through `getEditorOnboardingRoadmap`, which never
+            sees the column. See that route's docblock. */}
+        {roadmap.complete && !editorOnboardingPutAway(roadmap) && (
+          <div className="mt-4 border-t border-themed pt-4">
+            <p className="text-body-sm text-themed-muted">
+              {t("onboarding.putAway.body")}
+            </p>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="mt-3"
+              data-testid="editor-onboarding-dismiss"
+              isLoading={putawayBusy}
+              onClick={() => void putAway()}
+            >
+              {t("onboarding.putAway.action")}
+            </Button>
+          </div>
         )}
       </Card>
 
@@ -263,7 +325,7 @@ export function EditorOnboardingView() {
 
 /**
  * The `?discord=<status>` outcome of a just-finished link, rendered with the
- * SAME nine-status copy the creator settings card uses.
+ * SAME eleven-status copy the creator settings card uses.
  *
  * ═══ NOTHING HERE IS NEW COPY ══════════════════════════════════════════════
  * `parseDiscordLinkStatus` + `describeDiscordLinkStatus` (lib/discord/link-status.ts)

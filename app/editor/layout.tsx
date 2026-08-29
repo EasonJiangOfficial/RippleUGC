@@ -40,6 +40,7 @@ import {
   FolderOpen,
   LayoutDashboard,
   ListChecks,
+  Map as MapIcon,
   Store,
   UserCog,
   Wallet,
@@ -75,7 +76,10 @@ import {
   useHiddenNavKeys,
 } from "@/lib/org/use-nav-visibility";
 import { useEditorOnboardingRoadmap } from "@/components/editor/useEditorOnboardingRoadmap";
-import { isEditorOnboardingComplete } from "@/lib/editor/onboarding-roadmap-shared";
+import {
+  editorOnboardingPutAway,
+  isEditorOnboardingComplete,
+} from "@/lib/editor/onboarding-roadmap-shared";
 
 /**
  * Reachable regardless of onboarding state. The onboarding page itself,
@@ -155,6 +159,12 @@ const EDITOR_HOME = "/editor/dashboard";
  * (lib/org/nav-feature-guard.ts). This shell did not — the row rendered and
  * the click landed on a page the server refused with `resources_hidden`.
  *
+ * ⚠️ ONBOARDING IS NOT IN THIS ARRAY. It is prepended in `EditorWorkspace`
+ * because it is the ONE row whose presence depends on a per-editor DISPLAY
+ * stamp (`editorOnboardingPutAway`), and this array is a module constant. See
+ * the comment at the prepend for why it goes FIRST and why it renders only on a
+ * CONFIRMED answer.
+ *
  * A row carrying a `navKey` is filtered by `useHiddenNavKeys()`
  * (GET /api/org/nav-visibility, added for exactly this: the brand/community
  * settings routes are leader-only, so a confined seat had nothing it was
@@ -207,9 +217,12 @@ const EDITOR_NAV = [
  */
 function EditorWorkspace({
   isHeadEditor,
+  showOnboarding,
   children,
 }: {
   isHeadEditor: boolean;
+  /** See the prepend below — a CONFIRMED "not put away", never a default. */
+  showOnboarding: boolean;
   children: React.ReactNode;
 }) {
   const t = useEditorT("workspace");
@@ -219,6 +232,40 @@ function EditorWorkspace({
   const hiddenNavKeys = useHiddenNavKeys();
   const navItems = useMemo(
     () => [
+      /* ═══ ONBOARDING — FIRST, AND ONLY UNTIL IT IS PUT AWAY ═════════════
+         Owner, 2026-08-29: *"it should be in the nav bar"*, and *"After the
+         editor completes the onboarding they should be able to dismiss the
+         page and it should disappear"*.
+
+         FIRST for the same reason the creator sidebar puts it first: a setup
+         checklist at the bottom of a nav is not a setup checklist. Until this
+         row existed `/editor/onboarding` had NO door at all — an editor
+         reached it only by being bounced there.
+
+         ⚠️ CONFIRMED-ONLY, and that is the opposite of `creatorRoadmapPutAway`'s
+         fail-open. The creator sidebar already HOLDS the roadmap object; this
+         one fetches it, so "fail open to visible" would flash the row on every
+         page load for an editor who has explicitly put it away — which is the
+         one thing the dismissal is for. Loading and error therefore render no
+         row. Nothing is lost: the page still resolves at its URL, the workspace
+         lock still bounces an unfinished editor to it, and Settings still
+         brings it back.
+
+         ⛔ `editorOnboardingPutAway` IS A DISPLAY PREFERENCE, NOT PROGRESS.
+         It reads `display.dismissed`, a stamp the editor set. The onboarding
+         LOCK below is computed separately from `isEditorOnboardingComplete`
+         over the live predicates, so an editor who dismisses this row and then
+         unlinks their Discord is still locked out of the workspace and still
+         sent here — they simply were not being shown a nav row. */
+      ...(showOnboarding
+        ? [
+            {
+              name: t("onboarding.title"),
+              href: "/editor/onboarding",
+              icon: MapIcon,
+            },
+          ]
+        : []),
       ...EDITOR_NAV.filter((item) =>
         navRowVisible(hiddenNavKeys, "navKey" in item ? item.navKey : undefined),
       ).map((item) => ({
@@ -236,7 +283,7 @@ function EditorWorkspace({
           ]
         : []),
     ],
-    [hiddenNavKeys, isHeadEditor, t],
+    [hiddenNavKeys, isHeadEditor, showOnboarding, t],
   );
   const assigneeNav = useMemo<WorkspaceAssigneeNavConfig>(
     () => ({
@@ -293,8 +340,17 @@ export default function EditorLayout({
   // account of the admin's own to onboard), and there is no point fetching
   // the roadmap for a page the lock would never touch anyway.
   const onboardingExempt = isOnboardingLockExempt(pathname);
+  // ⚠️ NO LONGER GATED ON `!onboardingExempt`. The NAV ROW needs this answer on
+  // every editor page — including /editor/onboarding itself, where the row must
+  // still render — so the fetch runs wherever an editor is. The LOCK below is
+  // what stays exempt-gated, in its own effect.
   const { status: onboardingStatus, roadmap: onboardingRoadmap } =
-    useEditorOnboardingRoadmap({ enabled: isEditor && !onboardingExempt });
+    useEditorOnboardingRoadmap({ enabled: isEditor });
+  // A CONFIRMED "not put away". See the prepend in `EditorWorkspace`.
+  const showOnboardingNav =
+    onboardingStatus === "ready" &&
+    onboardingRoadmap !== null &&
+    !editorOnboardingPutAway(onboardingRoadmap);
   const onboardingConfirmedIncomplete =
     onboardingStatus === "ready" &&
     onboardingRoadmap !== null &&
@@ -389,7 +445,10 @@ export default function EditorLayout({
        */
       <EditorLocaleProvider>
         <EditorDirection>
-          <EditorWorkspace isHeadEditor={isHeadEditor}>
+          <EditorWorkspace
+            isHeadEditor={isHeadEditor}
+            showOnboarding={showOnboardingNav}
+          >
             {children}
           </EditorWorkspace>
         </EditorDirection>

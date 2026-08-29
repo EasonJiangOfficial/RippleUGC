@@ -22,7 +22,7 @@
  * Verbatim: *"joining the discord should be in their settings too"*. It is the
  * SAME `DiscordConnectionCard` that has been mounted ungated at
  * app/settings/page.tsx — connect / connected-with-name-and-date / two-step
- * disconnect / all nine `?discord=` callback statuses — not a second editor
+ * disconnect / all eleven `?discord=` callback statuses — not a second editor
  * copy of any of it. `returnTo` is what keeps the round-trip on this page:
  * without it the callback's editor default lands them on /editor/onboarding
  * and the card's own param strip walks them to /settings, which middleware
@@ -55,6 +55,7 @@ import { Settings } from "lucide-react";
 import { DiscordConnectionCard } from "@/components/settings/DiscordConnectionCard";
 import { EditorNotificationsCard } from "@/components/settings/EditorNotificationsCard";
 import { EditorLanguageCard } from "@/components/settings/EditorLanguageCard";
+import { EditorOnboardingBringBackCard } from "@/components/editor/EditorOnboardingBringBackCard";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 /** This page's own path. See the docblock — the link round-trip returns here. */
@@ -79,6 +80,12 @@ export function EditorSettingsView({
       <EditorLanguageCard />
       <DiscordConnectionCard returnTo={EDITOR_SETTINGS_PATH} inviteUrl={discordInviteUrl} />
       <EditorNotificationsCard />
+      {/* ── Bring onboarding back ────────────────────────────────────────
+          Owner, 2026-08-29: the onboarding page can be put away, so the undo
+          has to live somewhere the editor can still reach. It renders NOTHING
+          unless it has actually been put away — see the component. Last,
+          because it is a recovery control and not a daily preference. */}
+      <EditorOnboardingBringBackCard />
     </div>
   );
 }

@@ -383,7 +383,7 @@ those objects and will fail with "already exists". This MUST be resolved (idempo
 or a squash/baseline) before this branch is deployed. Pinned by
 `prisma/__tests__/migration-apply-order.adversarial.test.ts`.
 
-`prisma/migrations/` on this branch has **128** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **129** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
@@ -422,6 +422,22 @@ they cannot reject a pre-existing row. NULL is the correct state for every row t
 today ("never celebrated" / "not dismissed"), which is why there is no backfill. Neither
 column is a completion flag: the roadmap's steps stay live predicates and these two are
 read after the roadmap is built.
+
+⚠️ **2026-08-29 — a nineteenth directory (128 → 129):
+`20260829120000_editor_onboarding_dismissed`. This one IS pending.** The EDITOR mirror of
+the stamp directly above (owner: *"all this stuff for the onboarding for editors should be
+on a separate onboarding page ... After the editor completes the onboarding they should be
+able to dismiss the page and it should disappear"* and *"it should be in the nav bar"*).
+ONE statement: `ALTER TABLE "EditorProfile" ADD COLUMN IF NOT EXISTS
+"onboardingDismissedAt" TIMESTAMP(3)`.
+
+⛳ **NO PRE-FLIGHT QUERY.** Nullable, no default, no index, no constraint and no FK, so it
+cannot reject a pre-existing row. NULL ("not dismissed") is correct for every row that
+exists today, which is why there is no backfill. It is NOT a completion flag —
+`"onboardingCompletedAt"` stays the truth for the acknowledged brief and the roadmap's
+Discord / PayPal / tax steps stay live predicates. The column is read in exactly one place,
+`GET /api/editor/onboarding`, AFTER the roadmap is built, so it cannot reach the claim gate
+or the payout gate.
 
 ⛳ **NO PRE-FLIGHT QUERY.** Both nullable, no default, no index, no constraint, no FK and no
 backfill, so neither can fail on apply and neither changes an existing row's behaviour. NULL
@@ -529,7 +545,7 @@ Production is unaffected (it applied main's copies first and will simply skip th
 Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 `migration_name`s recorded `applied`) and diffing against those directory names:
 
-**41 are pending**, in apply order (this is also filesystem/lexical order, which is what
+**42 are pending**, in apply order (this is also filesystem/lexical order, which is what
 `prisma migrate deploy` uses — Prisma does NOT reorder by dependency):
 
 ```
@@ -574,6 +590,7 @@ Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 20260827140000_user_inspiration_visited_at
 20260827160000_editor_country_and_locale
 20260828120000_creator_roadmap_display_stamps
+20260829120000_editor_onboarding_dismissed
 ```
 
 `20260820120000_user_editors_may_work_outside` is additive only: ONE NOT NULL

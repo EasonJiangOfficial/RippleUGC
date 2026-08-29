@@ -8,6 +8,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const h = vi.hoisted(() => ({
   requireEditor: vi.fn(),
   profileFindUnique: vi.fn(),
+  setEditorOnboardingDismissed: vi.fn(),
   completeEditorOnboarding: vi.fn(),
   getEditorOnboardingRoadmap: vi.fn(),
 }));
@@ -23,7 +24,11 @@ vi.mock("@/lib/editor/provisioning", async (importOriginal) => {
   const actual = await importOriginal<
     typeof import("@/lib/editor/provisioning")
   >();
-  return { ...actual, completeEditorOnboarding: h.completeEditorOnboarding };
+  return {
+    ...actual,
+    completeEditorOnboarding: h.completeEditorOnboarding,
+    setEditorOnboardingDismissed: h.setEditorOnboardingDismissed,
+  };
 });
 // The roadmap loader hits Prisma AND Discord; the route's contract is that it
 // SERVES it, not how it is built (that is lib/editor/__tests__/*).
@@ -32,7 +37,7 @@ vi.mock("@/lib/editor/onboarding", async (importOriginal) => {
   return { ...actual, getEditorOnboardingRoadmap: h.getEditorOnboardingRoadmap };
 });
 
-import { GET, POST } from "@/app/api/editor/onboarding/route";
+import { GET, POST, PATCH } from "@/app/api/editor/onboarding/route";
 import { buildEditorOnboardingRoadmap } from "@/lib/editor/onboarding-roadmap-shared";
 
 /** One frozen roadmap. `complete` is flipped per test by the signals, never by hand. */
@@ -62,6 +67,12 @@ function roadmap(opts: { done: boolean }) {
  * the request, so one shared throwaway is the whole fixture.
  */
 const anyReq = () => new Request("https://test.local/");
+const patchReq = (body: unknown) =>
+  new Request("https://test.local/", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
 
 
 beforeEach(() => {
@@ -69,13 +80,15 @@ beforeEach(() => {
   h.requireEditor.mockResolvedValue({ userId: "editor-1", error: null });
   h.profileFindUnique.mockResolvedValue(null);
   h.completeEditorOnboarding.mockResolvedValue(null);
+  h.setEditorOnboardingDismissed.mockResolvedValue(true);
   h.getEditorOnboardingRoadmap.mockResolvedValue(roadmap({ done: false }));
 });
 
 describe("the gate exemption", () => {
-  it("BOTH verbs ask requireEditor to skip the onboarding gate", async () => {
+  it("ALL THREE verbs ask requireEditor to skip the onboarding gate", async () => {
     await GET(anyReq());
     await POST(anyReq());
+    await PATCH(patchReq({ dismissed: true }));
     for (const call of h.requireEditor.mock.calls) {
       expect(call[0]).toMatchObject({ allowIncompleteOnboarding: true });
     }
@@ -190,5 +203,72 @@ describe("POST", () => {
 
   it("answers complete for an editor who had nothing to stamp", async () => {
     expect((await (await POST(anyReq())).json()).complete).toBe(true);
+  });
+});
+
+/**
+ * ═══ PATCH — PUT THE PAGE AWAY, AND BRING IT BACK ═════════════════════════
+ * Owner, 2026-08-29: *"After the editor completes the onboarding they should be
+ * able to dismiss the page and it should disappear"*.
+ *
+ * ⛔ IT IS A DISPLAY PREFERENCE. One nullable timestamp, surfaced by GET as
+ * `display.dismissed` AFTER the roadmap is built. It can never reach the claim
+ * gate or the payout gate — `lib/editor/__tests__/onboarding-dismissal-gates-nothing.test.ts`
+ * proves that structurally; this suite pins the wire contract.
+ */
+describe("PATCH — the display stamp", () => {
+  /**
+   * ⚠️ THROUGH THE SINGLE WRITER. `lib/editor/provisioning.ts` is the only
+   * module allowed to write `EditorProfile` — a privilege boundary, pinned by
+   * editor-profile-single-writer.test.ts. The route must not reach prisma.
+   */
+  it("dismiss goes through setEditorOnboardingDismissed, never prisma directly", async () => {
+    const res = await PATCH(patchReq({ dismissed: true }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, dismissed: true, stamped: true });
+    expect(h.setEditorOnboardingDismissed).toHaveBeenCalledWith("editor-1", true);
+  });
+
+  it("REVERSIBLE: bringing it back asks the writer to clear the stamp", async () => {
+    expect((await PATCH(patchReq({ dismissed: false }))).status).toBe(200);
+    expect(h.setEditorOnboardingDismissed).toHaveBeenCalledWith("editor-1", false);
+  });
+
+  it("rejects a non-boolean body without writing anything", async () => {
+    expect((await PATCH(patchReq({ dismissed: "yes" }))).status).toBe(400);
+    expect((await PATCH(anyReq())).status).toBe(400);
+    expect(h.setEditorOnboardingDismissed).not.toHaveBeenCalled();
+  });
+
+  it("an editor seated the old way (no profile row) is not a 404 — `stamped: false`", async () => {
+    h.setEditorOnboardingDismissed.mockResolvedValue(false);
+    const res = await PATCH(patchReq({ dismissed: true }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, stamped: false });
+  });
+
+  it("GET surfaces the stamp as `display.dismissed`, and NEVER as `complete`", async () => {
+    h.profileFindUnique.mockResolvedValue({
+      status: "APPROVED",
+      onboardingCompletedAt: new Date(),
+      onboardingDismissedAt: new Date(),
+    });
+    h.getEditorOnboardingRoadmap.mockResolvedValue(roadmap({ done: false }));
+
+    const body = await (await GET(anyReq())).json();
+    expect(body.display).toEqual({ dismissed: true });
+    // ⛔ The gate's own fact is untouched by the dismissal.
+    expect(body.complete).toBe(false);
+  });
+
+  it("an undismissed editor reads `display.dismissed: false`", async () => {
+    h.profileFindUnique.mockResolvedValue({
+      status: "APPROVED",
+      onboardingCompletedAt: new Date(),
+      onboardingDismissedAt: null,
+    });
+    expect((await (await GET(anyReq())).json()).display).toEqual({
+      dismissed: false,
+    });
   });
 });

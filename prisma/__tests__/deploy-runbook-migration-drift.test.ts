@@ -170,7 +170,17 @@ const RUNBOOK_PATH = fileURLToPath(
 // dismissed"). It cannot fail on apply. Neither column feeds the roadmap's live
 // step predicates - they only decide whether /roadmap celebrates and whether it
 // is being shown.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 128;
+// 128 -> 129 on 2026-08-29: 20260829120000_editor_onboarding_dismissed adds ONE
+// column, "EditorProfile"."onboardingDismissedAt" TIMESTAMP(3) — the editor
+// mirror of the creator dismissal directly above (owner: *"After the editor
+// completes the onboarding they should be able to dismiss the page and it
+// should disappear"*). ADD COLUMN IF NOT EXISTS, nullable, no default and NO
+// BACKFILL: NULL ("not dismissed") is correct for every existing row. It cannot
+// fail on apply. It is NOT a completion flag - "onboardingCompletedAt" keeps
+// that job and the roadmap's three steps stay live predicates; this column is
+// read in ONE place (GET /api/editor/onboarding), after the build, and decides
+// only whether the page and its nav row are shown.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 129;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
@@ -215,6 +225,7 @@ const EXPECTED_PENDING = [
   "20260827140000_user_inspiration_visited_at",
   "20260827160000_editor_country_and_locale",
   "20260828120000_creator_roadmap_display_stamps",
+  "20260829120000_editor_onboarding_dismissed",
 ];
 
 function migrationDirs(): string[] {

@@ -32,10 +32,28 @@
  * ⚠️ Discord is step ONE of the roadmap and stays step one — owner: *"when they
  * sign up to ripple just make them join the discrod"*.
  *
+ * ═══ PUT AWAY MEANS GONE, NOT A PLACEHOLDER (owner, 2026-08-29) ═══════════
+ * *"After the editor completes the onboarding they should be able to dismiss
+ * the page and it should disappear"*. A dismissed editor is REDIRECTED to
+ * /editor/dashboard, exactly as `app/roadmap/page.tsx` does for a creator.
+ *
+ * ⚠️ THE REDIRECT ALSO REQUIRES `complete`, WHICH THE CREATOR'S DOES NOT, AND
+ * THAT IS NOT A STYLE DIFFERENCE. `app/editor/layout.tsx` bounces an editor
+ * with an INCOMPLETE roadmap TO this page. A dismissal that redirected away
+ * regardless of completeness would make those two redirects chase each other
+ * forever. So a dismissed editor whose live setup later regresses is bounced
+ * here and finds the real, unfinished checklist — the same behaviour the
+ * creator page documents, arrived at from the opposite direction.
+ *
+ * ⛔ AND IT IS STILL A DISPLAY PREFERENCE. It reads `display.dismissed`, which
+ * `GET /api/editor/onboarding` hangs on AFTER the build; nothing about what an
+ * editor may DO changes. The undo lives in editor Settings.
+ *
  * The Discord OAuth callback lands editors HERE with `?discord=<status>`;
- * `EditorOnboardingView` consumes all nine statuses and strips the param.
+ * `EditorOnboardingView` consumes all eleven statuses and strips the param.
  */
 import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -64,6 +82,9 @@ function stepText(
 
 export default function EditorOnboardingPage() {
   const t = useEditorT("workspace");
+  const router = useRouter();
+  /** Put away AND finished ⇒ the page is not here. See the docblock. */
+  const [putAway, setPutAway] = useState(false);
   /** `null` while unknown — never assume "already acknowledged". */
   const [acknowledged, setAcknowledged] = useState<boolean | null>(null);
   const [working, setWorking] = useState(false);
@@ -81,8 +102,17 @@ export default function EditorOnboardingPage() {
     (async () => {
       try {
         const res = await fetch("/api/editor/onboarding", { cache: "no-store" });
-        const body = (await res.json()) as { acknowledged?: boolean };
-        if (!cancelled) setAcknowledged(body.acknowledged === true);
+        const body = (await res.json()) as {
+          acknowledged?: boolean;
+          complete?: boolean;
+          display?: { dismissed?: boolean };
+        };
+        if (cancelled) return;
+        setAcknowledged(body.acknowledged === true);
+        if (body.display?.dismissed === true && body.complete === true) {
+          setPutAway(true);
+          router.replace("/editor/dashboard");
+        }
       } catch {
         // Unknown resolves to "not acknowledged": showing the button to
         // somebody who does not need it costs one wasted click; hiding it from
@@ -93,7 +123,7 @@ export default function EditorOnboardingPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [router]);
 
   const acknowledge = useCallback(async () => {
     if (working) return;
@@ -114,6 +144,10 @@ export default function EditorOnboardingPage() {
     }
     setWorking(false);
   }, [working, t]);
+
+  // ⛔ NO "YOU PUT THIS AWAY" SCREEN. A placeholder explaining its own absence
+  // IS the page still showing up — the ruling the creator page carries verbatim.
+  if (putAway) return null;
 
   return (
     <div className="mx-auto w-full max-w-2xl space-y-6 px-4 py-10">
