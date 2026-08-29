@@ -1,3 +1,5 @@
+import { notFound } from "next/navigation";
+
 import { CreatorRoadmapPageBody } from "@/components/creator/CreatorRoadmapPageBody";
 import {
   defaultCreatorNavRules,
@@ -55,11 +57,22 @@ const withMaterial: CreatorOnboardingRoadmap = {
   ),
 };
 
+/**
+ * Visual-verification harness. Gated out of production builds like every
+ * sibling under `/review/harness/*` — this route only renders under
+ * `next dev`. `/review` is classified PUBLIC (lib/route-classification.ts)
+ * and middleware.ts does not gate it, so this line is the only thing between
+ * an anonymous production visitor and the harness. `__tests__/
+ * review-harness-production-kill-switch.test.ts` asserts every harness page
+ * is covered.
+ */
 export default async function CreatorRoadmapHomeHarnessPage({
   searchParams,
 }: {
   searchParams: Promise<{ state?: string }>;
 }) {
+  if (process.env.NODE_ENV === "production") notFound();
+
   const state = (await searchParams).state === "material" ? "material" : "complete";
   return (
     <CreatorRoadmapPageBody roadmap={state === "material" ? withMaterial : done} />
