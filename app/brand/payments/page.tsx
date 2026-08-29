@@ -608,20 +608,13 @@ export default function BrandCreatorPaymentsPage() {
   // failed/pending fetch never fabricates an "unavailable" warning.
   const [stripeConnectEnabled, setStripeConnectEnabled] = useState(true);
   const [wisePayoutsEnabled, setWisePayoutsEnabled] = useState(true);
-  // Wise is launched, but a STRIPE_CONNECT brand's funding section shows only its
-  // bank card by default (BrandFundingSection). Clicking the unconnected "Connect
-  // Wise first" chip reveals the Wise connect card there and scrolls to it — the
-  // reachable destination that closes the pre-launch circular trap.
-  const [wiseConnectRevealed, setWiseConnectRevealed] = useState(false);
-  const revealWiseConnect = useCallback(() => {
-    setWiseConnectRevealed(true);
-    if (typeof document !== "undefined") {
-      document
-        .getElementById("brand-funding-source")
-        ?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-  }, []);
-  // Mirror of the above for the opposite rail: a WISE-selected brand's
+  // NOTE: the old `wiseConnectRevealed` state + `revealWiseConnect` callback are
+  // gone. They existed to reveal the Wise connect card from a "Connect Wise first"
+  // chip on PayoutMethodSelector, which stopped being rendered here (owner,
+  // 2026-07-22/23). With no caller, the flag stayed false forever and brands had
+  // NO way to connect Wise. BrandFundingSection now mounts that card
+  // unconditionally, so no reveal state is needed.
+  // Mirror for the opposite rail: a WISE-selected brand's
   // PaymentIntegrationsCard now carries a Stripe row (owner request
   // 2026-07-23, per-creator Stripe/Wise rails from #959 made the missing
   // Stripe option confusing). Clicking its Connect/Manage action reveals the
@@ -1691,13 +1684,13 @@ export default function BrandCreatorPaymentsPage() {
 
       {/* Funding source — respects the brand's chosen rail: WISE brands see the
           Wise/PayPal integrations card; STRIPE_CONNECT brands see the ACH bank card
-          (or the legacy card when the Connect flag is off). The id is the scroll
-          target for the payout selector's "Connect Wise first" deep-link. */}
+          (or the legacy card when the Connect flag is off) WITH the Wise/PayPal
+          card beneath it. The id is the scroll target for deep-links that send a
+          brand here to connect Wise (e.g. PayNowModal's "Connect Wise" CTA). */}
       <div id="brand-funding-source">
         <BrandFundingSection
           onFundingChanged={refreshConnectAutoPay}
           payoutMethod={payoutMethod}
-          showWiseConnect={wiseConnectRevealed}
           showStripeConnect={stripeConnectRevealed}
           onManageStripe={revealStripeConnect}
         />

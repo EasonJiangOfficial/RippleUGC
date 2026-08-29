@@ -252,6 +252,14 @@ describe("PayNowModal — G15 reconciling send outcome", () => {
 // provider isn't working). The button therefore led to a page with no PayPal
 // control on it: a dead end at the end of a money flow. Wise keeps its CTA,
 // because the Wise connect row is genuinely there.
+//
+// UPDATED (H4): the Wise CTA's href changed from `/brand/settings#integrations`
+// to `/brand/payments#brand-funding-source`. `/brand/settings` is a server
+// redirect to `/settings` and drops the fragment, and no `#integrations` anchor
+// exists anywhere — so the old target was itself a dead end. The Wise connect
+// row is rendered by PaymentIntegrationsCard, which BrandFundingSection mounts
+// on /brand/payments inside `#brand-funding-source`. These assertions now pin
+// the real destination, and still assert PayPal offers no link at all.
 // ───────────────────────────────────────────────────────────────────────────
 describe("PayNowModal — missing integration has no dead-end CTA", () => {
   const LIVE: PayNowPaymentRecord = {
@@ -300,20 +308,23 @@ describe("PayNowModal — missing integration has no dead-end CTA", () => {
     // The dead-end CTA is gone.
     expect(screen.queryByRole("button", { name: /Connect PayPal/i })).not.toBeInTheDocument();
     expect(
+      document.querySelector('a[href="/brand/payments#brand-funding-source"]'),
+    ).toBeNull();
+    expect(
       document.querySelector('a[href="/brand/settings#integrations"]'),
     ).toBeNull();
     // And it names the resolution that actually exists.
     expect(screen.getByText(/switch their payout method to Wise/i)).toBeInTheDocument();
   });
 
-  it("WISE: keeps its Connect CTA — that control really is on the settings page", async () => {
+  it("WISE: keeps its Connect CTA — pointed at the page that really renders the Wise connect row", async () => {
     stubDisconnected("WISE");
     renderModal();
 
     expect(await screen.findByText("Wise not connected")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Connect Wise/i })).toBeInTheDocument();
     expect(
-      document.querySelector('a[href="/brand/settings#integrations"]'),
+      document.querySelector('a[href="/brand/payments#brand-funding-source"]'),
     ).not.toBeNull();
   });
 });

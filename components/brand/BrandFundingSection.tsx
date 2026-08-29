@@ -15,8 +15,16 @@
  *     the real ConnectBankCard alongside it — the mirror of the showWiseConnect
  *     reachability fix below, for the opposite direction.
  *   - chosen method STRIPE_CONNECT (or unset): keep the original probe behaviour —
- *     flag ON (200) → the real Stripe ConnectBankCard (ACH bank connect + mandate);
+ *     flag ON (200) → the real Stripe ConnectBankCard (ACH bank connect + mandate),
+ *     ALWAYS with the Wise/PayPal PaymentIntegrationsCard beneath it;
  *     flag OFF (404) / error → the greyed-out legacy PaymentIntegrationsCard.
+ *
+ * The Wise card used to be hidden behind `showWiseConnect`, which the payments
+ * page flipped from a "Connect Wise first" chip on PayoutMethodSelector — a
+ * component that stopped being rendered anywhere (owner, 2026-07-22/23). With no
+ * caller left, the flag was permanently false and PaymentIntegrationsCard was
+ * the ONLY Wise connect UI in the app, so brands could never connect Wise at all
+ * while the creator roster kept telling them to. It is unconditional now.
  *
  * While probing we render the greyed card (the safe default) to avoid a flash of the
  * new surface before we know.
@@ -41,12 +49,11 @@ interface BrandFundingSectionProps {
    */
   payoutMethod?: "STRIPE_CONNECT" | "WISE";
   /**
-   * Reveal the Wise/PayPal integrations card even for a STRIPE_CONNECT brand whose
-   * bank card is showing. Fixes the circular trap: a Stripe-selected, Wise-unconnected
-   * brand otherwise had NO reachable path to the Wise connect UI (the WISE rail needed
-   * a connected integration whose card only rendered once already on WISE). The
-   * payments page flips this on when the brand clicks the "Connect Wise first" chip.
-   * Default false keeps the standard Stripe funding view uncluttered.
+   * VESTIGIAL — accepted and ignored. The Wise/PayPal integrations card is now
+   * rendered unconditionally alongside the bank card, because the chip that used
+   * to flip this no longer exists on any rendered surface (see the file header).
+   * Kept only so existing callers/tests still typecheck; safe to delete once they
+   * stop passing it.
    */
   showWiseConnect?: boolean;
   /**
@@ -70,7 +77,6 @@ interface BrandFundingSectionProps {
 export function BrandFundingSection({
   onFundingChanged,
   payoutMethod = "STRIPE_CONNECT",
-  showWiseConnect = false,
   showStripeConnect = false,
   onManageStripe,
 }: BrandFundingSectionProps = {}) {
@@ -119,10 +125,10 @@ export function BrandFundingSection({
     return (
       <>
         <ConnectBankCard onFundingChanged={onFundingChanged} />
-        {/* Reachability: a Stripe-selected brand that wants to switch to Wise
-            reveals the Wise/PayPal connect card on demand, so the "Connect Wise
-            first" chip on the payout selector has a real destination. */}
-        {showWiseConnect && <PaymentIntegrationsCard />}
+        {/* Reachability: this is the app's ONLY Wise connect UI, so it renders
+            unconditionally. Gating it behind a flag whose only trigger had been
+            deleted meant a Stripe-routed brand could never connect Wise. */}
+        <PaymentIntegrationsCard />
       </>
     );
   return <PaymentIntegrationsCard />;

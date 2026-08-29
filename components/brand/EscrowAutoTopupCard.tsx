@@ -4,6 +4,13 @@
  * Auto-top-up toggle (spec §4.1/D5) — opt-in, default OFF. When enabled, a
  * saved ACH source refills the balance to `topUpToCents` whenever it drops
  * below `thresholdCents`. PUT /api/brand/escrow/auto-topup persists it.
+ *
+ * ⚠️ NOT RENDERED — none of that backend exists. There is no
+ * `/api/brand/escrow/auto-topup` route, no schema columns to persist the
+ * config, and nothing that ever refills a balance. Its only call site,
+ * app/brand/balance/page.tsx, gates it behind `AUTO_TOPUP_BUILT = false`;
+ * that constant's comment lists what must ship before this comes back. The
+ * component is kept intact (not deleted) so re-enabling is one line.
  */
 
 import { useState } from "react";
