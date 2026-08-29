@@ -127,3 +127,94 @@ describe("EditorDeliveryCard — request changes", () => {
     });
   });
 });
+
+/**
+ * ⛔ THE POOL RAIL — the strand this card used to cause.
+ *
+ * `ScheduledPost.editedVideoId` is written by BOTH hand-off rails, and this one
+ * card is mounted on all four creator surfaces that show it. Sending the NAMED
+ * rail's `footageAction: REQUEST_REVISION` on a POOL cut nulls `editedVideoId`,
+ * rewinds the phase and notifies NOBODY (a pool job has no `EditorAssignment`
+ * rows), while the `EditRequest` stays DELIVERED — so the job never returns to
+ * any editor, every control on this card disappears, the publish worker holds
+ * the row forever and the 4 credits are spent.
+ *
+ * The rail is resolved from `GET /api/posts/[id]/edit-request`; a request
+ * sitting at DELIVERED owns the cut on this post.
+ */
+describe("EditorDeliveryCard — the pool rail sends the pool remake", () => {
+  function stubRail(state: string | null) {
+    fetchMock = vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () =>
+        String(url).includes("/edit-request")
+          ? { request: state ? { id: "er_9", state } : null }
+          : {},
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+  }
+
+  /** The rail read has to land before the control can route correctly. */
+  async function railResolved() {
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([u]) => String(u).includes("/edit-request")),
+      ).toBe(true),
+    );
+  }
+
+  it("PATCHes /api/editing/requests/[id] with the note, not /api/posts/[id]", async () => {
+    stubRail("DELIVERED");
+    const onRevisionRequested = renderCard(vi.fn(), null);
+    await railResolved();
+
+    await userEvent.click(screen.getByTestId("editor-delivery-request-changes"));
+    await userEvent.type(
+      screen.getByTestId("editor-delivery-revision-note"),
+      "Recut the hook",
+    );
+    await userEvent.click(screen.getByTestId("editor-delivery-send-revision"));
+
+    await waitFor(() => expect(onRevisionRequested).toHaveBeenCalled());
+    const [url, init] = patchCall();
+    expect(url).toBe("/api/editing/requests/er_9");
+    // The pool route's schema: `{ note }`, and nothing from the named rail.
+    expect(JSON.parse(String(init.body))).toEqual({ note: "Recut the hook" });
+  });
+
+  it("will not send a blank note, because the pool route 400s on one", async () => {
+    stubRail("DELIVERED");
+    renderCard(vi.fn(), null);
+    await railResolved();
+
+    await userEvent.click(screen.getByTestId("editor-delivery-request-changes"));
+    const send = screen.getByTestId(
+      "editor-delivery-send-revision",
+    ) as HTMLButtonElement;
+    await waitFor(() => expect(send.disabled).toBe(true));
+    await userEvent.click(send);
+    expect(
+      fetchMock.mock.calls.some(
+        ([, i]) => (i as RequestInit | undefined)?.method === "PATCH",
+      ),
+    ).toBe(false);
+  });
+
+  it("stays on the named rail when the request is not the delivered one", async () => {
+    // Already sent back once — this cut is not the pool's to rewind.
+    stubRail("CLAIMED");
+    renderCard(vi.fn(), "raw-1");
+    await railResolved();
+
+    await userEvent.click(screen.getByTestId("editor-delivery-request-changes"));
+    await userEvent.click(screen.getByTestId("editor-delivery-send-revision"));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(
+          ([, i]) => (i as RequestInit | undefined)?.method === "PATCH",
+        ),
+      ).toBe(true),
+    );
+    expect(patchCall()[0]).toBe("/api/posts/p1");
+  });
+});

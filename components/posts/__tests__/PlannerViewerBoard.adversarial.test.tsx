@@ -383,3 +383,87 @@ describe("Req D REVERSED — no pause/resume affordance (owner removed it)", () 
     expect(screen.queryByTestId("viewer-move-feedback")).toBeNull();
   });
 });
+
+/**
+ * A FAILED ACTION IS SAID, AND SAID ON THE ROW.
+ *
+ * Two defects, one shape. `finishEditing` and `startEditing` used to `return`
+ * on `!res.ok`, so an editor whose delivery was refused (403 "another editor
+ * owns this session" — a supported two-editors-on-one-creator config) uploaded
+ * an entire cut and was told NOTHING; the only feedback loop left was to upload
+ * it again. And a failed UPLOAD called `setError`, the LOAD error state, which
+ * replaces the entire board with one red line recoverable only by reloading.
+ */
+describe("action failures are visible, and do not delete the board", () => {
+  it("names a refused FINISH on the row, instead of failing silently", async () => {
+    uploadVideoFileMock.mockResolvedValue({ videoId: "vid-delivered-1" });
+    const payloadObj = payload([
+      makePost({
+        id: "post-1",
+        creativePhase: "EDITING",
+        editorState: "IN_PROGRESS",
+        description: "Two editors, one creator",
+      }),
+    ]);
+    const fetchMock = vi.fn((url: string) => {
+      if (typeof url === "string" && url.startsWith("/api/editor/videos/")) {
+        return Promise.resolve({
+          ok: false,
+          status: 403,
+          json: async () => ({}),
+        } as Response);
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => payloadObj,
+      } as Response);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
+
+    await screen.findByTestId("viewer-deliver-edit");
+    dropFile(deliveryInput());
+
+    await waitFor(() => expect(finishCalls(fetchMock)).toHaveLength(1));
+    const said = await screen.findByTestId("viewer-action-error");
+    // 403 is the one status with a cause the editor can act on, so it is named.
+    expect(said.textContent).toContain("Another editor owns this session");
+    // The row — and the retry — are still there.
+    expect(screen.getByTestId("planner-viewer-row")).toBeInTheDocument();
+    expect(screen.getByTestId("viewer-deliver-edit")).not.toBeDisabled();
+  });
+
+  it("keeps the whole board on a failed upload, showing the reason on the row", async () => {
+    uploadVideoFileMock.mockRejectedValue(new Error("Couldn't upload that video."));
+    mockFetch(
+      payload([
+        makePost({
+          id: "post-1",
+          creativePhase: "EDITING",
+          editorState: "IN_PROGRESS",
+          description: "Still here after the failure",
+        }),
+        makePost({
+          id: "post-2",
+          creativePhase: "EDITING",
+          editorState: "NOT_STARTED",
+          description: "And so is this one",
+        }),
+      ]),
+    );
+    render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
+
+    await screen.findByTestId("viewer-deliver-edit");
+    dropFile(deliveryInput());
+
+    const said = await screen.findByTestId("viewer-action-error");
+    expect(said.textContent).toContain("Couldn't upload that video.");
+    // ⛔ THE POINT: both rows survive. `setError` used to replace all of this
+    // with a single line, so recovery meant reloading the page.
+    expect(screen.getAllByTestId("planner-viewer-row")).toHaveLength(2);
+    expect(screen.getByText("And so is this one")).toBeInTheDocument();
+    // And the failure is attached to the row it happened on, not the other one.
+    expect(screen.getAllByTestId("viewer-action-error")).toHaveLength(1);
+  });
+});

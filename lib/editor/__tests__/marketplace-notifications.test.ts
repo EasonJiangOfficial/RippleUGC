@@ -110,6 +110,7 @@ import {
   EDITOR_FANOUT_DEADLINE_MS,
   EDITOR_FANOUT_MAX_RECIPIENTS,
   EDITOR_MARKETPLACE_PATH,
+  EDITOR_JOBS_PATH,
   notifyCreatorRequestCancelled,
   notifyCreatorRequestReturnedToPool,
   notifyEditorClaimConfirmed,
@@ -299,7 +300,18 @@ describe("the recipient set — exactly the editors who could take the job", () 
     expect(emails.calls).toEqual([]);
   });
 
-  it("editor notifications deep-link to the marketplace page that exists", async () => {
+  /**
+   * ⚠️ REWRITTEN 2026-08-28. This used to assert that EVERY editor
+   * notification links to `EDITOR_MARKETPLACE_PATH`, which pinned a real bug
+   * rather than a property: `/editor/marketplace` renders the OPEN POOL only.
+   * The CLAIMED and DELIVERED rows live on `/editor/jobs`
+   * (`EditorClaimedJobsPanel`, mounted by components/editing/EditorJobsView),
+   * so "You claimed this edit" pointed at a page on which that job, by
+   * construction, does not appear — under an email button reading "Open the
+   * job". No case was dropped: both notifications are still asserted, and each
+   * is now asserted against the page that actually shows it.
+   */
+  it("editor notifications deep-link to the page each job is actually on", async () => {
     await seedFundedCreator(ORG_A);
     fake.seedEditor("ed_global", { globalScope: true });
     const created = await submitRequest(ORG_A);
@@ -307,8 +319,25 @@ describe("the recipient set — exactly the editors who could take the job", () 
 
     const editorCalls = notify.calls.filter((c) => c.type.startsWith("EDITOR_"));
     expect(editorCalls.length).toBe(2);
+
+    // The OPEN POOL fan-out — the job is unclaimed, so the marketplace is
+    // exactly where the recipient goes to take it.
+    const available = editorCalls.find(
+      (c) => c.type === "EDITOR_REQUEST_AVAILABLE",
+    );
+    expect(available?.linkUrl).toBe(EDITOR_MARKETPLACE_PATH);
+
+    // The CLAIM CONFIRMATION — the job is theirs now, and a job you hold is
+    // not on the marketplace board.
+    const claimed = editorCalls.find((c) => c.type === "EDITOR_REQUEST_CLAIMED");
+    expect(claimed?.linkUrl).toBe(EDITOR_JOBS_PATH);
+
+    // Still the original guarantee underneath both: no editor notification may
+    // point anywhere but a real editor page.
     for (const call of editorCalls) {
-      expect(call.linkUrl).toBe(EDITOR_MARKETPLACE_PATH);
+      expect([EDITOR_MARKETPLACE_PATH, EDITOR_JOBS_PATH]).toContain(
+        call.linkUrl,
+      );
     }
   });
 });

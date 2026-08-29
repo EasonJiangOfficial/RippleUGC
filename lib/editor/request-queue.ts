@@ -112,6 +112,24 @@ export interface EditorRequestRow {
   mine: boolean;
   /** How many times this request has been abandoned and re-offered (Q14). */
   reclaimCount: number;
+  /**
+   * ═══ THE CREATOR ASKED FOR THIS AGAIN, AND WHY ═══════════════════════════
+   * A remake (`requestEditRevision`) flips the request back to CLAIMED with a
+   * FRESH delivery deadline and records the creator's words on
+   * `EditRequestRevision` — a table NO editor surface read. So round two
+   * arrived on the editor's board looking exactly like a fresh claim: same
+   * brief, same clock, no round number, and no sign of the feedback the whole
+   * remake exists to convey. The editor's only route to it was the inbox
+   * notification, which is not a work surface.
+   *
+   * `revisionCount` is 0 on a first delivery and is what tells the two apart;
+   * `latestRevisionNote` is the newest round's note. The creator's own planner
+   * row already surfaces the named rail's equivalent this way
+   * (`ViewerPlannerPost.latestRevisionNote`), so this is the pool rail catching
+   * up rather than a new idea.
+   */
+  revisionCount: number;
+  latestRevisionNote: string | null;
   createdAt: Date;
   /**
    * ═══ WHEN THE CREATOR HAS THIS SCHEDULED TO GO LIVE ══════════════════════
@@ -184,6 +202,16 @@ const SELECT = {
   deliveredAssetPath: true,
   deliveryNote: true,
   reclaimCount: true,
+  // The NEWEST round only, plus the true total. One row per request, not the
+  // whole history: a list view needs "there is a round 3, and here is what it
+  // said", and `EditRequestRevision` is indexed on
+  // `[editRequestId, createdAt]` for exactly this read.
+  _count: { select: { assets: true, revisions: true } },
+  revisions: {
+    select: { revisionNumber: true, note: true },
+    orderBy: { revisionNumber: "desc" },
+    take: 1,
+  },
   createdAt: true,
   // ⚠️ A FIELD WHITELIST, NOT AN `include`. `image` joined `name` on
   // 2026-08-27 for the job card's byline; it is the SAME CLASS OF FACT as the
@@ -207,7 +235,6 @@ const SELECT = {
       _count: { select: { editAssets: { where: { uploadedAt: { not: null } } } } },
     },
   },
-  _count: { select: { assets: true } },
 } as const;
 
 type Row = {
@@ -232,13 +259,14 @@ type Row = {
   deliveredAssetPath: string | null;
   deliveryNote: string | null;
   reclaimCount: number;
+  revisions?: Array<{ revisionNumber: number; note: string }> | null;
   createdAt: Date;
   creator?: { name: string | null; image?: string | null } | null;
   scheduledPostId: string | null;
   scheduledPost?:
     | { scheduledAt: Date | null; _count?: { editAssets: number } | null }
     | null;
-  _count?: { assets: number } | null;
+  _count?: { assets: number; revisions?: number } | null;
 };
 
 function toRow(r: Row, viewerUserId: string): EditorRequestRow {
@@ -270,6 +298,8 @@ function toRow(r: Row, viewerUserId: string): EditorRequestRow {
     hasDelivery: Boolean(r.deliveredAssetPath),
     mine: r.editorUserId === viewerUserId,
     reclaimCount: r.reclaimCount,
+    revisionCount: r._count?.revisions ?? 0,
+    latestRevisionNote: r.revisions?.[0]?.note ?? null,
     createdAt: r.createdAt,
     // `?? null` collapses "no planner row" and "planner row with no time" into
     // the one state the board knows how to render. Both genuinely mean "the

@@ -133,6 +133,18 @@ const PHASE_TONE: Record<string, string> = {
 // which this file already imports for the detail modal. The byte-identical
 // copy that used to sit here is gone — one concept, one implementation.
 
+/**
+ * The one sentence an editor gets for a refused PATCH to
+ * `/api/editor/videos/[id]`. 403 is the only status with a cause they can act
+ * on — someone else holds the session — so it is the only one worth naming.
+ * Module scope, and pure, so the `useCallback`s below can use it with no dep.
+ */
+function patchFailure(status: number): string {
+  return status === 403
+    ? "Another editor owns this session, so this is no longer yours to send."
+    : `Couldn't save that (${status}). Try again.`;
+}
+
 /** Compact row action. Primary = Klein fill; secondary = load-bearing outline. */
 const ACTION_BASE =
   "inline-flex items-center gap-1.5 rounded-control px-2.5 py-1.5 text-body-sm font-medium transition-colors duration-state ease-state disabled:opacity-60";
@@ -214,6 +226,8 @@ interface ViewerRowProps {
   readonly brandColor: string;
   readonly viewerRole: Exclude<PlannerViewerRole, "CREATOR">;
   readonly pending: boolean;
+  /** This row's last failed action, or null. See the board's `actionError`. */
+  readonly actionError: string | null;
   readonly onStart: (postId: string) => void;
   readonly onDeliver: (postId: string, file: File) => void;
   readonly onOpen: (post: ViewerPlannerPost) => void;
@@ -229,6 +243,7 @@ function ViewerRow({
   brandColor,
   viewerRole,
   pending,
+  actionError,
   onStart,
   onDeliver,
   onOpen,
@@ -373,6 +388,17 @@ function ViewerRow({
                 />
               </>
             )}
+            {/* Said on the row it belongs to, which is also where the retry
+                is — the same choice `EditorJobsView` makes for this route. */}
+            {actionError && (
+              <span
+                role="status"
+                data-testid="viewer-action-error"
+                className="w-full font-mono text-mono-data text-[var(--color-danger)]"
+              >
+                {actionError}
+              </span>
+            )}
           </div>
         )}
 
@@ -402,6 +428,8 @@ interface PhaseSectionProps {
   readonly byId: ReadonlyMap<string, ViewerPlannerPost>;
   readonly viewerRole: Exclude<PlannerViewerRole, "CREATOR">;
   readonly pendingId: string | null;
+  /** The one row whose last action failed, and what to say on it. */
+  readonly actionError: { postId: string; message: string } | null;
   readonly onStart: (postId: string) => void;
   readonly onDeliver: (postId: string, file: File) => void;
   readonly onOpen: (post: ViewerPlannerPost) => void;
@@ -415,6 +443,7 @@ function PhaseSection({
   byId,
   viewerRole,
   pendingId,
+  actionError,
   onStart,
   onDeliver,
   onOpen,
@@ -492,6 +521,9 @@ function PhaseSection({
                       brandColor={brand.color}
                       viewerRole={viewerRole}
                       pending={pendingId === p.id}
+                      actionError={
+                        actionError?.postId === p.id ? actionError.message : null
+                      }
                       onStart={onStart}
                       onDeliver={onDeliver}
                       onOpen={onOpen}
@@ -531,6 +563,27 @@ export function PlannerViewerBoard({
 }: PlannerViewerBoardProps) {
   const [data, setData] = useState<ViewerPlanner | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /**
+   * A FAILED ACTION, SAID ON THE ROW IT BELONGS TO — never on `error`.
+   *
+   * `error` is the LOAD error state, and the board replaces itself with a
+   * single red line when it is set (see the early return below). Routing an
+   * upload failure or a refused PATCH through it therefore deleted the whole
+   * planner, and only a page reload brought it back — for a failure whose
+   * retry is the button that just vanished.
+   *
+   * It also closes the silent half of the same wound: `startEditing` and
+   * `finishEditing` used to `return` on `!res.ok`, so an editor whose delivery
+   * was refused (403 "another editor owns this session" — a real, supported
+   * two-editors-on-one-creator config) saw the spinner stop and nothing else,
+   * and re-uploaded the whole cut forever. Same shape as
+   * `components/editing/EditorJobsView.tsx`, which already renders this route's
+   * refusals correctly.
+   */
+  const [actionError, setActionError] = useState<{
+    postId: string;
+    message: string;
+  } | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [selected, setSelected] = useState<ViewerPlannerPost | null>(null);
   // Lazy init reads localStorage on mount only — same persistence the creator
@@ -593,13 +646,17 @@ export function PlannerViewerBoard({
   // Editor edit sub-workflow — the ONLY write path in this read-mostly board.
   const startEditing = useCallback(async (postId: string) => {
     setPendingId(postId);
+    setActionError(null);
     try {
       const res = await fetch(`/api/editor/videos/${postId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "START" }),
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        setActionError({ postId, message: patchFailure(res.status) });
+        return;
+      }
       setData((prev) =>
         prev
           ? {
@@ -611,7 +668,9 @@ export function PlannerViewerBoard({
           : prev,
       );
     } catch {
-      /* leave state unchanged — the badge/button stays actionable */
+      // Leave state unchanged — the badge/button stays actionable — but SAY
+      // so, or the press reads as a no-op.
+      setActionError({ postId, message: "Network error. Try again." });
     } finally {
       setPendingId(null);
     }
@@ -649,13 +708,21 @@ export function PlannerViewerBoard({
    */
   const finishEditing = useCallback(async (postId: string, deliveredVideoId: string) => {
     setPendingId(postId);
+    setActionError(null);
     try {
       const res = await fetch(`/api/editor/videos/${postId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "FINISH", deliveredVideoId }),
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        // ⛔ THE HAND-OFF THAT FAILED IN SILENCE. The bytes are already
+        // uploaded by the time this runs, so a bare `return` left the editor
+        // watching an unchanged row after a complete upload — with no reason
+        // and nothing to do but upload it again.
+        setActionError({ postId, message: patchFailure(res.status) });
+        return;
+      }
       // FINISH flips the creator's phase EDITING → FEEDBACK. The board now shows
       // BOTH sections (requirement C), so the row MOVES from the EDITING section
       // into the FEEDBACK section (requirement E — same transition as the button)
@@ -674,7 +741,9 @@ export function PlannerViewerBoard({
           : prev,
       );
     } catch {
-      /* leave the row in place so the editor can retry */
+      // Leave the row in place so the editor can retry — and tell them why
+      // they have to.
+      setActionError({ postId, message: "Network error. Try again." });
     } finally {
       setPendingId(null);
     }
@@ -693,6 +762,7 @@ export function PlannerViewerBoard({
   const deliverEdit = useCallback(
     async (postId: string, file: File) => {
       setPendingId(postId);
+      setActionError(null);
       try {
         const { videoId } = await uploadVideoFile(file, {
           endpointBase:
@@ -701,9 +771,14 @@ export function PlannerViewerBoard({
         await finishEditing(postId, videoId);
       } catch (err) {
         if (!isUploadCancelled(err)) {
-          setError(
-            err instanceof Error ? err.message : "Couldn't upload that video.",
-          );
+          // ⛔ NOT `setError`. That is the LOAD failure state, and setting it
+          // replaced the entire board with one red line for a failed upload —
+          // recoverable only by reloading the page.
+          setActionError({
+            postId,
+            message:
+              err instanceof Error ? err.message : "Couldn't upload that video.",
+          });
         }
         setPendingId(null);
       }
@@ -758,6 +833,7 @@ export function PlannerViewerBoard({
           byId={byId}
           viewerRole={viewerRole}
           pendingId={pendingId}
+          actionError={actionError}
           onStart={startEditing}
           onDeliver={deliverEdit}
           onOpen={setSelected}
