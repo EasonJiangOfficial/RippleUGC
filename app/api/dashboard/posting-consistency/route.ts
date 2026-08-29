@@ -126,14 +126,21 @@ export async function GET(
     windowDays,
   );
 
-  // Cache the response per-user for 5 minutes. The heatmap polls every 5 min
-  // from the dashboard, so this collapses 12 round-trips/hour/session into
-  // 1 actual scan/hour/user. `private` keeps it per-user (cookie-keyed).
-  // `stale-while-revalidate=60` lets the next request serve the cached body
-  // immediately while a background fetch refreshes.
+  // ⚠️ NO-STORE, AND THE COMMENT THAT USED TO STAND HERE WAS WRONG.
+  //
+  // It said `private` "keeps it per-user (cookie-keyed)". It does not. `private`
+  // only means "no SHARED cache may store this" — the browser's own cache is
+  // keyed by URL (plus the Vary headers), and cookies are not part of that key.
+  // This route's URL is identical for every viewer, so a `private, max-age=300`
+  // body sat in one browser's cache and was replayed for the NEXT identity that
+  // asked: switch View-as between two members inside the 5-minute window and the
+  // second one is served the first one's heatmap. Auth is checked per REQUEST;
+  // the cache was keyed per URL. Those are not the same key.
+  //
+  // The polling cost the old header bought back is real but small (one scan per
+  // 5 min per session), and it is not worth paying for it with a cross-tenant
+  // read. Every other per-user JSON route in this repo is `no-store`; so is this.
   return NextResponse.json(response, {
-    headers: {
-      "Cache-Control": "private, max-age=300, stale-while-revalidate=60",
-    },
+    headers: { "Cache-Control": "no-store" },
   });
 }

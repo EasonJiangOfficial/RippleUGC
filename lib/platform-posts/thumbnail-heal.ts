@@ -442,7 +442,15 @@ function imageResponse(outcome: HealOutcome): NextResponse {
   return new NextResponse(outcome.data, {
     headers: {
       "Content-Type": outcome.contentType,
-      "Cache-Control": `public, max-age=${CACHE_SECONDS}, stale-while-revalidate=86400`,
+      // `private`, NOT `public`: the BYTES are the same for everyone, but the
+      // right to see them is not — every caller reaches this through
+      // /api/thumbnail, which is session-gated and org-scoped
+      // (`loadPlatformPost`). A shared cache storing this would answer a later,
+      // unauthorised request for the same `?id=` straight from the edge, with
+      // the session check never running. The browser cache stays, because it is
+      // load-bearing: one inspiration page fans out to 100+ thumbnails and the
+      // route's own 300/min limiter is sized on repeat views being cached.
+      "Cache-Control": `private, max-age=${CACHE_SECONDS}, stale-while-revalidate=86400`,
     },
   });
 }
