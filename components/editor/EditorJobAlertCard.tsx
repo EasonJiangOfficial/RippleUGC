@@ -25,12 +25,21 @@
  *
  * It does NOT send anything. The alert is a pull; the push half is the existing
  * in-app fan-out plus the near-real-time per-job email
- * (worker/editor-job-notify.ts). The toggle below and the one on
- * app/editor/settings/page.tsx read/write the SAME `emailOnNewJobs`
- * preference through the same `/api/editor/job-alerts` route, so they can
- * never disagree.
+ * (worker/editor-job-notify.ts).
+ *
+ * ═══ THE EMAIL TOGGLE LIVES IN SETTINGS, NOT HERE (owner, 2026-08-29) ═══════
+ * This card once carried its own copy of the `emailOnNewJobs` checkbox beside
+ * the one in `components/settings/EditorNotificationsCard.tsx`. Two controls
+ * for one preference is a duplicate, not a convenience: a dashboard is where
+ * you read state, settings is where you change it. Owner: *"this should be on
+ * by default and in the settings not on the dashboard"*.
+ *
+ * The preference is still READ here — `emailOnNewJobs` decides whether the
+ * zero state promises an email — because reporting what will happen is the
+ * card's job. Only the write moved. `EditorProfile.emailOnNewJobs` is
+ * `@default(true)`, so a new editor is opted in without touching anything.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Inbox } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
@@ -50,7 +59,6 @@ interface JobAlert {
 export function EditorJobAlertCard() {
   const t = useEditorT("jobs");
   const [alert, setAlert] = useState<JobAlert | null>(null);
-  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -64,30 +72,6 @@ export function EditorJobAlertCard() {
       active = false;
     };
   }, []);
-
-  const toggleEmail = useCallback(
-    async (next: boolean) => {
-      setSaving(true);
-      // Optimistic, then reconciled: a checkbox that lags a round trip reads as
-      // broken. A rejected write puts the old value back.
-      setAlert((a) => (a ? { ...a, emailOnNewJobs: next } : a));
-      try {
-        const res = await fetch("/api/editor/job-alerts", {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ emailOnNewJobs: next }),
-        });
-        if (!res.ok) {
-          setAlert((a) => (a ? { ...a, emailOnNewJobs: !next } : a));
-        }
-      } catch {
-        setAlert((a) => (a ? { ...a, emailOnNewJobs: !next } : a));
-      } finally {
-        setSaving(false);
-      }
-    },
-    [],
-  );
 
   // Unknown, failed, or out of scope — say nothing rather than something wrong.
   if (!alert || !alert.inScope) return null;
@@ -143,24 +127,6 @@ export function EditorJobAlertCard() {
           </Link>
         ) : null}
       </div>
-
-      <label className="mt-4 flex items-center justify-between gap-4 border-t border-themed pt-4">
-        <span className="text-xs text-themed-muted">
-          {t("alert.email.toggle")}
-        </span>
-        <input
-          type="checkbox"
-          checked={emailOnNewJobs}
-          disabled={saving}
-          onChange={(e) => void toggleEmail(e.target.checked)}
-          aria-label={t("alert.email.toggle")}
-          // `accent-[var(--link)]`, not `accent-blue-600`: the V2.1 palette guard
-          // (__tests__/design/no-hardcoded-palette.test.ts) bans raw Tailwind
-          // palette classes in new code, and --link is the token that already
-          // carries this blue in BOTH themes.
-          className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--link)] disabled:opacity-50"
-        />
-      </label>
     </Card>
   );
 }

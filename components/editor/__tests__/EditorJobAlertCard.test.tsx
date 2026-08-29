@@ -143,45 +143,49 @@ describe("the 6-job cap", () => {
   });
 });
 
-describe("the email opt-out", () => {
-  it("reflects the saved preference and PATCHes a change", async () => {
+describe("⛔ the email toggle is NOT here — it lives in Settings", () => {
+  // Owner, 2026-08-29: *"this should be on by default and in the settings not
+  // on the dashboard"*. This card once carried a second copy of the
+  // `emailOnNewJobs` checkbox alongside the one in
+  // components/settings/EditorNotificationsCard.tsx. Two controls for one
+  // preference is a duplicate, not a convenience.
+  //
+  // The write path's coverage did NOT disappear with the control — PATCH, and
+  // the revert-a-rejected-save case, are both asserted in
+  // components/settings/__tests__/EditorNotificationsCard.test.tsx. This block
+  // exists so the duplicate cannot quietly grow back on the dashboard.
+  it("renders no checkbox at all", async () => {
     stubGet(alert({ emailOnNewJobs: true }));
     render(<EditorJobAlertCard />);
 
-    const box = (await screen.findByLabelText(
-      "Email me when a new job is posted",
-    )) as HTMLInputElement;
-    expect(box.checked).toBe(true);
-
-    fireEvent.click(box);
-
-    await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/editor/job-alerts",
-        expect.objectContaining({
-          method: "PATCH",
-          body: JSON.stringify({ emailOnNewJobs: false }),
-        }),
-      ),
-    );
-    expect(box.checked).toBe(false);
+    await screen.findByTestId("editor-job-alert");
+    expect(
+      screen.queryByLabelText("Email me when a new job is posted"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   });
 
-  it("a rejected save puts the old value back rather than lying", async () => {
-    fetchMock.mockImplementation((_url: unknown, init?: RequestInit) => {
-      if (init?.method === "PATCH") return Promise.resolve({ ok: false });
-      return Promise.resolve({
-        ok: true,
-        json: () => Promise.resolve(alert({ emailOnNewJobs: true })),
-      });
-    });
+  it("never PATCHes the preference from the dashboard", async () => {
+    stubGet(alert({ emailOnNewJobs: true }));
     render(<EditorJobAlertCard />);
 
-    const box = (await screen.findByLabelText(
-      "Email me when a new job is posted",
-    )) as HTMLInputElement;
-    fireEvent.click(box);
+    await screen.findByTestId("editor-job-alert");
+    expect(
+      fetchMock.mock.calls.some(
+        (c: unknown[]) => (c[1] as RequestInit | undefined)?.method === "PATCH",
+      ),
+    ).toBe(false);
+  });
 
-    await waitFor(() => expect(box.checked).toBe(true));
+  // The preference is still READ here: it decides whether the zero state
+  // promises an email. Reporting what will happen is the card's job; only the
+  // write moved.
+  it("still reflects the preference in the zero-state copy", async () => {
+    stubGet(alert({ openJobs: 0, emailOnNewJobs: true }));
+    render(<EditorJobAlertCard />);
+
+    expect(
+      await screen.findByText(/We'll email you when new jobs land\./),
+    ).toBeInTheDocument();
   });
 });
