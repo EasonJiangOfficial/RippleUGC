@@ -30,8 +30,9 @@ import { WorkspaceActivityFeed } from "./WorkspaceActivityFeed";
 import { WorkspaceQueueBars } from "./WorkspaceQueueBars";
 import { ReadOnlyPostDetail } from "@/components/posts/ReadOnlyPostDetail";
 import type { ViewerPlannerPost } from "@/lib/planner/viewer-post";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import type { EditorDashboardResponse, WorkspaceActivityItem } from "./types";
-import { formatDurationMs, greeting, withPeriod } from "./format";
+import { formatDurationMs } from "./format";
 import {
   greetingNameForPreview,
   usePreviewRoleStatus,
@@ -98,6 +99,22 @@ function formatAvgRevisions(value: number | null | undefined): string {
 }
 
 
+/**
+ * The greeting band, as a KEY rather than a phrase.
+ *
+ * `./format`'s `greeting()` returns English prose and is still used verbatim
+ * by `VaDashboardView`, which never renders under `EditorLocaleProvider`. This
+ * picks the same three bands (< 12, < 17, else) and hands the CATALOGUE the
+ * choice, so each band is one key carrying its own `{name}` token. A greeting
+ * concatenated with a name cannot be translated into a language that puts the
+ * name first.
+ */
+function greetingKeyForHour(hour: number) {
+  if (hour < 12) return "dashboard.greeting.morning" as const;
+  if (hour < 17) return "dashboard.greeting.afternoon" as const;
+  return "dashboard.greeting.evening" as const;
+}
+
 export interface EditorDashboardViewProps {
   /** Optional injected data for tests / storybook. */
   initialData?: EditorDashboardData | null;
@@ -115,7 +132,12 @@ export interface EditorDashboardViewProps {
  * read next to an alert that can cost an editor work.
  */
 function ReleaseStatCard({ stats }: { stats: EditorReleaseStats }) {
-  const windowLabel = `last ${stats.windowDays} days`;
+  const t = useEditorT("workspace");
+  // The window is a NUMBER off the payload, handed to each sentence as a
+  // `{days}` token. It is never assembled into a "last N days" fragment and
+  // stitched into three different sentences: a translator cannot re-case or
+  // re-order a phrase that arrives pre-built.
+  const days = stats.windowDays;
   const none = stats.decided === 0;
   return (
     <div
@@ -126,32 +148,34 @@ function ReleaseStatCard({ stats }: { stats: EditorReleaseStats }) {
     >
       <p className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-themed-dim">
         <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        Handed back ({windowLabel})
+        {t("dashboard.handback.label", { days })}
       </p>
       {none ? (
         <p className="text-body-sm text-themed-muted">
-          No jobs finished or handed back yet.
+          {t("dashboard.handback.none")}
         </p>
       ) : (
         <>
           <p className="text-heading-2 tabular-nums text-themed">
-            {stats.releases} of {stats.decided} jobs
+            {t("dashboard.handback.count", {
+              releases: stats.releases,
+              decided: stats.decided,
+            })}
           </p>
           <p className="text-body-sm text-themed-muted">
-            {stats.ratePct}% of the jobs you finished or handed back in the{" "}
-            {windowLabel}.
+            {t("dashboard.handback.rate", { pct: stats.ratePct, days })}
           </p>
         </>
       )}
       <p className="text-xs text-themed-dim">
-        This one card always covers the {windowLabel}. It does not follow the
-        period selector above.
+        {t("dashboard.handback.note", { days })}
       </p>
     </div>
   );
 }
 
 export function EditorDashboardView({ initialData = null }: EditorDashboardViewProps) {
+  const t = useEditorT("workspace");
   const { data: session } = useSession();
   const [period, setPeriod] = useState<WorkspacePeriod>("30d");
   const [dashboard, setDashboard] = useState<EditorDashboardData | null>(initialData);
@@ -191,10 +215,15 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
       if (dashRes.ok) {
         dash = (await dashRes.json()) as EditorDashboardData;
       } else if (dashRes.status !== 404) {
-        throw new Error(`Dashboard failed (${dashRes.status})`);
+        throw new Error(
+          t("dashboard.error.dashboard", { status: dashRes.status }),
+        );
       }
 
-      if (!videosRes.ok) throw new Error(`Failed to load students (${videosRes.status})`);
+      if (!videosRes.ok)
+        throw new Error(
+          t("dashboard.error.students", { status: videosRes.status }),
+        );
       const videosData = (await videosRes.json()) as {
         students?: EditorStudent[];
         hasOrgRelationship?: boolean;
@@ -203,7 +232,10 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
 
       if (!dash) {
         const perfRes = await fetch(`/api/editor/performance?period=${period}`);
-        if (!perfRes.ok) throw new Error(`Failed to load performance (${perfRes.status})`);
+        if (!perfRes.ok)
+          throw new Error(
+            t("dashboard.error.performance", { status: perfRes.status }),
+          );
         const perfData = (await perfRes.json()) as {
           performance?: {
             videosEdited: number;
@@ -237,7 +269,9 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
             count: s.videos.length,
             href: `/editor/${s.id}`,
           })),
-          queue: [{ label: "Not started editing", count: inEditing }],
+          queue: [
+            { label: t("dashboard.queue.notStarted"), count: inEditing },
+          ],
           activity: [],
           hasOrgRelationship: perfData.hasOrgRelationship,
           // The FALLBACK path had the same hole as the primary one: GET
@@ -257,11 +291,14 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
       setEarnedCentsForPeriod(dash.earnedCentsForPeriod ?? 0);
     } catch (e) {
       if (isStale()) return;
-      setError(e instanceof Error ? e.message : "Something went wrong");
+      setError(e instanceof Error ? e.message : t("common.error.generic"));
     } finally {
       if (!isStale()) setLoading(false);
     }
-  }, [period]);
+    // `t` is memoised per (locale, namespace), so it only changes when the
+    // editor changes language, which is exactly when these messages must be
+    // rebuilt.
+  }, [period, t]);
 
   useEffect(() => {
     if (initialData) return;
@@ -312,25 +349,29 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
       // follows `period` and is NEVER hardcoded, because the VALUE already
       // does (fetched with `?period=${period}`).
       {
-        label: withPeriod("Earned", period),
+        label: t("dashboard.tile.earned", { period }),
         value: `$${formatCredits(earnedCentsForPeriod)}`,
         icon: DollarSign,
         tone: earnedCentsForPeriod > 0 ? ("ok" as const) : undefined,
       },
-      { label: "Videos edited", value: o?.videosEdited ?? 0, icon: Video },
       {
-        label: "Avg edit time",
+        label: t("dashboard.tile.videosEdited"),
+        value: o?.videosEdited ?? 0,
+        icon: Video,
+      },
+      {
+        label: t("dashboard.tile.avgEditTime"),
         value: formatDurationMs(o?.avgEditMs ?? null),
         icon: Timer,
       },
       {
-        label: "In editing",
+        label: t("dashboard.tile.inEditing"),
         value: inEditing,
         icon: Film,
         tone: inEditing > 0 ? ("warn" as const) : undefined,
       },
     ];
-  }, [dashboard, earnedCentsForPeriod, period]);
+  }, [dashboard, earnedCentsForPeriod, period, t]);
 
   const activity = dashboard?.activity ?? [];
 
@@ -342,9 +383,15 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
         email: s.email,
         image: s.image,
         href: `/editor/${s.id}`,
-        stats: [{ label: "in editing", value: s.videos.length, icon: Film }],
+        stats: [
+          {
+            label: t("dashboard.person.inEditing"),
+            value: s.videos.length,
+            icon: Film,
+          },
+        ],
       })),
-    [students],
+    [students, t],
   );
 
   // An owner previewing this seat is NOT the person whose work is on screen:
@@ -382,8 +429,10 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
           /editor/orgs used PageHeader's `text-heading-1` (32px). The period
           tabs go in the `actions` slot they were already sitting in. */}
       <PageHeader
-        title={`${greeting()}, ${displayName.split(" ")[0]}`}
-        description="Your editing workspace: throughput and queue at a glance."
+        title={t(greetingKeyForHour(new Date().getHours()), {
+          name: displayName.split(" ")[0],
+        })}
+        description={t("dashboard.subtitle")}
         actions={<WorkspacePeriodTabs value={period} onChange={setPeriod} />}
       />
 
@@ -396,7 +445,10 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
           gone. */}
       <WorkspaceOverviewTiles tiles={overviewTiles} loading={loading} columns={4} />
 
-      <SectionHeading eyebrow="Throughput" title="Edits and queue" />
+      <SectionHeading
+        eyebrow={t("dashboard.section.throughput.eyebrow")}
+        title={t("dashboard.section.throughput.title")}
+      />
 
       {/* ⛳ EVERY TITLE BELOW GOES THROUGH `withPeriod`. These cards all follow
           the 7d/30d/90d selector, and a chart heading that names a fixed
@@ -424,9 +476,9 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
         <div className="lg:col-span-2 [&>section]:h-full">
           <WorkspaceTrendChart
             data={dashboard?.trend ?? []}
-            label={withPeriod("Edits completed", period)}
+            label={t("dashboard.trend.title", { period })}
             loading={loading}
-            emptyHint="Each day you finish an edit adds a point to this line."
+            emptyHint={t("dashboard.trend.emptyHint")}
           />
         </div>
         {/* ⚠️ NO `withPeriod` here, deliberately. The queue is a LIVE snapshot
@@ -435,15 +487,18 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
             would be the very lie `withPeriod` exists to prevent, just pointing
             the other way. Same for the activity feed below. */}
         <WorkspaceQueueBars
-          title="Queue snapshot"
+          title={t("dashboard.queue.title")}
           bars={dashboard?.queue ?? []}
           loading={loading}
-          emptyMessage="No data for this period"
-          emptyHint="Videos waiting on you, in editing, or in revision appear here as they arrive."
+          emptyMessage={t("dashboard.empty.noDataForPeriod")}
+          emptyHint={t("dashboard.queue.emptyHint")}
         />
       </div>
 
-      <SectionHeading eyebrow="Quality" title="Where the time goes" />
+      <SectionHeading
+        eyebrow={t("dashboard.section.quality.eyebrow")}
+        title={t("dashboard.section.quality.title")}
+      />
 
       {/* ═══ ALL THREE CELLS ALWAYS RENDER ════════════════════════════════
           The two distribution cards used to be omitted entirely when the
@@ -460,27 +515,30 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
           this is a deleted condition, not new code. */}
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
         <WorkspaceDistributionChart
-          title={withPeriod("Edit time spread, net of breaks", period)}
+          title={t("dashboard.editTime.title", { period })}
           distribution={dashboard?.editTimeDistribution}
           loading={loading}
-          emptyHint="Every finished edit adds to this, net of any breaks you took."
+          emptyHint={t("dashboard.editTime.emptyHint")}
         />
         <WorkspaceDistributionChart
-          title={withPeriod("Revisions per edit", period)}
+          title={t("dashboard.revisions.title", { period })}
           distribution={dashboard?.revisionDistribution}
           loading={loading}
-          emptyHint="This fills in once creators start sending edits back for changes."
+          emptyHint={t("dashboard.revisions.emptyHint")}
         />
         <WorkspacePersonBreakdown
-          title={withPeriod("By client", period)}
+          title={t("dashboard.byClient.title", { period })}
           rows={dashboard?.byStudent ?? []}
           loading={loading}
-          emptyMessage="No client activity yet"
-          emptyHint="Each creator you finish an edit for in this window shows up here with their count."
+          emptyMessage={t("dashboard.byClient.empty")}
+          emptyHint={t("dashboard.byClient.emptyHint")}
         />
       </div>
 
-      <SectionHeading eyebrow="Record" title="What you have finished" />
+      <SectionHeading
+        eyebrow={t("dashboard.section.record.eyebrow")}
+        title={t("dashboard.section.record.title")}
+      />
 
       {/* ═══ THE HAND-BACK CARD RIDES IN A COLUMN, NOT A FULL-WIDTH ROW ═══
           It is `sm:max-w-md`, so alone in a full-bleed row it painted a third
@@ -509,7 +567,7 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
             loading={loading}
             onSelect={onSelectActivity}
             maxVisibleRows={8}
-            emptyHint="Edits you start and finish are logged here, newest first."
+            emptyHint={t("dashboard.activity.emptyHint")}
           />
         </div>
       </div>
@@ -527,8 +585,10 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
           {/* The count the deleted "Assigned clients" tile used to carry, said
               here instead — on the thing it counts. */}
           <SectionHeading
-            eyebrow="Clients"
-            title={`Assigned clients (${people.length})`}
+            eyebrow={t("dashboard.section.clients.eyebrow")}
+            title={t("dashboard.section.clients.title", {
+              count: people.length,
+            })}
           />
           {people.length === 0 ? (
             // ═══ NOT THE DISPLAY SURFACE ═══════════════════════════════════
@@ -552,11 +612,10 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
             <section className="surface-card p-5">
               <div className="min-w-0 py-1 text-left" data-chart-empty="true">
                 <p className="text-body-sm text-themed-muted">
-                  No clients assigned yet
+                  {t("dashboard.clients.empty")}
                 </p>
                 <p className="text-label mt-1 max-w-[56ch] leading-relaxed text-themed-dim">
-                  Once your brand or community assigns a client to you, they show
-                  up here.
+                  {t("dashboard.clients.emptyHint")}
                 </p>
               </div>
             </section>
@@ -564,8 +623,8 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
             <AssignedPersonGrid
               people={people}
               emptyIcon={<Users className="h-8 w-8 text-[var(--glass-text-dim)]" />}
-              emptyTitle="No clients assigned yet"
-              emptyDescription="Once your brand or community assigns a client to you, they show up here."
+              emptyTitle={t("dashboard.clients.empty")}
+              emptyDescription={t("dashboard.clients.emptyHint")}
             />
           )}
         </div>

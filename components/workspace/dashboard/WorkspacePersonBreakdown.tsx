@@ -11,6 +11,7 @@
 
 import Link from "next/link";
 import { Donut, type DonutSlice } from "@/app/community/dashboard/charts/chart-kit";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import type { WorkspacePersonRow } from "./types";
 import { formatDurationMs } from "./format";
 import { UserAvatar } from "@/components/ui/UserAvatar";
@@ -41,9 +42,12 @@ export function WorkspacePersonBreakdown({
   title,
   rows,
   loading,
-  emptyMessage = "No data yet",
+  emptyMessage,
   emptyHint,
 }: WorkspacePersonBreakdownProps) {
+  // English outside `EditorLocaleProvider` (the org-leader team views).
+  const t = useEditorT("workspace");
+  const empty = emptyMessage ?? t("dashboard.person.emptyDefault");
   const maxCount = rows.reduce((m, r) => Math.max(m, r.count), 0);
   const total = rows.reduce((n, r) => n + r.count, 0);
   const contributing = rows.filter((r) => r.count > 0);
@@ -79,7 +83,7 @@ export function WorkspacePersonBreakdown({
         </ul>
       ) : rows.length === 0 ? (
         <div className="mt-4 min-w-0 py-1 text-left" data-chart-empty="true">
-          <p className="text-body-sm text-themed-muted">{emptyMessage}</p>
+          <p className="text-body-sm text-themed-muted">{empty}</p>
           {emptyHint && (
             <p className="text-label mt-1 max-w-[56ch] leading-relaxed text-themed-dim">
               {emptyHint}
@@ -97,7 +101,7 @@ export function WorkspacePersonBreakdown({
               <Donut
                 slices={slices}
                 centerValue={String(total)}
-                centerLabel="Total"
+                centerLabel={t("dashboard.person.total")}
                 hideLegend
               />
             </div>

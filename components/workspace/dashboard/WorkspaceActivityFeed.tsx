@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Activity, Film } from "lucide-react";
 import { VideoThumbnail } from "@/components/posts/VideoThumbnail";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import type { WorkspaceActivityItem } from "./types";
 import { formatActivityTime } from "./format";
 
@@ -42,19 +43,25 @@ export interface WorkspaceActivityFeedProps {
 const ACTIVITY_ROW_HEIGHT_PX = 64;
 
 export function WorkspaceActivityFeed({
-  title = "Recent activity",
+  title,
   items,
   loading,
-  emptyMessage = "No recent activity",
+  emptyMessage,
   emptyHint,
   onSelect,
   maxVisibleRows,
 }: WorkspaceActivityFeedProps) {
+  // The two defaults moved out of the parameter list because a hook cannot be
+  // called there. Outside `EditorLocaleProvider` `t` is the English
+  // translator, so every existing caller renders the same two words.
+  const t = useEditorT("workspace");
+  const heading = title ?? t("dashboard.activity.title");
+  const empty = emptyMessage ?? t("dashboard.activity.empty");
   return (
     <section className="surface-card p-5">
       <div className="flex items-center gap-2">
         <Activity className="h-4 w-4 shrink-0 text-themed-dim" aria-hidden="true" />
-        <h2 className="text-body-sm text-themed">{title}</h2>
+        <h2 className="text-body-sm text-themed">{heading}</h2>
       </div>
       {loading ? (
         <ul className="mt-4 space-y-px" aria-busy="true">
@@ -64,7 +71,7 @@ export function WorkspaceActivityFeed({
         </ul>
       ) : items.length === 0 ? (
         <div className="mt-4 min-w-0 py-1 text-left" data-chart-empty="true">
-          <p className="text-body-sm text-themed-muted">{emptyMessage}</p>
+          <p className="text-body-sm text-themed-muted">{empty}</p>
           {emptyHint && (
             <p className="text-label mt-1 max-w-[56ch] leading-relaxed text-themed-dim">
               {emptyHint}

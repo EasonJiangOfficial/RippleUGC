@@ -73,10 +73,42 @@ import ts from "typescript";
 const ROOT = process.cwd();
 
 /**
- * The roots that make up the editor surface. `app/editor/**` is the route
- * group; the two component directories are what those routes mount.
+ * The roots that make up the editor surface.
+ *
+ * `app/editor/**` is the route group; `components/editor` and
+ * `components/editing` are what those routes mostly mount.
+ *
+ * ⚠️ THE LAST TWO ENTRIES ARE THE INTERESTING ONES, AND THEY ARE WHY THIS IS
+ * A LIST AND NOT A `components/editor*` GLOB. An editor route can mount a
+ * component that lives ANYWHERE, and the first version of this guard passed
+ * completely while two whole screens were still in English:
+ *
+ *   components/workspace/dashboard — `/editor/dashboard` is a four-line
+ *     wrapper around `EditorDashboardView`. It is the FIRST page an editor
+ *     lands on, and a Hindi run of it rendered 7 translated lines out of 276.
+ *   components/finances/EarningsCalendar.tsx — reached through
+ *     `components/editor/EditorEarningsCalendar.tsx`, which was itself fully
+ *     wired, so every per-file check looked finished. It holds "Earnings
+ *     calendar", "Best day", "Best week" and "Paid days": the exact strings
+ *     the owner screenshotted and asked about twice.
+ *
+ * Both were found by RENDERING the app in Hindi and reading it, not by any
+ * test. So when this guard is green, that means "no hard-coded English in the
+ * directories named here" and NOT "the editor is fully translated". Those are
+ * the same sentence only for as long as this list keeps up.
+ *
+ * ⛔ THEREFORE: when an editor route starts mounting a component from a new
+ * directory, ADD THAT DIRECTORY HERE. A one-hop import walk was considered
+ * instead and rejected: it drags in every shared primitive (Button, Card,
+ * Modal, PageHeader) and turns this into the noisy guard nobody keeps.
  */
-const SURFACE_ROOTS = ["app/editor", "components/editor", "components/editing"];
+const SURFACE_ROOTS = [
+  "app/editor",
+  "components/editor",
+  "components/editing",
+  "components/workspace/dashboard",
+  "components/finances/EarningsCalendar.tsx",
+];
 
 /**
  * ⛔ NOT EDITOR SURFACES, despite their directory. Each renders ONLY outside
@@ -97,6 +129,15 @@ const EXCLUDED = new Set([
   // Mounted only by PostEditRequestPanel; its own docblock calls it "THE
   // CREATOR'S LATE CHOICE".
   "components/editing/LateChoiceCard.tsx",
+  // ── VA-ONLY, inside an otherwise editor-reachable directory ──────────────
+  // `components/workspace/dashboard` is on the surface because the EDITOR
+  // dashboard lives there, but these two are mounted only from `app/va/**`,
+  // which never renders `EditorLocaleProvider`. A key for them would resolve
+  // to English forever, so extracting them would move copy and translate
+  // nothing. If VAs ever get their own language, they need their own locale
+  // provider first, and this exclusion is the thing to revisit.
+  "components/workspace/dashboard/VaDashboardView.tsx",
+  "components/workspace/dashboard/VaShiftCard.tsx",
 ]);
 
 /** JSX attributes whose string value is rendered to, or read out to, a user. */
@@ -154,7 +195,12 @@ function surfaceFiles(): string[] {
   for (const root of SURFACE_ROOTS) {
     const abs = join(ROOT, root);
     try {
+      // A root may be a whole directory or ONE file: `EarningsCalendar.tsx` is
+      // the only editor-reachable component in `components/finances`, and
+      // pulling in the entire directory would scan the creator's own money
+      // pages, which are English by design.
       if (statSync(abs).isDirectory()) walk(abs, out);
+      else if (!EXCLUDED.has(root)) out.push(root);
     } catch {
       // A root that no longer exists is a rename, and the test list below
       // asserts the surface is non-empty, so it cannot pass silently.
@@ -262,6 +308,14 @@ describe("the editor surface renders no hard-coded English", () => {
     expect(files).toContain("components/editor/EditorTaxFormCard.tsx");
     expect(files).toContain("components/editor/EditorMarketplaceBoard.tsx");
     expect(files).toContain("app/editor/layout.tsx");
+    // ⚠️ The two surfaces this guard MISSED on its first pass, pinned by name
+    // so that dropping either from SURFACE_ROOTS is a failure and not a
+    // quietly smaller scope. Both were found by rendering the app in Hindi.
+    expect(files).toContain("components/finances/EarningsCalendar.tsx");
+    expect(files).toContain("components/workspace/dashboard/EditorDashboardView.tsx");
+    // And the VA screens in that same directory must stay OUT: they never
+    // render under the locale provider.
+    expect(files).not.toContain("components/workspace/dashboard/VaDashboardView.tsx");
   });
 
   it("⛔ routes every user-visible string through useEditorT", () => {

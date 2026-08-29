@@ -1,13 +1,9 @@
 "use client";
 
+import { useMemo } from "react";
 import type { WorkspacePeriod } from "@/lib/workspace/period";
 import { Tabs, type TabItem } from "@/components/ui/Tabs";
-
-const PERIODS: readonly TabItem<WorkspacePeriod>[] = [
-  { id: "7d", label: "7 days" },
-  { id: "30d", label: "30 days" },
-  { id: "90d", label: "90 days" },
-];
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 export interface WorkspacePeriodTabsProps {
   value: WorkspacePeriod;
@@ -22,13 +18,25 @@ export function WorkspacePeriodTabs({
   onChange,
   className,
 }: WorkspacePeriodTabsProps) {
+  // Outside `EditorLocaleProvider` (the VA dashboard, the org-leader team
+  // views) this resolves to the English translator, so those callers keep the
+  // exact three labels they had.
+  const t = useEditorT("workspace");
+  const periods = useMemo<readonly TabItem<WorkspacePeriod>[]>(
+    () => [
+      { id: "7d", label: t("dashboard.period.7d") },
+      { id: "30d", label: t("dashboard.period.30d") },
+      { id: "90d", label: t("dashboard.period.90d") },
+    ],
+    [t],
+  );
   return (
     <Tabs
-      items={PERIODS}
+      items={periods}
       value={value}
       onChange={onChange}
       variant="segmented"
-      label="Time period"
+      label={t("dashboard.period.label")}
       className={className}
     />
   );

@@ -13,6 +13,7 @@
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { Donut, type DonutSlice } from "@/app/community/dashboard/charts/chart-kit";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import type { WorkspaceQueueBar } from "./types";
 
 export interface WorkspaceQueueBarsProps {
@@ -48,10 +49,16 @@ export function WorkspaceQueueBars({
   loading,
   footerHref,
   footerLabel,
-  emptyMessage = "Queue is empty",
+  emptyMessage,
   emptyHint,
-  chartCenterLabel = "Queue total",
+  chartCenterLabel,
 }: WorkspaceQueueBarsProps) {
+  // Both defaults moved out of the parameter list because a hook cannot be
+  // called there. Outside `EditorLocaleProvider` `t` is the English
+  // translator, so every existing caller renders the same words.
+  const t = useEditorT("workspace");
+  const empty = emptyMessage ?? t("dashboard.queue.emptyDefault");
+  const centerLabel = chartCenterLabel ?? t("dashboard.queue.centerLabel");
   const total = bars.reduce((n, b) => n + b.count, 0);
   const slices: DonutSlice[] = bars.map((bar, i) => ({
     id: bar.label,
@@ -66,7 +73,7 @@ export function WorkspaceQueueBars({
         <h2 className="text-body-sm text-themed">{title}</h2>
         {!loading && total > 0 && (
           <span className="font-mono text-micro uppercase tabular-nums text-themed-muted">
-            {total} total
+            {t("dashboard.queue.total", { count: total })}
           </span>
         )}
       </div>
@@ -79,7 +86,7 @@ export function WorkspaceQueueBars({
         </div>
       ) : bars.length === 0 || total === 0 ? (
         <div className="mt-4 min-w-0 py-1 text-left" data-chart-empty="true">
-          <p className="text-body-sm text-themed-muted">{emptyMessage}</p>
+          <p className="text-body-sm text-themed-muted">{empty}</p>
           {emptyHint && (
             <p className="text-label mt-1 max-w-[56ch] leading-relaxed text-themed-dim">
               {emptyHint}
@@ -100,7 +107,7 @@ export function WorkspaceQueueBars({
             <Donut
               slices={slices}
               centerValue={String(total)}
-              centerLabel={chartCenterLabel}
+              centerLabel={centerLabel}
               hideLegend
             />
           </div>

@@ -19,6 +19,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import type { WorkspaceTrendPoint } from "./types";
 import { formatDayLabel, formatDayTick } from "./format";
 
@@ -68,6 +69,9 @@ export function WorkspaceTrendChart({
   subtitle,
   emptyHint,
 }: WorkspaceTrendChartProps) {
+  // English outside `EditorLocaleProvider`, which is every caller except the
+  // editor dashboard.
+  const t = useEditorT("workspace");
   const chartData = data.map((d) => ({
     ...d,
     tick: formatDayTick(d.date),
@@ -110,7 +114,9 @@ export function WorkspaceTrendChart({
         // to say instead of reserving a chart's worth of scroll to say
         // nothing (owner: "theres weird gaps").
         <div className="min-w-0 py-1 text-left" data-chart-empty="true">
-          <p className="text-body-sm text-themed-muted">No data for this period</p>
+          <p className="text-body-sm text-themed-muted">
+            {t("dashboard.empty.noDataForPeriod")}
+          </p>
           {emptyHint && (
             <p className="text-label mt-1 max-w-[56ch] leading-relaxed text-themed-dim">
               {emptyHint}

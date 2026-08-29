@@ -189,4 +189,75 @@ export const earnings = {
   // ═══ /editor/assignments ═════════════════════════════════════════════════
   "assignments.title": "Student assignments",
   "assignments.blurb": "Assign creators to editors on your team.",
+
+  // ═══ THE SHARED MONEY CALENDAR (components/finances/EarningsCalendar.tsx) ═
+  // ⚠️ ONE COMPONENT, TWO AUDIENCES. This file is ALSO the CREATOR's
+  // /finances calendar and the two /review/harness fixtures, and every one of
+  // those sits OUTSIDE `EditorLocaleProvider`, where `useEditorT` resolves to
+  // the default locale and renders exactly these English strings. Same
+  // property EditorManager.tsx relies on for the org leader. Nothing branches
+  // on surface; the creator stays English for free.
+  //
+  // ⛔ NO DATE, MONEY OR COUNT IS ASSEMBLED HERE. The component formats the
+  // month heading, the day figures and the highlight dates and passes them in
+  // as tokens, so a sentence is never split into fragments around a value.
+  "calendar.title": "Earnings calendar",
+  "calendar.subtitle": "Accrued per day · {month}",
+  "calendar.overTime.title": "Earnings over time",
+  "calendar.overTime.subtitle": "Weekly earnings",
+  "calendar.overTime.empty": "No earnings in this window",
+  "calendar.overTime.emptyHint": "Widen the range to reach older posts.",
+  "calendar.error.loadFailed": "Failed to load calendar",
+
+  // The month pager and the Calendar | Over time switch.
+  "calendar.tabs.ariaLabel": "Earnings view",
+  "calendar.tab.calendar": "Calendar",
+  "calendar.tab.overTime": "Over time",
+  "calendar.pager.ariaLabel": "Month",
+  "calendar.pager.prev": "Previous month",
+  "calendar.pager.next": "Next month",
+
+  // ⚠️ THE WEEKDAY STRIP IS ONE INITIAL PER COLUMN, and English repeats two of
+  // them (S, T). Seven keys, one per weekday, so a language that does not
+  // repeat can say so: never six keys with one reused.
+  "calendar.weekday.sun": "S",
+  "calendar.weekday.mon": "M",
+  "calendar.weekday.tue": "T",
+  "calendar.weekday.wed": "W",
+  "calendar.weekday.thu": "T",
+  "calendar.weekday.fri": "F",
+  "calendar.weekday.sat": "S",
+
+  // ⚠️ THE `$0` IS AN EXAMPLE, NOT AN AMOUNT. It is the figure we refuse to
+  // print for a day nobody measured, so it stays inside the sentence.
+  "calendar.legend":
+    "Paid days use the money tint. Today has the primary ring. A missing reading shows as a dash, not $0.",
+
+  // The little count on a day tile. TWO KEYS, ONE PER AUDIENCE: a creator
+  // posts, an editor delivers jobs.
+  "calendar.dayCount.posts": "{count} posts",
+  "calendar.dayCount.jobs": "{count} jobs",
+
+  // The sidebar stats. Views and the top video are CREATOR ONLY: an editor has
+  // no view count, so those tiles are absent rather than dashed.
+  "calendar.stat.viewsToday": "Views today",
+  "calendar.stat.postsToday": "Posts today",
+  "calendar.stat.jobsToday": "Jobs today",
+  "calendar.stat.avgPerVideo": "Avg / video",
+  "calendar.stat.avgPerJob": "Avg / job",
+  "calendar.stat.thisMonth": "This month",
+  "calendar.byDeal.title": "By UGC Deal",
+  "calendar.byDeal.empty": "No deal earnings in this month.",
+
+  // The highlight blocks under the grid.
+  "calendar.bestDay.label": "Best day",
+  "calendar.bestDay.empty": "No paid day yet",
+  "calendar.bestWeek.label": "Best week",
+  "calendar.bestWeek.empty": "No 7-day stretch yet",
+  "calendar.bestWeek.hint": "Best 7 days in a row",
+  "calendar.bestWeek.range": "{start} to {end}",
+  "calendar.paidDays.label": "Paid days",
+  "calendar.paidDays.hint": "Paid days so far this month",
+  "calendar.topVideo.label": "Top video",
+  "calendar.topVideo.empty": "No videos this month",
 } satisfies Namespace;

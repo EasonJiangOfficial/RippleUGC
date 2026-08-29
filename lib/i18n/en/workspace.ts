@@ -296,4 +296,113 @@ export const workspace = {
   // what an editor-side caller passes. No caller passes it yet.
   "overlay.close": "Close",
 
+  // ─── THE EDITOR DASHBOARD (components/workspace/dashboard/**) ───────────
+  // `/editor/dashboard` is a four-line wrapper around `EditorDashboardView`,
+  // so this whole block is the FIRST page an editor lands on. The other files
+  // in that directory are SHARED with the VA surface, the org-leader team
+  // views and a review harness, none of which mount `EditorLocaleProvider`:
+  // `useEditorT` returns the English translator there, so those callers keep
+  // rendering byte-identical English with no branch and no prop.
+  //
+  // ⛔ VaDashboardView.tsx / VaShiftCard.tsx are deliberately NOT keyed. They
+  // are mounted only from `app/va/**`, which has no provider above it, so a
+  // key for them would resolve to English forever.
+
+  // The greeting is ONE key per time band with a {name} token, chosen by the
+  // call site. Never a greeting glued to a name: several languages put the
+  // name first, and a split pair cannot express that.
+  "dashboard.greeting.morning": "Good morning, {name}",
+  "dashboard.greeting.afternoon": "Good afternoon, {name}",
+  "dashboard.greeting.evening": "Good evening, {name}",
+  "dashboard.subtitle":
+    "Your editing workspace: throughput and queue at a glance.",
+
+  "dashboard.period.label": "Time period",
+  "dashboard.period.7d": "7 days",
+  "dashboard.period.30d": "30 days",
+  "dashboard.period.90d": "90 days",
+
+  // ⚠️ EVERY WINDOWED LABEL IS ONE KEY WITH A {period} TOKEN, never a label
+  // glued to a window. "Earned" + "(30d)" concatenated at the call site gives
+  // a translator no way to reorder or re-case either half. `{period}` is the
+  // raw selector value (7d / 30d / 90d), which is not translated.
+  "dashboard.tile.earned": "Earned ({period})",
+  "dashboard.tile.videosEdited": "Videos edited",
+  "dashboard.tile.avgEditTime": "Avg edit time",
+  "dashboard.tile.inEditing": "In editing",
+
+  "dashboard.section.throughput.eyebrow": "Throughput",
+  "dashboard.section.throughput.title": "Edits and queue",
+  "dashboard.section.quality.eyebrow": "Quality",
+  "dashboard.section.quality.title": "Where the time goes",
+  "dashboard.section.record.eyebrow": "Record",
+  "dashboard.section.record.title": "What you have finished",
+  "dashboard.section.clients.eyebrow": "Clients",
+  "dashboard.section.clients.title": "Assigned clients ({count})",
+
+  "dashboard.trend.title": "Edits completed ({period})",
+  "dashboard.trend.emptyHint":
+    "Each day you finish an edit adds a point to this line.",
+
+  // The queue is a LIVE snapshot and deliberately carries no {period}.
+  "dashboard.queue.title": "Queue snapshot",
+  "dashboard.queue.emptyHint":
+    "Videos waiting on you, in editing, or in revision appear here as they arrive.",
+  "dashboard.queue.emptyDefault": "Queue is empty",
+  "dashboard.queue.centerLabel": "Queue total",
+  "dashboard.queue.total": "{count} total",
+  "dashboard.queue.notStarted": "Not started editing",
+
+  "dashboard.editTime.title": "Edit time spread, net of breaks ({period})",
+  "dashboard.editTime.emptyHint":
+    "Every finished edit adds to this, net of any breaks you took.",
+  "dashboard.revisions.title": "Revisions per edit ({period})",
+  "dashboard.revisions.emptyHint":
+    "This fills in once creators start sending edits back for changes.",
+
+  "dashboard.distribution.sampleNoun": "finished edits",
+  "dashboard.distribution.sampleCount": "{count} {noun}",
+  "dashboard.distribution.thin": "Not enough data to show a spread yet.",
+  "dashboard.distribution.thinNeeded": "{count} of {min} {noun} needed",
+  "dashboard.distribution.tooltipUnit": "edits",
+
+  "dashboard.byClient.title": "By client ({period})",
+  "dashboard.byClient.empty": "No client activity yet",
+  "dashboard.byClient.emptyHint":
+    "Each creator you finish an edit for in this window shows up here with their count.",
+
+  "dashboard.person.emptyDefault": "No data yet",
+  "dashboard.person.total": "Total",
+  // Lower case on purpose: it sits inside a stat row under a client's name.
+  "dashboard.person.inEditing": "in editing",
+
+  "dashboard.activity.title": "Recent activity",
+  "dashboard.activity.empty": "No recent activity",
+  "dashboard.activity.emptyHint":
+    "Edits you start and finish are logged here, newest first.",
+
+  // The hand-back card. Its window is FIXED at the server's release window and
+  // never follows the period selector, so `{days}` comes off the payload and
+  // each sentence is one whole key rather than a phrase plus a stitched-in
+  // "last N days" fragment.
+  "dashboard.handback.label": "Handed back (last {days} days)",
+  "dashboard.handback.none": "No jobs finished or handed back yet.",
+  "dashboard.handback.count": "{releases} of {decided} jobs",
+  "dashboard.handback.rate":
+    "{pct}% of the jobs you finished or handed back in the last {days} days.",
+  "dashboard.handback.note":
+    "This one card always covers the last {days} days. It does not follow the period selector above.",
+
+  "dashboard.clients.empty": "No clients assigned yet",
+  "dashboard.clients.emptyHint":
+    "Once your brand or community assigns a client to you, they show up here.",
+
+  // One page, one phrase for nothing: the trend chart, the queue donut and
+  // both distributions all say exactly this.
+  "dashboard.empty.noDataForPeriod": "No data for this period",
+
+  "dashboard.error.dashboard": "Dashboard failed ({status})",
+  "dashboard.error.students": "Failed to load students ({status})",
+  "dashboard.error.performance": "Failed to load performance ({status})",
+
 } satisfies Namespace;
