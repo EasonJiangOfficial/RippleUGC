@@ -126,7 +126,7 @@ export function discordErrorMessage(body: unknown): string | null {
 }
 
 /**
- * ⚠️ THE SENTENCE THAT MATTERS IS NESTED, AND THROWING IT AWAY COST US THREE
+ * ⚠️ THE SENTENCE THAT MATTERS IS NESTED, AND THROWING IT AWAY COST US FIVE
  * STRANDED MEMBERS.
  *
  * Discord reports a full category as a FIELD error, not a top-level one:
@@ -136,11 +136,11 @@ export function discordErrorMessage(body: unknown): string | null {
  *       { "code": "CHANNEL_PARENT_MAX_CHANNELS",
  *         "message": "Maximum number of channels in category reached (50)" } ] } } }
  *
- * `discordErrorMessage` read only `message` and `code`, so three production
- * rows recorded `unavailable: [HTTP 400] Invalid Form Body (code 50035)` — a
- * sentence that names no cause at all — while the one that did was sitting one
- * level down in the same body. #1467 added the HTTP status and the top-level
- * message; this is the level below that.
+ * `discordErrorMessage` read only `message` and `code`, so every affected
+ * production row recorded `unavailable: [HTTP 400] Invalid Form Body (code
+ * 50035)` — a sentence that names no cause at all — while the one that did was
+ * sitting one level down in the same body. #1467 added the HTTP status and the
+ * top-level message; this is the level below that.
  *
  * Walks the tree to a bounded depth and returns `"<field>: <message>"` lines.
  * Discord's error bodies carry no credentials (the token is only ever an

@@ -22,6 +22,8 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
+import { lessonUploadKey } from "@/lib/community/lesson-upload-limits";
+import { lessonRenditionPath } from "@/lib/community/lesson-transcode";
 
 const mocks = vi.hoisted(() => ({
   requireOrgLeader: vi.fn(),
@@ -71,6 +73,36 @@ vi.mock("@/lib/queue", () => ({
 import { PATCH, DELETE } from "@/app/api/community/courses/lessons/[id]/route";
 
 const LESSON_ID = "lesson-1";
+/** The acting leader's org — the only prefix this lesson's keys may occupy. */
+const ORG_ID = "org-1";
+/**
+ * FIXTURE KEYS ARE REAL KEYS NOW.
+ *
+ * PATCH validates every `videoPath` / `pdfPath` it is handed against
+ * `community-courses/<org>/<lesson>/<uuid>.<ext>` (`isLessonUploadPath`), and
+ * both delete sweeps refuse any stored key outside that same prefix. Every org
+ * shares one S3 bucket, so an unvalidated key here was a cross-tenant read and
+ * an unrecoverable cross-tenant delete — see
+ * app/api/community/courses/lessons/[id]/__tests__/patch-storage-key-tenancy.test.ts.
+ *
+ * These fixtures used bare names like "old.mp4", which no upload route could
+ * ever have minted. They are now built with the real key builder so this suite
+ * exercises the route as production reaches it. Nothing else about it changed.
+ */
+const KEY = (n: number, ext: string) =>
+  lessonUploadKey(ORG_ID, LESSON_ID, `0000000${n}-0000-4000-8000-00000000000${n}`, ext);
+
+const OLD_VIDEO = KEY(1, "mp4");
+const NEW_VIDEO = KEY(2, "mp4");
+const OLD_PDF = KEY(3, "pdf");
+const NEW_PDF = KEY(4, "pdf");
+const SAME_VIDEO = KEY(5, "mp4");
+const CUR_VIDEO = KEY(6, "mp4");
+const CUR_PDF = KEY(7, "pdf");
+/** Derived, never hand-written — the suffix belongs to lesson-transcode.ts. */
+const OLD_RENDITION = lessonRenditionPath(OLD_VIDEO);
+const CUR_RENDITION = lessonRenditionPath(CUR_VIDEO);
+
 
 function patchReq(body: unknown) {
   return new NextRequest(`http://localhost/api/community/courses/lessons/${LESSON_ID}`, {
@@ -97,7 +129,7 @@ function stored(over: Record<string, unknown> = {}) {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.order.length = 0;
-  mocks.requireOrgLeader.mockResolvedValue({ orgId: "org-1", error: null });
+  mocks.requireOrgLeader.mockResolvedValue({ orgId: ORG_ID, error: null });
   mocks.prisma.lesson.update.mockImplementation(({ data }: { data: unknown }) =>
     Promise.resolve({ id: LESSON_ID, ...(data as object) }),
   );
@@ -125,7 +157,7 @@ beforeEach(() => {
 
 describe("B1 — the old file is destroyed only AFTER the write transaction commits", () => {
   it("does NOT delete the replaced video when the transaction rolls back", async () => {
-    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-000000000005.mp4" }));
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: OLD_VIDEO }));
     // The attachment upsert fails its FK — the resource was concurrently deleted
     // from the library between the ownership check and the write.
     mocks.prisma.$transaction.mockImplementation(() => {
@@ -136,7 +168,7 @@ describe("B1 — the old file is destroyed only AFTER the write transaction comm
     });
 
     const res = await PATCH(
-      patchReq({ videoPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-000000000006.mp4", orgResourceIds: ["r1"] }),
+      patchReq({ videoPath: NEW_VIDEO, orgResourceIds: ["r1"] }),
       ctx(),
     );
     expect(res.status).toBe(500);
@@ -147,20 +179,20 @@ describe("B1 — the old file is destroyed only AFTER the write transaction comm
   });
 
   it("does NOT delete the replaced PDF when the transaction rolls back", async () => {
-    mocks.findOwnedLesson.mockResolvedValue(stored({ pdfPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-000000000007.pdf" }));
+    mocks.findOwnedLesson.mockResolvedValue(stored({ pdfPath: OLD_PDF }));
     mocks.prisma.$transaction.mockImplementation(() => Promise.reject(new Error("boom")));
 
-    expect((await PATCH(patchReq({ pdfPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-000000000008.pdf" }), ctx())).status).toBe(500);
+    expect((await PATCH(patchReq({ pdfPath: NEW_PDF }), ctx())).status).toBe(500);
     expect(mocks.deleteStorageObject).not.toHaveBeenCalled();
   });
 
   it("deletes the replaced video AFTER the transaction, on the happy path", async () => {
     mocks.findOwnedLesson.mockResolvedValue(
-      stored({ videoPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-000000000005.mp4", pdfPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-000000000007.pdf" }),
+      stored({ videoPath: OLD_VIDEO, pdfPath: OLD_PDF }),
     );
 
     const res = await PATCH(
-      patchReq({ videoPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-000000000006.mp4", pdfPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-000000000008.pdf" }),
+      patchReq({ videoPath: NEW_VIDEO, pdfPath: NEW_PDF }),
       ctx(),
     );
     expect(res.status).toBe(200);
@@ -174,18 +206,18 @@ describe("B1 — the old file is destroyed only AFTER the write transaction comm
     // happens here, and likewise only after the commit.
     expect(mocks.order[0]).toBe("transaction");
     expect(mocks.order.slice(1).sort()).toEqual([
-      "delete:community-courses/org-1/lesson-1/00000000-0000-4000-8000-000000000005.mp4",
-      "delete:community-courses/org-1/lesson-1/00000000-0000-4000-8000-000000000005.web.mp4",
-      "delete:community-courses/org-1/lesson-1/00000000-0000-4000-8000-000000000007.pdf",
+      `delete:${OLD_VIDEO}`,
+      `delete:${OLD_RENDITION}`,
+      `delete:${OLD_PDF}`,
       `enqueue:${LESSON_ID}`,
     ]);
   });
 
   it("still swallows a storage failure — a dead S3 must not fail a committed PATCH", async () => {
-    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-000000000005.mp4" }));
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: OLD_VIDEO }));
     mocks.deleteStorageObject.mockRejectedValue(new Error("S3 down"));
 
-    const res = await PATCH(patchReq({ videoPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-000000000006.mp4" }), ctx());
+    const res = await PATCH(patchReq({ videoPath: NEW_VIDEO }), ctx());
     expect(res.status).toBe(200);
   });
 });
@@ -193,7 +225,7 @@ describe("B1 — the old file is destroyed only AFTER the write transaction comm
 describe("B7 — full replace is a set predicate the DB evaluates, not a stale diff", () => {
   it("removes a join inserted AFTER the route's own read of the join table", async () => {
     mocks.findOwnedLesson.mockResolvedValue(
-      stored({ videoPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-00000000000a.mp4", _count: { orgResources: 1 } }),
+      stored({ videoPath: CUR_VIDEO, _count: { orgResources: 1 } }),
     );
     // Whatever the route reads up front is a snapshot; "r-sneaked-in" was
     // attached by a concurrent PATCH immediately afterwards, so it appears in
@@ -211,7 +243,7 @@ describe("B7 — full replace is a set predicate the DB evaluates, not a stale d
 
   it("clears every join when the requested set is empty", async () => {
     mocks.findOwnedLesson.mockResolvedValue(
-      stored({ videoPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-00000000000a.mp4", _count: { orgResources: 2 } }),
+      stored({ videoPath: CUR_VIDEO, _count: { orgResources: 2 } }),
     );
     mocks.prisma.lessonOrgResource.findMany.mockResolvedValue([]);
 
@@ -223,7 +255,7 @@ describe("B7 — full replace is a set predicate the DB evaluates, not a stale d
   });
 
   it("touches no join at all when the PATCH does not mention attachments", async () => {
-    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-00000000000a.mp4" }));
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: CUR_VIDEO }));
     await PATCH(patchReq({ title: "Renamed" }), ctx());
     expect(mocks.prisma.lessonOrgResource.deleteMany).not.toHaveBeenCalled();
     expect(mocks.prisma.lessonOrgResource.upsert).not.toHaveBeenCalled();
@@ -240,25 +272,25 @@ describe("lesson transcoding · the enqueue hook and rendition invalidation", ()
   it("enqueues a transcode for a newly attached video, keyed on the SOURCE object", async () => {
     mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: null }));
 
-    const res = await PATCH(patchReq({ videoPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-000000000006.mp4" }), ctx());
+    const res = await PATCH(patchReq({ videoPath: NEW_VIDEO }), ctx());
     expect(res.status).toBe(200);
     expect(mocks.enqueueLessonTranscode).toHaveBeenCalledWith({
       lessonId: LESSON_ID,
-      videoPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-000000000006.mp4",
+      videoPath: NEW_VIDEO,
     });
   });
 
   it("marks the lesson PENDING and clears any previous rendition IN THE SAME WRITE as the video swap", async () => {
-    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-000000000005.mp4" }));
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: OLD_VIDEO }));
 
-    await PATCH(patchReq({ videoPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-000000000006.mp4" }), ctx());
+    await PATCH(patchReq({ videoPath: NEW_VIDEO }), ctx());
 
     // Clearing the rendition atomically with the swap is what makes it
     // impossible for a student to be served the PREVIOUS video's footage.
     expect(mocks.prisma.lesson.update).toHaveBeenCalledWith({
       where: { id: LESSON_ID },
       data: expect.objectContaining({
-        videoPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-000000000006.mp4",
+        videoPath: NEW_VIDEO,
         videoRenditionPath: null,
         videoTranscodeStatus: "PENDING",
       }),
@@ -266,9 +298,9 @@ describe("lesson transcoding · the enqueue hook and rendition invalidation", ()
   });
 
   it("does NOT re-enqueue when the SAME video path is re-sent (no double transcode)", async () => {
-    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-00000000000c.mp4" }));
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: SAME_VIDEO }));
 
-    await PATCH(patchReq({ videoPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-00000000000c.mp4", title: "Renamed" }), ctx());
+    await PATCH(patchReq({ videoPath: SAME_VIDEO, title: "Renamed" }), ctx());
 
     expect(mocks.enqueueLessonTranscode).not.toHaveBeenCalled();
     // …and it must not reset a completed transcode back to PENDING either.
@@ -279,14 +311,14 @@ describe("lesson transcoding · the enqueue hook and rendition invalidation", ()
   });
 
   it("does not enqueue for a PATCH that never mentions the video", async () => {
-    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-00000000000a.mp4" }));
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: CUR_VIDEO }));
     await PATCH(patchReq({ title: "Renamed" }), ctx());
     expect(mocks.enqueueLessonTranscode).not.toHaveBeenCalled();
   });
 
   it("clears the transcode state (and does not enqueue) when the video is REMOVED", async () => {
     mocks.findOwnedLesson.mockResolvedValue(
-      stored({ videoPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-000000000005.mp4", textContent: "keeps the lesson non-empty" }),
+      stored({ videoPath: OLD_VIDEO, textContent: "keeps the lesson non-empty" }),
     );
 
     const res = await PATCH(patchReq({ videoPath: null }), ctx());
@@ -301,7 +333,7 @@ describe("lesson transcoding · the enqueue hook and rendition invalidation", ()
       }),
     });
     // The removed video's rendition is destroyed alongside the video itself.
-    expect(mocks.order).toContain("delete:community-courses/org-1/lesson-1/00000000-0000-4000-8000-000000000005.web.mp4");
+    expect(mocks.order).toContain(`delete:${OLD_RENDITION}`);
   });
 
   it("does NOT enqueue when the write transaction rolled back", async () => {
@@ -310,7 +342,7 @@ describe("lesson transcoding · the enqueue hook and rendition invalidation", ()
       Promise.reject(new Error("boom")),
     );
 
-    expect((await PATCH(patchReq({ videoPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-000000000006.mp4" }), ctx())).status).toBe(
+    expect((await PATCH(patchReq({ videoPath: NEW_VIDEO }), ctx())).status).toBe(
       500,
     );
     // The row still has no video; a job for it would find nothing to transcode.
@@ -322,7 +354,7 @@ describe("lesson transcoding · the enqueue hook and rendition invalidation", ()
     mocks.enqueueLessonTranscode.mockResolvedValue(false);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    const res = await PATCH(patchReq({ videoPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-000000000006.mp4" }), ctx());
+    const res = await PATCH(patchReq({ videoPath: NEW_VIDEO }), ctx());
     expect(res.status).toBe(200);
     warn.mockRestore();
   });
@@ -338,7 +370,7 @@ describe("lesson transcoding · the enqueue hook and rendition invalidation", ()
     mocks.enqueueLessonTranscode.mockResolvedValue(false);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    await PATCH(patchReq({ videoPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-000000000006.mp4" }), ctx());
+    await PATCH(patchReq({ videoPath: NEW_VIDEO }), ctx());
 
     const lines = warn.mock.calls.map((c) => c.join(" "));
     warn.mockRestore();
@@ -347,7 +379,7 @@ describe("lesson transcoding · the enqueue hook and rendition invalidation", ()
         (l) =>
           l.includes("lesson-transcode") &&
           l.includes(LESSON_ID) &&
-          l.includes("community-courses/org-1/lesson-1/00000000-0000-4000-8000-000000000006.mp4"),
+          l.includes(NEW_VIDEO),
       ),
     ).toBe(true);
   });
@@ -359,7 +391,7 @@ describe("lesson transcoding · the enqueue hook and rendition invalidation", ()
     mocks.enqueueLessonTranscode.mockResolvedValue(true);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    await PATCH(patchReq({ videoPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-000000000006.mp4" }), ctx());
+    await PATCH(patchReq({ videoPath: NEW_VIDEO }), ctx());
 
     const lines = warn.mock.calls.map((c) => c.join(" "));
     warn.mockRestore();
@@ -370,15 +402,15 @@ describe("lesson transcoding · the enqueue hook and rendition invalidation", ()
 describe("lesson DELETE · the rendition is reaped with the lesson", () => {
   it("deletes the video, its rendition, and the PDF", async () => {
     mocks.findOwnedLesson.mockResolvedValue(
-      stored({ videoPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-00000000000a.mp4", pdfPath: "community-courses/org-1/lesson-1/00000000-0000-4000-8000-00000000000b.pdf" }),
+      stored({ videoPath: CUR_VIDEO, pdfPath: CUR_PDF }),
     );
     mocks.prisma.roadmapStepLesson.findMany.mockResolvedValue([]);
     mocks.prisma.lesson.delete.mockResolvedValue({ id: LESSON_ID });
 
     const res = await DELETE(patchReq({}), ctx());
     expect(res.status).toBe(200);
-    expect(mocks.deleteStorageObject).toHaveBeenCalledWith("community-courses/org-1/lesson-1/00000000-0000-4000-8000-00000000000a.mp4");
-    expect(mocks.deleteStorageObject).toHaveBeenCalledWith("community-courses/org-1/lesson-1/00000000-0000-4000-8000-00000000000a.web.mp4");
-    expect(mocks.deleteStorageObject).toHaveBeenCalledWith("community-courses/org-1/lesson-1/00000000-0000-4000-8000-00000000000b.pdf");
+    expect(mocks.deleteStorageObject).toHaveBeenCalledWith(CUR_VIDEO);
+    expect(mocks.deleteStorageObject).toHaveBeenCalledWith(CUR_RENDITION);
+    expect(mocks.deleteStorageObject).toHaveBeenCalledWith(CUR_PDF);
   });
 });

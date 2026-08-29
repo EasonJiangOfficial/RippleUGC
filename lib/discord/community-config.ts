@@ -325,9 +325,11 @@ export function resolveChannelCategoryId(
  *
  * Discord caps a category at 50 channels, and this product files TWO channels
  * per member across two categories — so the support category fills on the 50th
- * creator and every member after that gets `[HTTP 400] Invalid Form Body`. The
- * owner's fix is more categories, and the operator must be able to add one by
- * setting an env var, with no deploy.
+ * creator and every member after that gets `[HTTP 400] Invalid Form Body`. That
+ * is not a future risk: on 2026-08-23 five real members were stranded exactly
+ * this way, one of them with its support channel already created. The owner's
+ * fix is more categories, and the operator must be able to add one by setting
+ * an env var, with no deploy.
  *
  * So each of the three roles reads as a CHAIN: the base name, then
  * `<base>_2`, `<base>_3`, … up to {@link MAX_OVERFLOW_CATEGORIES}. A new channel
@@ -380,7 +382,7 @@ export function overflowCategoryEnvVars(baseEnvVar: string): string[] {
   return names;
 }
 
-/** The base env var name behind {@link resolveChannelCategoryId}, for error
+/** The BASE env var name behind {@link resolveChannelCategoryId}, for error
  *  copy an operator can act on without reading the source. */
 export function categoryEnvVarFor(
   kind: "support" | "editing",

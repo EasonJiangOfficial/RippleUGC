@@ -680,7 +680,7 @@ export async function provisionMemberChannels(
   // ── 2b. EVERY CHANNEL NEEDS A CATEGORY, AND THE TWO ARE NOT THE SAME ONE.
   //
   // Owner, 2026-08-15: a creator's support chat and their editor chat live in
-  // DIFFERENT categories. `resolveChannelCategoryId` is the only thing that
+  // DIFFERENT categories. `resolveChannelCategoryIds` is the only thing that
   // decides which, precisely so no caller has to choose between three
   // similarly-named ids ("Ripple-Creator", "Editor-chats", "Editors") — see
   // that function's docblock for the trap.
@@ -779,7 +779,6 @@ export async function provisionMemberChannels(
 
   // ── 3. Create only what is MISSING, persisting each id the instant it exists.
   for (const step of needed) {
-
     const created = await createGuildChannel(
       config.botToken,
       config.guildId,

@@ -278,6 +278,10 @@ beforeEach(() => {
     DISCORD_EDITOR_ROLE_ID: process.env.DISCORD_EDITOR_ROLE_ID,
     DISCORD_EDITOR_CATEGORY_ID: process.env.DISCORD_EDITOR_CATEGORY_ID,
     DISCORD_CREATOR_ROLE_ID: process.env.DISCORD_CREATOR_ROLE_ID,
+    DISCORD_COMMUNITY_MEMBER_CATEGORY_ID_2:
+      process.env.DISCORD_COMMUNITY_MEMBER_CATEGORY_ID_2,
+    DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID_2:
+      process.env.DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID_2,
   };
   process.env.DISCORD_BOT_TOKEN = "bot-tok";
   process.env.DISCORD_COMMUNITY_GUILD_ID = GUILD;
@@ -299,6 +303,8 @@ beforeEach(() => {
   // production, and the UNCONFIGURED cases are asserted explicitly in their own
   // blocks rather than being the accidental default of every other test.
   process.env.DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID = CREATOR_EDITOR_CHAT_CATEGORY;
+  delete process.env.DISCORD_COMMUNITY_MEMBER_CATEGORY_ID_2;
+  delete process.env.DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID_2;
   delete process.env.DISCORD_EDITOR_ROLE_ID;
   delete process.env.DISCORD_EDITOR_CATEGORY_ID;
   delete process.env.DISCORD_CREATOR_ROLE_ID;
@@ -1624,5 +1630,224 @@ describe("channel categories: creator support vs creator editor-chat vs editors'
     delete process.env.DISCORD_EDITOR_CATEGORY_ID;
     expect(resolveChannelCategoryId(cfg, "support", true)).toBeNull();
     expect(resolveChannelCategoryId(cfg, "editing", true)).toBeNull();
+  });
+});
+
+/**
+ * ═══ CATEGORY OVERFLOW, AT THE SWEEP ═══════════════════════════════════════
+ *
+ * Discord caps a category at 50 channels. On 2026-08-23 the owner's support and
+ * editing categories were both 50/50, five real members got no channels at all
+ * (one of them half provisioned), and the alert stayed open for days. The owner
+ * had already created replacement categories and set the `_2` variables — and
+ * `main` had no code that read them.
+ *
+ * Every test below fails against the pre-fix behaviour EXCEPT the two that
+ * pin the degrade paths, which is the point: no listing and no `_2` must both
+ * be indistinguishable from today.
+ */
+const SUPPORT_CATEGORY_2 = "555555555555555555";
+const EDITING_CATEGORY_2 = "444444444444444444";
+
+/** `n` channels filed under `parent`, as `GET /guilds/{id}/channels` returns them. */
+function filled(parent: string, n: number) {
+  const out: Array<{ id: string; type: number; parent_id: string | null }> = [
+    { id: `cat-${parent}`, type: 4, parent_id: null },
+  ];
+  for (let i = 0; i < n; i++) out.push({ id: `${parent}-${i}`, type: 0, parent_id: parent });
+  return out;
+}
+
+/** The category each `createGuildChannel` call was told to file into. */
+function parents() {
+  return restMock.createGuildChannel.mock.calls.map((c) => c[2].parent_id);
+}
+
+describe("category overflow", () => {
+  it("files into the FIRST category while it still has room", async () => {
+    process.env.DISCORD_COMMUNITY_MEMBER_CATEGORY_ID_2 = SUPPORT_CATEGORY_2;
+    restMock.listGuildChannels.mockResolvedValue({
+      ok: true,
+      value: filled(MEMBER_CATEGORY, 49),
+    });
+    restMock.listGuildMembers.mockResolvedValue({ ok: true, value: [member(ALICE)] });
+
+    const summary = await runDiscordMemberProvisioning(NOW);
+
+    expect(summary.provisioned).toBe(1);
+    expect(parents()[0]).toBe(MEMBER_CATEGORY);
+  });
+
+  it("⛳ THE PRODUCTION BUG: rolls into _2 when the first category is at 50", async () => {
+    process.env.DISCORD_COMMUNITY_MEMBER_CATEGORY_ID_2 = SUPPORT_CATEGORY_2;
+    process.env.DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID_2 = EDITING_CATEGORY_2;
+    restMock.listGuildChannels.mockResolvedValue({
+      ok: true,
+      value: [...filled(MEMBER_CATEGORY, 50), ...filled(CREATOR_EDITOR_CHAT_CATEGORY, 50)],
+    });
+    restMock.listGuildMembers.mockResolvedValue({ ok: true, value: [member(ALICE)] });
+
+    const summary = await runDiscordMemberProvisioning(NOW);
+
+    expect(summary).toMatchObject({ provisioned: 1, failed: 0, capacityBlocked: 0 });
+    expect(parents()).toEqual([SUPPORT_CATEGORY_2, EDITING_CATEGORY_2]);
+  });
+
+  it("counts the channels IT creates, so a run of members spills over mid-tick", async () => {
+    process.env.DISCORD_COMMUNITY_MEMBER_CATEGORY_ID_2 = SUPPORT_CATEGORY_2;
+    process.env.DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID_2 = EDITING_CATEGORY_2;
+    // One slot left in each first category, and two members needing one each.
+    restMock.listGuildChannels.mockResolvedValue({
+      ok: true,
+      value: [...filled(MEMBER_CATEGORY, 49), ...filled(CREATOR_EDITOR_CHAT_CATEGORY, 49)],
+    });
+    restMock.listGuildMembers.mockResolvedValue({
+      ok: true,
+      value: [member(ALICE), member(BOB)],
+    });
+
+    await runDiscordMemberProvisioning(NOW);
+
+    expect(parents()).toEqual([
+      MEMBER_CATEGORY,
+      CREATOR_EDITOR_CHAT_CATEGORY,
+      // Alice took the last slot in each; Bob must not be measured against the
+      // snapshot from before her.
+      SUPPORT_CATEGORY_2,
+      EDITING_CATEGORY_2,
+    ]);
+  });
+
+  it("makes ONE channel-listing call per tick, never one per member", async () => {
+    restMock.listGuildMembers.mockResolvedValue({
+      ok: true,
+      value: [member(ALICE), member(BOB)],
+    });
+
+    await runDiscordMemberProvisioning(NOW);
+
+    expect(restMock.listGuildChannels).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses LEGIBLY, without attempting, when every category is full", async () => {
+    process.env.DISCORD_COMMUNITY_MEMBER_CATEGORY_ID_2 = SUPPORT_CATEGORY_2;
+    restMock.listGuildChannels.mockResolvedValue({
+      ok: true,
+      value: [...filled(MEMBER_CATEGORY, 50), ...filled(SUPPORT_CATEGORY_2, 50)],
+    });
+    restMock.listGuildMembers.mockResolvedValue({ ok: true, value: [member(ALICE)] });
+
+    const summary = await runDiscordMemberProvisioning(NOW);
+
+    expect(summary.capacityBlocked).toBe(1);
+    // NOT a failure: nothing is wrong with this member, so nothing is parked.
+    expect(summary.failed).toBe(0);
+    expect((store.rows as Row[])[0].failedAttempts).toBe(0);
+    expect(restMock.createGuildChannel).not.toHaveBeenCalled();
+    // And the alert an operator reads names the exact variable to add.
+    expect(summary.stoppedReason).toContain("DISCORD_COMMUNITY_MEMBER_CATEGORY_ID_3");
+    expect(summary.stoppedReason).toContain("50-channel");
+  });
+
+  it("refuses legibly at the 500-per-GUILD ceiling, and says overflow will not help", async () => {
+    // 499 channels, and this member needs two. Categories have plenty of room:
+    // the guild does not.
+    restMock.listGuildChannels.mockResolvedValue({
+      ok: true,
+      value: [...filled(MEMBER_CATEGORY, 40), ...filled("elsewhere", 457)],
+    });
+    restMock.listGuildMembers.mockResolvedValue({ ok: true, value: [member(ALICE)] });
+
+    const summary = await runDiscordMemberProvisioning(NOW);
+
+    expect(summary.channelsUsed).toBe(499);
+    expect(summary.capacityBlocked).toBe(1);
+    expect(restMock.createGuildChannel).not.toHaveBeenCalled();
+    expect(summary.stoppedReason).toContain("500-channel ceiling");
+    expect(summary.stoppedReason).toContain("does NOT raise this");
+  });
+
+  it("gives a HALF-PROVISIONED row its missing channel, in the overflow category", async () => {
+    process.env.DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID_2 = EDITING_CATEGORY_2;
+    // Exactly the stranded shape: support created, editing lost to a full
+    // category, the row parked on the 400 nobody could read.
+    store.rows = [
+      {
+        id: "row-half",
+        guildId: GUILD,
+        discordUserId: ALICE,
+        userId: null,
+        supportChannelId: "chan-existing",
+        editingChannelId: null,
+        provisionedAt: null,
+        failedAttempts: 0,
+        lastError: "unavailable: [HTTP 400] Invalid Form Body (code 50035)",
+        firstSeenAt: NOW,
+        lastSeenAt: NOW,
+        leftAt: null,
+      } satisfies Row,
+    ];
+    restMock.listGuildChannels.mockResolvedValue({
+      ok: true,
+      value: filled(CREATOR_EDITOR_CHAT_CATEGORY, 50),
+    });
+    restMock.listGuildMembers.mockResolvedValue({ ok: true, value: [member(ALICE)] });
+
+    const summary = await runDiscordMemberProvisioning(NOW);
+
+    expect(summary.provisioned).toBe(1);
+    expect(restMock.createGuildChannel).toHaveBeenCalledTimes(1);
+    expect(parents()).toEqual([EDITING_CATEGORY_2]);
+    const row = (store.rows as Row[])[0];
+    expect(row.supportChannelId).toBe("chan-existing");
+    expect(row.editingChannelId).toBeTruthy();
+    expect(row.provisionedAt).toEqual(NOW);
+  });
+
+  it("DEGRADES to today's behaviour when the channel listing fails", async () => {
+    process.env.DISCORD_COMMUNITY_MEMBER_CATEGORY_ID_2 = SUPPORT_CATEGORY_2;
+    restMock.listGuildChannels.mockResolvedValue({
+      ok: false,
+      failure: { kind: "forbidden", message: "no" },
+    });
+    restMock.listGuildMembers.mockResolvedValue({ ok: true, value: [member(ALICE)] });
+
+    const summary = await runDiscordMemberProvisioning(NOW);
+
+    // A read we could not make is never a reason to deny somebody a channel.
+    expect(summary).toMatchObject({ provisioned: 1, capacityBlocked: 0 });
+    expect(summary.channelsUsed).toBeUndefined();
+    expect(parents()).toEqual([MEMBER_CATEGORY, CREATOR_EDITOR_CHAT_CATEGORY]);
+  });
+
+  it("ends the tick on a 429 from the channel listing, like every other rate limit", async () => {
+    restMock.listGuildChannels.mockResolvedValue({
+      ok: false,
+      failure: { kind: "rate_limited", retryAfterMs: 5000, global: false, message: "slow down" },
+    });
+    restMock.listGuildMembers.mockResolvedValue({ ok: true, value: [member(ALICE)] });
+
+    const summary = await runDiscordMemberProvisioning(NOW);
+
+    expect(summary.provisioned).toBe(0);
+    expect(restMock.createGuildChannel).not.toHaveBeenCalled();
+    expect(summary.stoppedReason).toContain("rate limited");
+    expect(await getRetryDeadline("discord-member-provision")).toBe(NOW.getTime() + 5000);
+  });
+
+  it("with NO _2 set, behaves exactly as before even at 50/50", async () => {
+    restMock.listGuildChannels.mockResolvedValue({
+      ok: true,
+      value: filled(MEMBER_CATEGORY, 50),
+    });
+    restMock.listGuildMembers.mockResolvedValue({ ok: true, value: [member(ALICE)] });
+
+    const summary = await runDiscordMemberProvisioning(NOW);
+
+    // The only honest answer with a single configured category: refuse, and say
+    // which variable would fix it. Nothing is parked.
+    expect(summary.capacityBlocked).toBe(1);
+    expect(summary.failed).toBe(0);
+    expect(summary.stoppedReason).toContain("DISCORD_COMMUNITY_MEMBER_CATEGORY_ID_2");
   });
 });
