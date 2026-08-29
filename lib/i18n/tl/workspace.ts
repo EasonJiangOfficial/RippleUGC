@@ -203,6 +203,17 @@ export const workspace = {
   "onboarding.page.acknowledge": "Nabasa ko na ito",
   "onboarding.page.error": "May nagkamali. Subukan ulit.",
 
+  // ─── PUT THE PAGE AWAY / BRING IT BACK ──────────────────────────────────
+  // "onboarding.title" is ALSO the nav row label and the Settings card
+  // heading, so it stays one word.
+  "onboarding.title": "Onboarding",
+  "onboarding.putAway.body":
+    "Tapos na ang lahat ng hakbang. Itago mo na ang page na ito kapag tapos ka na dito. Pwede mo itong ibalik sa Mga setting.",
+  "onboarding.putAway.action": "Itago ang onboarding",
+  "onboarding.bringBack.body":
+    "Itinago mo ang onboarding. Ibalik ito para tingnan ang setup mo.",
+  "onboarding.bringBack.action": "Ibalik",
+
   // ─── ONE CREATOR'S PLANNER ──────────────────────────────────────────────
   "creator.error.notAssigned": "Hindi nakatalaga sa iyo ang student na ito.",
   "creator.loading": "Nilo-load ang student na ito",

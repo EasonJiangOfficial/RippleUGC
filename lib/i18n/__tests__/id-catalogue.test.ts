@@ -48,7 +48,9 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // 210 -> 304 (2026-08-28, second pass): the account menu, the queue board,
   // the onboarding brief cards, the Discord card and the Resources library,
   // every one of which was found rendering in ENGLISH on a live editor page.
-  workspace: 304,
+  // 304 -> 309 (2026-08-29): the five editor onboarding "put the page away /
+  // bring it back" keys, translated in all four locales.
+  workspace: 309,
   // 117 -> 119 (2026-08-28): "brief.round" and "brief.revisionNote", the two
   // keys that let an editor see a job came BACK and why.
   marketplace: 119,

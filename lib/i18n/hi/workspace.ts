@@ -206,6 +206,17 @@ export const workspace = {
   "onboarding.page.acknowledge": "मैंने इसे पढ़ लिया है",
   "onboarding.page.error": "कुछ गड़बड़ हो गई। फिर कोशिश करें।",
 
+  // ─── PUT THE PAGE AWAY / BRING IT BACK ──────────────────────────────────
+  // "onboarding.title" is ALSO the nav row label and the Settings card
+  // heading, so it stays one word.
+  "onboarding.title": "ऑनबोर्डिंग",
+  "onboarding.putAway.body":
+    "हर स्टेप पूरा हो गया। जब आपका काम हो जाए तो इस पेज को हटा दें। इसे सेटिंग्स से कभी भी वापस ला सकते हैं।",
+  "onboarding.putAway.action": "ऑनबोर्डिंग हटाएँ",
+  "onboarding.bringBack.body":
+    "आपने ऑनबोर्डिंग हटा दी थी। अपना सेटअप देखने के लिए इसे वापस लाएँ।",
+  "onboarding.bringBack.action": "वापस लाएँ",
+
   // ─── ONE CREATOR'S PLANNER (app/editor/[creatorId]/page.tsx) ────────────
   "creator.error.notAssigned": "यह स्टूडेंट आपको असाइन नहीं है।",
   "creator.loading": "यह स्टूडेंट लोड हो रहा है",

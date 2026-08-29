@@ -210,6 +210,17 @@ export const workspace = {
   "onboarding.page.acknowledge": "Saya sudah membaca ini",
   "onboarding.page.error": "Terjadi kesalahan. Coba lagi.",
 
+  // ─── PUT THE PAGE AWAY / BRING IT BACK ──────────────────────────────────
+  // "onboarding.title" is ALSO the nav row label and the Settings card
+  // heading, so it stays one word.
+  "onboarding.title": "Onboarding",
+  "onboarding.putAway.body":
+    "Semua langkah sudah selesai. Sembunyikan halaman ini kalau Anda sudah tidak memerlukannya. Anda bisa memunculkannya lagi di Pengaturan.",
+  "onboarding.putAway.action": "Sembunyikan onboarding",
+  "onboarding.bringBack.body":
+    "Anda menyembunyikan onboarding. Munculkan lagi untuk memeriksa persiapan Anda.",
+  "onboarding.bringBack.action": "Munculkan lagi",
+
   // ─── ONE CREATOR'S PLANNER (app/editor/[creatorId]/page.tsx) ────────────
   "creator.error.notAssigned": "Siswa ini tidak ditugaskan kepada Anda.",
   "creator.loading": "Memuat siswa ini",

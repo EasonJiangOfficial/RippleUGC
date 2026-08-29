@@ -47,20 +47,7 @@ export const PENDING_TRANSLATION: Record<NamespaceName, readonly string[]> = {
   marketplace: [],
   jobs: [],
   earnings: [],
-  // ⚠️ NOT EMPTY AGAIN AS OF 2026-08-29, and that is a WORK item, not a dodge.
-  // The editor onboarding "put the page away / bring it back" control (owner:
-  // *"After the editor completes the onboarding they should be able to dismiss
-  // the page and it should disappear"*, *"it should be in the nav bar"*) needed
-  // five new English strings. The four translations are genuinely outstanding —
-  // the branch that added them was explicitly barred from editing
-  // lib/i18n/{hi,tl,ur,id}/**, so they are listed here rather than silently
-  // rendering English from a "complete" catalogue, which is the exact failure
-  // shape this file exists to prevent. DELETE these five once translated.
-  workspace: [
-    "onboarding.title",
-    "onboarding.putAway.body",
-    "onboarding.putAway.action",
-    "onboarding.bringBack.body",
-    "onboarding.bringBack.action",
-  ],
+  // ⚠️ EMPTY AGAIN, 2026-08-29. The five editor onboarding "put the page away
+  // / bring it back" keys are now translated in hi, tl, ur and id.
+  workspace: [],
 };

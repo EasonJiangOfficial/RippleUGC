@@ -204,6 +204,18 @@ export const workspace = {
   "onboarding.page.acknowledge": "میں یہ پڑھ چکا ہوں",
   "onboarding.page.error": "کچھ غلط ہو گیا۔ دوبارہ کوشش کریں۔",
 
+  // ─── PUT THE PAGE AWAY / BRING IT BACK ──────────────────────────────────
+  // "onboarding.title" is ALSO the nav row label and the Settings card
+  // heading, so it stays one word. This catalogue renders "onboarding" as
+  // "سیٹ اپ" throughout, not as a loanword.
+  "onboarding.title": "سیٹ اپ",
+  "onboarding.putAway.body":
+    "ہر مرحلہ مکمل ہو گیا۔ جب آپ کا کام ہو جائے تو یہ صفحہ ہٹا دیں۔ اسے ترتیبات سے دوبارہ لا سکتے ہیں۔",
+  "onboarding.putAway.action": "سیٹ اپ صفحہ ہٹائیں",
+  "onboarding.bringBack.body":
+    "آپ نے سیٹ اپ صفحہ ہٹا دیا تھا۔ اپنی تیاری دیکھنے کے لیے اسے واپس لائیں۔",
+  "onboarding.bringBack.action": "واپس لائیں",
+
   // ─── ONE CREATOR'S PLANNER (app/editor/[creatorId]/page.tsx) ────────────
   "creator.error.notAssigned": "یہ اسٹوڈنٹ آپ کو نہیں دیا گیا۔",
   "creator.loading": "یہ اسٹوڈنٹ لوڈ ہو رہا ہے",
