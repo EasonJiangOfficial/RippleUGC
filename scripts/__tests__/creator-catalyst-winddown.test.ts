@@ -294,3 +294,62 @@ describe("the members who must be left alone", () => {
     expect(updateMany).not.toHaveBeenCalled();
   });
 });
+
+describe("⛔ a NULL planExpiresAt must still be written (the 2026-08-29 half-run)", () => {
+  // WHAT HAPPENED: the where-clause was `{ id, planExpiresAt: { not: cutoff } }`.
+  // `planExpiresAt` is NULLABLE and SQL's `NOT (NULL = x)` is UNKNOWN, so every
+  // row that had never been set — exactly the population this script exists to
+  // set — matched nothing. On production Stripe took all 24 `cancel_at` writes
+  // and all 28 direct writes matched zero rows. `updateMany` returned a count
+  // nobody read, so the run printed success while half the cohort kept MAX
+  // forever and would never have seen the warning banner.
+  //
+  // These two cases pin the fix from both ends: the predicate must SELECT a
+  // null row, and a zero-match must be LOUD rather than counted as done.
+
+  it("selects a row whose planExpiresAt is null", async () => {
+    const seen: unknown[] = [];
+    const db = {
+      user: {
+        updateMany: async (args: { where: unknown }) => {
+          seen.push(args.where);
+          return { count: 1 };
+        },
+      },
+    };
+    await runWindDown({
+      members: [{ id: "u_null", plan: "MAX", isCoachingAccount: false,
+                  stripeSubscriptionId: null, planExpiresAt: null }],
+      stripe: fakeStripe({}),
+      db: db as never,
+      execute: true,
+      cutoff: CUTOFF,
+    });
+
+    expect(seen).toHaveLength(1);
+    const where = JSON.stringify(seen[0]);
+    // The null arm must be present. A bare `{"not":...}` is the bug.
+    expect(where).toContain("planExpiresAt");
+    expect(
+      /"OR"\s*:/.test(where) || /"planExpiresAt"\s*:\s*null/.test(where),
+      "the where-clause must have an explicit null arm, else a never-set row is skipped: " + where,
+    ).toBe(true);
+  });
+
+  it("THROWS when the write matches nothing, instead of reporting success", async () => {
+    // The silent count is what turned a half-run into a green run.
+    const db = {
+      user: { updateMany: async () => ({ count: 0 }) },
+    };
+    await expect(
+      runWindDown({
+        members: [{ id: "u_zero", plan: "MAX", isCoachingAccount: false,
+                    stripeSubscriptionId: null, planExpiresAt: null }],
+        stripe: fakeStripe({}),
+        db: db as never,
+        execute: true,
+        cutoff: CUTOFF,
+      }),
+    ).rejects.toThrow(/matched no row/i);
+  });
+});

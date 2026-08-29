@@ -99,11 +99,24 @@ export interface WindDownStripe {
   };
 }
 
-/** The only database write this uses. */
+/**
+ * The only database write this uses.
+ *
+ * ⚠️ THIS NARROW TYPE IS WHY THE BUG LOOKED CORRECT. It used to spell the
+ * where-clause as `{ id: string; planExpiresAt: { not: Date } }`, which made
+ * the one shape that silently matches nothing (see `setDirectExpiry`) the ONLY
+ * shape that type-checked, and made the fix a compile error. A hand-written
+ * mirror of a Prisma signature is a place bugs get frozen in — keep it wide
+ * enough to express the correct query.
+ */
 export interface WindDownDb {
   user: {
     updateMany(args: {
-      where: { id: string; planExpiresAt: { not: Date } };
+      where: {
+        id: string;
+        OR?: Array<{ planExpiresAt: Date | null | { not: Date } }>;
+        planExpiresAt?: Date | null | { not: Date };
+      };
       data: { planExpiresAt: Date };
     }): Promise<{ count: number }>;
   };
@@ -160,13 +173,42 @@ export async function runWindDown(opts: {
    * Write the expiry onto the user row. The `updateMany` predicate makes the
    * write idempotent under concurrency too: a row that already holds the cutoff
    * matches nothing and is not rewritten.
+   *
+   * ⛔ THE `null` ARM IS LOAD-BEARING. DO NOT "SIMPLIFY" IT BACK TO
+   * `planExpiresAt: { not: cutoff }`.
+   *
+   * `planExpiresAt` is NULLABLE, and in SQL `NOT (NULL = x)` is UNKNOWN, not
+   * TRUE — so a bare `{ not: cutoff }` matches every row EXCEPT the ones that
+   * have never been set, which is precisely the population this script exists
+   * to set. On the real 2026-08-29 production run that cost 28 of 52 people
+   * their expiry: Stripe took all 24 `cancel_at` writes, every direct write
+   * matched zero rows, `updateMany` reported a count nobody read, and the run
+   * printed success. Half the cohort would have kept MAX forever and never
+   * seen the warning banner.
+   *
+   * `OR` restores the intent — "set it unless it is already exactly right" —
+   * while still being a no-op on a row that already holds the cutoff.
    */
   const setDirectExpiry = async (userId: string) => {
     if (!execute) return;
-    await db.user.updateMany({
-      where: { id: userId, planExpiresAt: { not: cutoff } },
+    const res = await db.user.updateMany({
+      where: {
+        id: userId,
+        OR: [{ planExpiresAt: null }, { planExpiresAt: { not: cutoff } }],
+      },
       data: { planExpiresAt: cutoff },
     });
+    // A write that matched nothing is the failure mode above. It is only
+    // legitimate when the row already holds the cutoff, which the callers
+    // check with `sameInstant` before calling — so here it means the predicate
+    // is wrong again, and it must be loud rather than counted as success.
+    if (res.count === 0) {
+      throw new Error(
+        `setDirectExpiry matched no row for ${userId}. The row exists and was ` +
+          `not already at the cutoff, so the where-clause is excluding it. ` +
+          `Check the NULL arm above before re-running.`,
+      );
+    }
   };
 
   for (const u of members) {
