@@ -173,4 +173,19 @@ export const marketplace = {
   "view.networkError": "नेटवर्क में दिक्कत। कृपया फिर कोशिश करें।",
   "view.presignFailed": "अपलोड तैयार नहीं हो सका।",
   "view.uploadFailed": "अपलोड पूरा नहीं हुआ। फिर कोशिश करें।",
+  // ── Loading, and the delivery upload's live states ───────────────────────
+  "board.loading": "मार्केटप्लेस लोड हो रहा है",
+  "claimed.loading": "आपकी मार्केटप्लेस जॉब लोड हो रही हैं",
+  "deliver.chosenFile": "चुना हुआ कट",
+  "deliver.ready": "डिलीवर करने के लिए तैयार",
+  "deliver.replace": "बदलें",
+  "deliver.retry": "फिर कोशिश करें",
+  "deliver.removeAria": "जोड़ी हुई फ़ाइल हटाएँ",
+  "deliver.uploadingAria": "कट अपलोड हो रहा है",
+  // `{sent}` and `{total}` are byte counts already formatted by the caller.
+  "deliver.sentOf": "{total} में से {sent}",
+  "deliver.uploadFailedKept": "अपलोड नहीं हुआ। फ़ाइल अब भी जुड़ी हुई है।",
+  "deliver.busy": "डिलीवर हो रहा है…",
+  "deliver.finishing": "डिलीवरी पूरी हो रही है",
+  "deliver.finishingBusy": "पूरा हो रहा है…",
 } satisfies Namespace;

@@ -105,4 +105,48 @@ export const jobs = {
   "alert.detail.race": "जो एडिटर पहले जॉब क्लेम करता है, जॉब उसी की होती है।",
   "alert.cta": "मार्केटप्लेस खोलें",
   "alert.email.toggle": "नई जॉब आने पर मुझे ईमेल करें",
+  // ── The row badges, the filters and the sort ──────────────────────────────
+  "list.badge.awaitingEditor": "आपको दी गई",
+  "list.badge.editorWorking": "आप एडिट कर रहे हैं",
+  "list.badge.editorFinished": "पूरा हुआ",
+  "list.badge.revising": "बदलाव के लिए वापस",
+  "list.badge.delivered": "डिलीवर हुआ",
+  "list.badge.readyToSend": "अभी भेजा नहीं",
+  "list.badge.inUse": "मंज़ूर",
+  "list.filter.active": "एक्टिव",
+  "list.filter.all": "सभी",
+  "list.filter.done": "पूरे",
+  "list.filter.review": "देखने के लिए तैयार",
+  "list.sort.needsYou": "पहले आप पर बाकी",
+  "list.sort.newest": "सबसे नए",
+  "list.sort.oldest": "सबसे पुराने",
+
+  // ── The four stepper segments, and the sentence built from them ───────────
+  "list.stepName.sent": "भेजा गया",
+  "list.stepName.accepted": "स्वीकार",
+  "list.stepName.editing": "एडिटिंग",
+  "list.stepName.delivered": "डिलीवर हुआ",
+  "list.step.at": "{total} में से {done} स्टेप: {name}",
+  "list.step.notStarted": "शुरू नहीं हुआ। {total} में से पहला स्टेप {name} है",
+
+  // ── The live status line. FOUR KEYS PER STATE, never a glued-on clause:
+  // `{duration}` arrives already formed ("18m", "1d 5h") and Hindi puts the
+  // span BEFORE the verb, which a suffixed " for X" could not express.
+  "list.live.notSent": "अभी भेजा नहीं",
+  "list.live.waitingOnYou": "आप पर बाकी",
+  "list.live.waitingOnYou.for": "{duration} से आप पर बाकी",
+  "list.live.editing": "एडिटिंग",
+  "list.live.editing.for": "{duration} से एडिटिंग",
+  "list.live.editing.paused": "एडिटिंग (रुकी हुई)",
+  "list.live.editing.for.paused": "{duration} से एडिटिंग (रुकी हुई)",
+  "list.live.revising": "बदलाव के लिए आपके पास वापस",
+  "list.live.revising.for": "{duration} से बदलाव के लिए आपके पास वापस",
+  "list.live.revising.paused": "बदलाव के लिए आपके पास वापस (रुका हुआ)",
+  "list.live.revising.for.paused":
+    "{duration} से बदलाव के लिए आपके पास वापस (रुका हुआ)",
+  "list.live.withCreator": "क्रिएटर के पास",
+  "list.live.withCreator.for": "{duration} से क्रिएटर के पास",
+  "list.live.startOverdue": "शुरू करने में {duration} देर",
+  "list.live.deliveryOverdue": "डिलीवरी में {duration} देर",
+  "list.pausedBadge": "घड़ी रुकी हुई",
 } satisfies Namespace;

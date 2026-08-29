@@ -221,4 +221,109 @@ export const workspace = {
 
   // ─── THE EDITOR COURSE (app/editor/course/page.tsx) ─────────────────────
   "course.loading": "कोर्स लोड हो रहा है",
+  // ─── THE DASHBOARD (EditorDashboardView.tsx) ────────────────────────────
+  "dashboard.greeting.morning": "सुप्रभात, {name}",
+  "dashboard.greeting.afternoon": "नमस्ते, {name}",
+  "dashboard.greeting.evening": "शुभ संध्या, {name}",
+  "dashboard.subtitle":
+    "आपका एडिटिंग वर्कस्पेस: थ्रूपुट और कतार एक नज़र में।",
+  "dashboard.period.label": "समय अवधि",
+  "dashboard.period.7d": "7 दिन",
+  "dashboard.period.30d": "30 दिन",
+  "dashboard.period.90d": "90 दिन",
+  "dashboard.empty.noDataForPeriod": "इस अवधि का कोई डेटा नहीं",
+  "dashboard.error.dashboard": "डैशबोर्ड लोड नहीं हुआ ({status})",
+  "dashboard.error.performance": "परफ़ॉर्मेंस लोड नहीं हुई ({status})",
+  "dashboard.error.students": "स्टूडेंट लोड नहीं हुए ({status})",
+
+  "dashboard.section.record.eyebrow": "रिकॉर्ड",
+  "dashboard.section.record.title": "आपने क्या पूरा किया है",
+  "dashboard.section.throughput.eyebrow": "थ्रूपुट",
+  "dashboard.section.throughput.title": "एडिट और कतार",
+  "dashboard.section.quality.eyebrow": "क्वालिटी",
+  "dashboard.section.quality.title": "समय कहाँ जाता है",
+  "dashboard.section.clients.eyebrow": "क्लाइंट",
+  "dashboard.section.clients.title": "असाइन किए गए क्लाइंट ({count})",
+
+  // The four tiles. Same wording as the per-creator tiles above, on purpose.
+  "dashboard.tile.videosEdited": "एडिट किए वीडियो",
+  "dashboard.tile.inEditing": "एडिटिंग में",
+  "dashboard.tile.avgEditTime": "औसत एडिट समय",
+  "dashboard.tile.earned": "कमाई ({period})",
+
+  // The queue is a LIVE snapshot and deliberately carries no {period}.
+  "dashboard.queue.title": "कतार का स्नैपशॉट",
+  "dashboard.queue.centerLabel": "कतार का कुल",
+  "dashboard.queue.total": "कुल {count}",
+  "dashboard.queue.notStarted": "एडिटिंग शुरू नहीं हुई",
+  "dashboard.queue.emptyDefault": "कतार खाली है",
+  "dashboard.queue.emptyHint":
+    "जो वीडियो आप पर बाकी हैं, एडिटिंग में हैं, या बदलाव में हैं, वे आते ही यहाँ दिखते हैं।",
+
+  "dashboard.trend.title": "पूरी हुई एडिट ({period})",
+  "dashboard.trend.emptyHint":
+    "जिस दिन आप कोई एडिट पूरी करते हैं, उस दिन इस लाइन पर एक पॉइंट जुड़ता है।",
+  "dashboard.editTime.title": "एडिट समय का फैलाव, ब्रेक घटाकर ({period})",
+  "dashboard.editTime.emptyHint":
+    "हर पूरी हुई एडिट इसमें जुड़ती है, आपके लिए गए ब्रेक घटाकर।",
+  "dashboard.revisions.title": "हर एडिट पर बदलाव ({period})",
+  "dashboard.revisions.emptyHint":
+    "क्रिएटर जब एडिट बदलाव के लिए वापस भेजने लगेंगे, तब यह भरेगा।",
+  "dashboard.distribution.sampleCount": "{count} {noun}",
+  "dashboard.distribution.sampleNoun": "पूरी हुई एडिट",
+  "dashboard.distribution.tooltipUnit": "एडिट",
+  "dashboard.distribution.thin":
+    "फैलाव दिखाने के लिए अभी इतना डेटा नहीं है।",
+  "dashboard.distribution.thinNeeded": "ज़रूरी {min} में से {count} {noun}",
+
+  "dashboard.activity.title": "हाल की एक्टिविटी",
+  "dashboard.activity.empty": "अभी कोई हाल की एक्टिविटी नहीं",
+  "dashboard.activity.emptyHint":
+    "आप जो एडिट शुरू और पूरी करते हैं, वे यहाँ दर्ज होती हैं, सबसे नई सबसे ऊपर।",
+  "dashboard.byClient.title": "क्लाइंट के हिसाब से ({period})",
+  "dashboard.byClient.empty": "अभी किसी क्लाइंट की एक्टिविटी नहीं",
+  "dashboard.byClient.emptyHint":
+    "इस दायरे में जिस भी क्रिएटर के लिए आप एडिट पूरी करते हैं, वह अपनी गिनती के साथ यहाँ दिखता है।",
+  "dashboard.clients.empty": "अभी कोई क्लाइंट असाइन नहीं है",
+  "dashboard.clients.emptyHint":
+    "जैसे ही आपका ब्रांड या कम्युनिटी आपको कोई क्लाइंट असाइन करता है, वह यहाँ दिखता है।",
+  // Lower case on purpose: it sits inside a stat row under a client's name.
+  "dashboard.person.inEditing": "एडिटिंग में",
+  "dashboard.person.total": "कुल",
+  "dashboard.person.emptyDefault": "अभी कोई डेटा नहीं",
+
+  // ⚠️ THE HAND-BACK CARD never follows the period selector, so `{days}`
+  // comes off the payload and each sentence is one whole key rather than a
+  // phrase plus a stitched-in "last N days" fragment.
+  "dashboard.handback.label": "वापस की गईं (पिछले {days} दिन)",
+  "dashboard.handback.count": "{decided} में से {releases} जॉब",
+  "dashboard.handback.rate":
+    "पिछले {days} दिनों में आपने जो जॉब पूरी या वापस कीं, उनका {pct}%।",
+  "dashboard.handback.none": "अभी तक कोई जॉब पूरी या वापस नहीं की गई।",
+  "dashboard.handback.note":
+    "यह एक कार्ड हमेशा पिछले {days} दिन दिखाता है। यह ऊपर के अवधि सिलेक्टर के साथ नहीं बदलता।",
+
+  // ─── THE NOTIFICATION INBOX (EditorInbox.tsx) ───────────────────────────
+  "inbox.title": "नोटिफ़िकेशन",
+  "inbox.bell": "नोटिफ़िकेशन",
+  "inbox.loading": "नोटिफ़िकेशन लोड हो रहे हैं",
+  "inbox.empty": "अभी कोई नोटिफ़िकेशन नहीं",
+  "inbox.markAllRead": "सभी पढ़े हुए मार्क करें",
+  "inbox.osTitle.one": "नया नोटिफ़िकेशन",
+  "inbox.osTitle.many": "{count} नए नोटिफ़िकेशन",
+  "overlay.close": "बंद करें",
+
+  // ─── SETTINGS: LANGUAGE AND NOTIFICATIONS ───────────────────────────────
+  "settings.language.title": "भाषा",
+  "settings.language.rowLabel": "आपके एडिटर वर्कस्पेस की भाषा",
+  "settings.language.help":
+    "इससे सिर्फ़ आपके एडिटर पेजों के शब्द बदलते हैं। वीडियो ब्रीफ, नाम और लिंक जैसे लिखे गए थे वैसे ही रहते हैं।",
+  "settings.language.notReady": "{language} (अभी अनुवाद नहीं हुआ)",
+  "settings.language.error.save": "यह सेव नहीं हो सका। फिर कोशिश करें।",
+  "settings.notifications.title": "नोटिफ़िकेशन",
+  "settings.notifications.email.label": "नई जॉब पोस्ट होने पर मुझे ईमेल करें",
+  "settings.notifications.email.help":
+    "हर जॉब पर एक ईमेल, हर उस एडिटर को जो उसे क्लेम कर सकता है। ईमेल बंद करने के लिए इसे बंद कर दें, बाकी सब वैसा ही रहेगा।",
+  "settings.notifications.error.load":
+    "आपकी नोटिफ़िकेशन पसंद लोड नहीं हो सकीं। फिर कोशिश करने के लिए पेज रीलोड करें।",
 } satisfies Namespace;
