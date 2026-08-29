@@ -573,6 +573,12 @@ export default function CampaignDetailPage() {
   const toast = useToast();
   const [campaign, setCampaign] = useState<Campaign | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  // THREE states, never two. Any non-2xx used to `router.push("/campaigns")`,
+  // so a 500 or a dropped connection was indistinguishable from "this deal was
+  // deleted" — and because `fetchCampaign` also runs on the OAuth-connect
+  // return, a blip ejected the creator out of the connect they were finishing.
+  // A deal that really is gone (404) or not theirs (403) still routes away.
+  const [loadError, setLoadError] = useState(false);
   const [platformFilter, setPlatformFilter] = useState<PlatformFilter>("ALL");
   const [sort, setSort] = useState<SortOption>("recent");
   const [postsPage, setPostsPage] = useState(1);
@@ -1342,12 +1348,23 @@ export default function CampaignDetailPage() {
         const data = await campaignRes.json();
         campaignData = data;
         setCampaign(data);
+        setLoadError(false);
         // Pay drafts are no longer mirrored here — PayStructureForm seeds
         // itself from `campaign` and is remounted on edit-toggle.
         setDraftHashtags(data.defaultHashtags ?? "");
         setDraftDailyVideos(data.dailyVideos ?? 1);
-      } else {
+      } else if (campaignRes.status === 404 || campaignRes.status === 403) {
+        // GONE, or never theirs. The list page is the right place to land.
         router.push("/campaigns");
+      } else {
+        // Anything else is OUR failure, not a missing deal. Keep the creator
+        // where they are: a re-read after a mutation or an OAuth return keeps
+        // the page it already has and says so in a toast; a first read with
+        // nothing to fall back on gets the retry screen below.
+        setLoadError(true);
+        if (campaign) {
+          toast.error("Couldn't refresh this UGC deal. Showing the last load.");
+        }
       }
       if (refreshRes.ok) {
         const rd = await refreshRes.json();
@@ -1925,7 +1942,36 @@ export default function CampaignDetailPage() {
     );
   }
 
-  if (!campaign) return null;
+  if (!campaign) {
+    return (
+      <div className="flex min-h-[50vh] flex-col items-center justify-center gap-3 px-6 text-center">
+        <h1 className="text-xl font-semibold text-themed">
+          {loadError
+            ? "We couldn't load this UGC deal"
+            : "This UGC deal is unavailable"}
+        </h1>
+        <p className="max-w-md text-sm text-themed-muted">
+          {loadError
+            ? "Nothing has been deleted — this page just could not read it. Your posts, earnings and connected accounts are untouched."
+            : "Taking you back to your UGC deals."}
+        </p>
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => void fetchCampaign()}
+            className="rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)]"
+          >
+            Try again
+          </button>
+          <button
+            onClick={() => router.push("/campaigns")}
+            className="text-sm text-[var(--link)] hover:text-[var(--color-primary)] transition-colors"
+          >
+            Back to UGC deals
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const posts = campaign.scheduledPosts;
   const hasPosts = posts.length > 0;

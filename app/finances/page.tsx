@@ -415,6 +415,11 @@ export default function FinancesPage() {
   const toast = useToast();
   const [data, setData] = useState<FinancesData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  // THREE states, never two. A failed read used to fall through to
+  // `if (!data) return null` — a completely blank content area with no
+  // heading, no error and no retry, which reads as "you have no earnings"
+  // to a creator whose money is right there in the database.
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [campaignFilter, setCampaignFilter] = useState("");
   const [showCampaignDropdown, setShowCampaignDropdown] = useState(false);
@@ -484,14 +489,19 @@ export default function FinancesPage() {
     setIsLoading(true);
     fetch(`/api/finances?${params}`)
       .then((res) => {
-        if (!res.ok) throw new Error("Failed to load finances");
+        if (!res.ok) throw new Error("We couldn't load your earnings.");
         return res.json();
       })
       .then((d) => {
         setData(d);
+        setLoadError(null);
       })
       .catch((err) => {
-        toast.error(err.message || "Failed to load finances");
+        const message = err?.message || "We couldn't load your earnings.";
+        setLoadError(message);
+        // The toast is what a REFRESH failure has to lean on: the inline
+        // error below only renders when there is nothing to show.
+        toast.error(message);
       })
       .finally(() => setIsLoading(false));
   };
@@ -816,7 +826,20 @@ export default function FinancesPage() {
     );
   }
 
-  if (!data) return null;
+  if (!data) {
+    return (
+      <div className="flex min-h-[50vh] flex-col items-center justify-center gap-3 text-center">
+        <h1 className="text-2xl font-bold text-themed">Finances</h1>
+        <p className="max-w-md text-themed-muted">
+          {loadError ?? "We couldn't load your earnings."} Nothing has been
+          lost — this page just could not read them.
+        </p>
+        <Button variant="secondary" onClick={fetchFinances}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
 
   const selectedCampaignName = campaignFilter
     ? data.campaigns.find((c) => c.id === campaignFilter)?.name ?? "Unknown"
@@ -1294,7 +1317,10 @@ export default function FinancesPage() {
                   <th className="hidden text-left px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">UGC Deal</th>
                   <th className="hidden text-right px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Views</th>
                   <th className="hidden text-right px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Base</th>
-                  <th className="hidden text-right px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Tier / Bonus</th>
+                  {/* CPM shares this column with the tier bonus: a deal has
+                      one or the other, and the mobile layout below is an
+                      explicit row/col grid that a seventh column would break. */}
+                  <th className="hidden text-right px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Tier / Bonus / CPM</th>
                   <th className="hidden text-right px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Payment</th>
                   <th className="hidden text-center px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Links</th>
                 </tr>
@@ -1377,12 +1403,22 @@ export default function FinancesPage() {
                       {isOverride ? <span className="text-themed-dim">-</span> : fmtMoney(e.basePay)}
                     </td>
                     <td className="col-start-3 row-start-3 justify-self-end text-xs tabular-nums sm:table-cell sm:text-sm sm:px-4 sm:py-3 sm:text-right">
+                      {/* CPM was computed by the API and rendered NOWHERE, so
+                          on a CPM deal Base + Bonus could never add up to
+                          Payment and the creator had no way to see why. `bonus`
+                          is always 0 per-row (the view bonus is a per-campaign
+                          aggregate line), so these two branches never collide. */}
                       {isOverride ? (
                         <span className="text-themed-dim">Custom</span>
                       ) : e.bonus > 0 ? (
                         <span className="text-[var(--color-success)]">
                           {fmtMoney(e.bonus)}
                           {e.tier && <span className="text-xs text-themed-dim ml-1">({e.tier})</span>}
+                        </span>
+                      ) : e.cpm > 0 ? (
+                        <span className="text-[var(--color-success)]">
+                          {fmtMoney(e.cpm)}
+                          <span className="text-xs text-themed-dim ml-1">(CPM)</span>
                         </span>
                       ) : (
                         <span className="text-themed-dim">-</span>
