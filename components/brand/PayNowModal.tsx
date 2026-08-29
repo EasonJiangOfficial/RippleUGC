@@ -589,12 +589,17 @@ function NoCreatorInfoBody({
  * The two rails get DIFFERENT answers, because only one of them has somewhere
  * to send the brand:
  *
- *  - WISE — the Wise connect row exists on `/brand/settings#integrations`, so
- *    "Connect Wise" is a real, actionable CTA. Unchanged.
+ *  - WISE — the Wise connect row lives in PaymentIntegrationsCard, which is only
+ *    mounted by BrandFundingSection on `/brand/payments` (anchor
+ *    `#brand-funding-source`). The CTA used to point at
+ *    `/brand/settings#integrations`, but that route is a server redirect to
+ *    `/settings` (which drops the fragment) and no `#integrations` anchor exists
+ *    anywhere — so this "real, actionable CTA" was another dead end. Now it
+ *    deep-links to the page that actually renders the control.
  *  - PAYPAL — there is NO PayPal connect control anywhere in the app. The row
  *    and its modal were commented out of `PaymentIntegrationsCard` on
  *    2026-07-22 (owner request: provider not working). The old code offered a
- *    "Connect PayPal" button here anyway, pointing at that same settings
+ *    "Connect PayPal" button here anyway, pointing at that same dead settings
  *    anchor — a button whose entire purpose was to reach a control that is not
  *    on the page it opens. Brands clicked it, found Wise and Stripe, and had no
  *    way to act. So this branch now states the situation plainly and names the
@@ -651,7 +656,7 @@ function MissingIntegrationBody({
           Close
         </Button>
         {!isPaypal && (
-          <Link href="/brand/settings#integrations">
+          <Link href="/brand/payments#brand-funding-source">
             <Button variant="primary">
               <Settings className="h-4 w-4 mr-1.5" />
               Connect Wise
