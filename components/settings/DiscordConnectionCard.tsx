@@ -79,10 +79,23 @@ import type { Translator } from "@/lib/i18n/catalogue";
  * this settings card. Connecting does not create private channels; joining
  * the guild does (lib/discord/provisioning.ts).
  */
-function JoinRippleServerLink({ label }: { label: string }) {
+function JoinRippleServerLink({
+  label,
+  /**
+   * ⚠️ WHICH INVITE THIS IS DECIDES WHICH ROLE THE PERSON LANDS WITH.
+   * `discord.gg/WvJnGbxJ6p` grants UGC Creator; the editor invite grants
+   * Editor. Both are correct for their own audience and neither is a default
+   * that suits both, so the CALLER passes it — an editor settings page must
+   * not hand an editor the creator invite (it did until 2026-08-29).
+   *
+   * Defaulted to the community invite so every existing creator-side caller
+   * stays byte-identical.
+   */
+  inviteUrl = DISCORD_INVITE_URL,
+}: { label: string; inviteUrl?: string }) {
   return (
     <a
-      href={DISCORD_INVITE_URL}
+      href={inviteUrl}
       target="_blank"
       rel="noopener noreferrer"
       data-testid="discord-join-server-link"
@@ -102,15 +115,17 @@ function JoinRippleServerLink({ label }: { label: string }) {
 function WithJoinLink({
   sentenceKey,
   t,
+  inviteUrl,
 }: {
   sentenceKey: "discord.description" | "discord.notConnected";
   t: Translator<"workspace">;
+  inviteUrl?: string;
 }) {
   const [before, after = ""] = t(sentenceKey).split("{joinLink}");
   return (
     <>
       {before}
-      <JoinRippleServerLink label={t("discord.joinLink")} />
+      <JoinRippleServerLink label={t("discord.joinLink")} inviteUrl={inviteUrl} />
       {after}
     </>
   );
@@ -238,6 +253,12 @@ export function DiscordLinkCallbackNotice({
  * only through a network sequence.
  */
 export interface DiscordConnectionCardViewProps {
+  /**
+   * The invite to offer. Omitted = the community invite (correct for every
+   * creator surface); `/editor/settings` passes the editor invite so an editor
+   * lands with the Editor role instead of UGC Creator.
+   */
+  inviteUrl?: string;
   /** The `?discord=` outcome, already parsed. */
   notice: DiscordLinkNotice | null;
   /** The link status from GET /api/discord/link, or null while unknown. */
@@ -254,6 +275,7 @@ export interface DiscordConnectionCardViewProps {
 }
 
 export function DiscordConnectionCardView({
+  inviteUrl,
   notice,
   status,
   isLoading,
@@ -290,7 +312,7 @@ export function DiscordConnectionCardView({
       <SettingsCardHeader
         icon={DiscordIcon}
         title="Discord"
-        description={<WithJoinLink sentenceKey="discord.description" t={t} />}
+        description={<WithJoinLink sentenceKey="discord.description" t={t} inviteUrl={inviteUrl} />}
       />
 
       <div className="space-y-4">
@@ -373,7 +395,7 @@ export function DiscordConnectionCardView({
                 <p className="mt-1 text-sm text-themed-muted">{serverHalf.body}</p>
                 {serverHalf.offerInvite && (
                   <p className="mt-2 text-sm text-themed-muted">
-                    <JoinRippleServerLink label={t("discord.joinLink")} />
+                    <JoinRippleServerLink label={t("discord.joinLink")} inviteUrl={inviteUrl} />
                   </p>
                 )}
               </div>
@@ -447,7 +469,7 @@ export function DiscordConnectionCardView({
             className="flex flex-wrap items-center justify-between gap-3"
           >
             <p className="text-sm text-themed-muted">
-              <WithJoinLink sentenceKey="discord.notConnected" t={t} />{" "}
+              <WithJoinLink sentenceKey="discord.notConnected" t={t} inviteUrl={inviteUrl} />{" "}
               {/* ⚠️ NEW ENGLISH COPY, NOT YET IN lib/i18n (see above). It is
                   the point of this change: Connect now also puts the person in
                   the server, so the card must stop implying two errands. */}
@@ -480,7 +502,13 @@ export function DiscordConnectionCardView({
  * prop fixes both — it is appended to the start route (which allowlists it and
  * signs it into the state) and used as the base for the param strip.
  */
-function DiscordConnectionCardInner({ returnTo }: { returnTo: string }) {
+function DiscordConnectionCardInner({
+  returnTo,
+  inviteUrl,
+}: {
+  returnTo: string;
+  inviteUrl?: string;
+}) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const toast = useToast();
@@ -577,6 +605,7 @@ function DiscordConnectionCardInner({ returnTo }: { returnTo: string }) {
 
   return (
     <DiscordConnectionCardView
+      inviteUrl={inviteUrl}
       notice={notice}
       status={status}
       isLoading={isLoading}
@@ -600,10 +629,17 @@ function DiscordConnectionCardInner({ returnTo }: { returnTo: string }) {
 export function DiscordConnectionCard({
   /** Default keeps every existing caller (app/settings/page.tsx) byte-identical. */
   returnTo = "/settings",
-}: { returnTo?: string } = {}) {
+  /**
+   * The invite this card offers. Server-resolved and passed down, because
+   * `DISCORD_EDITOR_INVITE_URL` is a server env var a client component cannot
+   * read. Omitted = the community invite, which is right for every creator
+   * surface. `/editor/settings` passes the editor one.
+   */
+  inviteUrl,
+}: { returnTo?: string; inviteUrl?: string } = {}) {
   return (
     <Suspense fallback={null}>
-      <DiscordConnectionCardInner returnTo={returnTo} />
+      <DiscordConnectionCardInner returnTo={returnTo} inviteUrl={inviteUrl} />
     </Suspense>
   );
 }
