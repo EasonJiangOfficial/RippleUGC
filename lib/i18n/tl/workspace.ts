@@ -34,7 +34,7 @@ export const workspace = {
   // ─── THE APPLICATION FORM ───────────────────────────────────────────────
   "application.question.optional": "Opsyonal",
   "application.email.notice":
-    "Sumasagot kami sa {email}. Iyan ang address ng Ripple account mo. Palitan mo iyan sa Settings, hindi dito.",
+    "Ie-email ka namin sa {email} pagkasang-ayon sa iyo. Iyan ang address ng Ripple account mo. Palitan mo iyan sa Settings, hindi dito.",
   "application.email.fallback": "ang email ng Ripple account mo",
   "application.selectPrompt": "Pumili…",
 

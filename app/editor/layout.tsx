@@ -70,6 +70,10 @@ import {
   EditorLocaleProvider,
   useEditorT,
 } from "@/lib/i18n/useEditorLocale";
+import {
+  navRowVisible,
+  useHiddenNavKeys,
+} from "@/lib/org/use-nav-visibility";
 import { useEditorOnboardingRoadmap } from "@/components/editor/useEditorOnboardingRoadmap";
 import { isEditorOnboardingComplete } from "@/lib/editor/onboarding-roadmap-shared";
 
@@ -144,19 +148,24 @@ const EDITOR_HOME = "/editor/dashboard";
  * ("Remove the ULTRA plan and the Ultra editor pool"); `lib/editor/pool.ts`
  * went with it. Same for "Overall" (`/editor/overall` is a redirect only).
  *
- * ⚠️ THIS ARRAY IS STATIC — IT DOES NOT GO THROUGH THE PER-ROLE VISIBILITY
- * SEAM. Settings → What people see → Team members can hide "Resources" from
- * the Editor role; the ORG sidebar honours that (components/layout/Sidebar.tsx
- * → `staffNavHiddenForRole`) and so do the routes
- * (lib/org/nav-feature-guard.ts), but this shell does not: the row still
- * renders and the click lands on a page the server refuses.
+ * ⚠️ THIS ARRAY IS GATED NOW, AND ONLY THROUGH `navKey`. Settings → What
+ * people see → Team members can hide "Resources" from the Editor role; the ORG
+ * sidebar has always honoured that (components/layout/Sidebar.tsx →
+ * `staffNavHiddenForRole`) and so have the routes
+ * (lib/org/nav-feature-guard.ts). This shell did not — the row rendered and
+ * the click landed on a page the server refused with `resources_hidden`.
  *
- * Not fixable from here alone. A confined editor seat has no endpoint it is
- * allowed to read `hiddenNavItems` from — the brand/community settings routes
- * are leader-only. Until one exists, the mismatch is absorbed by the page:
- * components/org/OrgResourcesPage.tsx turns the `resources_hidden` 404 into a
- * plain "your organisation turned this off" screen instead of printing the raw
- * code. Same gap in app/va/layout.tsx. Do not claim this shell is gated.
+ * A row carrying a `navKey` is filtered by `useHiddenNavKeys()`
+ * (GET /api/org/nav-visibility, added for exactly this: the brand/community
+ * settings routes are leader-only, so a confined seat had nothing it was
+ * allowed to read `hiddenNavItems` from). A row with NO `navKey` is not
+ * gateable and always renders.
+ *
+ * ⚠️ IT FAILS OPEN, on purpose. An unanswered or failed read hides nothing —
+ * a nav row is not a permission, the ROUTES are, and blanking a staffer's
+ * workspace on a cold start would be the worse bug. The page-level "turned
+ * off" state in components/org/OrgResourcesPage.tsx therefore stays: it is
+ * what a direct URL still meets.
  */
 const EDITOR_NAV = [
   { labelKey: "shell.nav.dashboard", href: EDITOR_HOME, icon: LayoutDashboard },
@@ -183,6 +192,7 @@ const EDITOR_NAV = [
     labelKey: "shell.nav.resources",
     href: "/editor/resources",
     icon: FolderOpen,
+    navKey: "resources",
   },
 ] as const;
 
@@ -206,9 +216,12 @@ function EditorWorkspace({
   const roleLabel = isHeadEditor
     ? t("shell.role.headEditor")
     : t("shell.role.editor");
+  const hiddenNavKeys = useHiddenNavKeys();
   const navItems = useMemo(
     () => [
-      ...EDITOR_NAV.map((item) => ({
+      ...EDITOR_NAV.filter((item) =>
+        navRowVisible(hiddenNavKeys, "navKey" in item ? item.navKey : undefined),
+      ).map((item) => ({
         name: t(item.labelKey),
         href: item.href,
         icon: item.icon,
@@ -223,7 +236,7 @@ function EditorWorkspace({
           ]
         : []),
     ],
-    [isHeadEditor, t],
+    [hiddenNavKeys, isHeadEditor, t],
   );
   const assigneeNav = useMemo<WorkspaceAssigneeNavConfig>(
     () => ({

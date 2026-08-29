@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { Spinner } from "@/components/ui/Spinner";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { EditorJobAlertCard } from "@/components/editor/EditorJobAlertCard";
 import { AssignedPersonGrid } from "@/components/workspace/AssignedPersonGrid";
 // The creator analytics page's own band header (eyebrow + title + rule),
 // imported rather than reimplemented — `app/dashboard/CreatorAnalyticsBands`
@@ -435,6 +436,14 @@ export function EditorDashboardView({ initialData = null }: EditorDashboardViewP
         description={t("dashboard.subtitle")}
         actions={<WorkspacePeriodTabs value={period} onChange={setPeriod} />}
       />
+
+      {/* "there is work waiting", on the page the editor already opens.
+          It was written, tested and shipped with a live /api/editor/job-alerts
+          route — and never mounted anywhere, so no editor has ever seen it.
+          It renders NOTHING while loading, after a failed fetch, and for
+          anyone out of marketplace scope, so it can never leave a gap here or
+          become a broken banner. */}
+      <EditorJobAlertCard />
 
       {/* `columns={4}`, unconditionally. `COL_CLASS[4]` is
           `grid-cols-2 sm:grid-cols-4` — a genuine single row from `sm` up, with

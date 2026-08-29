@@ -40,7 +40,7 @@ export const workspace = {
   // ─── THE APPLICATION FORM (EditorApplicationForm.tsx) ───────────────────
   "application.question.optional": "ज़रूरी नहीं",
   "application.email.notice":
-    "हम {email} पर जवाब देते हैं। यही आपके Ripple अकाउंट का पता है। इसे Settings में बदलें, यहाँ नहीं।",
+    "मंज़ूरी मिलते ही हम {email} पर ईमेल भेजते हैं। यही आपके Ripple अकाउंट का पता है। इसे Settings में बदलें, यहाँ नहीं।",
   "application.email.fallback": "आपके Ripple अकाउंट का ईमेल",
   "application.selectPrompt": "चुनें…",
 

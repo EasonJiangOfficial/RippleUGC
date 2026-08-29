@@ -121,6 +121,38 @@ export async function isNavFeatureVisible(
 }
 
 /**
+ * Every gateable nav key hidden for this viewer in this org, in ONE pair of
+ * queries rather than one pair per key.
+ *
+ * This is what `app/api/org/nav-visibility/route.ts` serves to the two
+ * CONFINED staff shells (`app/editor/layout.tsx`, `app/va/layout.tsx`), which
+ * build static nav arrays and previously rendered rows whose routes the server
+ * then refused with `<key>_hidden`.
+ *
+ * Fails OPEN — an unresolved viewer, a missing org row or an unrecognised seat
+ * hides nothing, exactly like {@link isNavFeatureVisible}. A nav row is not a
+ * permission: the routes are the enforcement point and they are unchanged.
+ */
+export async function hiddenNavFeatureKeys(
+  orgId: string,
+  viewerUserId: string | null | undefined,
+): Promise<GateableNavFeatureKey[]> {
+  if (!viewerUserId) return [];
+  const [org, role] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: orgId },
+      select: { hiddenNavItems: true },
+    }),
+    viewerRoleForOrg(orgId, viewerUserId),
+  ]);
+  if (!org) return [];
+  const hidden = Array.isArray(org.hiddenNavItems) ? org.hiddenNavItems : [];
+  return GATEABLE_NAV_FEATURE_KEYS.filter((key) =>
+    staffNavHiddenForRole(key, hidden, role),
+  );
+}
+
+/**
  * Route guard: `null` to proceed, or the 404 to short-circuit on.
  * Error body is `<key>_hidden`, matching the existing `refuseHiddenStaffNav`.
  */

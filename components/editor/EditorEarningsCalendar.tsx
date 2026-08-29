@@ -21,6 +21,7 @@ import { Card } from "@/components/shadcn/card";
 import { EarningsCalendarView } from "@/components/finances/EarningsCalendar";
 import {
   localMonthKey,
+  localMonthRange,
   nextLocalMonthKey,
   prevLocalMonthKey,
   type EarningsCalendarModel,
@@ -41,7 +42,18 @@ export function EditorEarningsCalendar() {
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/editor/earnings/calendar?month=${month}`, { cache: "no-store" })
+    // Send the window the BROWSER means, not just the month key. Resolving
+    // `month` server-side uses the server's timezone, so a job recorded in the
+    // first hours of a local month fell in no request's window at all. The
+    // route prefers start/end and keeps `month` as its fallback — same shape
+    // components/finances/EarningsCalendar.tsx sends to /api/finances.
+    const { start, end } = localMonthRange(month);
+    const params = new URLSearchParams({
+      month,
+      start: start.toISOString(),
+      end: end.toISOString(),
+    });
+    fetch(`/api/editor/earnings/calendar?${params}`, { cache: "no-store" })
       .then((res) => {
         if (!res.ok) throw new Error(t("calendar.loadFailed"));
         return res.json() as Promise<{ jobs?: EditorCalendarJob[] }>;

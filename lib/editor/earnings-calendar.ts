@@ -68,6 +68,8 @@ export function buildEditorEarningsCalendar(args: {
     // Creator-only fields. Zero because an editor has none of them, and the
     // editor variant of the view does not render any tile that reads them.
     description: "",
+    // An editor is paid per job, never on views, so there is no CPM component.
+    cpm: 0,
     totalViews: 0,
     basePay: job.amountCents / 100,
     bonus: 0,

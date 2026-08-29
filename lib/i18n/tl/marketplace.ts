@@ -90,6 +90,8 @@ export const marketplace = {
   "slideout.untitled": "Edit request",
   "slideout.caption": "Caption",
   "brief.heading": "Ang hiniling ng creator",
+  "brief.round": "Round {count}",
+  "brief.revisionNote": "Ano ang babaguhin sa pagkakataong ito",
 
   // ── The creator's material ───────────────────────────────────────────────
   "assets.none": "Walang nakalakip na materyal",

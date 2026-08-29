@@ -40,6 +40,7 @@ const MODEL = buildEarningsCalendar({
       postedAt: "2026-08-03T14:00:00",
       totalViews: 412,
       basePay: 0,
+      cpm: 0,
       bonus: 0,
       totalEarned: 25,
       tier: null,

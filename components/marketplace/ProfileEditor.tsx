@@ -666,13 +666,7 @@ export function ProfileEditor() {
               creator's own `/portfolio/<slug>` page (lib/marketplace/public-about.ts
               filters on it) and whether a brand or community roster shows a link
               to it — so that, and only that, is what this card describes.
-
-              ⚠️ THE TOGGLE LABEL IS STILL WRONG AND IS LEFT WRONG ON PURPOSE.
-              "Hide me from the marketplace" names the same dead directory, but
-              it is pinned by five assertions in
-              components/marketplace/__tests__/ProfileEditor.test.tsx, which is
-              outside this change's ownership. Rename it to "Hide my public
-              portfolio" together with those assertions in one commit. */}
+ */}
           <SettingsCardHeader
             icon={EyeOff}
             title="Visibility"
@@ -681,7 +675,7 @@ export function ProfileEditor() {
           <Toggle
             checked={hidden}
             onChange={setHidden}
-            label="Hide me from the marketplace"
+            label="Hide my public portfolio"
             description="When on, your portfolio page stops loading for anyone but you, and rosters stop linking to it."
           />
           {hidden && (

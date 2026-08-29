@@ -45,6 +45,10 @@ import {
   type WorkspaceAssigneeNavConfig,
 } from "@/components/layout/WorkspaceShell";
 import { sessionIsVa, type VaSessionUser } from "@/lib/va/session";
+import {
+  navRowVisible,
+  useHiddenNavKeys,
+} from "@/lib/org/use-nav-visibility";
 
 // Brand approvals are the VA home.
 //
@@ -56,19 +60,23 @@ import { sessionIsVa, type VaSessionUser } from "@/lib/va/session";
 const VA_HOME = "/va/approvals";
 
 /**
- * ⚠️ THIS ARRAY IS STATIC — IT DOES NOT GO THROUGH THE PER-ROLE VISIBILITY
- * SEAM. Settings → What people see → Team members can hide "Resources" and
- * "Group calls" from the VA role; the ORG sidebar honours that
- * (components/layout/Sidebar.tsx → `staffNavHiddenForRole`) and so do the
- * routes (lib/org/nav-feature-guard.ts), but this shell does not: the row
- * still renders and the click lands on a page the server refuses.
+ * ⚠️ THIS ARRAY GOES THROUGH THE PER-ROLE VISIBILITY
+ * SEAM, THROUGH `navKey`. Settings → What people see → Team members can hide
+ * "Resources" and "Group calls" from the VA role; the ORG sidebar has always
+ * honoured that (components/layout/Sidebar.tsx → `staffNavHiddenForRole`) and
+ * so have the routes (lib/org/nav-feature-guard.ts). This shell did not — the
+ * row rendered and the click landed on a page the server refused.
  *
- * Not fixable from here alone. A confined VA seat has no endpoint it is
- * allowed to read `hiddenNavItems` from — the brand/community settings routes
- * are leader-only. Until one exists, the mismatch is absorbed by the page:
- * components/org/OrgResourcesPage.tsx turns the `resources_hidden` 404 into a
- * plain "your organisation turned this off" screen instead of printing the raw
- * code. Same gap in app/editor/layout.tsx. Do not claim this shell is gated.
+ * A row carrying a `navKey` is filtered by `useHiddenNavKeys()`
+ * (GET /api/org/nav-visibility, added for exactly this: the brand/community
+ * settings routes are leader-only, so a confined seat had nothing it was
+ * allowed to read `hiddenNavItems` from). A row with NO `navKey` always
+ * renders.
+ *
+ * ⚠️ IT FAILS OPEN, on purpose. An unanswered or failed read hides nothing —
+ * a nav row is not a permission, the ROUTES are. The page-level "turned off"
+ * state in components/org/OrgResourcesPage.tsx therefore stays: it is what a
+ * direct URL still meets. Same wiring in app/editor/layout.tsx.
  */
 const VA_NAV = [
   { name: "Approvals", href: VA_HOME, icon: CheckCircle },
@@ -82,8 +90,13 @@ const VA_NAV = [
   // now 404s. A nav row to a surface that cannot load is worse than no row.
   // Org content the VA maintains for the org that employs them (owner
   // directive 2026-08-19) — the SAME library and builder the leader uses.
-  { name: "Resources", href: "/va/resources", icon: FolderOpen },
-  { name: "Group calls", href: "/va/recorded-calls", icon: Video },
+  { name: "Resources", href: "/va/resources", icon: FolderOpen, navKey: "resources" },
+  {
+    name: "Group calls",
+    href: "/va/recorded-calls",
+    icon: Video,
+    navKey: "recorded-calls",
+  },
 ] as const;
 
 export default function VaLayout({ children }: { children: React.ReactNode }) {
@@ -101,7 +114,14 @@ export default function VaLayout({ children }: { children: React.ReactNode }) {
   const previewRole = usePreviewRoleStatus();
   const previewingVaSeat = isPreviewingRole(previewRole, ["VA"]);
   const previewUndecided = previewRole.status === "loading";
-  const navItems = useMemo(() => [...VA_NAV], []);
+  const hiddenNavKeys = useHiddenNavKeys();
+  const navItems = useMemo(
+    () =>
+      VA_NAV.filter((item) =>
+        navRowVisible(hiddenNavKeys, "navKey" in item ? item.navKey : undefined),
+      ).map((item) => ({ name: item.name, href: item.href, icon: item.icon })),
+    [hiddenNavKeys],
+  );
   const assigneeNav = useMemo<WorkspaceAssigneeNavConfig>(
     () => ({
       sectionLabel: "Your students",

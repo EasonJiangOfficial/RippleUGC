@@ -91,6 +91,8 @@ export const marketplace = {
   "slideout.untitled": "एडिट रिक्वेस्ट",
   "slideout.caption": "कैप्शन",
   "brief.heading": "क्रिएटर ने क्या माँगा है",
+  "brief.round": "राउंड {count}",
+  "brief.revisionNote": "इस बार क्या बदलना है",
 
   // ── The creator's material ───────────────────────────────────────────────
   "assets.none": "कोई मटीरियल नहीं जोड़ा गया",

@@ -106,6 +106,8 @@ export const marketplace = {
   "slideout.untitled": "Edit request",
   "slideout.caption": "Caption",
   "brief.heading": "What the creator asked for",
+  "brief.round": "Round {count}",
+  "brief.revisionNote": "What to change this time",
 
   // ── The creator's material ───────────────────────────────────────────────
   "assets.none": "No material attached",

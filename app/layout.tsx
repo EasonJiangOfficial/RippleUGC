@@ -112,11 +112,6 @@ export default async function RootLayout({
                   `Free trial available. Monthly plans: Lite $${MONTHLY_LIST_PRICE.lite}, ` +
                   `Pro $${MONTHLY_LIST_PRICE.pro}, Max $${MONTHLY_LIST_PRICE.max}.`,
               },
-              aggregateRating: {
-                "@type": "AggregateRating",
-                ratingValue: "4.9",
-                ratingCount: "120",
-              },
               publisher: {
                 "@type": "Organization",
                 name: "RippleUGC",

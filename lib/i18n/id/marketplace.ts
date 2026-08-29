@@ -95,6 +95,8 @@ export const marketplace = {
   "slideout.untitled": "Permintaan edit",
   "slideout.caption": "Caption",
   "brief.heading": "Yang diminta kreator",
+  "brief.round": "Putaran {count}",
+  "brief.revisionNote": "Apa yang harus diubah kali ini",
 
   // ── The creator's material ───────────────────────────────────────────────
   "assets.none": "Tidak ada materi terlampir",

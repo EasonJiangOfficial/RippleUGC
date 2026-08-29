@@ -41,7 +41,7 @@ export const workspace = {
   // ─── THE APPLICATION FORM (EditorApplicationForm.tsx) ───────────────────
   "application.question.optional": "Opsional",
   "application.email.notice":
-    "Kami membalas ke {email}. Itu alamat akun Ripple Anda. Ubah di Pengaturan, bukan di sini.",
+    "Kami mengirim email ke {email} begitu Anda disetujui. Itu alamat akun Ripple Anda. Ubah di Pengaturan, bukan di sini.",
   "application.email.fallback": "email akun Ripple Anda",
   "application.selectPrompt": "Pilih…",
 

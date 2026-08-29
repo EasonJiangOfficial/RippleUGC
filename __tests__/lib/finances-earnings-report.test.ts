@@ -28,6 +28,7 @@ function makeRow(opts: Partial<ReportEarningRow> = {}): ReportEarningRow {
     campaignName: "Campaign One",
     description: "a video",
     totalViews: 1000,
+    cpm: 0,
     basePay: 10,
     bonus: 0,
     totalEarned: 10,

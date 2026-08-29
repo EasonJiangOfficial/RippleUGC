@@ -248,6 +248,19 @@ export interface EditorRequestDto {
    * not as a missing or defaulted clock.
    */
   scheduledAt: string | null;
+  /**
+   * ═══ IS THIS A REMAKE, AND WHY? ════════════════════════════════════════
+   * `GET /api/editor/requests` returns these on every row
+   * (lib/editor/request-queue.ts). Without them a round-2 job is
+   * indistinguishable from a fresh claim: same brief, fresh clock, no round
+   * number, and no sight of the note that sent it back.
+   *
+   * OPTIONAL for the same reason `referenceVideoType` is — the harness
+   * fixtures and board tests build these literals by hand, and an older
+   * cached payload must still type-check. Absent/0 ⇒ a first delivery.
+   */
+  revisionCount?: number;
+  latestRevisionNote?: string | null;
 }
 
 /**
@@ -2408,6 +2421,18 @@ function ClaimedRow({
 
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <ReferenceLine reference={reference} onOpen={onOpen} />
+            {/* A REMAKE MUST BE VISIBLE FROM THE LIST. Without this a round-2
+                job is indistinguishable from a fresh claim right here: same
+                brief, fresh clock, no round number. The note itself is in the
+                slide-out's brief block. */}
+            {(request.revisionCount ?? 0) > 0 ? (
+              <span
+                data-testid="editor-claimed-round"
+                className="rounded-control border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-2 py-0.5 text-micro font-semibold text-[var(--color-warning)]"
+              >
+                {t("brief.round", { count: (request.revisionCount ?? 0) + 1 })}
+              </span>
+            ) : null}
           </div>
 
           <div className="mt-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pt-2">
@@ -2517,7 +2542,12 @@ function ClaimedRow({
  */
 function CreatorBrief({ request }: { request: EditorRequestDto }) {
   const t = useEditorT("marketplace");
-  if (!request.notes) return null;
+  const note = request.latestRevisionNote ?? null;
+  // `revisionCount` is 0 on a first delivery, so a returned cut is round 2.
+  const round = (request.revisionCount ?? 0) + 1;
+  // The brief block still renders when the creator wrote NO original notes but
+  // did send the cut back — the note is then the only instruction there is.
+  if (!request.notes && !note) return null;
   return (
     <div
       data-testid="editor-creator-brief"
@@ -2525,10 +2555,29 @@ function CreatorBrief({ request }: { request: EditorRequestDto }) {
     >
       <span className="font-mono text-micro uppercase text-themed-muted">
         {t("brief.heading")}
+        {round > 1 ? (
+          <span data-testid="editor-brief-round" className="ms-2">
+            {t("brief.round", { count: round })}
+          </span>
+        ) : null}
       </span>
-      <p className="whitespace-pre-wrap text-body-sm text-themed">
-        {request.notes}
-      </p>
+      {request.notes ? (
+        <p className="whitespace-pre-wrap text-body-sm text-themed">
+          {request.notes}
+        </p>
+      ) : null}
+      {/* Same warning tint the creator's own planner uses for this exact
+          string (components/posts/PlannerViewerBoard.tsx
+          `viewer-revision-note`) — this is the pool rail catching up. */}
+      {note ? (
+        <div
+          data-testid="editor-revision-note"
+          className="mt-1 rounded-control border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-warning)]"
+        >
+          <span className="font-semibold">{t("brief.revisionNote")}</span>{" "}
+          <span className="whitespace-pre-wrap">{note}</span>
+        </div>
+      ) : null}
     </div>
   );
 }

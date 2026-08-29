@@ -168,17 +168,20 @@ export function isStaffPrefixedKey(value: string): boolean {
  * that, and the claim was false. What DOES go through here: the creator/org
  * sidebar filter (components/layout/Sidebar.tsx), the brand/community
  * route-group layouts, the route guards (lib/org/nav-feature-guard.ts,
- * lib/org/staff-nav-access.ts) and the Team-members settings card.
+ * lib/org/staff-nav-access.ts), the Team-members settings card, and — since
+ * 2026-08-28 — the two CONFINED staff shells.
  *
- * What does NOT: the two CONFINED staff shells. `app/editor/layout.tsx` and
- * `app/va/layout.tsx` build STATIC nav arrays and consult nothing here, so an
- * org that hides Resources for editors still renders the row — the editor
- * clicks it and the server, which DOES consult this module, answers
- * `resources_hidden`. Wiring those two shells in needs a nav-visibility read a
- * confined staff seat is allowed to make; there is no such endpoint yet (the
- * brand/community settings routes are leader-only). Until there is, the
- * mismatch is contained by the page-level "turned off" state in
- * components/org/OrgResourcesPage.tsx.
+ * Those two, `app/editor/layout.tsx` and `app/va/layout.tsx`, used to build
+ * STATIC nav arrays and consult nothing here, so an org that hid Resources for
+ * editors still rendered the row and the server answered `resources_hidden` on
+ * the click. They now read `GET /api/org/nav-visibility`
+ * (`hiddenNavFeatureKeys` in lib/org/nav-feature-guard.ts), which exists
+ * because the brand/community settings routes are leader-only and a confined
+ * seat had nothing it was allowed to read `hiddenNavItems` from.
+ *
+ * That read FAILS OPEN and only decorates a nav: the page-level "turned off"
+ * state in components/org/OrgResourcesPage.tsx is still what a direct URL
+ * meets, and the routes are still the enforcement point.
  *
  * Do not restore the "one seam" wording without a test that proves it.
  */
