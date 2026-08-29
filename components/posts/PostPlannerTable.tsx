@@ -699,6 +699,17 @@ export function PostPlannerTable({
     } catch (err) {
       // eslint-disable-next-line no-console
       console.warn("[planner-table] data fetch failed:", err);
+      // SAME VERDICT AS THE `!ok` BRANCH ABOVE, AND FOR THE SAME REASON.
+      // A failed load is not an empty planner — but only the non-ok response
+      // said so. Offline, a DNS failure, an aborted request or a body that is
+      // not JSON all land HERE, and this branch only logged: `posts` stayed
+      // `[]` and the creator with 140 rows read "Nothing planned yet" and was
+      // invited to re-create work that already exists.
+      //
+      // Guarded on `mySeq` exactly like the branch above, so a stale poll
+      // cannot mark the current one failed; and `posts` is left alone, so a
+      // blip mid-session leaves the rows on screen and the next poll recovers.
+      if (mySeq === fetchSeq.current) setLoadFailed(true);
     } finally {
       if (mySeq === fetchSeq.current) setIsLoading(false);
     }
@@ -2146,7 +2157,17 @@ export function PostPlannerTable({
             (body as { error: string }).error.trim()
               ? (body as { error: string }).error
               : "Couldn't add a video.";
-          toast.error(serverMessage);
+          // ⛳ THE ONLY PLACE THE PANEL BELOW CAN BE RAISED. `setPlanRefusal`
+          // was called with `null` and nothing else, so the persistent
+          // refusal panel — the whole point of holding this as state — could
+          // never render. A plan-gated or account-gated creator got the same
+          // 4-second toast with nothing to press that the panel was built to
+          // replace. Same decision function as the composer and the accounts
+          // screen: a refusal that names no route still keeps its toast,
+          // because a panel with no exit is a worse dead end.
+          const action = planRefusalAction(body);
+          if (action) setPlanRefusal({ message: serverMessage, action });
+          else toast.error(serverMessage);
           return;
         }
 
