@@ -50,7 +50,13 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // every one of which was found rendering in ENGLISH on a live editor page.
   // 304 -> 309 (2026-08-29): the five editor onboarding "put the page away /
   // bring it back" keys, translated in all four locales.
-  workspace: 309,
+  // 309 -> 320 (2026-08-29): the Discord card's honest states. Three under the
+  // Connect button (what Discord's consent screen is about to ask, how long
+  // set-up takes, and that the invite is the faster route to a role) and the
+  // eight that MOVED the "which half is missing" panel out of hard-coded
+  // English, including the new "in the server, not set up yet" pair. All
+  // translated in all four locales; nothing was parked as pending.
+  workspace: 320,
   // 117 -> 119 (2026-08-28): "brief.round" and "brief.revisionNote", the two
   // keys that let an editor see a job came BACK and why.
   marketplace: 119,

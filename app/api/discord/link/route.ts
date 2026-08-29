@@ -54,6 +54,7 @@ import {
   type MembershipReason,
 } from "@/lib/discord/membership";
 import { toEditorPayoutGate } from "@/lib/discord/payout-gate";
+import { getDiscordMembershipConfig } from "@/lib/discord/community-config";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -113,6 +114,29 @@ export interface DiscordLinkStatusPayload {
    *         must never phrase that half as the person's fault.
    */
   readonly membershipUserActionable: boolean;
+  /**
+   * ─── IN THE SERVER IS NOT THE SAME AS SET UP ───────────────────────────────
+   * The OAuth callback's `guilds.join` puts the person in the guild with NO
+   * ROLE and NO CHANNELS: `addGuildMember` (lib/discord/rest.ts) sends only an
+   * access token. The Editor/Creator role and the two private channels are
+   * granted by the Railway sweep (`worker/discord-member-provision.ts`), which
+   * ticks every ten minutes. So there is a real window in which the membership
+   * check says "member" and the person can see nothing new in Discord — the
+   * owner hit exactly that and reported *"I dont see the new channel for me
+   * created"*.
+   *
+   * `DiscordMemberProvision.provisionedAt` is that sweep's own ledger, stamped
+   * only AFTER `reconcileMemberRole` and both channel creations have run for
+   * this member (lib/discord/provisioning.ts). Reading it is a PRISMA read on a
+   * unique index — deliberately NOT another Discord API call on a page render.
+   *
+   * true  = role and channels are done.
+   * false = in the guild, still waiting on a sweep tick.
+   * null  = we cannot tell (not linked, not in the guild, no guild configured,
+   *         or the read failed). The card then says nothing about set-up
+   *         rather than guessing, same rule as the membership fields.
+   */
+  readonly provisioned: boolean | null;
 }
 
 /**
@@ -183,20 +207,68 @@ async function membership(discordUserId: string | null): Promise<{
   };
 }
 
+/**
+ * Has the provisioning sweep finished this member? One indexed prisma read on
+ * `@@unique([guildId, discordUserId])`, and NO Discord call.
+ *
+ * Null on every "we cannot tell" branch, including a thrown read: a card that
+ * claims "you are all set up" because a query failed is the exact overclaim
+ * this field exists to remove.
+ */
+async function provisionedState(
+  discordUserId: string | null,
+  inGuild: boolean,
+): Promise<boolean | null> {
+  if (!discordUserId || !inGuild) return null;
+  const config = getDiscordMembershipConfig();
+  if (!config.configured) return null;
+  try {
+    const row = await prisma.discordMemberProvision.findUnique({
+      where: {
+        guildId_discordUserId: {
+          guildId: config.value.guildId,
+          discordUserId,
+        },
+      },
+      select: { provisionedAt: true },
+    });
+    // NO ROW = the sweep has never seen them, which is the commonest shape of
+    // "just connected". That is `false` (still coming), not `null` (unknown).
+    return row?.provisionedAt != null;
+  } catch (err) {
+    console.error(
+      "[discord/link] failed to read the provisioning state:",
+      err instanceof Error ? err.message : "unknown error",
+    );
+    return null;
+  }
+}
+
 async function payload(
   row: { discordUserId: string | null; discordLinkedAt: Date | null } | null,
 ): Promise<DiscordLinkStatusPayload> {
   const missingConfig = missingLinkConfig();
+  // ⚠️ ORDER IS DELIBERATE: the username lookup runs BEFORE the membership
+  // check, because both go out through the same `httpRequest` and reading them
+  // in the other order silently swaps which Discord response answers which
+  // question. (It also swaps them for the route's tests, which sequence the
+  // two calls — that is a symptom of the real coupling, not the reason.)
+  const discordUsername = row?.discordUserId
+    ? await resolveDiscordUsername(row.discordUserId)
+    : null;
+  const seen = await membership(row?.discordUserId ?? null);
   return {
     linked: !!row?.discordUserId,
     linkedAt: row?.discordLinkedAt ? row.discordLinkedAt.toISOString() : null,
-    discordUsername: row?.discordUserId
-      ? await resolveDiscordUsername(row.discordUserId)
-      : null,
+    discordUsername,
     configured: missingConfig.length === 0,
     missingConfig,
     startPath: DISCORD_LINK_START_PATH,
-    ...(await membership(row?.discordUserId ?? null)),
+    ...seen,
+    provisioned: await provisionedState(
+      row?.discordUserId ?? null,
+      seen.inGuild,
+    ),
   };
 }
 

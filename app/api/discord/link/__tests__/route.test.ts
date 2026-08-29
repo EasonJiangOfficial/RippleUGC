@@ -22,11 +22,18 @@ vi.mock("@/lib/session", () => ({
 
 const findUnique = vi.fn();
 const update = vi.fn();
+// The provisioning ledger the payload reads to answer "in the server, but are
+// you SET UP yet?". It is a prisma read on a unique index and NOT another
+// Discord call, so it never joins the `httpRequest` sequence below.
+const provisionFindUnique = vi.fn();
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: {
       findUnique: (...a: unknown[]) => findUnique(...a),
       update: (...a: unknown[]) => update(...a),
+    },
+    discordMemberProvision: {
+      findUnique: (...a: unknown[]) => provisionFindUnique(...a),
     },
   },
 }));
@@ -78,6 +85,7 @@ describe("/api/discord/link", () => {
     process.env.NEXTAUTH_SECRET = "test-secret";
     delete process.env.DISCORD_BOT_TOKEN;
     requireSession.mockReset().mockResolvedValue({ userId: "user-1", error: null });
+    provisionFindUnique.mockReset().mockResolvedValue(null);
     delete process.env.DISCORD_COMMUNITY_GUILD_ID;
     findUnique.mockReset();
     update.mockReset();
@@ -277,6 +285,57 @@ describe("/api/discord/link", () => {
       expect(body.inGuild).toBe(true);
       expect(body.membershipReason).toBe("member");
       expect(body.membershipUserActionable).toBe(false);
+    });
+
+    /**
+     * ⛔ THE BUG THIS FIELD EXISTS FOR. The owner connected a second Discord
+     * account, the card said "both halves are done", and then: *"I dont see
+     * the new channel for me created"*. `guilds.join` adds a member with NO
+     * role and NO channels; the sweep grants both up to ten minutes later. So
+     * "member" alone must never be reported as "set up".
+     */
+    it("says a confirmed member is NOT set up until the sweep has stamped them", async () => {
+      guildConfigured();
+      linkedRow();
+      provisionFindUnique.mockResolvedValue({ provisionedAt: null });
+      httpRequest
+        .mockResolvedValueOnce({ global_name: "Ripple Fan" })
+        .mockResolvedValueOnce({ user: { id: SNOWFLAKE } });
+      const body = await jsonOf(await GET());
+      expect(body.inGuild).toBe(true);
+      expect(body.provisioned).toBe(false);
+      // A member the sweep has never seen is "still coming", not "unknown".
+      expect(provisionFindUnique).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { guildId_discordUserId: { guildId: GUILD, discordUserId: SNOWFLAKE } },
+        }),
+      );
+    });
+
+    it("says set up once the sweep has stamped provisionedAt", async () => {
+      guildConfigured();
+      linkedRow();
+      provisionFindUnique.mockResolvedValue({
+        provisionedAt: new Date("2026-08-29T09:00:00.000Z"),
+      });
+      httpRequest
+        .mockResolvedValueOnce({ global_name: "Ripple Fan" })
+        .mockResolvedValueOnce({ user: { id: SNOWFLAKE } });
+      expect((await jsonOf(await GET())).provisioned).toBe(true);
+    });
+
+    it("claims NOTHING about set-up for somebody who is not in the guild", async () => {
+      // Null, not false: "not set up" would read as a wait that is not the
+      // thing standing between them and their channels. Joining is.
+      guildConfigured();
+      linkedRow();
+      httpRequest
+        .mockResolvedValueOnce({ global_name: "Ripple Fan" })
+        .mockRejectedValueOnce(new MockMessagingApiError("404", 404, {}));
+      const body = await jsonOf(await GET());
+      expect(body.inGuild).toBe(false);
+      expect(body.provisioned).toBeNull();
+      expect(provisionFindUnique).not.toHaveBeenCalled();
     });
 
     it("says NOT IN THE SERVER, and that the person can fix it", async () => {

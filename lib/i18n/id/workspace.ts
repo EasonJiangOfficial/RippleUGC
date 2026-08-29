@@ -455,6 +455,28 @@ export const workspace = {
   "discord.notConnected":
     "Belum terhubung. Kami hanya menyimpan id akun Discord Anda. Kami tidak pernah memposting atas nama Anda, dan tidak menyimpan token Discord. Channel pribadi dibuat setelah Anda {joinLink}.",
   "discord.connect": "Hubungkan Discord",
+  "discord.consentNotice":
+    "Discord akan bertanya apakah kami boleh bergabung ke server atas nama Anda. Izin itulah yang kami pakai untuk menambahkan Anda ke server Ripple, dan kami tidak memakainya untuk hal lain.",
+  "discord.setupWait":
+    "Anda langsung berada di server. Peran Anda dan channel pribadi Anda dibuat oleh pemeriksaan yang berjalan setiap 10 menit, jadi tunggu beberapa menit.",
+  "discord.joinFaster":
+    "Sedang buru-buru? Bergabung lewat tautan di atas memberi Anda peran seketika.",
+  "discord.server.member.title":
+    "Anda berada di server Ripple",
+  "discord.server.member.body":
+    "Akun Anda terhubung dan Anda berada di server, jadi kedua bagian sudah selesai dan tidak ada yang menahan pembayaran Anda di sini.",
+  "discord.server.setup.title":
+    "Anda di server, kami masih menyiapkan Anda",
+  "discord.server.setup.body":
+    "Akun Anda terhubung dan Anda berada di server Ripple, jadi tidak ada yang menahan pembayaran Anda di sini. Peran Anda dan channel pribadi Anda dibuat oleh pemeriksaan yang berjalan setiap 10 menit. Tunggu beberapa menit; Anda tidak perlu melakukan apa pun.",
+  "discord.server.missing.title":
+    "Anda belum bergabung ke server Ripple",
+  "discord.server.missing.body":
+    "Akun Anda terhubung, tetapi Anda tidak berada di server Ripple, dan pembayaran tetap tertutup sampai Anda bergabung. Bergabung hanya perlu satu klik.",
+  "discord.server.unknown.title":
+    "Kami tidak dapat memeriksa server Ripple",
+  "discord.server.unknown.body":
+    "Akun Anda terhubung. Kami tidak dapat menanyakan ke Discord apakah Anda berada di server Ripple. Itu masalah kami, bukan Anda. Coba lagi sebentar, atau bergabung sendiri sekarang.",
   "resources.title": "Sumber daya",
   "resources.description":
     "Materi yang dibagikan tim Anda. Buka atau unduh apa pun di sini.",

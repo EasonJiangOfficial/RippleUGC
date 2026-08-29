@@ -61,6 +61,16 @@ const LINKED_IN_GUILD: LinkStatus = {
   membershipReason: "member",
   membershipUserActionable: false,
 };
+/**
+ * ⚠️ THE STATE THE OWNER LANDED IN AND THE CARD USED TO DENY. `guilds.join`
+ * adds the member with no role and no channels; the Railway sweep grants both
+ * on its next tick, up to ten minutes later. Anyone who has JUST connected is
+ * in exactly this state, which is why the `?discord=linked` callback below
+ * pairs with it rather than with the fully-provisioned one.
+ */
+const LINKED_SETTING_UP: LinkStatus = { ...LINKED_IN_GUILD, provisioned: false };
+/** In the guild AND stamped by the sweep. The only genuinely finished state. */
+const LINKED_PROVISIONED: LinkStatus = { ...LINKED_IN_GUILD, provisioned: true };
 const LINKED_NOT_IN_GUILD: LinkStatus = {
   ...LINKED,
   inGuild: false,
@@ -171,7 +181,13 @@ export default function DiscordConnectionHarness() {
           </p>
         </div>
 
-        <Case label="Card — not connected">{view({})}</Case>
+        <Case label="Card — not connected (creator invite)">{view({})}</Case>
+        {/* The SAME card as an editor sees it: /editor/settings passes the
+            editor invite, which grants the Editor role on join. Both audiences
+            are on this page on purpose, because the copy is shared. */}
+        <Case label="Card — not connected (EDITOR invite)">
+          {view({ inviteUrl: "https://discord.gg/pTyZQC4uHK" })}
+        </Case>
         <Case label="Card — checking">{view({ isLoading: true, status: null })}</Case>
         <Case label="Card — our status endpoint failed">
           {view({ loadFailed: true, status: null })}
@@ -182,8 +198,11 @@ export default function DiscordConnectionHarness() {
         <Case label="Card — connected (server half unknown to this payload)">
           {view({ status: LINKED })}
         </Case>
-        <Case label="Card — connected AND in the Ripple server">
-          {view({ status: LINKED_IN_GUILD })}
+        <Case label="Card — connected AND in the Ripple server, set up">
+          {view({ status: LINKED_PROVISIONED })}
+        </Case>
+        <Case label="Card — in the server, sweep has NOT set them up yet">
+          {view({ status: LINKED_SETTING_UP })}
         </Case>
         <Case label="Card — connected but NOT in the Ripple server">
           {view({ status: LINKED_NOT_IN_GUILD })}
@@ -209,7 +228,7 @@ export default function DiscordConnectionHarness() {
               // with a "Not connected" body would misread as a failed link.
               status:
                 s === "linked"
-                  ? LINKED_IN_GUILD
+                  ? LINKED_SETTING_UP
                   : s.startsWith("linked_join")
                     ? LINKED_NOT_IN_GUILD
                     : UNLINKED,

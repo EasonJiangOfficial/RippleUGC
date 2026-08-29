@@ -71,6 +71,13 @@ const IN_GUILD: LinkStatus = {
   membershipReason: "member",
   membershipUserActionable: false,
 };
+/**
+ * In the guild, and the sweep has NOT reached them: no role, no channels.
+ * The window the owner fell into after connecting a second account.
+ */
+const SETTING_UP: LinkStatus = { ...IN_GUILD, provisioned: false };
+/** In the guild AND stamped by the sweep. Genuinely done. */
+const FULLY_SET_UP: LinkStatus = { ...IN_GUILD, provisioned: true };
 /** Connected, never joined. The half nothing used to mention. */
 const NOT_IN_GUILD: LinkStatus = {
   ...LINKED,
@@ -244,6 +251,41 @@ describe("DiscordConnectionCardView states", () => {
       ).not.toBeNull();
     });
 
+    /**
+     * ⛔ THE SECOND BUG REPORT. Owner, 2026-08-29, having connected a second
+     * Discord account and read "both halves are done": *"I dont see the new
+     * channel for me created"*. He was right and the card was wrong —
+     * `guilds.join` adds a member with no role and no channels, and the sweep
+     * grants them on its next tick.
+     */
+    it("IN THE SERVER BUT NOT YET SET UP does not claim to be set up", () => {
+      render(<DiscordConnectionCardView {...viewProps} status={SETTING_UP} />);
+      const panel = screen.getByTestId("discord-guild-setting-up");
+      expect(panel.getAttribute("data-reason")).toBe("member");
+      // The claim that was false.
+      expect(panel.textContent).not.toMatch(/both halves are done/i);
+      expect(screen.queryByTestId("discord-guild-member")).toBeNull();
+      // What is actually happening, and roughly how long it takes.
+      expect(panel.textContent).toMatch(/10 minutes/);
+      expect(panel.textContent).toMatch(/you do not have to do anything/i);
+      // They are ALREADY in the guild, so an invite is not a route to anything.
+      expect(panel.querySelector('[data-testid="discord-join-server-link"]')).toBeNull();
+      expect(panel.textContent ?? "").not.toMatch(/[—–]/);
+    });
+
+    it("goes back to plain DONE once the sweep has stamped them", () => {
+      render(<DiscordConnectionCardView {...viewProps} status={FULLY_SET_UP} />);
+      expect(screen.getByTestId("discord-guild-member")).toBeTruthy();
+      expect(screen.queryByTestId("discord-guild-setting-up")).toBeNull();
+    });
+
+    it("says NOTHING about set-up when the payload could not tell", () => {
+      // `provisioned` absent = unknown. Silence, not a manufactured wait.
+      render(<DiscordConnectionCardView {...viewProps} status={IN_GUILD} />);
+      expect(screen.queryByTestId("discord-guild-setting-up")).toBeNull();
+      expect(screen.getByTestId("discord-guild-member")).toBeTruthy();
+    });
+
     it("renders the three panels as three DIFFERENT things", () => {
       const seen = new Set<string>();
       for (const status of [IN_GUILD, NOT_IN_GUILD, UNCHECKABLE]) {
@@ -273,6 +315,40 @@ describe("DiscordConnectionCardView states", () => {
       );
       expect(screen.getByTestId("discord-not-connected")).toBeTruthy();
       expect(screen.queryByTestId("discord-guild-missing")).toBeNull();
+    });
+
+    /**
+     * ⛔ THE COMPLAINT THAT STARTED THIS. Owner, 2026-08-29: *"when I tried
+     * connecting discord it directed to here, it didnt say it was inviting me
+     * to the server it was a oauth connection thing"*.
+     *
+     * The card DID say it, in grey, in a column beside the button. So the
+     * assertion is not "the words exist" — it is that they sit AFTER the
+     * button in reading order, which is where somebody about to press it
+     * actually looks.
+     */
+    it("names the consent screen BEFORE the redirect, under the button", () => {
+      render(<DiscordConnectionCardView {...viewProps} />);
+      const panel = screen.getByTestId("discord-not-connected");
+      const button = screen.getByTestId("discord-connect-button");
+      const notice = screen.getByTestId("discord-consent-notice");
+      expect(notice.textContent).toMatch(/join servers for you/i);
+      // What Discord is about to ask is named as OURS, not as a mystery scope.
+      expect(notice.textContent).toMatch(/adding you to the Ripple server/i);
+      expect(
+        button.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING,
+        "the consent notice must follow the button, not sit beside it",
+      ).toBeTruthy();
+      expect(panel.textContent ?? "").not.toMatch(/[—–]/);
+    });
+
+    it("warns that being in the server is minutes ahead of being set up", () => {
+      render(<DiscordConnectionCardView {...viewProps} />);
+      const wait = screen.getByTestId("discord-setup-wait");
+      expect(wait.textContent).toMatch(/10 minutes/);
+      // ⚠️ THE INVITE IS THE FASTER ROUTE TO A ROLE and must not disappear:
+      // it grants the role ON JOIN, while the automatic join does not.
+      expect(wait.textContent).toMatch(/at once/i);
     });
 
     it("tells an unconnected person that connecting ALSO joins the server", () => {

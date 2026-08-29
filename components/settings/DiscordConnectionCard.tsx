@@ -154,6 +154,13 @@ export interface LinkStatus {
   membershipReason?: string;
   /** FALSE = WE could not check. Must never be phrased as the person's fault. */
   membershipUserActionable?: boolean;
+  /**
+   * TRUE = the sweep has granted the role and opened the channels.
+   * FALSE = in the guild, still waiting on a tick.
+   * NULL/absent = we cannot tell, and the card then claims nothing about it.
+   * Straight from `DiscordMemberProvision.provisionedAt`; never re-derived.
+   */
+  provisioned?: boolean | null;
 }
 
 /**
@@ -167,7 +174,10 @@ export interface LinkStatus {
  * Returns null when the caller sent no membership fields at all: silence beats
  * a guess on the panel whose whole job is to stop the guessing.
  */
-function serverHalfPanel(status: LinkStatus | null): {
+function serverHalfPanel(
+  status: LinkStatus | null,
+  t: Translator<"workspace">,
+): {
   testId: string;
   edge: string;
   title: string;
@@ -176,11 +186,33 @@ function serverHalfPanel(status: LinkStatus | null): {
 } | null {
   if (status?.linked !== true || status.membershipReason === undefined) return null;
   if (status.inGuild === true) {
+    /**
+     * ⚠️ IN THE GUILD IS NOT SET UP, AND SAYING SO WAS A REAL BUG.
+     * The OAuth callback's `guilds.join` adds the member with NO role and NO
+     * channels; the Railway sweep grants both on its next tick. The owner
+     * connected a second account here, read "both halves are done", and then
+     * reported *"I dont see the new channel for me created"* — the card had
+     * claimed a set-up that had not happened yet.
+     *
+     * `provisioned === false` is the ONLY branch that changes: null (we cannot
+     * tell) keeps the old sentence rather than inventing a wait.
+     */
+    if (status.provisioned === false) {
+      return {
+        testId: "discord-guild-setting-up",
+        edge: "shadow-[inset_2px_0_0_var(--color-warning)]",
+        title: t("discord.server.setup.title"),
+        body: t("discord.server.setup.body"),
+        // They are already IN the guild, so an invite is not a route to
+        // anything. Offering one here would be busywork dressed as a fix.
+        offerInvite: false,
+      };
+    }
     return {
       testId: "discord-guild-member",
       edge: "shadow-[inset_2px_0_0_var(--color-success)]",
-      title: "You are in the Ripple server",
-      body: "Your account is connected and you are in the server, so both halves are done and nothing here is holding up a payout.",
+      title: t("discord.server.member.title"),
+      body: t("discord.server.member.body"),
       offerInvite: false,
     };
   }
@@ -188,8 +220,8 @@ function serverHalfPanel(status: LinkStatus | null): {
     return {
       testId: "discord-guild-missing",
       edge: "shadow-[inset_2px_0_0_var(--color-warning)]",
-      title: "You have not joined the Ripple server yet",
-      body: "Your account is connected, but you are not in the Ripple server, and payouts stay closed until you are. Joining takes one click.",
+      title: t("discord.server.missing.title"),
+      body: t("discord.server.missing.body"),
       offerInvite: true,
     };
   }
@@ -197,8 +229,8 @@ function serverHalfPanel(status: LinkStatus | null): {
   return {
     testId: "discord-guild-unknown",
     edge: "shadow-[inset_2px_0_0_var(--border-strong)]",
-    title: "We could not check the Ripple server",
-    body: "Your account is connected. We could not ask Discord whether you are in the Ripple server, which is on us and not on you. Try again in a moment, or join by hand now.",
+    title: t("discord.server.unknown.title"),
+    body: t("discord.server.unknown.body"),
     offerInvite: true,
   };
 }
@@ -296,7 +328,7 @@ export function DiscordConnectionCardView({
    */
   const t = useEditorT("workspace");
   const linked = status?.linked === true;
-  const serverHalf = serverHalfPanel(status);
+  const serverHalf = serverHalfPanel(status, t);
   const linkedAtLabel = (() => {
     if (!status?.linkedAt) return null;
     const d = new Date(status.linkedAt);
@@ -382,9 +414,6 @@ export function DiscordConnectionCardView({
               )}
             </div>
 
-            {/* ⚠️ NEW ENGLISH COPY, NOT YET IN lib/i18n. The five locales sit at
-                full parity and adding a key here would strand four of them, so
-                these literals are deliberate and are listed for translation. */}
             {serverHalf && (
               <div
                 data-testid={serverHalf.testId}
@@ -464,15 +493,28 @@ export function DiscordConnectionCardView({
             </p>
           </div>
         ) : (
-          <div
-            data-testid="discord-not-connected"
-            className="flex flex-wrap items-center justify-between gap-3"
-          >
+          /**
+           * ─── THE SURPRISE THIS LAYOUT EXISTS TO REMOVE ────────────────────
+           * Owner, 2026-08-29: *"when I tried connecting discord it directed
+           * to here, it didnt say it was inviting me to the server it was a
+           * oauth connection thing"*.
+           *
+           * Every word he needed WAS on the card. It was in grey prose in a
+           * column BESIDE the button, which is where a reader's eye does not
+           * go on the way to pressing something. So this is a STACK, not a
+           * row: the button, and then directly beneath it, in the same weight
+           * as body text, the thing Discord's consent screen is about to ask.
+           *
+           * A stack also survives 390px, where the old `justify-between` row
+           * wrapped the sentence and the button into an order nobody chose.
+           */
+          <div data-testid="discord-not-connected" className="space-y-2.5">
             <p className="text-sm text-themed-muted">
               <WithJoinLink sentenceKey="discord.notConnected" t={t} inviteUrl={inviteUrl} />{" "}
-              {/* ⚠️ NEW ENGLISH COPY, NOT YET IN lib/i18n (see above). It is
-                  the point of this change: Connect now also puts the person in
-                  the server, so the card must stop implying two errands. */}
+              {/* ⚠️ ENGLISH LITERAL ON PURPOSE, and the one string on this card
+                  that is. It is pinned verbatim by DiscordConnectionCard.test
+                  ("one step and not two") as the claim the `guilds.join` scope
+                  earns, so it is asserted rather than translated. */}
               Connecting also puts you in the Ripple server, so this is one step
               and not two.
             </p>
@@ -485,6 +527,18 @@ export function DiscordConnectionCardView({
               <DiscordIcon className="h-4 w-4" />
               {t("discord.connect")}
             </button>
+            {/* NOT muted. This is the sentence that was ignored last time. */}
+            <p
+              data-testid="discord-consent-notice"
+              className="text-sm text-themed"
+            >
+              {t("discord.consentNotice")}
+            </p>
+            {/* Being in the server and being SET UP are minutes apart, and the
+                card says so before the wait rather than after the complaint. */}
+            <p data-testid="discord-setup-wait" className="text-sm text-themed-muted">
+              {t("discord.setupWait")} {t("discord.joinFaster")}
+            </p>
           </div>
         )}
       </div>

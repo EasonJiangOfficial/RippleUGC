@@ -431,6 +431,28 @@ export const workspace = {
   "discord.notConnected":
     "Hindi nakakonekta. Ang Discord account id mo lang ang itinatago namin. Hindi kami nagpo-post bilang ikaw, at hindi kami nag-iimbak ng Discord token. Nagagawa ang mga pribadong channel pagkatapos mong {joinLink}.",
   "discord.connect": "Ikonekta ang Discord",
+  "discord.consentNotice":
+    "Magtatanong ang Discord kung puwede kaming sumali sa mga server para sa iyo. Iyon ang pahintulot na ginagamit namin para idagdag ka sa Ripple server, at wala kaming ibang ginagawa dito.",
+  "discord.setupWait":
+    "Nasa server ka agad. Ang role mo at ang mga pribadong channel mo ay ginagawa ng isang check na tumatakbo tuwing 10 minuto, kaya maghintay ng ilang minuto.",
+  "discord.joinFaster":
+    "Nagmamadali? Kung sasali ka gamit ang link sa itaas, makukuha mo agad ang role mo.",
+  "discord.server.member.title":
+    "Nasa Ripple server ka",
+  "discord.server.member.body":
+    "Nakakonekta ang account mo at nasa server ka, kaya tapos na ang dalawang bahagi at walang nakaharang dito sa bayad mo.",
+  "discord.server.setup.title":
+    "Nasa server ka, inihahanda ka pa namin",
+  "discord.server.setup.body":
+    "Nakakonekta ang account mo at nasa Ripple server ka, kaya walang nakaharang dito sa bayad mo. Ang role mo at ang mga pribadong channel mo ay ginagawa ng isang check na tumatakbo tuwing 10 minuto. Maghintay ng ilang minuto; wala kang kailangang gawin.",
+  "discord.server.missing.title":
+    "Hindi ka pa sumasali sa Ripple server",
+  "discord.server.missing.body":
+    "Nakakonekta ang account mo, pero wala ka sa Ripple server, at sarado ang bayad hangga't wala ka roon. Isang click lang ang pagsali.",
+  "discord.server.unknown.title":
+    "Hindi namin masuri ang Ripple server",
+  "discord.server.unknown.body":
+    "Nakakonekta ang account mo. Hindi namin natanong sa Discord kung nasa Ripple server ka. Kasalanan namin iyon, hindi sa iyo. Subukan ulit mamaya, o sumali na mismo ngayon.",
   "resources.title": "Mga materyal",
   "resources.description":
     "Mga materyal na ibinahagi ng team mo. Buksan o i-download ang alinman dito.",

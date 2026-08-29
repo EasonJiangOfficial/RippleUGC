@@ -563,6 +563,48 @@ export const workspace = {
     "Not connected. We only keep your Discord account id. We never post as you, and we do not store a Discord token. Private channels are created after you {joinLink}.",
   "discord.connect": "Connect Discord",
 
+  // ─── THE OAUTH CONSENT SCREEN, NAMED BEFORE THE REDIRECT ─────────────────
+  // Owner, 2026-08-29, after pressing Connect: *"it directed to here, it didnt
+  // say it was inviting me to the server it was a oauth connection thing"*.
+  // The start route asks for `identify guilds.join`, so Discord's own screen
+  // says "Join servers for you" — true, but a surprise if our page never said
+  // it was going to happen. This sits DIRECTLY under the button, in normal
+  // weight, because the sentence that was already on the card sat off to one
+  // side in grey and was read as decoration.
+  "discord.consentNotice":
+    "Discord will ask if we may join servers for you. That permission is us adding you to the Ripple server, and we use it for nothing else.",
+  // ─── IN THE SERVER IS NOT THE SAME AS SET UP ─────────────────────────────
+  // `guilds.join` puts a person in the guild with NO role and NO channels; the
+  // Railway sweep (cron "*/10 * * * *" in worker/index.ts) grants the role and
+  // creates the two private channels on its next tick. The owner connected a
+  // second account and reported *"I dont see the new channel for me created"*,
+  // which is this window and nothing being broken.
+  // ⚠️ THE 10 IS THE CRON'S OWN NUMBER, guarded by
+  // __tests__/discord-provision-sweep-interval-guard.test.ts.
+  "discord.setupWait":
+    "You are in the server straight away. Your role and your private channels are set up by a check that runs every 10 minutes, so give it a few minutes.",
+  // The invite grants the role ON JOIN (see DEFAULT_DISCORD_EDITOR_INVITE_URL);
+  // the automatic join does not. So the link is genuinely the faster route and
+  // must not be buried, even though the button is the one we recommend.
+  "discord.joinFaster":
+    "In a hurry? Joining with the link above gives you your role at once.",
+
+  // ─── WHICH HALF IS MISSING (the serverHalfPanel states) ──────────────────
+  // These four were English literals in the component until 2026-08-29, which
+  // left an editor reading Tagalog a panel in English.
+  "discord.server.member.title": "You are in the Ripple server",
+  "discord.server.member.body":
+    "Your account is connected and you are in the server, so both halves are done and nothing here is holding up a payout.",
+  "discord.server.setup.title": "You are in the server, we are still setting you up",
+  "discord.server.setup.body":
+    "Your account is connected and you are in the Ripple server, so nothing here is holding up a payout. Your role and your private channels are created by a check that runs every 10 minutes. Give it a few minutes; you do not have to do anything.",
+  "discord.server.missing.title": "You have not joined the Ripple server yet",
+  "discord.server.missing.body":
+    "Your account is connected, but you are not in the Ripple server, and payouts stay closed until you are. Joining takes one click.",
+  "discord.server.unknown.title": "We could not check the Ripple server",
+  "discord.server.unknown.body":
+    "Your account is connected. We could not ask Discord whether you are in the Ripple server, which is on us and not on you. Try again in a moment, or join by hand now.",
+
   // ─── THE RESOURCES LIBRARY (components/org/OrgResourcesPage.tsx) ────────
   // The READ-ONLY editor view of the org's shared materials. The AUTHORING
   // half of that component is org-leader only, mounted outside the provider,
