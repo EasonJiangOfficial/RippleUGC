@@ -143,6 +143,20 @@ const EDITOR_HOME = "/editor/dashboard";
  * and must not come back. It was deleted with the Ultra plan in #1376
  * ("Remove the ULTRA plan and the Ultra editor pool"); `lib/editor/pool.ts`
  * went with it. Same for "Overall" (`/editor/overall` is a redirect only).
+ *
+ * ⚠️ THIS ARRAY IS STATIC — IT DOES NOT GO THROUGH THE PER-ROLE VISIBILITY
+ * SEAM. Settings → What people see → Team members can hide "Resources" from
+ * the Editor role; the ORG sidebar honours that (components/layout/Sidebar.tsx
+ * → `staffNavHiddenForRole`) and so do the routes
+ * (lib/org/nav-feature-guard.ts), but this shell does not: the row still
+ * renders and the click lands on a page the server refuses.
+ *
+ * Not fixable from here alone. A confined editor seat has no endpoint it is
+ * allowed to read `hiddenNavItems` from — the brand/community settings routes
+ * are leader-only. Until one exists, the mismatch is absorbed by the page:
+ * components/org/OrgResourcesPage.tsx turns the `resources_hidden` 404 into a
+ * plain "your organisation turned this off" screen instead of printing the raw
+ * code. Same gap in app/va/layout.tsx. Do not claim this shell is gated.
  */
 const EDITOR_NAV = [
   { labelKey: "shell.nav.dashboard", href: EDITOR_HOME, icon: LayoutDashboard },

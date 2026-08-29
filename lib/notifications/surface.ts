@@ -37,7 +37,12 @@
  * handlers cannot disagree about what a surface is.
  */
 
-export const NOTIFICATION_SURFACES = ["admin", "editor", "creator"] as const;
+export const NOTIFICATION_SURFACES = [
+  "admin",
+  "editor",
+  "va",
+  "creator",
+] as const;
 export type NotificationSurface = (typeof NOTIFICATION_SURFACES)[number];
 
 /**
@@ -48,10 +53,18 @@ export type NotificationSurface = (typeof NOTIFICATION_SURFACES)[number];
  * editor surface. That distinction is load-bearing: `EDITOR_DEADLINE_MISSED`
  * links to `/editing` and is addressed to the CREATOR whose editor missed the
  * deadline.
+ *
+ * `va` WAS MISSING HERE. Every `/va` row (today `VA_VIDEO_SCHEDULED` — see
+ * lib/notification-service.ts) fell through to the creator branch, so a VA's
+ * work items landed in the CREATOR bell of anyone wearing both hats: exactly
+ * the class of leak this file was written to close for editors. The VA
+ * workspace is served under `/va`, so the bell mounted there now asks for its
+ * own surface too.
  */
 const STAFF_SEGMENTS: Readonly<Record<string, NotificationSurface>> = {
   admin: "admin",
   editor: "editor",
+  va: "va",
 };
 
 /** First path segment of an app path or link, lowercased, query/hash stripped. */
@@ -103,19 +116,31 @@ function segmentFilters(segment: string) {
  * string filter does not match NULL rows, so a bare negation would have hidden
  * every link-less notification from the creator inbox — a far bigger loss than
  * the leak being fixed.
+ *
+ * ⚠️ THE VA SURFACE IS A SUPERSET; admin AND editor ARE NOT. A confined VA has
+ * NO creator surface to fall back on — middleware keeps them inside `/va` — so
+ * a strict `/va`-only filter would put every link-less row, and every ordinary
+ * row addressed to them personally, somewhere they can never open. An admin
+ * and an editor both still have the creator app to read those on, so those two
+ * stay strict.
+ *
+ * The cost is borne only by a HYBRID VA (a VA who is also a creator): their
+ * creator rows appear in the VA bell as well. Separating those needs the
+ * request to know whether the viewer holds a creator identity at all, which is
+ * a server-side question this deliberately pure module cannot answer.
  */
 export function notificationSurfaceWhere(surface: NotificationSurface) {
-  if (surface === "creator") {
-    return {
-      OR: [
-        { linkUrl: null },
-        {
-          AND: Object.keys(STAFF_SEGMENTS).flatMap((segment) =>
-            segmentFilters(segment).map((f) => ({ NOT: f })),
-          ),
-        },
-      ],
-    };
+  const creatorBranch = [
+    { linkUrl: null },
+    {
+      AND: Object.keys(STAFF_SEGMENTS).flatMap((segment) =>
+        segmentFilters(segment).map((f) => ({ NOT: f })),
+      ),
+    },
+  ];
+  if (surface === "creator") return { OR: creatorBranch };
+  if (surface === "va") {
+    return { OR: [...segmentFilters("va"), ...creatorBranch] };
   }
   return { OR: segmentFilters(surface) };
 }

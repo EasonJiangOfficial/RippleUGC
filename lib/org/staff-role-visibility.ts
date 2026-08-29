@@ -164,9 +164,23 @@ export function isStaffPrefixedKey(value: string): boolean {
  * nav. HEAD_EDITOR shares the Editor set. Unknown → null (fail closed: an
  * unrecognised seat grants nothing).
  *
- * This is the ONE seam every caller goes through — the sidebar filter, the
- * route-group layouts, the route guards and the settings card — so the nav and
- * the routes cannot drift apart about who a viewer is.
+ * ⚠️ THIS IS NOT "THE ONE SEAM EVERY CALLER GOES THROUGH". It used to claim
+ * that, and the claim was false. What DOES go through here: the creator/org
+ * sidebar filter (components/layout/Sidebar.tsx), the brand/community
+ * route-group layouts, the route guards (lib/org/nav-feature-guard.ts,
+ * lib/org/staff-nav-access.ts) and the Team-members settings card.
+ *
+ * What does NOT: the two CONFINED staff shells. `app/editor/layout.tsx` and
+ * `app/va/layout.tsx` build STATIC nav arrays and consult nothing here, so an
+ * org that hides Resources for editors still renders the row — the editor
+ * clicks it and the server, which DOES consult this module, answers
+ * `resources_hidden`. Wiring those two shells in needs a nav-visibility read a
+ * confined staff seat is allowed to make; there is no such endpoint yet (the
+ * brand/community settings routes are leader-only). Until there is, the
+ * mismatch is contained by the page-level "turned off" state in
+ * components/org/OrgResourcesPage.tsx.
+ *
+ * Do not restore the "one seam" wording without a test that proves it.
  */
 export function staffRoleFromSeat(
   role?: string | null,

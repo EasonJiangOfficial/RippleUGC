@@ -92,9 +92,35 @@ function KindIcon({ kind }: { kind: ResourceKind }) {
   }
 }
 
-async function readError(res: Response): Promise<string> {
+/**
+ * ═══ `*_hidden` IS A CHOICE, NOT A FAILURE ═════════════════════════════════
+ * When Settings → What people see → Team members hides Resources for a seat's
+ * role, `lib/org/nav-feature-guard.ts` answers 404 `{ error: "resources_hidden" }`.
+ * The reader used to get that literal string in a red error box beside a "Try
+ * again" button that could never work, because there was nothing to retry.
+ *
+ * Everything below turns the code into copy a human can act on, and the load
+ * path turns it into a whole-page state instead (see `hiddenByOrg`) — the same
+ * shape as the `roadmap_disabled` state in app/community/roadmap/page.tsx.
+ */
+const HIDDEN_BY_ORG_MESSAGE =
+  "Your organisation has turned Resources off for your role. Ask an owner or manager to switch it back on.";
+
+/** The raw `error` code from an API response body, or "" when there is none. */
+async function readErrorCode(res: Response): Promise<string> {
   const data = await res.json().catch(() => ({}));
-  return (data as { error?: string })?.error ?? "Request failed";
+  return (data as { error?: string })?.error ?? "";
+}
+
+/** Any `<navKey>_hidden` code — the visibility 404, whatever the key. */
+function isHiddenByOrgCode(code: string): boolean {
+  return code.endsWith("_hidden");
+}
+
+async function readError(res: Response): Promise<string> {
+  const code = await readErrorCode(res);
+  if (isHiddenByOrgCode(code)) return HIDDEN_BY_ORG_MESSAGE;
+  return code || "Request failed";
 }
 
 /**
@@ -155,6 +181,9 @@ export default function OrgResourcesPage({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The org hid this feature for the viewer's role — a whole-page state, not
+  // an error. See HIDDEN_BY_ORG_MESSAGE above.
+  const [hiddenByOrg, setHiddenByOrg] = useState(false);
 
   const [newFolderName, setNewFolderName] = useState("");
   const [showNewFolder, setShowNewFolder] = useState(false);
@@ -174,8 +203,20 @@ export default function OrgResourcesPage({
     try {
       const qs = id ? `?folderId=${encodeURIComponent(id)}` : "";
       const res = await apiFetch(`/api/org/resources${qs}`);
-      if (!res.ok) throw new Error(await readError(res));
+      if (!res.ok) {
+        const code = await readErrorCode(res);
+        // Not an error: the org switched this off for the viewer's role.
+        // Render the explanation, and no "Try again" — there is nothing to
+        // retry, and offering one is what made this read as a broken page.
+        if (isHiddenByOrgCode(code)) {
+          setHiddenByOrg(true);
+          setContents(null);
+          return;
+        }
+        throw new Error(code || "Request failed");
+      }
       const data = (await res.json()) as Contents;
+      setHiddenByOrg(false);
       setContents(data);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load");
@@ -368,6 +409,22 @@ export default function OrgResourcesPage({
   }
 
   const crumbs = contents?.breadcrumbs ?? [];
+
+  // Switched off for this viewer's role. No breadcrumbs, no toolbar, no retry
+  // — every one of those is an affordance for a page that is not going to
+  // load. Deliberately links nowhere: the reader here is a confined EDITOR or
+  // VA seat, who cannot open the org's Settings screen that would undo it.
+  if (hiddenByOrg) {
+    return (
+      <div className="mx-auto max-w-4xl px-5 py-16 text-center">
+        <FolderOpen className="mx-auto mb-3 h-8 w-8 text-muted-foreground" />
+        <h1 className="text-body-sm">Resources is turned off</h1>
+        <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
+          {HIDDEN_BY_ORG_MESSAGE}
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6">

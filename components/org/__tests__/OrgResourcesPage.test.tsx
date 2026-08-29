@@ -579,3 +579,59 @@ describe("mounted as the admin's Editor Resources tab (pathname /admin — the f
     expect(calls.every((c) => c.header === null)).toBe(true);
   });
 });
+
+/**
+ * The org hid Resources for this seat's role (role-visibility audit,
+ * 2026-08-28). `lib/org/nav-feature-guard.ts` answers 404
+ * `{ error: "resources_hidden" }`. The confined EDITOR/VA reader used to get
+ * that literal string in a red error box, beside a "Try again" button that
+ * could never work — there was nothing to retry, the answer was the org's own
+ * setting. Same shape as the `roadmap_disabled` state in
+ * app/community/roadmap/page.tsx.
+ */
+describe("Resources hidden for this role", () => {
+  function stubHidden() {
+    const fn = vi.fn(async (url: unknown) => {
+      if (String(url).startsWith("/api/org/resources")) {
+        return new Response(JSON.stringify({ error: "resources_hidden" }), {
+          status: 404,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fn);
+    return fn;
+  }
+
+  it("explains the setting instead of printing the raw error code", async () => {
+    stubHidden();
+    render(<OrgResourcesPage readOnly />);
+
+    expect(await screen.findByText(/turned Resources off/i)).toBeTruthy();
+    expect(screen.queryByText(/resources_hidden/)).toBeNull();
+  });
+
+  it("offers NO retry — there is nothing to retry", async () => {
+    stubHidden();
+    render(<OrgResourcesPage readOnly />);
+
+    await screen.findByText(/turned Resources off/i);
+    expect(
+      screen.queryByRole("button", { name: /try again|retry/i }),
+    ).toBeNull();
+  });
+
+  it("CONTRAST: an ordinary failure is still an error, with a retry", async () => {
+    stubFetch(contents(), { listStatus: 500 });
+    render(<OrgResourcesPage readOnly />);
+
+    expect(
+      await screen.findByRole("button", { name: /try again|retry/i }),
+    ).toBeTruthy();
+    expect(screen.queryByText(/turned Resources off/i)).toBeNull();
+  });
+});

@@ -55,6 +55,21 @@ import { sessionIsVa, type VaSessionUser } from "@/lib/va/session";
 // is left of the VA's day. See the tombstone in lib/posts/warmup-gate.ts.
 const VA_HOME = "/va/approvals";
 
+/**
+ * ⚠️ THIS ARRAY IS STATIC — IT DOES NOT GO THROUGH THE PER-ROLE VISIBILITY
+ * SEAM. Settings → What people see → Team members can hide "Resources" and
+ * "Group calls" from the VA role; the ORG sidebar honours that
+ * (components/layout/Sidebar.tsx → `staffNavHiddenForRole`) and so do the
+ * routes (lib/org/nav-feature-guard.ts), but this shell does not: the row
+ * still renders and the click lands on a page the server refuses.
+ *
+ * Not fixable from here alone. A confined VA seat has no endpoint it is
+ * allowed to read `hiddenNavItems` from — the brand/community settings routes
+ * are leader-only. Until one exists, the mismatch is absorbed by the page:
+ * components/org/OrgResourcesPage.tsx turns the `resources_hidden` 404 into a
+ * plain "your organisation turned this off" screen instead of printing the raw
+ * code. Same gap in app/editor/layout.tsx. Do not claim this shell is gated.
+ */
 const VA_NAV = [
   { name: "Approvals", href: VA_HOME, icon: CheckCircle },
   { name: "Dashboard", href: "/va/dashboard", icon: LayoutDashboard },
