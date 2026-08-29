@@ -150,7 +150,6 @@ import {
   stripeConnectPayoutQueue,
   wiseBatchPayoutQueue,
   type StripeConnectPayoutJobData,
-  discordTrendDropQueue,
   type DiscordTrendDropJobData,
 } from "@/lib/queue";
 // Shared scheduling layer. Prisma-only by construction (enforced by
@@ -162,6 +161,7 @@ import { runDiscordHealthSweep } from "./discord-health";
 import {
   runTrendingDropSweep,
   runTrendingDropResumeSweep,
+  processTrendDropJob,
 } from "./trending-drops";
 import { sweepStalePoolTasks } from "@/lib/editor/stale-nudge";
 import { sweepEditRequestTimeouts } from "@/lib/editor/request-sweep";
@@ -2298,6 +2298,60 @@ wiseBatchPayoutWorker?.on("failed", (job, err) => {
     "wise-batch-payouts",
     "error",
     `Job ${job?.id} failed: ${err.message}`,
+  );
+});
+
+// ─── Discord trending-drops worker ──────────────────────────────────────────
+// Consumes the "discord-trend-drop" queue (lib/queue.ts) — both job kinds:
+// "deliver" (drive ONE DiscordTrendDelivery row through the state machine) and
+// "manual-trigger" (the work behind one `/trending` invocation, including the
+// interaction follow-up PATCH).
+//
+// ⚠️ Until 2026-08-28 this registration did not exist. The queue and both of
+// its producers shipped (the 15:00 sweep, the */5 resume sweep, `/trending`,
+// and the admin/brand "Retry now" routes), `processTrendDropJob` shipped and
+// was unit-tested — but NOTHING consumed the queue. The daily sweep still
+// stamped `lastDropDay` (consuming the day) and claimed rows, so every drop
+// was silently swallowed and every `/trending` deferral expired unanswered.
+//
+// `concurrency: 1` is load-bearing, not a tuning choice: it is the feature's
+// ENTIRE cross-guild Discord rate-limit bound (plan §6.2 — "no Redis token
+// bucket and no X-RateLimit-Bucket bookkeeping"), which holds only because
+// both triggers funnel through this one queue. Housekeeping role, matching
+// ROLE_QUEUES in lib/worker/roles.ts.
+const discordTrendDropWorker = roles.has("housekeeping") ? new Worker<DiscordTrendDropJobData>(
+  "discord-trend-drop",
+  withWorkerAlerts<DiscordTrendDropJobData, void>(
+    {
+      source: ALERT_SOURCES.CRON_DISCORD_TREND_DROP,
+      buildContext: (job) => ({
+        kind: job.data.kind,
+        deliveryId: job.data.kind === "deliver" ? job.data.deliveryId : undefined,
+        feedConfigId:
+          job.data.kind === "manual-trigger" ? job.data.feedConfigId : undefined,
+      }),
+    },
+    async (job: Job<DiscordTrendDropJobData>) => {
+      await processTrendDropJob(job.data);
+    },
+  ),
+  {
+    connection: getRedisConnection(),
+    concurrency: 1,
+    stalledInterval: 5 * 60 * 1000,
+    maxStalledCount: 2,
+  },
+) : null;
+
+if (discordTrendDropWorker) attachWorkerEventAlerts(
+  discordTrendDropWorker,
+  ALERT_SOURCES.CRON_DISCORD_TREND_DROP,
+);
+
+discordTrendDropWorker?.on("failed", (job, err) => {
+  console.error(
+    `[discord-trend-drop] Job ${job?.id} failed (${job?.data.kind}):`,
+    err.message,
   );
 });
 
