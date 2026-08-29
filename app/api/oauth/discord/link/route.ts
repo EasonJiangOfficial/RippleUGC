@@ -7,10 +7,22 @@
  * opposite — it identifies the SIGNED-IN CREATOR so we can later ask "is this
  * person in our guild?" without making them re-OAuth on every check.
  *
- * ═══ SCOPE: `identify` ONLY ════════════════════════════════════════════════
- * `identify` returns the user's id, username, avatar. That is the entire
- * requirement: with the id in hand, the BOT token answers the membership
- * question server-side (GET /guilds/{guild}/members/{user}).
+ * ═══ SCOPE: `identify guilds.join` ═════════════════════════════════════════
+ * `identify` returns the user's id, username, avatar. With the id in hand, the
+ * BOT token answers the membership question server-side
+ * (GET /guilds/{guild}/members/{user}).
+ *
+ * `guilds.join` is what makes CONNECTING one step instead of two. Being paid
+ * needs BOTH halves — a link AND a guild membership (lib/discord/membership.ts
+ * distinguishes `not_linked` from `not_in_guild`, and the payout gate refuses
+ * on either) — and an editor who did one and stopped was silently unpayable.
+ * With this scope the callback can PUT the person into the guild on their
+ * behalf, so one button does both. The consent screen gains a second line
+ * ("join a server on your behalf"); owner-approved, 2026-08-28.
+ *
+ * ⚠️ THE JOIN IS BEST EFFORT AND THE LINK IS NOT. See the callback: a Discord
+ * outage or a missing bot permission must never cost the editor their link.
+ *
  * Deliberately NOT requested:
  *   - `email`  — we already have their email; asking again is a scarier consent
  *                screen for zero gain.
@@ -97,7 +109,9 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
   const url = new URL("https://discord.com/oauth2/authorize");
   url.searchParams.set("client_id", clientId);
-  url.searchParams.set("scope", "identify");
+  // `identify` = who you are; `guilds.join` = we may add you to OUR server, in
+  // this same click. Space separated, per the OAuth2 spec.
+  url.searchParams.set("scope", "identify guilds.join");
   url.searchParams.set("response_type", "code");
   url.searchParams.set("redirect_uri", discordLinkRedirectUri());
   url.searchParams.set("state", state);

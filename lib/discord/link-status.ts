@@ -1,15 +1,16 @@
 /**
  * lib/discord/link-status.ts — WHAT `/settings?discord=<status>` MEANS.
  *
- * `app/api/oauth/discord/link/callback/route.ts` ends EVERY path — success and
- * all eight failures — with a redirect to `/settings?discord=<status>`. Until
+ * `app/api/oauth/discord/link/callback/route.ts` ends EVERY path — success, a
+ * success whose guild join did not take, and every failure — with a redirect to
+ * `/settings?discord=<status>`. Until
  * this module existed nothing read that parameter, so a creator who finished
  * (or failed) the flow landed on an unchanged settings page and could not tell
  * a cancelled consent screen from a broken bot token from a saved link.
  *
  * ═══ WHY THE COPY LIVES HERE AND NOT IN THE CARD ═══════════════════════════
  * Two reasons. It is PURE — no react, no next/*, no prisma — so every sentence
- * is unit-testable without a DOM, and the "these nine must not read the same"
+ * is unit-testable without a DOM, and the "these must not read the same"
  * property is checkable mechanically rather than by eye. And the statuses are
  * produced by a ROUTE; keeping their meaning beside the other Discord domain
  * modules means a new redirect status has one obvious place to be described,
@@ -45,6 +46,14 @@ export const DISCORD_LINK_START_PATH = "/api/oauth/discord/link";
 /** Every value `app/api/oauth/discord/link/callback` can put in `?discord=`. */
 export const DISCORD_LINK_STATUSES = [
   "linked",
+  /**
+   * Linked, but the automatic guild join did not happen. Two statuses, not
+   * one, because the fixes are opposites: `_failed` is a blip the person can
+   * retry (or step around with the manual invite), `_blocked` is OUR bot
+   * missing a permission, which no amount of retrying will change.
+   */
+  "linked_join_failed",
+  "linked_join_blocked",
   "already_linked",
   "denied",
   "invalid_state",
@@ -101,12 +110,39 @@ const NOTICES: Readonly<Record<DiscordLinkStatus, DiscordLinkNotice>> = {
     // was broken. Connecting records your Discord account id so a slash
     // command can resolve to your Ripple account; the private support and
     // editing channels come from the guild sweep
-    // (lib/discord/provisioning.ts) once you are a MEMBER OF THE SERVER, and
-    // that is a different act from pressing this button. A success message
-    // that only lists what we store leaves the reader to guess which of the
-    // two they just did, and the guess they made was "it is broken".
+    // (lib/discord/provisioning.ts) once you are a MEMBER OF THE SERVER.
+    // Joining used to be a SEPARATE act from pressing this button, which is
+    // exactly the gap that made "it didnt do anything" the right reading. The
+    // button now does both, and the copy still has to say what to expect and
+    // when, because the channels appear minutes later rather than at once.
+    // ⚠️ IT DOES NOT ASSERT THE MEMBERSHIP. Connecting now asks Discord to add
+    // you to the server in the same step, but the only thing that KNOWS
+    // whether you are in is the live membership check (lib/discord/membership),
+    // which the connection card renders underneath this notice. A success
+    // message that stated the membership would be a second source of truth,
+    // and the one that is wrong first.
     message:
-      "Your Discord account is connected, so the Ripple bot knows who you are when you use /remind and /note. It does not open your private channels. Those are created for you after you join the Ripple server, and they can take a few minutes to appear. We only keep your Discord account id. We never post as you, and we do not store a Discord token.",
+      "Your Discord account is connected, and connecting also asks Discord to put you in the Ripple server, which is the other half of getting paid. Your Discord status always shows whether you are in. The Ripple bot now knows who you are when you use /remind and /note. Your private channels are created for you a few minutes after you join, so give them a moment. We only keep your Discord account id. We never post as you, and we do not store a Discord token.",
+    retryLabel: null,
+  },
+  linked_join_failed: {
+    // The LINK stands. Only the join failed, and it is never rolled back.
+    status: "linked_join_failed",
+    tone: "warning",
+    title: "Connected, but we could not add you to the server",
+    message:
+      "Your Discord account is connected and that half is saved. Discord would not let us put you in the Ripple server just now, so you are not in it yet, and payouts stay closed until you are. Use the invite link to join by hand, which takes one click, or try connecting again in a moment.",
+    retryLabel: "Try again",
+  },
+  linked_join_blocked: {
+    // Our bot lacks CREATE_INSTANT_INVITE (or its token is wrong). An operator
+    // problem, so NO retry button: it would fail identically and read as the
+    // person's fault.
+    status: "linked_join_blocked",
+    tone: "warning",
+    title: "Connected, but our bot could not add you",
+    message:
+      "Your Discord account is connected and that half is saved. Our own Ripple bot is missing the permission it needs to add people to the server, so it could not put you in. That is on us, not you, and trying again will not help. Use the invite link to join by hand and you are done.",
     retryLabel: null,
   },
   already_linked: {
@@ -193,7 +229,7 @@ export function describeDiscordLinkStatus(
   return NOTICES[status];
 }
 
-/** All nine notices, in redirect-status order. For tests and review harnesses. */
+/** Every notice, in redirect-status order. For tests and review harnesses. */
 export function allDiscordLinkNotices(): readonly DiscordLinkNotice[] {
   return DISCORD_LINK_STATUSES.map((s) => NOTICES[s]);
 }

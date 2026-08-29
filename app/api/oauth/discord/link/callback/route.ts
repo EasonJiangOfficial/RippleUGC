@@ -10,12 +10,30 @@
  *   2. Exchange the code for a short-lived user token, read GET /users/@me,
  *      and keep ONLY the snowflake id.
  *   3. Persist `User.discordUserId` + `discordLinkedAt`.
+ *   4. ADD THEM TO THE GUILD with that same token (`guilds.join`), so one
+ *      button does both halves of what being paid requires.
+ *
+ * ═══ WHY STEP 4 EXISTS ═════════════════════════════════════════════════════
+ * A payout needs a LINK **and** a GUILD MEMBERSHIP; `lib/discord/membership.ts`
+ * refuses on either (`not_linked` vs `not_in_guild`). Before this, those were
+ * two unrelated acts in two different places, nothing said so, and an editor
+ * who did one and stopped was silently unpayable.
+ *
+ * ═══ THE JOIN IS BEST EFFORT. THE LINK IS NOT. ═════════════════════════════
+ * A Discord outage, a full server, or a bot missing CREATE_INSTANT_INVITE must
+ * NEVER cost somebody the link they just completed. So the join runs AFTER the
+ * write, is never rolled back, and reports itself through a distinct redirect
+ * status (`linked_join_failed` / `linked_join_blocked`) whose copy tells the
+ * truth: the manual invite still works, and a permission failure is ours.
  *
  * ═══ WE STORE NO DISCORD TOKENS ════════════════════════════════════════════
  * The access/refresh tokens are used once, in this request, and thrown away.
  * They are never written to the database, so there is nothing here to encrypt,
  * rotate, or leak — the bot token (already in the environment) answers every
- * later question. That is why the scope is `identify` and nothing more.
+ * later question. `guilds.join` widens what the token may DO, not how long we
+ * hold it: it is passed to one PUT and then goes out of scope with the request.
+ * It is never logged (the join failure path reads Discord's RESPONSE, never our
+ * request body).
  *
  * A Discord account already linked to a DIFFERENT Ripple user is refused
  * (`discord=already_linked`) rather than silently stolen: `User.discordUserId`
@@ -28,8 +46,11 @@ import { prisma } from "@/lib/prisma";
 import { httpRequest } from "@/lib/messaging/http";
 import { verifyDiscordLinkStatePayload } from "@/lib/discord/link-state";
 import { clearDiscordMembershipCache } from "@/lib/discord/membership";
-import { isSnowflake } from "@/lib/discord/community-config";
-import { DISCORD_REST_API } from "@/lib/discord/rest";
+import {
+  isSnowflake,
+  getDiscordMembershipConfig,
+} from "@/lib/discord/community-config";
+import { DISCORD_REST_API, addGuildMember } from "@/lib/discord/rest";
 import { appUrl } from "@/lib/email/app-url";
 import { sessionIsEditor, type EditorSessionUser } from "@/lib/editor/session";
 
@@ -47,7 +68,7 @@ export const runtime = "nodejs";
  * and which re-reads the live gate on load.
  *
  * `landing` is resolved ONCE from the session, before any Discord call, so every
- * one of the nine outcomes (including the early `denied` / `invalid_state`
+ * one of the outcomes (including the early `denied` / `invalid_state`
  * exits) uses the same destination.
  *
  * ⚠️ A CREATOR-ENABLED editor still lands on /editor/onboarding, not /settings.
@@ -57,6 +78,51 @@ export const runtime = "nodejs";
  */
 function linkRedirect(baseUrl: string, landing: string, status: string): NextResponse {
   return NextResponse.redirect(`${baseUrl}${landing}?discord=${status}`);
+}
+
+/**
+ * What happened when we tried to put the person into the guild for them.
+ *
+ * `skipped` is NOT a failure: DISCORD_BOT_TOKEN / DISCORD_COMMUNITY_GUILD_ID
+ * being unset means this deployment has no guild to join, so there is nothing
+ * to tell the user about and the outcome is a plain `linked`.
+ */
+type GuildJoinOutcome = "joined" | "skipped" | "blocked" | "failed";
+
+/**
+ * PUT the freshly linked account into the community guild. NEVER THROWS, and
+ * its answer never changes whether the link stands.
+ *
+ * `blocked` is split out from `failed` on purpose: a 401/403 means OUR bot
+ * lacks CREATE_INSTANT_INVITE (or its token is wrong), which is an operator
+ * problem, and copy that made the editor retry it forever would be a lie.
+ */
+async function joinCommunityGuild(
+  discordUserId: string,
+  accessToken: string,
+): Promise<GuildJoinOutcome> {
+  const config = getDiscordMembershipConfig();
+  if (!config.configured) return "skipped";
+
+  const result = await addGuildMember(
+    config.value.botToken,
+    config.value.guildId,
+    discordUserId,
+    accessToken,
+  );
+  if (result.ok) return "joined";
+
+  // `failure.message` is derived from DISCORD'S RESPONSE (lib/discord/rest.ts
+  // `classifyDiscordError`), never from the request body, so the user's access
+  // token cannot reach this line.
+  console.error(
+    "[oauth/discord/link] could not add the user to the guild:",
+    result.failure.kind,
+    result.failure.message,
+  );
+  return result.failure.kind === "forbidden" || result.failure.kind === "unauthorized"
+    ? "blocked"
+    : "failed";
 }
 
 /** The creator/brand home for the link outcome: the settings Discord card. */
@@ -178,9 +244,17 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     return settingsRedirect(baseUrl, "save_failed");
   }
 
-  // A "not_linked" answer may be memoised from moments ago; drop it so the
-  // creator's very next check reflects the link they just made.
+  // THE LINK IS DONE AND STAYS DONE from here on. Everything below can only
+  // change WHICH success message is shown.
+  const join = await joinCommunityGuild(discordUserId, accessToken);
+
+  // A "not_linked" (or "not_in_guild") answer may be memoised from moments ago;
+  // drop it AFTER the join so the very next check reflects both halves.
   clearDiscordMembershipCache();
 
+  // Literal statuses, one per branch: `lib/discord/__tests__/link-status.test.ts`
+  // reads this file to prove every status the route can emit has copy.
+  if (join === "blocked") return settingsRedirect(baseUrl, "linked_join_blocked");
+  if (join === "failed") return settingsRedirect(baseUrl, "linked_join_failed");
   return settingsRedirect(baseUrl, "linked");
 }

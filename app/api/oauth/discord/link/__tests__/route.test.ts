@@ -3,8 +3,10 @@
  *
  * This flow is NEW and is the only reason a membership check is possible at
  * all, so the tests are about what it must never do: request more scope than
- * `identify`, accept a state minted for the OTHER Discord OAuth flow, bind a
- * Discord account to the wrong Ripple user, or store a Discord token.
+ * the two it needs (`identify` to know who they are, `guilds.join` to put them
+ * in OUR server in the same click), accept a state minted for the OTHER Discord
+ * OAuth flow, bind a Discord account to the wrong Ripple user, or store a
+ * Discord token.
  *
  * All HTTP is mocked. Nothing here reaches discord.com.
  */
@@ -114,19 +116,26 @@ describe("GET /api/oauth/discord/link — starting the flow", () => {
     }
   });
 
-  it("requests ONLY the identify scope", async () => {
+  it("requests identify AND guilds.join, and nothing else", async () => {
+    // `guilds.join` is what makes connecting ONE step: the callback uses the
+    // same token to PUT the person into the community guild. Without it a
+    // person can link and still be unpayable, having never joined.
     const res = await START();
     const url = new URL(locationOf(res as NextResponse));
-    expect(url.searchParams.get("scope")).toBe("identify");
+    const scope = url.searchParams.get("scope") ?? "";
+    expect(scope.split(" ").sort()).toEqual(["guilds.join", "identify"]);
   });
 
-  it("does NOT request email, guilds, or guilds.members.read", async () => {
+  it("does NOT request email, the guild LIST, or guilds.members.read", async () => {
     // `guilds` would list every server the person is in — a large privacy ask
     // for one bit about one server, which the bot token already answers.
-    const scope = new URL(locationOf((await START()) as NextResponse)).searchParams.get("scope");
-    expect(scope).not.toContain("email");
-    expect(scope).not.toContain("guilds");
-    expect(scope).not.toContain("bot");
+    // `guilds.join` only lets us ADD them to a server; it reads nothing.
+    const scope = new URL(locationOf((await START()) as NextResponse)).searchParams.get("scope") ?? "";
+    const requested = scope.split(" ");
+    expect(requested).not.toContain("email");
+    expect(requested).not.toContain("guilds");
+    expect(requested).not.toContain("guilds.members.read");
+    expect(requested).not.toContain("bot");
   });
 
   it("sends a signed state bound to the SESSION user", async () => {

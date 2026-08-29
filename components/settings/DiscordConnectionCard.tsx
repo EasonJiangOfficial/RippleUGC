@@ -21,7 +21,7 @@
  * ═══ WHY /settings, AND WHY PAGE-LEVEL ═════════════════════════════════════
  * The destination was already decided by the backend: the OAuth callback ends
  * EVERY path with `redirect(/settings?discord=<status>)`. Putting the card
- * anywhere else would leave the nine statuses landing on a page with nothing to
+ * anywhere else would leave those statuses landing on a page with nothing to
  * say about them.
  *
  * It is mounted ONCE by `app/settings/page.tsx` itself, above the facet tabs,
@@ -42,6 +42,11 @@
  * - Connected / not connected, with the Discord DISPLAY NAME (never the raw
  *   snowflake) and the date, so nobody re-links because the button still said
  *   "Connect".
+ * - WHICH HALF IS MISSING. Being paid needs a connected account AND a place in
+ *   the Ripple server; the payout gate refuses on either. The card used to know
+ *   only "connected", so somebody who connected and never joined was told
+ *   nothing at all and stayed quietly unpayable. `serverHalfPanel` below splits
+ *   that into the three answers the membership check actually gives.
  * - A disconnect path behind a two-step confirmation that states the real
  *   consequence, and only the real one: the Discord bot stops knowing who you
  *   are, so `/remind` and `/note` stop working for you. It does NOT stop the
@@ -119,6 +124,68 @@ export interface LinkStatus {
   configured: boolean;
   missingConfig: string[];
   startPath: string;
+  /**
+   * ─── THE SERVER HALF ───────────────────────────────────────────────────────
+   * Being paid needs BOTH a connected account and a place in the Ripple server,
+   * and the payout gate refuses on either. These three come straight from the
+   * one membership check; the card only chooses a sentence.
+   *
+   * OPTIONAL because a payload without them is not a lie, it is silence: the
+   * card then renders exactly what it rendered before this existed, rather than
+   * asserting a membership nobody told it about.
+   */
+  inGuild?: boolean;
+  /** `member` | `not_in_guild` | `not_configured` | … — verbatim, never re-derived. */
+  membershipReason?: string;
+  /** FALSE = WE could not check. Must never be phrased as the person's fault. */
+  membershipUserActionable?: boolean;
+}
+
+/**
+ * WHICH HALF IS MISSING, as one panel. Three outcomes, three different actions:
+ *
+ *   in the server        → confirm it, and say nothing is blocking them.
+ *   NOT in the server    → the invite, and the plain reason payouts are shut.
+ *   we could not check   → say it is ours, and still offer the invite, because
+ *                          a manual join works whether or not our check does.
+ *
+ * Returns null when the caller sent no membership fields at all: silence beats
+ * a guess on the panel whose whole job is to stop the guessing.
+ */
+function serverHalfPanel(status: LinkStatus | null): {
+  testId: string;
+  edge: string;
+  title: string;
+  body: string;
+  offerInvite: boolean;
+} | null {
+  if (status?.linked !== true || status.membershipReason === undefined) return null;
+  if (status.inGuild === true) {
+    return {
+      testId: "discord-guild-member",
+      edge: "shadow-[inset_2px_0_0_var(--color-success)]",
+      title: "You are in the Ripple server",
+      body: "Your account is connected and you are in the server, so both halves are done and nothing here is holding up a payout.",
+      offerInvite: false,
+    };
+  }
+  if (status.membershipUserActionable === true) {
+    return {
+      testId: "discord-guild-missing",
+      edge: "shadow-[inset_2px_0_0_var(--color-warning)]",
+      title: "You have not joined the Ripple server yet",
+      body: "Your account is connected, but you are not in the Ripple server, and payouts stay closed until you are. Joining takes one click.",
+      offerInvite: true,
+    };
+  }
+  // NOT the person's fault, and the copy says so before it says anything else.
+  return {
+    testId: "discord-guild-unknown",
+    edge: "shadow-[inset_2px_0_0_var(--border-strong)]",
+    title: "We could not check the Ripple server",
+    body: "Your account is connected. We could not ask Discord whether you are in the Ripple server, which is on us and not on you. Try again in a moment, or join by hand now.",
+    offerInvite: true,
+  };
 }
 
 /**
@@ -166,7 +233,7 @@ export function DiscordLinkCallbackNotice({
 
 /**
  * PURE PRESENTATIONAL HALF. Every state arrives as a prop — no fetching, no
- * router — so a test (and a screenshot pass) can render all nine callback
+ * router — so a test (and a screenshot pass) can render every callback
  * statuses and every panel directly, and so no state of this card is reachable
  * only through a network sequence.
  */
@@ -207,6 +274,7 @@ export function DiscordConnectionCardView({
    */
   const t = useEditorT("workspace");
   const linked = status?.linked === true;
+  const serverHalf = serverHalfPanel(status);
   const linkedAtLabel = (() => {
     if (!status?.linkedAt) return null;
     const d = new Date(status.linkedAt);
@@ -292,6 +360,25 @@ export function DiscordConnectionCardView({
               )}
             </div>
 
+            {/* ⚠️ NEW ENGLISH COPY, NOT YET IN lib/i18n. The five locales sit at
+                full parity and adding a key here would strand four of them, so
+                these literals are deliberate and are listed for translation. */}
+            {serverHalf && (
+              <div
+                data-testid={serverHalf.testId}
+                data-reason={status?.membershipReason}
+                className={`rounded-lg border border-themed bg-[var(--surface-secondary)] p-3.5 ${serverHalf.edge}`}
+              >
+                <p className="text-sm font-medium text-themed">{serverHalf.title}</p>
+                <p className="mt-1 text-sm text-themed-muted">{serverHalf.body}</p>
+                {serverHalf.offerInvite && (
+                  <p className="mt-2 text-sm text-themed-muted">
+                    <JoinRippleServerLink label={t("discord.joinLink")} />
+                  </p>
+                )}
+              </div>
+            )}
+
             {confirmingDisconnect && (
               <div
                 data-testid="discord-disconnect-confirm"
@@ -360,7 +447,12 @@ export function DiscordConnectionCardView({
             className="flex flex-wrap items-center justify-between gap-3"
           >
             <p className="text-sm text-themed-muted">
-              <WithJoinLink sentenceKey="discord.notConnected" t={t} />
+              <WithJoinLink sentenceKey="discord.notConnected" t={t} />{" "}
+              {/* ⚠️ NEW ENGLISH COPY, NOT YET IN lib/i18n (see above). It is
+                  the point of this change: Connect now also puts the person in
+                  the server, so the card must stop implying two errands. */}
+              Connecting also puts you in the Ripple server, so this is one step
+              and not two.
             </p>
             <button
               type="button"

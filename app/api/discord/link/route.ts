@@ -5,7 +5,8 @@
  * can only redirect (it is a browser navigation, not a fetch). This route is
  * the other two thirds a UI needs:
  *
- *   GET    — "am I connected, and can I even connect on this deployment?"
+ *   GET    — "am I connected, am I in the server, and can I even connect on
+ *              this deployment?" Both halves, because the payout gate needs both.
  *   DELETE — "I connected the WRONG Discord account; undo it."
  *
  * ═══ WHY UNLINK HAD TO EXIST ═══════════════════════════════════════════════
@@ -48,6 +49,11 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { httpRequest } from "@/lib/messaging/http";
 import { DISCORD_LINK_START_PATH } from "@/lib/discord/link-status";
+import {
+  checkDiscordMembershipForDiscordUser,
+  type MembershipReason,
+} from "@/lib/discord/membership";
+import { toEditorPayoutGate } from "@/lib/discord/payout-gate";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -83,6 +89,30 @@ export interface DiscordLinkStatusPayload {
   readonly missingConfig: readonly string[];
   /** Where a Connect button must navigate. Server-owned so it cannot drift. */
   readonly startPath: string;
+  /**
+   * ─── THE OTHER HALF ────────────────────────────────────────────────────────
+   * Being paid needs a LINK **and** a GUILD MEMBERSHIP, and the payout gate
+   * refuses on either (lib/discord/payout-gate.ts). A card that only knew
+   * `linked` could not tell somebody WHICH half they were missing, so an editor
+   * who connected and never joined was told nothing and stayed unpayable.
+   *
+   * ⚠️ NOT A SECOND SOURCE OF TRUTH. `inGuild` / `membershipReason` come
+   * verbatim from THE membership check (`lib/discord/membership.ts`) and
+   * `membershipUserActionable` from the payout gate's own fault attribution;
+   * nothing here re-derives either. The check is memoised in-process (5 min on
+   * a member, 45 s on a non-member), so a card that mounts on every settings
+   * visit does not become a Discord request per page view.
+   */
+  /** True ONLY when Discord affirmatively confirmed the guild membership. */
+  readonly inGuild: boolean;
+  /** Verbatim from the membership check. `not_linked` when nothing is linked. */
+  readonly membershipReason: MembershipReason;
+  /**
+   * TRUE  = the person is blocked by something they can fix (link, or join).
+   * FALSE = WE could not check (our bot, a rate limit, an outage). The card
+   *         must never phrase that half as the person's fault.
+   */
+  readonly membershipUserActionable: boolean;
 }
 
 /**
@@ -123,6 +153,36 @@ async function resolveDiscordUsername(
   }
 }
 
+/**
+ * The guild half of the answer. An UNLINKED account short-circuits to
+ * `not_linked` without touching Discord, exactly as the membership module does
+ * — there is no membership question to ask about an account with no id, and
+ * asking would be a wasted request on every settings page load.
+ *
+ * Never throws: this is a status read, and a Discord blip must degrade the card
+ * to "we could not check" rather than failing the whole payload.
+ */
+async function membership(discordUserId: string | null): Promise<{
+  inGuild: boolean;
+  membershipReason: MembershipReason;
+  membershipUserActionable: boolean;
+}> {
+  const check = discordUserId
+    ? await checkDiscordMembershipForDiscordUser(discordUserId).catch(
+        () => ({ member: false, reason: "unreachable" }) as const,
+      )
+    : ({ member: false, reason: "not_linked" } as const);
+  // The payout gate owns "whose fault is this?" for every reason. Its payout
+  // COPY is not used here (a settings card must not talk about withdrawals),
+  // only its attribution, so the two surfaces cannot disagree about blame.
+  const gate = toEditorPayoutGate(check);
+  return {
+    inGuild: gate.allowed,
+    membershipReason: check.reason,
+    membershipUserActionable: gate.userActionable,
+  };
+}
+
 async function payload(
   row: { discordUserId: string | null; discordLinkedAt: Date | null } | null,
 ): Promise<DiscordLinkStatusPayload> {
@@ -136,6 +196,7 @@ async function payload(
     configured: missingConfig.length === 0,
     missingConfig,
     startPath: DISCORD_LINK_START_PATH,
+    ...(await membership(row?.discordUserId ?? null)),
   };
 }
 

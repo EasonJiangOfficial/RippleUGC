@@ -294,6 +294,47 @@ export async function fetchGuildMember(
 }
 
 /**
+ * PUT /guilds/{guild}/members/{user} — ADD SOMEBODY TO THE GUILD FOR THEM.
+ *
+ * The one Discord endpoint that is authorised TWICE over, and both halves are
+ * required:
+ *   - the `Authorization: Bot …` HEADER proves it is our application asking,
+ *     and the bot needs CREATE_INSTANT_INVITE in the guild;
+ *   - the user's own OAuth `access_token` in the JSON BODY proves the person
+ *     agreed, and it must have been granted with the `guilds.join` scope.
+ * Either one alone is a 403.
+ *
+ * ⚠️ IT IS IDEMPOTENT. Somebody who is ALREADY in the guild gets a 204 with an
+ * empty body (a fresh join is a 201 with the member object). `httpRequest`
+ * resolves both, so ok === "they are in the guild now", which is exactly the
+ * question the caller has.
+ *
+ * ⚠️ THE ACCESS TOKEN GOES IN THE REQUEST BODY AND NOWHERE ELSE. On a failure
+ * `classifyDiscordError` reads only Discord's RESPONSE, which never echoes the
+ * request body back, so no failure path can carry the token into a log.
+ */
+export async function addGuildMember(
+  botToken: string,
+  guildId: string,
+  discordUserId: string,
+  userAccessToken: string,
+): Promise<DiscordResult<null>> {
+  try {
+    await httpRequest<unknown>(
+      `${DISCORD_REST_API}/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(discordUserId)}`,
+      {
+        method: "PUT",
+        headers: botAuth(botToken),
+        body: JSON.stringify({ access_token: userAccessToken }),
+      },
+    );
+    return { ok: true, value: null };
+  } catch (err) {
+    return { ok: false, failure: classifyDiscordError(err) };
+  }
+}
+
+/**
  * GET /guilds/{guild}/members?limit&after — one page of the member list.
  *
  * Discord caps `limit` at 1000 and paginates by the HIGHEST user id seen

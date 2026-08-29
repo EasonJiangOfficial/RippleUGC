@@ -17,13 +17,13 @@ import {
  * auto-editing gate panel, in EVERY state, with no network at all.
  *
  * Why this page exists: the states this lane cares about are otherwise only
- * reachable by completing a real Discord OAuth round trip (nine different
+ * reachable by completing a real Discord OAuth round trip (many different
  * redirect outcomes), or by having a bot token, a guild id and a rate limit —
  * i.e. none of them are screenshot-able. Every panel below is the REAL
  * component driven by props, so what you see here is what /settings renders.
  *
  * Judge, in BOTH themes and at 390px:
- *   - that the nine `?discord=` outcomes read as nine different things, and in
+ *   - that the `?discord=` outcomes each read as a different thing, and in
  *     particular that "you pressed Cancel" and "our credentials are missing"
  *     do not look or read alike;
  *   - that a connected account never shows a "Connect" affordance;
@@ -49,6 +49,30 @@ const LINKED: LinkStatus = {
   linked: true,
   linkedAt: "2026-08-05T10:00:00.000Z",
   discordUsername: "ripple_member",
+};
+
+/**
+ * The THREE truths a connected account can be in. Only the first one means the
+ * person can be paid, and before this panel existed all three looked identical.
+ */
+const LINKED_IN_GUILD: LinkStatus = {
+  ...LINKED,
+  inGuild: true,
+  membershipReason: "member",
+  membershipUserActionable: false,
+};
+const LINKED_NOT_IN_GUILD: LinkStatus = {
+  ...LINKED,
+  inGuild: false,
+  membershipReason: "not_in_guild",
+  membershipUserActionable: true,
+};
+const LINKED_UNCHECKABLE: LinkStatus = {
+  ...LINKED,
+  inGuild: false,
+  membershipReason: "bot_misconfigured",
+  // OUR bot, not their fault. This panel must not read like the one above.
+  membershipUserActionable: false,
 };
 
 const UNCONFIGURED: LinkStatus = {
@@ -155,7 +179,18 @@ export default function DiscordConnectionHarness() {
         <Case label="Card — deployment has no Discord credentials">
           {view({ status: UNCONFIGURED })}
         </Case>
-        <Case label="Card — connected">{view({ status: LINKED })}</Case>
+        <Case label="Card — connected (server half unknown to this payload)">
+          {view({ status: LINKED })}
+        </Case>
+        <Case label="Card — connected AND in the Ripple server">
+          {view({ status: LINKED_IN_GUILD })}
+        </Case>
+        <Case label="Card — connected but NOT in the Ripple server">
+          {view({ status: LINKED_NOT_IN_GUILD })}
+        </Case>
+        <Case label="Card — connected, membership not checkable (our fault)">
+          {view({ status: LINKED_UNCHECKABLE })}
+        </Case>
         <Case label="Card — connected, confirming disconnect">
           {view({ status: LINKED, confirmingDisconnect: true })}
         </Case>
@@ -170,7 +205,14 @@ export default function DiscordConnectionHarness() {
           <Case key={s} label={`Callback — /settings?discord=${s}`}>
             {view({
               notice: describeDiscordLinkStatus(s),
-              status: s === "linked" ? LINKED : UNLINKED,
+              // A join outcome is a CONNECTED account: pairing those notices
+              // with a "Not connected" body would misread as a failed link.
+              status:
+                s === "linked"
+                  ? LINKED_IN_GUILD
+                  : s.startsWith("linked_join")
+                    ? LINKED_NOT_IN_GUILD
+                    : UNLINKED,
             })}
           </Case>
         ))}

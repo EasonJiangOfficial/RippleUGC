@@ -1,8 +1,8 @@
 /**
- * lib/discord/link-status.ts — the nine redirect outcomes, as copy.
+ * lib/discord/link-status.ts — the redirect outcomes, as copy.
  *
  * The properties worth locking:
- *  - the nine statuses are EXACTLY the ones the callback can emit (a status
+ *  - the statuses are EXACTLY the ones the callback can emit (a status
  *    added to the route with no copy here would render a blank notice),
  *  - no two of them read the same, which is the whole point of the module,
  *  - the outcomes retrying cannot fix carry NO retry button,
@@ -35,7 +35,7 @@ describe("parseDiscordLinkStatus", () => {
   });
 });
 
-describe("the nine notices", () => {
+describe("the redirect notices", () => {
   it("covers exactly the statuses the OAuth callback can redirect with", () => {
     // Read the route rather than restating the list: if someone adds a tenth
     // settingsRedirect(...) status there, this fails instead of shipping a
@@ -52,26 +52,34 @@ describe("the nine notices", () => {
         (m) => m[1],
       ),
     );
-    expect(emitted.size).toBe(9);
+    // 9 original outcomes + the two the automatic guild join added.
+    expect(emitted.size).toBe(11);
     expect([...emitted].sort()).toEqual([...DISCORD_LINK_STATUSES].sort());
   });
 
   it("gives every status its own distinct title and message", () => {
     const notices = allDiscordLinkNotices();
-    expect(notices).toHaveLength(9);
-    expect(new Set(notices.map((n) => n.title)).size).toBe(9);
-    expect(new Set(notices.map((n) => n.message)).size).toBe(9);
+    expect(notices).toHaveLength(11);
+    expect(new Set(notices.map((n) => n.title)).size).toBe(11);
+    expect(new Set(notices.map((n) => n.message)).size).toBe(11);
   });
 
   it("offers no retry where retrying cannot help", () => {
     // Success needs no retry, and `not_configured` is OUR credentials being
     // absent: a retry button would blame the user and then fail identically.
-    expect(describeDiscordLinkStatus("linked").retryLabel).toBeNull();
-    expect(describeDiscordLinkStatus("not_configured").retryLabel).toBeNull();
+    // `linked_join_blocked` is the same class — our bot is missing a Discord
+    // permission, so a retry would fail identically and read as their fault.
+    const UNFIXABLE_BY_RETRY = ["linked", "not_configured", "linked_join_blocked"];
+    for (const s of UNFIXABLE_BY_RETRY) {
+      expect(
+        describeDiscordLinkStatus(s as (typeof DISCORD_LINK_STATUSES)[number]).retryLabel,
+        s,
+      ).toBeNull();
+    }
     // Everything else is retryable, including already_linked, whose retry is
     // explicitly labelled as needing a DIFFERENT account.
     for (const s of DISCORD_LINK_STATUSES) {
-      if (s === "linked" || s === "not_configured") continue;
+      if (UNFIXABLE_BY_RETRY.includes(s)) continue;
       expect(describeDiscordLinkStatus(s).retryLabel).toBeTruthy();
     }
     expect(describeDiscordLinkStatus("already_linked").retryLabel).toMatch(
@@ -120,5 +128,34 @@ describe("the nine notices", () => {
     // server-side and bound to the session user.
     expect(DISCORD_LINK_START_PATH).toBe("/api/oauth/discord/link");
     expect(DISCORD_LINK_START_PATH).not.toMatch(/discord\.com/);
+  });
+
+  it("keeps the LINK and the SERVER JOIN as two separate statements", () => {
+    // The join is best effort and the link is not, so a failed join must never
+    // read as a failed connection. Both join outcomes have to say, out loud,
+    // that the connection itself is saved.
+    for (const s of ["linked_join_failed", "linked_join_blocked"] as const) {
+      const n = describeDiscordLinkStatus(s);
+      expect(n.message.toLowerCase(), s).toContain("connected");
+      expect(n.message.toLowerCase(), s).toContain("saved");
+      // And each one has to point at the manual invite, which still works.
+      expect(n.message.toLowerCase(), s).toContain("invite");
+    }
+    // Whose fault it is, said plainly and differently.
+    expect(describeDiscordLinkStatus("linked_join_blocked").message).toMatch(
+      /on us, not you/i,
+    );
+    expect(describeDiscordLinkStatus("linked_join_blocked").message).toMatch(
+      /trying again will not help/i,
+    );
+    expect(describeDiscordLinkStatus("linked_join_failed").retryLabel).toBe("Try again");
+  });
+
+  it("does not let the success notice ASSERT a guild membership", () => {
+    // The only thing that knows is the live membership check. A success message
+    // that claimed the membership would be a second source of truth, and the
+    // first one to be wrong.
+    const n = describeDiscordLinkStatus("linked");
+    expect(n.message).not.toMatch(/you (are|have been) (now )?(in|added to) the ripple server/i);
   });
 });

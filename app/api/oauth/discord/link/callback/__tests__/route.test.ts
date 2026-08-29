@@ -29,9 +29,27 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 const httpRequest = vi.fn();
+// The REAL shape, not a bare Error: `classifyDiscordError` in lib/discord/rest
+// branches on `status`, and a mock that dropped it would make every join
+// failure look like a network blip and hide the operator-fault split.
+// `vi.hoisted` because `vi.mock`'s factory is hoisted above every const in this
+// file, and the factory has to hand back this exact class.
+const { MockMessagingApiError } = vi.hoisted(() => {
+  class MockMessagingApiError extends Error {
+    readonly status?: number;
+    readonly body?: unknown;
+    constructor(message: string, status?: number, body?: unknown) {
+      super(message);
+      this.name = "MessagingApiError";
+      this.status = status;
+      this.body = body;
+    }
+  }
+  return { MockMessagingApiError };
+});
 vi.mock("@/lib/messaging/http", () => ({
   httpRequest: (...a: unknown[]) => httpRequest(...a),
-  MessagingApiError: class extends Error {},
+  MessagingApiError: MockMessagingApiError,
 }));
 
 import { GET } from "../route";
@@ -50,11 +68,23 @@ function location(res: NextResponse): string {
   return res.headers.get("location") ?? "";
 }
 
-/** Default happy-path Discord answers: token exchange, then /users/@me. */
+/**
+ * Default happy-path Discord answers: token exchange, then /users/@me.
+ *
+ * NOTE it stops there. With no DISCORD_BOT_TOKEN / DISCORD_COMMUNITY_GUILD_ID
+ * in the environment the automatic guild join is SKIPPED entirely, which is
+ * what most of these cases want: they are about the link, not the join.
+ */
 function mockDiscordOk(id: string = SNOWFLAKE) {
   httpRequest
     .mockResolvedValueOnce({ access_token: "tok-abc" })
     .mockResolvedValueOnce({ id, username: "sam" });
+}
+
+/** Turn the community guild ON, so the join is attempted. */
+function configureGuild() {
+  process.env.DISCORD_BOT_TOKEN = "bot-token";
+  process.env.DISCORD_COMMUNITY_GUILD_ID = "987654321098765432";
 }
 
 describe("GET /api/oauth/discord/link/callback", () => {
@@ -69,6 +99,8 @@ describe("GET /api/oauth/discord/link/callback", () => {
     httpRequest.mockReset();
   });
   afterEach(() => {
+    delete process.env.DISCORD_BOT_TOKEN;
+    delete process.env.DISCORD_COMMUNITY_GUILD_ID;
     delete process.env.NEXT_PUBLIC_APP_URL;
     delete process.env.NEXTAUTH_SECRET;
     delete process.env.DISCORD_CLIENT_ID;
@@ -290,5 +322,133 @@ describe("GET /api/oauth/discord/link/callback", () => {
     const logged = spy.mock.calls.flat().map(String).join(" ");
     expect(logged).not.toContain("csecret");
     spy.mockRestore();
+  });
+
+  // ═══ THE AUTOMATIC GUILD JOIN ════════════════════════════════════════════
+  //
+  // Being paid needs BOTH halves: a link AND a place in the guild. The join
+  // therefore happens in this same callback — and it is BEST EFFORT, because a
+  // Discord outage must never cost somebody the link they just completed.
+  describe("guilds.join — one click does both halves", () => {
+    /** The join call, if one was made. Third httpRequest: exchange, me, join. */
+    function joinCall() {
+      return httpRequest.mock.calls[2];
+    }
+
+    it("PUTs the user into the guild with the BOT token and the USER token", async () => {
+      configureGuild();
+      mockDiscordOk();
+      httpRequest.mockResolvedValueOnce(undefined); // 204, no body
+      const res = await GET(req({ code: "c", state: createDiscordLinkState("user-1") }));
+
+      expect(location(res)).toBe("https://app.example.com/settings?discord=linked");
+      const [url, init] = joinCall();
+      expect(url).toBe(
+        `https://discord.com/api/v10/guilds/987654321098765432/members/${SNOWFLAKE}`,
+      );
+      expect(init.method).toBe("PUT");
+      expect(init.headers.Authorization).toBe("Bot bot-token");
+      expect(JSON.parse(init.body as string)).toEqual({ access_token: "tok-abc" });
+    });
+
+    it("counts an ALREADY-A-MEMBER answer (204, empty body) as success", async () => {
+      // Discord's PUT members is idempotent. Reading the empty 204 as a failure
+      // would tell somebody standing in the server that they failed to join it.
+      configureGuild();
+      mockDiscordOk();
+      httpRequest.mockResolvedValueOnce(undefined);
+      const res = await GET(req({ code: "c", state: createDiscordLinkState("user-1") }));
+      expect(location(res)).toContain("discord=linked");
+      expect(location(res)).not.toContain("join");
+    });
+
+    it("STILL LINKS when the join is refused for a permission (and says it is ours)", async () => {
+      configureGuild();
+      mockDiscordOk();
+      httpRequest.mockRejectedValueOnce(
+        new MockMessagingApiError("403", 403, { message: "Missing Permissions", code: 50013 }),
+      );
+      const res = await GET(req({ code: "c", state: createDiscordLinkState("user-1") }));
+
+      // The LINK is not rolled back. That is the whole rule.
+      expect(userUpdate).toHaveBeenCalledTimes(1);
+      expect(userUpdate.mock.calls[0][0].data.discordUserId).toBe(SNOWFLAKE);
+      expect(location(res)).toContain("discord=linked_join_blocked");
+    });
+
+    it("STILL LINKS on a 5xx, a rate limit, and a network failure", async () => {
+      const cases: [string, unknown][] = [
+        ["5xx", new MockMessagingApiError("502", 502, { message: "boom" })],
+        ["rate limit", new MockMessagingApiError("429", 429, { retry_after: 2 })],
+        ["network", new Error("ECONNRESET")],
+      ];
+      for (const [label, thrown] of cases) {
+        configureGuild();
+        httpRequest.mockReset();
+        userUpdate.mockClear();
+        mockDiscordOk();
+        httpRequest.mockRejectedValueOnce(thrown);
+        const res = await GET(req({ code: "c", state: createDiscordLinkState("user-1") }));
+        expect(userUpdate, label).toHaveBeenCalledTimes(1);
+        expect(location(res), label).toContain("discord=linked_join_failed");
+      }
+    });
+
+    it("does not attempt a join at all when no community guild is configured", async () => {
+      // DISCORD_BOT_TOKEN / DISCORD_COMMUNITY_GUILD_ID unset: there is no guild
+      // to join, which is not a failure and must not be reported as one.
+      mockDiscordOk();
+      const res = await GET(req({ code: "c", state: createDiscordLinkState("user-1") }));
+      expect(httpRequest).toHaveBeenCalledTimes(2);
+      expect(location(res)).toContain("discord=linked");
+    });
+
+    it("NEVER logs the user access token, on any join outcome", async () => {
+      const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+      for (const thrown of [
+        new MockMessagingApiError("403", 403, { message: "Missing Permissions" }),
+        new MockMessagingApiError("400", 400, { message: "Bad request" }),
+        new Error("ECONNRESET"),
+      ]) {
+        configureGuild();
+        httpRequest.mockReset();
+        httpRequest
+          .mockResolvedValueOnce({ access_token: "SUPER-SECRET-TOKEN" })
+          .mockResolvedValueOnce({ id: SNOWFLAKE })
+          .mockRejectedValueOnce(thrown);
+        await GET(req({ code: "c", state: createDiscordLinkState("user-1") }));
+      }
+      const logged = spy.mock.calls.flat().map(String).join(" ");
+      expect(logged).not.toContain("SUPER-SECRET-TOKEN");
+      spy.mockRestore();
+    });
+
+    it("NEVER persists the user access token, even on a successful join", async () => {
+      configureGuild();
+      httpRequest
+        .mockResolvedValueOnce({ access_token: "SUPER-SECRET-TOKEN" })
+        .mockResolvedValueOnce({ id: SNOWFLAKE })
+        .mockResolvedValueOnce(undefined);
+      await GET(req({ code: "c", state: createDiscordLinkState("user-1") }));
+      expect(JSON.stringify(userUpdate.mock.calls[0][0])).not.toContain(
+        "SUPER-SECRET-TOKEN",
+      );
+      expect(Object.keys(userUpdate.mock.calls[0][0].data).sort()).toEqual([
+        "discordLinkedAt",
+        "discordUserId",
+      ]);
+    });
+
+    it("does NOT join, or link, a Discord account held by another Ripple user", async () => {
+      // The unique-index refusal must survive the new step: no link, and no
+      // join either, or we would put a stranger in the server on their behalf.
+      configureGuild();
+      mockDiscordOk();
+      userFindUnique.mockResolvedValueOnce({ id: "user-other" });
+      const res = await GET(req({ code: "c", state: createDiscordLinkState("user-1") }));
+      expect(location(res)).toContain("discord=already_linked");
+      expect(userUpdate).not.toHaveBeenCalled();
+      expect(httpRequest).toHaveBeenCalledTimes(2);
+    });
   });
 });

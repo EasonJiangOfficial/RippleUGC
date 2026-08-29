@@ -64,6 +64,27 @@ const LINKED: LinkStatus = {
   linkedAt: "2026-08-09T12:00:00.000Z",
   discordUsername: "Ripple Fan",
 };
+/** Connected AND in the guild: the only combination that unblocks a payout. */
+const IN_GUILD: LinkStatus = {
+  ...LINKED,
+  inGuild: true,
+  membershipReason: "member",
+  membershipUserActionable: false,
+};
+/** Connected, never joined. The half nothing used to mention. */
+const NOT_IN_GUILD: LinkStatus = {
+  ...LINKED,
+  inGuild: false,
+  membershipReason: "not_in_guild",
+  membershipUserActionable: true,
+};
+/** Connected, and OUR check is broken. Not the same statement at all. */
+const UNCHECKABLE: LinkStatus = {
+  ...LINKED,
+  inGuild: false,
+  membershipReason: "bot_misconfigured",
+  membershipUserActionable: false,
+};
 
 const noop = () => {};
 const viewProps = {
@@ -172,6 +193,96 @@ describe("DiscordConnectionCardView states", () => {
     // Never a Connect button on an unknown state: an already-linked user
     // clicking it can only end at already_linked.
     expect(screen.queryByTestId("discord-connect-button")).toBeNull();
+  });
+
+  // ═══ THE THREE STATES A CONNECTED ACCOUNT CAN BE IN ══════════════════════
+  //
+  // Being paid needs BOTH a connected account and a place in the Ripple server,
+  // and the payout gate refuses on either. Before this panel the card knew only
+  // "connected", so somebody who connected and never joined was told nothing at
+  // all and stayed quietly unpayable.
+  describe("which half is missing", () => {
+    it("CONNECTED AND IN THE SERVER reads as done, with no join prompt", () => {
+      render(<DiscordConnectionCardView {...viewProps} status={IN_GUILD} />);
+      const panel = screen.getByTestId("discord-guild-member");
+      expect(panel.getAttribute("data-reason")).toBe("member");
+      expect(panel.textContent).toMatch(/you are in the ripple server/i);
+      expect(screen.queryByTestId("discord-guild-missing")).toBeNull();
+      expect(screen.queryByTestId("discord-guild-unknown")).toBeNull();
+      // No second invite: there is nothing left to do.
+      expect(screen.getAllByTestId("discord-join-server-link").length).toBe(1);
+    });
+
+    it("CONNECTED BUT NOT IN THE SERVER says so, says why, and offers the invite", () => {
+      render(<DiscordConnectionCardView {...viewProps} status={NOT_IN_GUILD} />);
+      const panel = screen.getByTestId("discord-guild-missing");
+      expect(panel.getAttribute("data-reason")).toBe("not_in_guild");
+      expect(panel.textContent).toMatch(/not in the ripple server/i);
+      // The consequence, stated rather than left to be discovered at payout time.
+      expect(panel.textContent).toMatch(/payouts stay closed/i);
+      // ⚠️ MANUAL JOIN SURVIVES. Anyone who would rather join by hand still can.
+      const invite = panel.querySelector('[data-testid="discord-join-server-link"]');
+      expect(invite).not.toBeNull();
+      expect(invite?.getAttribute("href")).toBe(DISCORD_INVITE_URL);
+      // Still connected: the link half is NOT re-offered as if it failed.
+      expect(screen.getByTestId("discord-linked-state")).toBeTruthy();
+      expect(screen.queryByTestId("discord-connect-button")).toBeNull();
+      expect(panel.textContent ?? "").not.toMatch(/[—–]/);
+    });
+
+    it("AN UNCHECKABLE MEMBERSHIP is our fault, and never reads as theirs", () => {
+      render(<DiscordConnectionCardView {...viewProps} status={UNCHECKABLE} />);
+      const panel = screen.getByTestId("discord-guild-unknown");
+      expect(panel.getAttribute("data-reason")).toBe("bot_misconfigured");
+      expect(panel.textContent).toMatch(/on us and not on you/i);
+      // It must NOT be the accusation panel.
+      expect(screen.queryByTestId("discord-guild-missing")).toBeNull();
+      expect(panel.textContent).not.toMatch(/you have not joined/i);
+      // The invite still works even when our check does not.
+      expect(
+        panel.querySelector('[data-testid="discord-join-server-link"]'),
+      ).not.toBeNull();
+    });
+
+    it("renders the three panels as three DIFFERENT things", () => {
+      const seen = new Set<string>();
+      for (const status of [IN_GUILD, NOT_IN_GUILD, UNCHECKABLE]) {
+        const { unmount } = render(
+          <DiscordConnectionCardView {...viewProps} status={status} />,
+        );
+        seen.add(screen.getByTestId("discord-connection-card").textContent ?? "");
+        unmount();
+      }
+      expect(seen.size).toBe(3);
+    });
+
+    it("says NOTHING about the server when the payload carried no membership", () => {
+      // Silence beats a guess on the panel whose whole job is to stop guessing.
+      render(<DiscordConnectionCardView {...viewProps} status={LINKED} />);
+      expect(screen.queryByTestId("discord-guild-member")).toBeNull();
+      expect(screen.queryByTestId("discord-guild-missing")).toBeNull();
+      expect(screen.queryByTestId("discord-guild-unknown")).toBeNull();
+    });
+
+    it("never shows a server panel to somebody who is not connected", () => {
+      render(
+        <DiscordConnectionCardView
+          {...viewProps}
+          status={{ ...NOT_LINKED, inGuild: false, membershipReason: "not_linked", membershipUserActionable: true }}
+        />,
+      );
+      expect(screen.getByTestId("discord-not-connected")).toBeTruthy();
+      expect(screen.queryByTestId("discord-guild-missing")).toBeNull();
+    });
+
+    it("tells an unconnected person that connecting ALSO joins the server", () => {
+      // The whole point of the guilds.join scope: one step, not two. A card
+      // that still implied two errands would keep producing half-done editors.
+      render(<DiscordConnectionCardView {...viewProps} />);
+      expect(screen.getByTestId("discord-not-connected").textContent).toMatch(
+        /one step and not two/i,
+      );
+    });
   });
 
   it("states the REAL consequence of disconnecting, and not a scarier one", () => {

@@ -32,11 +32,30 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 const httpRequest = vi.fn();
+// The real error shape: `classifyDiscordError` (lib/discord/rest) branches on
+// `status`, and the membership half of this payload is built from it. A bare
+// Error here would collapse "not in the guild" and "Discord is down" into one
+// answer, which is the exact distinction the card now depends on.
+const { MockMessagingApiError } = vi.hoisted(() => {
+  class MockMessagingApiError extends Error {
+    readonly status?: number;
+    readonly body?: unknown;
+    constructor(message: string, status?: number, body?: unknown) {
+      super(message);
+      this.name = "MessagingApiError";
+      this.status = status;
+      this.body = body;
+    }
+  }
+  return { MockMessagingApiError };
+});
 vi.mock("@/lib/messaging/http", () => ({
   httpRequest: (...a: unknown[]) => httpRequest(...a),
+  MessagingApiError: MockMessagingApiError,
 }));
 
 import { GET, DELETE } from "../route";
+import { clearDiscordMembershipCache } from "@/lib/discord/membership";
 
 const SNOWFLAKE = "123456789012345678";
 
@@ -59,9 +78,13 @@ describe("/api/discord/link", () => {
     process.env.NEXTAUTH_SECRET = "test-secret";
     delete process.env.DISCORD_BOT_TOKEN;
     requireSession.mockReset().mockResolvedValue({ userId: "user-1", error: null });
+    delete process.env.DISCORD_COMMUNITY_GUILD_ID;
     findUnique.mockReset();
     update.mockReset();
     httpRequest.mockReset();
+    // The membership check memoises per process. Without this, one test's
+    // answer would be served to the next one.
+    clearDiscordMembershipCache();
   });
   afterEach(() => {
     delete process.env.DISCORD_CLIENT_ID;
@@ -69,6 +92,7 @@ describe("/api/discord/link", () => {
     delete process.env.DISCORD_CLIENT_SECRET;
     delete process.env.NEXTAUTH_SECRET;
     delete process.env.DISCORD_BOT_TOKEN;
+    delete process.env.DISCORD_COMMUNITY_GUILD_ID;
   });
 
   describe("GET", () => {
@@ -218,6 +242,99 @@ describe("/api/discord/link", () => {
       const res = await DELETE(deleteReq({ confirm: "DISCONNECT" }));
       expect(res.status).toBe(500);
       expect(JSON.stringify(await jsonOf(res))).not.toContain("db down");
+    });
+  });
+
+  // ═══ THE SERVER HALF ═════════════════════════════════════════════════════
+  //
+  // Being paid needs a LINK **and** a place in the guild, and the payout gate
+  // refuses on either. The card cannot say which half is missing unless this
+  // payload carries it, so these assert that it does, verbatim from the one
+  // membership check, and that a check we could not RUN is never reported as
+  // something the person failed to do.
+  describe("GET — which half is missing", () => {
+    const GUILD = "987654321098765432";
+
+    function guildConfigured() {
+      process.env.DISCORD_BOT_TOKEN = "bot-token";
+      process.env.DISCORD_COMMUNITY_GUILD_ID = GUILD;
+    }
+    function linkedRow() {
+      findUnique.mockResolvedValue({
+        discordUserId: SNOWFLAKE,
+        discordLinkedAt: new Date("2026-08-09T12:00:00.000Z"),
+      });
+    }
+
+    it("says IN THE SERVER when Discord confirms the membership", async () => {
+      guildConfigured();
+      linkedRow();
+      httpRequest
+        .mockResolvedValueOnce({ global_name: "Ripple Fan" }) // username lookup
+        .mockResolvedValueOnce({ user: { id: SNOWFLAKE } }); // guild member
+      const body = await jsonOf(await GET());
+      expect(body.linked).toBe(true);
+      expect(body.inGuild).toBe(true);
+      expect(body.membershipReason).toBe("member");
+      expect(body.membershipUserActionable).toBe(false);
+    });
+
+    it("says NOT IN THE SERVER, and that the person can fix it", async () => {
+      guildConfigured();
+      linkedRow();
+      httpRequest
+        .mockResolvedValueOnce({ global_name: "Ripple Fan" })
+        .mockRejectedValueOnce(new MockMessagingApiError("404", 404, {}));
+      const body = await jsonOf(await GET());
+      expect(body.linked).toBe(true);
+      expect(body.inGuild).toBe(false);
+      expect(body.membershipReason).toBe("not_in_guild");
+      // THEIR action, not ours: this is the one the invite link answers.
+      expect(body.membershipUserActionable).toBe(true);
+    });
+
+    it("NEVER blames the person when WE could not check", async () => {
+      // A 403 is our bot missing an intent or a permission. Telling somebody
+      // "you have not joined" on the strength of it is a false accusation
+      // attached to their money.
+      guildConfigured();
+      linkedRow();
+      httpRequest
+        .mockResolvedValueOnce({ global_name: "Ripple Fan" })
+        .mockRejectedValueOnce(new MockMessagingApiError("403", 403, {}));
+      const body = await jsonOf(await GET());
+      expect(body.linked).toBe(true);
+      expect(body.inGuild).toBe(false);
+      expect(body.membershipReason).toBe("bot_misconfigured");
+      expect(body.membershipUserActionable).toBe(false);
+    });
+
+    it("reports `not_configured` when this deployment has no community guild", async () => {
+      linkedRow();
+      const body = await jsonOf(await GET());
+      expect(body.membershipReason).toBe("not_configured");
+      // Not the person's fault either.
+      expect(body.membershipUserActionable).toBe(false);
+    });
+
+    it("asks Discord NOTHING about an unlinked account", async () => {
+      // There is no membership question about an account with no id, and
+      // asking would be a wasted request on every settings page load.
+      guildConfigured();
+      findUnique.mockResolvedValue({ discordUserId: null, discordLinkedAt: null });
+      const body = await jsonOf(await GET());
+      expect(body.membershipReason).toBe("not_linked");
+      expect(body.inGuild).toBe(false);
+      expect(httpRequest).not.toHaveBeenCalled();
+    });
+
+    it("DELETE answers with the unlinked half too, so the card cannot go stale", async () => {
+      guildConfigured();
+      update.mockResolvedValue({});
+      const body = await jsonOf(await DELETE(deleteReq({ confirm: "DISCONNECT" })));
+      expect(body.linked).toBe(false);
+      expect(body.inGuild).toBe(false);
+      expect(body.membershipReason).toBe("not_linked");
     });
   });
 });
