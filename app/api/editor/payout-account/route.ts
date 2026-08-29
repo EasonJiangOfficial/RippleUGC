@@ -25,9 +25,26 @@
  *
  * ⛔ NO MONEY MOVES HERE. This route imports no payout rail; `sendEditorPayout`
  * gains no caller. Storing a destination is not authorising a payment.
+ *
+ * ═══ ⛔ ADMIN ACT-AS MAY NOT CHANGE PAYOUT ROUTING ═════════════════════════
+ * `requireEditor()` resolves the ACT-AS TARGET (lib/editor/auth.ts calls
+ * `resolveEffectiveSession`), and admin act-as is full act-as INCLUDING
+ * mutations — the middleware non-GET wall only covers the community
+ * `rc_impersonate` cookie, not this one. So an admin acting as an editor would
+ * otherwise be able to rewrite that editor's PayPal destination, in the
+ * editor's name, with no destination-change audit row anywhere. PUT therefore
+ * calls the SAME `guardAdminImpersonation()` every creator-side payout
+ * destination door already calls (creator/brand-payout-info,
+ * creator/payout-rail, creator/payout-account/onboarding,
+ * creator/referrals/withdraw) — one predicate, not a second lookalike check.
+ *
+ * GET is deliberately NOT guarded: it answers with `paypalEmailMasked` only and
+ * never selects the ciphertext, so it discloses no destination to read. The
+ * creator-side GETs are guarded because THEY return decrypted destinations.
  */
 import { NextResponse } from "next/server";
 import { requireEditor } from "@/lib/editor/auth";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { routeHandler } from "@/lib/api/json-boundary";
 import {
   getEditorPayoutAccountView,
@@ -56,6 +73,12 @@ async function getHandler() {
 async function putHandler(req: Request) {
   const { userId, error } = await requireEditor();
   if (error) return error;
+
+  // ⛔ Act-as must not change payout routing. Guards BOTH writes below (the
+  // PayPal destination and the residency answer that rides with it), because
+  // it sits before either of them rather than beside one.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   const body = (await req.json().catch(() => null)) as
     | { paypalEmail?: unknown; usPerson?: unknown }
