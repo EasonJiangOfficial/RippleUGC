@@ -70,6 +70,7 @@ import { formatCredits } from "@/lib/credits/cash-value";
 import { AdminSegmented, AdminToggle } from "./AdminPrimitives";
 import AdminEditJobQueue from "./AdminEditJobQueue";
 import AdminEditEscalationQueue from "./AdminEditEscalationQueue";
+import { EscalationInbox } from "@/components/editor/EscalationInbox";
 
 interface EditorRow {
   id: string;
@@ -391,7 +392,28 @@ export default function AdminEditorsTab() {
       {view === "jobs" ? (
         <AdminEditJobQueue />
       ) : view === "escalations" ? (
-        <AdminEditEscalationQueue />
+        /**
+         * TWO ESCALATION LANES, ONE SECTION — different tables, same triage.
+         *
+         *   EscalationInbox (variant="admin") reads `EditorEscalation` via
+         *   GET /api/admin/edit-escalations. worker/edit-deadline-sweep.ts
+         *   writes those rows every 10 minutes (CLAIM_TIMEOUT /
+         *   DELIVERY_TIMEOUT / EDITOR_BLOCKED / CREATOR_REPORTED) and
+         *   `status` is a STORED column, so a row leaves the list only when a
+         *   human presses a button here. Until this mount the component was
+         *   321 lines rendered on no page at all: the worker wrote rows every
+         *   ten minutes into a queue nobody could open.
+         *
+         *   AdminEditEscalationQueue reads `EditRequestIssue` EDITOR_ESCALATION
+         *   rows via GET /api/admin/edit-request-escalations.
+         *
+         * Both routes are already gated on `page:editors` — the same grant that
+         * shows this tab — so mounting here needs no new route and no new grant.
+         */
+        <div className="space-y-6">
+          <EscalationInbox variant="admin" />
+          <AdminEditEscalationQueue />
+        </div>
       ) : (
       <>
       <Card className="p-5 space-y-4">

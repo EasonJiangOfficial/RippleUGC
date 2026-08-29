@@ -41,6 +41,21 @@ interface AdminManageTabProps {
     form: CreateOrgForm,
   ) => Promise<{ success: boolean; error?: string; brandName?: string }>;
   onLoadStats: () => void;
+  /**
+   * Does this admin hold `manage.destructive`? The two Create cards POST to
+   * `/api/admin/brands`, which is gated on that action — so a scoped admin
+   * with `page:manage` alone was shown two buttons that could only ever 403.
+   * Defaults to `true`: a full admin and every existing caller are unchanged.
+   */
+  canCreateOrg?: boolean;
+  /**
+   * Does this admin hold `page:stats`? Every list on this screen comes from
+   * `GET /api/admin`, which is gated on `page:stats` — so a `page:manage`-only
+   * admin gets `stats === null` forever and no explanation. Say so instead of
+   * rendering an empty screen. Defaults to `false` so a full admin's first
+   * paint is the usual (silent) pre-load state.
+   */
+  directoryBlocked?: boolean;
 }
 
 // ─── Component ──────────────────────────────────────────────────────────────
@@ -65,6 +80,8 @@ export default function AdminManageTab({
   onSetTrialDays,
   onCreateBrand,
   onLoadStats,
+  canCreateOrg = true,
+  directoryBlocked = false,
 }: AdminManageTabProps) {
   /** Which creator's credit panel is open, if any. One at a time — an
    *  operator adjusting money should be looking at one account. */
@@ -127,10 +144,23 @@ export default function AdminManageTab({
           Same-row grid (was stacked full-height rows, leaving a huge empty
           right half on wide viewports) — 1 column on mobile, 2 on md+, equal
           heights via the grid's default row-stretch. */}
-      <div className="grid grid-cols-1 gap-6 md:grid-cols-2" data-testid="create-account-row">
-        <CreateOrgCard orgType="BRAND" onCreateBrand={onCreateBrand} onLoadStats={onLoadStats} />
-        <CreateOrgCard orgType={COMMUNITY_ORG_TYPE} onCreateBrand={onCreateBrand} onLoadStats={onLoadStats} />
-      </div>
+      {canCreateOrg && (
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-2" data-testid="create-account-row">
+          <CreateOrgCard orgType="BRAND" onCreateBrand={onCreateBrand} onLoadStats={onLoadStats} />
+          <CreateOrgCard orgType={COMMUNITY_ORG_TYPE} onCreateBrand={onCreateBrand} onLoadStats={onLoadStats} />
+        </div>
+      )}
+
+      {/* The screen is not broken, this admin simply cannot read the directory
+          it is made of. Without this the whole tab renders as blank space. */}
+      {directoryBlocked && (
+        <Card className="p-5" data-testid="admin-manage-directory-blocked">
+          <p className="text-sm text-themed-muted">
+            You do not have permission to see the brand and creator lists. Ask a
+            full admin for the Stats dashboard permission if you need them.
+          </p>
+        </Card>
+      )}
 
       {/* ── Brand / Community Lists ───────────────────────────── */}
       {stats && stats.brands.brandList.length > 0 && (() => {

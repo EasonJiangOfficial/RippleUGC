@@ -160,8 +160,19 @@ export default function AdminEditEscalationQueue() {
           data-testid="admin-edit-escalations-empty"
           className="py-6 text-center text-sm text-themed-muted"
         >
+          {/* ⚠️ THE OLD COPY NAMED A BUTTON THAT NO LONGER EXISTS. "Editors flag
+              a revision from their job board" described the ghost "Flag
+              request" button in components/editor/EditorMarketplaceBoard.tsx,
+              deleted 2026-08-27 (owner: "remove the flag request button I
+              dont even know what that is"). Only the button went; POST
+              /api/editor/requests/{id}/escalate is still live and is still
+              reached ONE way — an editor tries to hand a job back, the release
+              comes back ALREADY_EARNED because they were paid for it on an
+              earlier round, and the dialog turns into the flag. That is the
+              only path that fills this list, so it is what the empty state
+              now says. */}
           {filter === "open"
-            ? "No open escalations. Editors flag a revision from their job board."
+            ? "No open escalations. One lands here when an editor tries to hand back a job they were already paid for, and flags it instead."
             : "No escalations yet."}
         </p>
       ) : (

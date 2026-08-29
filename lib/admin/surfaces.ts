@@ -406,7 +406,29 @@ export const PARTNER_PRESET: readonly AdminGrant[] = [
   "page:partner-calls",
 ];
 
-/** Day-to-day support: see who's who, see what's broken, see the edit queue. */
+/**
+ * Day-to-day support: see who's who, see what's broken, see the edit queue.
+ *
+ * ⚠️ `page:stats` IS DELIBERATELY ABSENT AND THAT IS WHY THE MANAGE TAB IS
+ * HALF-EMPTY FOR THIS PRESET (audit H3, 2026-08-28).
+ *
+ * Every list on the Manage screen — the brand list, the community list, the
+ * creator list — is read from `GET /api/admin`, which is gated on
+ * `page:stats`. So a Support admin holds the tab and gets `stats === null`
+ * forever. `app/admin/components/AdminManageTab.tsx` now SAYS so rather than
+ * rendering blank space, and the two Create cards (which POST to a
+ * `manage.destructive` route and could only ever 403) no longer render for a
+ * holder who lacks that action.
+ *
+ * The remaining half is NOT fixable here, and adding `page:stats` would be the
+ * wrong fix twice over: it hands Support the revenue / MRR dashboard, and
+ * `surface-registry.test.ts` correctly refuses any preset containing a grant
+ * flagged in `GRANT_IS_SENSITIVE`. The right fix is one line in the ROUTE —
+ * `app/api/admin/route.ts` should gate on
+ * `requireAdminAny(["page:stats", "page:manage"])` and narrow the money fields
+ * on `page:stats` exactly as it already narrows `posts.allUsers` on
+ * `page:manage`. That file is not this lane's to edit.
+ */
 export const SUPPORT_PRESET: readonly AdminGrant[] = [
   "page:manage",
   "page:system-health",
