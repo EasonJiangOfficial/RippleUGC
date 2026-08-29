@@ -40,7 +40,7 @@
 import { httpRequest, MessagingApiError } from "@/lib/messaging/http";
 
 /** Discord HTTP API base (v10) — same version the messaging provider pins. */
-export const DISCORD_REST_API = "https://discord.com/api/v10";
+export const DISCORD_API = "https://discord.com/api/v10";
 
 /** Discord channel type 0 — a normal guild text channel. */
 export const CHANNEL_TYPE_GUILD_TEXT = 0;
@@ -284,7 +284,7 @@ export async function fetchGuildMember(
 ): Promise<DiscordResult<DiscordGuildMember>> {
   try {
     const member = await httpRequest<DiscordGuildMember>(
-      `${DISCORD_REST_API}/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(discordUserId)}`,
+      `${DISCORD_API}/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(discordUserId)}`,
       { method: "GET", headers: botAuth(botToken) },
     );
     return { ok: true, value: member ?? {} };
@@ -321,7 +321,7 @@ export async function addGuildMember(
 ): Promise<DiscordResult<null>> {
   try {
     await httpRequest<unknown>(
-      `${DISCORD_REST_API}/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(discordUserId)}`,
+      `${DISCORD_API}/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(discordUserId)}`,
       {
         method: "PUT",
         headers: botAuth(botToken),
@@ -350,7 +350,7 @@ export async function listGuildMembers(
   if (options.after) params.set("after", options.after);
   try {
     const page = await httpRequest<DiscordGuildMember[]>(
-      `${DISCORD_REST_API}/guilds/${encodeURIComponent(guildId)}/members?${params.toString()}`,
+      `${DISCORD_API}/guilds/${encodeURIComponent(guildId)}/members?${params.toString()}`,
       { method: "GET", headers: botAuth(botToken) },
     );
     return { ok: true, value: Array.isArray(page) ? page : [] };
@@ -387,7 +387,7 @@ export async function createGuildChannel(
 ): Promise<DiscordResult<{ id: string; name?: string }>> {
   try {
     const channel = await httpRequest<{ id: string; name?: string }>(
-      `${DISCORD_REST_API}/guilds/${encodeURIComponent(guildId)}/channels`,
+      `${DISCORD_API}/guilds/${encodeURIComponent(guildId)}/channels`,
       { method: "POST", headers: botAuth(botToken), body: JSON.stringify(payload) },
     );
     if (!channel || typeof channel.id !== "string" || channel.id.length === 0) {
@@ -420,7 +420,7 @@ export async function postChannelMessage(
 ): Promise<DiscordResult<{ id: string }>> {
   try {
     const message = await httpRequest<{ id: string }>(
-      `${DISCORD_REST_API}/channels/${encodeURIComponent(channelId)}/messages`,
+      `${DISCORD_API}/channels/${encodeURIComponent(channelId)}/messages`,
       {
         method: "POST",
         headers: botAuth(botToken),
@@ -464,7 +464,7 @@ export async function addGuildMemberRole(
 ): Promise<DiscordResult<null>> {
   try {
     await httpRequest<unknown>(
-      `${DISCORD_REST_API}/guilds/${encodeURIComponent(guildId)}/members/` +
+      `${DISCORD_API}/guilds/${encodeURIComponent(guildId)}/members/` +
         `${encodeURIComponent(discordUserId)}/roles/${encodeURIComponent(roleId)}`,
       { method: "PUT", headers: botAuth(botToken) },
     );
@@ -492,7 +492,7 @@ export async function removeGuildMemberRole(
 ): Promise<DiscordResult<null>> {
   try {
     await httpRequest<unknown>(
-      `${DISCORD_REST_API}/guilds/${encodeURIComponent(guildId)}/members/` +
+      `${DISCORD_API}/guilds/${encodeURIComponent(guildId)}/members/` +
         `${encodeURIComponent(discordUserId)}/roles/${encodeURIComponent(roleId)}`,
       { method: "DELETE", headers: botAuth(botToken) },
     );
@@ -523,7 +523,7 @@ export async function replaceChannelOverwrites(
   overwrites: readonly DiscordPermissionOverwrite[],
 ): Promise<DiscordResult<null>> {
   try {
-    await httpRequest<unknown>(`${DISCORD_REST_API}/channels/${encodeURIComponent(channelId)}`, {
+    await httpRequest<unknown>(`${DISCORD_API}/channels/${encodeURIComponent(channelId)}`, {
       method: "PATCH",
       headers: botAuth(botToken),
       body: JSON.stringify({ permission_overwrites: overwrites }),
@@ -533,9 +533,6 @@ export async function replaceChannelOverwrites(
     return { ok: false, failure: classifyDiscordError(err) };
   }
 }
-
-/** Discord HTTP API base (v10) — same version the messaging provider pins. */
-export const DISCORD_API = "https://discord.com/api/v10";
 
 /** Discord channel type 4 — a CATEGORY. Every id this product files a channel
  *  under must be this type; a role id or a text-channel id pasted into a

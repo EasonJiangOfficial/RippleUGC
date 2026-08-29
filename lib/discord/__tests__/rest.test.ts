@@ -20,7 +20,7 @@ import {
   addGuildMemberRole,
   removeGuildMemberRole,
   MAX_RETRY_AFTER_MS,
-  DISCORD_REST_API,
+  DISCORD_API,
 } from "../rest";
 import { MessagingApiError } from "@/lib/messaging/http";
 
@@ -146,7 +146,7 @@ describe("fetchGuildMember", () => {
     expect(out.ok).toBe(true);
 
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe(`${DISCORD_REST_API}/guilds/111111111111111111/members/222222222222222222`);
+    expect(url).toBe(`${DISCORD_API}/guilds/111111111111111111/members/222222222222222222`);
     expect(init.method).toBe("GET");
     expect((init.headers as Record<string, string>).Authorization).toBe("Bot bot-tok");
   });
@@ -208,7 +208,7 @@ describe("createGuildChannel", () => {
     });
     expect(out.ok).toBe(true);
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe(`${DISCORD_REST_API}/guilds/111111111111111111/channels`);
+    expect(url).toBe(`${DISCORD_API}/guilds/111111111111111111/channels`);
     expect(init.method).toBe("POST");
     expect(JSON.parse(init.body as string).name).toBe("support-x-2222");
   });
@@ -266,7 +266,7 @@ describe("addGuildMemberRole", () => {
 
     expect(out.ok).toBe(true);
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe(`${DISCORD_REST_API}/guilds/g1/members/u1/roles/r1`);
+    expect(url).toBe(`${DISCORD_API}/guilds/g1/members/u1/roles/r1`);
     expect(init.method).toBe("PUT");
     expect(init.headers.Authorization).toBe("Bot bot-token");
   });
@@ -298,7 +298,7 @@ describe("removeGuildMemberRole — the revoke half", () => {
 
     expect(out.ok).toBe(true);
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe(`${DISCORD_REST_API}/guilds/g1/members/u1/roles/r1`);
+    expect(url).toBe(`${DISCORD_API}/guilds/g1/members/u1/roles/r1`);
     expect(init.method).toBe("DELETE");
     expect(init.headers.Authorization).toBe("Bot bot-token");
   });
@@ -369,7 +369,7 @@ describe("addGuildMember — the automatic join", () => {
 
     expect(out.ok).toBe(true);
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe(`${DISCORD_REST_API}/guilds/g1/members/u1`);
+    expect(url).toBe(`${DISCORD_API}/guilds/g1/members/u1`);
     expect(init.method).toBe("PUT");
     expect(init.headers.Authorization).toBe("Bot bot-token");
     expect(JSON.parse(init.body as string)).toEqual({
