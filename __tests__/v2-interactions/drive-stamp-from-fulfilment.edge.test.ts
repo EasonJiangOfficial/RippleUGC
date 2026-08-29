@@ -88,13 +88,19 @@ const normalClient = {
 } as never;
 
 describe("Drive new-row and fill stamp from campaign fulfilment", () => {
-  it("new-row create stamps from fulfilment and ignores folder leftover", () => {
+  // ⚠️ SUPERSEDED 2026-08-29 (the FIRST half of the 2026-08-15 ruling only —
+  // see the two-ruling header in lib/scheduling/__tests__/campaign-rail.test.ts).
+  // The new-row path honours `WatchFolder.premiumRail` again; the campaign
+  // still gates it, and NULL (every existing folder) still follows the deal.
+  it("new-row create stamps through the shared helper, gated by fulfilment", () => {
     const src = workerSrc();
     const anchor = src.indexOf("INITIAL_TOP_SORT_ORDER + fileIndex");
     expect(anchor).toBeGreaterThan(-1);
-    const block = src.slice(Math.max(0, anchor - 800), anchor + 80);
-    expect(block).toMatch(STAMP);
-    expect(block).not.toMatch(/folder\.premiumRail/);
+    expect(src.slice(Math.max(0, anchor - 3500), anchor)).toMatch(
+      /premiumRail: driveStampedPremiumRail/,
+    );
+    expect(src).toMatch(/const driveCampaignBoosted =[\s\S]{0,80}?fulfilment === CAMPAIGN_FULFILMENT\.BOOSTED/);
+    expect(src).toMatch(/stampPremiumRail\(\s*driveCampaignBoosted,\s*folder\.premiumRail/);
   });
 
   it("fillPlannedSlot overwrites a leftover-false planned row from fulfilment", () => {
@@ -109,11 +115,22 @@ describe("Drive new-row and fill stamp from campaign fulfilment", () => {
 });
 
 describe("leftover folder stamp cannot flip the live rail", () => {
-  it("BOOSTED + leftover false still hands off", () => {
+  it("BOOSTED + an explicit folder opt-out posts normally", () => {
     expect(
       resolvePublishRouting({
         plan: "MAX",
         premiumRail: false,
+        campaignBoosted: true,
+        premiumRailAvailable: true,
+      }),
+    ).toBe("AUTO_PUBLISH");
+  });
+
+  it("BOOSTED + no folder choice still hands off — the default is boosted", () => {
+    expect(
+      resolvePublishRouting({
+        plan: "MAX",
+        premiumRail: null,
         campaignBoosted: true,
         premiumRailAvailable: true,
       }),
@@ -131,12 +148,15 @@ describe("leftover folder stamp cannot flip the live rail", () => {
     ).toBe("AUTO_PUBLISH");
   });
 
-  it("Drive watch destination follows fulfilment, not the leftover stamp", async () => {
+  it("Drive watch destination: fulfilment gates, the folder chooses", async () => {
     expect(
       await resolvePublishDestination(
         driveWatchIntent({ premiumRail: false }),
         boostedClient,
       ),
+    ).toBe("PUBLISH_QUEUE");
+    expect(
+      await resolvePublishDestination(driveWatchIntent(), boostedClient),
     ).toBe("EXTERNAL_SHEET");
     expect(
       await resolvePublishDestination(

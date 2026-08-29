@@ -39,15 +39,32 @@ describe("the default stamp is OFF — the campaign still owns the rail", () => 
     expect(PREMIUM_RAIL_OPT_IN_DEFAULT).toBe(false);
   });
 
-  it.each(PLAN_TIERS)("%s + default stamp + boosted follows the campaign", (plan) => {
+  // ⚠️ 2026-08-29 — `PREMIUM_RAIL_OPT_IN_DEFAULT` IS NO LONGER WHAT A BOOSTED
+  // DEAL SENDS. It is `false`, and on a boosted deal an explicit `false` now
+  // means "the creator chose the API rail". The absence of a choice is what
+  // follows the campaign, so that is what this asserts. See the constant's own
+  // docblock: a surface that types it as a boosted deal's initial toggle state
+  // would opt every post out of the rail the deal is billed $25/month for.
+  it.each(PLAN_TIERS)("%s + NO choice + boosted follows the campaign", (plan) => {
     expect(
       resolvePublishRouting({
         plan,
-        premiumRail: PREMIUM_RAIL_OPT_IN_DEFAULT,
+        premiumRail: undefined,
         premiumRailAvailable: true,
         campaignBoosted: true,
       }),
     ).toBe(isExternalHandoffPlan(plan) ? "EXTERNAL_HANDOFF" : "AUTO_PUBLISH");
+  });
+
+  it.each(PLAN_TIERS)("%s + an EXPLICIT opt-out posts normally, for free", (plan) => {
+    expect(
+      resolvePublishRouting({
+        plan,
+        premiumRail: false,
+        premiumRailAvailable: true,
+        campaignBoosted: true,
+      }),
+    ).toBe("AUTO_PUBLISH");
   });
 });
 

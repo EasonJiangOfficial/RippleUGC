@@ -207,21 +207,29 @@ describe("worker/index.ts new-row ingest — the folder's rail default", () => {
     ).toBe(true);
   });
 
-  it("ignores a leftover folder false — boosted Drive posts stay boosted", () => {
+  // ⚠️ SUPERSEDED 2026-08-29. `folder.premiumRail` is the FOLDER'S CHOICE, not
+  // a "leftover" — the owner asked for it on 2026-08-14 and the 2026-08-15
+  // campaign-owns-the-rail ruling made it dead. It is honoured again, still
+  // gated by fulfilment, and NULL (every folder that exists) is unchanged.
+  it("honours the folder's choice, gated by the campaign, via the shared helper", () => {
     const src = stripComments(
       fs.readFileSync(path.resolve(__dirname, "..", "index.ts"), "utf8"),
     );
     const anchor = src.indexOf("INITIAL_TOP_SORT_ORDER + fileIndex");
-    const block = src.slice(Math.max(0, anchor - 2500), anchor);
-
     expect(
-      /fulfilment === CAMPAIGN_FULFILMENT\.BOOSTED/.test(block),
-      "the new-row stamp must be the campaign's fulfilment",
+      /premiumRail: driveStampedPremiumRail/.test(
+        src.slice(Math.max(0, anchor - 3500), anchor),
+      ),
+      "the new-row stamp must come from the shared helper, not a local expression",
     ).toBe(true);
     expect(
-      /folder\.premiumRail/.test(block),
-      "a leftover folder.premiumRail false must not be honoured on a boosted campaign",
-    ).toBe(false);
+      /const driveCampaignBoosted =[\s\S]{0,80}?fulfilment === CAMPAIGN_FULFILMENT\.BOOSTED/.test(src),
+      "the campaign must still GATE the stamp",
+    ).toBe(true);
+    expect(
+      /stampPremiumRail\(\s*driveCampaignBoosted,\s*folder\.premiumRail/.test(src),
+      "the folder's three-state choice must be the helper's second input",
+    ).toBe(true);
   });
 });
 

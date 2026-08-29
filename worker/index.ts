@@ -233,6 +233,7 @@ import { postNeedsApproval } from "@/lib/approval/gate";
 // Read-only: the campaign fulfilment enum the Drive new-row create stamps its
 // rail default from. Same constant `lib/scheduling/destination.ts` routes on.
 import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
+import { stampPremiumRail } from "@/lib/plan/publish-routing";
 import { generateHashes } from "@/lib/matching/hash";
 import { matchByHash } from "@/lib/matching/match";
 import { matchByCaption } from "@/lib/matching/caption-match";
@@ -4974,6 +4975,18 @@ async function processDriveWatchFolder(
             // explicitly also keeps the hook from re-querying inside the
             // advisory-locked debit (this runs inside the $transaction below,
             // maxWait 5s / timeout 10s — slow I/O in the hook blows that).
+            // ⛳ RESOLVED ONCE, USED TWICE — the row's stamp AND the charge
+            // descriptor below read this same pair. Threading them is what
+            // stops "handed to the partner" and "paid for the partner" from
+            // being two independent reads on this path (the exact defect
+            // lib/scheduling/hooks.ts's `isPremiumRailIntent` docblock
+            // records for the four re-resolve paths).
+            const driveCampaignBoosted =
+              folder.campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED;
+            const driveStampedPremiumRail = stampPremiumRail(
+              driveCampaignBoosted,
+              folder.premiumRail,
+            );
             const created = await createScheduledPostRow(
               {
                 origin: "DRIVE_WATCH_WORKER",
@@ -4983,6 +4996,8 @@ async function processDriveWatchFolder(
                 hasVideo: true,
                 hasTargets: targetSeeds.length > 0,
                 willPublish: !needsApproval,
+                premiumRail: driveStampedPremiumRail,
+                campaignBoosted: driveCampaignBoosted,
                 tx,
                 plan: await loadEffectivePlan(folder.userId, tx),
               },
@@ -5016,12 +5031,17 @@ async function processDriveWatchFolder(
                     // either side wholesale would have dropped the other —
                     // silently unbilling the post, or re-stranding Drive
                     // imports at the bottom of the planner.
-                    // ⛳ THE RAIL IS THE CAMPAIGN (owner, 2026-08-15). A
-                    // leftover folder `premiumRail: false` must not put a
-                    // boosted Drive import on the normal rail. Slot FILL
-                    // stamps the same campaign fulfilment onto the claimed row.
-                    premiumRail:
-                      folder.campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED,
+                    // ⛳ THE CAMPAIGN GATES, THE FOLDER CHOOSES (owner
+                    // 2026-08-29). This read `fulfilment === BOOSTED` alone
+                    // from 2026-08-15, which made the folder's own rail column
+                    // dead — the thing the owner had asked for on 2026-08-14
+                    // (*"For Google Drive I should be able to choose whether
+                    // post should be posted normally or boosted"*). It is live
+                    // again, and `WatchFolder.premiumRail` is ALREADY the
+                    // three-state column this needs: null = never chose =
+                    // follow the campaign, so every existing folder keeps
+                    // stamping exactly what it stamps today.
+                    premiumRail: driveStampedPremiumRail,
                     sortOrder: INITIAL_TOP_SORT_ORDER + fileIndex,
                   },
                 }),
@@ -5453,10 +5473,24 @@ async function fillPlannedSlot(args: {
             folder.campaign.defaultHashtags,
           ),
           status: rowStatus,
-          // ⛳ THE RAIL IS THE CAMPAIGN. Freeze and delete-refund key off
-          // this column. A leftover planned row with `premiumRail: false`
-          // on a boosted campaign would skip both. Stamp from fulfilment
-          // the same way new Drive rows do. Folder leftover is ignored.
+          // ⛳ SLOT FILL STAMPS FROM FULFILMENT, AND STILL DOES AFTER
+          // 2026-08-29 — DELIBERATELY, this is not an oversight.
+          //
+          // The new per-post choice is a COMPOSE-TIME choice, and a planner
+          // shell is not a compose. `ScheduledPost.premiumRail` is a
+          // NON-nullable `@default(false)` column, so on a videoless shell
+          // "the creator chose the API rail" and "no shell writer ever set
+          // this" are the SAME VALUE — there is no three-state to honour
+          // here the way `WatchFolder.premiumRail` gives the new-row path
+          // above. Reading it as a choice would silently move every
+          // Drive-filled slot on a boosted deal onto the free rail and stop
+          // charging for it, off a default nobody chose.
+          //
+          // Freeze and delete-refund also key off this column, so a `false`
+          // here skips both. Follow-up if the owner wants the toggle on
+          // planner shells too: make the column nullable and give shells
+          // NULL, exactly like the watch folder. Not done here — it is a
+          // migration plus a backfill decision, and no ask covers it.
           premiumRail:
             folder.campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED,
           ...(moved ? { scheduledAt } : {}),

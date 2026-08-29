@@ -390,9 +390,26 @@ export async function reconcilePfmAccounts(args: {
   // accounts still sync and the creator's row still heals; the campaign binding
   // is simply not theirs to make. Fails closed to NORMAL on a bad read, like
   // every other consumer of this predicate.
-  const boostedRefusal = await refuseAdminControlledCampaignWrite([
-    args.attachCampaignId,
-  ]);
+  //
+  // ⚠️ PASSES `null` — STILL REFUSES ON A BOOSTED DEAL, AND THIS IS THE ONE
+  // CREATOR CONNECT PATH THE 2026-08-29 NARROWING DID **NOT** REACH. Every
+  // account this function binds is a Post-for-Me OAuth account and therefore
+  // API-rail by construction, so the right answer here is "allowed" — but the
+  // question is asked ONCE, up front, before PFM's list has even been fetched,
+  // so there is no account id to prove it with yet. Passing `null` keeps
+  // EXACTLY today's behaviour (refuse) rather than guessing in the permissive
+  // direction on a money-adjacent path.
+  //
+  // THE FIX, for whoever picks this up: move this call down into the per-
+  // account attach branch (~line 527, `if (canAttach && attachCampaignId)`)
+  // where `existing?.id` is known, and treat `!existing` — a brand-new row
+  // upserted straight from PFM's OAuth list — as API-rail without a read. Do
+  // NOT add a "caller proves the rail" waiver argument to the guard; that is
+  // the second door this repo keeps paying for.
+  const boostedRefusal = await refuseAdminControlledCampaignWrite(
+    [args.attachCampaignId],
+    null,
+  );
   if (boostedRefusal) {
     console.log(
       `[pfm-reconcile] not attaching to campaign ${boostedRefusal.campaignId} for ` +

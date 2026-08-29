@@ -56,6 +56,7 @@
  * no count for that reason.
  */
 import { cn } from "@/lib/utils";
+import { premiumPostTotalCredits } from "@/lib/credits/premium-post-cost";
 import { credits, useCreditBalance } from "@/components/credits/use-credit-balance";
 import { EDITOR_CLAIM_WINDOW_NOTE } from "@/lib/editor/windows";
 
@@ -125,24 +126,14 @@ export function EditCostNote({
  * will.
  */
 /**
- * The ONE formula for what a boosted post costs, so the sentence and the
- * button label can never quote two different numbers.
- *
- * ⛔ `unitCredits` is ALWAYS `balance.postCostCredits` — i.e. the wire's
- * `priceCredits("PREMIUM_POST", 1)`. Nothing here restates a rate.
- *
- * Floored at one platform for the same reason `evaluatePremiumRailOffer`
- * floors it: a momentarily empty selection must show a real rate, not 0.
- * `null` in means "the surface cannot know the count yet" and gets `null`
- * back, which is the caller's cue to quote the per-platform rate alone.
+ * ⛳ MOVED 2026-08-29 to `@/lib/credits/premium-post-cost` and RE-EXPORTED here
+ * so the existing importers keep working. It is the same single function, not a
+ * copy — it had to leave this `"use client"` module because the rail is now a
+ * per-post choice and the server needs the same arithmetic. Import it from
+ * `@/lib/credits/premium-post-cost` in new code; `postRailCost` there is the
+ * rail-aware entry point a composer should actually call.
  */
-export function premiumPostTotalCredits(
-  unitCredits: number,
-  platformCount: number | null,
-): number | null {
-  if (platformCount === null) return null;
-  return unitCredits * Math.max(1, Math.trunc(platformCount));
-}
+export { premiumPostTotalCredits } from "@/lib/credits/premium-post-cost";
 
 /**
  * The price ON the control that spends it, as a label suffix.

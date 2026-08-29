@@ -385,9 +385,28 @@ describe("§4 the CREATOR's OAuth binding is unchanged on a NORMAL campaign", ()
     );
   });
 
-  it("a BOOSTED campaign is NOT creator-bindable — proving §4 is not vacuous", async () => {
+  // ⚠️ SUPERSEDED 2026-08-29 — and this is the SECOND ACCOUNT SET, not a
+  // weakening. The owner: *"for normal api posting they have to connect their
+  // accounts again through api, there would be 2 sets of accounts for a ugc
+  // deal"*. `resolveCreatorCampaignBinding` serves only the three direct OAuth
+  // callbacks, so the account it binds always carries a real token — the
+  // creator's own normal-posting account. A token-less `provider: "PARTNER"`
+  // handle is minted ONLY by the admin path and can never reach this function,
+  // so partner accounts stay admin-only without needing a check here.
+  //
+  // The refusal did not disappear; it moved to where a partner handle IS
+  // visible — `refuseAdminControlledCampaignWrite`, which now reads the rail.
+  // See __tests__/v2-interactions/admin-bind-vs-creator-readonly.unit.test.ts.
+  it("a BOOSTED campaign IS creator-bindable through OAuth — the normal-posting set", async () => {
     db.campaignFindFirst.mockResolvedValue(BOOSTED_CAMPAIGN);
-    expect(await creatorBindableCampaignId("camp_boosted", "creator_1")).toBeNull();
+    expect(await creatorBindableCampaignId("camp_boosted", "creator_1")).toBe(
+      "camp_boosted",
+    );
+  });
+
+  it("…but a campaign that is not theirs is still refused", async () => {
+    db.campaignFindFirst.mockResolvedValue(null);
+    expect(await creatorBindableCampaignId("camp_boosted", "attacker")).toBeNull();
   });
 });
 

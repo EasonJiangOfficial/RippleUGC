@@ -31,10 +31,19 @@ describe("resolvePublishRouting — baseline (all three gates open)", () => {
 });
 
 describe("resolvePublishRouting — the pre-existing two gates, unaffected", () => {
-  it("the per-post stamp is IGNORED — campaignBoosted is the rail", () => {
-    expect(resolvePublishRouting({ ...base, premiumRail: false })).toBe("EXTERNAL_HANDOFF");
+  // ⚠️ SUPERSEDED 2026-08-29 — see the two-ruling header in
+  // lib/scheduling/__tests__/campaign-rail.test.ts. The owner reversed exactly
+  // one half of the 2026-08-15 ruling: a BOOSTED deal now carries both rails
+  // and an EXPLICIT per-post `false` exits to the free API rail. What did NOT
+  // change, and is still asserted below: a NORMAL deal can never reach the
+  // partner rail, and an ABSENT choice still follows the campaign.
+  it("an ABSENT per-post choice follows the campaign", () => {
     expect(resolvePublishRouting({ ...base, premiumRail: undefined })).toBe("EXTERNAL_HANDOFF");
     expect(resolvePublishRouting({ ...base, premiumRail: null })).toBe("EXTERNAL_HANDOFF");
+  });
+
+  it("an EXPLICIT per-post false exits to the API rail on a boosted deal", () => {
+    expect(resolvePublishRouting({ ...base, premiumRail: false })).toBe("AUTO_PUBLISH");
   });
 
   it("Sheet unavailable ⇒ AUTO_PUBLISH, even boosted and eligible", () => {
@@ -90,9 +99,12 @@ describe("⛳ resolvePublishRouting — THE CAMPAIGN GATE (owner, 2026-08-12)", 
     );
   });
 
-  it("campaign + deliverability + plan must hold — the post stamp does not", () => {
+  it("campaign + deliverability + plan must ALL hold, and now the post choice too", () => {
     expect(resolvePublishRouting(base)).toBe("EXTERNAL_HANDOFF");
-    expect(resolvePublishRouting({ ...base, premiumRail: false })).toBe("EXTERNAL_HANDOFF");
+    // ⚠️ 2026-08-29: this line read EXTERNAL_HANDOFF. A fourth gate joined the
+    // three — the creator's own per-post choice. It can only ever turn the rail
+    // OFF; it is not a grant, and the three below are unchanged.
+    expect(resolvePublishRouting({ ...base, premiumRail: false })).toBe("AUTO_PUBLISH");
     expect(resolvePublishRouting({ ...base, premiumRailAvailable: false })).toBe(
       "AUTO_PUBLISH",
     );

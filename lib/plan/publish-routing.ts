@@ -209,17 +209,54 @@ export function isExternalHandoffPlan(plan: PrismaPlan): boolean {
 export function resolvePublishRouting(args: {
   plan: PrismaPlan;
   /**
-   * ⚠️ STAMP ONLY (owner 2026-08-15). The rail belongs to the CAMPAIGN, not
-   * the post. This flag is ignored for the decision — `ScheduledPost.premiumRail`
-   * records what was handed to the partner so the 3-hour freeze can still
-   * read a historical fact. Do not restore a per-post opt-in here.
+   * ⛳ THE CREATOR'S PER-POST RAIL CHOICE, ON A BOOSTED CAMPAIGN ONLY.
+   *
+   * ═══ THIS PARAMETER WAS DEAD FROM 2026-08-15 TO 2026-08-29 ════════════════
+   * It read "STAMP ONLY … this flag is ignored for the decision. Do not restore
+   * a per-post opt-in here." That was the owner's 2026-08-15 ruling ("a boosted
+   * campaign only boost-posts") and the body genuinely did not read it.
+   *
+   * SUPERSEDED by the owner on 2026-08-29, stated four times, verbatim: *"also
+   * allow boosted campagins to post normally aswell"*, *"for boosted camapigns
+   * they should be able to post normally with api or boosted, with boosted
+   * posting being defualt on toggle, nomral campagins can only post normally"*.
+   * A boosted deal now carries BOTH rails and the creator picks per post.
+   *
+   * ⚠️ THREE STATES, AND THE THIRD IS THE WHOLE SAFETY PROPERTY. Same shape,
+   * for the same reason, as `WatchFolder.premiumRail`:
+   *   `undefined`/`null` — THE CREATOR NEVER CHOSE. Follows the campaign, so a
+   *                        boosted deal boost-posts. **This is what every row
+   *                        written before 2026-08-29 and every caller that has
+   *                        not been taught the toggle passes**, which is
+   *                        precisely why the default is `true` and not `false`:
+   *                        a `?? false` here would silently move every queued
+   *                        boosted post onto the free API rail and stop
+   *                        charging for it. Pinned by
+   *                        `campaign-rail.test.ts`'s null-row test.
+   *   `false`            — the creator explicitly chose the normal API rail.
+   *                        FREE. Nothing is charged and nothing reaches the
+   *                        partner.
+   *   `true`             — the creator explicitly chose the boosted rail.
+   *
+   * ⚠️ IT IS STILL NOT A GRANT. It can only ever turn the boosted rail OFF, or
+   * confirm it. Every other condition below still has to pass, and a `true`
+   * here on a NORMAL campaign is refused outright by `POST /api/posts`
+   * (`PREMIUM_REQUIRES_BOOSTED_CAMPAIGN`) — see `campaignBoosted`.
    */
   premiumRail?: boolean | null;
   premiumRailAvailable?: boolean;
   /**
-   * ⛳ IS THE POST'S CAMPAIGN A BOOSTED CAMPAIGN, RIGHT NOW? (owner, 2026-08-15:
-   * the rail belongs to the campaign. A boosted campaign only boost-posts; a
-   * normal campaign only normal-posts. No crossover.)
+   * ⛳ IS THE POST'S CAMPAIGN A BOOSTED CAMPAIGN, RIGHT NOW?
+   *
+   * ⚠️ THE ASYMMETRY IS THE POINT, AND ONLY ONE HALF OF IT MOVED ON 2026-08-29.
+   * This used to read "a boosted campaign only boost-posts; a normal campaign
+   * only normal-posts. No crossover." The SECOND half still holds exactly as
+   * written and is enforced twice — here (a falsy `campaignBoosted` returns
+   * `AUTO_PUBLISH` before anything else is consulted) and, for a fresh creator
+   * request, by `POST /api/posts`'s explicit `PREMIUM_REQUIRES_BOOSTED_CAMPAIGN`
+   * 400. A NORMAL deal can never reach the partner rail, however the flag is
+   * crafted. The FIRST half is gone: a boosted deal now posts EITHER way, per
+   * post — see `premiumRail` above.
    *
    * Absent, `false`, or "no campaign at all" all mean NOT BOOSTED → API rail.
    * This function still NEVER THROWS — a promotion/approval read has no HTTP
@@ -234,6 +271,11 @@ export function resolvePublishRouting(args: {
   campaignBoosted?: boolean | null;
 }): PublishRouting {
   if (!args.campaignBoosted) return "AUTO_PUBLISH";
+  // ⛳ THE PER-POST CHOICE (owner 2026-08-29). `?? true` is the default-
+  // preserving arm: a caller that does not know about the toggle, and every
+  // row written before this shipped, passes null/undefined and keeps today's
+  // behaviour exactly. Only an EXPLICIT `false` exits the rail.
+  if ((args.premiumRail ?? true) === false) return "AUTO_PUBLISH";
   if (args.premiumRailAvailable === false) return "AUTO_PUBLISH";
   return isExternalHandoffPlan(args.plan) ? "EXTERNAL_HANDOFF" : "AUTO_PUBLISH";
 }
@@ -248,14 +290,54 @@ export function resolvePublishRouting(args: {
  * than typing `false`, so the default cannot be changed in one place and left
  * behind in another.
  *
- * THE COLUMN IS A STAMP OF THE CAMPAIGN (owner, 2026-08-15). Writers set
- * `premiumRail` from `Campaign.fulfilment`, not from a per-post toggle. A
- * leftover client `true` on a normal campaign is refused; a leftover `false`
- * on a boosted campaign cannot un-boost the post.
+ * ⚠️ WHAT THIS CONSTANT IS **NOT**, SINCE 2026-08-29: the initial state of the
+ * toggle on a BOOSTED deal. It used to be safe to read it that way, because the
+ * column was a pure stamp of `Campaign.fulfilment` and a per-post `false` could
+ * not un-boost anything. Now it can. The rule per campaign is:
+ *
+ *   NORMAL deal   no toggle at all — the boosted rail is unreachable and a
+ *                 `true` is refused. This constant (`false`) is the whole story.
+ *   BOOSTED deal  the toggle exists and its initial state is **boosted**, i.e.
+ *                 the composer sends nothing (or `true`), never this constant.
+ *                 The server resolves an absent choice with `?? true`.
+ *
+ * So a surface that types `PREMIUM_RAIL_OPT_IN_DEFAULT` as the boosted deal's
+ * initial toggle state would opt every post OUT of the rail the deal is billed
+ * $25/month to provide. Send `undefined` and let the server decide.
  *
  * {@link resolvePublishRouting} still silently downgrades an ineligible tier
  * or an unconfigured handoff Sheet. That is right for a stray stamp.
  */
+/**
+ * ⛳ WHAT GOES IN `ScheduledPost.premiumRail` AT CREATE — THE ONE DERIVATION.
+ *
+ * Every writer of that column calls THIS, so the API path
+ * (`POST /api/posts`) and the Drive-watch worker path (`worker/index.ts`)
+ * cannot drift. That drift is not hypothetical arithmetic: the column decides
+ * both the DESTINATION and the CHARGE, so a post stamped one way by the route
+ * and the other way by the worker is a post that is billed on one path and
+ * delivered free on the other. Two copies of `boosted && (requested ?? true)`
+ * kept in step by a source-scanning regex is exactly the "one number derived
+ * twice" shape this repo keeps paying for; one exported function is the fix.
+ *
+ * @param campaignBoosted `Campaign.fulfilment === BOOSTED`, read fresh.
+ * @param requested       the creator's choice, THREE-STATE. `undefined`/`null`
+ *                        means "never chose" and follows the campaign. Comes
+ *                        from the request body on the API path and from
+ *                        `WatchFolder.premiumRail` on the worker path.
+ *
+ * Returns false for every NORMAL campaign, whatever was requested — the
+ * asymmetry in `resolvePublishRouting`'s `campaignBoosted` docblock, enforced
+ * a second time here so a stray `true` cannot be stamped and then re-read as
+ * history by the freeze.
+ */
+export function stampPremiumRail(
+  campaignBoosted: boolean,
+  requested?: boolean | null,
+): boolean {
+  return campaignBoosted && (requested ?? true);
+}
+
 export const PREMIUM_RAIL_OPT_IN_DEFAULT = false;
 
 /**

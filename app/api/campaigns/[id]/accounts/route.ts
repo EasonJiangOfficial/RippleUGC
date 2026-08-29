@@ -98,9 +98,10 @@ async function postHandler(req: NextRequest, { params }: Params) {
   //
   // No extra round-trip in the ordinary case: attaching an ORPHAN passes an
   // empty id list and the guard returns without querying at all.
-  const originRefusal = await refuseAdminControlledCampaignWrite([
-    account.campaignId,
-  ]);
+  const originRefusal = await refuseAdminControlledCampaignWrite(
+    [account.campaignId],
+    account.id,
+  );
   if (originRefusal) return adminControlledCampaignWriteResponse(originRefusal);
 
   // Enforce 1 account per platform per campaign

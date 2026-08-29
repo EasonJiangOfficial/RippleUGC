@@ -100,7 +100,12 @@ const normalClient = {
 } as never;
 
 describe("leftover folder.premiumRail=false is ignored on a BOOSTED campaign", () => {
-  it("BOOSTED + leftover false still hands off for MAX", () => {
+  // ⚠️ SUPERSEDED 2026-08-29. `WatchFolder.premiumRail` is not a "leftover"
+  // any more — it is the folder's real, three-state rail choice, which is what
+  // the owner asked for on 2026-08-14 and the 2026-08-15 ruling made dead. An
+  // explicit `false` now exits the rail; NULL (never chose) still follows the
+  // campaign, which is the arm every existing folder takes.
+  it("BOOSTED + an explicit folder false posts normally for MAX", () => {
     expect(
       resolvePublishRouting({
         plan: "MAX",
@@ -108,7 +113,7 @@ describe("leftover folder.premiumRail=false is ignored on a BOOSTED campaign", (
         campaignBoosted: true,
         premiumRailAvailable: true,
       }),
-    ).toBe("EXTERNAL_HANDOFF");
+    ).toBe("AUTO_PUBLISH");
   });
 
   it("BOOSTED + leftover null (never chose) still hands off", () => {
@@ -122,27 +127,29 @@ describe("leftover folder.premiumRail=false is ignored on a BOOSTED campaign", (
     ).toBe("EXTERNAL_HANDOFF");
   });
 
-  it("BOOSTED + leftover true is the same answer — leftover is not a second switch", () => {
-    const a = resolvePublishRouting({
+  it("BOOSTED + folder true and folder NULL agree — the default is boosted", () => {
+    const chosen = resolvePublishRouting({
       plan: "MAX",
       premiumRail: true,
       campaignBoosted: true,
       premiumRailAvailable: true,
     });
-    const b = resolvePublishRouting({
+    const neverChose = resolvePublishRouting({
       plan: "MAX",
-      premiumRail: false,
+      premiumRail: null,
       campaignBoosted: true,
       premiumRailAvailable: true,
     });
-    expect(a).toBe(b);
-    expect(a).toBe("EXTERNAL_HANDOFF");
+    expect(chosen).toBe(neverChose);
+    expect(chosen).toBe("EXTERNAL_HANDOFF");
   });
 
-  it("the Drive watch destination still hands off when the per-post stamp is dropped", async () => {
+  it("the Drive watch destination honours the choice, and defaults to boosted", async () => {
+    // Explicit opt-out → the free API rail (2026-08-29).
     expect(
       await resolvePublishDestination(driveWatchIntent({ premiumRail: false }), boostedClient),
-    ).toBe("EXTERNAL_SHEET");
+    ).toBe("PUBLISH_QUEUE");
+    // No choice → follows the boosted campaign, exactly as before.
     expect(await resolvePublishDestination(driveWatchIntent(), boostedClient)).toBe(
       "EXTERNAL_SHEET",
     );
@@ -214,15 +221,20 @@ describe("Drive + plan / Sheet edges", () => {
 });
 
 describe("the worker new-row stamp ignores leftover folder false", () => {
-  it("processDriveWatchFolder stamps from campaign fulfilment only", () => {
+  it("processDriveWatchFolder stamps through the shared helper, from BOTH inputs", () => {
+    // ⚠️ 2026-08-29: this asserted `not.toMatch(/folder\.premiumRail/)`. The
+    // folder's choice is live again, and the campaign still GATES it — see
+    // `stampPremiumRail`, the single derivation the API route shares.
     const src = readFileSync(
       fileURLToPath(new URL("../../worker/index.ts", import.meta.url)),
       "utf8",
     );
     const anchor = src.indexOf("INITIAL_TOP_SORT_ORDER + fileIndex");
     expect(anchor).toBeGreaterThan(-1);
-    const block = src.slice(Math.max(0, anchor - 2500), anchor);
-    expect(block).toMatch(/fulfilment === CAMPAIGN_FULFILMENT\.BOOSTED/);
-    expect(block).not.toMatch(/folder\.premiumRail/);
+    expect(src.slice(Math.max(0, anchor - 3500), anchor)).toMatch(
+      /premiumRail: driveStampedPremiumRail/,
+    );
+    expect(src).toMatch(/fulfilment === CAMPAIGN_FULFILMENT\.BOOSTED/);
+    expect(src).toMatch(/stampPremiumRail\(\s*driveCampaignBoosted,\s*folder\.premiumRail/);
   });
 });

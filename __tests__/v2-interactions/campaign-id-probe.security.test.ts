@@ -30,6 +30,11 @@ function reader(rows: CampaignRow[]) {
         return rows.filter((r) => ids.includes(r.id));
       },
     },
+    connectedAccount: {
+      // Token-less partner handle: the probe suite is about which campaign ids
+      // leak, not about the two account sets, so it keeps the refusing arm.
+      findUnique: async () => ({ accessToken: "" }),
+    },
   };
 }
 
@@ -48,6 +53,7 @@ describe("creator bind probe via other people's campaign ids", () => {
   it("a missing campaign id is allowed at this layer (ownership fails later) — same as an empty read", async () => {
     const missing = await refuseAdminControlledCampaignWrite(
       ["camp-does-not-exist"],
+      "acct-partner",
       reader([]),
     );
     expect(missing).toBeNull();
@@ -56,6 +62,7 @@ describe("creator bind probe via other people's campaign ids", () => {
   it("someone else's BOOSTED campaign refuses ADMIN_CONTROLLED — that is a bind refusal, not a found/not-found leak on the boost quote", async () => {
     const refusal = await refuseAdminControlledCampaignWrite(
       ["camp-other-boosted"],
+      "acct-partner",
       reader([{ id: "camp-other-boosted", fulfilment: "BOOSTED" }]),
     );
     expect(refusal?.message).toBe(ADMIN_CONTROLLED_CONNECT_MESSAGE);
@@ -65,6 +72,7 @@ describe("creator bind probe via other people's campaign ids", () => {
   it("someone else's NORMAL campaign is not admin-controlled here — ownership is a later check", async () => {
     const refusal = await refuseAdminControlledCampaignWrite(
       ["camp-other-normal"],
+      "acct-partner",
       reader([{ id: "camp-other-normal", fulfilment: "NORMAL" }]),
     );
     expect(refusal).toBeNull();
@@ -73,6 +81,7 @@ describe("creator bind probe via other people's campaign ids", () => {
   it("guessing a boosted id cannot be used to DETACH (null target still refuses)", async () => {
     const refusal = await refuseAdminControlledCampaignWrite(
       ["camp-other-boosted", null],
+      "acct-partner",
       reader([{ id: "camp-other-boosted", fulfilment: "BOOSTED" }]),
     );
     expect(refusal?.campaignId).toBe("camp-other-boosted");

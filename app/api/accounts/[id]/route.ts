@@ -78,10 +78,13 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // and given BOTH campaign ids because the reported damage was a DETACH —
   // which has no target campaign at all, so a target-only check sees nothing.
   if (campaignId !== undefined) {
-    const refusal = await refuseAdminControlledCampaignWrite([
-      account.campaignId,
-      campaignId,
-    ]);
+    // `account` is the row being moved. A creator's own OAuth account is
+    // theirs to re-point even on a boosted deal (2026-08-29); a token-less
+    // partner handle is still admin-only.
+    const refusal = await refuseAdminControlledCampaignWrite(
+      [account.campaignId, campaignId],
+      account.id,
+    );
     if (refusal) return adminControlledCampaignWriteResponse(refusal);
   }
 
@@ -187,7 +190,10 @@ export async function DELETE(
   // posts from and the admin board keeps reading "Live". Same shared guard as
   // PATCH — a creator who wants this account off a boosted campaign goes
   // through support, which is what the refusal says.
-  const refusal = await refuseAdminControlledCampaignWrite([account.campaignId]);
+  const refusal = await refuseAdminControlledCampaignWrite(
+    [account.campaignId],
+    account.id,
+  );
   if (refusal) return adminControlledCampaignWriteResponse(refusal);
 
   // Propagate to Post for Me so they release the underlying auth on their

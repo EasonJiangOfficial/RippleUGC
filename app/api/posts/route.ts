@@ -45,6 +45,7 @@ import { createScheduledPostRow } from "@/lib/scheduling/create";
 import { effectivePlan } from "@/lib/plan";
 import { requireLinkedAccountCampaign } from "@/lib/posts/require-linked-account-campaign";
 import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
+import { stampPremiumRail } from "@/lib/plan/publish-routing";
 import { isScheduleCreditsRefusedError } from "@/lib/scheduling/hooks";
 import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
 import {
@@ -139,11 +140,22 @@ const createSchema = z.object({
    * `resolvePublishRouting` (lib/plan/publish-routing.ts) is the one place that
    * decides, and both the destination and the charge read it.
    *
-   * ⚠️ THE COLUMN IS STAMPED FROM THE CAMPAIGN. This route and the blank-draft
-   * PATCH persist it so re-enqueue paths can re-read the stamp. A client
-   * `true` on a normal campaign is refused below.
+   * ⛳ THE CREATOR'S PER-POST RAIL CHOICE. THREE-STATE, AND OMITTING IT IS A
+   * REAL VALUE (owner 2026-08-29: *"for boosted camapigns they should be able
+   * to post normally with api or boosted, with boosted posting being defualt
+   * on toggle"*).
+   *
+   * ⚠️ `.optional()`, NEVER `.default(false)` — that default was correct only
+   * while the column was a pure stamp of `Campaign.fulfilment` and this field
+   * was ignored. Now that an explicit `false` exits the rail, a zod default of
+   * `false` would make EVERY existing client — none of which send this field —
+   * silently opt every boosted post onto the free API rail and stop the
+   * charge. Absent must keep meaning "follow the campaign"; `stampPremiumRail`
+   * resolves it with `?? true`.
+   *
+   * A client `true` on a normal campaign is still refused below.
    */
-  premiumRail: z.boolean().default(false),
+  premiumRail: z.boolean().optional(),
   /**
    * Override the minimum-future-time buffer. When true, the only floor
    * is the bare minimum BullMQ needs to pick up the job (~10 seconds).
@@ -451,9 +463,15 @@ export async function POST(req: NextRequest) {
   // rather than downgrade, so a customer never believes they bought warmup
   // and did not. No campaign at all ⇒ nothing backs a boost either.
   const postCampaignBoosted = postCampaign?.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED;
-  // Worker shape, no folder: BOOSTED && (undefined ?? true). The request
-  // body's per-post toggle does not decide the column — the campaign does.
-  const stampedPremiumRail = postCampaignBoosted;
+  // ⛳ THE CAMPAIGN GATES, THE CREATOR CHOOSES (owner 2026-08-29). This line
+  // read `= postCampaignBoosted` from 2026-08-15 to 2026-08-29, with the
+  // comment "the request body's per-post toggle does not decide the column —
+  // the campaign does". The owner reversed that half: a boosted deal now
+  // carries both rails. The campaign still GATES (a NORMAL deal can never be
+  // stamped true), and an ABSENT choice still follows the campaign, so nothing
+  // that does not send the field changes behaviour. Shared with the Drive
+  // worker so the two paths cannot disagree — see `stampPremiumRail`.
+  const stampedPremiumRail = stampPremiumRail(postCampaignBoosted, premiumRail);
   if (premiumRail && !postCampaignBoosted) {
     return NextResponse.json(
       {

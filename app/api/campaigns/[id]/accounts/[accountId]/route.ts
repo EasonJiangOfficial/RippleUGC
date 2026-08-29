@@ -35,7 +35,10 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   // take an account off a BOOSTED campaign an admin bound it to. Same shared
   // guard as every other write path. After the 404 above, so a stranger probing
   // ids still learns nothing about which campaigns exist.
-  const refusal = await refuseAdminControlledCampaignWrite([campaignId]);
+  const refusal = await refuseAdminControlledCampaignWrite(
+    [campaignId],
+    account.id,
+  );
   if (refusal) return adminControlledCampaignWriteResponse(refusal);
 
   await prisma.connectedAccount.update({

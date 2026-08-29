@@ -264,9 +264,27 @@ export async function resolveCreatorCampaignBinding(
       select: CAMPAIGN_CONNECT_MODE_SELECT,
     });
     if (!campaign) return { bind: null, reason: "NOT_OWNED" };
-    return campaignConnectMode(campaign) === CAMPAIGN_CONNECT_MODE.ADMIN_CONTROLLED
-      ? { bind: null, reason: "ADMIN_CONTROLLED" }
-      : { bind: campaignId, reason: "OK" };
+    // ⛳ A BOOSTED CAMPAIGN NO LONGER REFUSES HERE (owner 2026-08-29).
+    //
+    // This function serves the three direct OAuth callbacks (Instagram, TikTok,
+    // YouTube) and NOTHING else. The account being bound is therefore always a
+    // freshly-authorised account carrying a real token — API-rail by
+    // construction, i.e. exactly the creator's OWN "normal posting" set that a
+    // boosted deal is now meant to carry alongside the partner's handles. The
+    // owner asked for precisely this: *"for normal api posting they have to
+    // connect their accounts again through api, there would be 2 sets of
+    // accounts for a ugc deal"*.
+    //
+    // ⚠️ NO PARTNER HANDLE CAN REACH THIS CODE. Token-less `provider:
+    // "PARTNER"` rows are minted only by `upsertPartnerHandleAccount` below —
+    // the admin path — never by an OAuth callback. So the narrowing that
+    // `refuseAdminControlledCampaignWrite` performs with a rail READ is
+    // achieved here structurally, with no read at all.
+    //
+    // `ADMIN_CONTROLLED` is kept in `CreatorBindOutcome` deliberately: the
+    // callbacks still branch on it, and `refuseAdminControlledCampaignWrite` —
+    // which CAN see a partner handle — is the path that still produces it.
+    return { bind: campaignId, reason: "OK" };
   } catch (err) {
     if (!isBoostedColumnMissing(err)) throw err;
     // Pre-migration database: fall back to the pre-feature query verbatim.

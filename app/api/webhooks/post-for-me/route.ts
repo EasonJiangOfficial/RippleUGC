@@ -319,8 +319,15 @@ async function handleAccountEvent(
     // Both ends again: `camp.id` is where the account is going, `priorRow`'s
     // campaign is where it would be moved FROM (the transaction below evicts
     // the campaign's current holder, which is itself a detach).
+    // `account.id` is the row being bound. It came from PFM's OAuth flow, so
+    // it carries a real token — a creator's OWN account, which they may now
+    // bind to a boosted deal (2026-08-29, the normal-posting set). Only a
+    // token-less partner handle is still refused here.
     const boostedRefusal = camp
-      ? await refuseAdminControlledCampaignWrite([camp.id, priorRow?.campaignId])
+      ? await refuseAdminControlledCampaignWrite(
+          [camp.id, priorRow?.campaignId],
+          account.id,
+        )
       : null;
     if (boostedRefusal) {
       console.log(
