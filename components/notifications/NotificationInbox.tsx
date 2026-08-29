@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useState, useCallback, useRef } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { Bell, Check, ExternalLink } from "lucide-react";
 import { timeAgo } from "@/lib/relative-time";
+import { notificationSurfaceFor } from "@/lib/notifications/surface";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import type { Translator } from "@/lib/i18n/catalogue";
@@ -69,6 +70,7 @@ function playChime() {
 async function fireOsNotification(
   delta: number,
   t: Translator<"workspace">,
+  surface: string,
 ) {
   try {
     if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
@@ -78,7 +80,7 @@ async function fireOsNotification(
         : t("inbox.osTitle.one");
     let body = "";
     try {
-      const res = await fetch("/api/notifications?limit=1");
+      const res = await fetch(`/api/notifications?limit=1&surface=${surface}`);
       if (res.ok) {
         const list = await res.json();
         if (Array.isArray(list) && list[0]?.title) {
@@ -97,6 +99,11 @@ async function fireOsNotification(
 
 export function NotificationInbox() {
   const router = useRouter();
+  // WHICH HAT. The bell is mounted on every surface (creator/brand via
+  // AppLayout, editor + VA via WorkspaceShell, admin inside both), and one
+  // human can hold all of them — so the pathname, not the session, is what
+  // says whose inbox this is. See lib/notifications/surface.ts.
+  const surface = notificationSurfaceFor(usePathname());
   // Outside `EditorLocaleProvider` (every creator surface) this is the English
   // translator, so the creator-side copy is byte-identical to what it was.
   const t = useEditorT("workspace");
@@ -112,14 +119,14 @@ export function NotificationInbox() {
 
   const fetchUnreadCount = useCallback(async () => {
     try {
-      const res = await fetch("/api/notifications/count");
+      const res = await fetch(`/api/notifications/count?surface=${surface}`);
       if (res.ok) {
         const data = await res.json();
         const next: number = data.unread ?? 0;
         const prev = prevUnreadRef.current;
         if (prev !== null && next > prev) {
           playChime();
-          void fireOsNotification(next - prev, t);
+          void fireOsNotification(next - prev, t, surface);
         }
         prevUnreadRef.current = next;
         setUnreadCount(next);
@@ -127,7 +134,7 @@ export function NotificationInbox() {
     } catch {
       // Silently fail polling
     }
-  }, [t]);
+  }, [t, surface]);
 
   // Ask for OS-notification permission on first interaction with the bell (a
   // user gesture, which browsers require for the prompt).
@@ -145,7 +152,7 @@ export function NotificationInbox() {
   const fetchNotifications = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/notifications?limit=20");
+      const res = await fetch(`/api/notifications?limit=20&surface=${surface}`);
       if (res.ok) {
         const data = await res.json();
         setNotifications(data);
@@ -155,7 +162,7 @@ export function NotificationInbox() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [surface]);
 
   // Poll for unread count
   useEffect(() => {
@@ -186,7 +193,7 @@ export function NotificationInbox() {
 
   const handleMarkAllRead = async () => {
     try {
-      await fetch("/api/notifications/read", {
+      await fetch(`/api/notifications/read?surface=${surface}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({}),
