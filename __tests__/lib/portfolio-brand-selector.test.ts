@@ -172,7 +172,7 @@ describe("attachEntryToLibrary", () => {
       {
         name: "Nik",
         customLogo: {
-          storagePath: "portfolio-assets/abc.png",
+          storagePath: "portfolio-assets/abcasset0000000000000000.png",
           mimeType: "image/png",
           sizeBytes: 1000,
         },
