@@ -317,7 +317,7 @@ function campaignsCell(count: number): string {
 }
 
 /**
- * "1 included, then 50 credits/mo each" — both halves DERIVED, never re-typed.
+ * "1 included, then 30 credits/mo each" — both halves DERIVED, never re-typed.
  * The inclusion is the owner's bundling decision (and real money: $25/month of
  * partner cost per bundled campaign) and the price is the rate table.
  *
@@ -325,7 +325,7 @@ function campaignsCell(count: number): string {
  * none, because on those tiers it is not "0 included" but genuinely unreachable:
  * LITE/FREE/ADMIN have no premium rail at all
  * (`boostedCampaignEntitlement` returns 0 for them however many add-ons they
- * hold), so a cell reading "0 included, then 50 credits/mo each" would advertise
+ * hold), so a cell reading "0 included, then 30 credits/mo each" would advertise
  * a purchase that cannot be made.
  */
 function boostedCampaignsCell(tier: PlanTier): string | boolean {
@@ -420,7 +420,7 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     // The one campaign axis that DOES cost money — the partner's phone farm
     // warms the accounts up and posts by hand, at $25/month of real cost to
     // Ripple. PRO bundles 1 and MAX bundles 3 (owner, 2026-08-08); extras are
-    // 50 credits/month each. LITE is `false` — not "0 included" but genuinely
+    // 30 credits/month each (owner 2026-08-26, was 50). LITE is `false` — not
     // unavailable, because LITE has no premium rail at all
     // (lib/plan/publish-routing.ts) and no credits to buy one with.
     //

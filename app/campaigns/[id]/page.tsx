@@ -2911,7 +2911,7 @@ export default function CampaignDetailPage() {
           campaign has connected accounts with synced PlatformPost rows. */}
       {/* HOW THIS CAMPAIGN IS FULFILLED, and the only control that changes it.
           A boosted campaign runs on the partner's phone farm and is the one
-          RECURRING charge in the product (50 credits/month beyond the 1 that
+          RECURRING charge in the product (30 credits/month beyond the 1 that
           Pro includes and the 3 that Max does), so the panel quotes the price
           and the inclusion BEFORE the creator confirms. It renders nothing on a
           joined replica, or on a database where the fulfilment migrations are
