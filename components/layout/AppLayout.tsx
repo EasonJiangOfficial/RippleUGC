@@ -28,6 +28,7 @@ import { PreviewRoleBanner } from "@/components/PreviewRoleBanner";
 import { StudentViewBanner } from "@/components/StudentViewBanner";
 import { ReconnectAccountsBanner } from "@/components/ReconnectAccountsBanner";
 import { PostingPausedBanner } from "@/components/PostingPausedBanner";
+import { CommunityFundingBanner } from "@/components/CommunityFundingBanner";
 import { classifyRoute, isShellLessRoute } from "@/lib/route-classification";
 import { safeInternalPath } from "@/lib/safe-redirect";
 import { useSidebarCollapse } from "@/components/layout/useSidebarCollapse";
@@ -432,6 +433,11 @@ export const AppLayout = ({
         {status === "authenticated" && !isPublicPage && (
           <ReconnectAccountsBanner />
         )}
+        {/* Creator Catalyst wind-down. In-app only, same as the two notices
+            above it, and it renders nothing for everybody else. */}
+        {status === "authenticated" && !isPublicPage && (
+          <CommunityFundingBanner />
+        )}
         <main className="min-h-screen w-full relative z-10">{children}</main>
       </ToastProvider>
     );
@@ -484,6 +490,12 @@ export const AppLayout = ({
             posting is down. Renders nothing unless this creator actually has a
             dead connection. */}
         <ReconnectAccountsBanner />
+        {/* Advance warning for the Creator Catalyst cohort, whose community
+            stops paying for their plan on a fixed date. ABOVE TrialGate for the
+            same reason the two rows above it are: the whole point is that they
+            hear it BEFORE the wall, and after the wall the wall is what they
+            see. Renders nothing for anybody outside that cohort. */}
+        <CommunityFundingBanner />
         {/* Global notification bell — see GlobalNotificationBell.tsx for the
             visibility gate (org showNotificationBell preference). */}
         <GlobalNotificationBell />

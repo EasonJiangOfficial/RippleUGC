@@ -109,3 +109,74 @@ export const COMMUNITY_FUNDING_ENDED_HEADLINE =
  */
 export const COMMUNITY_FUNDING_ENDED_BODY =
   "Your Creator Catalyst membership was paying for this plan, and that funding has ended. Everything you have made is safe and stays in your account. Pick a plan below to keep posting, or do nothing and your access stops here.";
+
+/**
+ * ═══ THE SAME COHORT, BEFORE THE FUNDING ACTUALLY STOPS ════════════════════
+ *
+ * {@link COMMUNITY_FUNDING_ENDED_HEADLINE} above is only ever true AFTER the
+ * cutoff, which meant the Creator Catalyst cohort got no notice whatsoever
+ * until the moment they were already locked out. Owner: *"If they renew before
+ * the 15th they should get the warning before the 15th"*, and *"And the
+ * screen"*.
+ *
+ * That sequence was about to be worse than merely silent. Seven of these
+ * subscriptions renew between Sept 7 and Sept 14, every one of them at $0.00
+ * because of the 100% coupon, so those seven would have received a RENEWAL
+ * RECEIPT reading "you are subscribed and fine" and then lost access days
+ * later. The advance warning exists to make that impossible.
+ *
+ * ⚠️ THE DATE IS A PARAMETER, NEVER A LITERAL. The owner has not settled
+ * between Sept 15 and Sept 16 UTC, so every one of these functions takes the
+ * date and `COMMUNITY_FUNDING_ENDS_AT` (lib/plan-expiry.ts) is the only place
+ * it is written down. Moving that constant moves this copy, with nothing else
+ * to remember.
+ *
+ * ⚠️ FUTURE TENSE, unlike the `_ENDED_` pair. "has ended" said to somebody who
+ * can still post today is simply false, and it is the sentence that would make
+ * a creator stop using an account they have paid-for access to for another
+ * week.
+ *
+ * Deleted with COMMUNITY_FUNDED_BRAND_ID, same as the ended pair.
+ */
+export function communityFundingEndsOnLabel(endsAt: Date): string {
+  // UTC, because the constant is an instant at 00:00Z: rendered in a local
+  // zone behind UTC it would name the 14th to a creator in California and the
+  // 15th to one in Berlin, from the same source of truth.
+  return endsAt.toLocaleDateString("en-US", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+/** The warning headline. Names the date, so it can never be read as "someday". */
+export function communityFundingEndingHeadline(endsAt: Date): string {
+  return `Creator Catalyst stops covering your Ripple plan on ${communityFundingEndsOnLabel(
+    endsAt,
+  )}`;
+}
+
+/**
+ * The warning body. Carries the same three facts the ended copy does (what is
+ * happening, that their work is safe, what to do) with the one addition that
+ * only makes sense before the fact: acting now costs them no interruption.
+ */
+export function communityFundingEndingBody(endsAt: Date): string {
+  return `Your Creator Catalyst membership is paying for this plan, and that funding ends on ${communityFundingEndsOnLabel(
+    endsAt,
+  )}. Everything you have made is safe and stays in your account. Pick a plan before then and you keep posting without a break.`;
+}
+
+/**
+ * Whole days between now and the cutoff, rounded UP so the last partial day
+ * still counts as a day, and clamped at 0 so a clock skew past the cutoff can
+ * never render a negative.
+ */
+export function communityFundingDaysLeft(
+  endsAt: Date,
+  now: Date = new Date(),
+): number {
+  const ms = endsAt.getTime() - now.getTime();
+  return Math.max(0, Math.ceil(ms / 86_400_000));
+}

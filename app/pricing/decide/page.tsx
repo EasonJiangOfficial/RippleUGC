@@ -6,6 +6,8 @@ import {
   COMMUNITY_FUNDING_ENDED_HEADLINE,
   FREE_PLAN_RETIRED_HEADLINE,
   TRIAL_ENDED_HEADLINE,
+  communityFundingEndingBody,
+  communityFundingEndingHeadline,
 } from "@/app/trial-copy";
 import { useRouter, useSearchParams } from "next/navigation";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -26,6 +28,7 @@ import {
   type SoldTier,
 } from "@/lib/pricing-display";
 import { cn } from "@/lib/utils";
+import Link from "next/link";
 import { AlertCircle, Check, X } from "lucide-react";
 import { signOut } from "next-auth/react";
 
@@ -137,6 +140,32 @@ export default function PricingDecidePage() {
     "trial" | "community" | "free" | null
   >(null);
 
+  /**
+   * THE CUTOFF, for a community member who has NOT reached it yet — the ISO
+   * `communityFundingEndsAt` from GET /api/user/plan, null for everybody else
+   * including the same cohort after the date.
+   *
+   * ⚠️ IT PICKS THE TENSE, and that is the whole reason this page can now be
+   * visited EARLY. `COMMUNITY_FUNDING_ENDED_*` says "has ended", which is false
+   * to somebody who can still post today and would be the sentence that makes
+   * them stop using access they still have. Non-null switches both lines to the
+   * future tense and names the date.
+   *
+   * ⛔ IT IS NOT A WALL. `needsExpiredPlanDecision` (lib/plan-expiry.ts) is
+   * untouched and still date-gated, so nothing about this drags anybody here
+   * early; the banner links here, and they choose to come.
+   */
+  const [endsAt, setEndsAt] = useState<string | null>(null);
+
+  /**
+   * Is this visit FORCED? False for the pre-cutoff cohort member who followed
+   * the warning banner here of their own accord — and without an exit that
+   * visitor is trapped on a page whose only other controls are three
+   * checkouts. (The `signOut` exit the docblock above describes is the WALLED
+   * user's exit and is not rendered on this page at all today.)
+   */
+  const [walled, setWalled] = useState(true);
+
   useEffect(() => {
     // The ?status=success path renders its own full-page loader and then
     // navigates away — it never shows this copy, so don't make it wait.
@@ -152,6 +181,13 @@ export default function PricingDecidePage() {
         if (!data) return setCohort("trial");
         // Set only for a Creator Catalyst member whose comped access has
         // ended (lib/plan-expiry.ts). Absent on every other payload.
+        setWalled(data.needsDecision !== false);
+        // A cohort member BEFORE the cutoff. Set on the same field the banner
+        // reads, so the two surfaces can never disagree about who is warned.
+        if (typeof data.communityFundingEndsAt === "string") {
+          setEndsAt(data.communityFundingEndsAt);
+          return setCohort("community");
+        }
         if (data.communityFunded) return setCohort("community");
         // `trial.trialEndsAt` is the MARKER that this account has a trial. It is
         // never compared to `now` (lib/plan.ts) — presence is the whole test.
@@ -259,7 +295,9 @@ export default function PricingDecidePage() {
       <div className="max-w-[620px]">
         <p className="text-[13px] text-[var(--color-warning)]">
           {cohort === "community"
-            ? COMMUNITY_FUNDING_ENDED_HEADLINE
+            ? endsAt
+              ? communityFundingEndingHeadline(new Date(endsAt))
+              : COMMUNITY_FUNDING_ENDED_HEADLINE
             : hadTrial
               ? TRIAL_ENDED_HEADLINE
               : FREE_PLAN_RETIRED_HEADLINE}
@@ -269,7 +307,9 @@ export default function PricingDecidePage() {
         </h1>
         <p className="mt-3 text-[15px] leading-[1.6] tracking-[-0.011em] text-[var(--text-muted)]">
           {cohort === "community"
-            ? COMMUNITY_FUNDING_ENDED_BODY
+            ? endsAt
+              ? communityFundingEndingBody(new Date(endsAt))
+              : COMMUNITY_FUNDING_ENDED_BODY
             : hadTrial
               ? "You've been on Max during your trial. Keep it, step down to Pro, or step down to Lite."
               : "Pick the plan you want to post on. Lite, Pro and Max all post to your accounts."}{" "}
@@ -286,6 +326,17 @@ export default function PricingDecidePage() {
         <p className="mt-3 max-w-[560px] text-[13px] leading-[1.6] text-[var(--text-faint)]">
           {PLAN_RAILS_SUMMARY}
         </p>
+        {/* THE WAY BACK, for a visit nobody forced. Only rendered when the app
+            is not actually gated, so the walled user still has no exit that
+            would bounce them straight back here. */}
+        {!walled && (
+          <Link
+            href="/dashboard"
+            className="mt-4 inline-block text-[13px] text-[var(--link)] underline underline-offset-2"
+          >
+            Not now, back to my dashboard
+          </Link>
+        )}
       </div>
 
       {error && (

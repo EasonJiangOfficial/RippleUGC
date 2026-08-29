@@ -119,3 +119,40 @@ export function needsExpiredPlanDecision(
   if (!user.planExpiresAt) return false;
   return user.planExpiresAt.getTime() <= now.getTime();
 }
+
+/**
+ * True when this account has a recorded end of paid access that is still in the
+ * FUTURE. The advance-warning side of {@link needsExpiredPlanDecision}.
+ *
+ * ⚠️ THIS IS NOT A WALL AND MUST NEVER BECOME ONE. `needsExpiredPlanDecision`
+ * answers "is this account locked out right now?" and is what routes a creator
+ * to /pricing/decide. This one answers "is this account going to be locked out?"
+ * and may only ever be used to TELL somebody something. The two are exact
+ * complements on the same column — one is `<= now`, this one is `> now` — so a
+ * single row can never satisfy both, and any caller that starts blocking on
+ * this predicate has walled a cohort early, which is the one outcome the owner
+ * ruled out (*"If they renew before the 15th they should get the warning before
+ * the 15th"*, not "lock them out before the 15th").
+ *
+ * WHY IT IS SAFE TO READ `planExpiresAt` ALONE HERE, TOO: the four writers set
+ * it from `subscription.cancel_at` and nothing else, and `cancel_at` is null on
+ * a healthy ongoing subscription (app/api/stripe/webhook/route.ts:236,
+ * lib/plan.ts:811). So a future date means an END IS SCHEDULED, never merely
+ * "this subscriber has a next billing date". A creator who buys their own plan
+ * on this screen gets `planExpiresAt: null` and stops matching.
+ *
+ * The same two carve-outs as the wall, for the same reason: an ADMIN and a
+ * coaching seat are never asked to buy a plan, so they must not be warned about
+ * losing one either.
+ *
+ * PURE: `now` is injected, nothing is read from the environment.
+ */
+export function hasPendingPlanExpiry(
+  user: PlanExpiryUser,
+  now: Date = new Date(),
+): boolean {
+  if (user.plan === "ADMIN") return false;
+  if (user.isCoachingAccount) return false;
+  if (!user.planExpiresAt) return false;
+  return user.planExpiresAt.getTime() > now.getTime();
+}

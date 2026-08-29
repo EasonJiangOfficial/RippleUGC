@@ -42,6 +42,7 @@ import {
 import {
   COMMUNITY_FUNDED_BRAND_ID,
   COMMUNITY_FUNDING_ENDS_AT,
+  hasPendingPlanExpiry,
   needsExpiredPlanDecision,
 } from "@/lib/plan-expiry";
 import { prisma } from "@/lib/prisma";
@@ -1383,13 +1384,66 @@ export async function getPlanStatus(userId: string) {
   // serve one wind-down cohort would be the wrong trade. Gated, it costs an
   // indexed existence check only for an account already being sent to the
   // paywall, after a date that has not yet arrived.
-  const communityFunded =
-    needsDecision &&
-    Date.now() >= COMMUNITY_FUNDING_ENDS_AT.getTime() &&
+  //
+  // ⛳ AND THE SAME QUESTION IS ASKED ONE STEP EARLIER TOO, for the ADVANCE
+  // WARNING (owner: *"If they renew before the 15th they should get the warning
+  // before the 15th"*). Before this, every wind-down surface fired only at
+  // `planExpiresAt <= now`, so the cohort's first notice was the lockout
+  // itself — and for the seven whose $0.00 subscriptions renew between Sept 7
+  // and Sept 14 the notice they DID get first was a renewal receipt saying they
+  // were subscribed and fine.
+  //
+  // `communityWindDownPending` is the pre-cutoff half and it is a strictly
+  // narrower read than the post-cutoff one, on purpose:
+  //   · `hasPendingPlanExpiry` (lib/plan-expiry.ts) — an end is SCHEDULED and
+  //     has not arrived. Null on a healthy ongoing subscription, because every
+  //     writer of the column sources it from `subscription.cancel_at`, so a
+  //     member who buys their own plan on /pricing/decide stops matching
+  //     immediately and is never warned about losing something they now own.
+  //   · at-or-before the cutoff — which is what separates "wound down with the
+  //     cohort" from "a normal subscriber who happens to have cancelled with a
+  //     period end months out". Their date is written AT the constant.
+  // It also inherits the ADMIN and coaching-account carve-outs from the wall,
+  // so the two accounts that are never asked to buy a plan are never warned
+  // about losing one either.
+  const communityWindDownPending =
+    Date.now() < COMMUNITY_FUNDING_ENDS_AT.getTime() &&
+    hasPendingPlanExpiry({
+      planExpiresAt: user.planExpiresAt,
+      plan: user.plan,
+      isCoachingAccount: user.isCoachingAccount,
+    }) &&
+    // Non-null by the guard above; `?? 0` only keeps the compiler happy.
+    (user.planExpiresAt?.getTime() ?? 0) <= COMMUNITY_FUNDING_ENDS_AT.getTime();
+
+  // ⛳ ONE membership read serves both states, and it is still gated: it costs
+  // an indexed existence check only for an account that is either already at
+  // the paywall or already carries a scheduled end. Everybody else pays
+  // nothing on this very hot endpoint, exactly as before.
+  const communityWindDownMember =
+    (communityWindDownPending ||
+      (needsDecision && Date.now() >= COMMUNITY_FUNDING_ENDS_AT.getTime())) &&
     (await prisma.brandMembership.count({
       where: { creatorId: userId, brandId: COMMUNITY_FUNDED_BRAND_ID },
       take: 1,
     })) > 0;
+
+  const communityFunded = communityWindDownMember && !communityWindDownPending;
+
+  /**
+   * The cutoff, as an ISO string, for a cohort member who has NOT reached it
+   * yet. Non-null is the whole advance-warning signal: the shell banner
+   * (components/CommunityFundingBanner.tsx) mounts on it and /pricing/decide
+   * switches to the future-tense copy on it.
+   *
+   * ⚠️ IT IS NEVER NON-NULL AT THE SAME TIME AS `communityFunded`, and it never
+   * walls anybody. `needsDecision` is untouched by this block — reaching
+   * /pricing/decide early is voluntary, being sent there is what happens at the
+   * cutoff.
+   */
+  const communityFundingEndsAt = communityWindDownPending && communityWindDownMember
+    ? COMMUNITY_FUNDING_ENDS_AT.toISOString()
+    : null;
 
   // ⚠️ NEW 2026-08-14 — THE SINGLE SOURCE OF TRUTH FOR CLIENT-SIDE PRO/MAX
   // FEATURE GATES. `isPro`/`isMax` below are TIER-membership booleans and
@@ -1494,6 +1548,9 @@ export async function getPlanStatus(userId: string) {
     // /pricing/decide reads it to pick the honest headline. Deleted with
     // COMMUNITY_FUNDED_BRAND_ID (lib/plan-expiry.ts).
     communityFunded,
+    // ISO cutoff for a Creator Catalyst member who has not reached it yet, and
+    // null for everybody else. The ADVANCE warning; never a wall.
+    communityFundingEndsAt,
     // Forced downgrade reconcile gate (campaigns over the new cap). The client
     // ReconcileGate blocks the app and routes to /reconcile when this is true.
     needsReconcile,
@@ -1617,6 +1674,8 @@ export function impersonationViewPlanStatus() {
     // Shape parity with getPlanStatus. An impersonation view is never walled,
     // so it is never a wind-down cohort either.
     communityFunded: false,
+    // Shape parity. An impersonation view is never warned either.
+    communityFundingEndsAt: null,
     // A read-only impersonation view (MAX, unlimited-ish) is never reconcile-gated.
     needsReconcile: false,
     // Signals to consumers that this status is a read-only impersonation grant,
