@@ -61,6 +61,7 @@ import { uploadLessonFile } from "@/lib/upload/lesson-upload";
 import { isUploadCancelled } from "@/lib/upload/multipart-upload";
 import type { CourseKind } from "@/lib/community/course-kind";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { RESOURCE_ERROR, useResource } from "@/lib/hooks/useResource";
 
 const BUILDER_COPY = {
   COURSE: {
@@ -290,8 +291,6 @@ export default function CourseBuilderPage({
     kind === "RECORDED_CALLS"
       ? "/api/community/courses?kind=RECORDED_CALLS"
       : "/api/community/courses";
-  const [courses, setCourses] = useState<Course[]>([]);
-  const [loading, setLoading] = useState(true);
   const [newCourse, setNewCourse] = useState("");
   // Hoisted ONE level above every lesson row (mirrors the roadmap builder's
   // `resourceCatalog` prop-threading, app/community/roadmap/page.tsx) — each
@@ -300,19 +299,19 @@ export default function CourseBuilderPage({
   // real course). Fetched once here and threaded down instead.
   const { resources: resourceCatalog } = useOrgResourceCatalog();
 
-  const reload = useCallback(async () => {
-    try {
-      const data = await api(listUrl, "GET");
-      setCourses(data.courses ?? []);
-    } catch {
-      /* surfaced inline by individual actions */
-    } finally {
-      setLoading(false);
-    }
+  // ⚠️ THIS LOADER MUST THROW. It used to swallow the failure and leave
+  // `courses` at `[]`, so a 500 or an expired session rendered an EMPTY
+  // library above a live "Add course" box — identical to a leader who has
+  // never made one, and an invitation to re-create twelve courses that
+  // already exist. `api()` throws on a non-2xx; the three states now come
+  // from useResource (lib/hooks/useResource.ts).
+  const loadCourses = useCallback(async (): Promise<Course[]> => {
+    const data = await api(listUrl, "GET");
+    return (data.courses ?? []) as Course[];
   }, [listUrl]);
-  useEffect(() => {
-    void reload();
-  }, [reload]);
+
+  const { status, data, error, reload } = useResource(loadCourses);
+  const courses = data ?? [];
 
   async function createCourse() {
     if (!newCourse.trim()) return;
@@ -324,10 +323,39 @@ export default function CourseBuilderPage({
     void reload();
   }
 
-  if (loading) {
+  if (status === "loading") {
     return (
       <div className="flex min-h-[40vh] items-center justify-center">
         <RippleLoader variant="inline" />
+      </div>
+    );
+  }
+
+  // The "Add" box is deliberately NOT rendered here. A create control above an
+  // empty list is exactly what says "you have nothing" — the one thing we
+  // cannot claim when the read failed.
+  if (status === "error") {
+    return (
+      <div className="mx-auto max-w-4xl px-5 py-8">
+        <header className="mb-6 flex items-center gap-2">
+          <Icon className="h-6 w-6 text-themed-dim" />
+          <h1 className="text-heading-3 text-themed">{copy.title}</h1>
+        </header>
+        <div className="rounded-xl surface-card p-6 text-center">
+          <p className="text-sm font-medium text-themed">
+            We couldn&apos;t load this list
+          </p>
+          <p className="mx-auto mt-1.5 max-w-md text-sm text-themed-muted">
+            {error ?? RESOURCE_ERROR} Nothing has been deleted — this page just
+            could not read it.
+          </p>
+          <button
+            onClick={() => void reload()}
+            className="mt-4 inline-flex items-center rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)]"
+          >
+            Try again
+          </button>
+        </div>
       </div>
     );
   }

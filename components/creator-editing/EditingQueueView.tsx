@@ -67,6 +67,7 @@ import {
 import { EditingJobsList } from "@/components/editing/EditingJobsList";
 import type { EditingJobRow } from "@/lib/editing/jobs-list";
 import { useImpersonationStatus } from "@/lib/community/use-impersonation";
+import { RESOURCE_ERROR, useResource } from "@/lib/hooks/useResource";
 
 interface QueuePayload {
   readonly visible: boolean;
@@ -76,14 +77,6 @@ interface QueuePayload {
   readonly orgs: ReadonlyArray<{ readonly id: string; readonly name: string }>;
   readonly rows: readonly EditingQueueRow[];
 }
-
-const EMPTY: QueuePayload = {
-  visible: true,
-  editorName: null,
-  hasAssignedEditor: false,
-  orgs: [],
-  rows: [],
-};
 
 /**
  * Same cadence as the planner (`PostPlannerTable` 15s). Without a live
@@ -653,21 +646,25 @@ function SubmitPanel({
 
 export function EditingQueueView() {
   const { impersonating } = useImpersonationStatus();
-  const [data, setData] = useState<QueuePayload>(EMPTY);
-  const [loaded, setLoaded] = useState(false);
 
-  const load = useCallback(async () => {
-    try {
-      const res = await fetch("/api/creator/editing-queue");
-      if (res.ok) setData((await res.json()) as QueuePayload);
-    } finally {
-      setLoaded(true);
+  // ⚠️ THIS LOADER MUST THROW ON A NON-2xx, and that is the whole fix here.
+  // It used to be `if (res.ok) setData(...)` with a `finally { setLoaded(true) }`
+  // and no error branch, so a 500 or an expired session rendered the SAME page
+  // as an empty queue: "Nothing is with your editor right now" / "You do not
+  // have an editor" to a creator with live jobs and an assigned editor — and,
+  // because the send panel hangs off `hasAssignedEditor`, no way to submit
+  // either. See lib/hooks/useResource.ts.
+  const loadQueue = useCallback(async (): Promise<QueuePayload> => {
+    const res = await fetch("/api/creator/editing-queue");
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(body.error ?? `Request failed (${res.status})`);
     }
+    return (await res.json()) as QueuePayload;
   }, []);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const { status, data: payload, error, reload } = useResource(loadQueue);
+  const load = reload;
 
   useEffect(() => {
     const tick = () => {
@@ -685,7 +682,7 @@ export function EditingQueueView() {
     };
   }, [load]);
 
-  if (!loaded) {
+  if (status === "loading") {
     return (
       <div className="flex items-center justify-center py-24">
         <RippleLoader label="Loading" />
@@ -693,6 +690,34 @@ export function EditingQueueView() {
     );
   }
 
+  if (status === "error" || !payload) {
+    return (
+      <div className="mx-auto w-full max-w-7xl" data-testid="editing-page">
+        <h1 className="text-heading-3 text-themed">Editing</h1>
+        <section
+          data-testid="editing-load-error"
+          className="mt-8 rounded-xl border border-themed bg-[var(--surface)] p-8 text-center"
+        >
+          <h2 className="text-body-sm font-medium text-themed">
+            We couldn&apos;t load your editing queue
+          </h2>
+          <p className="mx-auto mt-2 max-w-md text-caption leading-relaxed text-themed-muted">
+            {error ?? RESOURCE_ERROR} Nothing has been lost — any job already
+            with your editor is still there.
+          </p>
+          <Button
+            variant="secondary"
+            className="mt-4"
+            onClick={() => void reload()}
+          >
+            Try again
+          </Button>
+        </section>
+      </div>
+    );
+  }
+
+  const data = payload;
   const { rows, editorName } = data;
   const who = editorName ?? "your editor";
   // The landing view is no longer a tab that can be empty while the work sits
