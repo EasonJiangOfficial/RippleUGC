@@ -92,6 +92,10 @@ import {
 import { getPortfolioSettings } from "@/lib/portfolio/settings";
 import { buildClaudeChildEnv } from "@/lib/claude/child-env";
 import {
+  buildUntrustedBuildEnv,
+  pinSiteManifest,
+} from "@/lib/portfolio/untrusted-build";
+import {
   createCliHeartbeat,
   formatTimeoutShort,
   resolveCliTimeoutMs,
@@ -411,11 +415,20 @@ function collectStaticFiles(rootDir: string): StaticFile[] {
   // Threat model and TOCTOU scope:
   //
   // The worker invokes `npm install --ignore-scripts` and `npm run build`
-  // on LLM-generated dist/. `--ignore-scripts` prevents lifecycle hooks
-  // from running with worker secrets, so the LLM cannot ship a malicious
-  // postinstall script. The Astro build itself is a single short-lived
-  // process — by the time `collectStaticFiles` runs, that process has
-  // EXITED. There is no concurrent attacker process in our threat model.
+  // on LLM-generated dist/. `--ignore-scripts` covers ONLY install
+  // lifecycle hooks — an earlier version of this comment stopped there
+  // and concluded "the LLM cannot ship a malicious postinstall script",
+  // which was true and beside the point: `npm run build` reads
+  // `scripts.build` out of the same LLM-authored package.json. The two
+  // real guards are now `pinSiteManifest` (npm can only run the
+  // scaffold's scripts and resolve the scaffold's lockfile) and
+  // `buildUntrustedBuildEnv` (the npm steps inherit an allowlist env, not
+  // the worker's secrets) — see lib/portfolio/untrusted-build.ts. Astro
+  // still executes model-authored JS at build time by design; what it
+  // cannot do is read DATABASE_URL. The Astro build itself is a single
+  // short-lived process — by the time `collectStaticFiles` runs, that
+  // process has EXITED. There is no concurrent attacker process in our
+  // threat model.
   //
   // We DO still defend against passive attacker-content (a symlink left
   // in dist/ pointing outside) and the narrow TOCTOU window of an LLM
@@ -668,6 +681,13 @@ async function downloadTo(
  *
  * Replaces the old spawnSync-based runIn: that version's output was only
  * available after the process finished, and the tail was truncated to 2 KB.
+ *
+ * ⚠️ EVERY caller of this function runs a command against LLM-authored
+ * output, so the child env is ALWAYS the untrusted-build allowlist — it is
+ * not a parameter. If you ever need a child here that legitimately wants
+ * a worker secret, give it its own spawn helper with its own commented
+ * allowance; do NOT add an `env` argument to this one. See
+ * lib/portfolio/untrusted-build.ts.
  */
 async function runInStream(
   command: string,
@@ -688,7 +708,12 @@ async function runInStream(
     // they hit a system OOM — burning Railway minutes.
     const child = spawn(command, args, {
       cwd,
-      env: { ...process.env },
+      // NOT `{ ...process.env }`. `npm run build` executes a script and a
+      // dependency graph and `.astro` frontmatter that all originate in
+      // an unauthenticated public form submission. An allowlist env means
+      // that code cannot read DATABASE_URL, the shared-bucket AWS keys,
+      // VERCEL_TOKEN, or CLAUDE_CODE_OAUTH_TOKEN.
+      env: buildUntrustedBuildEnv(process.env),
       detached: true,
     });
 
@@ -1501,9 +1526,31 @@ async function generatePortfolio(
       `workdir root cleanup: ${cleanResult.removed.length} removed, ${cleanResult.preserved.length} preserved`,
     );
 
-    // `--ignore-scripts`: the generated `out/package.json` is LLM-authored
-    // from untrusted public input — never let dependency install hooks
-    // (preinstall/postinstall) run with the worker's production secrets.
+    // Pin the dependency manifest before npm reads ANY of it.
+    //
+    // `out/package.json`, `out/package-lock.json`, `out/.npmrc` and
+    // `out/node_modules/` are all LLM-authored from untrusted public
+    // input, and `npm run build` runs `scripts.build` out of that
+    // package.json with no validation whatsoever. Restoring the manifest
+    // from `portfolio-scaffold/` means npm can only execute the
+    // scaffold's scripts and resolve the scaffold's locked tree. This
+    // enforces SKILL.md rule 8 ("No new heavy dependencies"), so it takes
+    // away nothing the skill was promised.
+    logger.phase("pinning generated site manifest to the scaffold");
+    const pinResult = pinSiteManifest({
+      scaffoldDir: SCAFFOLD_DIR,
+      siteDir,
+      briefHash,
+    });
+    logger.info(
+      `manifest pin: pinned [${pinResult.pinned.join(", ")}], ` +
+        `removed [${pinResult.removed.join(", ")}]`,
+    );
+
+    // `--ignore-scripts`: belt-and-braces on top of the manifest pin —
+    // the scaffold declares no install hooks, so this only matters if a
+    // dependency does. It was NEVER sufficient on its own: it covers
+    // install lifecycle hooks and says nothing about `npm run build`.
     logger.phase("npm install (generated site)");
     await runInStream(
       "npm",
