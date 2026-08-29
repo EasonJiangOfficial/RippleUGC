@@ -1,20 +1,30 @@
 /**
- * Guild/workspace scoping for a caller-supplied channel id — ONE predicate.
+ * ONE predicate: "is this channel id one the brand's OWN connected
+ * guild/workspace can post to?"
  *
- * Every messaging write that persists a raw channel id must answer the same
- * question: is this id actually a channel of THIS connection's own workspace?
- * The Discord bot token is app-wide (`DISCORD_BOT_TOKEN`, see
- * app/api/oauth/discord/callback/route.ts), so a send succeeds against ANY
- * guild the bot has joined. Without this check an org can point its own
- * creators' approval cards — signed raw-video links plus working
- * Approve/Reject buttons — at a channel in someone else's server.
+ * Why it has to exist. The Discord bot token stored on every CampaignMessaging
+ * row is the SAME static process.env.DISCORD_BOT_TOKEN (lib/messaging/connect.ts)
+ * — one bot that is a member of every customer's guild and of the Ripple
+ * community server. So any route that persists a caller-supplied channel
+ * snowflake and later sends to it with that token is a cross-tenant write
+ * primitive: scoping the ROW to the brand is not enough, because the row's
+ * token is not scoped to the brand at all. The CHANNEL must be checked too.
+ * Without it an org can point another tenant's server at its own creators'
+ * approval cards — signed raw-video links plus working Approve/Reject buttons.
  *
  * The check was written inline in several sibling routes
  * (discord/alert-routing, discord/trending-feed, discord/manual,
- * lib/alerts/discord-ping). This is that same check, hoisted so a new write
- * path reuses it instead of growing a fifth slightly-different copy.
+ * discord/wins-channel, lib/alerts/discord-ping). This is that same check,
+ * hoisted so a new write path reuses it instead of growing yet another
+ * slightly-different copy. Callers: the per-creator channel mapping PUT
+ * (app/api/brand/messaging/[platform]/channels) and the shared feedback
+ * channel PUT (.../feedback-channel).
  *
- * Fail-closed: an unreadable credential, a half-finished connection or an
+ * Slack is checked with the same predicate even though its token is per-
+ * workspace: the list this validates against is exactly the list
+ * /available-channels offers the picker, so a legitimate pick always passes.
+ *
+ * Fails CLOSED: an unreadable credential, a half-finished connection or an
  * unreachable API is a rejection, never a pass.
  */
 import { decrypt } from "@/lib/encrypt";
@@ -23,7 +33,7 @@ import * as slack from "@/lib/messaging/slack";
 
 export type MessagingPlatform = "DISCORD" | "SLACK";
 
-/** The CampaignMessaging columns the guard reads. */
+/** The CampaignMessaging columns the guard reads (select these alongside `id`). */
 export interface WorkspaceChannelScope {
   readonly guildId?: string | null;
   readonly botAccessToken?: string | null;
@@ -39,11 +49,14 @@ export interface ChannelScopeViolation {
 /**
  * `null` when `channelId` is a bot-visible channel in this connection's own
  * guild/workspace; a {@link ChannelScopeViolation} to answer with otherwise.
+ *
+ * @param logTag route name used for the server-side error log.
  */
 export async function findChannelScopeViolation(
   platform: MessagingPlatform,
   connection: WorkspaceChannelScope,
   channelId: string,
+  logTag = "messaging/channel-guard",
 ): Promise<ChannelScopeViolation | null> {
   let visible: readonly { id: string }[];
   try {
@@ -70,10 +83,7 @@ export async function findChannelScopeViolation(
       visible = await slack.fetchChannels(decrypt(connection.slackBotToken));
     }
   } catch (err) {
-    console.error(
-      `[messaging/channel-guard] ${platform} channel validation failed:`,
-      err,
-    );
+    console.error(`[${logTag}] ${platform} channel validation failed:`, err);
     return {
       status: 502,
       error: `Could not reach ${platform} to verify the channel — try again`,

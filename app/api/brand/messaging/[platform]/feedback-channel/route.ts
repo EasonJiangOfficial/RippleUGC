@@ -15,11 +15,19 @@
  * (requireBrandSession). A creator gets 403. The connection is resolved via
  * the brand's OWN master campaign — request data can never pick the target
  * brand or another brand's connection.
+ *
+ * ⚠️ Scoping the ROW to the brand is NOT enough on Discord: the row's
+ * botAccessToken is the SAME static shared bot that sits in every customer's
+ * guild, so a caller-supplied snowflake from a FOREIGN guild would still be
+ * deliverable — the shared bot posting attacker-authored text into another
+ * tenant's server. So the CHANNEL is validated too, via the one shared
+ * predicate (lib/messaging/channel-guard.ts), before it is ever persisted.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { routeHandler } from "@/lib/api/json-boundary";
+import { findChannelScopeViolation } from "@/lib/messaging/channel-guard";
 import {
   isSoftwareFeatureEligible,
   EFFECTIVE_PLAN_SELECT,
@@ -78,11 +86,21 @@ async function requireSoftwareFeatureBrand(brandId: string): Promise<NextRespons
   return null;
 }
 
-/** Resolve the brand's connection for a platform (id + current value). */
+/**
+ * Resolve the brand's connection for a platform (id + current value + the
+ * bot credentials the channel guard needs to list this workspace's channels).
+ */
 async function resolveConnection(brandId: string, platform: Platform) {
   return prisma.campaignMessaging.findFirst({
     where: { platform, campaign: { brandId, userId: brandId } },
-    select: { id: true, feedbackChannelId: true, feedbackChannelName: true },
+    select: {
+      id: true,
+      feedbackChannelId: true,
+      feedbackChannelName: true,
+      guildId: true,
+      botAccessToken: true,
+      slackBotToken: true,
+    },
   });
 }
 
@@ -171,6 +189,26 @@ async function putHandler(
       { error: `No ${platform} workspace connected` },
       { status: 404 },
     );
+  }
+
+  // Cross-tenant write guard: a channel id is caller-supplied, and on Discord
+  // the sending token is the SHARED bot, so a snowflake from ANY guild the bot
+  // is in would otherwise be persisted and later posted to. Require the channel
+  // to be one this connection's own bot can see. Fails closed (400 unknown /
+  // not connected, 502 unverifiable) — never persist an unverified channel.
+  if (channelId !== null) {
+    const violation = await findChannelScopeViolation(
+      platform,
+      connection,
+      channelId,
+      "brand/messaging/[platform]/feedback-channel",
+    );
+    if (violation) {
+      return NextResponse.json(
+        { error: violation.error },
+        { status: violation.status },
+      );
+    }
   }
 
   await prisma.campaignMessaging.update({
