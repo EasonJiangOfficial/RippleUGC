@@ -1086,10 +1086,16 @@ describe("the editor role and the editor category", () => {
     expect(restMock.addGuildMemberRole).not.toHaveBeenCalled();
   });
 
-  it("a FAILED role grant does not cost the editor their channels", async () => {
+  it("a FAILED role grant does not cost the editor their channel", async () => {
     // The realistic failure: the bot's role sits below the editor role, so
     // Discord answers 403 forever. That is an operator problem and must not
-    // deny somebody the support channel they came for.
+    // deny somebody the channel they came for.
+    //
+    // ⚠️ THE COUNT MOVED FROM 2 TO 1 ON 2026-08-28, THE PROPERTY DID NOT. An
+    // editor is now provisioned with the editing channel ONLY (owner: *"why did
+    // it create a support one and editing one, it shouldve just created the
+    // editing one"*). What this test is about — a failed role write never costs
+    // somebody their room — is asserted exactly as hard against the new plan.
     restMock.addGuildMemberRole.mockResolvedValue({
       ok: false,
       failure: { kind: "forbidden", message: "Missing Permissions" },
@@ -1098,7 +1104,92 @@ describe("the editor role and the editor category", () => {
     const out = await provisionMemberChannels(configured(), member(ALICE), NOW, editors());
 
     expect(out).toMatchObject({ status: "created", editorRoleGranted: false });
-    expect(restMock.createGuildChannel).toHaveBeenCalledTimes(2);
+    expect(restMock.createGuildChannel).toHaveBeenCalledTimes(1);
+    expect(restMock.createGuildChannel.mock.calls[0][2].name).toMatch(/^editing-/);
+  });
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // ⚠️ ONE CHANNEL FOR AN EDITOR — owner, 2026-08-28, verbatim: *"why did it
+  // create a support one and editing one, it shouldve just created the editing
+  // one"* / *"the request shoudlve been put in the edintg one, it shouldnt of
+  // created a support one"*.
+  //
+  // A creator's two rooms answer two different questions and both stay: the
+  // support chat is theirs with the Ripple team, the editing chat is theirs
+  // with their editor. A Ripple editor IS the Ripple team, so a staff-support
+  // room is a room with themselves.
+  // ═════════════════════════════════════════════════════════════════════════
+  describe("a Ripple editor gets ONE channel, a creator still gets two", () => {
+    it("creates the EDITING channel only — no support channel at all", async () => {
+      const out = await provisionMemberChannels(configured(), member(ALICE), NOW, editors());
+
+      expect(out).toMatchObject({ status: "created" });
+      expect(restMock.createGuildChannel).toHaveBeenCalledTimes(1);
+
+      const names = restMock.createGuildChannel.mock.calls.map((c) => c[2].name);
+      expect(names).toHaveLength(1);
+      expect(names[0]).toMatch(/^editing-/);
+      expect(names.some((n: string) => n.startsWith("support-"))).toBe(false);
+
+      // And the row proves it: the support column is never written.
+      const row = (store.rows as Row[])[0];
+      expect(row.editingChannelId).toBeTruthy();
+      expect(row.supportChannelId).toBeNull();
+      expect(row.provisionedAt).toEqual(NOW);
+    });
+
+    it("⛔ reads as DONE on the next tick and is never re-processed", async () => {
+      // ⚠️ THE TRAP THIS EXISTS TO STOP. The done-check used to be a hard-coded
+      // `supportChannelId && editingChannelId`, which can NEVER be true for an
+      // editor — so every editor would fall through to the plan on every
+      // ten-minute tick forever, spending provisioning budget and re-running
+      // role writes to change nothing. `isProvisionComplete` reads the same
+      // plan that decides what gets created.
+      await provisionMemberChannels(configured(), member(ALICE), NOW, editors());
+      const row = (store.rows as Row[])[0];
+      expect(row.supportChannelId).toBeNull();
+
+      restMock.createGuildChannel.mockClear();
+      const again = await provisionMemberChannels(configured(), member(ALICE), NOW, editors());
+
+      expect(again).toMatchObject({ status: "already" });
+      expect(restMock.createGuildChannel).not.toHaveBeenCalled();
+      // Still exactly one row, and still no support channel — a second tick
+      // must not quietly back-fill the room the ruling removed.
+      expect(store.rows).toHaveLength(1);
+      expect((store.rows as Row[])[0].supportChannelId).toBeNull();
+    });
+
+    it("a CREATOR still gets BOTH — the ruling is about editors only", async () => {
+      const out = await provisionMemberChannels(configured(), member(BOB), NOW, editors());
+
+      expect(out).toMatchObject({ status: "created" });
+      expect(restMock.createGuildChannel).toHaveBeenCalledTimes(2);
+      const names = restMock.createGuildChannel.mock.calls.map((c) => c[2].name);
+      expect(names[0]).toMatch(/^support-/);
+      expect(names[1]).toMatch(/^editing-/);
+
+      const row = (store.rows as Row[])[0];
+      expect(row.supportChannelId).toBeTruthy();
+      expect(row.editingChannelId).toBeTruthy();
+    });
+
+    it("an editor provisioned BEFORE the ruling keeps the support channel they have", async () => {
+      // ⛔ NOTHING IS DELETED. Removing live Discord channels is destructive and
+      // out of scope; this change only stops NEW ones being created. Such a row
+      // must also read as DONE rather than being re-processed forever.
+      await provisionMemberChannels(configured(), member(ALICE), NOW, new Map());
+      const legacy = (store.rows as Row[])[0];
+      expect(legacy.supportChannelId).toBeTruthy();
+      expect(legacy.editingChannelId).toBeTruthy();
+
+      restMock.createGuildChannel.mockClear();
+      const again = await provisionMemberChannels(configured(), member(ALICE), NOW, editors());
+
+      expect(again).toMatchObject({ status: "already" });
+      expect(restMock.createGuildChannel).not.toHaveBeenCalled();
+      expect((store.rows as Row[])[0].supportChannelId).toBe(legacy.supportChannelId);
+    });
   });
 
   it("the SWEEP loads the editor set once and reports how many were granted", async () => {

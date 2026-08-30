@@ -13,13 +13,14 @@
  *   1. upsert the row  — the unique index makes this the atomic CLAIM. Two
  *      concurrent attempts cannot both create a row.
  *   2. if supportChannelId is set, SKIP creating a support channel. Same for
- *      editing.
+ *      editing. WHICH of the two the member is owed at all is `channelPlanFor`
+ *      — a creator is owed both, a Ripple editor only the editing one.
  *   3. create a channel, then persist its id IMMEDIATELY — one write per
  *      channel, not one write at the end. A crash between the two creations
  *      resumes on the next tick and creates only the missing one.
  *
  * So a rejoin, a duplicate event, a retry, a redeploy mid-run, and two worker
- * replicas all converge on exactly one pair. The property is enforced by a
+ * replicas all converge on exactly one set (a creator's pair, an editor's one). The property is enforced by a
  * database constraint plus a read-before-create, not by hoping the event
  * arrives once.
  *
@@ -293,6 +294,56 @@ interface ProvisionRow {
   provisionedAt: Date | null;
   failedAttempts: number;
   lastError: string | null;
+}
+
+/** One step of the plan: the kind of channel and the column that holds its id. */
+export interface ProvisionChannelStep {
+  readonly kind: ProvisionedChannelKind;
+  readonly field: "supportChannelId" | "editingChannelId";
+}
+
+/**
+ * ⛳ HOW MANY CHANNELS DOES THIS MEMBER GET — ONE, OR TWO?
+ *
+ * ═══ A RIPPLE EDITOR GETS ONE. A CREATOR STILL GETS BOTH ═══════════════════
+ * Owner, 2026-08-28, verbatim: *"why did it create a support one and editing
+ * one, it shouldve just created the editing one"*.
+ *
+ * A creator's two rooms answer two different questions and both are needed: the
+ * SUPPORT chat is theirs with the Ripple team (account, billing, payouts) and
+ * the EDITING chat is theirs with their editor. A Ripple editor is STAFF — the
+ * people on the other end of a support chat are their own colleagues — so a
+ * second room adds nothing to talk about and everything to ignore. Their
+ * editing channel is their one room with the admins, and it is where their
+ * money notices land (`resolveUserMoneyChannel`, ./user-channel.ts).
+ *
+ * ⚠️ THE DONE-CONDITION IS DERIVED FROM THIS, NEVER RESTATED. See
+ * {@link isProvisionComplete}: a hard-coded "both columns set" test can never
+ * be true for an editor, which re-provisions every editor on every tick,
+ * forever. Adding a kind here must not need an edit anywhere else.
+ *
+ * ⛔ NOTHING IS DELETED. An editor provisioned before this ruling keeps the
+ * stray support channel they already have — this stops NEW ones being created.
+ * Removing live channels is a hand operation the owner owns.
+ */
+export function channelPlanFor(isEditor: boolean): readonly ProvisionChannelStep[] {
+  const editing = { kind: "editing", field: "editingChannelId" } as const;
+  return isEditor
+    ? [editing]
+    : [{ kind: "support", field: "supportChannelId" } as const, editing];
+}
+
+/**
+ * Has this member got every channel their plan calls for?
+ *
+ * Derived from {@link channelPlanFor} on purpose — see the ⚠️ there. Exported
+ * so the creator-facing gate and the tests read the SAME rule as the sweep.
+ */
+export function isProvisionComplete(
+  row: Pick<ProvisionRow, "supportChannelId" | "editingChannelId">,
+  isEditor: boolean,
+): boolean {
+  return channelPlanFor(isEditor).every((step) => Boolean(row[step.field]));
 }
 
 /**
@@ -652,7 +703,17 @@ export async function provisionMemberChannels(
   }
 
   // ── 2. Already done? Nothing to do — this is the rejoin / duplicate path.
-  if (row.supportChannelId && row.editingChannelId) {
+  //
+  // ⚠️ "DONE" IS NOT THE SAME SHAPE FOR BOTH AUDIENCES, AND IT MOVED WITH THE
+  // PLAN BELOW (owner, 2026-08-28: *"why did it create a support one and
+  // editing one, it shouldve just created the editing one"*). A Ripple editor
+  // is provisioned with ONE channel, so a `supportChannelId && editingChannelId`
+  // test would NEVER be true for them: every editor would fall through to the
+  // plan on every ten-minute tick forever, spending provisioning budget and
+  // re-running the role reconcile to change nothing. The done-condition has to
+  // be read against the same plan that decides what gets created — see
+  // `channelPlanFor`.
+  if (isProvisionComplete(row, isEditor)) {
     if (!row.provisionedAt) {
       await prisma.discordMemberProvision.update({
         where: { id: row.id },
@@ -709,11 +770,7 @@ export async function provisionMemberChannels(
   // both categories would let an unrelated support-side problem hold its
   // missing channel hostage forever. "Refuse both or create both" still holds
   // for a fresh row, where both kinds are missing and both are checked.
-  const plan: Array<{ kind: ProvisionedChannelKind; field: "supportChannelId" | "editingChannelId" }> = [
-    { kind: "support", field: "supportChannelId" },
-    { kind: "editing", field: "editingChannelId" },
-  ];
-  const needed = plan.filter((step) => !row[step.field]);
+  const needed = channelPlanFor(isEditor).filter((step) => !row[step.field]);
 
   const missingCategory = needed.find(
     (step) => resolveChannelCategoryIds(config, step.kind, isEditor).length === 0,

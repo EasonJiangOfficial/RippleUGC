@@ -138,9 +138,17 @@ export function buildEditorChannelWithdrawalNudge(input: {
   amountCredits: string;
   requestId: string;
 }): string {
+  // ⛔ NO `/paid`, AND NOT BECAUSE IT IS UNTIDY. Owner, 2026-08-28: *"dont
+  // incoude the instruction to use the slash paid command"*. `/paid` is
+  // owner-only (lib/discord/commands/paid.ts refuses anybody else), so telling
+  // the EDITOR to run it instructs them to do something they will be refused —
+  // in the one room where they are waiting to be paid. The editor's half of
+  // this exchange says what happened and what happens next; the owner's half
+  // (lib/discord/owner-alert.ts) carries the payout details and lands in the
+  // owner's own room.
   return (
     `**Withdrawal request**: $${input.amountCredits}.\n` +
-    "Run `/paid` in this channel to settle it.\n" +
+    "It is with the Ripple team. You will get a message here once it has been sent.\n" +
     `Request: \`${input.requestId.replace(/[^A-Za-z0-9_-]/g, "")}\``
   );
 }
@@ -186,14 +194,41 @@ export async function notifyOwnerOfWithdrawalRequest(
   // (see lib/discord/owner-alert.ts) and never blocks the email: they are
   // independent paths to the same owner, and one being misconfigured must not
   // cost him the other.
-  const [recipients, discord, editorChannel] = await Promise.all([
+  // ⚠️ THE EDITOR'S POST GOES FIRST, and it is not a priority ordering — the
+  // owner's ping needs its `channelId` to render the jump link that keeps
+  // `/paid` reachable (see OwnerWithdrawalAlert.editorChannelId). It NEVER
+  // throws and its outcome NEVER gates the owner ping below: a missing editor
+  // channel yields a link-less ping, not a silent withdrawal.
+  const editorChannel = await postToUserChannel(
+    input.editorUserId,
+    // ⛔ NO PII. See the header's split.
+    buildEditorChannelWithdrawalNudge({
+      amountCredits: formatCredits(input.amountCents),
+      requestId: input.requestId,
+    }),
+    // Same idempotency nonce as the owner ping: a re-send of the same request
+    // is rejected by Discord itself, not merely unlikely.
+    input.requestId,
+  );
+
+  const [recipients, discord] = await Promise.all([
     adminRecipients().catch(() => [] as string[]),
     pingOwnerAboutWithdrawal({
       requestId: input.requestId,
-      // Owner, 2026-08-26: the ping lands in the editor's OWN provisioned
-      // channel unless DISCORD_OWNER_ALERT_CHANNEL_ID overrides it, so the
-      // destination is resolved from this id.
-      editorUserId: input.editorUserId,
+      // The room where `/paid` works — a LINK, never this ping's destination.
+      editorChannelId: editorChannel.sent ? editorChannel.channelId : null,
+      // ⚠️ NO `editorUserId` — and that absence is the fix, not an omission.
+      // Under the 2026-08-26 ruling this ping resolved its destination FROM
+      // THE EDITOR and landed in the EDITOR'S room, so an editor read "you owe
+      // $10.00" about their own money request, next to their own PayPal
+      // address and instructions for settling it. Owner, 2026-08-28, on a
+      // screenshot of exactly that. The destination is now the OWNER'S room
+      // (or DISCORD_OWNER_ALERT_CHANNEL_ID) and is resolved inside
+      // `pingOwnerAboutWithdrawal`, so this caller cannot aim it at anybody
+      // else — see that file's header for the full supersession.
+      //
+      // The editor's half is `buildEditorChannelWithdrawalNudge` below, which
+      // carries NO PayPal address and no settle instructions.
       editorName: input.editorName,
       editorEmail: input.editorEmail,
       paypalEmail,
@@ -202,18 +237,6 @@ export async function notifyOwnerOfWithdrawalRequest(
       amountCents: input.amountCents,
       amountCredits: formatCredits(input.amountCents),
     }),
-    // ⛔ NO PII. See the header's split. Never throws; a missing channel is a
-    // reported skip, never a failed withdrawal.
-    postToUserChannel(
-      input.editorUserId,
-      buildEditorChannelWithdrawalNudge({
-        amountCredits: formatCredits(input.amountCents),
-        requestId: input.requestId,
-      }),
-      // Same idempotency nonce as the owner ping: a re-send of the same request
-      // is rejected by Discord itself, not merely unlikely.
-      input.requestId,
-    ),
   ]);
   const discordOutcome = {
     ...(discord.sent

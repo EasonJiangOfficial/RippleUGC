@@ -9,43 +9,51 @@
  * The message carries an editor's REAL PayPal address. Every rule below exists
  * because of that one sentence, and none of them is a nicety:
  *
- *  1. THE DESTINATION IS THE EDITOR'S OWN ROOM, OR AN EXPLICIT OVERRIDE.
- *     Nothing else. Owner, 2026-08-26, verbatim: *"the discord channel should
- *     be the new private chanel generated when the editor connects to
- *     discord"*.
+ *  1. THE DESTINATION IS THE OWNER'S OWN ROOM, OR AN EXPLICIT OVERRIDE.
+ *     Nothing else.
  *
- *     `DISCORD_OWNER_ALERT_CHANNEL_ID` is never set on production and never
- *     will be, so this ping had never once fired. It stays supported as an
- *     OPTIONAL OVERRIDE (a deployment that does configure it keeps the old
- *     behaviour, guard and all); when it is unset the destination is resolved
- *     FROM THE EDITOR — `resolveUserSupportChannel` in ./user-channel.ts, the
- *     one and only userId→channelId answer in this codebase.
+ *     ⚠️ SUPERSEDES THE 2026-08-26 RULING (owner, verbatim: *"the discord
+ *     channel should be the new private chanel generated when the editor
+ *     connects to discord"*), under which this ping resolved FROM THE EDITOR
+ *     and landed in the EDITOR'S room. Owner, 2026-08-28, on a screenshot of
+ *     his own editor channel holding both messages: *"dont incoude the
+ *     instruction to use the slash paid command"* / *"also dont include the
+ *     instructions to mark it in the admin panel"*. The copy was the visible
+ *     half; the ROUTING was the defect under it. This message is addressed to
+ *     the owner — "you owe", a payout address, an amount to send — and an
+ *     editor reading their own money request being described as a debt they
+ *     owe is not a copy tweak away from correct. The two messages are for two
+ *     people, so they go to two rooms. The editor's half is
+ *     `buildEditorChannelWithdrawalNudge` (lib/editor/withdrawal-notify.ts).
  *
- *     ⚠️ WHY THAT IS NOT A LEAK, AND WHAT WOULD MAKE IT ONE.
+ *     `DISCORD_OWNER_ALERT_CHANNEL_ID` is never set on production, so the
+ *     default path is what runs: the OWNER'S OWN provisioned channel, found by
+ *     `DISCORD_OWNER_USER_ID` against the (guildId, discordUserId) unique index
+ *     — the owner is a member of his own guild and the sweep provisions him
+ *     like anybody else. The override stays supported, guard and all.
+ *
+ *     ⚠️ NEITHER ID SET ⇒ NO PING, never a fallback to somebody else's room.
+ *     A PayPal address has exactly one correct destination and "the nearest
+ *     room we could resolve" is not it. The owner's EMAIL carries the same
+ *     address and is unaffected, so a refused ping costs a glance at an inbox,
+ *     never a payout.
+ *
+ *     ⚠️ WHY THE OWNER'S OWN ROOM IS PRIVATE, AND WHAT WOULD MAKE IT NOT.
  *     `buildPrivateChannelOverwrites` (./channel-plan.ts) denies VIEW_CHANNEL
  *     to @everyone and allows only (a) the one member and (b)
- *     `DISCORD_COMMUNITY_STAFF_ROLE_IDS`. For a SUPPORT channel the editor role
- *     is NOT added: `staffRoleIdsForKind` returns `staffRoleIds` untouched
- *     unless `kind === "editing" && !isRippleEditor`
- *     (lib/discord/channel-plan.ts:153-163). So editor A's support channel is
- *     readable by editor A and the Ripple team, and by no other editor — the
- *     address is going to the person it belongs to.
- *     The one way an operator can break that is by putting the EDITOR (or
- *     CREATOR) role INTO `DISCORD_COMMUNITY_STAFF_ROLE_IDS`, which grants
- *     blanket read on every provisioned channel. That is exactly what
+ *     `DISCORD_COMMUNITY_STAFF_ROLE_IDS`. The one way an operator can break
+ *     that is by putting the EDITOR (or CREATOR) role INTO that list, which
+ *     grants blanket read on every provisioned channel. That is exactly what
  *     `overlappingDiscordStaffRoles()` already detects, so this module REFUSES
  *     the PII when it is non-empty rather than trusting the env file.
- *     The amount-only nudge (./user-channel.ts, called from
- *     lib/editor/withdrawal-notify.ts) is unaffected either way, and so is the
- *     owner's email — a refused ping costs a glance at an inbox, never a payout.
  *
  *  2. AN OVERRIDE CHANNEL IS CHECKED AGAINST THE ONES *WE* CREATE FOR MEMBERS.
  *     `memberVisibleReason` is NARROWED, not removed: it still refuses every
  *     provisioned member channel — SOMEBODY ELSE's room is never a destination
  *     — and it is applied to `DISCORD_OWNER_ALERT_CHANNEL_ID` exactly as
- *     before. It is not applied to the channel we resolved FROM the editor
- *     themselves, because that channel being a member channel is the whole
- *     point: it is THEIR channel, holding THEIR address. Nothing
+ *     before. It is not applied to the OWNER'S OWN channel we resolve by
+ *     `DISCORD_OWNER_USER_ID`, because that channel being a member channel is
+ *     the whole point: it is HIS room, and he is the one who has to pay. Nothing
  *     offline can read a Discord channel's permission overwrites, so "is this
  *     channel really private?" is not answerable here and this module does not
  *     pretend it is. What IS answerable — and what a fat-fingered id would most
@@ -71,10 +79,13 @@
  *   - AT DISCORD: a nonce derived from the request id is sent with
  *     `enforce_nonce`, so even a re-send with the same id is rejected by
  *     Discord rather than duplicated. ⚠️ The nonce is the request id with
- *     {@link OWNER_NONCE_SUFFIX} appended, NOT the bare request id: this ping
- *     and the amount-only nudge (./user-channel.ts) now land in the SAME
- *     channel for the same request, and Discord de-duplicates by nonce PER
- *     CHANNEL — a shared nonce would silently drop whichever arrived second.
+ *     {@link OWNER_NONCE_SUFFIX} appended, NOT the bare request id. The two
+ *     messages went to the SAME channel until 2026-08-28 and Discord
+ *     de-duplicates by nonce PER CHANNEL, so a shared nonce silently dropped
+ *     whichever arrived second. The suffix is KEPT now they are in different
+ *     rooms: it costs nothing, and the day somebody points
+ *     DISCORD_OWNER_ALERT_CHANNEL_ID back at a shared room the collision
+ *     would return silently.
  *
  * ⛔ MOVES NO MONEY. Posts a chat message. Nothing else.
  *
@@ -89,10 +100,7 @@ import {
   overlappingDiscordStaffRoles,
 } from "./community-config";
 import { postChannelMessage } from "./rest";
-import {
-  resolveUserSupportChannel,
-  type UserChannelResolveFailure,
-} from "./user-channel";
+import { type UserChannelResolveFailure } from "./user-channel";
 
 /** Discord caps a message `nonce` at 25 characters. A cuid is exactly 25. */
 const MAX_NONCE_LENGTH = 25;
@@ -122,15 +130,20 @@ export type OwnerAlertSkipReason =
   | "CHANNEL_IS_MEMBER_VISIBLE"
   /**
    * `DISCORD_COMMUNITY_STAFF_ROLE_IDS` contains the editor (or creator) role,
-   * so EVERY holder of it reads EVERY provisioned channel and this editor's
-   * room is not private to this editor. REFUSED — see rule 1.
+   * so EVERY holder of it reads EVERY provisioned channel and the owner's own
+   * room is not private to the owner. REFUSED — see rule 1.
    */
   | "EDITOR_CHANNEL_NOT_PRIVATE"
   /**
-   * No provisioned channel for this editor yet (usually the 10-minute sweep in
-   * worker/discord-member-provision.ts has not reached a brand-new editor),
-   * more than one row claims them, or the lookup itself failed. All three are
-   * reported, never thrown — the withdrawal row is already committed.
+   * Neither `DISCORD_OWNER_ALERT_CHANNEL_ID` nor a provisioned channel for
+   * `DISCORD_OWNER_USER_ID` — so there is no owner room to put a payout address
+   * in. Reported, never guessed at: see rule 1. The owner's EMAIL still carries
+   * the address, so nobody goes unpaid over it.
+   */
+  | "NO_OWNER_CHANNEL"
+  /**
+   * A channel lookup that failed rather than came back empty. Reported, never
+   * thrown — the withdrawal row is already committed.
    */
   | UserChannelResolveFailure
   /** Discord refused or was unreachable. */
@@ -144,12 +157,26 @@ export interface OwnerWithdrawalAlert {
   /** Used as the idempotency nonce AND printed, so the owner can match it up. */
   readonly requestId: string;
   /**
-   * The EDITOR's application user id — whose Discord channel this lands in when
-   * `DISCORD_OWNER_ALERT_CHANNEL_ID` is unset. Resolved through the shared
-   * `resolveUserSupportChannel`, which refuses an ambiguous answer rather than
-   * guessing a room.
+   * The editor's own provisioned channel — rendered as a `<#id>` jump link and
+   * NOTHING ELSE.
+   *
+   * ⛔ **NEVER A DESTINATION.** Routing this ping from the editor is the exact
+   * defect the header describes; this field exists because removing that
+   * routing broke something else, and putting it back would undo the fix.
+   *
+   * ═══ WHY A LINK IS NEEDED AT ALL ═══════════════════════════════════════
+   * `/paid` identifies which editor it is settling FROM THE CHANNEL IT IS RUN
+   * IN (`resolveEditorFromChannel`, lib/discord/commands/paid.ts) and takes no
+   * arguments — deliberately, so it can never fall back to "the oldest open
+   * request". While this ping landed in the editor's room, the owner could
+   * read it and settle it in one place. Now that it correctly lands in the
+   * OWNER'S room, `/paid` typed there resolves to the owner and refuses. So
+   * the ping carries a link to the room where the command works.
+   *
+   * `null` when the editor has no provisioned channel yet — the ping still
+   * sends, just without the shortcut.
    */
-  readonly editorUserId: string;
+  readonly editorChannelId: string | null;
   readonly editorName: string | null;
   readonly editorEmail: string;
   /** ⚠️ PLAINTEXT. The owner has to type it into PayPal. */
@@ -164,6 +191,18 @@ export interface OwnerWithdrawalAlert {
  * The message body. PURE and exported so a test can assert what is in it
  * without a network fake.
  *
+ * ⛔ NO "NOW GO DO X". Owner, 2026-08-28: *"also dont include the instructions
+ * to mark it in the admin panel the slash command should mark it as paid on
+ * ripple's side, so either admin panel or slash command works right"*. Both
+ * settle routes still work and neither was touched — `/paid`
+ * (lib/discord/commands/paid.ts) and the admin button
+ * (app/api/admin/editor-withdrawals) both call the ONE
+ * `settleEditorWithdrawalRequest` (lib/editor/withdrawal.ts), which updates
+ * `WHERE status = 'REQUESTED'` so the second is a no-op, not a double-settle.
+ * What came out is the INSTRUCTIONAL PROSE only: the owner does not need his
+ * own product explained to him in every ping. What stays is everything needed
+ * to actually pay somebody — who, how much, the address, the request id.
+ *
  * ⚠️ EVERY INTERPOLATED FIELD IS USER-CONTROLLED (a display name, an email an
  * editor typed). Backticks are stripped so a hostile name cannot break out of
  * the code fence and reformat the message, and `allowed_mentions` at the
@@ -175,12 +214,20 @@ export function buildOwnerWithdrawalPing(
 ): string {
   const who = safe(alert.editorName?.trim() || alert.editorEmail);
   const mention = ownerUserId ? `<@${ownerUserId}> ` : "";
+  // A bare channel MENTION, not prose telling the owner what to type. Discord
+  // renders `<#id>` as a click-through, and the owner knows their own product
+  // — see this file's "NO NOW GO DO X" note. It is here because `/paid` only
+  // works in that room; omitted entirely when there is no room to point at,
+  // rather than printing a dead reference.
+  const jump = alert.editorChannelId
+    ? `\nTheir channel: <#${alert.editorChannelId.replace(/[^0-9]/g, "")}>`
+    : "";
   return (
     `${mention}**Withdrawal request**: you owe **$${alert.amountCredits}** ` +
     `(${alert.amountCredits} credits).\n` +
     `Editor: ${who} (${safe(alert.editorEmail)})\n` +
     `PayPal: \`${safe(alert.paypalEmail)}\`\n` +
-    `Request: \`${safe(alert.requestId)}\`. Mark it paid in /admin?tab=editors once you've sent it.`
+    `Request: \`${safe(alert.requestId)}\`${jump}`
   );
 }
 
@@ -233,6 +280,34 @@ async function memberVisibleReason(channelId: string): Promise<string | null> {
 }
 
 /**
+ * The OWNER's own provisioned channel, by `DISCORD_OWNER_USER_ID`.
+ *
+ * Keyed on the `(guildId, discordUserId)` UNIQUE index, so there is no
+ * ambiguity to refuse — one row or none. Deliberately NOT
+ * `resolveUserMoneyChannel`, which answers a different question (a Ripple
+ * ACCOUNT's money room, by application user id); the owner is identified here
+ * by his Discord id, which is the only id `DISCORD_OWNER_USER_ID` carries.
+ *
+ * Prefers the support channel and falls back to the editing one, because the
+ * owner's own account is also a Ripple editor seat on this deployment and an
+ * editor is provisioned with the editing channel ONLY (`channelPlanFor`,
+ * ./provisioning.ts). NEVER THROWS: a failed lookup is no channel.
+ */
+async function resolveOwnerChannel(guildId: string): Promise<string | null> {
+  const ownerDiscordUserId = discordOwnerUserId();
+  if (!ownerDiscordUserId) return null;
+  try {
+    const row = (await prisma.discordMemberProvision.findUnique({
+      where: { guildId_discordUserId: { guildId, discordUserId: ownerDiscordUserId } },
+      select: { supportChannelId: true, editingChannelId: true },
+    })) as { supportChannelId: string | null; editingChannelId: string | null } | null;
+    return row?.supportChannelId || row?.editingChannelId || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Post the ping. NEVER THROWS — the withdrawal row is already committed by the
  * time this runs, and failing the editor's request because a chat message did
  * not send would tell them their money request failed when it did not.
@@ -265,16 +340,15 @@ export async function pingOwnerAboutWithdrawal(
     }
     channelId = override;
   } else {
-    // The DEFAULT path: the editor's OWN provisioned support channel. See rule
-    // 1 in the header for why their own address in their own room is allowed
-    // and every other member channel still is not.
+    // The DEFAULT path: the OWNER'S OWN provisioned channel. See rule 1 for
+    // why the editor's room is no longer a destination for this message.
     const wide = overlappingDiscordStaffRoles();
     if (wide.length > 0) {
       console.error(
         `[discord/owner-alert] REFUSING to post withdrawal request ${alert.requestId} ` +
-          "into the editor's own channel: DISCORD_COMMUNITY_STAFF_ROLE_IDS contains a " +
+          "into the owner's own channel: DISCORD_COMMUNITY_STAFF_ROLE_IDS contains a " +
           "narrower role (the editor and/or creator role), which grants blanket read " +
-          "on EVERY provisioned channel — so that room is not private to that editor. " +
+          "on EVERY provisioned channel — so that room is not private to the owner. " +
           "Remove it, or set DISCORD_OWNER_ALERT_CHANNEL_ID. The owner's email is " +
           "unaffected.",
       );
@@ -285,21 +359,27 @@ export async function pingOwnerAboutWithdrawal(
       };
     }
 
-    const resolved = await resolveUserSupportChannel(
-      alert.editorUserId,
-      config.value.guildId,
-    );
-    if (!resolved.ok) {
-      // NOT an error the editor ever sees: their withdrawal row is committed and
-      // the owner's email already went out. The commonest cause is simply that
-      // the 10-minute provisioning sweep has not reached a brand-new editor yet.
+    const ownerChannel = await resolveOwnerChannel(config.value.guildId);
+    if (!ownerChannel) {
+      // NOT an error the editor ever sees: their withdrawal row is committed,
+      // their own channel got its own message, and the owner's email — which
+      // carries the same address — already went out. ⚠️ NO FALLBACK. The old
+      // code fell back to the EDITOR's room here, which is how an editor came
+      // to read "you owe $10.00" about their own request.
       console.error(
-        `[discord/owner-alert] No Discord destination for withdrawal request ` +
-          `${alert.requestId}: ${resolved.reason}. The owner's email is unaffected.`,
+        `[discord/owner-alert] No owner Discord destination for withdrawal request ` +
+          `${alert.requestId}: set DISCORD_OWNER_USER_ID (and make sure the owner ` +
+          "has a provisioned channel), or DISCORD_OWNER_ALERT_CHANNEL_ID. The " +
+          "owner's email is unaffected.",
       );
-      return { sent: false, reason: resolved.reason, detail: resolved.detail };
+      return {
+        sent: false,
+        reason: "NO_OWNER_CHANNEL",
+        detail:
+          "No provisioned channel for DISCORD_OWNER_USER_ID, and no DISCORD_OWNER_ALERT_CHANNEL_ID override.",
+      };
     }
-    channelId = resolved.channelId;
+    channelId = ownerChannel;
   }
 
   const ownerUserId = discordOwnerUserId();
