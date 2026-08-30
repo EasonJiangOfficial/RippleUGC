@@ -258,8 +258,48 @@ export const DRIVE_WATCHING: HarnessWorld = {
   trending: TRENDING,
 };
 
+/**
+ * ⛳ A BOOSTED UGC DEAL, so the composer's PER-POST RAIL TOGGLE renders at all
+ * (owner, 2026-08-29: *"have the boosted and normal toggle on the posting and
+ * planning flow"*). Every other world here is a NORMAL deal, where the correct
+ * render is NO toggle — which is exactly the shot that proves nothing about the
+ * control existing. ONE campaign, so the composer skips its campaign step and
+ * the rail control is reachable in two clicks.
+ */
+export const BOOSTED_DEAL: HarnessWorld = {
+  campaigns: [
+    {
+      ...CAMPAIGNS[0],
+      fulfilment: "BOOSTED" as const,
+      // ONE Instagram account and no required platform: the TikTok/YouTube
+      // compliance panels block Continue until they are answered, and this
+      // world exists to reach the LAST step, not to re-cover those gates.
+      connectedAccounts: ACCOUNTS.filter((a) => a.platform === "INSTAGRAM"),
+      requiredPlatforms: [] as string[],
+    },
+  ],
+  posts: POSTS,
+  plan: PLAN_UNLIMITED,
+  trending: TRENDING,
+};
+
+/**
+ * The SAME world on a NORMAL deal: no toggle at all, and the warm-up guidance
+ * on its own. Paired with `boostedDeal` because "renders nothing" is only
+ * evidence next to a capture where the control does render.
+ */
+export const NORMAL_DEAL: HarnessWorld = {
+  ...BOOSTED_DEAL,
+  campaigns: BOOSTED_DEAL.campaigns.map((c) => ({
+    ...(c as Record<string, unknown>),
+    fulfilment: "NORMAL" as const,
+  })),
+};
+
 export const HARNESS_WORLDS = {
   populated: POPULATED,
+  boostedDeal: BOOSTED_DEAL,
+  normalDeal: NORMAL_DEAL,
   firstRun: FIRST_RUN,
   emptyQueue: EMPTY_QUEUE,
   oneCampaign: ONE_CAMPAIGN,

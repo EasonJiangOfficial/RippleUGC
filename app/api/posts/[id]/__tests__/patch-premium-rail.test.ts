@@ -442,13 +442,29 @@ describe("2 — the promotion charge sees THIS REQUEST'S rail, not the stale col
     expect(currentRow.premiumRail).toBe(true);
   });
 
-  it("a BOOSTED finalize with leftover premiumRail: false still stamps true — the request field cannot win", async () => {
+  /**
+   * ⚠️ THIS CASE ASSERTED THE OPPOSITE UNTIL 2026-08-30, and it was right to at
+   * the time: under the owner's 2026-08-15 ruling a boosted deal had ONE rail,
+   * so a `false` on the wire could only be a leftover and the campaign had to
+   * win. SUPERSEDED 2026-08-29: *"for boosted camapigns they should be able to
+   * post normally with api or boosted, with boosted posting being defualt on
+   * toggle"*. The compose surfaces now ASK, and this is the path they finalize
+   * on, so a forced `true` here made the toggle a control that changed nothing
+   * and charged anyway.
+   *
+   * ⛳ THE SAFETY PROPERTY IS UNCHANGED AND IS THE CASE DIRECTLY ABOVE: an
+   * ABSENT field still stamps and charges premium. Only an EXPLICIT `false` —
+   * which nothing but the toggle sends — leaves the rail, and it leaves it on
+   * BOTH sides at once (the stamp AND the charge intent), which is the property
+   * that stops a post being billed for a rail it did not travel on.
+   */
+  it("a BOOSTED finalize with an EXPLICIT premiumRail: false posts normally, and is not charged", async () => {
     expect(currentRow.premiumRail).toBe(false);
     const res = await PATCH(makeReq({ ...FINALIZE, premiumRail: false }), { params });
     expect(res.status).toBe(200);
-    expect(chargeCalls.intents[0].premiumRail).toBe(true);
-    expect(writtenData().premiumRail).toBe(true);
-    expect(currentRow.premiumRail).toBe(true);
+    expect(chargeCalls.intents[0].premiumRail).toBe(false);
+    expect(writtenData().premiumRail).toBe(false);
+    expect(currentRow.premiumRail).toBe(false);
   });
 
   it("a NORMAL finalize with no flag charges on the API rail — false, never undefined-by-omission", async () => {

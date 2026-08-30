@@ -18,6 +18,7 @@
 
 import { useState } from "react";
 import AutoPosterPage from "@/app/posts/create/page";
+import { priceCredits } from "@/lib/credits/rates";
 import {
   HARNESS_WORLDS,
   type HarnessWorldName,
@@ -98,6 +99,23 @@ function installStubFetch(world: HarnessWorldName) {
     }
     if (pathOnly === "/api/posts/graph-data") return jsonResponse([]);
 
+    // ⛳ THE CREDIT BALANCE, so the rail control and the cost notes can render
+    // a real figure. `PremiumPostCostNote` / `PostRailChoice` gate on
+    // `metered` and read `postCostCredits` as the PER-PLATFORM unit price —
+    // read from the rate table here, never restated as a literal.
+    if (pathOnly === "/api/credits/balance") {
+      return jsonResponse({
+        metered: true,
+        plan: "PRO",
+        balanceCredits: 50,
+        monthlyAllotmentCredits: 100,
+        postCostCredits: priceCredits("PREMIUM_POST", 1),
+        editCostCredits: priceCredits("EDIT", 1),
+        accountStatus: "ACTIVE",
+        currentCycleKey: "2026-08",
+        lowBalance: false,
+      });
+    }
     if (url.includes("/api/campaigns")) return jsonResponse(w.campaigns);
     if (url.includes("/api/posts/draft")) return jsonResponse({ id: "draft-1" });
     if (url.includes("/api/videos/presign")) {

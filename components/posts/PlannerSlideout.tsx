@@ -87,6 +87,8 @@ import {
 import { TikTokPreviewCard } from "@/components/posts/TikTokPreviewCard";
 import { ReviewLinkShare } from "@/components/posts/ReviewLinkShare";
 import { BoostedMark, BoostedRailNote } from "@/components/posts/BoostedMark";
+import { PostRailChoice } from "@/components/posts/PostRailChoice";
+import type { PostRail } from "@/lib/credits/premium-post-cost";
 import {
   CAMPAIGN_FULFILMENT,
   isPartnerRailCampaign,
@@ -769,9 +771,32 @@ export function PlannerSlideout({
     enabled: isBlankDraftMode,
   });
 
-  // The rail belongs to the campaign. Sent on submit so the finalize PATCH
-  // charge sees THIS request's stamp, matching POST /api/posts.
-  const premiumRail = campaignBoosted;
+  /**
+   * ⛳ THE CREATOR'S PER-POST RAIL CHOICE (owner, 2026-08-29: *"for boosted
+   * camapigns they should be able to post normally with api or boosted, with
+   * boosted posting being defualt on toggle"*). It used to read
+   * `const premiumRail = campaignBoosted` — the rail followed the deal and
+   * nobody was ever asked.
+   *
+   * BOOSTED is the initial state, matching the server's own resolution of an
+   * absent choice (`stampPremiumRail`'s `?? true`). Reset on open with the rest
+   * of the transient form state, so a NORMAL pick does not leak into the next
+   * post opened in the same slideout instance.
+   */
+  const [rail, setRail] = useState<PostRail>("BOOSTED");
+  /**
+   * Is the boost LIVE — i.e. is there genuinely a choice to make?
+   *
+   * ⚠️ NOT `campaignBoosted`, which is `isPartnerRailCampaign` and true from
+   * the moment a boost is REQUESTED. `POST /api/posts` stamps the rail from
+   * `fulfilment === BOOSTED`, so a pending deal posts on the free API rail
+   * whatever this form sends; a switch there would be a control with no effect.
+   */
+  const boostLive = activeCampaign?.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED;
+  // Sent on submit so the finalize PATCH charge sees THIS request's stamp,
+  // matching POST /api/posts. A pending deal keeps its previous value (true,
+  // downgraded server-side) — only a live boost can be switched off here.
+  const premiumRail = campaignBoosted && (!boostLive || rail === "BOOSTED");
 
   // ─── Reference video (paste-a-link) ────────────────────────────────────────
   // Attaching a reference from a pasted URL is only available on a saved
@@ -1057,6 +1082,9 @@ export function PlannerSlideout({
     submittedRef.current = false;
 
     // Reset transient state
+    // The rail choice is per POST, so it goes back to the boosted default on
+    // every open — a NORMAL pick must not follow the creator to the next post.
+    setRail("BOOSTED");
     setFile(null);
     setIsUploading(false);
     setUploadProgress(0);
@@ -2425,9 +2453,12 @@ export function PlannerSlideout({
             ...(brandApprovalManaged
               ? {}
               : { creatorRequireApproval: effectiveRequireApproval }),
-            // Stamp from the campaign. The server also stamps; this keeps the
-            // finalize PATCH charge looking at THIS request's rail.
-            ...(premiumRail ? { premiumRail: true } : {}),
+            // ⛳ THE CHOSEN RAIL. Sent as a BOOLEAN on any boosted deal, never
+            // omitted-when-false: the server resolves an ABSENT choice with
+            // `?? true`, so omitting it on a normal pick would silently put the
+            // post back on the boosted rail and charge for it. A normal deal
+            // still sends nothing at all — it has no choice to express.
+            ...(campaignBoosted ? { premiumRail } : {}),
             // Only send tiktokSettings if any TikTok account is selected.
             // Each entry is keyed by connectedAccountId; the backend validates
             // every TIKTOK accountId has a matching entry.
@@ -5188,8 +5219,17 @@ export function PlannerSlideout({
             which is what `PREMIUM_POST` multiplies by since rate table v3. A
             flat per-post figure would be wrong for anyone posting to two or
             three, which is most of them. */}
+        {/* ⛳ THE RAIL, CHOSEN HERE — directly above the price it decides and
+            the button that spends it, so the cost is visible before the person
+            commits. A normal deal renders no switch, only the guidance line
+            (see PostRailChoice). */}
+        <PostRailChoice boostLive={boostLive} rail={rail} onRailChange={setRail} />
         <PremiumPostCostNote
-          partnerRail={campaignBoosted}
+          /* FOLLOWS THE TOGGLE, not the campaign: `premiumRail` is
+             `campaignBoosted && the chosen rail`, so switching to normal
+             removes the price rather than quoting a charge the server will
+             not take. */
+          partnerRail={premiumRail}
           boostLive={
             activeCampaign?.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED
           }
@@ -5231,7 +5271,10 @@ export function PlannerSlideout({
               the sentence cannot disagree. Renders nothing on a pending or
               unboosted deal, which the server posts free. */}
           <PremiumPostCostSuffix
-            partnerRail={campaignBoosted}
+            /* Same `premiumRail` the submit body sends, so the figure on the
+               button is the figure the server will charge — zero, and no
+               suffix at all, on the normal rail. */
+            partnerRail={premiumRail}
             boostLive={
               activeCampaign?.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED
             }

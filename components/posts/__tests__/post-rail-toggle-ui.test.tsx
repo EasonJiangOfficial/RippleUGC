@@ -1,0 +1,238 @@
+// @vitest-environment jsdom
+/**
+ * ⛳ THE PER-POST RAIL TOGGLE, AND THE ONE LINE OF WARM-UP GUIDANCE BESIDE IT.
+ *
+ * Owner, 2026-08-29, verbatim:
+ *   *"have the boosted and normal toggle on the posting and planning flow
+ *     aswell as the post planner slideout"*
+ *   *"for boosted camapigns they should be able to post normally with api or
+ *     boosted, with boosted posting being defualt on toggle, nomral campagins
+ *     can only post normally"*
+ *   *"create a new ui element for all those surfaces that auto warmup is not
+ *     included for normal posting"*
+ *
+ * The table, which is the whole feature:
+ *   BOOSTED deal   toggle, defaulting to BOOSTED (the option that spends).
+ *   NORMAL deal    NO toggle at all — not a disabled one. The boosted rail is
+ *                  unreachable there (`PREMIUM_REQUIRES_BOOSTED_CAMPAIGN`).
+ *
+ * ⚠️ THE PRICE MUST FOLLOW THE TOGGLE, NOT THE CAMPAIGN. That is the failure
+ * this file is really guarding: a switch that flips the rail while the button
+ * keeps quoting the boosted figure would promise a charge the server does not
+ * take (and vice versa). Every figure below is read from
+ * `postRailCost`/`priceCredits`, never typed as a literal.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
+import { postRailCost } from "@/lib/credits/premium-post-cost";
+import { priceCredits } from "@/lib/credits/rates";
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({
+    push: vi.fn(),
+    replace: vi.fn(),
+    refresh: vi.fn(),
+    back: vi.fn(),
+    prefetch: vi.fn(),
+  }),
+}));
+
+vi.mock("next-auth/react", () => ({
+  useSession: () => ({
+    data: { user: { id: "user-1", email: "u@example.com" } },
+    status: "authenticated",
+  }),
+}));
+
+vi.mock("@/lib/toast-context", () => ({
+  useToast: () => ({
+    success: vi.fn(),
+    error: vi.fn(),
+    warning: vi.fn(),
+    info: vi.fn(),
+  }),
+}));
+
+vi.mock("next/dynamic", () => ({
+  default: () => {
+    const DynamicStub = () => null;
+    return DynamicStub;
+  },
+}));
+
+vi.mock("@/components/campaigns/InspirationSection", () => ({
+  InspirationSection: () => null,
+}));
+
+class FakeEventSource {
+  onmessage: ((e: MessageEvent) => void) | null = null;
+  onerror: (() => void) | null = null;
+  close(): void {}
+}
+
+const TOGGLE = "post-rail-toggle";
+const GUIDANCE = "normal-rail-warmup-note";
+const COST_LABEL = "schedule-post-cost-label";
+
+/** The PER-PLATFORM unit price, from the rate table. Never a literal. */
+const UNIT = priceCredits("PREMIUM_POST", 1);
+
+const IG_ACCOUNT = {
+  id: "acc-ig-1",
+  platform: "INSTAGRAM",
+  username: "iggy",
+  tokenExpiresAt: null,
+  provider: "POST_FOR_ME",
+};
+
+function campaign(fulfilment: "BOOSTED" | "NORMAL") {
+  return {
+    id: "camp-1",
+    name: "Personal Brand",
+    color: "#3b82f6",
+    connectedAccounts: [IG_ACCOUNT],
+    brandId: null,
+    requiredPlatforms: [],
+    fulfilment,
+  };
+}
+
+function slideoutProps(fulfilment: "BOOSTED" | "NORMAL") {
+  return {
+    open: true,
+    onClose: vi.fn(),
+    campaignId: "camp-1",
+    campaignName: "Personal Brand",
+    campaignColor: "#3b82f6",
+    campaignAccounts: [IG_ACCOUNT],
+    campaigns: [campaign(fulfilment)],
+    prefillDate: "2030-06-09",
+    onPostCreated: vi.fn(),
+  } as unknown as React.ComponentProps<typeof PlannerSlideout>;
+}
+
+/** A metered PRO balance, so the cost figures render at all. */
+const BALANCE = {
+  metered: true,
+  plan: "PRO",
+  balanceCredits: 50,
+  monthlyAllotmentCredits: 100,
+  postCostCredits: UNIT,
+  editCostCredits: 4,
+  accountStatus: "ACTIVE",
+  currentCycleKey: "2026-08",
+  lowBalance: false,
+};
+
+function stubServer() {
+  vi.stubGlobal("EventSource", FakeEventSource);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : String(input);
+      if (url.includes("/api/credits/balance")) {
+        return { ok: true, json: async () => BALANCE } as Response;
+      }
+      return { ok: true, json: async () => ({}) } as Response;
+    }),
+  );
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  vi.unstubAllGlobals();
+  stubServer();
+});
+
+async function openCompose(fulfilment: "BOOSTED" | "NORMAL") {
+  render(<PlannerSlideout {...slideoutProps(fulfilment)} />);
+  await screen.findByRole("button", { name: /schedule post/i });
+}
+
+/** Select the one connected account, so the platform count is a real 1. */
+async function selectAccount() {
+  const input = (await screen.findByTestId(
+    "account-checkbox-acc-ig-1",
+  )).querySelector("input") as HTMLInputElement;
+  if (!input.checked) fireEvent.click(input);
+}
+
+describe("the rail toggle on a BOOSTED deal", () => {
+  it("renders, and starts on boosted — the option that spends", async () => {
+    await openCompose("BOOSTED");
+    const toggle = await screen.findByTestId(TOGGLE);
+    // `role="switch"` + aria-checked is the accessible statement of the
+    // default; a screen reader must be able to hear which rail is armed.
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    // Boosted is the selected rail, so the guidance about the OTHER one is
+    // not on screen yet.
+    expect(screen.queryByTestId(GUIDANCE)).toBeNull();
+  });
+
+  it("switching to normal drops the credit figure to nothing, and back restores it", async () => {
+    await openCompose("BOOSTED");
+    await selectAccount();
+    const toggle = await screen.findByTestId(TOGGLE);
+
+    // ON the boosted rail: the button carries the real per-platform figure.
+    const boosted = await screen.findByTestId(COST_LABEL);
+    const expected = postRailCost({
+      rail: "BOOSTED",
+      unitCredits: UNIT,
+      platformCount: 1,
+    }).credits;
+    expect(expected).toBe(UNIT);
+    expect(boosted.textContent).toContain(String(expected));
+
+    // OFF: normal API posting is free, so there is NO figure on the button —
+    // `postRailCost` says zero, and zero credits is rendered as no charge.
+    fireEvent.click(toggle);
+    await waitFor(() => expect(screen.queryByTestId(COST_LABEL)).toBeNull());
+    expect(
+      postRailCost({ rail: "NORMAL", unitCredits: UNIT, platformCount: 1 })
+        .credits,
+    ).toBe(0);
+
+    // …and back, so the switch is genuinely two-way.
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(screen.getByTestId(COST_LABEL).textContent).toContain(
+        String(expected),
+      ),
+    );
+  });
+
+  it("says warm-up is not included once the normal rail is chosen", async () => {
+    await openCompose("BOOSTED");
+    fireEvent.click(await screen.findByTestId(TOGGLE));
+    const note = await screen.findByTestId(GUIDANCE);
+    expect(note.textContent).toMatch(/auto-warm-up is\s+not included/i);
+    // The way OUT is named on the surface that has one.
+    expect(note.textContent).toMatch(/boosted posting/i);
+  });
+});
+
+describe("a NORMAL deal", () => {
+  it("renders no toggle at all — not a disabled one", async () => {
+    await openCompose("NORMAL");
+    expect(screen.queryByTestId(TOGGLE)).toBeNull();
+    // Nothing wearing a switch role is offering the rail either.
+    for (const el of screen.queryAllByRole("switch")) {
+      expect(el.getAttribute("data-testid")).not.toBe(TOGGLE);
+    }
+  });
+
+  it("still gets the guidance, pointing at a boosted deal", async () => {
+    await openCompose("NORMAL");
+    const note = await screen.findByTestId(GUIDANCE);
+    expect(note.textContent).toMatch(/auto-warm-up is\s+not included/i);
+    expect(note.textContent).toMatch(/boosted UGC deal/i);
+  });
+
+  it("never quotes a price — API posting is free on every plan", async () => {
+    await openCompose("NORMAL");
+    await selectAccount();
+    expect(screen.queryByTestId(COST_LABEL)).toBeNull();
+  });
+});

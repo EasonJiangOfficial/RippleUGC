@@ -155,6 +155,24 @@ describe("a BOOSTED deal now carries both rails", () => {
   it("still boost-posts, and is charged, when the creator keeps the default", () => {
     expect(isPremiumRailIntent(intent({ premiumRail: true }), "PRO", true)).toBe(true);
   });
+
+  /**
+   * ⛳ THE FINALIZE PATCH IS THE PATH MOST POSTS TAKE, and until 2026-08-30 it
+   * FORCED `premiumRail = true` on any boosted deal, ignoring the request. That
+   * made the new toggle a control that changed nothing and charged anyway:
+   * `PLANNER_OPTIMISTIC_DRAFTS` defaults ON, so both compose surfaces finalize
+   * a pre-created draft with a PATCH. Source-scanned for the same reason the
+   * Drive path is: it pins the DERIVATION, not one sampled outcome.
+   */
+  it("the finalize PATCH stamps through the shared derivation, not a forced true", () => {
+    const src = readFileSync(
+      join(process.cwd(), "app/api/posts/[id]/route.ts"),
+      "utf8",
+    );
+    expect(src).toMatch(
+      /stampPremiumRail\(\s*campaignBoostedForStamp,\s*requestedPremiumRail,?\s*\)/,
+    );
+  });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════

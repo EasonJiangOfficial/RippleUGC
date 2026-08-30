@@ -126,6 +126,7 @@ import {
   utcToEtCells,
 } from "@/lib/sheets/handoff-writer";
 import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
+import { stampPremiumRail } from "@/lib/plan/publish-routing";
 
 const patchSchema = z.object({
   // Caption is optional and may be cleared to empty — a post can have no
@@ -2718,14 +2719,26 @@ async function patchHandler(
   // the count under the row lock (see the transaction on the charge below).
   const promotionTargetCount = ownedAccountsForRetarget?.length;
 
-  // ⛳ THE RAIL IS THE CAMPAIGN (owner, 2026-08-15). POST and the worker
-  // already stamp `premiumRail` from fulfilment. A finalize (or any other
-  // write that can schedule) must do the same: if the final campaign is
-  // BOOSTED, the freeze stamp becomes true. A missing or leftover-false
-  // request field must not win — routing already follows the campaign, and
-  // `boostedChangeFrozenFrom` reads only this column. Un-boost stays the
-  // 409 above (already-true stamp + `premiumRail: false`). Caption edits
-  // never reach here (`promotesToPublishable` is false).
+  // ⛳ THE RAIL AT FINALIZE — THE SAME ONE DERIVATION `POST /api/posts` USES.
+  //
+  // ═══ THIS BRANCH FORCED `true` FROM 2026-08-15 TO 2026-08-30 ══════════════
+  // It read "A missing or leftover-false request field must not win — routing
+  // already follows the campaign", which was correct while a boosted deal had
+  // exactly one rail. SUPERSEDED by the owner on 2026-08-29: *"for boosted
+  // camapigns they should be able to post normally with api or boosted, with
+  // boosted posting being defualt on toggle"*.
+  //
+  // ⚠️ AND IT IS THE PATH MOST POSTS TAKE. `PLANNER_OPTIMISTIC_DRAFTS` defaults
+  // ON, so both compose surfaces FINALIZE a pre-created draft with a PATCH.
+  // Forcing `true` here made the new per-post toggle a control that changed
+  // nothing and charged anyway — the exact "wired into only one of the two
+  // verbs" trap this route's `premiumRail` docblock already warns about.
+  //
+  // `stampPremiumRail` is that docblock's own answer: `boosted && (requested ??
+  // true)`. An ABSENT field still means "follow the campaign" (so a caption
+  // autosave, a drag-reschedule, and every caller not taught the toggle keep
+  // today's behaviour exactly); only an EXPLICIT `false` leaves the rail.
+  // Un-boosting an ALREADY-STAMPED row stays the 409 above.
   if (promotesToPublishable && !railLocked) {
     const campaignIdForStamp =
       nextCampaignId !== undefined ? nextCampaignId : post.campaignId;
@@ -2734,8 +2747,12 @@ async function patchHandler(
         ? finalCampaignFulfilment === CAMPAIGN_FULFILMENT.BOOSTED
         : await loadCampaignBoosted(campaignIdForStamp);
     if (campaignBoostedForStamp) {
-      nextPremiumRail = true;
-      effectivePremiumRail = true;
+      const stamped = stampPremiumRail(
+        campaignBoostedForStamp,
+        requestedPremiumRail,
+      );
+      nextPremiumRail = stamped;
+      effectivePremiumRail = stamped;
     }
   }
 

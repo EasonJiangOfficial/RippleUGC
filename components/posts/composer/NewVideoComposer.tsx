@@ -222,6 +222,8 @@ import {
   PlatformsStep,
 } from "@/components/posts/composer/ComposerPlatformsStep";
 import { isPartnerRailCampaign } from "@/lib/plan/boosted-campaigns";
+import { PostRailChoice } from "@/components/posts/PostRailChoice";
+import type { PostRail } from "@/lib/credits/premium-post-cost";
 import {
   EditCostNote,
   PremiumPostCostNote,
@@ -841,7 +843,18 @@ export function NewVideoComposer({
   // `isPartnerRailCampaign` instead — the mark and the charge are two
   // different questions.
   const composerCampaignBoosted = campaign?.fulfilment === "BOOSTED";
-  const premiumRail = composerCampaignBoosted;
+  /**
+   * ⛳ THE CREATOR'S PER-POST RAIL CHOICE (owner, 2026-08-29: *"have the
+   * boosted and normal toggle on the posting and planning flow"*). Both flows
+   * run through this component, so one piece of state serves both.
+   *
+   * BOOSTED initially — the same answer the server gives an absent choice
+   * (`stampPremiumRail`'s `?? true`), so the default cannot drift between the
+   * two sides. Inert unless `composerCampaignBoosted`, which is the only case
+   * the toggle renders in.
+   */
+  const [rail, setRail] = useState<PostRail>("BOOSTED");
+  const premiumRail = composerCampaignBoosted && rail === "BOOSTED";
 
   /**
    * ⛳ THE PRICE OF PRESSING "Schedule it" (owner, 2026-08-27: *"you need to
@@ -863,9 +876,36 @@ export function NewVideoComposer({
    */
   const postCostNote = (
     <PremiumPostCostNote
-      partnerRail={campaign ? isPartnerRailCampaign(campaign) : false}
+      /* FOLLOWS THE TOGGLE once the boost is live: a normal pick is free, so a
+         price there would be a charge the server never takes. A PENDING deal
+         has no toggle and keeps the display predicate it always had. */
+      partnerRail={
+        composerCampaignBoosted
+          ? premiumRail
+          : campaign
+            ? isPartnerRailCampaign(campaign)
+            : false
+      }
       boostLive={composerCampaignBoosted}
       platformCount={accountIds.length}
+    />
+  );
+
+  /**
+   * ⛳ THE RAIL CONTROL + THE ONE GUIDANCE LINE, mounted at the moment of
+   * commitment (the last step, beside the price and the button that spends it).
+   *
+   * ⛔ NOT IN A BATCH. Every row in a batch carries its OWN deal (owner:
+   * *"each video can be a different ugc deal"*), so a single switch above the
+   * list would claim to answer for rows it does not own — and one sentence of
+   * advice about "this account" is meaningless across N videos on N deals.
+   */
+  const railChoice = batch ? null : (
+    <PostRailChoice
+      boostLive={composerCampaignBoosted}
+      rail={rail}
+      onRailChange={setRail}
+      className="mb-3"
     />
   );
 
@@ -3057,9 +3097,11 @@ export function NewVideoComposer({
       // default from there would arm a hold the creator was never asked about.
       if (path === "post") body.creatorRequireApproval = requireApproval;
       if (videoId) body.videoId = videoId;
-      // Stamp from the campaign. The server also stamps; this keeps the
-      // finalize PATCH charge looking at THIS request's rail.
-      if (premiumRail) body.premiumRail = true;
+      // ⛳ THE CHOSEN RAIL, AS A BOOLEAN. Omitting it on a normal pick would
+      // not mean "normal" — the server resolves an ABSENT choice with `?? true`
+      // and would put the post back on the boosted rail and charge for it. A
+      // deal that is not boosted still sends nothing: it has no choice.
+      if (composerCampaignBoosted) body.premiumRail = premiumRail;
       if (tiktokSelected.length > 0) {
         body.tiktokSettings = Object.fromEntries(
           tiktokSelected.map((a) => [a.id, tiktokByAccount[a.id]]),
@@ -3153,6 +3195,7 @@ export function NewVideoComposer({
     path,
     preflightError,
     premiumRail,
+    composerCampaignBoosted,
     resetAll,
     resolveYouTube,
     scheduledAt,
@@ -4603,7 +4646,10 @@ export function NewVideoComposer({
             while the selection is being made; this shows it on the last step,
             where the button that spends the credits actually is. */}
         {!outcomes && isLastStep && (
-          <div className="mt-4">{postCostNote}</div>
+          <div className="mt-4">
+            {railChoice}
+            {postCostNote}
+          </div>
         )}
 
         {!outcomes && (

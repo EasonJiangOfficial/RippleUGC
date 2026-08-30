@@ -12,15 +12,23 @@
  * precisely the trap `creatorRequireApproval` fell into and is documented for on
  * that same request body.
  *
+ * ⚠️ THIS FILE PINNED THE OPPOSITE UNTIL 2026-08-30. Its first case was "the
+ * per-post rail toggle is gone / never renders on the compose form", which was
+ * the owner's 2026-08-15 ruling ("a boosted campaign only boost-posts"). The
+ * owner SUPERSEDED that on 2026-08-29, four times: *"for boosted camapigns they
+ * should be able to post normally with api or boosted, with boosted posting
+ * being defualt on toggle, nomral campagins can only post normally"*. The
+ * assertions below moved with the ruling; nothing here was weakened, and the
+ * two stamp cases are unchanged because the DEFAULT is still boosted.
+ *
  * What is pinned:
- *   1. the control renders on the COMPOSE form (both new and blank-draft) and
- *      NOT on a filled post — a filled row's rail is frozen server-side, so a
- *      control there would do nothing;
- *   2. it is OFF on open, on every entry, including a slideout instance reused
- *      for a second post;
- *   3. the DEFAULT submit carries NO `premiumRail` key on EITHER verb;
- *   4. an opt-in carries `premiumRail: true` on BOTH verbs;
- *   5. a hidden control (ineligible tier, unconfigured partner) cannot send it.
+ *   1. the toggle renders on the compose form of a BOOSTED deal;
+ *   2. the DEFAULT submit still carries `premiumRail: true` on BOTH verbs —
+ *      the queued-post guarantee, and the reason the server's absent-choice
+ *      default is `?? true`;
+ *   3. an explicit NORMAL pick carries `premiumRail: false` on BOTH verbs.
+ *      Omitting the key instead would read as "never chose" and put the post
+ *      straight back on the boosted rail, charged.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
@@ -74,7 +82,7 @@ class FakeEventSource {
   close(): void {}
 }
 
-const TOGGLE = "planner-premium-rail-toggle";
+const TOGGLE = "post-rail-toggle";
 
 const IG_ACCOUNT = {
   id: "acc-ig-1",
@@ -254,12 +262,24 @@ function attachAndSubmit() {
   fireEvent.click(screen.getByRole("button", { name: /schedule post/i }));
 }
 
-describe("the per-post rail toggle is gone", () => {
-  it("never renders on the compose form", async () => {
+/** Flip the rail control to NORMAL. */
+async function chooseNormalRail() {
+  const toggle = await screen.findByTestId(TOGGLE);
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(toggle);
+  await waitFor(() =>
+    expect(screen.getByTestId(TOGGLE).getAttribute("aria-checked")).toBe(
+      "false",
+    ),
+  );
+}
+
+describe("the per-post rail toggle", () => {
+  it("renders on the compose form of a boosted deal", async () => {
     stubServer(null, gate());
     render(<PlannerSlideout {...slideoutProps()} />);
     await screen.findByRole("button", { name: /schedule post/i });
-    expect(screen.queryByTestId(TOGGLE)).toBeNull();
+    expect(await screen.findByTestId(TOGGLE)).toBeTruthy();
   });
 
   it("a BOOSTED campaign stamps premiumRail: true on POST", async () => {
@@ -280,5 +300,30 @@ describe("the per-post rail toggle is gone", () => {
     await waitFor(() => expect(finalizeCall()).toBeTruthy());
     expect(finalizeCall()?.method).toBe("PATCH");
     expect(finalizeCall()?.body?.premiumRail).toBe(true);
+  });
+
+  // ⚠️ AN EXPLICIT `false`, NOT AN OMITTED KEY, ON BOTH VERBS. The server
+  // resolves an ABSENT choice with `?? true` (`stampPremiumRail`), so a
+  // composer that expressed "normal" by sending nothing would be charged for
+  // the boosted rail it just opted out of.
+  it("an explicit NORMAL pick sends premiumRail: false on POST", async () => {
+    stubServer(null, gate());
+    render(<PlannerSlideout {...slideoutProps()} />);
+    await screen.findByRole("button", { name: /schedule post/i });
+    await chooseNormalRail();
+    attachAndSubmit();
+    await waitFor(() => expect(finalizeCall()).toBeTruthy());
+    expect(finalizeCall()?.body?.premiumRail).toBe(false);
+  });
+
+  it("an explicit NORMAL pick sends premiumRail: false on PATCH", async () => {
+    stubServer(blankDraft(), gate());
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
+    await screen.findByRole("button", { name: /schedule post/i });
+    await chooseNormalRail();
+    fireEvent.click(screen.getByRole("button", { name: /schedule post/i }));
+    await waitFor(() => expect(finalizeCall()).toBeTruthy());
+    expect(finalizeCall()?.method).toBe("PATCH");
+    expect(finalizeCall()?.body?.premiumRail).toBe(false);
   });
 });
