@@ -1,35 +1,17 @@
 /**
  * Tests for the trial-end forced pricing decision gate (lib/trial-gate.ts).
  *
- * The rule: a user who has POSTED ALL FIVE of their free videos and has not yet
- * made a pricing decision must be gated to /pricing/decide. The trial is never
- * auto-downgraded — gating keys off the post budget + decision flag, not the
- * `plan` value (a spent trial keeps plan: "MAX").
- *
- * ⚠️ UPDATED FOR THE OWNER RULING (2026-08-15): *"for trial contradctions fix
- * them it should be 5 free psots"*. These cases used to fire on
- * `trialEndsAt <= now`. There is no clock; `trialEndsAt` is only the MARKER
- * that an account HAS a trial, so the fixtures that mean "the trial is over"
- * now carry a spent budget rather than only a past date.
+ * The rule: a user whose 7-day trial has expired and who has not yet made a
+ * pricing decision must be gated to /pricing/decide. The trial is never
+ * auto-downgraded — gating keys off the trial dates + decision flag, not the
+ * `plan` value (an expired trial keeps plan: "MAX").
  */
 import { describe, it, expect } from "vitest";
 import { needsTrialDecision, type TrialGateUser } from "@/lib/trial-gate";
 
 const NOW = new Date("2026-05-21T12:00:00Z");
-const PAST = new Date("2026-05-14T12:00:00Z"); // a past MARKER, not an expiry
-const FUTURE = new Date("2026-05-28T12:00:00Z"); // a future MARKER
-
-/**
- * A spent trial budget: five settled posts, the shape EFFECTIVE_PLAN_SELECT
- * produces. ⚠️ SINCE THE OWNER RULING (2026-08-15) A PAST `trialEndsAt` NO
- * LONGER ENDS A TRIAL — the trial is five posted videos and `trialEndsAt` is
- * only the marker that one exists. Every fixture below that means "this trial
- * is over" therefore carries this, not just a past date.
- */
-const SPENT = Array.from({ length: 5 }, (_, i) => ({
-  createdAt: new Date(2026, 0, i + 1),
-}));
-
+const PAST = new Date("2026-05-14T12:00:00Z"); // 7 days ago — trial expired
+const FUTURE = new Date("2026-05-28T12:00:00Z"); // 7 days out — trial active
 
 function user(overrides: Partial<TrialGateUser> = {}): TrialGateUser {
   return {
@@ -42,22 +24,17 @@ function user(overrides: Partial<TrialGateUser> = {}): TrialGateUser {
 }
 
 describe("needsTrialDecision — gate fires", () => {
-  it("gates a user who has posted all five free videos and has not decided (plan still MAX)", () => {
-    expect(needsTrialDecision(user({ scheduledPosts: SPENT }), NOW)).toBe(true);
+  it("gates an expired-trial user who has not decided (plan still MAX)", () => {
+    expect(needsTrialDecision(user(), NOW)).toBe(true);
   });
 
-  it("gates a spent-budget user even if their plan reads FREE", () => {
-    // Defensive: keying off plan would miss this; the rule keys off the budget.
-    expect(
-      needsTrialDecision(user({ plan: "FREE", scheduledPosts: SPENT }), NOW),
-    ).toBe(true);
+  it("gates an expired-trial user even if their plan reads FREE", () => {
+    // Defensive: keying off plan would miss this; the rule keys off dates.
+    expect(needsTrialDecision(user({ plan: "FREE" }), NOW)).toBe(true);
   });
 
-  it("gates on the FIFTH video, not the sixth", () => {
-    expect(
-      needsTrialDecision(user({ scheduledPosts: SPENT.slice(0, 4) }), NOW),
-    ).toBe(false);
-    expect(needsTrialDecision(user({ scheduledPosts: SPENT }), NOW)).toBe(true);
+  it("gates exactly at the moment the trial ends", () => {
+    expect(needsTrialDecision(user({ trialEndsAt: NOW }), NOW)).toBe(true);
   });
 });
 
@@ -113,14 +90,14 @@ describe("needsTrialDecision — gate does NOT fire", () => {
 });
 
 describe("needsTrialDecision — decision precedence", () => {
-  it("a made decision overrides a spent trial", () => {
-    const decided = user({ scheduledPosts: SPENT, trialDecisionMade: true });
+  it("a made decision overrides an expired trial", () => {
+    const decided = user({ trialEndsAt: PAST, trialDecisionMade: true });
     expect(needsTrialDecision(decided, NOW)).toBe(false);
   });
 
   it("a subscription overrides a not-yet-made decision", () => {
     const subbed = user({
-      scheduledPosts: SPENT,
+      trialEndsAt: PAST,
       trialDecisionMade: false,
       stripeSubscriptionId: "sub_paid",
     });

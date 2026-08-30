@@ -1,11 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import {
-  TRIAL_FREE_POSTS,
-  TRIAL_LIMIT_SENTENCE,
-  TRIAL_SHORT_LABEL,
-} from "@/app/trial-copy";
 import dynamic from "next/dynamic";
 
 // Draggable 3D brain (react-three-fiber) — client-only, no SSR. Powers the
@@ -2487,14 +2482,14 @@ export default function LandingPage() {
           <motion.div variants={fadeUp} className="flex flex-wrap items-center justify-center gap-2 mb-4">
             <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-600 text-xs font-semibold">
               <Sparkles className="w-3 h-3" />
-              {TRIAL_SHORT_LABEL} included
+              7-day free trial included
             </span>
           </motion.div>
           <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-gray-900 tracking-tight mb-4">
             Pricing, <span className="font-display italic font-normal text-shimmer">made simple</span>
           </motion.h2>
           <motion.p variants={fadeUp} className="text-base md:text-lg text-gray-500 mb-6">
-            {TRIAL_LIMIT_SENTENCE} Cancel anytime.
+            Start with a 7-day free trial. Cancel anytime.
           </motion.p>
         </motion.div>
 
@@ -2525,7 +2520,7 @@ export default function LandingPage() {
             className="relative rounded-3xl border border-gray-200 bg-white p-8 flex flex-col shadow-sm md:mt-6"
           >
             <h3 className="text-3xl font-bold text-gray-900 leading-none">Free</h3>
-            <p className="text-sm text-gray-400 mt-2 mb-6">After your {TRIAL_FREE_POSTS} free posts</p>
+            <p className="text-sm text-gray-400 mt-2 mb-6">After your 7-day trial ends</p>
             <div className="flex items-baseline">
               <span className="text-6xl font-extrabold text-gray-900 leading-none tracking-tight">$0</span>
               <span className="text-gray-400 text-sm ml-2">/forever</span>
@@ -2672,7 +2667,7 @@ export default function LandingPage() {
               >
                 Start free trial
               </Link>
-              <p className="text-center text-xs text-gray-400 mt-3">Your {TRIAL_SHORT_LABEL} start on Max. Cancel anytime.</p>
+              <p className="text-center text-xs text-gray-400 mt-3">7-day trial starts on Max. Cancel anytime.</p>
             </div>
           </motion.div>
 
@@ -2745,8 +2740,7 @@ export default function LandingPage() {
             </MagneticButton>
           </motion.div>
           <motion.p variants={fadeIn} className="mt-4 text-sm text-gray-500">
-            {TRIAL_SHORT_LABEL}{" "}
-            &middot; No credit card required &middot; Cancel anytime
+            7-day free trial &middot; No credit card required &middot; Cancel anytime
           </motion.p>
         </motion.div>
       </section>

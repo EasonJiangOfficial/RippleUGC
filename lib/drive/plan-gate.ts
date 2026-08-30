@@ -51,16 +51,6 @@ export interface DriveWatchPlanOwner {
   trialEndsAt: Date | null;
   stripeSubscriptionId: string | null;
   trialDecisionMade: boolean;
-  /**
-   * The trial's post budget — the SAME two fields `EFFECTIVE_PLAN_SELECT`
-   * carries. ⚠️ NOT OPTIONAL DECORATION: since the owner ruling (2026-08-15) a
-   * trial ends on five POSTED videos and `trialEndsAt` is only a marker, so a
-   * shape that omits these resolves EVERY spent trial back to MAX — which is
-   * exactly the "keeps auto-importing forever after the plan lapses" defect
-   * this module exists to close.
-   */
-  creatorTrialGrantedAt?: Date | null;
-  scheduledPosts?: readonly { createdAt: Date }[] | null;
 }
 
 /** Why the poller paused auto-import for a folder on the OWNER-PLAN check. */

@@ -545,10 +545,12 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
   const nowMs = Date.now();
 
   for (const [userId, u] of allCandidates) {
-    // Pass the WHOLE row — it was selected with EFFECTIVE_PLAN_SELECT, so it
-    // carries the trial post budget. Rebuilding a literal here would drop it
-    // and resolve every spent trial back to MAX.
-    const tier = effectivePlan(u);
+    const tier = effectivePlan({
+      plan: u.plan,
+      trialEndsAt: u.trialEndsAt,
+      stripeSubscriptionId: u.stripeSubscriptionId,
+      trialDecisionMade: u.trialDecisionMade,
+    });
 
     // Revenue must reflect REAL money (PR #898 S1, overrides the design doc's
     // "use effectivePlan()" line). currentMrrCents is gated on the SAME predicate
@@ -559,10 +561,6 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
     // that was the bug. A canceled-but-paid-through sub (still `sub_`, plan still
     // PRO/MAX, trial ended) is counted here EXACTLY as the admin query counts it.
     const hasRealSub = isRealStripeSubscriptionId(u.stripeSubscriptionId);
-    // NOTE: this date test mirrors the admin MRR query and is about a
-    // STRIPE-NATIVE trialing subscription, not Ripple's own free trial — which
-    // has no clock and excludes every `sub_` holder anyway. Left as is
-    // deliberately: it is revenue reporting, not the trial rule.
     const inActiveTrial = u.trialEndsAt !== null && u.trialEndsAt.getTime() > nowMs;
     const isRevenueSubscriber =
       hasRealSub && (u.plan === "PRO" || u.plan === "MAX") && !inActiveTrial;

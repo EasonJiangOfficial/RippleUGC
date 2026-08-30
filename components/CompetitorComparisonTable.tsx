@@ -1,7 +1,6 @@
 "use client";
 
 import { Check, X } from "lucide-react";
-import { TRIAL_SHORT_LABEL } from "@/app/trial-copy";
 
 type Variant = "light" | "themed";
 
@@ -14,7 +13,7 @@ const competitors = [
     // ✓ feature rows are all real Ripple capabilities — do not overclaim.
     startingPrice: "$29/mo",
     freePlan: true,
-    freePlanDetail: `${TRIAL_SHORT_LABEL} free, no card`,
+    freePlanDetail: "7-day free trial, no card",
     ugcVideoFirst: true,
     accountWarmup: true,
     creatorPayments: true,
