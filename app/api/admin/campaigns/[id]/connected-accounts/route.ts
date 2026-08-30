@@ -83,7 +83,6 @@ const PARTNER_REFUSAL_STATUS: Record<AdminAttachPartnerRefusal, number> = {
   CAMPAIGN_NOT_FOUND: 404,
   PLATFORM_SLOT_TAKEN: 409,
   CONFLICT: 409,
-  HANDLE_CONFIRM_MISMATCH: 400,
   INVALID_HANDLE: 400,
   INVALID_PLATFORM: 400,
   HANDLE_ON_ANOTHER_CAMPAIGN: 409,
@@ -110,7 +109,6 @@ const partnerHandleSchema = z
   .object({
     platform: z.enum(PARTNER_HANDLE_PLATFORMS),
     handle: z.string().min(1).max(80),
-    handleConfirm: z.string().min(1).max(80),
     note: z.string().max(500).optional(),
   })
   .strict();
@@ -231,7 +229,7 @@ async function postHandler(req: Request, { params }: Params) {
   const body = await parseJsonBody(req);
   const record = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
   const wantsPartner =
-    "handle" in record || "handleConfirm" in record || "platform" in record;
+    "handle" in record || "platform" in record;
   const wantsExisting = "accountId" in record;
 
   if (wantsPartner && wantsExisting) {
@@ -254,7 +252,6 @@ async function postHandler(req: Request, { params }: Params) {
       campaignId,
       platform: parsed.data.platform,
       handle: parsed.data.handle,
-      handleConfirm: parsed.data.handleConfirm,
       note: parsed.data.note ?? null,
     });
     if (!result.ok) {

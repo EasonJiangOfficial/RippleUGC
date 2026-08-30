@@ -43,6 +43,7 @@ import { Card } from "@/components/shadcn/card";
 import {
   PARTNER_HANDLE_PLATFORMS,
   PARTNER_PROVIDER,
+  normalizePartnerHandle,
 } from "@/lib/connected-account/admin-connect";
 
 const PARTNER_PLATFORM_LABEL: Record<(typeof PARTNER_HANDLE_PLATFORMS)[number], string> = {
@@ -165,7 +166,6 @@ export default function AdminBoostedAccountsTab() {
   const [attachAccountId, setAttachAccountId] = useState("");
   const [partnerPlatform, setPartnerPlatform] = useState("");
   const [partnerHandle, setPartnerHandle] = useState("");
-  const [partnerHandleConfirm, setPartnerHandleConfirm] = useState("");
   const [attachNote, setAttachNote] = useState("");
   const [attaching, setAttaching] = useState(false);
   // Server-authored message, one distinct string per refusal reason
@@ -181,15 +181,20 @@ export default function AdminBoostedAccountsTab() {
     [campaigns, selectedCampaignId],
   );
 
-  const handleMatchesConfirm =
-    partnerHandle.trim().replace(/^@+/, "") ===
-    partnerHandleConfirm.trim().replace(/^@+/, "");
+  // ⚠️ 2026-08-29, owner ruling (*"I shouldnt have to enter the handle 2x"*):
+  // the confirm field is GONE. The typo it guarded against (a partner posting
+  // to the wrong person's account) is now caught by showing the admin the
+  // exact string that will be saved — the SAME `normalizePartnerHandle` the
+  // server applies, so the echo can never disagree with what lands in the row.
+  // This is an echo, not a second step: do not turn it back into a confirm
+  // field or a modal.
+  const partnerHandleEcho = normalizePartnerHandle(partnerHandle);
 
   const handleAttach = useCallback(async () => {
     if (!selectedCampaignId || attaching) return;
     const isPartner = attachMode === "partner-handle";
     if (isPartner) {
-      if (!partnerPlatform || !partnerHandle || !handleMatchesConfirm) return;
+      if (!partnerPlatform || !partnerHandleEcho) return;
     } else if (!attachAccountId) {
       return;
     }
@@ -206,7 +211,6 @@ export default function AdminBoostedAccountsTab() {
               ? {
                   platform: partnerPlatform,
                   handle: partnerHandle.trim(),
-                  handleConfirm: partnerHandleConfirm.trim(),
                   note: attachNote.trim() === "" ? undefined : attachNote.trim(),
                 }
               : {
@@ -231,7 +235,6 @@ export default function AdminBoostedAccountsTab() {
       setAttachAccountId("");
       setPartnerPlatform("");
       setPartnerHandle("");
-      setPartnerHandleConfirm("");
       setAttachNote("");
       await loadDetail(selectedCampaignId);
     } catch (err) {
@@ -252,8 +255,7 @@ export default function AdminBoostedAccountsTab() {
     attachAccountId,
     partnerPlatform,
     partnerHandle,
-    partnerHandleConfirm,
-    handleMatchesConfirm,
+    partnerHandleEcho,
     attachNote,
     attaching,
     loadDetail,
@@ -483,8 +485,9 @@ export default function AdminBoostedAccountsTab() {
                 {attachMode === "partner-handle" && selectedOwnerLabel && (
                   <p className="mb-2 text-label text-themed-muted">
                     Linking for <span className="font-medium text-themed">{selectedOwnerLabel}</span>
-                    . Type the public handle twice. Capitals must match. Never
-                    a password: the login handover happens on the call.
+                    . Pick the platform, then type the public handle once.
+                    Check the preview below before you add it. Never a
+                    password: the login handover happens on the call.
                   </p>
                 )}
                 <div className="flex flex-wrap items-end gap-2">
@@ -513,21 +516,34 @@ export default function AdminBoostedAccountsTab() {
                     </div>
                   ) : (
                     <>
-                      <div className="min-w-[140px]">
-                        <select
-                          aria-label="Platform"
-                          value={partnerPlatform}
-                          onChange={(e) => setPartnerPlatform(e.target.value)}
-                          disabled={!canAttach}
-                          className={inputCls("disabled:opacity-40")}
-                        >
-                          <option value="">Platform…</option>
-                          {PARTNER_HANDLE_PLATFORMS.map((p) => (
-                            <option key={p} value={p}>
+                      {/* All four platforms laid OUT, not folded into a menu
+                          (owner, 2026-08-29: *"the 4 options for social media
+                          accounts should be out"*). One click picks; a second
+                          click on the same chip clears it. */}
+                      <div
+                        role="group"
+                        aria-label="Platform"
+                        className="flex flex-wrap gap-1.5"
+                      >
+                        {PARTNER_HANDLE_PLATFORMS.map((p) => {
+                          const active = partnerPlatform === p;
+                          return (
+                            <button
+                              key={p}
+                              type="button"
+                              onClick={() => setPartnerPlatform(active ? "" : p)}
+                              disabled={!canAttach}
+                              aria-pressed={active}
+                              className={`rounded-lg px-2.5 py-1.5 text-sm transition disabled:opacity-40 ${
+                                active
+                                  ? "bg-[var(--surface-secondary)] text-themed ring-1 ring-[var(--glass-border)]"
+                                  : "border border-themed text-themed-muted hover:text-themed"
+                              }`}
+                            >
                               {PARTNER_PLATFORM_LABEL[p]}
-                            </option>
-                          ))}
-                        </select>
+                            </button>
+                          );
+                        })}
                       </div>
                       <div className="min-w-[140px] flex-1">
                         <input
@@ -535,17 +551,6 @@ export default function AdminBoostedAccountsTab() {
                           value={partnerHandle}
                           onChange={(e) => setPartnerHandle(e.target.value)}
                           placeholder="Handle (no @)"
-                          autoComplete="off"
-                          disabled={!canAttach}
-                          className={inputCls("disabled:opacity-40")}
-                        />
-                      </div>
-                      <div className="min-w-[140px] flex-1">
-                        <input
-                          aria-label="Type the handle again to confirm"
-                          value={partnerHandleConfirm}
-                          onChange={(e) => setPartnerHandleConfirm(e.target.value)}
-                          placeholder="Type the handle again"
                           autoComplete="off"
                           disabled={!canAttach}
                           className={inputCls("disabled:opacity-40")}
@@ -569,9 +574,7 @@ export default function AdminBoostedAccountsTab() {
                       attaching ||
                       (attachMode === "existing"
                         ? !attachAccountId
-                        : !partnerPlatform ||
-                          !partnerHandle.trim() ||
-                          !handleMatchesConfirm)
+                        : !partnerPlatform || !partnerHandleEcho)
                     }
                     className="px-3.5 py-1.5 rounded-lg glass-button-primary text-sm font-medium disabled:opacity-40"
                   >
@@ -584,13 +587,26 @@ export default function AdminBoostedAccountsTab() {
                         : "Attach"}
                   </button>
                 </div>
-                {attachMode === "partner-handle" &&
-                  partnerHandleConfirm.length > 0 &&
-                  !handleMatchesConfirm && (
-                    <p className="mt-2 text-xs text-[var(--color-danger)]">
-                      The two handle fields must match exactly, including capitals.
-                    </p>
-                  )}
+                {attachMode === "partner-handle" && partnerHandle.trim() !== "" && (
+                  <p
+                    className={`mt-2 text-xs ${partnerHandleEcho ? "text-themed-muted" : "text-[var(--color-danger)]"}`}
+                  >
+                    {partnerHandleEcho ? (
+                      <>
+                        Will be saved as{" "}
+                        <span className="font-medium text-themed">
+                          @{partnerHandleEcho}
+                        </span>
+                        {partnerPlatform
+                          ? ` on ${PARTNER_PLATFORM_LABEL[partnerPlatform as (typeof PARTNER_HANDLE_PLATFORMS)[number]]}`
+                          : " (pick a platform)"}
+                        . Check it against the call notes before you add it.
+                      </>
+                    ) : (
+                      "That is not a usable handle. Public username only — no spaces, no login details."
+                    )}
+                  </p>
+                )}
                 {attachMsg && (
                   <p
                     className={`mt-2 text-xs ${attachMsg.ok ? "text-[var(--color-success)]" : "text-[var(--color-danger)]"}`}

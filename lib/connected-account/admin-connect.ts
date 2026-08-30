@@ -333,7 +333,6 @@ export type AdminAttachPartnerRefusal =
   | "CAMPAIGN_NOT_FOUND"
   | "PLATFORM_SLOT_TAKEN"
   | "CONFLICT"
-  | "HANDLE_CONFIRM_MISMATCH"
   | "INVALID_HANDLE"
   | "INVALID_PLATFORM"
   /** This handle is already bound to a different campaign. Never silently re-point. */
@@ -587,13 +586,16 @@ export interface AdminAttachPartnerInput {
   readonly adminUserId: string;
   readonly campaignId: string;
   readonly platform: string;
-  readonly handle: string;
   /**
-   * Typed confirmation of {@link handle}. The only synchronous defence
-   * against binding the wrong handle to the wrong creator. Compared after
-   * trim + leading-@ strip; must match exactly (case-sensitive).
+   * The partner's public handle. ⚠️ 2026-08-29, owner ruling (*"I shouldnt
+   * have to enter the handle 2x"*): there is NO `handleConfirm` any more.
+   * The double-entry check that used to guard against binding the wrong
+   * handle to the wrong creator was removed on request. What replaces it is
+   * an ECHO, not a second field — the panel renders `normalizePartnerHandle`
+   * of what was typed so the admin sees exactly the string that will be
+   * saved. Do not re-add a confirm field or a confirmation modal.
    */
-  readonly handleConfirm: string;
+  readonly handle: string;
   /** Free-form operator note about the call — never a credential. */
   readonly note?: string | null;
   readonly now?: Date;
@@ -654,21 +656,12 @@ export async function adminAttachPartnerHandle(
   }
 
   const handle = normalizePartnerHandle(input.handle);
-  const confirm = normalizePartnerHandle(input.handleConfirm);
-  if (!handle || !confirm) {
+  if (!handle) {
     return {
       ok: false,
       reason: "INVALID_HANDLE",
       message:
         "That is not a usable handle. Use the public username only — no @ required, no spaces, no login details.",
-    };
-  }
-  if (handle !== confirm) {
-    return {
-      ok: false,
-      reason: "HANDLE_CONFIRM_MISMATCH",
-      message:
-        "Type the handle again to confirm. Capitals must match.",
     };
   }
 

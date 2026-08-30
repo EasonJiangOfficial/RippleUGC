@@ -326,7 +326,6 @@ describe("§3 the ADMIN driver refuses a NORMAL campaign and WRITES NOTHING", ()
       campaignId: "camp_normal",
       platform: "INSTAGRAM",
       handle: "jamie",
-      handleConfirm: "jamie",
     });
     expect(result.ok).toBe(false);
     expect(result.reason).toBe("NOT_BOOSTED");

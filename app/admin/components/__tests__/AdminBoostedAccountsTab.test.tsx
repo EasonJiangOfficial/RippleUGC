@@ -295,28 +295,52 @@ describe("add a handle the partner manages", () => {
     expect(screen.getByText(/Linking for/).textContent).toContain("Jamie");
   }
 
-  it("shows the creator name and requires a typed confirmation before submit", async () => {
+  // ⚠️ OWNER RULING, 2026-08-29: *"the 4 options for social media accounts
+  // should be out"*. The platform picker is four buttons, not a <select>, so
+  // the admin picks in one click. If this ever regresses to a menu, the four
+  // names stop being reachable as buttons and this fails.
+  it("shows all four platforms as buttons — no menu to open", async () => {
     await openPartnerMode();
-    fireEvent.change(screen.getByLabelText("Platform"), {
-      target: { value: "INSTAGRAM" },
-    });
-    fireEvent.change(screen.getByLabelText("Handle the partner manages"), {
-      target: { value: "jamie" },
-    });
+    for (const name of ["Instagram", "TikTok", "YouTube", "Facebook"]) {
+      const chip = screen.getByRole("button", { name });
+      expect(chip.getAttribute("aria-pressed")).toBe("false");
+    }
+    expect(screen.queryByRole("combobox", { name: "Platform" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Instagram" }));
+    expect(
+      screen.getByRole("button", { name: "Instagram" }).getAttribute("aria-pressed"),
+    ).toBe("true");
+  });
+
+  // ⚠️ OWNER RULING, 2026-08-29: *"I shouldnt have to enter the handle 2x"*.
+  // The confirm field is DELETED. What survives is an echo of the normalised
+  // handle, so the admin still sees the exact string that will be saved —
+  // that is the safeguard, and it is not a second field or a modal.
+  it("needs ONE handle field, and echoes what will be saved", async () => {
+    await openPartnerMode();
+    expect(screen.queryByLabelText("Type the handle again to confirm")).toBeNull();
     const add = screen.getByRole("button", { name: /^Add handle$/ });
     expect(add).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("Type the handle again to confirm"), {
-      target: { value: "jamle" },
+    fireEvent.click(screen.getByRole("button", { name: "Instagram" }));
+    fireEvent.change(screen.getByLabelText("Handle the partner manages"), {
+      target: { value: " @Jamie " },
     });
-    expect(add).toBeDisabled();
-    expect(screen.getByText(/must match exactly, including capitals/)).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Type the handle again to confirm"), {
-      target: { value: "jamie" },
-    });
+    expect(screen.getByText(/Will be saved as/).textContent).toContain("@Jamie");
+    expect(screen.getByText(/Will be saved as/).textContent).toContain("Instagram");
     expect(add).not.toBeDisabled();
   });
 
-  it("POSTs platform + handle + handleConfirm, never a password", async () => {
+  it("an unusable handle is called out and blocks submit", async () => {
+    await openPartnerMode();
+    fireEvent.click(screen.getByRole("button", { name: "Instagram" }));
+    fireEvent.change(screen.getByLabelText("Handle the partner manages"), {
+      target: { value: "hunter2 secret" },
+    });
+    expect(screen.getByText(/not a usable handle/i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Add handle$/ })).toBeDisabled();
+  });
+
+  it("POSTs platform + handle only, never a confirm and never a password", async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url === "/api/admin/campaigns/boosted") {
@@ -335,13 +359,8 @@ describe("add a handle the partner manages", () => {
       throw new Error(`unexpected fetch: ${url}`);
     });
     await openPartnerMode();
-    fireEvent.change(screen.getByLabelText("Platform"), {
-      target: { value: "INSTAGRAM" },
-    });
+    fireEvent.click(screen.getByRole("button", { name: "Instagram" }));
     fireEvent.change(screen.getByLabelText("Handle the partner manages"), {
-      target: { value: "jamie" },
-    });
-    fireEvent.change(screen.getByLabelText("Type the handle again to confirm"), {
       target: { value: "jamie" },
     });
     fireEvent.click(screen.getByRole("button", { name: /^Add handle$/ }));
@@ -356,8 +375,8 @@ describe("add a handle the partner manages", () => {
     expect(sent).toEqual({
       platform: "INSTAGRAM",
       handle: "jamie",
-      handleConfirm: "jamie",
     });
+    expect(sent).not.toHaveProperty("handleConfirm");
     expect(sent).not.toHaveProperty("password");
     expect(sent).not.toHaveProperty("accountId");
   });

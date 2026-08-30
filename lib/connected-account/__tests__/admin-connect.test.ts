@@ -656,7 +656,6 @@ describe("§7 adminAttachPartnerHandle — mint a handle-only row", () => {
       campaignId: "camp_b",
       platform: "INSTAGRAM",
       handle: "jamie",
-      handleConfirm: "jamie",
       note: "onboarding call 15 Aug",
       now,
     });
@@ -705,18 +704,49 @@ describe("§7 adminAttachPartnerHandle — mint a handle-only row", () => {
     expect(db.writesInsideTx).toBe(2);
   });
 
-  it("⛔ typed confirmation must match exactly — writes nothing", async () => {
+  // ⚠️ OWNER RULING, 2026-08-29: *"I shouldnt have to enter the handle 2x"*.
+  // The double-entry confirmation this suite used to assert is DELETED — there
+  // is no `handleConfirm` on the input, no `HANDLE_CONFIRM_MISMATCH` refusal,
+  // and no second field on the panel. What replaced it is an echo of
+  // `normalizePartnerHandle` rendered next to the single field, so the admin
+  // still sees the exact string that will be written. This test now pins the
+  // ABSENCE, so a well-meaning re-add is a red suite and not a silent revert.
+  it("attaches from ONE handle field — no confirm is required (owner, 2026-08-29)", async () => {
+    happyPartner();
     const r = await adminAttachPartnerHandle({
       adminUserId: "admin_9",
       campaignId: "camp_b",
       platform: "INSTAGRAM",
       handle: "jamie",
-      handleConfirm: "jamle",
     });
-    expect(r.ok).toBe(false);
-    expect(r.reason).toBe("HANDLE_CONFIRM_MISMATCH");
-    expect(db.writesTotal).toBe(0);
-    expect(db.campaignFindUnique).not.toHaveBeenCalled();
+    expect(r.ok).toBe(true);
+    expect(r.reason).toBeUndefined();
+    const upsert = db.accountUpsert.mock.calls[0][0] as {
+      create: Record<string, unknown>;
+    };
+    expect(upsert.create).toMatchObject({ username: "jamie" });
+  });
+
+  // ═══ THE SLOT IS PER RAIL (owner, 2026-08-29) ═══════════════════════════
+  // *"make sure this error doesnt count the normal accounts attached to the
+  // boosted campaign"*. A boosted deal holds TWO sets: the partner's
+  // token-less handles and the creator's own OAuth accounts. A partner handle
+  // may only ever collide with ANOTHER PARTNER HANDLE.
+  it("the partner slot probe is narrowed to the PARTNER rail, so a creator's own account cannot take it", async () => {
+    happyPartner();
+    const r = await adminAttachPartnerHandle({
+      adminUserId: "admin_9",
+      campaignId: "camp_b",
+      platform: "INSTAGRAM",
+      handle: "jamie",
+    });
+    expect(r.ok).toBe(true);
+    // `sameRailWhere(false)` — the creator's Instagram (a non-empty
+    // ciphertext token) is excluded from this probe by SQL, so it can never
+    // be reported back as "This campaign already has a instagram account".
+    expect(db.accountFindFirst.mock.calls[0][0]).toMatchObject({
+      where: { campaignId: "camp_b", platform: "INSTAGRAM", accessToken: "" },
+    });
   });
 
   it("⛔ a password-shaped handle is INVALID_HANDLE, writes nothing", async () => {
@@ -725,7 +755,6 @@ describe("§7 adminAttachPartnerHandle — mint a handle-only row", () => {
       campaignId: "camp_b",
       platform: "INSTAGRAM",
       handle: "hunter2 secret",
-      handleConfirm: "hunter2 secret",
     });
     expect(r.reason).toBe("INVALID_HANDLE");
     expect(db.writesTotal).toBe(0);
@@ -738,13 +767,12 @@ describe("§7 adminAttachPartnerHandle — mint a handle-only row", () => {
       campaignId: "camp_b",
       platform: "INSTAGRAM",
       handle: "jamie",
-      handleConfirm: "jamie",
     });
     expect(r.reason).toBe("NOT_BOOSTED");
     expect(db.writesTotal).toBe(0);
   });
 
-  it("⛔ platform slot taken by a different account refuses BEFORE upsert", async () => {
+  it("⛔ a SECOND partner handle on the same platform is still refused, BEFORE upsert", async () => {
     db.campaignFindUnique.mockResolvedValue(BOOSTED);
     db.accountFindUnique.mockResolvedValue(null);
     db.accountFindFirst.mockResolvedValue({ username: "already_there" });
@@ -753,7 +781,6 @@ describe("§7 adminAttachPartnerHandle — mint a handle-only row", () => {
       campaignId: "camp_b",
       platform: "INSTAGRAM",
       handle: "jamie",
-      handleConfirm: "jamie",
     });
     expect(r.reason).toBe("PLATFORM_SLOT_TAKEN");
     expect(r.message).toContain("@already_there");
@@ -773,7 +800,6 @@ describe("§7 adminAttachPartnerHandle — mint a handle-only row", () => {
       campaignId: "camp_b",
       platform: "INSTAGRAM",
       handle: "jamie",
-      handleConfirm: "jamie",
     });
     expect(r.ok).toBe(false);
     expect(r.reason).toBe("HANDLE_ON_ANOTHER_CAMPAIGN");
@@ -805,7 +831,6 @@ describe("§7 adminAttachPartnerHandle — mint a handle-only row", () => {
       campaignId: "camp_b",
       platform: "INSTAGRAM",
       handle: "@Jamie",
-      handleConfirm: "@Jamie",
     });
     expect(r.ok).toBe(true);
     expect(db.accountFindFirst.mock.calls[0][0]).toMatchObject({

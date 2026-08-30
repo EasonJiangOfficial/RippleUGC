@@ -179,11 +179,13 @@ describe("POST partner handle", () => {
   const handleBody = {
     platform: "INSTAGRAM",
     handle: "jamie",
-    handleConfirm: "jamie",
     note: "onboarding call",
   };
 
-  it("forwards the REAL admin id and typed confirmation to the partner driver", async () => {
+  // ⚠️ ONE handle field only (owner, 2026-08-29: *"I shouldnt have to enter
+  // the handle 2x"*). `handleConfirm` is gone from the schema, so a body that
+  // still sends it is a 400 under `.strict()` — pinned below.
+  it("forwards the REAL admin id and the single handle to the partner driver", async () => {
     requireAdminMock.mockResolvedValue({ userId: "real_admin", error: null });
     const res = await POST(post(handleBody), params("c1"));
     expect(res.status).toBe(200);
@@ -192,10 +194,18 @@ describe("POST partner handle", () => {
       campaignId: "c1",
       platform: "INSTAGRAM",
       handle: "jamie",
-      handleConfirm: "jamie",
       note: "onboarding call",
     });
     expect(driver.connect).not.toHaveBeenCalled();
+  });
+
+  it("⛔ a leftover handleConfirm key is a 400 (strict) — the confirm field is gone", async () => {
+    const res = await POST(
+      post({ ...handleBody, handleConfirm: "jamie" }),
+      params("c1"),
+    );
+    expect(res.status).toBe(400);
+    expect(driver.attachPartner).not.toHaveBeenCalled();
   });
 
   it("⛔ a password extra key is a 400 and never reaches either driver", async () => {
@@ -216,7 +226,6 @@ describe("POST partner handle", () => {
   });
 
   it.each([
-    ["HANDLE_CONFIRM_MISMATCH", 400],
     ["INVALID_HANDLE", 400],
     ["INVALID_PLATFORM", 400],
     ["NOT_BOOSTED", 409],
