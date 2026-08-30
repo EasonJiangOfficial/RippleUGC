@@ -347,6 +347,59 @@ export function isProvisionComplete(
 }
 
 /**
+ * ⛳ WHICH RECORDED CHANNEL IDS POINT AT A CHANNEL THAT NO LONGER EXISTS?
+ *
+ * The hole this closes: the owner deleted their two private channels in
+ * Discord. The row still held both ids, so {@link isProvisionComplete} said
+ * "already", nothing was created, and the person was permanently without
+ * channels. Nothing in the tree noticed, and no future tick ever would.
+ *
+ * ═══ FREE: NO EXTRA DISCORD CALL ═══════════════════════════════════════════
+ * `runDiscordMemberProvisioning` already fetches the guild's channel listing
+ * ONCE per tick for capacity, and `capacity.channelIds` is that same response.
+ * A per-member `GET /channels/{id}` would make the sweep O(members) against a
+ * rate-limit bucket shared with the user-facing membership check — it was never
+ * on the table for capacity and it is not on the table here.
+ *
+ * ═══ "DELETED" vs "INVISIBLE TO THE BOT" — THE WHOLE DANGER ════════════════
+ * `GET /guilds/{id}/channels` returns only channels the BOT can see. On
+ * 2026-08-29 `Ripple-Creator-support-2` returned 403 to this bot, so every
+ * channel filed under it is absent from the listing while being perfectly
+ * alive. Nulling those ids would delete good state and re-create a duplicate
+ * channel for EVERY member in that category, all at once.
+ *
+ * So absence alone is never enough. A channel counts as gone only when the bot
+ * can see every category it could be filed under — each configured category id
+ * for that kind is ITSELF in the listing (categories are channels, so they
+ * appear there too). A category the bot cannot see is a category missing from
+ * the listing, which makes the whole question unanswerable and the answer "no".
+ * And `capacity === null` (no listing at all this tick — outage, 401/403,
+ * network) clears NOTHING, which is the same degradation the capacity path
+ * already chose.
+ *
+ * ⛔ NEVER TOUCHES DISCORD. This is our database catching up to Discord, never
+ * the reverse; the module's LEAVE POLICY (never delete a channel) is unchanged.
+ */
+function deadChannelSteps(
+  config: DiscordProvisioningConfig,
+  row: Pick<ProvisionRow, "supportChannelId" | "editingChannelId">,
+  isEditor: boolean,
+  capacity: DiscordChannelCapacity | null,
+): readonly ProvisionChannelStep[] {
+  if (!capacity) return [];
+  // Derived from `channelPlanFor` like `isProvisionComplete` is, so the
+  // done-condition, the create-plan and the staleness check cannot disagree.
+  return channelPlanFor(isEditor).filter((step) => {
+    const id = row[step.field];
+    if (!id || capacity.channelIds.has(id)) return false;
+    const categoryIds = resolveChannelCategoryIds(config, step.kind, isEditor);
+    return (
+      categoryIds.length > 0 && categoryIds.every((c) => capacity.channelIds.has(c))
+    );
+  });
+}
+
+/**
  * Page through the guild's member list. Discord paginates by the HIGHEST user
  * id seen (`after`), never by offset, so the cursor is the last id of the page.
  * A rate limit mid-listing returns what we have PLUS the failure — a partial
@@ -713,6 +766,29 @@ export async function provisionMemberChannels(
   // re-running the role reconcile to change nothing. The done-condition has to
   // be read against the same plan that decides what gets created — see
   // `channelPlanFor`.
+  // ── 1c. HAS A RECORDED CHANNEL BEEN DELETED IN DISCORD? Clear the column so
+  //        the plan below re-creates it. Done BEFORE the "already" exit on
+  //        purpose: that exit is exactly where a deleted channel used to make
+  //        the member permanently unprovisionable. See `deadChannelSteps` for
+  //        how a DELETED channel is told apart from one the bot merely cannot
+  //        see — and why no listing means no change.
+  //
+  // ⚠️ WRITTEN TO THE DATABASE, not just ignored in memory. `resolveUserMoneyChannel`,
+  // ./support-link.ts and /paid's `resolveEditorFromChannel` all read these
+  // columns, and a column pointing at a dead channel is a lie to every one of
+  // them. Clearing one also un-completes the row, so `provisionedAt` is nulled
+  // rather than left claiming a completion that is no longer true.
+  const dead = deadChannelSteps(config, row, isEditor, capacity);
+  if (dead.length > 0) {
+    const cleared: Record<string, null> = { provisionedAt: null };
+    for (const step of dead) {
+      cleared[step.field] = null;
+      row[step.field] = null;
+    }
+    row.provisionedAt = null;
+    await prisma.discordMemberProvision.update({ where: { id: row.id }, data: cleared });
+  }
+
   if (isProvisionComplete(row, isEditor)) {
     if (!row.provisionedAt) {
       await prisma.discordMemberProvision.update({
