@@ -164,8 +164,15 @@ export default function AdminBoostedAccountsTab() {
   // ── Attach ──────────────────────────────────────────────────────────────
   const [attachMode, setAttachMode] = useState<"existing" | "partner-handle">("existing");
   const [attachAccountId, setAttachAccountId] = useState("");
-  const [partnerPlatform, setPartnerPlatform] = useState("");
-  const [partnerHandle, setPartnerHandle] = useState("");
+  // ⚠️ OWNER RULING, 2026-08-30 (*"I mean all 4 out with username fields next
+  // to each platform"*): every platform is on screen at once with its OWN
+  // handle input. There is no "pick a platform" step any more — the admin
+  // fills in whichever handles the partner actually runs and submits once.
+  const [partnerHandles, setPartnerHandles] = useState<Record<string, string>>({});
+  /** Per-platform outcome of the last submit. One entry per row, never blended. */
+  const [partnerRowMsg, setPartnerRowMsg] = useState<
+    Record<string, { text: string; ok: boolean }>
+  >({});
   const [attachNote, setAttachNote] = useState("");
   const [attaching, setAttaching] = useState(false);
   // Server-authored message, one distinct string per refusal reason
@@ -188,77 +195,124 @@ export default function AdminBoostedAccountsTab() {
   // server applies, so the echo can never disagree with what lands in the row.
   // This is an echo, not a second step: do not turn it back into a confirm
   // field or a modal.
-  const partnerHandleEcho = normalizePartnerHandle(partnerHandle);
+  const partnerRows = useMemo(
+    () =>
+      PARTNER_HANDLE_PLATFORMS.map((p) => {
+        const raw = (partnerHandles[p] ?? "").trim();
+        return { platform: p, raw, echo: raw === "" ? null : normalizePartnerHandle(raw) };
+      }),
+    [partnerHandles],
+  );
+  const filledPartnerRows = partnerRows.filter((r) => r.raw !== "");
+  const canSubmitPartner =
+    filledPartnerRows.length > 0 && filledPartnerRows.every((r) => r.echo);
 
-  const handleAttach = useCallback(async () => {
-    if (!selectedCampaignId || attaching) return;
-    const isPartner = attachMode === "partner-handle";
-    if (isPartner) {
-      if (!partnerPlatform || !partnerHandleEcho) return;
-    } else if (!attachAccountId) {
-      return;
-    }
-    setAttaching(true);
-    setAttachMsg(null);
-    try {
-      const res = await fetch(
-        `/api/admin/campaigns/${selectedCampaignId}/connected-accounts`,
-        {
+  /** POST one attach. Resolves to the message to show, never throws. */
+  const postAttach = useCallback(
+    async (
+      campaignId: string,
+      payload: Record<string, unknown>,
+    ): Promise<{ ok: boolean; text: string }> => {
+      try {
+        const res = await fetch(`/api/admin/campaigns/${campaignId}/connected-accounts`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(
-            isPartner
-              ? {
-                  platform: partnerPlatform,
-                  handle: partnerHandle.trim(),
-                  note: attachNote.trim() === "" ? undefined : attachNote.trim(),
-                }
-              : {
-                  accountId: attachAccountId,
-                  note: attachNote.trim() === "" ? undefined : attachNote.trim(),
-                },
-          ),
-        },
-      );
-      const body = (await res.json().catch(() => null)) as
-        | { error?: string; account?: { username: string; platform: string } }
-        | null;
-      if (!res.ok) {
-        throw new Error(body?.error ?? "Attach failed");
+          body: JSON.stringify(payload),
+        });
+        const body = (await res.json().catch(() => null)) as
+          | { error?: string; account?: { username: string; platform: string } }
+          | null;
+        if (!res.ok) return { ok: false, text: body?.error ?? "Attach failed" };
+        return {
+          ok: true,
+          text: body?.account
+            ? `Attached @${body.account.username} (${body.account.platform.toLowerCase()}).`
+            : "Attached.",
+        };
+      } catch (err) {
+        return { ok: false, text: err instanceof Error ? err.message : "Attach failed" };
       }
-      setAttachMsg({
-        text: body?.account
-          ? `Attached @${body.account.username} (${body.account.platform.toLowerCase()}).`
-          : "Attached.",
-        ok: true,
-      });
+    },
+    [],
+  );
+
+  const handleAttach = useCallback(async () => {
+    if (!selectedCampaignId || attaching || !attachAccountId) return;
+    setAttaching(true);
+    setAttachMsg(null);
+    const result = await postAttach(selectedCampaignId, {
+      accountId: attachAccountId,
+      note: attachNote.trim() === "" ? undefined : attachNote.trim(),
+    });
+    setAttachMsg({ text: result.text, ok: result.ok });
+    if (result.ok) {
       setAttachAccountId("");
-      setPartnerPlatform("");
-      setPartnerHandle("");
       setAttachNote("");
-      await loadDetail(selectedCampaignId);
-    } catch (err) {
-      setAttachMsg({ text: err instanceof Error ? err.message : "Attach failed", ok: false });
-      // ⚠️ RELOAD ON FAILURE TOO, not only on success. A CONFLICT (or any
-      // other) refusal means the world moved since this screen last loaded —
-      // showing the OLD detail next to a "this changed" message would be
-      // exactly the staleness this refusal exists to catch. `loadDetail`
-      // already catches its own errors internally (sets `detailError`), so
-      // nothing more is needed here.
-      await loadDetail(selectedCampaignId);
-    } finally {
-      setAttaching(false);
     }
+    // ⚠️ RELOAD ON FAILURE TOO, not only on success. A CONFLICT (or any
+    // other) refusal means the world moved since this screen last loaded —
+    // showing the OLD detail next to a "this changed" message would be
+    // exactly the staleness this refusal exists to catch. `loadDetail`
+    // already catches its own errors internally (sets `detailError`), so
+    // nothing more is needed here.
+    await loadDetail(selectedCampaignId);
+    setAttaching(false);
+  }, [selectedCampaignId, attachAccountId, attachNote, attaching, loadDetail, postAttach]);
+
+  /**
+   * ⚠️ PARTIAL FAILURE IS THE NORMAL CASE, NOT AN EDGE CASE. Four filled rows
+   * are four independent attaches: Instagram can land while TikTok is refused
+   * because that slot already holds a partner handle. So:
+   *   · rows are posted ONE AT A TIME and each keeps its OWN outcome — a
+   *     refusal never reports the run as failed, a success never hides one;
+   *   · NOTHING is rolled back. An attach that landed stays landed;
+   *   · a REFUSED row keeps the handle that was typed, so it can be corrected
+   *     without retyping the ones that worked. A row that succeeded is
+   *     cleared, so re-submitting cannot double-attach it.
+   * Empty rows are skipped, they are not errors.
+   */
+  const handleAddPartnerHandles = useCallback(async () => {
+    if (!selectedCampaignId || attaching || !canSubmitPartner) return;
+    setAttaching(true);
+    setAttachMsg(null);
+    setPartnerRowMsg({});
+    const note = attachNote.trim() === "" ? undefined : attachNote.trim();
+    const rowMsgs: Record<string, { text: string; ok: boolean }> = {};
+    const added: string[] = [];
+    const refused: string[] = [];
+    for (const row of filledPartnerRows) {
+      const result = await postAttach(selectedCampaignId, {
+        platform: row.platform,
+        handle: row.raw,
+        note,
+      });
+      rowMsgs[row.platform] = { text: result.text, ok: result.ok };
+      (result.ok ? added : refused).push(PARTNER_PLATFORM_LABEL[row.platform]);
+      if (result.ok) {
+        setPartnerHandles((prev) => ({ ...prev, [row.platform]: "" }));
+      }
+    }
+    setPartnerRowMsg(rowMsgs);
+    setAttachMsg({
+      ok: refused.length === 0,
+      text:
+        refused.length === 0
+          ? `Added ${added.join(", ")}.`
+          : added.length === 0
+            ? `Refused: ${refused.join(", ")}. Each row says why.`
+            : `Added ${added.join(", ")}. Refused: ${refused.join(", ")}. Each row says why.`,
+    });
+    if (refused.length === 0) setAttachNote("");
+    await loadDetail(selectedCampaignId);
+    setAttaching(false);
   }, [
     selectedCampaignId,
-    attachMode,
-    attachAccountId,
-    partnerPlatform,
-    partnerHandle,
-    partnerHandleEcho,
-    attachNote,
     attaching,
+    canSubmitPartner,
+    filledPartnerRows,
+    attachNote,
     loadDetail,
+    postAttach,
   ]);
 
   // ── Detach ──────────────────────────────────────────────────────────────
@@ -485,13 +539,14 @@ export default function AdminBoostedAccountsTab() {
                 {attachMode === "partner-handle" && selectedOwnerLabel && (
                   <p className="mb-2 text-label text-themed-muted">
                     Linking for <span className="font-medium text-themed">{selectedOwnerLabel}</span>
-                    . Pick the platform, then type the public handle once.
-                    Check the preview below before you add it. Never a
-                    password: the login handover happens on the call.
+                    . Type each handle the partner runs next to its platform,
+                    and leave a row empty when they do not run that one. Check
+                    every preview before you add them. Never a password: the
+                    login handover happens on the call.
                   </p>
                 )}
-                <div className="flex flex-wrap items-end gap-2">
-                  {attachMode === "existing" ? (
+                {attachMode === "existing" ? (
+                  <div className="mb-2 flex flex-wrap items-end gap-2">
                     <div className="min-w-[220px] flex-1">
                       <select
                         aria-label="Account to attach"
@@ -514,50 +569,91 @@ export default function AdminBoostedAccountsTab() {
                         ))}
                       </select>
                     </div>
-                  ) : (
-                    <>
-                      {/* All four platforms laid OUT, not folded into a menu
-                          (owner, 2026-08-29: *"the 4 options for social media
-                          accounts should be out"*). One click picks; a second
-                          click on the same chip clears it. */}
-                      <div
-                        role="group"
-                        aria-label="Platform"
-                        className="flex flex-wrap gap-1.5"
-                      >
-                        {PARTNER_HANDLE_PLATFORMS.map((p) => {
-                          const active = partnerPlatform === p;
-                          return (
-                            <button
-                              key={p}
-                              type="button"
-                              onClick={() => setPartnerPlatform(active ? "" : p)}
+                  </div>
+                ) : (
+                  /* ⚠️ OWNER RULING, 2026-08-30: *"I mean all 4 out with
+                     username fields next to each platform"*. Not a platform
+                     picker feeding one field: FOUR rows, each with its own
+                     handle input, all on screen at once. Rows are stacked
+                     (label + input on one line, the preview under it) so four
+                     platforms plus the note field never crowd the width. */
+                  <div className="mb-2 space-y-2" data-testid="partner-handle-rows">
+                    {partnerRows.map((row) => {
+                      const label = PARTNER_PLATFORM_LABEL[row.platform];
+                      const msg = partnerRowMsg[row.platform];
+                      return (
+                        <div
+                          key={row.platform}
+                          className="flex flex-wrap items-center gap-2"
+                        >
+                          <label
+                            htmlFor={`partner-handle-${row.platform}`}
+                            className="w-24 shrink-0 text-sm text-themed"
+                          >
+                            {label}
+                          </label>
+                          <div className="min-w-[180px] flex-1">
+                            <input
+                              id={`partner-handle-${row.platform}`}
+                              aria-label={`${label} handle`}
+                              value={partnerHandles[row.platform] ?? ""}
+                              onChange={(e) => {
+                                const next = e.target.value;
+                                setPartnerHandles((prev) => ({
+                                  ...prev,
+                                  [row.platform]: next,
+                                }));
+                                // The last submit's verdict is about the OLD
+                                // text; retyping makes it stale, so drop it.
+                                setPartnerRowMsg((prev) => {
+                                  if (!prev[row.platform]) return prev;
+                                  const copy = { ...prev };
+                                  delete copy[row.platform];
+                                  return copy;
+                                });
+                              }}
+                              placeholder="Handle (no @)"
+                              autoComplete="off"
                               disabled={!canAttach}
-                              aria-pressed={active}
-                              className={`rounded-lg px-2.5 py-1.5 text-sm transition disabled:opacity-40 ${
-                                active
-                                  ? "bg-[var(--surface-secondary)] text-themed ring-1 ring-[var(--glass-border)]"
-                                  : "border border-themed text-themed-muted hover:text-themed"
+                              className={inputCls("disabled:opacity-40")}
+                            />
+                          </div>
+                          {(msg || row.raw !== "") && (
+                            <p
+                              role="status"
+                              data-testid={`partner-row-msg-${row.platform}`}
+                              className={`basis-full ps-[6.5rem] text-xs ${
+                                msg
+                                  ? msg.ok
+                                    ? "text-[var(--color-success)]"
+                                    : "text-[var(--color-danger)]"
+                                  : row.echo
+                                    ? "text-themed-muted"
+                                    : "text-[var(--color-danger)]"
                               }`}
                             >
-                              {PARTNER_PLATFORM_LABEL[p]}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <div className="min-w-[140px] flex-1">
-                        <input
-                          aria-label="Handle the partner manages"
-                          value={partnerHandle}
-                          onChange={(e) => setPartnerHandle(e.target.value)}
-                          placeholder="Handle (no @)"
-                          autoComplete="off"
-                          disabled={!canAttach}
-                          className={inputCls("disabled:opacity-40")}
-                        />
-                      </div>
-                    </>
-                  )}
+                              {msg ? (
+                                msg.text
+                              ) : row.echo ? (
+                                <>
+                                  Will be saved as{" "}
+                                  <span className="font-medium text-themed">
+                                    @{row.echo}
+                                  </span>{" "}
+                                  on {label}. Check it against the call notes
+                                  before you add it.
+                                </>
+                              ) : (
+                                "That is not a usable handle. Public username only, no spaces, no login details."
+                              )}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                <div className="flex flex-wrap items-end gap-2">
                   <div className="min-w-[160px] flex-1">
                     <input
                       value={attachNote}
@@ -568,13 +664,15 @@ export default function AdminBoostedAccountsTab() {
                     />
                   </div>
                   <button
-                    onClick={() => void handleAttach()}
+                    onClick={() =>
+                      void (attachMode === "partner-handle"
+                        ? handleAddPartnerHandles()
+                        : handleAttach())
+                    }
                     disabled={
                       !canAttach ||
                       attaching ||
-                      (attachMode === "existing"
-                        ? !attachAccountId
-                        : !partnerPlatform || !partnerHandleEcho)
+                      (attachMode === "existing" ? !attachAccountId : !canSubmitPartner)
                     }
                     className="px-3.5 py-1.5 rounded-lg glass-button-primary text-sm font-medium disabled:opacity-40"
                   >
@@ -583,30 +681,10 @@ export default function AdminBoostedAccountsTab() {
                         ? "Adding…"
                         : "Attaching…"
                       : attachMode === "partner-handle"
-                        ? "Add handle"
+                        ? "Add handles"
                         : "Attach"}
                   </button>
                 </div>
-                {attachMode === "partner-handle" && partnerHandle.trim() !== "" && (
-                  <p
-                    className={`mt-2 text-xs ${partnerHandleEcho ? "text-themed-muted" : "text-[var(--color-danger)]"}`}
-                  >
-                    {partnerHandleEcho ? (
-                      <>
-                        Will be saved as{" "}
-                        <span className="font-medium text-themed">
-                          @{partnerHandleEcho}
-                        </span>
-                        {partnerPlatform
-                          ? ` on ${PARTNER_PLATFORM_LABEL[partnerPlatform as (typeof PARTNER_HANDLE_PLATFORMS)[number]]}`
-                          : " (pick a platform)"}
-                        . Check it against the call notes before you add it.
-                      </>
-                    ) : (
-                      "That is not a usable handle. Public username only — no spaces, no login details."
-                    )}
-                  </p>
-                )}
                 {attachMsg && (
                   <p
                     className={`mt-2 text-xs ${attachMsg.ok ? "text-[var(--color-success)]" : "text-[var(--color-danger)]"}`}

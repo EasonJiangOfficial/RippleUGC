@@ -283,7 +283,7 @@ describe("attach — each refusal reason renders its OWN, DISTINCT message", () 
   });
 });
 
-describe("add a handle the partner manages", () => {
+describe("add the handles the partner manages", () => {
   async function openPartnerMode() {
     render(<AdminBoostedAccountsTab />);
     fireEvent.click(await screen.findByRole("button", { name: /Summer push/ }));
@@ -295,62 +295,163 @@ describe("add a handle the partner manages", () => {
     expect(screen.getByText(/Linking for/).textContent).toContain("Jamie");
   }
 
-  // ⚠️ OWNER RULING, 2026-08-29: *"the 4 options for social media accounts
-  // should be out"*. The platform picker is four buttons, not a <select>, so
-  // the admin picks in one click. If this ever regresses to a menu, the four
-  // names stop being reachable as buttons and this fails.
-  it("shows all four platforms as buttons — no menu to open", async () => {
-    await openPartnerMode();
-    for (const name of ["Instagram", "TikTok", "YouTube", "Facebook"]) {
-      const chip = screen.getByRole("button", { name });
-      expect(chip.getAttribute("aria-pressed")).toBe("false");
-    }
-    expect(screen.queryByRole("combobox", { name: "Platform" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Instagram" }));
-    expect(
-      screen.getByRole("button", { name: "Instagram" }).getAttribute("aria-pressed"),
-    ).toBe("true");
-  });
-
-  // ⚠️ OWNER RULING, 2026-08-29: *"I shouldnt have to enter the handle 2x"*.
-  // The confirm field is DELETED. What survives is an echo of the normalised
-  // handle, so the admin still sees the exact string that will be saved —
-  // that is the safeguard, and it is not a second field or a modal.
-  it("needs ONE handle field, and echoes what will be saved", async () => {
-    await openPartnerMode();
-    expect(screen.queryByLabelText("Type the handle again to confirm")).toBeNull();
-    const add = screen.getByRole("button", { name: /^Add handle$/ });
-    expect(add).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Instagram" }));
-    fireEvent.change(screen.getByLabelText("Handle the partner manages"), {
-      target: { value: " @Jamie " },
+  function type(platformLabel: string, value: string) {
+    fireEvent.change(screen.getByLabelText(`${platformLabel} handle`), {
+      target: { value },
     });
-    expect(screen.getByText(/Will be saved as/).textContent).toContain("@Jamie");
-    expect(screen.getByText(/Will be saved as/).textContent).toContain("Instagram");
-    expect(add).not.toBeDisabled();
-  });
+  }
 
-  it("an unusable handle is called out and blocks submit", async () => {
-    await openPartnerMode();
-    fireEvent.click(screen.getByRole("button", { name: "Instagram" }));
-    fireEvent.change(screen.getByLabelText("Handle the partner manages"), {
-      target: { value: "hunter2 secret" },
-    });
-    expect(screen.getByText(/not a usable handle/i)).toBeTruthy();
-    expect(screen.getByRole("button", { name: /^Add handle$/ })).toBeDisabled();
-  });
+  function postBodies(): Array<Record<string, unknown>> {
+    return fetchMock.mock.calls
+      .filter((c) => (c[1] as RequestInit | undefined)?.method === "POST")
+      .map((c) => JSON.parse(String((c[1] as RequestInit).body)));
+  }
 
-  it("POSTs platform + handle only, never a confirm and never a password", async () => {
+  /** Every partner POST succeeds, echoing back the handle it was sent. */
+  function mockAllAttachesSucceed() {
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url === "/api/admin/campaigns/boosted") {
         return jsonResponse({ unavailable: false, campaigns: CAMPAIGNS });
       }
       if (url === "/api/admin/campaigns/camp_1/connected-accounts" && init?.method === "POST") {
+        const sent = JSON.parse(String(init.body)) as { platform: string; handle: string };
         return jsonResponse({
           ok: true,
-          account: { id: "acct_p", platform: "INSTAGRAM", username: "jamie", campaignId: "camp_1" },
-          attributionId: "aac_p",
+          account: {
+            id: `acct_${sent.platform}`,
+            platform: sent.platform,
+            username: sent.handle,
+            campaignId: "camp_1",
+          },
+          attributionId: `aac_${sent.platform}`,
+        });
+      }
+      if (url === "/api/admin/campaigns/camp_1/connected-accounts") {
+        return jsonResponse(DETAIL_ADMIN_CONTROLLED);
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+  }
+
+  // ⚠️ OWNER RULING, 2026-08-30: *"I mean all 4 out with username fields next
+  // to each platform"*. NOT a platform picker feeding one field. All four
+  // platforms are on screen at once, each with its OWN handle input, and the
+  // admin fills in whichever ones the partner actually runs.
+  it("renders all four platforms at once, each with its own handle input", async () => {
+    await openPartnerMode();
+    for (const name of ["Instagram", "TikTok", "YouTube", "Facebook"]) {
+      const input = screen.getByLabelText(`${name} handle`) as HTMLInputElement;
+      expect(input.tagName).toBe("INPUT");
+      expect(input.value).toBe("");
+    }
+    // No platform CHOICE step of any kind survives: no menu, and no chip whose
+    // pressed state decides which single handle field is live.
+    expect(screen.queryByRole("combobox", { name: "Platform" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Platform" })).toBeNull();
+    expect(screen.queryByLabelText("Handle the partner manages")).toBeNull();
+  });
+
+  // ⚠️ OWNER RULING, 2026-08-29: *"I shouldnt have to enter the handle 2x"*.
+  // The confirm field is DELETED. What survives is an echo of the normalised
+  // handle, PER ROW, so the admin still sees the exact string that will be
+  // saved. It is not a second field and not a modal.
+  it("echoes the normalised handle per row, with no confirm field", async () => {
+    await openPartnerMode();
+    expect(screen.queryByLabelText("Type the handle again to confirm")).toBeNull();
+    const add = screen.getByRole("button", { name: /^Add handles$/ });
+    expect(add).toBeDisabled();
+    type("Instagram", " @Jamie ");
+    const echo = screen.getByTestId("partner-row-msg-INSTAGRAM");
+    expect(echo.textContent).toContain("Will be saved as");
+    expect(echo.textContent).toContain("@Jamie");
+    expect(echo.textContent).toContain("Instagram");
+    // Only the row that was typed into says anything.
+    expect(screen.queryByTestId("partner-row-msg-TIKTOK")).toBeNull();
+    expect(add).not.toBeDisabled();
+  });
+
+  it("an unusable handle in any row is called out on that row and blocks submit", async () => {
+    await openPartnerMode();
+    type("Instagram", "jamie");
+    type("TikTok", "hunter2 secret");
+    expect(screen.getByTestId("partner-row-msg-TIKTOK").textContent).toMatch(
+      /not a usable handle/i,
+    );
+    expect(screen.getByRole("button", { name: /^Add handles$/ })).toBeDisabled();
+  });
+
+  it("filling TWO rows attaches exactly two, one POST per platform", async () => {
+    mockAllAttachesSucceed();
+    await openPartnerMode();
+    type("Instagram", "jamie.ig");
+    type("YouTube", "jamie-yt");
+    fireEvent.click(screen.getByRole("button", { name: /^Add handles$/ }));
+    await waitFor(() => expect(postBodies()).toHaveLength(2));
+    expect(postBodies()).toEqual([
+      { platform: "INSTAGRAM", handle: "jamie.ig" },
+      { platform: "YOUTUBE", handle: "jamie-yt" },
+    ]);
+    // The empty rows were SKIPPED, not sent and not reported as errors.
+    expect(screen.queryByTestId("partner-row-msg-TIKTOK")).toBeNull();
+    expect(screen.queryByTestId("partner-row-msg-FACEBOOK")).toBeNull();
+    await waitFor(() =>
+      expect(screen.getByTestId("partner-row-msg-INSTAGRAM").textContent).toBe(
+        "Attached @jamie.ig (instagram).",
+      ),
+    );
+    expect(screen.getByTestId("partner-row-msg-YOUTUBE").textContent).toBe(
+      "Attached @jamie-yt (youtube).",
+    );
+  });
+
+  it("filling ONLY one row still works, exactly as it did before", async () => {
+    mockAllAttachesSucceed();
+    await openPartnerMode();
+    type("Instagram", "jamie");
+    fireEvent.click(screen.getByRole("button", { name: /^Add handles$/ }));
+    await waitFor(() => expect(postBodies()).toHaveLength(1));
+    expect(postBodies()[0]).toEqual({ platform: "INSTAGRAM", handle: "jamie" });
+    expect(postBodies()[0]).not.toHaveProperty("handleConfirm");
+    expect(postBodies()[0]).not.toHaveProperty("password");
+    expect(postBodies()[0]).not.toHaveProperty("accountId");
+    await waitFor(() =>
+      expect(screen.getByTestId("partner-row-msg-INSTAGRAM").textContent).toBe(
+        "Attached @jamie (instagram).",
+      ),
+    );
+  });
+
+  // ⛔⛔ THE WHOLE POINT OF SUBMITTING SEVERAL AT ONCE. A partial failure is
+  // neither a total failure nor a success: the rows that landed STAY landed,
+  // the refused row says WHY on its own line, and it KEEPS its typed handle so
+  // it can be corrected without retyping the ones that worked.
+  it("a partial failure keeps the successes, reports per platform, and keeps the refused row's handle", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/admin/campaigns/boosted") {
+        return jsonResponse({ unavailable: false, campaigns: CAMPAIGNS });
+      }
+      if (url === "/api/admin/campaigns/camp_1/connected-accounts" && init?.method === "POST") {
+        const sent = JSON.parse(String(init.body)) as { platform: string; handle: string };
+        if (sent.platform === "TIKTOK") {
+          return jsonResponse(
+            {
+              error: "This campaign already has a tiktok account (@other). Detach it first.",
+              reason: "PLATFORM_SLOT_TAKEN",
+            },
+            409,
+          );
+        }
+        return jsonResponse({
+          ok: true,
+          account: {
+            id: `acct_${sent.platform}`,
+            platform: sent.platform,
+            username: sent.handle,
+            campaignId: "camp_1",
+          },
+          attributionId: `aac_${sent.platform}`,
         });
       }
       if (url === "/api/admin/campaigns/camp_1/connected-accounts") {
@@ -359,26 +460,80 @@ describe("add a handle the partner manages", () => {
       throw new Error(`unexpected fetch: ${url}`);
     });
     await openPartnerMode();
-    fireEvent.click(screen.getByRole("button", { name: "Instagram" }));
-    fireEvent.change(screen.getByLabelText("Handle the partner manages"), {
-      target: { value: "jamie" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /^Add handle$/ }));
+    type("Instagram", "jamie.ig");
+    type("TikTok", "jamie.tt");
+    type("YouTube", "jamie-yt");
+    fireEvent.click(screen.getByRole("button", { name: /^Add handles$/ }));
+
+    // All three were attempted. The TikTok refusal did NOT abort the run, and
+    // nothing was rolled back: no DELETE was ever sent.
+    await waitFor(() => expect(postBodies()).toHaveLength(3));
+    expect(
+      fetchMock.mock.calls.some((c) => (c[1] as RequestInit | undefined)?.method === "DELETE"),
+    ).toBe(false);
+
     await waitFor(() =>
-      expect(screen.getByRole("status").textContent).toBe("Attached @jamie (instagram)."),
+      expect(screen.getByTestId("partner-row-msg-TIKTOK").textContent).toBe(
+        "This campaign already has a tiktok account (@other). Detach it first.",
+      ),
     );
-    const post = fetchMock.mock.calls.find(
-      (c) => (c[1] as RequestInit | undefined)?.method === "POST",
+    expect(screen.getByTestId("partner-row-msg-INSTAGRAM").textContent).toBe(
+      "Attached @jamie.ig (instagram).",
     );
-    expect(post).toBeTruthy();
-    const sent = JSON.parse(String((post![1] as RequestInit).body));
-    expect(sent).toEqual({
-      platform: "INSTAGRAM",
-      handle: "jamie",
+    expect(screen.getByTestId("partner-row-msg-YOUTUBE").textContent).toBe(
+      "Attached @jamie-yt (youtube).",
+    );
+
+    // The refused row keeps what was typed; the two that landed are cleared so
+    // a second submit cannot re-send them.
+    expect((screen.getByLabelText("TikTok handle") as HTMLInputElement).value).toBe("jamie.tt");
+    expect((screen.getByLabelText("Instagram handle") as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText("YouTube handle") as HTMLInputElement).value).toBe("");
+
+    // And the summary names BOTH halves. Never "attach failed", never "added".
+    const summary = screen
+      .getAllByRole("status")
+      .map((n) => n.textContent ?? "")
+      .find((t) => t.startsWith("Added Instagram"));
+    expect(summary).toContain("Instagram");
+    expect(summary).toContain("YouTube");
+    expect(summary).toContain("Refused: TikTok");
+  });
+
+  // ⛔ The rail-aware slot guard is untouched: a SECOND partner handle on a
+  // platform this deal already fills is still refused, and the screen renders
+  // the server's own words for it.
+  it("a second partner handle on an occupied platform is still refused", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/admin/campaigns/boosted") {
+        return jsonResponse({ unavailable: false, campaigns: CAMPAIGNS });
+      }
+      if (url === "/api/admin/campaigns/camp_1/connected-accounts" && init?.method === "POST") {
+        return jsonResponse(
+          {
+            error: "This campaign already has a instagram account (@other). Detach it first.",
+            reason: "PLATFORM_SLOT_TAKEN",
+          },
+          409,
+        );
+      }
+      if (url === "/api/admin/campaigns/camp_1/connected-accounts") {
+        return jsonResponse(DETAIL_ADMIN_CONTROLLED);
+      }
+      throw new Error(`unexpected fetch: ${url}`);
     });
-    expect(sent).not.toHaveProperty("handleConfirm");
-    expect(sent).not.toHaveProperty("password");
-    expect(sent).not.toHaveProperty("accountId");
+    await openPartnerMode();
+    type("Instagram", "second.one");
+    fireEvent.click(screen.getByRole("button", { name: /^Add handles$/ }));
+    await waitFor(() =>
+      expect(screen.getByTestId("partner-row-msg-INSTAGRAM").textContent).toBe(
+        "This campaign already has a instagram account (@other). Detach it first.",
+      ),
+    );
+    expect((screen.getByLabelText("Instagram handle") as HTMLInputElement).value).toBe(
+      "second.one",
+    );
   });
 });
 
