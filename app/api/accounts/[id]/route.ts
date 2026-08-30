@@ -18,6 +18,7 @@ import {
   refuseAdminControlledCampaignWrite,
   adminControlledCampaignWriteResponse,
 } from "@/lib/connected-account/campaign-bind-guard";
+import { sameRailAsWhere } from "@/lib/connected-account/rails";
 
 const patchSchema = z.object({
   /**
@@ -97,13 +98,17 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
     }
 
-    // Enforce 1 account per platform per campaign
+    // Enforce 1 account per platform per campaign PER RAIL — a boosted deal
+    // holds the partner's handle AND the creator's own OAuth account for the
+    // same platform, in two separate slots (see `sameRailWhere`). A normal deal
+    // has no partner handles, so this is the old rule verbatim.
     const existingSamePlatform = await prisma.connectedAccount.findFirst({
       where: {
         campaignId,
         platform: account.platform,
         disconnectedAt: null,
         id: { not: id },
+        ...sameRailAsWhere(account),
       },
       select: { username: true },
     });

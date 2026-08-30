@@ -18,8 +18,10 @@
  *  - Adopt-only campaignId: a campaign is attached only to a NEW row or an
  *    ORPHANED existing row (campaignId == null) — never moves an account
  *    already on a campaign.
- *  - One-per-platform-per-campaign: if the target campaign already has an
- *    active account on that platform, the new account stays orphaned.
+ *  - One-per-platform-per-campaign PER RAIL: if the target campaign already has
+ *    an active API-RAIL account on that platform, the new account stays
+ *    orphaned. A boosted deal's admin-set PARTNER handle holds a separate slot
+ *    and never blocks the creator's own account (owner 2026-08-29).
  *  - TikTok `username` is updated only from handle-shaped PFM data; PFM's
  *    display_name is stored separately and manual @handle overrides survive
  *    when PFM does not provide a real handle.
@@ -41,6 +43,7 @@ import {
 } from "@/lib/providers/pfm-backoff";
 import type { ConnectedAccount, Platform } from "@prisma/client";
 import { refuseAdminControlledCampaignWrite } from "@/lib/connected-account/campaign-bind-guard";
+import { sameRailWhere } from "@/lib/connected-account/rails";
 
 interface PfmSocialAccount {
   id: string;
@@ -581,11 +584,25 @@ export async function reconcilePfmAccounts(args: {
     // campaignId with zero signal (see the branch's comment).
     let attachCampaignData: { campaignId: string | null } | Record<string, never> = {};
     if (canAttach && attachCampaignId) {
+      // PER-RAIL SLOT (2026-08-29). Every account this reconciler places is a
+      // Post-for-Me OAuth account — API-rail by construction (the upsert below
+      // always writes `encrypt("pfm:<id>")`, never empty). So the slot it
+      // competes for is the API-rail slot, and a boosted deal's token-less
+      // PARTNER handle on the same platform is simply not in the running: it
+      // holds the OTHER slot. That is the change that lets one deal carry two
+      // sets of accounts (`sameRailWhere`).
+      //
+      // ⚠️ THE `mayMoveAccount(conflict)` BRANCH BELOW STAYS. It is now
+      // unreachable through this query for a partner handle, and it stays as
+      // the fail-closed backstop for anything that reaches it another way — a
+      // guard that is load-bearing is not deleted because one caller stopped
+      // feeding it.
       const conflict = await prisma.connectedAccount.findFirst({
         where: {
           campaignId: attachCampaignId,
           platform,
           disconnectedAt: null,
+          ...sameRailWhere(true),
           ...(existing?.id ? { NOT: { id: existing.id } } : {}),
         },
         // `campaignId` is here only so the bind guard sees both ends of the

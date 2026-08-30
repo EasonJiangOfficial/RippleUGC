@@ -93,6 +93,7 @@ import {
   campaignConnectMode,
   type CampaignConnectMode,
 } from "@/lib/connected-account/admin-connect-policy";
+import { sameRailWhere } from "@/lib/connected-account/rails";
 
 /**
  * Display marker on a handle-only row. A plain String column — not an enum,
@@ -479,17 +480,29 @@ export async function adminConnectAccountToCampaign(
           );
         }
 
-        // ── Platform slot: re-checked FRESH ─────────────────────────────────
-        // One live account per platform per campaign — the same rule the
-        // creator's attach route enforces. Re-binding the SAME account is
-        // idempotent and must not trip on itself.
+        // ── Platform slot: re-checked FRESH, PER RAIL ───────────────────────
+        // One live account per platform per campaign PER RAIL — the same rule
+        // the creator's attach route enforces (`sameRailWhere`). Re-binding the
+        // SAME account is idempotent and must not trip on itself.
+        //
+        // ⚠️ THE RAIL IS RESOLVED WITH A `count`, NOT BY SELECTING THE TOKEN.
+        // `accessToken` is in CONNECTED_ACCOUNT_FORBIDDEN_SELECT_FIELDS and
+        // this driver's return value is serialised into an admin response, so
+        // the sentinel (admin-connect-credentials.test.ts) forbids the column
+        // appearing in any `select` here. A count asks the same question,
+        // inside the same transaction, and can never carry a secret out.
         if (account.campaignId !== input.campaignId) {
+          const accountIsApiRail =
+            (await tx.connectedAccount.count({
+              where: { id: account.id, ...sameRailWhere(true) },
+            })) === 1;
           const occupied = await tx.connectedAccount.findFirst({
             where: {
               campaignId: input.campaignId,
               platform: account.platform,
               disconnectedAt: null,
               id: { not: account.id },
+              ...sameRailWhere(accountIsApiRail),
             },
             select: { username: true },
           });
@@ -714,11 +727,18 @@ export async function adminAttachPartnerHandle(
 
         // Occupancy BEFORE upsert so a taken slot never writes. Exclude the
         // existing row (same handle, this campaign) so re-add is idempotent.
+        //
+        // PARTNER RAIL ONLY (2026-08-29). This function mints a token-less
+        // partner handle, so the slot it claims is the PARTNER slot. The
+        // creator's OWN OAuth account for the same platform holds the API-rail
+        // slot on the same deal and must not make this attach look taken —
+        // that is the whole point of the deal carrying two sets.
         const occupied = await tx.connectedAccount.findFirst({
           where: {
             campaignId: input.campaignId,
             platform,
             disconnectedAt: null,
+            ...sameRailWhere(false),
             ...(existing ? { id: { not: existing.id } } : {}),
           },
           select: { username: true },

@@ -17,13 +17,10 @@ import {
 import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import { campaignPlatformTakenMessage } from "@/lib/accounts/campaign-slot-conflict";
 import {
-  ADMIN_CONTROLLED_CONNECT_MESSAGE,
-  isAdminControlledConnect,
-} from "@/lib/connected-account/admin-connect-policy";
-import {
   refuseAdminControlledCampaignWrite,
   adminControlledCampaignWriteResponse,
 } from "@/lib/connected-account/campaign-bind-guard";
+import { sameRailAsWhere } from "@/lib/connected-account/rails";
 
 const schema = z.object({
   accountId: z.string().min(1),
@@ -45,30 +42,22 @@ async function postHandler(req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
-  // ─── BOOSTED campaigns are ADMIN-CONNECTED ────────────────────────────────
-  // A boosted campaign runs on the partner's phone farm and an ADMIN chooses
-  // which account it posts from, so the creator does not re-point it from here
-  // (owner, 2026-08 — lib/connected-account/admin-connect-policy.ts). This is
-  // the ONLY behavioural change on this route, and `campaignConnectMode` reads
-  // the row already fetched above: no extra query, and on a NORMAL campaign —
-  // every campaign in production — the predicate is false and the request
-  // proceeds exactly as it always has. 403, not 402/409: no amount of money or
-  // retrying changes it.
+  // ⛳ THE BOOSTED REFUSAL MOVED DOWN, AND NARROWED (owner 2026-08-29).
   //
-  // ⚠️ FAILS CLOSED TO NORMAL. `campaign` here is a full row, so `fulfilment`
-  // is present when the migration is deployed and `undefined` when it is not —
-  // and `undefined` reads as CREATOR_CONNECTED. An undeployed migration
-  // therefore leaves this route byte-identical to its pre-feature behaviour
-  // rather than locking every creator out of their own campaigns.
-  if (isAdminControlledConnect(campaign)) {
-    return NextResponse.json(
-      {
-        error: ADMIN_CONTROLLED_CONNECT_MESSAGE,
-        reason: "ADMIN_CONTROLLED",
-      },
-      { status: 403 },
-    );
-  }
+  // This route used to refuse EVERY attach onto an admin-controlled (boosted)
+  // campaign, right here, before the body was even parsed. That was correct
+  // while a boosted deal had exactly ONE account set — the partner's. The owner
+  // asked for two (*"there would be 2 sets of accounts for a ugc deal"*), and
+  // the second set is the creator's OWN OAuth accounts, which they must
+  // therefore be able to attach to a boosted deal.
+  //
+  // So the question is no longer "is this campaign boosted" but "is this
+  // ACCOUNT the partner's", and that cannot be asked until the account is
+  // known. It is now asked ONCE, below, through the shared guard
+  // (`refuseAdminControlledCampaignWrite`) with BOTH ends of the move — which
+  // is strictly more coverage than the pair of checks it replaces, because the
+  // old target-only 403 and the old origin-only guard call were two different
+  // questions asked in two different places.
 
   const body = await parseJsonBody(req);
   const parsed = schema.safeParse(body);
@@ -89,28 +78,37 @@ async function postHandler(req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Account not found" }, { status: 404 });
   }
 
-  // ─── THE OTHER END OF THE MOVE ────────────────────────────────────────────
-  // The check above asks about the campaign being attached TO. That is half a
-  // check: an account currently bound to a BOOSTED campaign could be moved OFF
-  // it onto a NORMAL one and the target-only test waved it through — the same
-  // detach the report found on PATCH /api/accounts/[id], reached by a different
-  // door. Routed through the shared guard so both doors ask one question.
+  // ─── BOTH ENDS OF THE MOVE, ONE QUESTION ──────────────────────────────────
+  // A target-only check is half a check: an account currently bound to a
+  // BOOSTED campaign could be moved OFF it onto a NORMAL one and a target-only
+  // test waves it through — the same detach the report found on PATCH
+  // /api/accounts/[id], reached by a different door. Both ids go in.
   //
-  // No extra round-trip in the ordinary case: attaching an ORPHAN passes an
-  // empty id list and the guard returns without querying at all.
-  const originRefusal = await refuseAdminControlledCampaignWrite(
-    [account.campaignId],
+  // The guard reads the account's rail itself: a token-less PARTNER handle on
+  // an admin-controlled campaign is still refused at EITHER end, while the
+  // creator's own OAuth account is theirs to point wherever they like.
+  //
+  // No extra round-trip in the ordinary case: attaching an ORPHAN to a normal
+  // campaign passes ids the guard finds nothing admin-controlled in, and it
+  // never reads the account at all.
+  const refusal = await refuseAdminControlledCampaignWrite(
+    [account.campaignId, campaignId],
     account.id,
   );
-  if (originRefusal) return adminControlledCampaignWriteResponse(originRefusal);
+  if (refusal) return adminControlledCampaignWriteResponse(refusal);
 
-  // Enforce 1 account per platform per campaign
+  // Enforce 1 account per platform per campaign PER RAIL. On a boosted deal the
+  // partner's handle and the creator's own OAuth account for the SAME platform
+  // are two different slots — that is what lets the deal post both ways. See
+  // `sameRailWhere`. On a normal deal there are no partner handles, so this
+  // reads exactly as the old one-per-platform rule.
   const existingSamePlatform = await prisma.connectedAccount.findFirst({
     where: {
       campaignId,
       platform: account.platform,
       disconnectedAt: null,
       id: { not: accountId },
+      ...sameRailAsWhere(account),
     },
     select: { username: true },
   });

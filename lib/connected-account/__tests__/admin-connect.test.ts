@@ -23,6 +23,13 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const db = vi.hoisted(() => ({
   campaignFindUnique: vi.fn(),
   accountFindFirst: vi.fn(),
+  // The PER-RAIL slot probe (2026-08-29). `adminConnectAccountToCampaign` asks
+  // which rail the account it is binding sits on so the occupancy check looks
+  // at the right slot, and it asks with a `count` rather than by SELECTing
+  // `accessToken` — the credential sentinel forbids that column in any select
+  // on this driver. Defaults to 1 = the API rail, which is what every account
+  // in these fixtures is (a creator's own OAuth row).
+  accountCount: vi.fn(),
   accountFindUnique: vi.fn(),
   accountUpdate: vi.fn(),
   accountUpdateMany: vi.fn(),
@@ -48,6 +55,7 @@ vi.mock("@/lib/prisma", () => {
       campaign: { findUnique: (...a: unknown[]) => db.campaignFindUnique(...a) },
       connectedAccount: {
         findFirst: (...a: unknown[]) => db.accountFindFirst(...a),
+        count: (...a: unknown[]) => db.accountCount(...a),
         findUnique: (...a: unknown[]) => db.accountFindUnique(...a),
         update: write((...a) => db.accountUpdate(...a)),
         updateMany: write((...a) => db.accountUpdateMany(...a)),
@@ -125,6 +133,9 @@ function happyPath() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // 1 = the account being bound is on the API rail. Set per-test to 0 to bind a
+  // token-less PARTNER handle instead.
+  db.accountCount.mockResolvedValue(1);
   db.txDepth = 0;
   db.writesInsideTx = 0;
   db.writesTotal = 0;

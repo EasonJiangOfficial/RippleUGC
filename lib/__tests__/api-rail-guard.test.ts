@@ -326,3 +326,92 @@ describe("the guard sits on every real-publish edge", () => {
     expect(call).toContain("accounts: claimedTargets.map((t) => t.account)");
   });
 });
+
+/**
+ * ═══ THE PLATFORM SLOT IS PER RAIL (owner ruling, 2026-08-29) ══════════════
+ *
+ * The owner asked for a boosted UGC deal to carry TWO sets of accounts — the
+ * partner's handles AND the creator's own OAuth accounts — and to post either
+ * way:
+ *
+ *   *"also allow boosted campagins to post normally aswell for normal api
+ *   posting they have to connect their accounts again through api, there would
+ *   be 2 sets of accounts for a ugc deal"*
+ *
+ * That was impossible while every "one account per platform per campaign" query
+ * read `{ campaignId, platform, disconnectedAt: null }` and nothing else: the
+ * partner's handle already held that one slot, so the creator's own account for
+ * the same platform was refused (409 / silent no-op) or evicted the partner.
+ *
+ * ⚠️ THIS IS A CHANGED RULE, NOT A DROPPED ONE. It is still one account per
+ * platform per campaign — the identity simply gained the rail. Every site below
+ * still refuses a SECOND account on the SAME rail.
+ *
+ * ⛔ AND IT IS NOT A RELAXATION OF THE PARTNER-BIND GUARD. A creator still
+ * cannot bind, evict or overwrite a PARTNER account; that is
+ * `refuseAdminControlledCampaignWrite`, and its own coverage scan
+ * (campaign-bind-guard-coverage.test.ts) is untouched.
+ *
+ * This scan is here rather than beside any one of them because the failure mode
+ * is a NINTH slot query written the old way — the exact way the first eight
+ * came to exist.
+ */
+describe("every campaign platform-slot query is rail-aware", () => {
+  const read = (p: string) =>
+    readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
+
+  /** Executable source — a field named in a comment is not a query. */
+  const code = (s: string) =>
+    s
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .split("\n")
+      .map((l) => l.replace(/\/\/.*$/, ""))
+      .join("\n");
+
+  it.each([
+    // the creator's explicit "use this account here"
+    ["app/api/campaigns/[id]/accounts/route.ts", "sameRailAsWhere("],
+    // the creator's account-level re-point
+    ["app/api/accounts/[id]/route.ts", "sameRailAsWhere("],
+    // the join wizard's inline connect
+    ["lib/campaign/attach-wizard-accounts.ts", "API_RAIL"],
+    // the PFM reconcile / OAuth callback path — the main writer of set two
+    ["lib/providers/pfm-reconcile.ts", "sameRailWhere(true)"],
+    // the admin's own attach, which claims the PARTNER slot
+    ["lib/connected-account/admin-connect.ts", "sameRailWhere("],
+  ])("%s narrows its slot query by rail", (file, marker) => {
+    expect(code(read(file))).toContain(marker);
+  });
+
+  it("⛔ the scan is not vacuous — the old shape has really gone from these files", () => {
+    // The pre-2026-08-29 slot query, verbatim, as a single-line object literal.
+    // It is what every one of the five files used to contain.
+    const OLD_SHAPE = /\{\s*campaignId,\s*platform,\s*disconnectedAt:\s*null\s*\}/;
+    expect(OLD_SHAPE.test("{ campaignId, platform, disconnectedAt: null }")).toBe(
+      true,
+    );
+    expect(
+      code(read("lib/campaign/attach-wizard-accounts.ts")),
+    ).not.toMatch(OLD_SHAPE);
+  });
+
+  it("sameRailWhere and hasApiRail answer the same question", async () => {
+    // The two must not drift: one is asked of a row you hold, the other of rows
+    // you have not fetched. Both split on "is the token non-empty".
+    const { sameRailWhere, sameRailAsWhere, hasApiRail } = await import(
+      "@/lib/connected-account/rails"
+    );
+    expect(sameRailWhere(true)).toEqual({ accessToken: { not: "" } });
+    expect(sameRailWhere(false)).toEqual({ accessToken: "" });
+
+    const partner = { accessToken: "" };
+    const own = { accessToken: "enc:v1:abc" };
+    expect(hasApiRail(partner)).toBe(false);
+    expect(hasApiRail(own)).toBe(true);
+    expect(sameRailAsWhere(partner)).toEqual(sameRailWhere(false));
+    expect(sameRailAsWhere(own)).toEqual(sameRailWhere(true));
+    // The two rails are disjoint by construction — no row can satisfy both, so
+    // a boosted deal's two accounts on one platform can never collide.
+    expect(sameRailAsWhere(partner)).not.toEqual(sameRailAsWhere(own));
+  });
+});

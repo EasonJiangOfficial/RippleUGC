@@ -57,6 +57,24 @@ import { CampaignCreatorLeaderboard } from "@/components/campaigns/CampaignCreat
 import { CampaignFeedbackFeed } from "@/components/campaigns/CampaignFeedbackFeed";
 import { CampaignAnalyticsSection } from "@/components/campaigns/analytics/CampaignAnalyticsSection";
 
+/**
+ * The deal page's two ACCOUNT SETS, as segments.
+ *
+ * Owner, 2026-08-25: *"there would be 2 sets of accounts for a ugc deal, for
+ * the ugc deal page, have a boosted and normal posting tab, when they switch
+ * between itll show the different sets of accounts"*.
+ *
+ * The labels name the RAIL, not the owner of the accounts, because that is what
+ * actually differs at publish time: "Boosted" is the partner's phone farm,
+ * "Normal posting" is Ripple posting through the platform APIs. Module scope so
+ * the array identity is stable across renders.
+ */
+type AccountRail = "boosted" | "normal";
+const ACCOUNT_RAIL_OPTIONS: ReadonlyArray<SegmentedTabOption<AccountRail>> = [
+  { value: "boosted", label: "Boosted" },
+  { value: "normal", label: "Normal posting" },
+];
+
 /** The Earnings stat tile's scope segments. Module scope so the array identity
  *  is stable across renders (a fresh literal would re-render the control). */
 type EarningsScope = "day" | "month" | "all";
@@ -198,6 +216,15 @@ interface ConnectedAccount {
   // "Needs Reconnect", every direct provider reads "Token Expired". Already
   // selected + returned by app/api/campaigns/[id]/route.ts.
   provider: string;
+  /**
+   * Server-computed display marker for a PARTNER handle (the boosted rail's
+   * token-less rows). Set in app/api/campaigns/[id]/route.ts from
+   * `provider === "PARTNER"`; SAFETY still lives on the token server-side
+   * (`hasApiRail`), which no browser payload may ever carry. Optional so a
+   * stale/cached payload falls back to the provider string below rather than
+   * putting a partner handle in the creator's own list.
+   */
+  partnerManaged?: boolean;
   tokenExpiresAt: string | null;
   tokenExpired?: boolean;
   cookieLinked: boolean;
@@ -571,6 +598,19 @@ export default function CampaignDetailPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const toast = useToast();
+  /**
+   * WHICH SET OF ACCOUNTS THE DEAL PAGE IS SHOWING (owner, 2026-08-25:
+   * *"for the ugc deal page, have a boosted and normal posting tab, when they
+   * switch between itll show the different sets of accounts"*).
+   *
+   * "boosted" is the default and it is the RIGHT default: a boosted deal is
+   * delivered by the partner, so the set the creator has business with first is
+   * the partner's. A NORMAL deal never renders the toggle at all (owner:
+   * *"nomral campagins can only post normally"*) and this value is then
+   * ignored — `showPartnerAccountSet` below is false whatever it holds, so the
+   * normal grid renders exactly as it always did.
+   */
+  const [accountRail, setAccountRail] = useState<AccountRail>("boosted");
   const [campaign, setCampaign] = useState<Campaign | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   // THREE states, never two. Any non-2xx used to `router.push("/campaigns")`,
@@ -1986,10 +2026,33 @@ export default function CampaignDetailPage() {
   const scheduledCount = campaign.scheduledPostCount ?? posts.filter((p) => p.status === "SCHEDULED").length;
   const failedCount = posts.filter((p) => p.status === "FAILED").length;
 
-  const instagramAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "instagram");
-  const tiktokAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "tiktok");
-  const youtubeAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "youtube");
-  const facebookAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "facebook");
+  // ─── THE TWO ACCOUNT SETS OF A UGC DEAL ───────────────────────────────────
+  // A BOOSTED deal now carries both (owner 2026-08-25): the partner's handles,
+  // which an admin binds and the creator may not touch, and the creator's OWN
+  // OAuth accounts, which post through the platform APIs for free. They are
+  // told apart by the server-computed `partnerManaged` marker.
+  //
+  // ⚠️ THE SELF-SERVE GRID READS `normalAccounts`, NOT EVERY ACCOUNT. Before
+  // the split it read the whole list, so on a boosted deal a partner handle
+  // would have appeared in the creator's own grid — with a Disconnect button
+  // the server refuses (`refuseAdminControlledCampaignWrite`).
+  const isPartnerAccount = (a: ConnectedAccount) =>
+    a.partnerManaged ?? a.provider === "PARTNER";
+  const partnerAccounts = campaign.connectedAccounts.filter(isPartnerAccount);
+  const normalAccounts = campaign.connectedAccounts.filter(
+    (a) => !isPartnerAccount(a),
+  );
+  const isPartnerRailDeal = isPartnerRailCampaign({
+    fulfilment: campaign.fulfilment,
+    boostRequestedAt: campaign.boostRequestedAt,
+  });
+  /** Only a boosted deal has two rails, so only a boosted deal gets a toggle. */
+  const showPartnerAccountSet = isPartnerRailDeal && accountRail === "boosted";
+
+  const instagramAccounts = normalAccounts.filter((a) => a.platform.toLowerCase() === "instagram");
+  const tiktokAccounts = normalAccounts.filter((a) => a.platform.toLowerCase() === "tiktok");
+  const youtubeAccounts = normalAccounts.filter((a) => a.platform.toLowerCase() === "youtube");
+  const facebookAccounts = normalAccounts.filter((a) => a.platform.toLowerCase() === "facebook");
 
   // "Finished" posts leave the Scheduled Posts list once they're done —
   // published content shows in the per-platform sections below; cancelled /
@@ -2452,15 +2515,57 @@ export default function CampaignDetailPage() {
           grid's Connect/Disconnect buttons were never right for it either. A
           PENDING boost gets the same cards, because the creator's next action
           is the same — book the call. */}
-      {isPartnerRailCampaign({
-        fulfilment: campaign.fulfilment,
-        boostRequestedAt: campaign.boostRequestedAt,
-      }) ? (
+      {/* ⛳ THE RAIL TOGGLE — ONLY ON A BOOSTED DEAL.
+          A boosted deal can post BOTH ways (`resolvePublishRouting` reads
+          `premiumRail` per post), so it has two sets of accounts and needs a
+          way to switch between them. A NORMAL deal has ONE rail and nothing to
+          switch, so it gets no toggle at all — owner: *"nomral campagins can
+          only post normally"*. That asymmetry is deliberate: a disabled or
+          single-option toggle would advertise a rail the deal cannot use. */}
+      {isPartnerRailDeal && (
+        /* The wrapper carries the test id, not the control: SegmentedTabs does
+           not forward unknown props, and TypeScript waves any `data-*` through
+           on a JSX component — so a `data-testid` written on it would compile
+           and then simply not exist in the DOM. */
+        <div data-testid="account-rail-tabs" className="w-fit">
+          <SegmentedTabs
+            ariaLabel="Which accounts to show"
+            value={accountRail}
+            onChange={setAccountRail}
+            options={ACCOUNT_RAIL_OPTIONS}
+          />
+        </div>
+      )}
+      {showPartnerAccountSet ? (
       <BoostedAccountCards
-        accounts={campaign.connectedAccounts}
+        accounts={partnerAccounts}
         pending={campaign.fulfilment !== "BOOSTED"}
       />
       ) : (
+      <>
+      {/* THE NORMAL SET ON A BOOSTED DEAL IS USUALLY EMPTY, so this note is
+          the screen, not a footnote on it. Two things it must do and one it
+          must not: say what connecting an account here BUYS (Ripple posts it
+          itself, free), say it is IN ADDITION (the partner keeps posting —
+          switching tabs must never read as switching the product off), and
+          never imply the creator has to do this. */}
+      {isPartnerRailDeal && (
+        <div
+          data-testid="normal-rail-note"
+          className="rounded-xl border border-themed surface-secondary px-3.5 py-3"
+        >
+          <p className="text-body-sm text-themed">
+            Connect your own accounts to post this UGC Deal yourself, through
+            the platform APIs.
+          </p>
+          <p className="mt-1 text-body-sm text-themed-muted">
+            This is free, and it is <span className="font-medium">extra</span>.
+            The Ripple partner keeps running the boosted accounts on the Boosted
+            tab either way. These are separate accounts, so connect them here
+            even if the partner already has the same platform.
+          </p>
+        </div>
+      )}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4" data-tutorial="campaign-accounts">
         {/* Instagram */}
         <Card className="p-5">
@@ -2746,6 +2851,7 @@ export default function CampaignDetailPage() {
           />
         </Card>
       </div>
+      </>
       )}
 
       {/* Default Hashtags + Posting Target — same row (owner request: "put

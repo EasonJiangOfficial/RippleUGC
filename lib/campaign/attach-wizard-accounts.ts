@@ -33,8 +33,11 @@
  *   - NEVER STEALS AN IN-USE ACCOUNT: an account actively bound to a DIFFERENT
  *     campaign is reported via `boundElsewhere` (surfaced on the campaign page
  *     after finish) and left exactly where it is — the join still succeeds.
- *   - ONE ACCOUNT PER PLATFORM PER CAMPAIGN: if the replica already has an
- *     active account on a platform, that platform is a no-op.
+ *   - ONE ACCOUNT PER PLATFORM PER CAMPAIGN, PER RAIL: if the replica already
+ *     has an active API-RAIL account on a platform, that platform is a no-op.
+ *     A boosted deal's partner handle sits on the OTHER rail and never blocks
+ *     the creator's own account for the same platform (owner 2026-08-29 — see
+ *     API_RAIL below).
  */
 import type { Platform, PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -43,6 +46,26 @@ import {
   type BoundElsewhereOutcome,
 } from "@/lib/providers/pfm-reconcile";
 import { getPfmLinkedAccount } from "@/lib/oauth-pfm-pending-attach";
+import { sameRailWhere } from "@/lib/connected-account/rails";
+
+/**
+ * THE WIZARD ONLY EVER TOUCHES THE API RAIL (2026-08-29).
+ *
+ * Every account this helper can legitimately adopt was connected through OAuth
+ * moments earlier, so it carries a real token. The token-less `provider:
+ * "PARTNER"` handles an admin binds to a boosted deal are the OTHER set, and
+ * they are neither the wizard's to move nor the wizard's to be blocked BY:
+ *
+ *   - as a CANDIDATE — a partner handle must never be adopted by a creator's
+ *     join. Filtering every candidate lookup to the API rail makes that
+ *     structural rather than a check someone can forget.
+ *   - as an OCCUPANT — the one-account-per-platform slot is now per RAIL (see
+ *     `sameRailWhere`), so a partner Instagram no longer makes the creator's
+ *     own Instagram "already taken" on the same deal. That refusal is exactly
+ *     the blocker the owner hit: *"there would be 2 sets of accounts for a ugc
+ *     deal"*.
+ */
+const API_RAIL = sameRailWhere(true);
 
 /**
  * Resolve the SERVER-VERIFIED just-linked PFM provider-account id for a
@@ -191,7 +214,13 @@ export async function attachWizardConnectedAccounts(
   // can never diverge on the safety rule.
   const claimOrphan = async (id: string): Promise<boolean> => {
     const claim = await db.connectedAccount.updateMany({
-      where: { id, userId: creatorId, campaignId: null, disconnectedAt: null },
+      where: {
+        id,
+        userId: creatorId,
+        campaignId: null,
+        disconnectedAt: null,
+        ...API_RAIL,
+      },
       data: { campaignId },
     });
     return claim.count === 1;
@@ -225,7 +254,12 @@ export async function attachWizardConnectedAccounts(
   const settled = new Set<Platform>();
   if (accountIds.length > 0) {
     const requested = await db.connectedAccount.findMany({
-      where: { id: { in: accountIds }, userId: creatorId, disconnectedAt: null },
+      where: {
+        id: { in: accountIds },
+        userId: creatorId,
+        disconnectedAt: null,
+        ...API_RAIL,
+      },
       select: { id: true, platform: true, campaignId: true, disconnectedAt: true },
     });
     // Honour the CLIENT'S order so "first ticked wins" the one-per-platform
@@ -238,7 +272,12 @@ export async function attachWizardConnectedAccounts(
       // pass already settled is dropped (the UI enforces the same rule).
       if (settled.has(row.platform)) continue;
       const occupied = await db.connectedAccount.findFirst({
-        where: { campaignId, platform: row.platform, disconnectedAt: null },
+        where: {
+          campaignId,
+          platform: row.platform,
+          disconnectedAt: null,
+          ...API_RAIL,
+        },
         select: { id: true },
       });
       if (occupied) {
@@ -274,7 +313,7 @@ export async function attachWizardConnectedAccounts(
     // One-per-platform-per-campaign: if the replica already has an active
     // account on this platform, there is nothing to adopt.
     const occupied = await db.connectedAccount.findFirst({
-      where: { campaignId, platform, disconnectedAt: null },
+      where: { campaignId, platform, disconnectedAt: null, ...API_RAIL },
       select: { id: true },
     });
     if (occupied) continue;
@@ -289,6 +328,7 @@ export async function attachWizardConnectedAccounts(
           platform,
           campaignId: null,
           disconnectedAt: null,
+          ...API_RAIL,
         },
         orderBy: { createdAt: "desc" },
         select: { id: true, campaignId: true, disconnectedAt: true },
@@ -322,6 +362,7 @@ export async function attachWizardConnectedAccounts(
           platform,
           disconnectedAt: null,
           providerAccountId: linkedProviderAccountId,
+          ...API_RAIL,
         },
         select: { id: true, campaignId: true, disconnectedAt: true },
       });
@@ -402,6 +443,7 @@ export async function attachWizardConnectedAccounts(
         platform,
         disconnectedAt: null,
         campaignId: { not: null },
+        ...API_RAIL,
       },
       orderBy: { createdAt: "desc" },
       select: { id: true, campaignId: true, disconnectedAt: true },

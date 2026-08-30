@@ -50,6 +50,9 @@ const db = vi.hoisted(() => ({
   campaignFindFirst: vi.fn(),
   campaignFindUnique: vi.fn(),
   accountFindFirst: vi.fn(),
+  // The per-rail slot probe (2026-08-29) — see admin-connect.test.ts. 1 = the
+  // account is on the API rail, which every fixture here is.
+  accountCount: vi.fn().mockResolvedValue(1),
   accountUpdate: vi.fn(),
   adminConnCreate: vi.fn(),
   adminConnUpsert: vi.fn(),
@@ -72,6 +75,7 @@ vi.mock("@/lib/prisma", () => {
       },
       connectedAccount: {
         findFirst: rec("connectedAccount.findFirst", (...a) => db.accountFindFirst(...a)),
+        count: rec("connectedAccount.count", (...a) => db.accountCount(...a)),
         update: rec("connectedAccount.update", (...a) => db.accountUpdate(...a)),
         upsert: rec("connectedAccount.upsert", (...a) => db.accountUpdate(...a)),
       },

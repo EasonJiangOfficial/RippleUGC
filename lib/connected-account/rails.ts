@@ -136,3 +136,50 @@ export function assertApiRailForProviderAccountIds(
     for (const account of matches) assertApiRail(account, context);
   }
 }
+
+/**
+ * The Prisma `where` fragment that narrows a campaign's platform slot to ONE
+ * RAIL — the change that lets a boosted UGC deal hold TWO sets of accounts.
+ *
+ * ═══ WHY THE SLOT HAD TO BE SPLIT (owner, 2026-08-25 / 2026-08-29) ═════════
+ * Every "one account per platform per campaign" query in the codebase was
+ * literally `{ campaignId, platform, disconnectedAt: null }`. On a boosted deal
+ * the PARTNER's token-less handle already occupies that slot, so a creator
+ * connecting their OWN Instagram for the normal-posting rail was either refused
+ * or — worse — evicted the partner. The owner asked for both at once: *"there
+ * would be 2 sets of accounts for a ugc deal"*.
+ *
+ * So the slot identity gained a third component. It is now one account per
+ * platform per campaign PER RAIL:
+ *
+ *   API rail     `accessToken` non-empty — the creator's own OAuth accounts.
+ *   partner rail `accessToken: ""`       — the admin-set partner handles.
+ *
+ * A NORMAL deal is unaffected: it has no partner handles, so its API-rail slot
+ * is the only slot and the rule reads exactly as it always did.
+ *
+ * ═══ WHY A RAW COLUMN COMPARISON AND NOT `hasApiRail` ══════════════════════
+ * {@link hasApiRail} is the predicate for a row you already hold; this is the
+ * same question asked of rows you have NOT fetched, so it has to be expressible
+ * to Postgres. The two must stay in step, and they do for every value that can
+ * actually exist: `accessToken` is `String @db.Text` (never null), and it is
+ * either `""` (minted by `upsertPartnerHandleAccount`) or AES-256-GCM
+ * ciphertext from `lib/encrypt.ts`. `hasApiRail` additionally trims, which SQL
+ * cannot cheaply mirror — that only matters for a whitespace-only token, which
+ * no writer can produce.
+ *
+ * ⚠️ THIS IS A `where`, NEVER A `select`. `accessToken` is in
+ * `CONNECTED_ACCOUNT_FORBIDDEN_SELECT_FIELDS`, so it may be FILTERED on but
+ * must never be projected into a response — the response sentinels enforce that
+ * and this fragment does not weaken them.
+ */
+export function sameRailWhere(apiRail: boolean): { accessToken: "" | { not: "" } } {
+  return apiRail ? { accessToken: { not: "" } } : { accessToken: "" };
+}
+
+/** {@link sameRailWhere} for a row you already hold. */
+export function sameRailAsWhere(account: ApiRailAccount): {
+  accessToken: "" | { not: "" };
+} {
+  return sameRailWhere(hasApiRail(account));
+}

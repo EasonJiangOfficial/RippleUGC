@@ -263,6 +263,67 @@ describe("a creator CAN connect their own accounts to a boosted campaign", () =>
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
+// THE PER-RAIL PLATFORM SLOT (2026-08-29) — the blocker that had to go first.
+//
+// Every "one account per platform per campaign" query in the codebase read
+// `{ campaignId, platform, disconnectedAt: null }`. On a boosted deal the
+// partner's Instagram already sat in that slot, so the creator connecting THEIR
+// Instagram either lost the conflict (stayed orphaned, silently) or evicted the
+// partner. Two sets of accounts cannot exist under one slot, so the slot gained
+// a third component: the RAIL (`sameRailWhere`).
+// ═══════════════════════════════════════════════════════════════════════════
+describe("the platform slot is per RAIL, so both sets fit on one deal", () => {
+  it("the conflict probe asks only about API-RAIL accounts", async () => {
+    existingRow = OWN_OAUTH_ROW;
+    mockCampaignFindMany.mockResolvedValue([BOOSTED]);
+
+    await reconcile("camp_boosted");
+
+    const probe = mockFindFirst.mock.calls[0][0] as {
+      where: Record<string, unknown>;
+    };
+    expect(probe.where).toMatchObject({
+      campaignId: "camp_boosted",
+      platform: "INSTAGRAM",
+      disconnectedAt: null,
+      // ⛳ THE CHANGE. Without this the partner's row matches and the creator's
+      // own account never reaches the slot.
+      accessToken: { not: "" },
+    });
+  });
+
+  it("a partner Instagram in the partner slot does NOT block the creator's own Instagram", async () => {
+    // The real-database behaviour, expressed through the mock: the partner row
+    // exists on this campaign's INSTAGRAM, but the rail-filtered probe does not
+    // match it, so there is no conflict and the creator's account binds.
+    existingRow = OWN_OAUTH_ROW;
+    mockFindFirst.mockImplementation(
+      async (args: { where?: { accessToken?: unknown } }) =>
+        args?.where?.accessToken === undefined
+          ? { id: PARTNER_ROW.id, campaignId: "camp_boosted" }
+          : null,
+    );
+    mockCampaignFindMany.mockResolvedValue([BOOSTED]);
+
+    await reconcile("camp_boosted");
+
+    // Both sets now live on one deal…
+    expect(boundCampaignId()).toBe("camp_boosted");
+    // …and the partner's row was never written to. Not evicted, not orphaned,
+    // not re-pointed.
+    expect(mockUpdate).not.toHaveBeenCalled();
+    // The only updateMany this pass runs is the unrelated soft-disconnect
+    // sweep, and it is fenced to `provider: "POST_FOR_ME"` — a PARTNER row is
+    // structurally out of its reach.
+    for (const [args] of mockUpdateMany.mock.calls) {
+      expect((args as { where: { provider?: string } }).where.provider).toBe(
+        "POST_FOR_ME",
+      );
+    }
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
 // RULING 1, SURVIVING HALF — a PARTNER account is the admin's. Narrowing the
 // guard must never become unlocking it.
 // ═══════════════════════════════════════════════════════════════════════════
