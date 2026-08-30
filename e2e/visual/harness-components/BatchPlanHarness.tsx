@@ -51,7 +51,7 @@ export type BatchHarnessWorld =
   /** ② Plan — 4 clips marked on a one-edit balance (blocked, with the total). */
   | "editShortfall"
   /** ② Plan — the Discord gate is closed: the shared notice, and NO control. */
-  | "editGateClosed";
+  | "discordNudge";
 
 interface World {
   readonly label: string;
@@ -274,11 +274,13 @@ const WORLDS: Record<BatchHarnessWorld, World> = {
     materialNames: MATERIAL,
     organiseInto: 3,
   },
-  editGateClosed: {
-    // ⛳ NOW ON SCREEN ①. The Discord rule is a fact about the CREATOR, so it
-    // has to be stated before they upload material for a product they cannot
-    // buy — which is precisely what moving the toggle forward bought.
-    label: "① Source — the Discord gate is closed: the shared notice, no toggle",
+  discordNudge: {
+    // ⛳ WAS `editGateClosed`, AND IT NO LONGER CLOSES ANYTHING. Owner,
+    // 2026-08-29: *"auto editing shoudlnt need discord connection"*, superseding
+    // their 2026-08-14 *"for autoediting the user must be in the discord
+    // server"*. The notice stays on screen ① as an OPTIONAL nudge; the toggle
+    // beside it is live, so this world exists to prove exactly that.
+    label: "① Source — no Discord link: an optional nudge, toggle still live",
     balanceCredits: 1000,
     railAvailable: false,
     allowance: { limit: 60, remaining: 60 },
@@ -290,7 +292,7 @@ const WORLDS: Record<BatchHarnessWorld, World> = {
       allowed: false,
       reason: "not_in_guild",
       message:
-        "Auto-editing is for members of the Ripple Discord. Join the server with the account you connected and it'll unlock.",
+        "Optional: join the Ripple Discord with the account you connected and we'll open a private channel with the editor cutting your videos. Auto-editing works either way.",
       joinUrl: "https://discord.gg/ripple",
       actionLabel: "Join the Discord",
       userActionable: true,

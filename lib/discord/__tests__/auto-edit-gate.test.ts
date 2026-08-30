@@ -75,10 +75,35 @@ describe("every outcome is honest and actionable", () => {
     expect(r.userActionable).toBe(true);
   });
 
-  it("tells a LINKED-but-absent creator to join the server", () => {
+  it("tells a LINKED-but-absent creator to join the Ripple Discord", () => {
     const r = toGateResult({ member: false, reason: "not_in_guild" });
-    expect(r.message).toMatch(/join the server/i);
+    expect(r.message).toMatch(/join the ripple discord/i);
     expect(r.userActionable).toBe(true);
+  });
+
+  /**
+   * ⛔ THE COPY IS AN INVITATION, NOT A CONDITION (owner, 2026-08-29: *"auto
+   * editing shoudlnt need discord connection"*, superseding their 2026-08-14
+   * *"for autoediting the user must be in the discord server"*). Nothing on
+   * this path refuses a creator any more, so a sentence claiming auto-editing
+   * is off, unavailable or waiting on Discord would be a plain lie about
+   * software that is working. Every outcome, because the infrastructure ones
+   * carried that claim too.
+   */
+  it.each([
+    "member",
+    "not_linked",
+    "not_in_guild",
+    "not_configured",
+    "bot_misconfigured",
+    "rate_limited",
+    "unreachable",
+  ] as const)("%s never claims auto-editing is blocked or conditional", (reason) => {
+    const r = toGateResult({ member: reason === "member", reason });
+    expect(r.message).not.toMatch(/auto-editing (is|stays) (off|unavailable|temporarily)/i);
+    expect(r.message).not.toMatch(/auto-editing is for members/i);
+    expect(r.message).not.toMatch(/to turn it on/i);
+    expect(r.message).not.toMatch(/it'll unlock/i);
   });
 
   it.each(["not_configured", "bot_misconfigured", "rate_limited", "unreachable"] as const)(

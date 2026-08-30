@@ -108,9 +108,9 @@ export default function HarnessIndex() {
         "Batch plan vids — ② 4 clips assigned on a 1-edit balance (refused, real total named)",
     },
     {
-      href: "/review/harness/batch-plan?world=editGateClosed",
+      href: "/review/harness/batch-plan?world=discordNudge",
       label:
-        "Batch plan vids — ② the Discord auto-edit gate is closed (shared notice, no control)",
+        "Batch plan vids — ① no Discord link (optional nudge, auto-edit toggle still live)",
     },
     {
       href: "/review/harness/account-reconnect-banner",

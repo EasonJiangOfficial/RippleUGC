@@ -1,36 +1,56 @@
 /**
- * lib/discord/auto-edit-gate.ts — THE INTEGRATION POINT FOR AUTO-EDITING.
+ * lib/discord/auto-edit-gate.ts — AUTO-EDITING'S DISCORD *NUDGE*.
  *
- * Owner ask, verbatim: "for autoediting the user must be in the discord
- * server, add a check to see if theyre in there."
+ * ═══ TWO OWNER RULINGS, AND THE SECOND SUPERSEDES THE FIRST ════════════════
  *
- * ═══ HOW ANOTHER LANE CONSUMES THIS ════════════════════════════════════════
+ * 2026-08-14 — THE ORIGINAL RULING (SUPERSEDED, kept so nobody re-derives it):
+ *   *"for autoediting the user must be in the discord server, add a check to
+ *   see if theyre in there."*
+ *   This module was built as a BLOCK. `lib/editor/requests.ts` 403'd
+ *   `DISCORD_NOT_JOINED`, `POST /api/posts/batch-plan` refused the whole batch,
+ *   and the composer disabled the auto-edit toggle.
+ *
+ * 2026-08-29 — THE CURRENT RULING (on a screenshot of the composer refusing to
+ * send clips): *"auto editing shoudlnt need discord connection"*.
+ *   Auto-editing NO LONGER REQUIRES DISCORD. A creator with no Discord link
+ *   must be able to send clips to editors end to end, with nothing disabled
+ *   and nothing refused. This module now answers a question — "is this creator
+ *   in the Discord?" — that only ever drives an OPTIONAL nudge.
+ *
+ * ⛔ DO NOT RE-ADD A REFUSAL HERE. `assertAutoEditingAllowed` has no remaining
+ * caller that may block, and its name is kept only because it is the published
+ * contract of `GET /api/discord/auto-edit-gate` and of `useAutoEditGate`.
+ *
+ * ⛔ THIS SUPERSESSION DOES NOT REACH MONEY OR THE EDITOR SIDE. The PAYOUT gate
+ * (`lib/editor/onboarding.ts`, the withdrawal path) still REQUIRES Discord by a
+ * separate and still-current ruling (2026-08-29: `not_configured` is
+ * indeterminate, work allowed, money blocked), and an editor still needs
+ * Discord for their private channel — `components/editor/EditorOnboardingView`
+ * keeps its Discord step. Those read `lib/discord/payout-gate.ts` and
+ * `lib/discord/creator-join-gate.ts`, not this module.
+ *
+ * ═══ HOW A SURFACE CONSUMES THIS ═══════════════════════════════════════════
  * This module is deliberately self-contained: it imports nothing from
- * `lib/editor/*`, `components/posts/composer/*` or `app/api/editing/*`, and
- * nothing there needs to change shape to use it. The whole contract is:
+ * `lib/editor/*`, `components/posts/composer/*` or `app/api/editing/*`. The
+ * whole contract is:
  *
  *     import { assertAutoEditingAllowed } from "@/lib/discord/auto-edit-gate";
  *
  *     const gate = await assertAutoEditingAllowed(userId);
- *     if (!gate.allowed) {
- *       return NextResponse.json(gate, { status: 200 });
- *     }
+ *     // render `gate` when `!gate.allowed && gate.userActionable`. NEVER
+ *     // refuse, disable or 403 on it.
  *
  * `gate` is already the client payload: `{ allowed, reason, message, joinUrl,
- * actionLabel, retryAfterSeconds? }`. The composer can render `message` and
- * link `joinUrl` verbatim.
+ * actionLabel, retryAfterSeconds? }`. The composer renders `message` and links
+ * `joinUrl` verbatim.
  *
- * ═══ FAIL CLOSED FOR THE GATE, FAIL GRACEFUL FOR THE HUMAN ═════════════════
- * `allowed` is true for EXACTLY ONE reason: Discord affirmatively confirmed
- * the linked account is in the guild. Unlinked, not joined, unconfigured,
- * mis-permissioned bot, rate limited, Discord down — all `allowed: false`.
- *
- * But every one of those also carries an honest sentence and a join link. The
- * two failure modes this exists to prevent are (a) auto-editing quietly
- * turning itself on because a lookup errored, and (b) a creator staring at a
- * 500 or at a toggle that does nothing. "We couldn't reach Discord — try again
- * in a moment" is a different sentence from "join the server first", and a
- * creator who HAS joined must never be told they haven't.
+ * ═══ THE COPY IS AN INVITATION, NOT A CONDITION ════════════════════════════
+ * `allowed` is true for EXACTLY ONE reason: Discord affirmatively confirmed the
+ * linked account is in the guild. Every other outcome is `allowed: false` — but
+ * NOT ONE of the sentences below may say auto-editing is unavailable, off, or
+ * waiting on anything, because it is not. `userActionable` still splits "you
+ * can join" from "our bot fell over"; surfaces show the first and stay silent
+ * on the second (a support ticket is not a nudge).
  */
 import { discordCommunityInviteUrl } from "./community-config";
 import { checkDiscordMembershipForUser, type MembershipCheck, type MembershipReason } from "./membership";
@@ -69,8 +89,10 @@ export { DISCORD_LINK_START_PATH as DISCORD_LINK_PATH } from "./link-status";
 
 /**
  * Copy per outcome. Written to be true in every case — none of these blame the
- * creator for an outage, and none of them imply the check succeeded when it
- * did not.
+ * creator for an outage, none imply the check succeeded when it did not, and
+ * since 2026-08-29 NONE of them may claim auto-editing is blocked, off or
+ * conditional. The only thing joining buys is the private channel with the
+ * editor who is cutting your videos.
  */
 function describe(check: MembershipCheck): {
   message: string;
@@ -80,39 +102,41 @@ function describe(check: MembershipCheck): {
   switch (check.reason) {
     case "member":
       return {
-        message: "You're in the Ripple Discord. Auto-editing is available.",
+        message: "You're in the Ripple Discord, so your private editing channel is there.",
         actionLabel: "Open Discord",
         userActionable: false,
       };
     case "not_linked":
       return {
         message:
-          "Auto-editing is for members of the Ripple Discord. Connect your Discord " +
-          "account to turn it on: it takes a few seconds and we only read your username.",
+          "Optional: connect your Discord and we'll open a private channel with the " +
+          "editor cutting your videos. Takes a few seconds and we only read your " +
+          "username. Auto-editing works either way.",
         actionLabel: "Connect Discord",
         userActionable: true,
       };
     case "not_in_guild":
       return {
         message:
-          "Auto-editing is for members of the Ripple Discord. Join the server with " +
-          "the account you connected and it'll unlock.",
+          "Optional: join the Ripple Discord with the account you connected and we'll " +
+          "open a private channel with the editor cutting your videos. Auto-editing " +
+          "works either way.",
         actionLabel: "Join the Discord",
         userActionable: true,
       };
     case "not_configured":
       return {
         message:
-          "Auto-editing is temporarily unavailable: the Discord connection isn't set " +
-          "up on our side yet. Nothing you did; we're on it.",
+          "Our Discord isn't switched on for this deployment yet, so there's nothing " +
+          "to join right now. Nothing you did, and auto-editing is unaffected.",
         actionLabel: "Join the Discord",
         userActionable: false,
       };
     case "bot_misconfigured":
       return {
         message:
-          "We couldn't verify your Discord membership: our Discord bot is " +
-          "misconfigured. This is on us, not you; auto-editing stays off until it's fixed.",
+          "We couldn't check your Discord membership: our Discord bot is " +
+          "misconfigured. This is on us, not you, and auto-editing is unaffected.",
         actionLabel: "Join the Discord",
         userActionable: false,
       };
@@ -120,15 +144,15 @@ function describe(check: MembershipCheck): {
       return {
         message:
           "Discord is rate limiting us right now, so we can't confirm your membership. " +
-          "Try again in a moment. Auto-editing stays off until we can check.",
+          "Try again in a moment. Auto-editing is unaffected.",
         actionLabel: "Join the Discord",
         userActionable: false,
       };
     default:
       return {
         message:
-          "We couldn't reach Discord to confirm your membership, so auto-editing is " +
-          "off for now. Try again in a moment.",
+          "We couldn't reach Discord to confirm your membership. Try again in a " +
+          "moment. Auto-editing is unaffected.",
         actionLabel: "Join the Discord",
         userActionable: false,
       };
@@ -152,10 +176,13 @@ export function toGateResult(check: MembershipCheck): AutoEditGateResult {
 }
 
 /**
- * THE call site for any surface that turns auto-editing on. Never throws:
- * an unexpected error resolves to a closed gate with the honest "couldn't
- * reach Discord" message, because a rejected promise on this path would become
- * a 500 in the composer.
+ * THE membership read for any auto-editing surface. Never throws: an unexpected
+ * error resolves to a closed gate with the honest "couldn't reach Discord"
+ * message, because a rejected promise on this path would become a 500 in the
+ * composer.
+ *
+ * ⛔ ITS ANSWER MAY NOT REFUSE ANYTHING (owner, 2026-08-29). Read it to decide
+ * whether to show a join nudge; never to 403, disable a control, or skip work.
  */
 export async function assertAutoEditingAllowed(userId: string): Promise<AutoEditGateResult> {
   try {

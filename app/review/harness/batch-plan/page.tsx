@@ -16,7 +16,7 @@ import {
  * `next dev`.
  *
  * `?world=source|materialOn|materialStaged|organiseEmpty|organise|drive|plan|
- * premiumShortfall|capped|editAssign|editShortfall|editGateClosed|results` —
+ * premiumShortfall|capped|editAssign|editShortfall|discordNudge|results` —
  * the states are SITUATIONAL, and the ones that matter most are the ones that
  * talk about money, about the day cap, and about the 2026-08-12 auto-edit fork,
  * so one screenshot proves nothing about the others.
@@ -33,7 +33,7 @@ const WORLDS: readonly BatchHarnessWorld[] = [
   "capped",
   "editAssign",
   "editShortfall",
-  "editGateClosed",
+  "discordNudge",
   "results",
 ];
 

@@ -94,9 +94,13 @@ export interface BatchMaterialScreenProps {
   readonly autoEdit: boolean;
   readonly onAutoEdit: (next: boolean) => void;
   /**
-   * `false` DISABLES the toggle and pins the flow to OFF — an ineligible plan,
-   * an unknown gate, or a closed Discord gate. The creator can still batch-plan;
-   * they just cannot buy an editor.
+   * `false` DISABLES the toggle and pins the flow to OFF — an ineligible plan
+   * or an unknown gate. The creator can still batch-plan; they just cannot buy
+   * an editor.
+   *
+   * ⛔ DISCORD IS NOT ONE OF THE REASONS ANY MORE (owner, 2026-08-29: *"auto
+   * editing shoudlnt need discord connection"*, superseding 2026-08-14). An
+   * unlinked creator gets `editOffered: true` and a live toggle.
    *
    * ⚠️ IT USED TO HIDE THE TOGGLE, and the old reasoning is kept because it is
    * exactly what the owner overruled: *"offering a control we would have to
@@ -107,11 +111,14 @@ export interface BatchMaterialScreenProps {
   readonly editOffered: boolean;
   /**
    * WHY it is disabled, when the reason is the offer itself. `null` when the
-   * toggle is live, and also when the block is the Discord gate — that one has
-   * its own shared notice above (`autoEditGate`) and must not be said twice.
+   * toggle is live.
    */
   readonly editUnavailable: BatchEditUnavailable | null;
-  /** Non-null ONLY when the Discord gate is closed — renders the SHARED notice. */
+  /**
+   * The OPTIONAL join nudge, or `null`. Renders the SHARED notice above the
+   * toggle. ⛔ It disables nothing and refuses nothing — see the `editOffered`
+   * note and lib/discord/auto-edit-gate.ts.
+   */
   readonly autoEditGate: AutoEditGatePayload | null;
 
   // ── ON: raw material ────────────────────────────────────────────────────

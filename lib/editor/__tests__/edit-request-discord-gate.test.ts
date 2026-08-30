@@ -1,28 +1,32 @@
 /**
  * lib/editor/__tests__/edit-request-discord-gate.test.ts
  *
- * ⛔ REGRESSION — LAUNCH BLOCKER 2: THE EDIT GATE WAS WRONG AT BOTH ENDS.
+ * ⛔ THERE IS NO DISCORD GATE ON THE CREATOR'S EDIT-REQUEST PATH ANY MORE.
+ * This file used to prove the opposite. It is kept, inverted, because the rule
+ * it now guards is the harder one to hold: a refusal that was deleted is very
+ * easy to put back.
  *
- *   (a) `app/api/posts/batch-plan/route.ts` 403'd on ANY non-member answer —
- *       our own rate limit or a Discord outage refused every batch.
- *   (b) `app/api/editing/requests/route.ts` — the composer/slideout path, which
- *       is the door creators actually use — had NO Discord check at all.
+ * ═══ TWO OWNER RULINGS, THE SECOND SUPERSEDING THE FIRST ════════════════════
+ * 2026-08-14 (SUPERSEDED): *"for autoediting the user must be in the discord
+ *   server, add a check to see if theyre in there."* `createEditRequest` 403'd
+ *   `DISCORD_NOT_JOINED` on `not_linked`/`not_in_guild`, and
+ *   `POST /api/posts/batch-plan` refused the whole batch up front.
+ * 2026-08-29 (CURRENT), on a screenshot of the composer refusing to send clips:
+ *   *"auto editing shoudlnt need discord connection"*. A creator with NO
+ *   Discord link creates edit requests and batch plans normally — nothing
+ *   refused, nothing disabled.
  *
- * The rarely-used door was over-locked and the main door was wide open, and the
- * SPLIT is why neither was noticed: two independent checks, so fixing one told
- * nobody about the other.
+ * ⛔ WHAT DID NOT CHANGE, AND MUST NOT LEAK: the EDITOR's payout gate
+ * (`lib/editor/onboarding.ts`) still requires Discord by a SEPARATE and still
+ * current ruling (2026-08-29: `not_configured` is indeterminate, work allowed,
+ * money blocked), and the editor onboarding roadmap keeps its Discord step.
+ * `lib/editor/__tests__/discord-gate-alert.test.ts` and
+ * `lib/editor/__tests__/onboarding-roadmap-shared.test.ts` hold that line; the
+ * last two cases here re-prove it from this file so a future "just delete the
+ * Discord checks" sweep cannot take the money gate with it.
  *
- * ═══ THE FIX IS ONE GATE, INSIDE `createEditRequest` ════════════════════════
- * Every path that creates an `EditRequest` routes through that one function, so
- * the gate cannot be skipped by adding a caller. It blocks on, and only on, a
- * DEFINITIVE refusal — `discordJoinBlocks`, the same predicate the creator
- * roadmap reads. The batch route keeps a pre-flight so a whole batch is refused
- * before any planner row is written, but it reads THE SAME predicate and is not
- * the authority.
- *
- * The source guards at the bottom are what stop this from splitting in two
- * again. They fail if a new caller invents its own creation path or its own
- * idea of which Discord answers are real.
+ * The source guards at the bottom read SOURCE, not behaviour, because the
+ * failure they guard is a NEW call site nobody wrote a behavioural test for.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -54,14 +58,15 @@ vi.mock("@/lib/editor/request-emails", () => ({
 
 /**
  * The MODULE is faked, not the network under it: this suite must not be capable
- * of a Discord call. `discordJoinBlocks` itself is deliberately NOT mocked —
- * it is the predicate under test.
+ * of a Discord call. The mock survives the supersession on purpose — if a
+ * refusal is ever re-added to `createEditRequest`, these cases must fail on the
+ * REFUSAL rather than pass because no Discord answer was available.
  */
 const discord = vi.hoisted(() => ({
   current: {
     allowed: true,
     reason: "member" as string,
-    message: "You're in the Ripple Discord. Auto-editing is available.",
+    message: "You're in the Ripple Discord, so your private editing channel is there.",
     joinUrl: "https://discord.gg/x",
     actionLabel: "Open Discord",
     userActionable: false,
@@ -82,7 +87,7 @@ function gate(reason: string, allowed = false) {
     reason,
     message:
       reason === "not_in_guild" || reason === "not_linked"
-        ? "Auto-editing is for members of the Ripple Discord."
+        ? "Optional: join the Ripple Discord."
         : "We couldn't check your Discord membership. This is on us, not you.",
     joinUrl: "https://discord.gg/x",
     actionLabel: "Join the Discord",
@@ -107,8 +112,8 @@ beforeEach(async () => {
   await fake.seedCredits(CREATOR, 1000);
 });
 
-describe("createEditRequest — the ONE Discord gate", () => {
-  it("REGRESSION (launch blocker 2b): the composer path IS gated — a definitive refusal is refused here, not only in the batch route", async () => {
+describe("createEditRequest — Discord refuses NOTHING here", () => {
+  it("REGRESSION (owner 2026-08-29): a creator with NO Discord link is NOT refused, and the request is really created", async () => {
     for (const reason of ["not_linked", "not_in_guild"] as const) {
       fake.reset();
       fake.seedUser({ id: CREATOR, plan: "MAX", brandId: ORG_A, name: "Nova" });
@@ -116,18 +121,23 @@ describe("createEditRequest — the ONE Discord gate", () => {
       discord.current = gate(reason);
 
       const res = await submit();
-      expect(res.ok, `reason=${reason} must be refused`).toBe(false);
-      if (res.ok) throw new Error("unreachable");
-      expect(res.status).toBe(403);
-      expect(res.reason).toBe("DISCORD_NOT_JOINED");
-      // ⛔ AND NOTHING WAS CHARGED OR CREATED. The refusal sits before the
-      // transaction, so a blocked creator keeps their 4 credits.
-      expect(fake.editRequests.size, `reason=${reason} wrote a row`).toBe(0);
+      // ⛔ The exact state the owner screenshotted: unlinked, sending clips.
+      expect(res.ok, `reason=${reason} must NOT be refused`).toBe(true);
+      // Not merely "not a 403" — the row exists, so nothing short-circuited
+      // silently further down and called it a pass.
+      expect(fake.editRequests.size, `reason=${reason} wrote no row`).toBe(1);
     }
   });
 
-  it("REGRESSION (launch blocker 2a): an INDETERMINATE answer does NOT block — an outage must not stop creators working", async () => {
-    for (const reason of ["bot_misconfigured", "rate_limited", "unreachable"] as const) {
+  it("no Discord answer of any kind refuses this path", async () => {
+    for (const reason of [
+      "not_linked",
+      "not_in_guild",
+      "not_configured",
+      "bot_misconfigured",
+      "rate_limited",
+      "unreachable",
+    ] as const) {
       fake.reset();
       fake.seedUser({ id: CREATOR, plan: "MAX", brandId: ORG_A, name: "Nova" });
       await fake.seedCredits(CREATOR, 1000);
@@ -136,12 +146,6 @@ describe("createEditRequest — the ONE Discord gate", () => {
       const res = await submit();
       expect(res.ok, `reason=${reason} must NOT block`).toBe(true);
     }
-  });
-
-  it("`not_configured` does not block either — there is nothing to join on this deployment", async () => {
-    discord.current = gate("not_configured");
-    const res = await submit();
-    expect(res.ok).toBe(true);
   });
 
   it("a confirmed member is unaffected", async () => {
@@ -184,10 +188,14 @@ describe("anti-drift: every edit-request door routes through the one gate", () =
     expect(writers).toEqual(["lib/editor/requests.ts"]);
   });
 
-  it("the gate lives inside `createEditRequest` and reads `discordJoinBlocks`", () => {
+  it("`createEditRequest`'s module carries NO Discord refusal at all", () => {
+    // The behavioural cases above can only see the paths they exercise. This
+    // sees the file: a re-added guard, a re-added `DISCORD_NOT_JOINED` reason,
+    // or a fresh import of either gate module turns it red on sight.
     const src = readFileSync(join(process.cwd(), "lib/editor/requests.ts"), "utf8");
-    expect(src).toContain("discordJoinBlocks");
-    expect(src).toContain("DISCORD_NOT_JOINED");
+    expect(src).not.toContain("DISCORD_NOT_JOINED");
+    expect(src).not.toContain("assertAutoEditingAllowed");
+    expect(src).not.toContain("discordJoinBlocks");
   });
 
   /**
@@ -220,24 +228,49 @@ describe("anti-drift: every edit-request door routes through the one gate", () =
     }
   });
 
-  it("nothing refuses a creator on a raw `!gate.allowed` from the Discord gate", () => {
-    // `assertAutoEditingAllowed` returns `allowed: false` for SEVEN reasons and
-    // only two of them are about the creator. Any consumer that BLOCKS must ask
-    // `discordJoinBlocks`; the status endpoint that merely REPORTS the payload
-    // does not decide anything and is exempt.
-    const EXEMPT = [
-      // Defines the gate; its docblock quotes the import line.
-      "lib/discord/auto-edit-gate.ts",
-      // Reports the payload to the composer for display. Decides nothing.
-      "app/api/discord/auto-edit-gate/route.ts",
-    ];
-    const offenders = productionFiles().filter((f) => {
-      if (EXEMPT.includes(f)) return false;
+  it("NOTHING in production consumes the auto-edit gate to decide anything", () => {
+    // Since 2026-08-29 the gate is a read for DISPLAY only. Exactly one
+    // production file may call it — the status endpoint the composer's nudge
+    // fetches — and that endpoint decides nothing. A second caller is, by
+    // construction, somebody about to gate auto-editing on Discord again.
+    const callers = productionFiles().filter((f) => {
       const src = readFileSync(f, "utf8");
-      // CONSUMERS only — the module that defines the gate is not a consumer.
-      if (!src.includes('from "@/lib/discord/auto-edit-gate"')) return false;
-      return src.includes("assertAutoEditingAllowed(") && !src.includes("discordJoinBlocks");
+      if (f === "lib/discord/auto-edit-gate.ts") return false; // declares it
+      return (
+        src.includes('from "@/lib/discord/auto-edit-gate"') &&
+        src.includes("assertAutoEditingAllowed(")
+      );
     });
-    expect(offenders).toEqual([]);
+    expect(callers).toEqual(["app/api/discord/auto-edit-gate/route.ts"]);
+  });
+
+  it("the batch-plan route no longer pre-flights Discord", () => {
+    const src = readFileSync(
+      join(process.cwd(), "app/api/posts/batch-plan/route.ts"),
+      "utf8",
+    );
+    expect(src).not.toContain("assertAutoEditingAllowed");
+    expect(src).not.toContain("AUTO_EDIT_GATE_CLOSED");
+  });
+
+  /**
+   * ⛔ NO LEAK INTO MONEY. The creator-side supersession above must not travel
+   * to the EDITOR's payout gate, which still requires Discord (owner,
+   * 2026-08-29 — the separate, still-current ruling). Source-level, because the
+   * way this breaks is a sweep that deletes "the Discord checks" wholesale.
+   */
+  it("the editor PAYOUT gate still asks `discordJoinBlocks`", () => {
+    const src = readFileSync(join(process.cwd(), "lib/editor/onboarding.ts"), "utf8");
+    expect(src).toContain('from "@/lib/discord/creator-join-gate"');
+    expect(src).toContain("discordJoinBlocks(");
+  });
+
+  it("the editor onboarding roadmap still has its Discord step", () => {
+    const src = readFileSync(
+      join(process.cwd(), "components/editor/EditorOnboardingView.tsx"),
+      "utf8",
+    );
+    expect(src).toContain("AutoEditGateNoticeBody");
+    expect(src).toContain("roadmap.discord");
   });
 });

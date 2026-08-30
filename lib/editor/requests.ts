@@ -82,8 +82,6 @@ import {
 // is already called from worker-side lib code (lib/editor/stale-nudge.ts).
 import { alertEditorRevisionEscalated } from "@/lib/alerts/editor-releases";
 import { AUTO_EDIT_STAGE, initialAutoEditStage } from "@/lib/editor/auto-edit";
-import { assertAutoEditingAllowed } from "@/lib/discord/auto-edit-gate";
-import { discordJoinBlocks } from "@/lib/discord/creator-join-gate";
 import {
   EDITOR_MAX_ACTIVE_CLAIMS,
   acquireEditorClaimLock,
@@ -567,12 +565,6 @@ export type CreateEditRequestResult =
       reason:
         | "NO_REFERENCE_VIDEO"
         | "INVALID_ASSET_PATH"
-        /**
-         * The creator is definitively not in the Ripple Discord (`not_linked`
-         * or `not_in_guild`). ⚠️ NEVER returned for an outage, a rate limit or a
-         * misconfigured bot — see step (2c).
-         */
-        | "DISCORD_NOT_JOINED"
         /** `autoEdit: true` with an empty ingredient bundle (owner, 2026-08-08). */
         | "AUTO_EDIT_WITHOUT_MATERIAL"
         /**
@@ -761,45 +753,18 @@ export async function createEditRequest(
     }
   }
 
-  // ── (2d) THE DISCORD GATE. ONE GATE, HERE, FOR EVERY DOOR. ──────────────
+  // ── (2d) THERE IS NO DISCORD GATE ON THIS PATH. ────────────────────────
   //
-  // Owner: *"for autoediting the user must be in the discord server, add a
-  // check to see if theyre in there"*.
+  // Owner, 2026-08-29: *"auto editing shoudlnt need discord connection"* —
+  // deliberately superseding their own 2026-08-14 ruling (*"for autoediting the
+  // user must be in the discord server, add a check to see if theyre in
+  // there"*), which this step used to enforce with a 403 and its own refusal
+  // reason. A creator with NO Discord link creates edit requests normally.
   //
-  // ⚠️ IT LIVES HERE BECAUSE IT LIVED IN TWO PLACES AND BOTH WERE WRONG
-  // (2026-08-15). `POST /api/posts/batch-plan` 403'd on ANY non-member answer
-  // — our own rate limit refused every batch — while `POST /api/editing/requests`,
-  // the composer/slideout path creators actually use, had NO check at all. The
-  // rarely-used door was over-locked, the main door was wide open, and the
-  // SPLIT is why neither was noticed. Every path that creates an `EditRequest`
-  // runs through THIS function, so a gate here cannot be skipped by adding a
-  // caller. The batch route keeps a pre-flight (so a whole batch is refused
-  // before any planner row is written) but it asks the SAME predicate and is
-  // not the authority — `lib/editor/__tests__/edit-request-discord-gate.test.ts`
-  // fails if a third door ever appears.
-  //
-  // ⚠️ ONLY A DEFINITIVE REFUSAL BLOCKS. `allowed` is false for SEVEN reasons
-  // and only two are statements about the creator. `bot_misconfigured`,
-  // `rate_limited` and `unreachable` are statements about OUR infrastructure;
-  // blocking on them means a Discord hiccup stops every creator sending work to
-  // an editor. `discordJoinBlocks` is the one predicate that draws that line
-  // (creator roadmap, editor onboarding and this gate all read it).
-  //
-  // AFTER the cheap checks: this is the only network hop on the path, so a
-  // malformed request is refused without a Discord round trip. BEFORE the
-  // transaction: a refusal here charges nothing and writes nothing.
-  const discord = await assertAutoEditingAllowed(input.creatorUserId);
-  if (discordJoinBlocks(discord)) {
-    return {
-      ok: false,
-      status: 403,
-      reason: "DISCORD_NOT_JOINED",
-      // The gate's own sentence: "connect your account" vs "join the server"
-      // are different next actions and it already knows which one applies.
-      message: discord.message,
-    };
-  }
-
+  // ⛔ Do not re-add it, here or in a caller. `lib/discord/auto-edit-gate.ts`
+  // carries both rulings; the surviving Discord check is the composer's
+  // OPTIONAL nudge. This has NO bearing on `lib/editor/onboarding.ts`, where
+  // Discord still gates an editor's PAYOUT by a separate live ruling.
   const clientKey = normalizeEditRequestClientKey(input.clientKey);
   const editRequestId = clientKey
     ? editRequestIdFromClientKey(input.creatorUserId, clientKey)

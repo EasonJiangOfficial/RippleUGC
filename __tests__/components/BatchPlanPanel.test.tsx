@@ -806,39 +806,65 @@ describe("⛳ the editor total is quoted BEFORE the commit, as one number", () =
   });
 });
 
-describe("⛳ a closed Discord gate shows the SHARED notice, not a new sentence", () => {
-  it("renders AutoEditGateNotice's body and no editor control at all", async () => {
+/**
+ * ⛔ SUPERSEDED RULING, INVERTED HERE ON PURPOSE.
+ *
+ * 2026-08-14 (SUPERSEDED): *"for autoediting the user must be in the discord
+ *   server, add a check to see if theyre in there."* This block asserted the
+ *   toggle was DISABLED and unchecked whenever the gate was closed.
+ * 2026-08-29 (CURRENT), on a screenshot of this panel refusing to send clips:
+ *   *"auto editing shoudlnt need discord connection"*.
+ *
+ * The notice stays as an optional nudge — `DiscordJoinValuePanel`'s argument
+ * for joining is still real — but it disables nothing and refuses nothing.
+ */
+describe("⛳ an unlinked creator: the Discord notice NUDGES, it does not block", () => {
+  it("shows the shared notice AND leaves the auto-edit toggle fully usable", async () => {
     const user = userEvent.setup();
     renderPanel({
       editGate: editGate(),
       autoEditGate: {
         allowed: false,
         reason: "not_in_guild",
-        message: "Auto-editing is for members of the Ripple Discord.",
+        message: "Optional: join the Ripple Discord.",
         joinUrl: "https://discord.gg/x",
         actionLabel: "Join the Discord",
         userActionable: true,
       },
     });
 
-    // ⛳ ON SCREEN ①, where the toggle now lives — a creator who cannot use
-    // auto-editing must learn it before they upload material for it.
+    // The nudge is still on screen ①, where the toggle lives.
     const notice = await screen.findByTestId("auto-edit-gate-notice");
     expect(notice).toHaveAttribute("data-reason", "not_in_guild");
-    // The server's own sentence, verbatim.
     expect(notice).toHaveTextContent(/Ripple Discord/);
-    // ⚠️ INVERTED 2026-08-15. This used to read "No toggle — a control that
-    // cannot be honoured is worse than none". The owner overruled that: the
-    // toggle is DISABLED, not gone. The Discord notice above is the reason, so
-    // the block prints NO second sentence of its own — one dead control, one
-    // explanation.
+
+    // ⛔ THE OWNER'S ACTUAL TEST: nothing disabled, and it really turns on.
     const box = screen.getByTestId("batch-auto-edit-toggle") as HTMLInputElement;
-    expect(box).toBeDisabled();
-    expect(box.checked).toBe(false);
+    expect(box).toBeEnabled();
     expect(screen.queryByTestId("batch-auto-edit-locked")).toBeNull();
-    // …and the plain batch is NOT blocked by it.
-    await stageAndContinue(user, 3);
-    expect(screen.getByRole("button", { name: /Plan 3 videos/i })).toBeEnabled();
+    await user.click(box);
+    expect((screen.getByTestId("batch-auto-edit-toggle") as HTMLInputElement).checked).toBe(
+      true,
+    );
+  });
+
+  it("stays silent when the closed answer is about OUR bot, not the creator", async () => {
+    // A support ticket is not a nudge: `userActionable: false` means we could
+    // not check, and a panel the creator can do nothing about is pure noise on
+    // a flow that is no longer gated on the answer.
+    renderPanel({
+      editGate: editGate(),
+      autoEditGate: {
+        allowed: false,
+        reason: "rate_limited",
+        message: "Discord is rate limiting us right now.",
+        joinUrl: "https://discord.gg/x",
+        actionLabel: "Join the Discord",
+        userActionable: false,
+      },
+    });
+    expect(await screen.findByTestId("batch-auto-edit-toggle")).toBeEnabled();
+    expect(screen.queryByTestId("auto-edit-gate-notice")).toBeNull();
   });
 });
 

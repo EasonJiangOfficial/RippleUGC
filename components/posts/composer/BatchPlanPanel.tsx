@@ -401,11 +401,27 @@ export function BatchPlanPanel({
   const editCostNote = batchEditCostNote(editOffer);
   const editBlocked =
     editOffer.offered && editOffer.blocked !== null ? editOffer.blocked : null;
-  // The Discord membership rule is the owner's, and it is a fact about the
-  // creator rather than about a clip — so it disables the control and shows the
-  // SHARED notice, never a bespoke sentence.
-  const autoEditGateClosed = autoEditGate !== null && !autoEditGate.allowed;
-  const editOffered = editOffer.offered && !autoEditGateClosed;
+  /**
+   * ⛔ THE DISCORD ANSWER NO LONGER DISABLES ANYTHING.
+   *
+   * Owner, 2026-08-29, on a screenshot of this very panel refusing to send
+   * clips: *"auto editing shoudlnt need discord connection"*. That deliberately
+   * SUPERSEDES their 2026-08-14 ruling (*"for autoediting the user must be in
+   * the discord server, add a check to see if theyre in there"*), under which
+   * this line read `editOffer.offered && !autoEditGateClosed` and greyed the
+   * toggle out for anyone unlinked.
+   *
+   * What survives is a NUDGE: the same shared notice, shown only when the
+   * creator can act on it (`userActionable` — an outage or a broken bot of ours
+   * is a support ticket, not a panel), and it refuses nothing. The server
+   * agrees: neither `createEditRequest` nor `POST /api/posts/batch-plan` asks
+   * about Discord any more. See lib/discord/auto-edit-gate.ts for both rulings.
+   */
+  const autoEditNudge =
+    autoEditGate !== null && !autoEditGate.allowed && autoEditGate.userActionable
+      ? autoEditGate
+      : null;
+  const editOffered = editOffer.offered;
   // The material screen prints this beside the DISABLED toggle. `null` when the
   // Discord gate is the blocker — that one already has its own notice, and two
   // explanations for one dead control is worse than one.
@@ -414,9 +430,10 @@ export function BatchPlanPanel({
   /**
    * ⛳ A GATE THAT CLOSES UNDER A TOGGLE THAT IS ALREADY ON MUST TURN IT OFF.
    *
-   * `editOffered` is derived from two async reads (the editing gate and the
-   * Discord gate) and from the plan, any of which can resolve or CHANGE after
-   * the creator has flipped the toggle. Leaving `autoEdit` true while the
+   * `editOffered` is derived from an async read (the editing gate) and from the
+   * plan, either of which can resolve or CHANGE after the creator has flipped
+   * the toggle. (Discord is NOT one of its inputs any more — see
+   * `autoEditNudge`.) Leaving `autoEdit` true while the
    * control that owns it has disappeared is the worst of both: the material
    * screen is showing, the toggle is not, and the run would be refused.
    *
@@ -866,7 +883,7 @@ export function BatchPlanPanel({
             onAutoEdit={setAutoEdit}
             editOffered={editOffered}
             editUnavailable={editUnavailable}
-            autoEditGate={autoEditGateClosed ? autoEditGate : null}
+            autoEditGate={autoEditNudge}
             material={material}
             onPickMaterial={(files) => void pickMaterial(files)}
             onRemoveMaterial={removeMaterial}
