@@ -153,7 +153,14 @@ const NOTICES: Readonly<Record<DiscordLinkStatus, DiscordLinkNotice>> = {
     tone: "warning",
     title: "That Discord account belongs to another Ripple account",
     message:
-      "This Discord account is already connected to a different Ripple account, so nothing was connected to you. Disconnect it from that Ripple account first, or connect a different Discord account.",
+      "This Discord account is already connected to a different Ripple account, so nothing was connected to you. Disconnect it from that Ripple account first, or sign in to Discord as somebody else. Discord reuses whoever your browser is already signed in as, so use its own \"Not you?\" link on the next screen to switch.",
+    // ⚠️ THE BUTTON CANNOT SWITCH THE ACCOUNT FOR THEM. Discord's OAuth
+    // `prompt` accepts only `consent` or `none`: there is no `select_account`
+    // (unlike Google, where the YouTube route sends `select_account consent`
+    // for exactly this reason). So the retry lands on the same consent screen,
+    // signed in as the same person, and the only way out is the "Not you?"
+    // link Discord itself renders there. The label still names the fix,
+    // because a different account IS the fix; the message now says how.
     retryLabel: "Use a different account",
   },
   denied: {
