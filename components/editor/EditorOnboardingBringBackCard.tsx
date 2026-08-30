@@ -28,6 +28,7 @@ import { Map as MapIcon } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
+import { notifyOnboardingDisplayChanged } from "@/lib/onboarding/display-sync";
 
 export function EditorOnboardingBringBackCard() {
   const t = useEditorT("workspace");
@@ -59,6 +60,9 @@ export function EditorOnboardingBringBackCard() {
         body: JSON.stringify({ dismissed: false }),
       });
       if (res.ok) {
+        // The nav row comes BACK without a reload — same one-way announcement
+        // the dismissal uses, and only on an accepted write.
+        notifyOnboardingDisplayChanged();
         router.push("/editor/onboarding");
         return;
       }

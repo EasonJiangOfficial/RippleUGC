@@ -52,6 +52,7 @@ import { EditorTaxFormCard, type EditorTaxFormStatusDto } from "./EditorTaxFormC
 import { useEditorOnboardingRoadmap } from "./useEditorOnboardingRoadmap";
 import { editorOnboardingPutAway } from "@/lib/editor/onboarding-roadmap-shared";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
+import { notifyOnboardingDisplayChanged } from "@/lib/onboarding/display-sync";
 
 /** The subset of `EditorWithdrawalSummaryDto` this page's cards need. Not the
  *  whole DTO on purpose — this page never shows a balance or a withdraw form,
@@ -86,6 +87,10 @@ export function EditorOnboardingView() {
         body: JSON.stringify({ dismissed: true }),
       });
       if (res.ok) {
+        // ONLY on an accepted write: the nav row is re-read from the server,
+        // never hidden locally, so a failed PATCH leaves the row exactly where
+        // it was. See lib/onboarding/display-sync.ts.
+        notifyOnboardingDisplayChanged();
         putawayRouter.replace("/editor/dashboard");
         return;
       }

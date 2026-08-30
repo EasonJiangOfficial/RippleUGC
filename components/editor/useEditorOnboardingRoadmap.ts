@@ -13,6 +13,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { EditorOnboardingRoadmap } from "@/lib/editor/onboarding-roadmap-shared";
+import { useOnboardingDisplayChanged } from "@/lib/onboarding/display-sync";
 
 export type EditorOnboardingRoadmapStatus = "idle" | "loading" | "ready" | "error";
 
@@ -108,6 +109,12 @@ export function useEditorOnboardingRoadmap(
       cancelled = true;
     };
   }, [enabled, nonce]);
+
+  // "Put onboarding away" / "Bring it back" happen in a different subtree and
+  // navigate CLIENT-side, so nothing here would otherwise re-run and the nav
+  // row would survive until a hard reload. Re-FETCH, never a pushed value —
+  // see lib/onboarding/display-sync.ts.
+  useOnboardingDisplayChanged(refresh);
 
   return { status, roadmap, refresh };
 }

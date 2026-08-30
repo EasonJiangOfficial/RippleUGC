@@ -15,6 +15,14 @@ import type { CreatorOnboardingRoadmap } from "@/lib/creator/onboarding-roadmap-
 vi.mock("../CreatorOnboardingRoadmapCard", () => ({
   CreatorOnboardingRoadmapCard: () => <div data-testid="roadmap-card" />,
 }));
+// The dismissal LEAVES the page now (matching the editor's `putAway`): the
+// early return below renders nothing, and app/roadmap/page.tsx only redirects a
+// dismissed creator on a SERVER render, so without this the creator sat on a
+// blank page.
+const routerReplace = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: routerReplace, push: vi.fn(), refresh: vi.fn() }),
+}));
 vi.mock("@/components/ui/Confetti", () => ({
   Confetti: ({ active }: { active: boolean }) =>
     active ? <div data-testid="confetti" /> : null,
@@ -166,5 +174,19 @@ describe("CreatorRoadmapPageBody — the dismissal", () => {
     // A dismissal the server never stored must not look stored: the next page
     // load would bring the checklist straight back and read as a broken button.
     await waitFor(() => expect(screen.getByTestId("roadmap-card")).toBeTruthy());
+    // ...and it must not navigate away either. Leaving on a write that failed
+    // would tell the creator the page is gone when it is not.
+    expect(routerReplace).not.toHaveBeenCalled();
+  });
+
+  it("leaves the page once the dismissal is accepted", async () => {
+    const user = userEvent.setup();
+    render(
+      <CreatorRoadmapPageBody
+        roadmap={roadmapFixture({ display: { celebrated: true, dismissed: false } })}
+      />,
+    );
+    await user.click(screen.getByTestId("roadmap-dismiss"));
+    await waitFor(() => expect(routerReplace).toHaveBeenCalledWith("/dashboard"));
   });
 });

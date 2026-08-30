@@ -23,6 +23,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { fullLogout } from "@/lib/auth/logout";
+import { notifyOnboardingDisplayChanged } from "@/lib/onboarding/display-sync";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Button } from "@/components/ui/Button";
@@ -819,11 +820,14 @@ export function CreatorSettingsSections() {
               size="sm"
               className="shrink-0"
               onClick={async () => {
-                await fetch("/api/user/profile", {
+                const res = await fetch("/api/user/profile", {
                   method: "PATCH",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ roadmapDismissed: false }),
-                }).catch(() => {});
+                }).catch(() => null);
+                // Brings the Sidebar row back without a reload — only on an
+                // accepted write. See lib/onboarding/display-sync.ts.
+                if (res?.ok) notifyOnboardingDisplayChanged();
                 router.push("/roadmap");
               }}
             >

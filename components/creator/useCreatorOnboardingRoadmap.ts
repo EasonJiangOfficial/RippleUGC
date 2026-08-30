@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CreatorOnboardingRoadmap } from "@/lib/creator/onboarding-roadmap-shared";
+import { useOnboardingDisplayChanged } from "@/lib/onboarding/display-sync";
 
 /**
  * @param initial A roadmap the CALLER already resolved (app/roadmap/page.tsx).
@@ -30,6 +31,12 @@ export function useCreatorOnboardingRoadmap(initial?: CreatorOnboardingRoadmap) 
     if (skipFetch.current) return;
     void reload();
   }, [reload]);
+
+  // Same reason as the editor hook: the dismiss control is in another subtree
+  // and navigates client-side, so the Sidebar kept a stale roadmap (and its
+  // Onboarding row) until a hard reload. Re-FETCH — the server stays the one
+  // source of truth. See lib/onboarding/display-sync.ts.
+  useOnboardingDisplayChanged(reload);
 
   return { roadmap, loading, reload };
 }

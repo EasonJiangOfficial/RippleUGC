@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { useReducedMotion } from "framer-motion";
 import { Map as MapIcon, PartyPopper } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -8,6 +9,7 @@ import { Confetti } from "@/components/ui/Confetti";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { CreatorOnboardingRoadmapCard } from "@/components/creator/CreatorOnboardingRoadmapCard";
 import type { CreatorOnboardingRoadmap } from "@/lib/creator/onboarding-roadmap-shared";
+import { notifyOnboardingDisplayChanged } from "@/lib/onboarding/display-sync";
 
 /**
  * Persist one of the two DISPLAY stamps. Best effort on purpose: this is
@@ -69,6 +71,7 @@ export function CreatorRoadmapPageBody({
 }) {
   const complete = roadmap.done >= roadmap.total;
   const reduceMotion = useReducedMotion();
+  const router = useRouter();
 
   const [dismissed, setDismissed] = useState(roadmap.display?.dismissed === true);
   const [busy, setBusy] = useState(false);
@@ -94,8 +97,19 @@ export function CreatorRoadmapPageBody({
     setDismissed(next);
     const ok = await patchRoadmapDisplay({ roadmapDismissed: next });
     if (!ok) setDismissed(!next);
+    // The Sidebar fetched its own roadmap and would keep the Onboarding row
+    // until a hard reload. Announced ONLY on an accepted write, so a failed
+    // dismissal leaves that row in place — matching the revert above.
+    else {
+      notifyOnboardingDisplayChanged();
+      // AND LEAVE, exactly as the editor's `putAway` does. The early return
+      // below renders nothing, and `app/roadmap/page.tsx` only redirects a
+      // dismissed creator on a SERVER render — so without this the creator sat
+      // on a blank page until they clicked something else.
+      if (next) router.replace("/dashboard");
+    }
     setBusy(false);
-  }, []);
+  }, [router]);
 
   // ⛔ NO "PUT AWAY" PAGE. Owner, 2026-08-28, shown exactly that: *"you
   // misunderstand me, after onboaridng is put away the onboarding page sho8uld
