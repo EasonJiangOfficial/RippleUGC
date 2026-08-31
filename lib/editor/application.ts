@@ -52,28 +52,61 @@ export function isHttpUrl(value: string): boolean {
   return parsed.protocol === "http:" || parsed.protocol === "https:";
 }
 
+/**
+ * ═══ EVERY OPTION CARRIES ITS CATALOGUE KEY ════════════════════════════════
+ * `label` is the ENGLISH string and stays: the ADMIN review screen and
+ * `EditorApplicationSummary` under it read these arrays outside any locale
+ * provider, and a reviewer reads English. `key` is what the APPLICANT's form
+ * renders through `useEditorT("workspace")`.
+ *
+ * ⚠️ THE KEY LIVES HERE, NEXT TO THE VALUE IT NAMES, and not in a lookup table
+ * inside the form. A `t(\`application.years.${o.value}\`)` template would be
+ * typed `\`application.years.${string}\``, which is not assignable to
+ * `MessageKey<"workspace">` — so it would need a cast, and a cast is exactly
+ * how a typo reaches an editor's screen as a humanised key fragment. As a
+ * literal on the option, `t(o.key)` type-checks: delete the English key and
+ * this file stops compiling.
+ *
+ * ⛔ THE SOFTWARE NAMES ARE PRODUCTS, AND THEY STAY LATIN IN ALL FIVE
+ * LANGUAGES. CapCut is CapCut in Urdu. They are keyed anyway so that "Other",
+ * which is NOT a product name, is not the one odd option reaching through a
+ * different mechanism than its five neighbours.
+ */
 export const EDITOR_YEARS_OPTIONS = [
-  { value: "UNDER_1", label: "Less than a year" },
-  { value: "ONE_TO_TWO", label: "1 to 2 years" },
-  { value: "THREE_TO_FIVE", label: "3 to 5 years" },
-  { value: "FIVE_PLUS", label: "5 years or more" },
+  { value: "UNDER_1", label: "Less than a year", key: "application.years.UNDER_1" },
+  { value: "ONE_TO_TWO", label: "1 to 2 years", key: "application.years.ONE_TO_TWO" },
+  { value: "THREE_TO_FIVE", label: "3 to 5 years", key: "application.years.THREE_TO_FIVE" },
+  { value: "FIVE_PLUS", label: "5 years or more", key: "application.years.FIVE_PLUS" },
 ] as const;
 
 export const EDITOR_SOFTWARE_OPTIONS = [
-  { value: "CAPCUT", label: "CapCut" },
-  { value: "PREMIERE_PRO", label: "Premiere Pro" },
-  { value: "AFTER_EFFECTS", label: "After Effects" },
-  { value: "DAVINCI_RESOLVE", label: "DaVinci Resolve" },
-  { value: "FINAL_CUT", label: "Final Cut Pro" },
-  { value: "OTHER", label: "Other" },
+  { value: "CAPCUT", label: "CapCut", key: "application.software.CAPCUT" },
+  { value: "PREMIERE_PRO", label: "Premiere Pro", key: "application.software.PREMIERE_PRO" },
+  { value: "AFTER_EFFECTS", label: "After Effects", key: "application.software.AFTER_EFFECTS" },
+  { value: "DAVINCI_RESOLVE", label: "DaVinci Resolve", key: "application.software.DAVINCI_RESOLVE" },
+  { value: "FINAL_CUT", label: "Final Cut Pro", key: "application.software.FINAL_CUT" },
+  { value: "OTHER", label: "Other", key: "application.software.OTHER" },
 ] as const;
 
 export const EDITOR_TURNAROUND_OPTIONS = [
-  { value: "UNDER_24H", label: "Under 24 hours" },
-  { value: "ONE_TO_TWO_DAYS", label: "1 to 2 days" },
-  { value: "TWO_TO_THREE_DAYS", label: "2 to 3 days" },
-  { value: "MORE_THAN_THREE_DAYS", label: "More than 3 days" },
+  { value: "UNDER_24H", label: "Under 24 hours", key: "application.turnaround.UNDER_24H" },
+  { value: "ONE_TO_TWO_DAYS", label: "1 to 2 days", key: "application.turnaround.ONE_TO_TWO_DAYS" },
+  { value: "TWO_TO_THREE_DAYS", label: "2 to 3 days", key: "application.turnaround.TWO_TO_THREE_DAYS" },
+  { value: "MORE_THAN_THREE_DAYS", label: "More than 3 days", key: "application.turnaround.MORE_THAN_THREE_DAYS" },
 ] as const;
+
+/**
+ * The five countries, keyed the same way. `COUNTRIES[].name` in
+ * lib/i18n/locales.ts stays ENGLISH — it is read by admin screens and logs —
+ * and this is the applicant-facing rendering of the same five codes.
+ */
+export const EDITOR_COUNTRY_KEYS = {
+  US: "application.country.US",
+  IN: "application.country.IN",
+  PH: "application.country.PH",
+  PK: "application.country.PK",
+  ID: "application.country.ID",
+} as const;
 
 /**
  * WEEKLY THROUGHPUT. Self-reported, and it grants nothing — an editor's real
@@ -168,4 +201,18 @@ export function labelFor(
 ): string | null {
   if (!value) return null;
   return options.find((o) => o.value === value)?.label ?? value;
+}
+
+/**
+ * The catalogue KEY for a stored value, so a rendered option can be
+ * translated. Returns `null` for a value no option carries — the caller falls
+ * back to `labelFor`, which returns the raw value, because a retired option
+ * still sitting in somebody's saved answers must render as SOMETHING.
+ */
+export function messageKeyFor<K extends string>(
+  options: readonly { value: string; key: K }[],
+  value: string | null | undefined,
+): K | null {
+  if (!value) return null;
+  return options.find((o) => o.value === value)?.key ?? null;
 }

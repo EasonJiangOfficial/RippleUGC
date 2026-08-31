@@ -10,23 +10,23 @@
  * row, so the only way to SEE them is to render the card from props. The page
  * owns the session, the fetch and the POST; this owns the pixels.
  *
- * ⛔ THE "BOTH THE PAGE AND THE HARNESS RENDER THIS COMPONENT, NEVER A COPY"
- *    CLAIM THAT USED TO SIT HERE IS FALSE, AND IT IS FALSE IN THE WAY IT
- *    WARNED ABOUT. Grep it: the only importers are
- *    app/review/harness/become-editor/page.tsx and
- *    e2e/visual/harness-components/BecomeEditorStates.tsx. `/become-editor`
- *    itself renders its OWN inline panels and its OWN
- *    app/become-editor/ApplicationForm.tsx — so what the applicant actually
- *    sees IS a copy of this, and the harnesses are photographing the other
- *    one. Two smaller copies come with it: `BECOME_EDITOR_HEADINGS` below
- *    duplicates `become.heading.*` from lib/i18n/en/workspace.ts verbatim, and
- *    the local form duplicates `application.*`.
+ * ═══ THE DUPLICATE IS GONE (2026-08-31) ════════════════════════════════════
+ * A ⛔ block here used to warn that `/become-editor` rendered its OWN inline
+ * panels and its OWN `app/become-editor/ApplicationForm.tsx`, so this
+ * component and the harnesses that photograph it proved nothing about what an
+ * applicant sees. That was true, and it cost the product the entire
+ * translation: `application.*` and `become.*` were extracted here and
+ * translated into hi, tl, ur and id — 60-odd keys, four times over — and shown
+ * to NOBODY, because the screen an applicant actually reached was the
+ * hard-coded English copy.
  *
- *    ⚠️ SO A PIXEL FIX MADE HERE DOES NOT REACH USERS, and a copy fix made on
- *    the page does not reach these screenshots. Do not "fix" that by editing
- *    both — repoint app/become-editor/page.tsx at this component (that is what
- *    the split was for), or retire this one. Until then, treat every sentence
- *    below as harness-only.
+ * The fix was the one that block named: `app/become-editor/page.tsx` now
+ * renders THIS component, and the copy is deleted. There is one application
+ * screen again.
+ *
+ * ⛔ SO DO NOT RE-FORK IT. If `/become-editor` needs a state or a field this
+ * card does not have, add it HERE. That is how "rejected" arrived — the page's
+ * copy had it, this did not.
  *
  * ⚠️ "REVOKED" MUST NEVER READ AS "PENDING". They come from different columns
  * (`EditorProfile.active` vs `approvedAt`), and telling someone whose access was
@@ -56,15 +56,22 @@ import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import type { MessageKey } from "@/lib/i18n/catalogue";
 
 /**
- * ⚠️ A SUBSET of `EditorApplicationState` (lib/editor/provisioning.ts:51) — NOT
- * a mirror, and it is not in app/api/become-editor/route.ts, which is where
- * this comment used to send people. The real union has FIVE members; the one
- * missing here is `"rejected"`, which app/become-editor/page.tsx does render.
- * That is one more way this card and the page an applicant actually sees have
- * drifted apart (see the ⛔ block above) — not a state to bolt on here, since
- * nothing but the harnesses renders this component at all.
+ * ⚠️ ALL FIVE MEMBERS OF `EditorApplicationState` (lib/editor/provisioning.ts),
+ * and it has to stay that way now that this is the screen an applicant
+ * reaches. It was a four-member SUBSET until 2026-08-31 — "rejected" was
+ * missing, and the page's own copy was the only thing rendering it.
+ *
+ * ⚠️ "rejected" AND "revoked" ARE NOT SYNONYMS and must never share a message.
+ * Rejected: we read the application and said no. Revoked: this account WAS an
+ * editor and the access was withdrawn. They come from different columns, and
+ * telling somebody the wrong one is the worst sentence this screen can say.
  */
-export type ApplicationState = "none" | "pending" | "approved" | "revoked";
+export type ApplicationState =
+  | "none"
+  | "pending"
+  | "approved"
+  | "rejected"
+  | "revoked";
 
 /**
  * ⚠️ ENGLISH, AND IT STAYS. The visual harness
@@ -77,6 +84,7 @@ export const BECOME_EDITOR_HEADINGS: Record<ApplicationState, string> = {
   none: "Edit for Ripple",
   pending: "Application received",
   approved: "You are a Ripple editor",
+  rejected: "We are not moving forward",
   revoked: "Editor access is off",
 };
 
@@ -87,6 +95,7 @@ const BECOME_EDITOR_HEADING_KEYS: Record<
   none: "become.heading.none",
   pending: "become.heading.pending",
   approved: "become.heading.approved",
+  rejected: "become.heading.rejected",
   revoked: "become.heading.revoked",
 };
 
@@ -95,6 +104,7 @@ export function BecomeEditorCard({
   accountEmail = null,
   maxActiveClaims = 6,
   answers = null,
+  reviewNote = null,
   working = false,
   error = "",
   onApply,
@@ -106,6 +116,16 @@ export function BecomeEditorCard({
   maxActiveClaims?: number;
   /** Answers already on file, for the pending read-back and re-edit. */
   answers?: EditorApplicationAnswers | null;
+  /**
+   * The reviewer's own sentence, shown to a DECLINED applicant so a decline is
+   * something they can act on rather than a closed door with no reason.
+   *
+   * ⚠️ IT IS NOT TRANSLATED AND CANNOT BE. A human typed it, in English, after
+   * this card rendered. The generic fallback beside it IS translated, so a
+   * reviewer who left the note empty does not hand an Urdu reader an English
+   * paragraph.
+   */
+  reviewNote?: string | null;
   working?: boolean;
   error?: string;
   onApply?: (answers: EditorApplicationAnswers) => void;
@@ -210,11 +230,33 @@ export function BecomeEditorCard({
               />
               <p>{t("become.approved.body")}</p>
             </div>
+            {/* ⚠️ ONBOARDING, NOT THE MARKETPLACE. `requireEditor` 403s an
+                approved editor who has not finished onboarding and
+                app/editor/layout.tsx bounces them straight there, so a
+                marketplace link was an instruction the product refuses to
+                carry out. See "become.approved.cta" in lib/i18n/en/workspace. */}
             <Link
-              href="/editor/marketplace"
+              href="/editor/onboarding"
               className="glass-button-primary inline-flex h-11 w-full items-center justify-center text-body-sm font-semibold"
             >
               {t("become.approved.cta")}
+            </Link>
+          </div>
+        )}
+
+        {state === "rejected" && (
+          <div className="space-y-4" data-testid="become-editor-rejected">
+            <div className="flex items-start gap-2 text-sm text-themed">
+              <Ban size={18} className="mt-0.5 shrink-0 text-themed-dim" />
+              {/* The reviewer's note when there is one, in whatever language
+                  they wrote it; the translated generic when there is not. */}
+              <p>{reviewNote?.trim() || t("become.rejected.body")}</p>
+            </div>
+            <Link
+              href="/dashboard"
+              className="glass-button-primary inline-flex h-11 w-full items-center justify-center text-body-sm font-semibold"
+            >
+              {t("become.backToDashboard")}
             </Link>
           </div>
         )}
@@ -230,7 +272,7 @@ export function BecomeEditorCard({
           <div className="space-y-4" data-testid="become-editor-revoked">
             <div className="flex items-start gap-2 text-sm text-themed">
               <Ban size={18} className="mt-0.5 shrink-0 text-themed-dim" />
-              <p>{t("become.revoked.body")}</p>
+              <p>{reviewNote?.trim() || t("become.revoked.body")}</p>
             </div>
             <Link
               href="/dashboard"

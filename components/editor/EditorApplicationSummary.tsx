@@ -28,9 +28,11 @@ import {
   EDITOR_YEARS_OPTIONS,
   isHttpUrl,
   labelFor,
+  messageKeyFor,
   type EditorApplicationAnswers,
 } from "@/lib/editor/application";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
+import type { MessageKey } from "@/lib/i18n/catalogue";
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -52,6 +54,25 @@ export function EditorApplicationSummary({
   testId?: string;
 }) {
   const t = useEditorT("workspace");
+
+  /**
+   * ⚠️ TWO READERS, ONE COMPONENT. The APPLICANT reads this back under "What
+   * you sent" inside `EditorLocaleProvider`; the ADMIN reads the same rows in
+   * app/admin/components/AdminEditorsTab.tsx, which is OUTSIDE it. That needs
+   * no branch: `useEditorT` returns the English translator when it finds no
+   * provider, so the admin keeps English for free.
+   *
+   * Falls back to `labelFor` (the raw English `label`, or the stored value
+   * itself) for an option that no longer exists — a retired answer sitting in
+   * an old application must still render as something.
+   */
+  const translateOption = (
+    options: readonly { value: string; label: string; key: MessageKey<"workspace"> }[],
+    value: string | null | undefined,
+  ): string | null => {
+    const key = messageKeyFor(options, value);
+    return key ? t(key) : labelFor(options, value);
+  };
   if (!answers) {
     return (
       <p data-testid={testId} className="text-sm text-themed-muted">
@@ -64,7 +85,7 @@ export function EditorApplicationSummary({
     .map((s) =>
       s === "OTHER"
         ? answers.softwareOther || t("summary.software.other")
-        : labelFor(EDITOR_SOFTWARE_OPTIONS, s),
+        : translateOption(EDITOR_SOFTWARE_OPTIONS, s),
     )
     .filter(Boolean)
     .join(", ");
@@ -108,7 +129,7 @@ export function EditorApplicationSummary({
       </Row>
 
       <Row label={t("summary.row.experience")}>
-        {labelFor(EDITOR_YEARS_OPTIONS, answers.yearsEditing) ?? "—"}
+        {translateOption(EDITOR_YEARS_OPTIONS, answers.yearsEditing) ?? "—"}
       </Row>
       <Row label={t("summary.row.software")}>{software || "—"}</Row>
       <Row label={t("summary.row.capacity")}>
@@ -119,7 +140,7 @@ export function EditorApplicationSummary({
           : "—"}
       </Row>
       <Row label={t("summary.row.turnaround")}>
-        {labelFor(EDITOR_TURNAROUND_OPTIONS, answers.turnaround) ?? "—"}
+        {translateOption(EDITOR_TURNAROUND_OPTIONS, answers.turnaround) ?? "—"}
       </Row>
       <Row label={t("summary.row.discord")}>
         <span className="font-mono">{answers.discordHandle || "—"}</span>

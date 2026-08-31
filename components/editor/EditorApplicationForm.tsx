@@ -46,6 +46,7 @@ import {
 // lib/editor/capacity.ts which pulls in Prisma.
 import { EDIT_REQUEST_DELIVERY_WINDOW_HOURS } from "@/lib/editor/windows";
 import { COUNTRY_LIST, type CountryCode } from "@/lib/i18n/locales";
+import { EDITOR_COUNTRY_KEYS } from "@/lib/editor/application";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 type Errors = Partial<Record<keyof EditorApplicationAnswers, string>>;
@@ -298,9 +299,13 @@ export function EditorApplicationForm({
           invalid={Boolean(errors.country)}
         >
           <option value="">{t("application.country.placeholder")}</option>
+          {/* ⚠️ `c.name` IS THE ADMIN'S ENGLISH, NOT THE APPLICANT'S. This is
+              the one list on the form where the reader is choosing THEMSELVES
+              out of five options, so "Pakistan" in Latin script inside an
+              otherwise-Urdu form is the string most likely to stop them. */}
           {COUNTRY_LIST.map((c) => (
             <option key={c.code} value={c.code}>
-              {c.name}
+              {t(EDITOR_COUNTRY_KEYS[c.code])}
             </option>
           ))}
         </Select>
@@ -393,7 +398,7 @@ export function EditorApplicationForm({
           <option value="">{t("application.selectPrompt")}</option>
           {EDITOR_YEARS_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>
-              {o.label}
+              {t(o.key)}
             </option>
           ))}
         </Select>
@@ -424,7 +429,7 @@ export function EditorApplicationForm({
                   onChange={() => toggleSoftware(o.value)}
                   className="h-4 w-4 shrink-0 accent-[var(--link)]"
                 />
-                {o.label}
+                {t(o.key)}
               </label>
             );
           })}
@@ -493,7 +498,7 @@ export function EditorApplicationForm({
           <option value="">{t("application.selectPrompt")}</option>
           {EDITOR_TURNAROUND_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>
-              {o.label}
+              {t(o.key)}
             </option>
           ))}
         </Select>

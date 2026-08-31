@@ -42,6 +42,11 @@ export const workspace = {
   "application.country.help":
     "Ito ang nagtatakda ng wikang bubuksan ng editor workspace mo. Pwede mong palitan ang wika anumang oras sa Settings.",
   "application.country.placeholder": "Pumili ng bansa",
+  "application.country.US": "Estados Unidos",
+  "application.country.IN": "India",
+  "application.country.PH": "Pilipinas",
+  "application.country.PK": "Pakistan",
+  "application.country.ID": "Indonesia",
 
   "application.portfolio.label": "Mga link ng portfolio o reel",
   "application.portfolio.help":
@@ -52,10 +57,21 @@ export const workspace = {
   "application.portfolio.addLink": "Magdagdag pa ng link",
 
   "application.years.label": "Ilang taon ka nang nag-eedit ng short-form video",
+  "application.years.UNDER_1": "Wala pang isang taon",
+  "application.years.ONE_TO_TWO": "1 hanggang 2 taon",
+  "application.years.THREE_TO_FIVE": "3 hanggang 5 taon",
+  "application.years.FIVE_PLUS": "5 taon o higit pa",
 
   "application.software.label": "Pangunahing software",
   "application.software.otherLabel": "Anong ibang software",
   "application.software.otherPlaceholder": "Alin?",
+  // Product names. Identical in all five catalogues on purpose.
+  "application.software.CAPCUT": "CapCut",
+  "application.software.PREMIERE_PRO": "Premiere Pro",
+  "application.software.AFTER_EFFECTS": "After Effects",
+  "application.software.DAVINCI_RESOLVE": "DaVinci Resolve",
+  "application.software.FINAL_CUT": "Final Cut Pro",
+  "application.software.OTHER": "Iba pa",
 
   "application.capacity.label": "Ilang video ang kaya mong tapusin kada linggo",
   "application.capacity.help":
@@ -65,6 +81,11 @@ export const workspace = {
   "application.turnaround.label": "Karaniwang turnaround sa isang video",
   "application.turnaround.help":
     "Mula sa pagkuha ng job hanggang sa pag-deliver nito. Ang sariling deadline ng Ripple ay {hours} oras. Sumagot ka nang totoo, mas mabuting malaman namin ngayon pa lang.",
+
+  "application.turnaround.UNDER_24H": "Wala pang 24 oras",
+  "application.turnaround.ONE_TO_TWO_DAYS": "1 hanggang 2 araw",
+  "application.turnaround.TWO_TO_THREE_DAYS": "2 hanggang 3 araw",
+  "application.turnaround.MORE_THAN_THREE_DAYS": "Higit sa 3 araw",
 
   "application.discord.label": "Handle sa Discord",
   "application.discord.help":
@@ -101,18 +122,23 @@ export const workspace = {
   "become.heading.pending": "Natanggap ang application",
   "become.heading.approved": "Ripple editor ka na",
   "become.heading.revoked": "Naka-off ang editor access",
+  "become.heading.rejected": "Hindi kami magpapatuloy",
   "become.none.intro":
     "Ang mga editor sa Ripple ay kumukuha ng editing job mula sa mga creator sa buong platform. Sagutan mo ito at may taong babasa nito nang isa-isa, kadalasan sa loob ng isang araw. Pwede kang sumali sa isang brand o community mamaya, bukod pa sa pangkalahatang pool.",
   "become.pending.body":
     "Nasa amin na ang application mo. Bawat editor ay inaaprubahan ng tao, kaya medyo matatagalan ito. Makukuha mo ang access sa editor workspace sa oras na makapasa ito.",
   "become.pending.sentLabel": "Ang ipinadala mo",
   "become.pending.edit": "Baguhin ang mga sagot ko",
-  "become.approved.body":
-    "Aprubado ka na at nasa pangkalahatang pool ng Ripple. Buksan ang marketplace para i-claim ang unang job mo.",
-  "become.approved.cta": "Pumunta sa editor marketplace",
+  "become.approved.body": "Aprubado ka na at nasa pangkalahatang pool ng Ripple. Tapusin ang maikling brief at bubukas ang queue ng trabaho mo.",
+  "become.approved.cta": "Buksan ang onboarding mo",
   "become.revoked.body":
     "Naka-off ang editor access sa account na ito. Kung sa tingin mo ay mali ito, sagutin mo ang kahit anong email ng Ripple at titingnan namin.",
+  "become.rejected.body": "Salamat sa pag-apply. Hindi namin ito ipagpapatuloy sa ngayon.",
   "become.backToDashboard": "Balik sa dashboard mo",
+  "become.error.alreadyApproved": "Aprubadong Ripple editor ka na, kaya hindi na mababago ang application na ito.",
+  "become.error.alreadyReviewed": "Nasuri na ang application na ito, kaya hindi na ito mababago. Sumagot sa kahit anong email ng Ripple at titingnan namin.",
+  "become.error.generic": "May nagkamali. Subukan ulit.",
+  "become.loading": "Naglo-load",
 
   // ─── THE ANSWERS, READ BACK ─────────────────────────────────────────────
   "summary.empty":

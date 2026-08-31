@@ -48,6 +48,11 @@ export const workspace = {
   "application.country.help":
     "इससे तय होता है कि आपका एडिटर वर्कस्पेस किस भाषा में खुलेगा। भाषा आप कभी भी Settings में बदल सकते हैं।",
   "application.country.placeholder": "देश चुनें",
+  "application.country.US": "संयुक्त राज्य अमेरिका",
+  "application.country.IN": "भारत",
+  "application.country.PH": "फ़िलीपींस",
+  "application.country.PK": "पाकिस्तान",
+  "application.country.ID": "इंडोनेशिया",
 
   "application.portfolio.label": "पोर्टफोलियो या रील के लिंक",
   "application.portfolio.help":
@@ -58,10 +63,21 @@ export const workspace = {
   "application.portfolio.addLink": "एक और लिंक जोड़ें",
 
   "application.years.label": "शॉर्ट-फ़ॉर्म वीडियो एडिटिंग के कितने साल",
+  "application.years.UNDER_1": "एक साल से कम",
+  "application.years.ONE_TO_TWO": "1 से 2 साल",
+  "application.years.THREE_TO_FIVE": "3 से 5 साल",
+  "application.years.FIVE_PLUS": "5 साल या उससे ज़्यादा",
 
   "application.software.label": "मुख्य सॉफ़्टवेयर",
   "application.software.otherLabel": "कौन सा दूसरा सॉफ़्टवेयर",
   "application.software.otherPlaceholder": "कौन सा?",
+  // Product names. Identical in all five catalogues on purpose.
+  "application.software.CAPCUT": "CapCut",
+  "application.software.PREMIERE_PRO": "Premiere Pro",
+  "application.software.AFTER_EFFECTS": "After Effects",
+  "application.software.DAVINCI_RESOLVE": "DaVinci Resolve",
+  "application.software.FINAL_CUT": "Final Cut Pro",
+  "application.software.OTHER": "अन्य",
 
   "application.capacity.label": "हफ़्ते में कितने वीडियो पूरे कर सकते हैं",
   "application.capacity.help":
@@ -71,6 +87,11 @@ export const workspace = {
   "application.turnaround.label": "एक वीडियो पर आम तौर पर कितना समय",
   "application.turnaround.help":
     "जॉब लेने से डिलीवर करने तक। Ripple की अपनी डेडलाइन {hours} घंटे है। सच बताएँ, हमें अभी जान लेना बेहतर लगेगा।",
+
+  "application.turnaround.UNDER_24H": "24 घंटे से कम",
+  "application.turnaround.ONE_TO_TWO_DAYS": "1 से 2 दिन",
+  "application.turnaround.TWO_TO_THREE_DAYS": "2 से 3 दिन",
+  "application.turnaround.MORE_THAN_THREE_DAYS": "3 दिन से ज़्यादा",
 
   "application.discord.label": "Discord हैंडल",
   "application.discord.help":
@@ -106,18 +127,23 @@ export const workspace = {
   "become.heading.pending": "आवेदन मिल गया",
   "become.heading.approved": "आप Ripple एडिटर हैं",
   "become.heading.revoked": "एडिटर एक्सेस बंद है",
+  "become.heading.rejected": "हम आगे नहीं बढ़ रहे",
   "become.none.intro":
     "Ripple पर एडिटर पूरे प्लेटफ़ॉर्म के क्रिएटर से एडिटिंग जॉब लेते हैं। इनके जवाब दें, एक व्यक्ति इन्हें हाथ से पढ़ता है, आम तौर पर एक दिन के अंदर। बाद में आप आम पूल के साथ-साथ किसी खास ब्रांड या कम्युनिटी से भी जुड़ सकते हैं।",
   "become.pending.body":
     "आपका आवेदन हमारे पास है। हर एडिटर को हाथ से मंज़ूरी मिलती है, इसलिए इसमें थोड़ा समय लगता है। मंज़ूरी मिलते ही आपको एडिटर वर्कस्पेस का एक्सेस मिल जाएगा।",
   "become.pending.sentLabel": "आपने क्या भेजा",
   "become.pending.edit": "मेरे जवाब बदलें",
-  "become.approved.body":
-    "आपको मंज़ूरी मिल गई है और आप आम Ripple पूल में हैं। अपनी पहली जॉब लेने के लिए मार्केटप्लेस खोलें।",
-  "become.approved.cta": "एडिटर मार्केटप्लेस पर जाएँ",
+  "become.approved.body": "आप मंज़ूर हो गए हैं और आम Ripple पूल में हैं। छोटा ब्रीफ़ पूरा करें और आपकी जॉब क्यू खुल जाएगी।",
+  "become.approved.cta": "अपनी ऑनबोर्डिंग खोलें",
   "become.revoked.body":
     "इस अकाउंट पर एडिटर एक्सेस बंद है। अगर आपको लगता है कि यह गलती है, तो किसी भी Ripple ईमेल का जवाब दें और हम देख लेंगे।",
+  "become.rejected.body": "आवेदन करने के लिए शुक्रिया। हम इसे अभी आगे नहीं ले जा रहे हैं।",
   "become.backToDashboard": "अपने डैशबोर्ड पर वापस जाएँ",
+  "become.error.alreadyApproved": "आप पहले से मंज़ूर Ripple एडिटर हैं, इसलिए यह आवेदन बदला नहीं जा सकता।",
+  "become.error.alreadyReviewed": "इस आवेदन की समीक्षा हो चुकी है, इसलिए इसे बदला नहीं जा सकता। किसी भी Ripple ईमेल का जवाब दें और हम देख लेंगे।",
+  "become.error.generic": "कुछ ग़लत हो गया। दोबारा कोशिश करें।",
+  "become.loading": "लोड हो रहा है",
 
   // ─── THE ANSWERS, READ BACK (EditorApplicationSummary.tsx) ──────────────
   "summary.empty":

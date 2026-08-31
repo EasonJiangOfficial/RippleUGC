@@ -52,7 +52,19 @@ import path from "path";
 import { stripComments } from "./strip-comments";
 
 /** Everything under `EditorDirection` that the editor seat owns outright. */
-const SCAN_ROOTS = ["app/editor", "components/editor", "components/editing"];
+/**
+ * ⚠️ `app/become-editor` IS ON THIS LIST even though it is not under `/editor`.
+ * It mounts `EditorDirection` itself (the applicant has no account, so the
+ * workspace's provider cannot reach them), which means an Urdu reader gets
+ * `dir="rtl"` on that page and every physical utility on it is the same
+ * silent bug as on the workspace.
+ */
+const SCAN_ROOTS = [
+  "app/editor",
+  "app/become-editor",
+  "components/editor",
+  "components/editing",
+];
 
 const ANNOTATION = "rtl-physical-ok";
 

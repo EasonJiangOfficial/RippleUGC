@@ -49,6 +49,11 @@ export const workspace = {
   "application.country.help":
     "Ini menentukan bahasa yang dipakai ruang kerja editor Anda. Anda bisa mengubah bahasanya kapan saja di Pengaturan.",
   "application.country.placeholder": "Pilih negara",
+  "application.country.US": "Amerika Serikat",
+  "application.country.IN": "India",
+  "application.country.PH": "Filipina",
+  "application.country.PK": "Pakistan",
+  "application.country.ID": "Indonesia",
 
   "application.portfolio.label": "Link portofolio atau reel",
   "application.portfolio.help":
@@ -59,10 +64,21 @@ export const workspace = {
   "application.portfolio.addLink": "Tambah link lain",
 
   "application.years.label": "Lama pengalaman mengedit video pendek",
+  "application.years.UNDER_1": "Kurang dari satu tahun",
+  "application.years.ONE_TO_TWO": "1 sampai 2 tahun",
+  "application.years.THREE_TO_FIVE": "3 sampai 5 tahun",
+  "application.years.FIVE_PLUS": "5 tahun atau lebih",
 
   "application.software.label": "Software utama",
   "application.software.otherLabel": "Software lain yang mana",
   "application.software.otherPlaceholder": "Yang mana?",
+  // Product names. Identical in all five catalogues on purpose.
+  "application.software.CAPCUT": "CapCut",
+  "application.software.PREMIERE_PRO": "Premiere Pro",
+  "application.software.AFTER_EFFECTS": "After Effects",
+  "application.software.DAVINCI_RESOLVE": "DaVinci Resolve",
+  "application.software.FINAL_CUT": "Final Cut Pro",
+  "application.software.OTHER": "Lainnya",
 
   "application.capacity.label": "Jumlah video yang bisa Anda selesaikan per minggu",
   "application.capacity.help":
@@ -72,6 +88,11 @@ export const workspace = {
   "application.turnaround.label": "Waktu pengerjaan biasa untuk satu video",
   "application.turnaround.help":
     "Dari mengambil pekerjaan sampai mengirimkannya. Tenggat Ripple sendiri adalah {hours} jam. Jawab jujur, kami lebih baik tahu sekarang.",
+
+  "application.turnaround.UNDER_24H": "Kurang dari 24 jam",
+  "application.turnaround.ONE_TO_TWO_DAYS": "1 sampai 2 hari",
+  "application.turnaround.TWO_TO_THREE_DAYS": "2 sampai 3 hari",
+  "application.turnaround.MORE_THAN_THREE_DAYS": "Lebih dari 3 hari",
 
   "application.discord.label": "Handle Discord",
   "application.discord.help":
@@ -108,18 +129,23 @@ export const workspace = {
   "become.heading.pending": "Lamaran diterima",
   "become.heading.approved": "Anda editor Ripple",
   "become.heading.revoked": "Akses editor dimatikan",
+  "become.heading.rejected": "Kami tidak melanjutkan",
   "become.none.intro":
     "Editor di Ripple mengambil pekerjaan editing dari kreator di seluruh platform. Jawab pertanyaan berikut dan seseorang akan membacanya langsung, biasanya dalam sehari. Anda bisa bergabung ke brand atau komunitas tertentu nanti, di samping pool umum.",
   "become.pending.body":
     "Lamaran Anda sudah kami terima. Setiap editor disetujui secara manual, jadi butuh sedikit waktu. Anda akan mendapat akses ke ruang kerja editor begitu lamaran lolos.",
   "become.pending.sentLabel": "Yang Anda kirim",
   "become.pending.edit": "Ubah jawaban saya",
-  "become.approved.body":
-    "Anda sudah disetujui dan masuk pool umum Ripple. Buka marketplace untuk mengambil pekerjaan pertama Anda.",
-  "become.approved.cta": "Buka marketplace editor",
+  "become.approved.body": "Anda disetujui dan masuk ke pool umum Ripple. Selesaikan brief singkatnya dan antrean pekerjaan Anda terbuka.",
+  "become.approved.cta": "Buka onboarding Anda",
   "become.revoked.body":
     "Akses editor pada akun ini dimatikan. Jika menurut Anda itu keliru, balas email Ripple mana pun dan kami akan memeriksanya.",
+  "become.rejected.body": "Terima kasih sudah melamar. Untuk saat ini kami tidak melanjutkan yang satu ini.",
   "become.backToDashboard": "Kembali ke dashboard Anda",
+  "become.error.alreadyApproved": "Anda sudah menjadi editor Ripple yang disetujui, jadi lamaran ini tidak bisa diubah.",
+  "become.error.alreadyReviewed": "Lamaran ini sudah ditinjau, jadi tidak bisa diubah lagi. Balas email Ripple mana pun dan kami akan memeriksanya.",
+  "become.error.generic": "Terjadi kesalahan. Coba lagi.",
+  "become.loading": "Memuat",
 
   // ─── THE ANSWERS, READ BACK (EditorApplicationSummary.tsx) ──────────────
   "summary.empty":

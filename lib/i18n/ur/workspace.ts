@@ -46,6 +46,11 @@ export const workspace = {
   "application.country.help":
     "اس سے طے ہوتا ہے کہ آپ کا ایڈیٹر ورک اسپیس کس زبان میں کھلے گا۔ زبان آپ کبھی بھی سیٹنگز میں بدل سکتے ہیں۔",
   "application.country.placeholder": "ملک منتخب کریں",
+  "application.country.US": "ریاستہائے متحدہ امریکہ",
+  "application.country.IN": "بھارت",
+  "application.country.PH": "فلپائن",
+  "application.country.PK": "پاکستان",
+  "application.country.ID": "انڈونیشیا",
 
   "application.portfolio.label": "پورٹ فولیو یا ریل کے لنکس",
   "application.portfolio.help":
@@ -56,10 +61,21 @@ export const workspace = {
   "application.portfolio.addLink": "ایک اور لنک شامل کریں",
 
   "application.years.label": "شارٹ فارم ویڈیو ایڈیٹنگ کے کتنے سال",
+  "application.years.UNDER_1": "ایک سال سے کم",
+  "application.years.ONE_TO_TWO": "1 سے 2 سال",
+  "application.years.THREE_TO_FIVE": "3 سے 5 سال",
+  "application.years.FIVE_PLUS": "5 سال یا اس سے زیادہ",
 
   "application.software.label": "بنیادی سافٹ ویئر",
   "application.software.otherLabel": "کون سا دوسرا سافٹ ویئر",
   "application.software.otherPlaceholder": "کون سا؟",
+  // Product names. Identical in all five catalogues on purpose.
+  "application.software.CAPCUT": "CapCut",
+  "application.software.PREMIERE_PRO": "Premiere Pro",
+  "application.software.AFTER_EFFECTS": "After Effects",
+  "application.software.DAVINCI_RESOLVE": "DaVinci Resolve",
+  "application.software.FINAL_CUT": "Final Cut Pro",
+  "application.software.OTHER": "دیگر",
 
   "application.capacity.label": "ایک ہفتے میں کتنی ویڈیوز مکمل کر سکتے ہیں",
   "application.capacity.help":
@@ -69,6 +85,11 @@ export const workspace = {
   "application.turnaround.label": "ایک ویڈیو پر عام طور پر کتنا وقت لگتا ہے",
   "application.turnaround.help":
     "جاب لینے سے لے کر ڈیلیور کرنے تک۔ Ripple کی اپنی ڈیڈلائن {hours} گھنٹے ہے۔ سچ بتائیں، ہمیں ابھی جان لینا بہتر ہے۔",
+
+  "application.turnaround.UNDER_24H": "24 گھنٹے سے کم",
+  "application.turnaround.ONE_TO_TWO_DAYS": "1 سے 2 دن",
+  "application.turnaround.TWO_TO_THREE_DAYS": "2 سے 3 دن",
+  "application.turnaround.MORE_THAN_THREE_DAYS": "3 دن سے زیادہ",
 
   "application.discord.label": "Discord ہینڈل",
   "application.discord.help":
@@ -104,18 +125,23 @@ export const workspace = {
   "become.heading.pending": "درخواست موصول ہو گئی",
   "become.heading.approved": "آپ Ripple کے ایڈیٹر ہیں",
   "become.heading.revoked": "ایڈیٹر رسائی بند ہے",
+  "become.heading.rejected": "ہم آگے نہیں بڑھ رہے",
   "become.none.intro":
     "Ripple کے ایڈیٹرز پورے پلیٹ فارم کے کری ایٹرز سے ایڈیٹنگ جابز لیتے ہیں۔ یہ سوالات پُر کریں، ایک شخص انہیں خود پڑھے گا، عام طور پر ایک دن کے اندر۔ کسی خاص برانڈ یا کمیونٹی میں آپ بعد میں شامل ہو سکتے ہیں، عام پول کے ساتھ ساتھ۔",
   "become.pending.body":
     "آپ کی درخواست ہمارے پاس ہے۔ ہر ایڈیٹر کی منظوری ہاتھ سے ہوتی ہے، اس لیے تھوڑا وقت لگتا ہے۔ منظوری ملتے ہی آپ کو ایڈیٹر ورک اسپیس تک رسائی مل جائے گی۔",
   "become.pending.sentLabel": "آپ نے کیا بھیجا",
   "become.pending.edit": "میرے جوابات بدلیں",
-  "become.approved.body":
-    "آپ منظور ہو چکے ہیں اور عام Ripple پول میں ہیں۔ اپنا پہلا جاب لینے کے لیے مارکیٹ پلیس کھولیں۔",
-  "become.approved.cta": "ایڈیٹر مارکیٹ پلیس پر جائیں",
+  "become.approved.body": "آپ منظور ہو چکے ہیں اور عام Ripple پول میں ہیں۔ مختصر بریف مکمل کریں اور آپ کی جابز کی قطار کھل جائے گی۔",
+  "become.approved.cta": "اپنا سیٹ اپ کھولیں",
   "become.revoked.body":
     "اس اکاؤنٹ پر ایڈیٹر رسائی بند ہے۔ اگر آپ کو لگتا ہے کہ یہ غلطی ہے، تو Ripple کی کسی بھی ای میل کا جواب دیں، ہم دیکھ لیں گے۔",
+  "become.rejected.body": "درخواست دینے کا شکریہ۔ ہم اسے فی الحال آگے نہیں لے جا رہے۔",
   "become.backToDashboard": "اپنے ڈیش بورڈ پر واپس",
+  "become.error.alreadyApproved": "آپ پہلے سے منظور شدہ Ripple ایڈیٹر ہیں، اس لیے یہ درخواست بدلی نہیں جا سکتی۔",
+  "become.error.alreadyReviewed": "اس درخواست کا جائزہ لیا جا چکا ہے، اس لیے اسے بدلا نہیں جا سکتا۔ کسی بھی Ripple ای میل کا جواب دیں، ہم دیکھ لیں گے۔",
+  "become.error.generic": "کچھ غلط ہو گیا۔ دوبارہ کوشش کریں۔",
+  "become.loading": "لوڈ ہو رہا ہے",
 
   // ─── THE ANSWERS, READ BACK (EditorApplicationSummary.tsx) ──────────────
   "summary.empty":

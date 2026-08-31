@@ -25,7 +25,7 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
  * this only draws chrome.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
@@ -102,6 +102,18 @@ interface WorkspaceSidebarContentProps {
    * what it was: theme toggle + sign out.
    */
   settingsHref?: string;
+  /**
+   * A control rendered in the sidebar footer, directly ABOVE the account menu
+   * and OUTSIDE the scrolling nav, so it is on screen from the first paint
+   * without a scroll and without opening a menu.
+   *
+   * The editor passes its language selector here (owner: *"Make sure there's a
+   * language selector in the nav bar"*). Somebody who cannot read English
+   * cannot navigate an English nav to reach a Settings page, so the one
+   * control that fixes that has to be in the nav itself. Every other caller
+   * (VA) omits it and renders byte-identical to before.
+   */
+  navExtra?: ReactNode;
   onNavigate?: () => void;
   /** Toggles the desktop icon-rail collapse (desktop shell only). */
   onToggleCollapse?: () => void;
@@ -118,6 +130,7 @@ export const WorkspaceSidebarContent = ({
   assigneeNav,
   assigneeNavPosition = "top",
   settingsHref,
+  navExtra,
   onNavigate,
   onToggleCollapse,
   collapsed = false,
@@ -444,6 +457,18 @@ export const WorkspaceSidebarContent = ({
           Settings arrives as `settingsHref` rather than as a nav row, owner
           2026-08-27: *"editor settings shoudl be in the [account] popup"*. A
           workspace that passes nothing (VA) renders the menu unchanged. */}
+      {navExtra ? (
+        <div
+          data-testid="workspace-nav-extra"
+          className={cn(
+            "relative z-10 shrink-0 border-t border-themed bg-[var(--surface)] py-2",
+            collapsed ? "px-2" : "px-3",
+          )}
+        >
+          {navExtra}
+        </div>
+      ) : null}
+
       <div className="relative z-10 shrink-0 border-t border-themed bg-[var(--surface)] p-3" ref={menuRef}>
         <AnimatePresence>
           {menuOpen && (
@@ -569,6 +594,8 @@ interface WorkspaceSidebarProps {
   assigneeNavPosition?: "top" | "bottom";
   /** See {@link WorkspaceSidebarContentProps.settingsHref}. */
   settingsHref?: string;
+  /** See {@link WorkspaceSidebarContentProps.navExtra}. */
+  navExtra?: ReactNode;
   onToggleCollapse?: () => void;
   collapsed?: boolean;
 }
@@ -580,6 +607,7 @@ export const WorkspaceSidebar = ({
   assigneeNav,
   assigneeNavPosition,
   settingsHref,
+  navExtra,
   onToggleCollapse,
   collapsed = false,
 }: WorkspaceSidebarProps) => {
@@ -597,6 +625,7 @@ export const WorkspaceSidebar = ({
         assigneeNav={assigneeNav}
         assigneeNavPosition={assigneeNavPosition}
         settingsHref={settingsHref}
+        navExtra={navExtra}
         onToggleCollapse={onToggleCollapse}
         collapsed={collapsed}
       />

@@ -75,6 +75,7 @@ import {
   navRowVisible,
   useHiddenNavKeys,
 } from "@/lib/org/use-nav-visibility";
+import { EditorLanguageSelect } from "@/components/editor/EditorLanguageSelect";
 import { useEditorOnboardingRoadmap } from "@/components/editor/useEditorOnboardingRoadmap";
 import {
   editorOnboardingPutAway,
@@ -304,6 +305,20 @@ function EditorWorkspace({
       // popup"*. Not removed from the product, moved out of the nav — see
       // the tombstone block above EDITOR_NAV.
       settingsHref="/editor/settings"
+      /* ═══ THE LANGUAGE SELECTOR LIVES IN THE NAV ═══════════════════════
+         Owner: *"Make sure there's a language selector in the nav bar or
+         something on the editor route."*, and the reason: *"A lot of these
+         editors are going to be from Pakistan, India, and Indonesia."*
+
+         It was ALREADY in Settings (components/settings/EditorLanguageCard),
+         and that was the bug — Settings is the first entry of the ACCOUNT
+         MENU, behind an avatar, reached by reading the English word
+         "Settings". An editor who cannot read English cannot navigate an
+         English nav to find the control that stops the nav being in English.
+
+         Same context, same setter, so the two controls cannot disagree. See
+         the docblock in EditorLanguageSelect.tsx. */
+      navExtra={<EditorLanguageSelect />}
       navItems={navItems}
       assigneeNav={assigneeNav}
       assigneeNavPosition="bottom"

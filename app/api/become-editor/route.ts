@@ -35,6 +35,7 @@ import {
   applyToBecomeEditor,
   applicationStateFor,
 } from "@/lib/editor/provisioning";
+import { EDITOR_MAX_ACTIVE_CLAIMS } from "@/lib/editor/capacity";
 
 async function getHandler() {
   const { userId, error } = await requireSession();
@@ -68,6 +69,14 @@ async function getHandler() {
     onboardingCompletedAt: profile?.onboardingCompletedAt ?? null,
     /** Shown on the form as "we reply here". NOT an input. */
     accountEmail: user?.email ?? null,
+    /**
+     * ⚠️ OVER THE WIRE BECAUSE THE FORM CANNOT IMPORT IT. It lives in
+     * lib/editor/capacity.ts, which pulls in Prisma, and
+     * EditorApplicationForm is a client component. It is the `{max}` in
+     * "application.capacity.help" — the number of jobs an editor may hold at
+     * once, which is a different question from how many they can edit a week.
+     */
+    maxActiveClaims: EDITOR_MAX_ACTIVE_CLAIMS,
     /**
      * The answers already on file, so a pending applicant fixing a broken
      * portfolio link starts from what they wrote rather than from an empty

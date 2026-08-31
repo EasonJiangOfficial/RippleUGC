@@ -86,7 +86,31 @@ const EditorLocaleContext = createContext<EditorLocaleValue>({
   setLocale: async () => false,
 });
 
-export function EditorLocaleProvider({ children }: { children: ReactNode }) {
+/**
+ * ═══ `persist={false}` — THE APPLICANT, WHO HAS NO ACCOUNT YET ═════════════
+ * `/become-editor` is read by somebody who is not an editor and has no
+ * `User.editorLocale` to read or write. `/api/editor/locale` is behind the
+ * editor gate (middleware.ts refuses `/api/editor*` without a seat), so the
+ * GET would 403 and the PATCH would 403-then-ROLL-BACK, which is a selector
+ * that visibly snaps back to English the moment you use it.
+ *
+ * So that page mounts the provider with `persist={false}`: localStorage is the
+ * whole store. It is the SAME key the workspace seeds from, so the language an
+ * applicant picks on the form is still their language on the first editor page
+ * they ever load, and it survives the submit and any reload in between. The
+ * database still wins the moment there IS an account: the workspace's own
+ * provider fetches on mount and overwrites the seed.
+ *
+ * ⛔ NOT a second locale mechanism. One provider, one context, one storage key,
+ * one setter. The flag only says whether a server round trip is possible.
+ */
+export function EditorLocaleProvider({
+  children,
+  persist = true,
+}: {
+  children: ReactNode;
+  persist?: boolean;
+}) {
   // Starts at English on the server and on the first client paint, then jumps
   // to the seed in an effect. Reading localStorage during render would make
   // the server and client markup disagree, which React treats as an error.
@@ -100,6 +124,14 @@ export function EditorLocaleProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true;
+    // No account, no server value to wait for: the seed IS the answer, so
+    // `loading` must clear or the selector stays disabled forever.
+    if (!persist) {
+      setLoading(false);
+      return () => {
+        active = false;
+      };
+    }
     fetch("/api/editor/locale")
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { locale?: unknown; country?: unknown } | null) => {
@@ -124,13 +156,16 @@ export function EditorLocaleProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [persist]);
 
   const setLocale = useCallback(async (next: Locale) => {
     const previous = locale;
     // Optimistic: a language selector that lags a round trip reads as broken.
     setLocaleState(next);
     writeSeed(next);
+    // localStorage IS the store here, and it has already been written. There
+    // is nothing that can fail, so nothing to roll back.
+    if (!persist) return true;
     try {
       const res = await fetch("/api/editor/locale", {
         method: "PATCH",
@@ -149,7 +184,7 @@ export function EditorLocaleProvider({ children }: { children: ReactNode }) {
       return false;
     }
     // `locale` is read for the rollback value, so it belongs in the deps.
-  }, [locale]);
+  }, [locale, persist]);
 
   const value = useMemo<EditorLocaleValue>(
     () => ({

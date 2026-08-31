@@ -56,7 +56,17 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // eight that MOVED the "which half is missing" panel out of hard-coded
   // English, including the new "in the server, not set up yet" pair. All
   // translated in all four locales; nothing was parked as pending.
-  workspace: 320,
+  // 320 -> 345 (2026-08-31): the editor APPLICATION, which turned out to be
+  // translated four times over and shown to nobody. `/become-editor` rendered
+  // a hard-coded English fork of BecomeEditorCard + EditorApplicationForm, so
+  // the `application.*` and `become.*` keys below resolved on a screen no
+  // applicant ever reached. The fork is deleted and the page renders the real
+  // component; these 25 are what it needed on top: the five COUNTRY names, the
+  // years / software / turnaround OPTION labels (previously English literals
+  // in lib/editor/application.ts), the "rejected" state the fork had and the
+  // card did not, and the three server-refusal sentences the page now maps by
+  // `state` instead of by the route's English text.
+  workspace: 345,
   // 117 -> 119 (2026-08-28): "brief.round" and "brief.revisionNote", the two
   // keys that let an editor see a job came BACK and why.
   marketplace: 119,

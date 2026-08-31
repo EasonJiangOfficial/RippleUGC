@@ -16,21 +16,34 @@
  *   components/editor/EditorSettingsView.tsx
  *   app/editor/course/page.tsx
  *
- * ⚠️ THE APPLICATION IS READ BEFORE ANY LOCALE IS KNOWN. An applicant has no
- * `User.editorLocale` yet, so EditorApplicationForm / BecomeEditorCard /
- * EditorApplicationSummary render in English by definition. Their strings are
- * extracted for completeness; do not expect a translation to show there.
- * EditorApplicationSummary is ALSO mounted in the ADMIN screen
- * (app/admin/components/AdminEditorsTab.tsx), which must stay English — and
- * does, because that screen is outside `EditorLocaleProvider` and `useEditorT`
- * falls back to an English translator when it finds no provider.
+ * ⚠️ THIS PARAGRAPH USED TO SAY THE APPLICATION ALWAYS RENDERS IN ENGLISH
+ * "by definition", because an applicant has no `User.editorLocale`. THAT IS NO
+ * LONGER TRUE, and it was the reason nobody noticed the whole `application.*`
+ * and `become.*` block was translated four times over and shown to nobody.
+ * `/become-editor` now mounts `EditorLocaleProvider persist={false}` and a
+ * language selector: the applicant PICKS a language, it is held in
+ * localStorage under the same key the workspace seeds from, and these strings
+ * render in it. There is still no database row, which is all the flag means.
+ *
+ * `EditorApplicationSummary` is ALSO mounted in the ADMIN screen, which must
+ * stay English, and does, because that screen is outside the provider.
  *
  * ⛔ NEVER TRANSLATED, AND THEREFORE NOT IN HERE: Ripple, Discord, Drive,
- * Google, PayPal, the country names and language endonyms in
- * lib/i18n/locales.ts, every `data-testid` value, the IANA timezone example
- * "Europe/London", the software / years / turnaround option labels (they live
- * in lib/editor/application.ts, outside this group), and the four onboarding
- * brief cards in app/editor/onboarding/steps.ts (outside this group's files).
+ * Google, PayPal, the language endonyms in lib/i18n/locales.ts (each is
+ * ALREADY in its own script, which is the whole point of an endonym), every
+ * `data-testid` value, the IANA timezone example "Europe/London", and the four
+ * onboarding brief cards in app/editor/onboarding/steps.ts (outside this
+ * group's files).
+ *
+ * ⚠️ TWO ENTRIES LEFT THAT LIST ON 2026-08-31. The COUNTRY NAMES and the
+ * software / years / turnaround OPTION LABELS are now keyed here
+ * ("application.country.*", "application.years.*", "application.software.*",
+ * "application.turnaround.*"). The reason is `/become-editor`: it is read by an
+ * APPLICANT, in the language they picked in the nav a moment earlier, and
+ * "Pakistan" or "Less than a year" in English inside an otherwise-Urdu form is
+ * exactly the string that stops somebody finishing the form. The English
+ * `label` on each option in lib/editor/application.ts stays, because the ADMIN
+ * review screen reads it outside any locale provider.
  *
  * ⚠️ NO EM DASHES. `__tests__/copy/no-emdash-ui.test.ts` scans every string
  * literal in this directory, with no allowlist, because every value here is by
@@ -85,6 +98,18 @@ export const workspace = {
   "application.country.help":
     "This sets the language your editor workspace opens in. You can change the language any time in Settings.",
   "application.country.placeholder": "Select a country",
+  // ⚠️ THE COUNTRY NAMES ARE TRANSLATED NOW, and the docblock above used to
+  // say they never would be. That was written when only an EDITOR (who has a
+  // saved locale) read them. The APPLICANT reads them BEFORE any account
+  // exists, in the language they just picked in the nav, and "Pakistan" in
+  // Latin script inside an otherwise-Urdu form is the one word on the page
+  // they may not be able to match to themselves. `COUNTRIES[].name` in
+  // lib/i18n/locales.ts stays English: that is the ADMIN's and the log's copy.
+  "application.country.US": "United States",
+  "application.country.IN": "India",
+  "application.country.PH": "Philippines",
+  "application.country.PK": "Pakistan",
+  "application.country.ID": "Indonesia",
 
   "application.portfolio.label": "Portfolio or reel links",
   "application.portfolio.help":
@@ -95,10 +120,27 @@ export const workspace = {
   "application.portfolio.addLink": "Add another link",
 
   "application.years.label": "Years editing short-form video",
+  // The option labels. They live on the arrays in lib/editor/application.ts as
+  // `key`, beside the English `label` the ADMIN screen still reads. See that
+  // file for why the key is a literal there rather than a template here.
+  "application.years.UNDER_1": "Less than a year",
+  "application.years.ONE_TO_TWO": "1 to 2 years",
+  "application.years.THREE_TO_FIVE": "3 to 5 years",
+  "application.years.FIVE_PLUS": "5 years or more",
 
   "application.software.label": "Primary software",
   "application.software.otherLabel": "Which other software",
   "application.software.otherPlaceholder": "Which one?",
+  // ⛔ FIVE PRODUCT NAMES AND ONE WORD. CapCut is CapCut in every language, so
+  // those five are IDENTICAL in all five catalogues on purpose. "Other" is the
+  // one that is actually a word, and it is keyed alongside them rather than
+  // reaching through a different mechanism than its neighbours.
+  "application.software.CAPCUT": "CapCut",
+  "application.software.PREMIERE_PRO": "Premiere Pro",
+  "application.software.AFTER_EFFECTS": "After Effects",
+  "application.software.DAVINCI_RESOLVE": "DaVinci Resolve",
+  "application.software.FINAL_CUT": "Final Cut Pro",
+  "application.software.OTHER": "Other",
 
   "application.capacity.label": "Videos you can turn around per week",
   "application.capacity.help":
@@ -108,6 +150,10 @@ export const workspace = {
   "application.turnaround.label": "Typical turnaround on one video",
   "application.turnaround.help":
     "From taking the job to delivering it. Ripple's own deadline is {hours} hours. Answer honestly, we would rather know now.",
+  "application.turnaround.UNDER_24H": "Under 24 hours",
+  "application.turnaround.ONE_TO_TWO_DAYS": "1 to 2 days",
+  "application.turnaround.TWO_TO_THREE_DAYS": "2 to 3 days",
+  "application.turnaround.MORE_THAN_THREE_DAYS": "More than 3 days",
 
   "application.discord.label": "Discord handle",
   "application.discord.help":
@@ -143,18 +189,44 @@ export const workspace = {
   "become.heading.pending": "Application received",
   "become.heading.approved": "You are a Ripple editor",
   "become.heading.revoked": "Editor access is off",
+  // ⚠️ "rejected" AND "revoked" ARE DIFFERENT ANSWERS TO DIFFERENT QUESTIONS.
+  // Rejected: we read your application and said no. Revoked: you WERE an
+  // editor and that access was withdrawn. `applicationStateFor` returns both,
+  // and until 2026-08-31 this card knew only one of them while the live page
+  // knew both.
+  "become.heading.rejected": "We are not moving forward",
   "become.none.intro":
     "Editors on Ripple take editing jobs from creators across the whole platform. Answer these and a person reads it by hand, usually within a day. You can join a specific brand or community later, on top of the general pool.",
   "become.pending.body":
     "We have your application. Every editor is approved by hand, so this takes a little time. You will get access to the editor workspace as soon as it goes through.",
   "become.pending.sentLabel": "What you sent",
   "become.pending.edit": "Change my answers",
+  // ⚠️ THE CTA GOES TO ONBOARDING, NOT THE MARKETPLACE, AND THE SENTENCE HAD
+  // TO CHANGE WITH IT. `requireEditor` (lib/editor/auth.ts) 403s an approved
+  // editor who has not finished onboarding, and app/editor/layout.tsx bounces
+  // them there, so "open the marketplace" was an instruction the product
+  // refuses to carry out. The brief is the real next step.
   "become.approved.body":
-    "You are approved and in the general Ripple pool. Open the marketplace to claim your first job.",
-  "become.approved.cta": "Go to the editor marketplace",
+    "You are approved and in the general Ripple pool. Finish the short brief and your job queue opens.",
+  "become.approved.cta": "Open your onboarding",
   "become.revoked.body":
     "Editor access on this account is switched off. If you think that is a mistake, reply to any Ripple email and we will take a look.",
+  "become.rejected.body":
+    "Thanks for applying. We are not taking this one further right now.",
   "become.backToDashboard": "Back to your dashboard",
+
+  // ─── SERVER REFUSALS, MAPPED BY STATE AND NOT BY TEXT ───────────────────
+  // ⚠️ THE ROUTE'S OWN `error` STRINGS ARE ENGLISH AND ALWAYS WILL BE — an API
+  // does not know who is reading. app/become-editor/page.tsx therefore maps
+  // the 409 on the `state` the route also returns, which is a value, not
+  // copy. Matching on the English SENTENCE would be a translation that breaks
+  // the day somebody rewords the route.
+  "become.error.alreadyApproved":
+    "You are already an approved Ripple editor, so this application cannot be changed.",
+  "become.error.alreadyReviewed":
+    "This application has already been reviewed, so it cannot be changed. Reply to any Ripple email and we will take a look.",
+  "become.error.generic": "Something went wrong. Try again.",
+  "become.loading": "Loading",
 
   // ─── THE ANSWERS, READ BACK (EditorApplicationSummary.tsx) ──────────────
   "summary.empty":

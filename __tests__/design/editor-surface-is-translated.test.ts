@@ -104,6 +104,18 @@ const ROOT = process.cwd();
  */
 const SURFACE_ROOTS = [
   "app/editor",
+  /**
+   * ⚠️ NOT UNDER `/editor`, AND IT IS THE FIRST SCREEN OF ALL. `/become-editor`
+   * is where an editor APPLIES, and middleware.ts confines `/editor` to
+   * accounts that already hold a seat, so the applicant could never be there.
+   * It sat outside this guard until 2026-08-31 and was 100% hard-coded English
+   * the whole time — including a fork of `EditorApplicationForm` whose
+   * translated original was already in all four catalogues and rendered by
+   * nobody. The page now mounts `EditorLocaleProvider persist={false}`, so
+   * every string on it resolves against the reader's language and belongs
+   * under this guard exactly like the workspace does.
+   */
+  "app/become-editor",
   "components/editor",
   "components/editing",
   "components/workspace/dashboard",
@@ -308,6 +320,9 @@ describe("the editor surface renders no hard-coded English", () => {
     expect(files).toContain("components/editor/EditorTaxFormCard.tsx");
     expect(files).toContain("components/editor/EditorMarketplaceBoard.tsx");
     expect(files).toContain("app/editor/layout.tsx");
+    // The applicant's screen. See the SURFACE_ROOTS note: dropping this root
+    // is how the editor application was untranslated for a fortnight.
+    expect(files).toContain("app/become-editor/page.tsx");
     // ⚠️ The two surfaces this guard MISSED on its first pass, pinned by name
     // so that dropping either from SURFACE_ROOTS is a failure and not a
     // quietly smaller scope. Both were found by rendering the app in Hindi.

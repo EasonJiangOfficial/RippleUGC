@@ -70,6 +70,18 @@ interface WorkspaceShellProps {
    * is byte-identical to before.
    */
   settingsHref?: string;
+  /**
+   * A control rendered in the sidebar footer (desktop rail AND mobile drawer)
+   * and, on mobile, in the top bar beside the notification bell.
+   *
+   * The editor passes its LANGUAGE SELECTOR here. Owner: *"Make sure there's a
+   * language selector in the nav bar or something on the editor route."* It is
+   * in the shell rather than on a page because an editor who cannot read
+   * English has to be able to change the language from whatever screen they
+   * landed on, including the very first one. Every other caller (VA) omits it
+   * and is byte-identical to before.
+   */
+  navExtra?: ReactNode;
   children: React.ReactNode;
 }
 
@@ -81,6 +93,7 @@ export const WorkspaceShell = ({
   assigneeNavPosition,
   mobileBadge,
   settingsHref,
+  navExtra,
   children,
 }: WorkspaceShellProps) => {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -98,7 +111,20 @@ export const WorkspaceShell = ({
       onMobileOpenChange={setMobileOpen}
       sidebarCollapsed={sidebarCollapsed}
       badge={mobileBadge}
-      topBarActions={<NotificationInbox />}
+      /* MOBILE TOP BAR. The drawer below also carries `navExtra`, but the
+         drawer is behind a hamburger, and "tap the three lines" is one more
+         thing to work out than "the language is right there". So the mobile
+         bar gets it too. */
+      topBarActions={
+        navExtra ? (
+          <div className="flex items-center gap-1">
+            {navExtra}
+            <NotificationInbox />
+          </div>
+        ) : (
+          <NotificationInbox />
+        )
+      }
       overlays={
         <div className="fixed right-3 top-2.5 z-40 hidden lg:block">
           <NotificationInbox />
@@ -112,6 +138,7 @@ export const WorkspaceShell = ({
           assigneeNav={assigneeNav}
           assigneeNavPosition={assigneeNavPosition}
           settingsHref={settingsHref}
+          navExtra={navExtra}
           onNavigate={closeMobile}
         />
       }
@@ -123,6 +150,7 @@ export const WorkspaceShell = ({
           assigneeNav={assigneeNav}
           assigneeNavPosition={assigneeNavPosition}
           settingsHref={settingsHref}
+          navExtra={navExtra}
           collapsed={sidebarCollapsed}
           onToggleCollapse={toggleSidebar}
         />
