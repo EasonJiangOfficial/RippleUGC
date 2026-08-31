@@ -2266,6 +2266,19 @@ const SURFACES: Surface[] = [
         .click();
     },
   },
+  // ═══ Standalone inspiration transcription tool (feat/inspiration-transcribe) ═══
+  // The REAL TranscribeUrlPanel in six states at once: empty, the 202 poll,
+  // a returned transcript, an exhausted daily ASR budget (must read as
+  // "try later" and drop the Retry control), the TikTok download-quota
+  // refusal rendered verbatim (Retry KEPT), and a private/deleted post.
+  // `settleMs` covers the harness driving the real input + submit and the
+  // panel's two client-stubbed fetches settling — `networkidle` cannot see
+  // them because nothing reaches the network.
+  {
+    slug: "inspiration-transcribe-url",
+    path: "/review/harness/inspiration-transcribe-url",
+    settleMs: 700,
+  },
 ];
 
 /**
