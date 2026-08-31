@@ -7,11 +7,6 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import {
-  countTrialPostsPublished,
-  TRIAL_FREE_POSTS,
-  TRIAL_POSTS_SELECT,
-} from "@/lib/trial-gate";
 import { toNum } from "@/lib/money";
 import { startOfDay, subDays } from "date-fns";
 import { requireAdmin } from "@/lib/admin-auth";
@@ -36,8 +31,6 @@ interface UserRowInput {
   onboardingCompleted: boolean;
   trialEndsAt: Date | null;
   stripeSubscriptionId: string | null;
-  creatorTrialGrantedAt: Date | null;
-  scheduledPosts: { createdAt: Date }[];
   _count: { scheduledPosts: number };
 }
 
@@ -55,15 +48,17 @@ function mapUserRow(
   u: UserRowInput,
   affiliations?: Map<string, UserAffiliations>,
 ) {
-  // ⚠️ POSTS, NOT DAYS (owner ruling 2026-08-15). `trialEndsAt` is read for
-  // PRESENCE only — it marks that a trial exists and is never compared to now.
-  // The trial is live until TRIAL_FREE_POSTS videos have actually gone out.
-  const trialPostsUsed = countTrialPostsPublished(u);
   const isTrialUser =
     (u.plan === "PRO" || u.plan === "MAX") &&
     !u.stripeSubscriptionId &&
-    !!u.trialEndsAt &&
-    trialPostsUsed < TRIAL_FREE_POSTS;
+    u.trialEndsAt &&
+    u.trialEndsAt.getTime() > Date.now();
+  const trialDaysLeft = u.trialEndsAt
+    ? Math.max(
+        0,
+        Math.ceil((u.trialEndsAt.getTime() - Date.now()) / (1000 * 60 * 60 * 24)),
+      )
+    : 0;
   const aff = affiliations?.get(u.id);
   return {
     id: u.id,
@@ -74,9 +69,8 @@ function mapUserRow(
     emailOnOpsAlerts: u.emailOnOpsAlerts,
     onboardingCompleted: u.onboardingCompleted,
     postCount: u._count.scheduledPosts,
-    trialUser: isTrialUser,
-    /** Free videos left in the trial, or null when this account has no live trial. */
-    trialPostsLeft: isTrialUser ? TRIAL_FREE_POSTS - trialPostsUsed : null,
+    trialUser: !!isTrialUser,
+    trialDaysLeft: isTrialUser ? trialDaysLeft : null,
     trialEndsAt: u.trialEndsAt?.toISOString() ?? null,
     communities: aff?.communities ?? [],
     brands: aff?.brands ?? [],
@@ -143,7 +137,7 @@ export async function GET(_req: NextRequest) {
     prisma.user.count(),
     prisma.user.count({ where: { plan: "FREE" } }),
     // "Pro Users" = genuinely COMMITTED Pro/Max — a real Stripe subscription OR
-    // the admin-override grant. Registration sets plan="MAX" for the
+    // the admin-override grant. Registration sets plan="MAX" for the 7-day
     // trial and it is never auto-downgraded, so a plain `plan IN (PRO,MAX)`
     // count folds in every active + lapsed-undecided trial (stripeSubscriptionId
     // = null) and badly inflates the "paying" number. Filtering on a non-null
@@ -198,8 +192,6 @@ export async function GET(_req: NextRequest) {
         onboardingCompleted: true,
         trialEndsAt: true,
         stripeSubscriptionId: true,
-        creatorTrialGrantedAt: true,
-        scheduledPosts: TRIAL_POSTS_SELECT,
         _count: { select: { scheduledPosts: true } },
       },
       orderBy: { scheduledPosts: { _count: "desc" } },
@@ -221,8 +213,6 @@ export async function GET(_req: NextRequest) {
         onboardingCompleted: true,
         trialEndsAt: true,
         stripeSubscriptionId: true,
-        creatorTrialGrantedAt: true,
-        scheduledPosts: TRIAL_POSTS_SELECT,
         _count: { select: { scheduledPosts: true } },
       },
       orderBy: { createdAt: "desc" },
@@ -243,10 +233,6 @@ export async function GET(_req: NextRequest) {
       where: {
         plan: { in: ["PRO", "MAX"] },
         stripeSubscriptionId: { startsWith: "sub_" },
-        // NOTE: this date test is about a STRIPE-NATIVE trialing subscription,
-        // not Ripple's own free trial — Ripple's trial has no clock and every
-        // `sub_` holder is already excluded from it by `isTrialFunded`. Left as
-        // is deliberately: it is admin revenue reporting, not the trial rule.
         OR: [{ trialEndsAt: null }, { trialEndsAt: { lte: now } }],
       },
       select: { plan: true, stripePriceId: true },
@@ -548,12 +534,7 @@ async function patchHandler(req: NextRequest) {
 
   if (trialDays !== undefined) {
     if (trialDays === 0) {
-      // ⚠️ NULL, NOT `new Date(0)`. A past date USED to mean "expired"; with the
-      // clock deleted (owner ruling 2026-08-15) `trialEndsAt` is only the MARKER
-      // that a trial exists, so an epoch date would have left the trial LIVE
-      // with a full budget — the exact opposite of what this control does.
-      // Clearing the marker is what genuinely ends a trial now.
-      updateData.trialEndsAt = null;
+      updateData.trialEndsAt = new Date(0); // expired
       updateData.plan = "FREE";
       updateData.stripeSubscriptionId = null;
     } else {

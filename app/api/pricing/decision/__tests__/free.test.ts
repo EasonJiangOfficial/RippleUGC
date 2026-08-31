@@ -94,11 +94,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 const mockCancelStripeSubscription = vi.fn();
-vi.mock("@/lib/plan", async (importOriginal) => ({
-  // Partial mock: the route also reads EFFECTIVE_PLAN_SELECT (the select that
-  // carries the trial post budget), so a total mock leaves it undefined and
-  // every case 500s.
-  ...(await importOriginal<typeof import("@/lib/plan")>()),
+vi.mock("@/lib/plan", () => ({
   cancelStripeSubscription: (...args: unknown[]) => mockCancelStripeSubscription(...args),
   isRealStripeSubscriptionId: (id: string | null | undefined) =>
     typeof id === "string" && id.startsWith("sub_"),
@@ -107,15 +103,6 @@ vi.mock("@/lib/plan", async (importOriginal) => ({
 import { POST } from "../free/route";
 
 const EXPIRED = new Date(Date.now() - 24 * 60 * 60 * 1000);
-/**
- * ⚠️ A PAST `trialEndsAt` NO LONGER ENDS A TRIAL (owner ruling, 2026-08-15):
- * it is only the MARKER that an account HAS one, and the trial ends after five
- * POSTED videos. Every fixture that means "this trial is over" therefore also
- * carries a spent budget — the rows EFFECTIVE_PLAN_SELECT returns.
- */
-const SPENT = Array.from({ length: 5 }, (_, i) => ({
-  createdAt: new Date(2026, 0, i + 1),
-}));
 
 describe("POST /api/pricing/decision/free", () => {
   beforeEach(() => {
@@ -142,7 +129,6 @@ describe("POST /api/pricing/decision/free", () => {
       plan: "PRO",
       stripeSubscriptionId: null,
       trialEndsAt: EXPIRED,
-      scheduledPosts: SPENT,
       trialDecisionMade: false,
     });
 
@@ -174,7 +160,6 @@ describe("POST /api/pricing/decision/free", () => {
       plan: "MAX",
       stripeSubscriptionId: null,
       trialEndsAt: EXPIRED,
-      scheduledPosts: SPENT,
       trialDecisionMade: false,
     });
 
@@ -198,7 +183,6 @@ describe("POST /api/pricing/decision/free", () => {
       plan: "FREE",
       stripeSubscriptionId: null,
       trialEndsAt: EXPIRED,
-      scheduledPosts: SPENT,
       trialDecisionMade: true,
     });
 
@@ -213,7 +197,6 @@ describe("POST /api/pricing/decision/free", () => {
       plan: "PRO",
       stripeSubscriptionId: "sub_paid",
       trialEndsAt: EXPIRED,
-      scheduledPosts: SPENT,
       trialDecisionMade: true,
     });
 
@@ -231,7 +214,6 @@ describe("POST /api/pricing/decision/free", () => {
       plan: "FREE",
       stripeSubscriptionId: "admin-override",
       trialEndsAt: EXPIRED,
-      scheduledPosts: SPENT,
       trialDecisionMade: true,
     });
 
@@ -260,7 +242,6 @@ describe("POST /api/pricing/decision/free", () => {
       plan: "PRO",
       stripeSubscriptionId: "sub_paid",
       trialEndsAt: EXPIRED,
-      scheduledPosts: SPENT,
       trialDecisionMade: false,
     });
 
