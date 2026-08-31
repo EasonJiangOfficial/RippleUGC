@@ -32,6 +32,7 @@ import {
 import { retryPublishTarget } from "@/lib/posts/retry-publish";
 import { isBatchEligible } from "@/lib/posting/batch-eligibility";
 import { publishBatchForPost } from "@/lib/posting/batch-publish";
+import { resolveVideoCover } from "@/lib/posts/cover";
 import {
   findStuckPublishingTargetsWithProviderId,
   recoverStuckPublishingTarget,
@@ -930,6 +931,10 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     const videoUrl = getPublicUrl(publishStoragePath);
     await log("INFO", `Video URL ready: ${videoUrl.substring(0, 150)}`);
 
+    // Creator-chosen cover, if any. `undefined` means we send no cover fields
+    // at all and the platform picks its own frame — the pre-feature default.
+    const cover = resolveVideoCover(post.video);
+
     // Build final caption = description + hashtags, with a campaign-default
     // fallback when the post's own hashtags are empty (buildFinalCaption) — so
     // hashtags publish on EVERY platform regardless of how the row was created.
@@ -973,6 +978,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
         },
         targets: post.targets.filter((t) => t.status !== "PUBLISHED"),
         videoUrl,
+        cover,
         finalCaption,
         postDescription: post.description,
         postHashtags: post.hashtags,
@@ -1171,6 +1177,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
         }
         const result = await publishForAccount(accountForPublish, {
           videoUrl,
+          cover,
           caption:
             account.platform === "YOUTUBE"
               ? buildYouTubePublishDescription(post.description)

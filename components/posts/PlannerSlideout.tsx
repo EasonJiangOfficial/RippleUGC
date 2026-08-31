@@ -25,6 +25,7 @@ import {
 } from "@/components/shadcn/select";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
+import { VideoCoverPicker } from "@/components/posts/VideoCoverPicker";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { safeJson } from "@/lib/safe-json";
 import {
@@ -2700,6 +2701,14 @@ export function PlannerSlideout({
               )}
             </div>
           </div>
+        )}
+
+        {/* Cover image — the still the platform shows before playback. Sits
+            with the video because it belongs to the video, not the post, and
+            it saves itself straight to /api/videos/[id]/cover rather than
+            riding the post PATCH. */}
+        {existingPost.video && (
+          <VideoCoverPicker videoId={existingPost.video.id} />
         )}
         {/* NOT gated on `existingPost.video` any more — that gate IS the
             owner's bug (2026-08-18: *"in the plan flow I didnt see uploading

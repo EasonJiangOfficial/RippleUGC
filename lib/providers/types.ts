@@ -91,9 +91,32 @@ export type YouTubePrivacy = "public" | "unlisted" | "private";
  */
 export type IgTrialReelType = "manual" | "performance";
 
+/**
+ * The creator's chosen cover image for the video — the still a platform shows
+ * before playback. Exactly ONE branch may be set on any media item.
+ *
+ * `undefined` (no cover) is the honest default and MUST stay the default: we
+ * then send neither `thumbnail_url` nor `thumbnail_timestamp_ms` and the
+ * platform picks its own frame, exactly as it did before this feature.
+ * Never synthesize a cover from `Video.thumbnailPath` — that column is our own
+ * in-app card image, auto-captured, and was never a creator decision.
+ */
+export type MediaCover =
+  /** Use the frame this many milliseconds into the video. Needs no storage. */
+  | { frameMs: number; imageUrl?: never }
+  /** Use this already-public image URL. */
+  | { imageUrl: string; frameMs?: never };
+
 export interface PublishOptions {
   videoUrl: string;
   caption: string;
+  /**
+   * Optional cover for the video. Honored by the POST_FOR_ME provider only —
+   * the direct paths (meta/tiktok/youtube) publish through each platform's own
+   * API, which takes a cover by a different mechanism entirely, and wiring
+   * those is a separate piece of work.
+   */
+  cover?: MediaCover;
   /**
    * Stable caller-owned id for provider-side dedupe/correlation. Publish
    * paths should pass the PostTarget id so retries reuse the same value.
