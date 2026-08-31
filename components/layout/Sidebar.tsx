@@ -147,6 +147,22 @@ const editingNavItem: CreatorNavItem = {
   icon: Film,
 };
 
+/**
+ * The teaser row every OTHER creator sees. Owner directive 2026-08-31:
+ * *"put editing in the navbar and grey it out and when someone clicks or
+ * hovers on it, it says coming soon"*. It reuses the existing `locked`
+ * affordance (greyed, lock icon, native title on hover, toast on click,
+ * sr-only reason, href neutralized to "#") rather than inventing a second
+ * disabled style — so it is announced and behaves exactly like an
+ * onboarding-locked row. NOT a plan gate: no upgrade unlocks it, which is
+ * why the copy promises a date-less "Coming soon" and nothing else.
+ */
+const editingComingSoonNavItem: CreatorNavItem = {
+  ...editingNavItem,
+  locked: true,
+  lockReason: "Coming soon",
+};
+
 // Referrals lives in the account dropdown (bottom of the sidebar), not the
 // nav list — owner directive: "move the referrals item from the nav bar into
 // this modal". Feature-flagged exactly as it was as a nav item; null when
@@ -619,7 +635,9 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     // Appended, not spliced into the module-level array: the array identity of
     // `creatorNavigation`/`creatorCoreNavigation` is compared elsewhere, and a
     // per-session item must not mutate a module-level constant.
-    ...(showEditingNav ? [editingNavItem] : []),
+    // Always present now — live for the few sessions the server says have an
+    // editor, a greyed "Coming soon" teaser for everyone else.
+    showEditingNav ? editingNavItem : editingComingSoonNavItem,
   ]
     .filter((item) => !item.proOnly || hasProAccess)
     .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps));
