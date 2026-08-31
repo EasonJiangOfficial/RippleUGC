@@ -1,6 +1,3 @@
-import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
-
-
 /**
  * Static knowledge base for the RippleUGC help bot.
  * Powered by Groq (see GROQ_CHAT_MODEL in lib/groq-models.ts). Keep under
@@ -66,7 +63,7 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 ## Plan Tiers
 
-**Free Trial** — New accounts start with ${TRIAL_FREE_POSTS} free posts on full Max access, no credit card needed. THERE IS NO TIME LIMIT: the trial is measured in videos that actually went out, not in days, and a post that failed to publish does not use one up. When the ${TRIAL_FREE_POSTS} are posted you choose to keep Max, downgrade to Pro, or drop to Free — there's no automatic charge.
+**Free Trial** — New accounts start with 7 days of full Max access, no credit card needed. When the trial ends you choose to keep Max, downgrade to Pro, or drop to Free — there's no automatic charge.
 
 **Free Plan** — Post scheduling, 3 posts/day, 1 campaign, account connections, 1 view refresh/day, basic dashboard.
 
