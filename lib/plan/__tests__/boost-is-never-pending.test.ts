@@ -163,10 +163,11 @@ describe("⛔ FREE-SLOT ACCOUNTING, WITH NO GATE IN BETWEEN", () => {
     expect(Object.keys(BOOSTED_CAMPAIGN_WHERE).sort()).toEqual(["archivedAt", "fulfilment"]);
   });
 
-  it("the FIRST instant boost takes the PRO included slot; the SECOND pays", async () => {
+  it("each instant boost SPENDS a PRO slot, and the FOURTH is refused", async () => {
+    // ⬅️ 2026-08-31: PRO includes THREE (owner: *"For Pro Yeah limited to three
+    // boosted campaigns"*) and the one after them is refused rather than sold.
     await fundCreator("u1");
-    fp.seedCampaign({ id: "c1", userId: "u1" });
-    fp.seedCampaign({ id: "c2", userId: "u1" });
+    for (const id of ["c1", "c2", "c3", "c4"]) fp.seedCampaign({ id, userId: "u1" });
 
     const start = await balanceOf("u1");
     const first = await boostCampaign({
@@ -176,30 +177,38 @@ describe("⛔ FREE-SLOT ACCOUNTING, WITH NO GATE IN BETWEEN", () => {
       now: MID_CYCLE,
     });
     const afterFirst = await balanceOf("u1");
-    const second = await boostCampaign({
+    for (const [i, id] of ["c2", "c3"].entries()) {
+      const ok = await boostCampaign({
+        userId: "u1",
+        plan: "PRO",
+        campaignId: id,
+        now: new Date(LATER.getTime() + i * 1000),
+      });
+      expect(ok, id).toMatchObject({ ok: true, withinInclusion: true });
+    }
+    const fourth = await boostCampaign({
       userId: "u1",
       plan: "PRO",
-      campaignId: "c2",
+      campaignId: "c4",
       now: LATER,
     });
 
     // ⚠️ THE REGRESSION THIS CATCHES. Under the old flow the first boost was
-    // refused, so it never consumed the slot and the second boost was ALSO
-    // free. Boosting instantly means the slot is spent immediately — if the
-    // count were still read from anything but `fulfilment`, this second boost
-    // would wrongly come out free.
+    // refused, so it never consumed the slot. Boosting instantly means the slot
+    // is spent immediately — if the count were still read from anything but
+    // `fulfilment`, the fourth would wrongly come out free.
     expect(first).toMatchObject({ ok: true, withinInclusion: true, chargedCredits: 0 });
     expect(afterFirst).toBe(start);
-    expect(second).toMatchObject({ ok: true, withinInclusion: false });
-    expect(second.ok && second.chargedCredits).toBeGreaterThan(0);
-    expect(await balanceOf("u1")).toBeLessThan(afterFirst!);
+    expect(fourth).toMatchObject({ ok: false, reason: "PLAN_BOOST_CAP" });
+    // Nothing was ever charged: boosting does not touch credits any more.
+    expect(await balanceOf("u1")).toBe(start);
 
     // Earliest `boostedAt` wins the free slot, and c1 boosted first.
     expect(fp.campaigns.get("c1")!.boostedAt).toEqual(MID_CYCLE);
-    expect(fp.campaigns.get("c2")!.boostedAt).toEqual(LATER);
+    expect(fp.campaigns.get("c4")!.boostedAt).toBeNull();
     expect(
       await fp.client.campaign.count({ where: { userId: "u1", ...BOOSTED_CAMPAIGN_WHERE } }),
-    ).toBe(2);
+    ).toBe(3);
   });
 });
 

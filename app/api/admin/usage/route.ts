@@ -177,7 +177,14 @@ async function fetchBoostedCampaignCost(): Promise<BoostedCampaignRollup> {
             overEntitled: row._count._all > 0,
           };
       boostedCampaigns += row._count._all;
-      entitledCampaigns += usage.entitledCount;
+      // ⛳ CLAMPED TO WHAT THEY ACTUALLY RUN, and that is the ONLY reason this
+      // total is still a number. MAX's inclusion is `Infinity` since
+      // 2026-08-31, so summing the raw entitlement makes this roll-up
+      // `Infinity` — which `JSON.stringify` ships as `null` and the Stats tab
+      // renders as blank. This column counts CAMPAIGNS COVERED, not allowance,
+      // which is also the only reading that stays comparable with
+      // `boostedCampaigns` and `overageCampaigns` beside it.
+      entitledCampaigns += Math.min(usage.entitledCount, row._count._all);
       overageCampaigns += usage.overageCount;
       if (usage.overEntitled) creatorsOverEntitled += 1;
     }

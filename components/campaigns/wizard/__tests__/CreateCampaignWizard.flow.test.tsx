@@ -511,7 +511,7 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
     expect(screen.getByRole("button", { name: /continue/i })).toBeEnabled();
   });
 
-  it("the boosted price shown is read from the rate constants, not a hardcoded literal", async () => {
+  it("the boosted price shown is read from the rate constants, and the monthly EXTRA is no longer sold", async () => {
     installFetch("PRO");
     render(<CreateCampaignWizardPage />);
     await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
@@ -521,12 +521,31 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
     // lib/plan/boosted-campaigns.ts + lib/plan/max-benefits.ts) — if the rate
     // table ever changes, this test must change with it, not silently pass a
     // number that drifted from what actually gets charged.
-    expect(price.textContent).toContain(String(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH));
-    expect(price.textContent).toContain(
-      `$${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH.toFixed(2)}`,
-    );
     expect(price.textContent).toContain(String(PREMIUM_POST_CREDITS));
     expect(price.textContent).toContain(`$${PREMIUM_POST_CREDITS.toFixed(2)}`);
+
+    // ⬅️ INVERTED 2026-08-31. These two lines used to assert the OPPOSITE —
+    // that the card CONTAINED `BOOSTED_CAMPAIGN_CREDITS_PER_MONTH` (the
+    // "Extra: 30 credits a month per UGC Deal" chip). Owner, verbatim: *"For
+    // Pro Yeah limited to three boosted campaigns. Once they meet the three,
+    // then obviously make them upgrade to max, which is unlimited boosted
+    // campaigns."* Past the inclusion nothing is for sale — `boostCampaign`
+    // refuses with `PLAN_BOOST_CAP` — so a chip quoting a monthly extra would
+    // advertise a purchase the server rejects. The constant is still imported
+    // and asserted here, just from the other side: the price that must NOT
+    // appear is read from the rate table too, so a rate change cannot make
+    // this guard silently vacuous.
+    expect(price.textContent).not.toContain(
+      `$${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH.toFixed(2)}`,
+    );
+    expect(price.textContent).not.toMatch(
+      new RegExp(`${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits`),
+    );
+
+    // What the card says INSTEAD: the live inclusion, three on PRO.
+    expect((await screen.findByTestId("boosted-included-count")).textContent).toMatch(
+      /left of\s*3\s*included/i,
+    );
   });
 
   it("a plan that cannot boost (LITE) shows why, and Boosted stays unselectable", async () => {

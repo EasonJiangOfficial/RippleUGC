@@ -74,6 +74,9 @@ const REFUSAL_STATUS: Record<BoostRefusalReason, number> = {
   // PLAN_NOT_ELIGIBLE, not 402: a trial account cannot top up its way past
   // the cap, only upgrade past being trial-funded at all.
   TRIAL_BOOST_CAP: 403,
+  // Same bucket, same reason: a PRO creator at their included three cannot buy
+  // their way past it — only MAX lifts it. 403, never 402.
+  PLAN_BOOST_CAP: 403,
   // ⛔ `PARTNER_CALL_REQUIRED: 403` WAS HERE, REMOVED 2026-08-31 with the
   // refusal itself (owner: *"that shoudlnt be a thing"*). Boosting is never
   // refused for a missing partner call.
@@ -110,6 +113,10 @@ const REFUSAL_IS_UPGRADEABLE: Record<BoostRefusalReason, boolean> = {
   ACCOUNT_FROZEN: false,
   BILLING_UNAVAILABLE: false,
   TRIAL_BOOST_CAP: true,
+  // The whole point of the refusal (owner, 2026-08-31: *"make them upgrade to
+  // max"*). Without this the creator reads "you are at your limit" with
+  // nothing to press.
+  PLAN_BOOST_CAP: true,
 };
 
 export async function GET(_req: Request, { params }: Params) {

@@ -53,8 +53,8 @@ function preview(over: Partial<BoostPreviewWire> = {}): BoostPreviewWire {
     boosted: false,
     boostedAt: null,
     activeCount: 0,
-    entitledCount: 1,
-    remainingIncluded: 1,
+    entitledCount: 3,
+    remainingIncluded: 3,
     chargeCredits: 0,
     recurringCredits: 0,
     cycleKey: "2026-07-15",
@@ -144,58 +144,92 @@ afterEach(() => {
 
 describe("what the creator is told before they confirm", () => {
   it("says the boost is INCLUDED while the plan has room, and how much is left", async () => {
-    await mountWith(preview({ chargeCredits: 0, remainingIncluded: 1, entitledCount: 1 }));
+    await mountWith(preview({ remainingIncluded: 2, entitledCount: 3 }));
 
     const quote = await screen.findByTestId("boost-quote");
     expect(quote.textContent).toMatch(/included/i);
+    expect(quote.textContent).toContain("2 of 3");
     expect(screen.getByRole("button", { name: /included/i })).toBeTruthy();
   });
 
-  it("⛔ says the PRICE and that it RECURS once the inclusion is used", async () => {
+  it("⛔ AT THE CAP IT NAMES MAX, NOT A PRICE (owner, 2026-08-31)", async () => {
+    // ⬅️ INVERTED. This test used to assert the panel quoted "50 credits now
+    // and 50 every month". Owner, verbatim: *"For Pro Yeah limited to three
+    // boosted campaigns. Once they meet the three, then obviously make them
+    // upgrade to max, which is unlimited boosted campaigns."* So a creator at
+    // three is told to upgrade, and there is no price on this screen at all.
     await mountWith(
       preview({
-        activeCount: 1,
-        chargeCredits: 50,
-        recurringCredits: 50,
+        activeCount: 3,
+        entitledCount: 3,
         remainingIncluded: 0,
+        blockedReason: "PLAN_BOOST_CAP",
       }),
     );
 
-    const quote = await screen.findByTestId("boost-quote");
-    expect(quote.textContent).toContain("50");
-    expect(quote.textContent).toMatch(/every month/i);
-    // ...and WHEN the next one falls due, from the server's date, not a guess.
-    expect(quote.textContent).toMatch(/Aug 15, 2026/);
+    const cap = await screen.findByTestId("boost-plan-cap");
+    expect(cap.textContent).toContain("3");
+    expect(cap.textContent).toMatch(/upgrade to max/i);
+    expect(cap.textContent).not.toMatch(/credit/i);
+    // …and a real link, not a sentence naming a plan with nothing to press.
+    expect(screen.getByTestId("boost-plan-cap-upgrade")).toBeTruthy();
+    // The paid-boost offer is NOT rendered beside it.
+    expect(screen.queryByTestId("boost-quote")).toBeNull();
   });
 
   it("shows how much of the inclusion is used", async () => {
-    await mountWith(preview({ activeCount: 3, entitledCount: 3, chargeCredits: 50 }));
+    await mountWith(preview({ activeCount: 3, entitledCount: 3, remainingIncluded: 0 }));
 
-    await screen.findByTestId("boost-quote");
-    expect(screen.getByText("Included used")).toBeTruthy();
-    expect(screen.getByText("3 of 3")).toBeTruthy();
+    expect(await screen.findByText("Included used")).toBeTruthy();
+    expect(screen.getByTestId("boost-included-used").textContent).toBe("3 of 3");
+  });
+
+  it("⛔ ON MAX IT READS \"Unlimited\" — never \"3 of Infinity\", never \"3 of null\"", async () => {
+    // `Infinity` does not survive JSON: the server maps it to `null` and this
+    // panel must read `null` as UNLIMITED rather than as zero or unknown.
+    await mountWith(
+      preview({ activeCount: 3, entitledCount: null, remainingIncluded: null }),
+    );
+
+    expect(await screen.findByText("Included used")).toBeTruthy();
+    const stat = screen.getByTestId("boost-included-used");
+    expect(stat.textContent).toBe("Unlimited");
+    expect(stat.textContent).not.toContain("Infinity");
+    expect(stat.textContent).not.toContain("null");
+    expect(stat.textContent).not.toContain("0");
+    const quote = screen.getByTestId("boost-quote");
+    expect(quote.textContent).toMatch(/unlimited boosted UGC Deals/i);
   });
 });
 
-describe("⛔ A PAID BOOST IS TWO-STEP — one stray tap is not 50 credits", () => {
-  it("the first press only reveals the confirmation; it does NOT charge", async () => {
-    await mountWith(preview({ activeCount: 1, chargeCredits: 50, recurringCredits: 50 }));
+describe("⛳ BOOSTING IS TWO-STEP — one stray tap is not an irreversible flip", () => {
+  // ⬅️ RE-POINTED 2026-08-31. This block was headed "A PAID BOOST IS TWO-STEP
+  // — one stray tap is not 50 credits". Nothing is charged any more (owner:
+  // past the included three the answer is Max, not a price), so the reason for
+  // the friction moved rather than left: boosting is ONE-WAY for a creator
+  // (owner, 2026-08-26), and an irreversible flip is precisely what must not
+  // happen on a single tap. The step itself is still pinned here.
+  it("the first press only reveals the confirmation; it does NOT write", async () => {
+    await mountWith(preview({ activeCount: 1 }));
 
-    fireEvent.click(await screen.findByRole("button", { name: /Boost this campaign/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Boost this UGC Deal: included/i }));
 
     const confirm = await screen.findByTestId("boost-confirm-copy");
-    expect(confirm.textContent).toMatch(/every month until you turn/i);
+    expect(confirm.textContent).toMatch(/nothing is charged/i);
     // Asserted by the ABSENCE of a write, not by the presence of copy.
     expect(fetchMock.mock.calls.filter((c) => c[1]?.method === "POST")).toHaveLength(0);
   });
 
-  it("the confirmation says the month is not refunded if they turn it off later", async () => {
-    await mountWith(preview({ activeCount: 1, chargeCredits: 50, recurringCredits: 50 }));
+  it("the confirmation says plainly that nothing is charged", async () => {
+    // ⬅️ REPLACES "says the month is not refunded if they turn it off later".
+    // A creator cannot turn it off at all, and no month was paid for.
+    await mountWith(preview({ activeCount: 1 }));
 
-    fireEvent.click(await screen.findByRole("button", { name: /Boost this campaign/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Boost this UGC Deal: included/i }));
 
     const confirm = await screen.findByTestId("boost-confirm-copy");
-    expect(confirm.textContent).toMatch(/does not refund/i);
+    expect(confirm.textContent).toMatch(/nothing is charged/i);
+    expect(confirm.textContent).not.toMatch(/\d+ credits/i);
   });
 
   // ⛳⛳ THE IRREVERSIBILITY LINE IS NEVER BEHIND A HOVER *BEFORE* THE ACT.
@@ -205,33 +239,36 @@ describe("⛔ A PAID BOOST IS TWO-STEP — one stray tap is not 50 credits", () 
   // creator can still decline. A consequence a creator may need BEFORE they
   // act is not a tooltip.
   it("the confirmation says, on screen, that boosting cannot be reversed", async () => {
-    await mountWith(preview({ activeCount: 1, chargeCredits: 50, recurringCredits: 50 }));
+    await mountWith(preview({ activeCount: 1 }));
 
-    fireEvent.click(await screen.findByRole("button", { name: /Boost this campaign/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Boost this UGC Deal: included/i }));
 
     const confirm = await screen.findByTestId("boost-confirm-copy");
     expect(confirm.textContent).toMatch(/cannot be switched back to normal/i);
   });
 
   it("confirming POSTs", async () => {
-    await mountWith(preview({ activeCount: 1, chargeCredits: 50, recurringCredits: 50 }));
+    await mountWith(preview({ activeCount: 1 }));
 
-    fireEvent.click(await screen.findByRole("button", { name: /Boost this campaign/i }));
-    fireEvent.click(await screen.findByRole("button", { name: /Charge 50 credits/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Boost this UGC Deal: included/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Boost this UGC Deal$/ }));
 
     await waitFor(() =>
       expect(fetchMock.mock.calls.filter((c) => c[1]?.method === "POST")).toHaveLength(1),
     );
   });
 
-  it("a FREE boost is one-step — the friction is attached to the CHARGE, not the feature", async () => {
-    await mountWith(preview({ chargeCredits: 0, remainingIncluded: 1 }));
+  it("⛔ AN INCLUDED BOOST IS TWO-STEP TOO — the friction follows the ONE-WAY flip", async () => {
+    // ⬅️ INVERTED 2026-08-31. This test used to assert a free boost was
+    // ONE-step ("the friction is attached to the CHARGE, not the feature").
+    // There is no charge left to attach it to, and the consequence that
+    // remains is worse than a price: the creator cannot undo it.
+    await mountWith(preview({ remainingIncluded: 3 }));
 
-    fireEvent.click(await screen.findByRole("button", { name: /Boost this campaign/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Boost this UGC Deal: included/i }));
 
-    await waitFor(() =>
-      expect(fetchMock.mock.calls.filter((c) => c[1]?.method === "POST")).toHaveLength(1),
-    );
+    expect(await screen.findByTestId("boost-confirm-copy")).toBeTruthy();
+    expect(fetchMock.mock.calls.filter((c) => c[1]?.method === "POST")).toHaveLength(0);
   });
 });
 
@@ -362,7 +399,7 @@ describe("the booking calendar is always reachable", () => {
     expect(screen.queryByTestId("boost-benefits")).toBeNull();
     expect(screen.queryByTestId("boost-quote")).toBeNull();
     expect(screen.queryByTestId("boost-partner-call")).toBeNull();
-    expect(screen.queryByRole("button", { name: /Boost this campaign/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Boost this UGC Deal: included/i })).toBeNull();
     expect(screen.queryByText(/warm/i)).toBeNull();
   });
 });
@@ -372,8 +409,11 @@ describe("⛔ the silences", () => {
     await mountWith(preview({ eligible: false, blockedReason: "PLAN_NOT_ELIGIBLE" }));
 
     const copy = await screen.findByTestId("boost-ineligible");
-    expect(copy.textContent).toMatch(/Pro includes one/i);
-    expect(screen.queryByRole("button", { name: /Boost this campaign/i })).toBeNull();
+    // ⬅️ 2026-08-31: "Pro includes one boosted campaign and Max includes three"
+    // became "Pro includes three boosted UGC Deals and Max includes unlimited".
+    expect(copy.textContent).toMatch(/Pro\s+includes three/i);
+    expect(copy.textContent).toMatch(/Max includes unlimited/i);
+    expect(screen.queryByRole("button", { name: /Boost this UGC Deal: included/i })).toBeNull();
   });
 
   it("renders NOTHING when the fulfilment migration is not deployed", async () => {
@@ -393,21 +433,20 @@ describe("⛔ the silences", () => {
     expect(await screen.findByTestId("boost-offer-open")).toBeTruthy();
   });
 
-  it("a SHORT balance disables the button and says how many credits are missing", async () => {
+  it("⛔ AN EMPTY BALANCE NEVER BLOCKS AN INCLUDED BOOST (owner, 2026-08-31)", async () => {
+    // ⬅️ INVERTED. This used to assert a short balance disabled the button and
+    // named the missing credits. Boosting does not touch credits any more —
+    // the included ones are free and the one past them is refused with an
+    // upgrade, not a price — so a top-up prompt here would sell a creator
+    // something that cannot unblock them.
     await mountWith(
-      preview({
-        activeCount: 1,
-        chargeCredits: 50,
-        recurringCredits: 50,
-        balanceCredits: 10,
-        shortfallCredits: 40,
-      }),
+      preview({ activeCount: 1, balanceCredits: 0, shortfallCredits: 0 }),
     );
 
-    const short = await screen.findByTestId("boost-shortfall");
-    expect(short.textContent).toContain("40");
-    const button = screen.getByRole("button", { name: /Boost this campaign/i });
-    expect((button as HTMLButtonElement).disabled).toBe(true);
+    await screen.findByTestId("boost-quote");
+    expect(screen.queryByTestId("boost-shortfall")).toBeNull();
+    const button = screen.getByRole("button", { name: /Boost this UGC Deal: included/i });
+    expect((button as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("a NORMAL deal says nothing about boosting, even after the offer is opened", async () => {
@@ -443,7 +482,7 @@ describe("⛔ the silences", () => {
     expect(screen.queryByTestId("boost-partner-call")).toBeNull();
     // ⛳ AND THE BOOST IS AVAILABLE RIGHT THERE. Under the old gate this
     // button was replaced by the booking CTA.
-    expect(screen.getByRole("button", { name: /Boost this campaign/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Boost this UGC Deal: included/i })).toBeTruthy();
   });
 
   it("a BOOSTED deal shows the booking CTA and no second boost button", async () => {
@@ -477,7 +516,7 @@ describe("⛔ the silences", () => {
     // proves it is present in every state where the CTA is not.
     expect(screen.queryByTestId("boost-booking-link")).toBeNull();
     // Already boosted, so nothing here offers to buy it again.
-    expect(screen.queryByRole("button", { name: /Boost this campaign/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Boost this UGC Deal: included/i })).toBeNull();
     expect(screen.queryByTestId("boost-offer-open")).toBeNull();
   });
 
@@ -502,28 +541,32 @@ describe("⛔ the silences", () => {
     );
   });
 
-  it("a server refusal is surfaced with the top-up number, not swallowed", async () => {
+  it("a server refusal is surfaced, not swallowed", async () => {
+    // The refusal a creator can actually hit now is the plan cap, raced: the
+    // preview said there was room and the server, re-reading live state,
+    // disagreed. Its message is the server's own sentence, shown verbatim.
     fetchMock.mockImplementation(async (_url: string, init?: { method?: string }) => {
       if (!init?.method || init.method === "GET") {
-        return {
-          ok: true,
-          json: async () => preview({ activeCount: 1, chargeCredits: 50, recurringCredits: 50 }),
-        };
+        return { ok: true, json: async () => preview({ activeCount: 1 }) };
       }
       return {
         ok: false,
-        json: async () => ({ error: "insufficient credits", shortfallCredits: 40 }),
+        json: async () => ({
+          error:
+            "Your plan includes 3 boosted UGC Deals and you are using all of them. Upgrade to Max for unlimited boosted UGC Deals.",
+          reason: "PLAN_BOOST_CAP",
+          upgradeRequired: true,
+        }),
       };
     });
     render(<BoostCampaignPanel campaignId="c1" />);
     await openBoostOffer();
 
-    fireEvent.click(await screen.findByRole("button", { name: /Boost this campaign/i }));
-    fireEvent.click(await screen.findByRole("button", { name: /Charge 50 credits/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Boost this UGC Deal: included/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Boost this UGC Deal$/ }));
 
     const err = await screen.findByTestId("boost-error");
-    expect(err.textContent).toContain("insufficient credits");
-    expect(err.textContent).toContain("40");
+    expect(err.textContent).toMatch(/upgrade to max/i);
   });
 });
 

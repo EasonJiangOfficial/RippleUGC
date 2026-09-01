@@ -178,7 +178,9 @@ describe("LITE IS limited by the OLD plan-quota path (spec Q8)", () => {
     expect(INCLUDED_BOOSTED_CAMPAIGNS.LITE).toBe(0);
     // …and not even a purchased add-on could grant one.
     expect(boostedCampaignEntitlement("LITE", 5)).toBe(0);
-    expect(boostedCampaignEntitlement("PRO", 5)).toBe(6);
+    // PRO's inclusion moved 1 → 3 on 2026-08-31 (owner: *"For Pro Yeah limited
+    // to three boosted campaigns"*), so 3 + 5 add-ons.
+    expect(boostedCampaignEntitlement("PRO", 5)).toBe(8);
   });
 
   /*

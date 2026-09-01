@@ -30,6 +30,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, cleanup } from "@testing-library/react";
 
 import { PLAN_UPGRADE_ACTION } from "@/lib/plan/refusal-action";
+import { planBoostCapMessage } from "@/lib/plan/boosted-campaigns";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
@@ -99,9 +100,10 @@ interface PickerCampaign {
 }
 
 function mountPicker(
-  entitledCount: number,
+  /** ⛔ `null` is UNLIMITED (Max since 2026-08-31), never zero. */
+  entitledCount: number | null,
   campaigns: PickerCampaign[],
-  eligible = entitledCount > 0,
+  eligible = entitledCount === null || entitledCount > 0,
 ) {
   vi.stubGlobal(
     "fetch",
@@ -137,8 +139,17 @@ describe("the wizard's boosted option", () => {
 describe("the campaign's boost panel", () => {
   it("PLAN_NOT_ELIGIBLE carries the way out", async () => {
     mountPanel(preview({ eligible: false, blockedReason: "PLAN_NOT_ELIGIBLE" }));
+    // ⬅️ CHANGED 2026-08-31. This asserted /Pro includes one/i. Owner,
+    // verbatim: *"For Pro Yeah limited to three boosted campaigns. Once they
+    // meet the three, then obviously make them upgrade to max, which is
+    // unlimited boosted campaigns."* The refusal now has to name BOTH new
+    // numbers, because the ladder it points at is the whole reason the
+    // refusal exists.
     expect((await screen.findByTestId("boost-ineligible")).textContent).toMatch(
-      /Pro includes one/i,
+      /Pro includes three/i,
+    );
+    expect((await screen.findByTestId("boost-ineligible")).textContent).toMatch(
+      /Max includes unlimited/i,
     );
     await expectUpgradeLink("boost-ineligible-upgrade");
   });
@@ -158,14 +169,59 @@ describe("the boosted picker — a full page reached only from a notification", 
     );
   });
 
-  it("a SPENT inclusion is not an upsell, but it still gets a way out", async () => {
-    mountPicker(1, [{ id: "a", name: "a", color: null, boosted: true }]);
+  it("a SPENT inclusion IS an upgrade prompt now — Max is the only way past three", async () => {
+    // ⬅️ INVERTED 2026-08-31, and it is the owner's ruling that inverted it.
+    // Verbatim: *"For Pro Yeah limited to three boosted campaigns. Once they
+    // meet the three, then obviously make them upgrade to max, which is
+    // unlimited boosted campaigns."*
+    //
+    // This test used to assert the OPPOSITE — `queryByTestId("picker-upgrade")`
+    // had to be `null`, on the reasoning that "selling a plan to a PRO creator
+    // who simply used their inclusion is a lie about what would change; the
+    // exit is navigation, not checkout." That reasoning was correct while an
+    // extra boosted deal could be BOUGHT with credits from the deal's own page:
+    // upgrading changed nothing the creator could not already do. It stopped
+    // being correct the moment the extra stopped being for sale. There is now
+    // exactly one thing that changes a spent PRO inclusion, and it is Max — so
+    // withholding the link would be the dead end this whole file exists to
+    // delete.
+    mountPicker(3, [
+      { id: "a", name: "a", color: null, boosted: true },
+      { id: "b", name: "b", color: null, boosted: true },
+      { id: "c", name: "c", color: null, boosted: true },
+    ]);
     expect((await screen.findByTestId("picker-back")).getAttribute("href")).toBe(
       "/campaigns",
     );
-    // Selling a plan to a PRO creator who simply used their inclusion is a lie
-    // about what would change; the exit is navigation, not checkout.
-    expect(screen.queryByTestId("picker-upgrade")).toBeNull();
+    // The SHARED sentence, not a hand-typed one: the same string the server
+    // refuses a POST with, so the screen and the 400 cannot drift.
+    expect((await screen.findByTestId("picker-inclusion-spent")).textContent).toContain(
+      planBoostCapMessage(3),
+    );
+    // ⛔ And no price anywhere near it — there is nothing beyond the
+    // inclusion to buy, so a credit figure here would advertise a purchase
+    // the server refuses.
+    expect(
+      (await screen.findByTestId("picker-inclusion-spent")).textContent,
+    ).not.toMatch(/credits/i);
+    await expectUpgradeLink("picker-upgrade");
+  });
+
+  it("MAX (entitledCount null on the wire) is unlimited, and can never reach the spent dead end", async () => {
+    // The other half of the same ruling, and the `?? 0` trap it created:
+    // `JSON.stringify(Infinity)` is `null`, so a client reading this wire as
+    // zero would show a MAX subscriber a "you have none" dead end. Three
+    // already-boosted deals is exactly the fixture that would trip it.
+    mountPicker(null, [
+      { id: "a", name: "a", color: null, boosted: true },
+      { id: "b", name: "b", color: null, boosted: true },
+      { id: "c", name: "c", color: null, boosted: true },
+    ]);
+    expect(
+      await screen.findByRole("heading", { name: /unlimited free boosted UGC Deals/i }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("picker-inclusion-spent")).toBeNull();
+    expect(screen.queryByTestId("picker-ineligible")).toBeNull();
   });
 
   it("the environment-switched-off branch is also not a dead end", async () => {

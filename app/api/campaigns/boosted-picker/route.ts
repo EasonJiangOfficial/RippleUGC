@@ -68,8 +68,9 @@ import {
 } from "@/lib/plan/boosted-campaign-billing";
 import {
   boostedCampaignEntitlement,
-  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   BOOSTED_CAMPAIGN_WHERE,
+  includedCountForWire,
+  planBoostCapMessage,
 } from "@/lib/plan/boosted-campaigns";
 
 export async function GET() {
@@ -100,7 +101,10 @@ export async function GET() {
     return NextResponse.json({
       available: true,
       eligible: entitledCount > 0,
-      entitledCount,
+      // ⛳ Infinity → null, EXPLICITLY. MAX includes unlimited boosted deals
+      // since 2026-08-31 and `Infinity` does not survive JSON. See
+      // BoostPreview.entitledCount for why `?? 0` on the far side is banned.
+      entitledCount: includedCountForWire(entitledCount),
       usedIncluded,
       campaigns: campaigns.map((c) => ({
         id: c.id,
@@ -183,14 +187,16 @@ export async function POST(req: NextRequest) {
           entitledCount === 0
             ? "Your plan doesn't include any free boosted campaigns."
             : remainingIncluded === 0
-              ? `You've already used all ${entitledCount} of your plan's included boosted ` +
-                `campaign${entitledCount === 1 ? "" : "s"}. Boosting another costs ` +
-                `${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits a month — do that from that ` +
-                `campaign's own page.`
+              ? // ⛔ THIS USED TO NAME A PRICE ("Boosting another costs 30
+                // credits a month — do that from that campaign's own page").
+                // There is no "another" to buy since 2026-08-31: past the
+                // inclusion the answer is Max. One shared sentence, so this
+                // route and the deal page cannot say two different things.
+                planBoostCapMessage(entitledCount)
               : `You can pick at most ${remainingIncluded} more included boosted ` +
                 `campaign${remainingIncluded === 1 ? "" : "s"}. You selected ${ids.length}.`,
-        entitledCount,
-        remainingIncluded,
+        entitledCount: includedCountForWire(entitledCount),
+        remainingIncluded: includedCountForWire(remainingIncluded),
       },
       { status: 400 },
     );
@@ -211,5 +217,12 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  return NextResponse.json({ ok: true, entitledCount, results });
+  // Mapped, like every other boundary in this file: `JSON.stringify(Infinity)`
+  // happens to be `null` anyway, but relying on the accident is how the next
+  // field added here ships raw.
+  return NextResponse.json({
+    ok: true,
+    entitledCount: includedCountForWire(entitledCount),
+    results,
+  });
 }

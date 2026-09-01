@@ -64,7 +64,7 @@ function renderReview(
 }
 
 describe("StepReview · a boosted UGC Deal is priced where it is confirmed", () => {
-  it("shows both charges, read from the rate constants, next to the pending note", async () => {
+  it("shows the ONE charge that survives, read from the rate constants, next to the pending note", async () => {
     renderReview("BOOSTED");
 
     // The pending note STAYS: nothing has been charged at this point.
@@ -73,12 +73,40 @@ describe("StepReview · a boosted UGC Deal is priced where it is confirmed", () 
     const price = await screen.findByTestId("boosted-price");
     // Asserted against the CONSTANTS, never a literal — if the rate table
     // moves, this test moves with it instead of passing a drifted number.
-    expect(price.textContent).toContain(String(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH));
-    expect(price.textContent).toContain(
-      `$${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH.toFixed(2)}`,
-    );
     expect(price.textContent).toContain(String(PREMIUM_POST_CREDITS));
     expect(price.textContent).toContain(`$${PREMIUM_POST_CREDITS.toFixed(2)}`);
+
+    // ⬅️ INVERTED 2026-08-31 — the title said "both charges" and this block
+    // asserted `BOOSTED_CAMPAIGN_CREDITS_PER_MONTH` was ON the card. Owner,
+    // verbatim: *"For Pro Yeah limited to three boosted campaigns. Once they
+    // meet the three, then obviously make them upgrade to max, which is
+    // unlimited boosted campaigns."* There is no extra boosted deal to buy
+    // any more, so the monthly figure must not be quoted on the last screen
+    // before the deal is created. Still read from the rate table, so a price
+    // change cannot leave this guard checking a stale number.
+    expect(price.textContent).not.toContain(
+      `$${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH.toFixed(2)}`,
+    );
+    expect(price.textContent).not.toMatch(
+      new RegExp(`${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits`),
+    );
+
+    // What replaces it: the live inclusion. PRO is three since the ruling.
+    expect((await screen.findByTestId("boosted-included-count")).textContent).toMatch(
+      /left of\s*3\s*included/i,
+    );
+  });
+
+  it("MAX reads 'Unlimited included' — the inclusion has no denominator to count against", async () => {
+    // Owner, 2026-08-31: *"upgrade to max, which is unlimited boosted
+    // campaigns"*. MAX's inclusion is `Infinity`, so "N left of Infinity" is
+    // not a sentence — `formatIncludedCount`/`isUnlimitedIncluded` say it in
+    // words instead. New assertion, added with the ruling.
+    renderReview("BOOSTED", { metered: true, plan: "MAX" });
+
+    expect((await screen.findByTestId("boosted-included-count")).textContent).toMatch(
+      /unlimited included/i,
+    );
   });
 
   it("says WHEN the monthly charge falls due, and does not claim money has moved", async () => {

@@ -253,17 +253,23 @@ describe("the Q16 constraint, RE-RUN with a credit finally worth something", () 
     expect(editorCostDollars(CREDITS_PER_MONTH.MAX)).toBe(166.25);
   });
 
-  it("⛳ THE FLOOR THE LADDER WAS BUILT FOR: $45 (30%) on PRO and $108 (31%) on MAX", () => {
+  it("⛔ THE FLOOR WENT NEGATIVE ON PRO AND UNBOUNDED ON MAX (owner, 2026-08-31)", () => {
     // ⬅️ ADDED 2026-08-08. Q16's constraint was "rate < plan price ÷ max edits",
     // which only bounded the LOSS. The owner's ladder set a TARGET instead, and
     // this is it — computed from the real plan prices and the real bundled-campaign
     // cost rather than asserted as prose.
     //
     // ⚠️ THE BUNDLED BOOSTED CAMPAIGNS ARE SUBTRACTED FIRST, and that ordering is
-    // the arithmetic rather than presentation: PRO includes 1 and MAX includes 3
-    // (lib/plan/boosted-campaigns.ts), at $25/month of partner cost EACH, carried
-    // whether or not the customer spends a single credit. Leaving them out would
-    // overstate PRO's floor by 17 points.
+    // the arithmetic rather than presentation: at $25/month of partner cost EACH,
+    // carried whether or not the customer spends a single credit.
+    //
+    // ⛔⛔ 2026-08-31 — PRO now includes THREE and MAX includes UNLIMITED (owner:
+    // *"For Pro Yeah limited to three boosted campaigns. Once they meet the
+    // three, then obviously make them upgrade to max, which is unlimited boosted
+    // campaigns."*). The worst case therefore went from a +30% floor on PRO to a
+    // NEGATIVE one, and MAX has no floor at all. This test used to assert
+    // "$45 (30%) on PRO and $108 (31%) on MAX"; the numbers below are what the
+    // owner's ruling actually costs, recorded rather than softened.
     //
     // This is the WORST case (every credit on editing). Realistic usage is a mix,
     // which the owner modelled at ~46% and ~45%.
@@ -275,12 +281,13 @@ describe("the Q16 constraint, RE-RUN with a credit finally worth something", () 
       MONTHLY_LIST_PRICE.pro - bundledCost("pro") - editorCostDollars(CREDITS_PER_MONTH.PRO);
     const maxMargin =
       MONTHLY_LIST_PRICE.max - bundledCost("max") - editorCostDollars(CREDITS_PER_MONTH.MAX);
-    expect(bundledCost("pro")).toBe(25);
-    expect(bundledCost("max")).toBe(75);
-    expect(proMargin).toBe(45.25);
-    expect(maxMargin).toBe(107.75);
-    expect(Math.round((proMargin / MONTHLY_LIST_PRICE.pro) * 100)).toBe(30);
-    expect(Math.round((maxMargin / MONTHLY_LIST_PRICE.max) * 100)).toBe(31);
+    expect(bundledCost("pro")).toBe(75);
+    expect(bundledCost("max")).toBe(Infinity);
+    expect(proMargin).toBe(-4.75);
+    expect(Math.round((proMargin / MONTHLY_LIST_PRICE.pro) * 100)).toBe(-3);
+    // Nothing in the repo bounds MAX's boosted count, so its worst case is not
+    // a small number — it is no number.
+    expect(maxMargin).toBe(-Infinity);
   });
 
   it("📌 HISTORY: v2's UNTAKEN LEVER — a 3-credit flat premium post would have lifted PRO's floor to ~36%", () => {

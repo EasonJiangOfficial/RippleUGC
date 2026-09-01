@@ -32,9 +32,10 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { PARTNER_CALL_SURFACE_PATH } from "@/lib/creator/partner-call";
 import { PLAN_UPGRADE_ACTION } from "@/lib/plan/refusal-action";
 import {
-  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   BOOSTED_BENEFIT_HEADLINE,
   BOOSTED_BENEFIT_POINTS,
+  isUnlimitedIncluded,
+  planBoostCapMessage,
 } from "@/lib/plan/boosted-campaigns";
 
 /**
@@ -96,7 +97,8 @@ interface PickerCampaign {
 interface PickerData {
   available: boolean;
   eligible: boolean;
-  entitledCount: number;
+  /** ⛔ `null` is UNLIMITED (Max), never zero — see BoostPreview.entitledCount. */
+  entitledCount: number | null;
   campaigns: PickerCampaign[];
 }
 
@@ -132,7 +134,16 @@ export default function BoostedSlotPickerPage() {
     void load();
   }, [load]);
 
-  const totalIncluded = data?.entitledCount ?? 0;
+  // ⛔ NOT `data?.entitledCount ?? 0`. `null` on this wire means UNLIMITED
+  // (Max, since 2026-08-31), and `?? 0` would tell a Max subscriber their plan
+  // includes nothing — the exact inversion `includedCountForWire` exists to
+  // prevent. Absent DATA is 0; a null COUNT is Infinity.
+  const totalIncluded = !data
+    ? 0
+    : isUnlimitedIncluded(data.entitledCount)
+      ? Infinity
+      : (data.entitledCount ?? 0);
+  const unlimited = totalIncluded === Infinity;
   const normalCampaigns = (data?.campaigns ?? []).filter((c) => !c.boosted);
   const alreadyBoosted = (data?.campaigns ?? []).filter((c) => c.boosted);
   // ⛔ REGRESSION (the 150-credit bug): this used to be `data?.entitledCount`
@@ -273,8 +284,7 @@ export default function BoostedSlotPickerPage() {
     return (
       <DeadEnd upgrade testId="picker-ineligible">
         Your plan doesn&apos;t include any free boosted UGC Deals. Upgrade to
-        Pro or Max to get one included, or boost a UGC Deal for{" "}
-        {BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits a month from its own page.
+        Pro for three, or to Max for unlimited.
       </DeadEnd>
     );
   }
@@ -295,12 +305,13 @@ export default function BoostedSlotPickerPage() {
     // this. Make the space explicit rather than reflowing the lines to hide it;
     // a later `prettier --write` would silently re-break an implicit one.
     return (
-      <DeadEnd testId="picker-inclusion-spent">
-        You&apos;ve already used all {totalIncluded}{" "}
-        of your plan&apos;s included boosted{" "}
-        {totalIncluded === 1 ? "UGC Deal" : "UGC Deals"}. Boost another for{" "}
-        {BOOSTED_CAMPAIGN_CREDITS_PER_MONTH}{" "}
-        credits a month from that UGC Deal&apos;s own page.
+      <DeadEnd upgrade testId="picker-inclusion-spent">
+        {/* ⛔ THIS USED TO SELL AN EXTRA ("Boost another for 30 credits a
+            month from that UGC Deal's own page"). Owner, 2026-08-31: past the
+            included three the answer is Max, not a purchase. Same shared
+            sentence the server refuses with, so the screen and the 400 cannot
+            disagree. */}
+        {planBoostCapMessage(totalIncluded)}
       </DeadEnd>
     );
   }
@@ -313,7 +324,9 @@ export default function BoostedSlotPickerPage() {
         <p className={MICRO}>Included with your plan</p>
         <h1 className="mt-1 flex items-center gap-2 text-heading-2 text-themed">
           <Zap className="h-5 w-5 text-[var(--color-primary)]" aria-hidden="true" />
-          {limit} free boosted {limit === 1 ? "UGC Deal" : "UGC Deals"}
+          {unlimited
+            ? "Unlimited free boosted UGC Deals"
+            : `${limit} free boosted ${limit === 1 ? "UGC Deal" : "UGC Deals"}`}
         </h1>
         <p className="mt-2 text-body-sm text-themed">{BOOSTED_BENEFIT_HEADLINE}</p>
         <ul className="mt-1 list-disc space-y-0.5 pl-5 text-body-sm text-themed-muted">
@@ -322,9 +335,9 @@ export default function BoostedSlotPickerPage() {
           ))}
         </ul>
         <p className="mt-2 text-body-sm text-themed-muted">
-          At no extra cost up to your plan&apos;s included count. Pick up to{" "}
-          {limit} of your UGC Deals below, or skip this and decide later from
-          any UGC Deal&apos;s own page.
+          {unlimited
+            ? "At no extra cost. Pick as many of your UGC Deals below as you like, or skip this and decide later from any UGC Deal's own page."
+            : `At no extra cost up to your plan's included count. Pick up to ${limit} of your UGC Deals below, or skip this and decide later from any UGC Deal's own page.`}
         </p>
       </div>
 
@@ -396,7 +409,9 @@ export default function BoostedSlotPickerPage() {
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <span className={MICRO}>
-          {keepCount} of {limit} selected
+          {/* ⛔ never "2 of Infinity" — an unlimited allowance has no
+              denominator to print. */}
+          {unlimited ? `${keepCount} selected` : `${keepCount} of ${limit} selected`}
         </span>
         <div className="flex gap-2">
           <Button

@@ -74,6 +74,16 @@ const TINY_WEBM = Buffer.from(
 );
 
 const SURFACES: Surface[] = [
+  // ═══ The boosted inclusion, after the 2026-08-31 ruling ═══════════════════
+  // Owner: *"For Pro Yeah limited to three boosted campaigns ... Also make sure
+  // the limiting to three shows up in the UI"*. Three states on one page: below
+  // the cap, AT the cap (the Max link), and MAX's unlimited — which is the one
+  // that must never render as "3 of Infinity" or "3 of 0".
+  {
+    slug: "boosted-inclusion-cap",
+    path: "/review/harness/boosted-inclusion-cap",
+    settleMs: 400,
+  },
   // ═══ Google Drive auto-post: the rail toggle + the daily posting hours ═══
   // Owner 2026-08-31. The panel lives inside AccountsModal behind auth, Drive
   // OAuth and a saved watch folder, so it is otherwise unseeable locally. The

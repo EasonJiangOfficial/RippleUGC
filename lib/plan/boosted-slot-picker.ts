@@ -63,7 +63,10 @@
 import type { Plan as PrismaPlan } from "@prisma/client";
 
 import { createNotification } from "@/lib/notification-service";
-import { boostedCampaignEntitlement } from "@/lib/plan/boosted-campaigns";
+import {
+  boostedCampaignEntitlement,
+  isUnlimitedIncluded,
+} from "@/lib/plan/boosted-campaigns";
 
 /** `Notification.type` for the one-time offer. A plain string, matching every
  *  other ad-hoc notification type in this repo (the column is a String). */
@@ -111,16 +114,28 @@ export async function offerBoostedSlotPickerIfNewlyEntitled(
     // reach the premium rail at all) are never offered anything — there is
     // nothing free to choose.
     if (entitledCount <= 0) return;
+    const unlimited = isUnlimitedIncluded(entitledCount);
 
     await createNotification({
       userId,
       type: BOOSTED_SLOT_PICKER_NOTIFICATION_TYPE,
-      title: `${entitledCount} free boosted ${pluralCampaigns(entitledCount)} included`,
+      // ⛔ NEVER `${Infinity}` — MAX's inclusion is unlimited since 2026-08-31
+      // and a template literal would print the word "Infinity" in a
+      // notification title. `formatIncludedCount` is the one spelling.
+      title: unlimited
+        ? "Unlimited free boosted campaigns included"
+        : `${entitledCount} free boosted ${pluralCampaigns(entitledCount)} included`,
       body:
-        `Your plan includes ${entitledCount} boosted ${pluralCampaigns(entitledCount)} at no ` +
-        `extra cost. Choose which of your campaigns get them — you can skip this and ` +
+        (unlimited
+          ? "Your plan includes unlimited boosted campaigns at no extra cost. "
+          : `Your plan includes ${entitledCount} boosted ${pluralCampaigns(entitledCount)} at no ` +
+            `extra cost. `) +
+        `Choose which of your campaigns get them — you can skip this and ` +
         `decide later from any campaign's page.`,
       linkUrl: BOOSTED_SLOT_PICKER_PATH,
+      // `Infinity` stringifies to a stable "Infinity" here, which is a fine
+      // dedupe token (one offer per entitlement LEVEL) — but spell it, so a
+      // future reader does not think a number is guaranteed.
       dedupeKey: boostedSlotPickerDedupeKey(userId, entitledCount),
       // A real, actionable email for this would be a second design decision
       // (frequency, unsubscribe) the owner did not ask for — the in-app

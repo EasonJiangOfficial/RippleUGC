@@ -136,6 +136,8 @@ import {
   CAMPAIGN_FULFILMENT,
   TRIAL_BOOSTED_CAMPAIGN_CAP,
   boostedCampaignChargeKey,
+  includedCountForWire,
+  planBoostCapMessage,
   quoteCampaignBoost,
   splitBoostedCampaignRoster,
   type BoostedCampaignQuote,
@@ -285,7 +287,24 @@ export type BoostRefusalReason =
    * returned BEFORE `debitCreditsInTx` is ever called, for exactly that
    * reason — see `boostCampaign`.
    */
-  | "TRIAL_BOOST_CAP";
+  | "TRIAL_BOOST_CAP"
+  /**
+   * ⛳ NEW 2026-08-31. A PAYING creator has used every boosted UGC Deal their
+   * plan includes. Owner, verbatim: *"For Pro Yeah limited to three boosted
+   * campaigns. Once they meet the three, then obviously make them upgrade to
+   * max, which is unlimited boosted campaigns."*
+   *
+   * ⛔ THIS REPLACED A SALE. Until this ruling, the campaign after the last
+   * included one was CHARGED `BOOSTED_CAMPAIGN_CREDITS_PER_MONTH`, recurring.
+   * It is now refused: the way past PRO's three is MAX, not a paid extra and
+   * not a credit top-up. So it is 403 and `upgradeRequired`, never 402 —
+   * sending this creator to a credit checkout sells them something that
+   * cannot unblock them.
+   *
+   * Only PRO can reach it. MAX includes `Infinity`, and LITE/FREE/ADMIN are
+   * refused earlier as `PLAN_NOT_ELIGIBLE`.
+   */
+  | "PLAN_BOOST_CAP";
 
 // ⛔ `PARTNER_CALL_REQUIRED` WAS A MEMBER OF THIS UNION AND WAS REMOVED
 // 2026-08-31 (owner: *"what is pending boost ... that shoudlnt be a thing"*).
@@ -484,54 +503,43 @@ export async function boostCampaign(input: {
         creditMetered,
       );
 
-      let chargedCredits = 0;
-      let balanceCredits: number | null = null;
-
-      if (quote.chargeCredits > 0 && !creditMetered) {
-        // ⚠️ MUST be checked BEFORE debitCreditsInTx, never after. That
-        // function treats every trial-funded charge as a no-op SUCCESS (owner
-        // ruling — credits never gate a trial), so calling it here would
-        // silently boost this campaign for free instead of enforcing the cap.
-        // See TRIAL_BOOST_CAP's docblock.
+      // ⛳⛳ OUT OF INCLUDED SLOTS ⇒ REFUSE, NEVER CHARGE (owner, 2026-08-31:
+      // *"Once they meet the three, then obviously make them upgrade to
+      // max"*).
+      //
+      // ⛔ A ~30-LINE `debitCreditsInTx` BLOCK STOOD HERE AND IS DELIBERATELY
+      // GONE. It charged `BOOSTED_CAMPAIGN_CREDITS_PER_MONTH` for the campaign
+      // after the last included one. There is no longer anything to sell here:
+      // a boost this function allows is inside the inclusion and therefore
+      // free, so `quote.chargeCredits` is 0 on every reachable path. The
+      // MONTHLY driver below still prices rows already beyond an inclusion —
+      // that is a different question (what does an EXISTING roster cost this
+      // period) and it must keep working for grandfathered rows.
+      //
+      // ⚠️ THE TRIAL BRANCH MUST STAY FIRST AND MUST STAY ITS OWN REASON.
+      // `debitCreditsInTx` treats every trial-funded charge as a no-op SUCCESS
+      // (owner — credits never gate a trial), which is why the cap was never
+      // enforceable through money; and a trial cannot fix this by upgrading to
+      // MAX specifically (it is already ON max), so it gets its own sentence.
+      if (quote.upgradeRequired) {
+        if (!creditMetered) {
+          return {
+            ok: false as const,
+            reason: "TRIAL_BOOST_CAP" as const,
+            message:
+              `Your trial includes ${TRIAL_BOOSTED_CAMPAIGN_CAP} boosted campaign. ` +
+              "Upgrade to Pro or Max to boost more.",
+          };
+        }
         return {
           ok: false as const,
-          reason: "TRIAL_BOOST_CAP" as const,
-          message:
-            `Your trial includes ${TRIAL_BOOSTED_CAMPAIGN_CAP} boosted campaign. ` +
-            "Upgrade to Pro or Max to boost more.",
+          reason: "PLAN_BOOST_CAP" as const,
+          message: planBoostCapMessage(quote.entitledCount),
         };
       }
 
-      if (quote.chargeCredits > 0) {
-        const debit = await debitCreditsInTx(tx, {
-          userId: input.userId,
-          plan: input.plan,
-          action: "BOOSTED_CAMPAIGN",
-          unitCount: 1,
-          refType: BOOSTED_CAMPAIGN_REF_TYPE,
-          refId: campaign.id,
-          idempotencyKey: boostedCampaignChargeKey(campaign.id, cycleKey),
-          cycleKey,
-          memo: `Boosted campaign "${campaign.name}" — ${cycleKey}`,
-        });
-
-        if (!debit.ok) {
-          // RETURNING, not throwing: nothing has been written yet, so the
-          // transaction commits an empty change set and the campaign stays
-          // NORMAL. Throwing would work too, but the refusal carries the numbers
-          // the top-up upsell needs and an exception would strand them.
-          return {
-            ok: false as const,
-            reason: debit.reason,
-            message: debit.message,
-            requiredCredits: debit.requiredCredits,
-            balanceCredits: debit.balanceCredits,
-            shortfallCredits: debit.shortfallCredits,
-          };
-        }
-        chargedCredits = debit.metered ? debit.chargedCredits : 0;
-        balanceCredits = debit.metered ? debit.balanceCredits : null;
-      }
+      const chargedCredits = 0;
+      const balanceCredits: number | null = null;
 
       // NORMAL → BOOSTED: detach OAuth while the campaign is still NORMAL so
       // the bind guard allows the write. Same transaction as the charge — a
@@ -970,9 +978,19 @@ export interface BoostPreview {
   boostedAt: string | null;
   /** Live boosted campaigns this creator runs (this one included). */
   activeCount: number;
-  entitledCount: number;
-  /** Inclusion slots still unused. */
-  remainingIncluded: number;
+  /**
+   * ⛳⛳ `null` MEANS UNLIMITED, AND IT IS A DELIBERATE WIRE SPELLING.
+   *
+   * MAX includes `Infinity` since 2026-08-31 and `JSON.stringify(Infinity)` is
+   * `null`, so this is mapped EXPLICITLY through `includedCountForWire` rather
+   * than left to serialise by accident. ⛔ Never `?? 0` it on the client: that
+   * turns a MAX subscriber's unlimited allowance into zero, which is exactly
+   * backwards. Branch with `isUnlimitedIncluded`, print with
+   * `formatIncludedCount` (both lib/plan/boosted-campaigns.ts).
+   */
+  entitledCount: number | null;
+  /** Inclusion slots still unused. `null` when unlimited — see above. */
+  remainingIncluded: number | null;
   /** Credits turning this ON costs right now. 0 inside the inclusion. */
   chargeCredits: number;
   /** ...and every period after, if left on. Same number — it RECURS. */
@@ -1122,11 +1140,22 @@ export async function previewCampaignBoost(input: {
     // 2026-08-31. It used to sit first and refuse the quote as
     // PARTNER_CALL_REQUIRED; a missing call now blocks ACCOUNT SETUP, never
     // the boost. Mirrors `boostCampaign`, which has no such refusal either.
+    // ⛳ THE CAP IS A BLOCK, NOT A PRICE (2026-08-31). This ladder used to read
+    // `quote.chargeCredits > 0`, which is now 0 on every path — the question
+    // "are they out of included slots" is `quote.upgradeRequired`. A creator
+    // whose slots are gone is refused (PLAN_BOOST_CAP for a paying account,
+    // TRIAL_BOOST_CAP for a trial-funded one) rather than quoted a charge.
+    // ⚠️ Only on a campaign that is NOT already boosted: the quote excludes the
+    // campaign being previewed, so a boosted deal on a full roster must not
+    // render its own existence as a refusal.
+    const capped = !boosted && quote.upgradeRequired;
     const blockedReason: BoostRefusalReason | null =
       campaign.archivedAt !== null
         ? "ARCHIVED"
-        : !creditMetered && quote.chargeCredits > 0
-          ? "TRIAL_BOOST_CAP"
+        : capped
+          ? creditMetered
+            ? "PLAN_BOOST_CAP"
+            : "TRIAL_BOOST_CAP"
           : null;
 
     return {
@@ -1136,8 +1165,9 @@ export async function previewCampaignBoost(input: {
       boosted,
       boostedAt: campaign.boostedAt ? campaign.boostedAt.toISOString() : null,
       activeCount: live.length,
-      entitledCount: quote.entitledCount,
-      remainingIncluded: quote.remainingIncluded,
+      // Infinity → null, explicitly. See BoostPreview.entitledCount.
+      entitledCount: includedCountForWire(quote.entitledCount),
+      remainingIncluded: includedCountForWire(quote.remainingIncluded),
       chargeCredits: quote.chargeCredits,
       recurringCredits: quote.recurringCredits,
       cycleKey,

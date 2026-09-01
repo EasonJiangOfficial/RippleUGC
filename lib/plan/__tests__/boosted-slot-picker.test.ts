@@ -26,24 +26,32 @@ beforeEach(() => {
 });
 
 describe("⛳ the three trigger cases, one predicate", () => {
-  it("a legacy user who UPGRADES to PRO is offered 1", async () => {
+  it("a legacy user who UPGRADES to PRO is offered 3 (owner, 2026-08-31)", async () => {
     await offerBoostedSlotPickerIfNewlyEntitled("u1", "PRO", true);
 
     expect(createNotificationMock).toHaveBeenCalledWith(
       expect.objectContaining({
         userId: "u1",
-        dedupeKey: boostedSlotPickerDedupeKey("u1", 1),
+        dedupeKey: boostedSlotPickerDedupeKey("u1", 3),
         linkUrl: "/campaigns/boosted-picker",
       }),
     );
+    expect(createNotificationMock.mock.calls[0][0].title).toContain("3");
   });
 
-  it("a legacy user who UPGRADES to MAX is offered 3", async () => {
+  it("⛔ a legacy user who UPGRADES to MAX is offered UNLIMITED, never the word \"Infinity\"", async () => {
+    // Owner, 2026-08-31: *"upgrade to max, which is unlimited boosted
+    // campaigns"*. `${Infinity}` in a template literal prints "Infinity", and
+    // a notification title is the least recoverable place for that to happen.
     await offerBoostedSlotPickerIfNewlyEntitled("u1", "MAX", true);
 
-    expect(createNotificationMock).toHaveBeenCalledWith(
-      expect.objectContaining({ dedupeKey: boostedSlotPickerDedupeKey("u1", 3) }),
-    );
+    const sent = createNotificationMock.mock.calls[0][0];
+    expect(sent.title).toBe("Unlimited free boosted campaigns included");
+    expect(sent.body).toContain("unlimited");
+    expect(`${sent.title} ${sent.body}`).not.toContain("Infinity");
+    // The dedupe key still keys on the entitlement LEVEL, so one offer per
+    // level survives; unlimited is simply its own level.
+    expect(sent.dedupeKey).toBe(boostedSlotPickerDedupeKey("u1", Infinity));
   });
 
   it("a legacy user moved onto TRIAL (creditMetered: false) is offered exactly 1, never the raw MAX 3", async () => {

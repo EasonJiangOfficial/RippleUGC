@@ -10,14 +10,17 @@
  * four facts unmissable BEFORE the creator confirms, because each one is a
  * support ticket if they discover it afterwards:
  *
- *   1. WHETHER THIS ONE IS FREE. Pro includes one boosted campaign and Max
- *      includes three, so the first N cost nothing — and a creator who is told
- *      "30 credits" when the answer is "included" will not press the button.
- *   2. HOW MUCH OF THE INCLUSION IS LEFT. "1 of 1 included in Pro used" is the
- *      number that explains why the next one costs.
- *   3. THAT IT RECURS. "30 credits now, and 30 every month it stays on" — the
- *      single fact most likely to be missed, stated in the confirm step rather
- *      than in a tooltip.
+ *   1. WHETHER THIS ONE IS FREE. Pro includes THREE boosted UGC Deals and Max
+ *      includes UNLIMITED (owner, 2026-08-31), so a boost this panel offers is
+ *      always inside the inclusion.
+ *   2. HOW MUCH OF THE INCLUSION IS LEFT. "2 of 3" is the number that explains
+ *      why the next one needs Max. ⛔ On Max it reads "Unlimited" — never
+ *      "3 of Infinity" and never "3 of null" (`Infinity` does not survive JSON;
+ *      the wire spelling of unlimited is `null`).
+ *   3. WHAT HAPPENS AT THE CAP. Owner, 2026-08-31: *"Once they meet the three,
+ *      then obviously make them upgrade to max"*. A Pro creator at three is
+ *      REFUSED with a link to Max — never quoted a price, never offered a
+ *      top-up. The 30-credit paid extra this panel used to sell is gone.
  *   4. THAT TURNING IT OFF DOES NOT REFUND THE MONTH. Stated on the OFF
  *      confirmation, where it is actionable, not buried in terms.
  *   5. WHAT THE MONEY BUYS, BEFORE THE NUMBER (added 2026-08-15, owner: "make
@@ -64,6 +67,8 @@ import { PLAN_UPGRADE_ACTION } from "@/lib/plan/refusal-action";
 import {
   BOOSTED_BENEFIT_HEADLINE,
   BOOSTED_BENEFIT_POINTS,
+  isUnlimitedIncluded,
+  planBoostCapMessage,
 } from "@/lib/plan/boosted-campaigns";
 
 export interface BoostPreviewWire {
@@ -73,8 +78,9 @@ export interface BoostPreviewWire {
   boosted: boolean;
   boostedAt: string | null;
   activeCount: number;
-  entitledCount: number;
-  remainingIncluded: number;
+  /** ⛔ `null` means UNLIMITED (Max), never zero. Never `?? 0` it. */
+  entitledCount: number | null;
+  remainingIncluded: number | null;
   chargeCredits: number;
   recurringCredits: number;
   cycleKey: string;
@@ -213,7 +219,6 @@ export function BoostCampaignPanel({
   // other, which is the "upgrade it on the page" route the owner described.
   if (preview.blockedReason === "NOT_FOUND") return null;
 
-  const nextCharge = formatDay(preview.nextChargeAt);
   /**
    * ⛳ ONE BOOKING ACTION, NOT TWO (owner, 2026-08-31: *"this is too much
    * text"*). "Open the booking calendar" was printed TWICE on a boosted deal
@@ -225,6 +230,13 @@ export function BoostCampaignPanel({
    */
   const showPartnerCall =
     preview.eligible && preview.boosted && Boolean(preview.partnerCallRequired);
+  /**
+   * ⛔ `null` IS UNLIMITED ON THIS WIRE, NOT UNKNOWN AND NOT ZERO. MAX includes
+   * `Infinity` boosted UGC Deals since 2026-08-31, `JSON.stringify(Infinity)`
+   * is `null`, and the server maps it deliberately (`includedCountForWire`).
+   * Reading it as 0 here would tell a MAX subscriber they include nothing.
+   */
+  const unlimitedIncluded = isUnlimitedIncluded(preview.entitledCount);
   const boostedSince = formatDay(preview.boostedAt);
 
   return (
@@ -307,9 +319,13 @@ export function BoostCampaignPanel({
             <dt className="font-mono text-micro uppercase text-themed-muted">
               Included used
             </dt>
-            <dd className="mt-1 font-mono text-mono-data tabular-nums text-themed">
-              {Math.min(preview.activeCount, preview.entitledCount)} of{" "}
-              {preview.entitledCount}
+            <dd
+              data-testid="boost-included-used"
+              className="mt-1 font-mono text-mono-data tabular-nums text-themed"
+            >
+              {unlimitedIncluded
+                ? "Unlimited"
+                : `${Math.min(preview.activeCount, preview.entitledCount ?? 0)} of ${preview.entitledCount ?? 0}`}
             </dd>
           </div>
           <div>
@@ -341,7 +357,7 @@ export function BoostCampaignPanel({
             className="text-body-sm text-themed-muted"
           >
             {BOOSTED_BENEFIT_HEADLINE} Your plan does not include it. Pro
-            includes one boosted campaign and Max includes three.
+            includes three boosted UGC Deals and Max includes unlimited.
           </p>
           {/* ⚠️ THE LINK THAT WAS NEVER HERE. This panel named the two plans
               that would fix the refusal and shipped nothing to press — the
@@ -390,8 +406,36 @@ export function BoostCampaignPanel({
         </div>
       )}
 
+      {/* ⛳ AT THE CAP, THE WAY OUT IS MAX — owner, 2026-08-31: *"Once they
+          meet the three, then obviously make them upgrade to max, which is
+          unlimited boosted campaigns"*. Only PRO can reach this: MAX includes
+          unlimited. The sentence is the SERVER's own refusal
+          (`planBoostCapMessage`), so the screen and the 403 cannot drift. */}
+      {preview.eligible && preview.blockedReason === "PLAN_BOOST_CAP" && (
+        <div className="border-t border-[var(--hairline)] pt-4">
+          <p data-testid="boost-plan-cap" className="text-body-sm text-themed-muted">
+            {planBoostCapMessage(preview.entitledCount ?? 0)}
+          </p>
+          <Link
+            href={PLAN_UPGRADE_ACTION.href}
+            data-testid="boost-plan-cap-upgrade"
+            className="mt-1.5 inline-block text-body-sm font-medium text-[var(--link)] hover:text-[var(--color-primary-hover)]"
+          >
+            {PLAN_UPGRADE_ACTION.label}
+          </Link>
+        </div>
+      )}
+
       {/* ── THE OPT-IN. Nothing about boosting shows until this is clicked. ── */}
-      {preview.eligible && !preview.boosted && !boostOfferOpen && (
+      {/* ⛔ AND NOT WHEN THE ANSWER IS ALREADY "NO". A refusal is on screen
+          (PLAN_BOOST_CAP, TRIAL_BOOST_CAP, ARCHIVED) and the offer below only
+          renders for `blockedReason === null` — so without this the panel
+          printed the reason they cannot boost and then a button that does
+          nothing at all when pressed. */}
+      {preview.eligible &&
+        !preview.boosted &&
+        !boostOfferOpen &&
+        preview.blockedReason === null && (
         <div className="border-t border-[var(--hairline)] pt-4">
           <Button
             type="button"
@@ -504,29 +548,16 @@ export function BoostCampaignPanel({
             </ul>
           </div>
 
+          {/* ⛔ THE "so this one costs 30 credits a month" BRANCH IS GONE
+              (owner, 2026-08-31). Every boost this panel can still offer is
+              inside the inclusion — the one outside it is refused above with a
+              link to Max — so a price here could only ever be wrong. */}
           <p data-testid="boost-quote" className="text-body-sm text-themed">
-            {preview.chargeCredits === 0 ? (
-              <>
-                Boosting this UGC Deal is{" "}
-                <span className="font-mono tabular-nums">included</span> in your
-                plan, {preview.remainingIncluded} of {preview.entitledCount} still
-                free.
-              </>
-            ) : (
-              <>
-                You have used every boosted UGC Deal your plan includes, so this
-                one costs{" "}
-                <span className="font-mono tabular-nums">
-                  {preview.chargeCredits}
-                </span>{" "}
-                credits now and{" "}
-                <span className="font-mono tabular-nums">
-                  {preview.recurringCredits}
-                </span>{" "}
-                credits every month it stays on
-                {nextCharge ? `, next on ${nextCharge}` : ""}.
-              </>
-            )}
+            Boosting this UGC Deal is{" "}
+            <span className="font-mono tabular-nums">included</span> in your plan
+            {unlimitedIncluded
+              ? ", and Max includes unlimited boosted UGC Deals."
+              : `, ${preview.remainingIncluded ?? 0} of ${preview.entitledCount ?? 0} still free.`}
           </p>
 
           {preview.shortfallCredits > 0 && (
@@ -542,12 +573,11 @@ export function BoostCampaignPanel({
           {confirming === "on" ? (
             <div className="space-y-3">
               <p data-testid="boost-confirm-copy" className="text-body-sm text-themed">
-                {preview.chargeCredits} credits will be charged now, and{" "}
-                {preview.recurringCredits} credits again every month until you turn
-                boosting off. Turning it off later does not refund the month you
-                are in. {/* ⛳ THE ONE PLACE THE ONE-WAY RULE IS A DECISION AND
-                    NOT A FACT: after this button there is no creator-side way
-                    back, so it is printed here rather than hidden. */}
+                This UGC Deal is included in your plan, so nothing is charged.
+                {/* ⛳ THE ONE PLACE THE ONE-WAY RULE IS A DECISION AND NOT A
+                    FACT: after this button there is no creator-side way back,
+                    so it is printed here rather than hidden. The charge
+                    sentences that stood beside it went with the paid extra. */}{" "}
                 Boosting cannot be switched back to normal from here.
               </p>
               <div className="flex flex-wrap gap-2">
@@ -557,7 +587,7 @@ export function BoostCampaignPanel({
                   isLoading={busy}
                   disabled={preview.shortfallCredits > 0}
                 >
-                  Charge {preview.chargeCredits} credits and boost
+                  Boost this UGC Deal
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => setConfirming(null)}>
                   Cancel
@@ -565,17 +595,21 @@ export function BoostCampaignPanel({
               </div>
             </div>
           ) : (
+            /* ⛳ STILL TWO-STEP, AND THE REASON MOVED RATHER THAN LEFT.
+               It used to be two-step only when money changed hands ("one stray
+               tap is not 30 credits"). Nothing is charged any more — but
+               boosting is ONE-WAY for a creator (owner, 2026-08-26: *"for the
+               boosted campaigns you shouldnt be able to revert it to normal"*),
+               and an irreversible flip is exactly the thing that must not
+               happen on a single stray tap on a card somebody opened to check
+               their schedule. The friction is attached to the IRREVERSIBILITY
+               now, which is the only consequence left. */
             <Button
               size="sm"
-              onClick={() =>
-                preview.chargeCredits > 0 ? setConfirming("on") : void act("POST")
-              }
+              onClick={() => setConfirming("on")}
               isLoading={busy}
-              disabled={preview.shortfallCredits > 0}
             >
-              {preview.chargeCredits > 0
-                ? `Boost this campaign: ${preview.chargeCredits} credits a month`
-                : "Boost this campaign: included"}
+              Boost this UGC Deal: included
             </Button>
           )}
         </div>

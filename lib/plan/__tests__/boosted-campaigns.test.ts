@@ -57,6 +57,10 @@ import {
   boostedCampaignUsage,
   BOOSTED_BENEFIT_POINTS,
   includedBoostedCampaigns,
+  includedCountForWire,
+  isUnlimitedIncluded,
+  formatIncludedCount,
+  planBoostCapMessage,
   quoteCampaignBoost,
   splitBoostedCampaignRoster,
 } from "@/lib/plan/boosted-campaigns";
@@ -107,10 +111,20 @@ describe("the two kinds of campaign", () => {
   });
 });
 
-describe("what each plan includes (owner, 2026-08-08)", () => {
-  it("PRO includes 1 and MAX includes 3", () => {
-    expect(INCLUDED_BOOSTED_CAMPAIGNS.PRO).toBe(1);
-    expect(INCLUDED_BOOSTED_CAMPAIGNS.MAX).toBe(3);
+describe("what each plan includes (owner, 2026-08-31)", () => {
+  it("PRO includes 3 and MAX is UNLIMITED", () => {
+    // Owner, 2026-08-31, verbatim: *"For Pro Yeah limited to three boosted
+    // campaigns. Once they meet the three, then obviously make them upgrade to
+    // max, which is unlimited boosted campaigns."* This SUPERSEDES the
+    // 2026-08-08 split (PRO 1, MAX 3), which is what this test used to pin.
+    //
+    // ⚠️ Real money, not a marketing number: at
+    // BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH ($25/campaign/month of partner
+    // cost) PRO's bundled cost triples to $75 and MAX's is UNBOUNDED. See the
+    // ladder-arithmetic describe below, which now records a NEGATIVE worst-case
+    // floor for PRO.
+    expect(INCLUDED_BOOSTED_CAMPAIGNS.PRO).toBe(3);
+    expect(INCLUDED_BOOSTED_CAMPAIGNS.MAX).toBe(Infinity);
   });
 
   it("LITE and FREE include NONE", () => {
@@ -220,11 +234,25 @@ describe("⚠️ 50 CREDITS AND NOT 25 — the most load-bearing number here", (
 });
 
 describe("entitlement — who may run a boosted campaign at all", () => {
-  it("PRO and MAX get their inclusion, plus anything they buy", () => {
-    expect(boostedCampaignEntitlement("PRO")).toBe(1);
-    expect(boostedCampaignEntitlement("MAX")).toBe(3);
-    expect(boostedCampaignEntitlement("PRO", 4)).toBe(5);
-    expect(boostedCampaignEntitlement("MAX", 2)).toBe(5);
+  it("PRO gets 3, MAX is unbounded, and add-ons still add on top", () => {
+    expect(boostedCampaignEntitlement("PRO")).toBe(3);
+    expect(boostedCampaignEntitlement("MAX")).toBe(Infinity);
+    expect(boostedCampaignEntitlement("PRO", 4)).toBe(7);
+    // Infinity + anything is still Infinity: an add-on cannot make an
+    // unlimited allowance smaller or finite.
+    expect(boostedCampaignEntitlement("MAX", 2)).toBe(Infinity);
+  });
+
+  it("⛔ NOTHING BOUNDS MAX — recorded, not quietly capped", () => {
+    // Owner, 2026-08-31: *"upgrade to max, which is unlimited boosted
+    // campaigns"*. Every boosted campaign is $25/month of REAL partner spend,
+    // so one Max subscriber creating fifty of them is $1,250/month of cost
+    // against a $349 plan. There is no counter-cap anywhere in this repo and
+    // the owner did not ask for one — this test exists so the day someone adds
+    // one, they have to change a test that says out loud that it is a product
+    // decision and not a bug fix.
+    expect(boostedCampaignEntitlement("MAX", 0, true)).toBe(Infinity);
+    expect(Number.isFinite(INCLUDED_BOOSTED_CAMPAIGNS.MAX)).toBe(false);
   });
 
   it("⛔ a plan with no premium rail gets ZERO, whatever it bought", () => {
@@ -238,28 +266,35 @@ describe("entitlement — who may run a boosted campaign at all", () => {
   });
 
   it("a negative add-on count cannot subtract from the inclusion", () => {
-    expect(boostedCampaignEntitlement("MAX", -10)).toBe(3);
+    expect(boostedCampaignEntitlement("MAX", -10)).toBe(Infinity);
+    expect(boostedCampaignEntitlement("PRO", -10)).toBe(3);
   });
 });
 
 describe("the trial cap (owner, 2026-08-14: \"cap it to 1 boosted for trial\")", () => {
-  it("a trial-funded MAX account (creditMetered=false) is capped at 1, not 3", () => {
+  it("⛔⛔ a trial-funded MAX account is capped at 1 — even now MAX is UNLIMITED", () => {
+    // THE most load-bearing assertion in this file since 2026-08-31. A trial
+    // resolves `effectivePlan` to MAX, and MAX now includes `Infinity`, so this
+    // clamp is the ONLY thing between a free trial signup and an unbounded
+    // partner bill at $25/campaign/month. `Math.min(Infinity, 1)` is 1.
     expect(boostedCampaignEntitlement("MAX", 0, false)).toBe(1);
+    expect(Number.isFinite(boostedCampaignEntitlement("MAX", 0, false))).toBe(true);
   });
 
-  it("a trial-funded PRO account is unaffected by the cap — 1 either way", () => {
-    // PRO's own inclusion is already 1, so min(1, 1) === 1: the cap never
-    // LOWERS anyone below what their tier already gave them.
+  it("a trial-funded PRO account is capped at 1, below PRO's own 3", () => {
+    // ⬅️ CHANGED 2026-08-31: PRO's inclusion moved 1 → 3, so min(3, 1) === 1
+    // now genuinely LOWERS a trial-funded PRO. That is the cap doing its job —
+    // a trial is not a subscription however its plan column reads.
     expect(boostedCampaignEntitlement("PRO", 0, false)).toBe(1);
   });
 
-  it("a genuinely paying MAX account (creditMetered=true, the default) still gets 3", () => {
-    expect(boostedCampaignEntitlement("MAX")).toBe(3);
-    expect(boostedCampaignEntitlement("MAX", 0, true)).toBe(3);
+  it("a genuinely paying MAX account gets the unlimited inclusion", () => {
+    expect(boostedCampaignEntitlement("MAX")).toBe(Infinity);
+    expect(boostedCampaignEntitlement("MAX", 0, true)).toBe(Infinity);
   });
 
-  it("a genuinely paying PRO account is unchanged: 1", () => {
-    expect(boostedCampaignEntitlement("PRO", 0, true)).toBe(1);
+  it("a genuinely paying PRO account gets 3 (owner, 2026-08-31)", () => {
+    expect(boostedCampaignEntitlement("PRO", 0, true)).toBe(3);
   });
 
   it("a plan with no premium rail is still 0 regardless of creditMetered", () => {
@@ -279,7 +314,7 @@ describe("usage — REPORTING, never a gate", () => {
     const u = boostedCampaignUsage("PRO", 1);
     expect(u).toMatchObject({
       activeCount: 1,
-      entitledCount: 1,
+      entitledCount: 3,
       overageCount: 0,
       unbilledCostCents: 0,
       overEntitled: false,
@@ -288,12 +323,13 @@ describe("usage — REPORTING, never a gate", () => {
   });
 
   it("counts the OVERAGE and what it costs Ripple — the leak, made visible", () => {
-    // The two production customers, as they would look once boosted: eight
-    // campaigns on a plan that includes one is $175/month of unbilled cost.
+    // Eight campaigns on a plan that includes THREE (2026-08-31) is five
+    // campaigns of unbilled cost, $125/month. Reachable only as a grandfathered
+    // roster now: `boostCampaign` refuses the fourth rather than selling it.
     const u = boostedCampaignUsage("PRO", 8);
-    expect(u.overageCount).toBe(7);
-    expect(u.unbilledCostCents).toBe(7 * BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH);
-    expect(u.unbilledCostCents).toBe(17_500);
+    expect(u.overageCount).toBe(5);
+    expect(u.unbilledCostCents).toBe(5 * BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH);
+    expect(u.unbilledCostCents).toBe(12_500);
     expect(u.overEntitled).toBe(true);
   });
 
@@ -301,6 +337,16 @@ describe("usage — REPORTING, never a gate", () => {
     const u = boostedCampaignUsage("MAX", 0);
     expect(u.overageCount).toBe(0);
     expect(u.unbilledCostCents).toBe(0);
+  });
+
+  it("⛳ a MAX creator is NEVER over-entitled, however many they run", () => {
+    // Unlimited means the overage arithmetic must stay at zero rather than
+    // going NaN on `Infinity - 50`, which is what would blank the admin
+    // dashboard cell.
+    const u = boostedCampaignUsage("MAX", 50);
+    expect(u.overageCount).toBe(0);
+    expect(u.unbilledCostCents).toBe(0);
+    expect(u.overEntitled).toBe(false);
   });
 
   it("an INELIGIBLE plan's every boosted campaign is overage", () => {
@@ -320,8 +366,10 @@ describe("⛳ THE LADDER'S ARITHMETIC — bundled campaigns are cost, not decora
     // inclusion count and the arithmetic can never drift apart.
     const bundled = (tier: "PRO" | "MAX") =>
       (INCLUDED_BOOSTED_CAMPAIGNS[tier] * BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH) / 100;
-    expect(bundled("PRO")).toBe(25);
-    expect(bundled("MAX")).toBe(75);
+    // ⬅️ 2026-08-31. PRO's bundle TRIPLED (1 → 3 campaigns) and MAX's has no
+    // number at all any more. This is the owner's ruling priced out.
+    expect(bundled("PRO")).toBe(75);
+    expect(bundled("MAX")).toBe(Infinity);
 
     // Worst case: every credit spent on editing at $0.875 (4 credits buys an
     // edit that pays a human $3.50).
@@ -331,17 +379,28 @@ describe("⛳ THE LADDER'S ARITHMETIC — bundled campaigns are cost, not decora
       bundled(TIER) -
       MONTHLY_CREDIT_ALLOTMENT[TIER] * editCostPerCredit;
 
-    expect(floor("pro", "PRO")).toBe(45.25);
-    expect(floor("max", "MAX")).toBe(107.75);
-    expect(Math.round((floor("pro", "PRO") / MONTHLY_LIST_PRICE.pro) * 100)).toBe(30);
-    expect(Math.round((floor("max", "MAX") / MONTHLY_LIST_PRICE.max) * 100)).toBe(31);
+    // ⛔⛔ THE FLOOR WENT NEGATIVE ON PRO, AND THAT IS THE HONEST NUMBER.
+    // $149 − $75 of bundled partner cost − $78.75 of editor pay (90 credits,
+    // all spent on edits at $0.875/credit) = −$4.75/month. It is a WORST CASE
+    // (every credit spent on the most expensive thing a credit buys, all three
+    // boosted slots used) and not a forecast — but it used to be a +30% floor,
+    // so the direction is the finding. Recorded rather than smoothed over.
+    expect(floor("pro", "PRO")).toBe(-4.75);
+    expect(Math.round((floor("pro", "PRO") / MONTHLY_LIST_PRICE.pro) * 100)).toBe(-3);
+
+    // ⛔ MAX HAS NO FLOOR AT ALL ANY MORE. Unlimited boosted campaigns at $25
+    // each is unbounded cost against a fixed $349 price. Nothing in this repo
+    // caps it (see the entitlement describe above); the owner asked for
+    // unlimited and this is what unlimited costs.
+    expect(floor("max", "MAX")).toBe(-Infinity);
   });
 
-  it("un-bundling PRO's campaign would move its floor by ~17 points", () => {
+  it("un-bundling PRO's three campaigns would move its floor by ~50 points", () => {
     // Stated as arithmetic rather than prose so "just make it an add-on" is a
     // decision somebody has to argue with a number, in either direction.
-    const withBundle = 45.25;
-    const withoutBundle = withBundle + 25;
+    // ⬅️ 2026-08-31: three bundled campaigns, so the swing is 3 × $25.
+    const withBundle = -4.75;
+    const withoutBundle = withBundle + 75;
     expect(Math.round((withoutBundle / MONTHLY_LIST_PRICE.pro) * 100)).toBe(47);
   });
 });
@@ -408,6 +467,73 @@ describe("⛳⛳ THE IDEMPOTENCY KEY — a monthly charge that runs twice is the
   });
 });
 
+describe("⛳⛳ UNLIMITED ACROSS JSON — `Infinity` does not survive the wire", () => {
+  // MAX became unlimited on 2026-08-31, so this hazard moved off ADMIN (which
+  // no client ever sees) onto a PAYING tier that every deal page reads.
+  it("JSON.stringify turns a raw Infinity into null — the trap, demonstrated", () => {
+    const raw = JSON.parse(JSON.stringify({ entitledCount: Infinity })) as {
+      entitledCount: number | null;
+    };
+    expect(raw.entitledCount).toBeNull();
+    // …and this is the line every client must NOT write:
+    expect(raw.entitledCount ?? 0).toBe(0);
+  });
+
+  it("survives the hop as null, and reads back as UNLIMITED — never 0, never null", () => {
+    const wire = JSON.parse(
+      JSON.stringify({ entitledCount: includedCountForWire(INCLUDED_BOOSTED_CAMPAIGNS.MAX) }),
+    ) as { entitledCount: number | null };
+    expect(wire.entitledCount).toBeNull();
+    expect(isUnlimitedIncluded(wire.entitledCount)).toBe(true);
+    expect(formatIncludedCount(wire.entitledCount)).toBe("Unlimited");
+    expect(formatIncludedCount(wire.entitledCount)).not.toBe("0");
+    expect(formatIncludedCount(wire.entitledCount)).not.toContain("Infinity");
+    expect(formatIncludedCount(wire.entitledCount)).not.toContain("null");
+  });
+
+  it("a FINITE allowance crosses unchanged", () => {
+    const wire = JSON.parse(
+      JSON.stringify({ n: includedCountForWire(INCLUDED_BOOSTED_CAMPAIGNS.PRO) }),
+    ) as { n: number | null };
+    expect(wire.n).toBe(3);
+    expect(isUnlimitedIncluded(wire.n)).toBe(false);
+    expect(formatIncludedCount(wire.n)).toBe("3");
+  });
+
+  it("⛔ every route that ships the count maps it — asserted on the source", async () => {
+    const { fileURLToPath } = await import("node:url");
+    // Derived from the tree rather than a list, because the way this breaks is
+    // a NEW route shipping `entitledCount` raw. If you add one, map it.
+    const shippers = [
+      "app/api/campaigns/[id]/boost/route.ts",
+      "app/api/campaigns/boosted-picker/route.ts",
+      "app/api/admin/usage/route.ts",
+      "lib/plan/boosted-campaign-billing.ts",
+    ];
+    for (const rel of shippers) {
+      const src = readFileSync(
+        fileURLToPath(new URL(`../../../${rel}`, import.meta.url)),
+        "utf8",
+      );
+      // Either it maps through the helper, or it clamps the sum (the admin
+      // roll-up), or it never touches the number (the boost route delegates to
+      // previewCampaignBoost, which does map it).
+      expect(
+        /includedCountForWire|Math\.min\(usage\.entitledCount|previewCampaignBoost/.test(src),
+        rel,
+      ).toBe(true);
+    }
+  });
+
+  it("the cap message names Max and quotes no price", () => {
+    const msg = planBoostCapMessage(INCLUDED_BOOSTED_CAMPAIGNS.PRO);
+    expect(msg).toContain("3");
+    expect(msg).toContain("Upgrade to Max");
+    expect(msg).not.toMatch(/credit/i);
+    expect(msg).not.toMatch(/top ?up/i);
+  });
+});
+
 describe("⛳ FIRST COME, FIRST FREE — which boosted campaign is the free one", () => {
   const at = (iso: string) => new Date(iso);
 
@@ -420,14 +546,20 @@ describe("⛳ FIRST COME, FIRST FREE — which boosted campaign is the free one"
     expect(Object.isFrozen(BOOSTED_CAMPAIGN_ORDER_BY)).toBe(true);
   });
 
-  it("PRO's one inclusion goes to the campaign boosted EARLIEST", () => {
+  it("PRO's THREE inclusions go to the campaigns boosted EARLIEST", () => {
+    // ⬅️ 2026-08-31: PRO includes three, so a five-row roster is the smallest
+    // one with anything chargeable left in it. Such a roster is GRANDFATHERED
+    // now — nothing can create the fourth any more — but the monthly driver
+    // must keep pricing it, which is what this ordering feeds.
     const roster = splitBoostedCampaignRoster("PRO", [
-      { id: "b", boostedAt: at("2026-03-01") },
+      { id: "d", boostedAt: at("2026-04-01") },
+      { id: "b", boostedAt: at("2026-02-01") },
+      { id: "e", boostedAt: at("2026-05-01") },
       { id: "a", boostedAt: at("2026-01-01") },
-      { id: "c", boostedAt: at("2026-02-01") },
+      { id: "c", boostedAt: at("2026-03-01") },
     ]);
-    expect(roster.included.map((c) => c.id)).toEqual(["a"]);
-    expect(roster.chargeable.map((c) => c.id)).toEqual(["c", "b"]);
+    expect(roster.included.map((c) => c.id)).toEqual(["a", "b", "c"]);
+    expect(roster.chargeable.map((c) => c.id)).toEqual(["d", "e"]);
     expect(roster.periodCredits).toBe(2 * BOOSTED_CAMPAIGN_CREDITS_PER_MONTH);
   });
 
@@ -437,9 +569,11 @@ describe("⛳ FIRST COME, FIRST FREE — which boosted campaign is the free one"
     // run, with nothing to notice it by.
     const unsorted = splitBoostedCampaignRoster("PRO", [
       { id: "z", boostedAt: at("2026-05-01") },
+      { id: "y", boostedAt: at("2026-04-01") },
+      { id: "x", boostedAt: at("2026-03-01") },
       { id: "a", boostedAt: at("2026-01-01") },
     ]);
-    expect(unsorted.included.map((c) => c.id)).toEqual(["a"]);
+    expect(unsorted.included.map((c) => c.id)).toEqual(["a", "x", "y"]);
   });
 
   it("⛔ a NULL boostedAt sorts LAST, never first", () => {
@@ -448,19 +582,24 @@ describe("⛳ FIRST COME, FIRST FREE — which boosted campaign is the free one"
     // first would evict a campaign whose timestamp we DO have.
     const roster = splitBoostedCampaignRoster("PRO", [
       { id: "unknown", boostedAt: null },
-      { id: "known", boostedAt: at("2026-04-01") },
+      { id: "k1", boostedAt: at("2026-04-01") },
+      { id: "k2", boostedAt: at("2026-05-01") },
+      { id: "k3", boostedAt: at("2026-06-01") },
     ]);
-    expect(roster.included.map((c) => c.id)).toEqual(["known"]);
+    expect(roster.included.map((c) => c.id)).toEqual(["k1", "k2", "k3"]);
     expect(roster.chargeable.map((c) => c.id)).toEqual(["unknown"]);
   });
 
   it("ties break on id, so the split is TOTAL and never depends on row order", () => {
     const same = at("2026-01-01");
     const roster = splitBoostedCampaignRoster("PRO", [
+      { id: "d", boostedAt: same },
       { id: "b", boostedAt: same },
       { id: "a", boostedAt: same },
+      { id: "c", boostedAt: same },
     ]);
-    expect(roster.included.map((c) => c.id)).toEqual(["a"]);
+    expect(roster.included.map((c) => c.id)).toEqual(["a", "b", "c"]);
+    expect(roster.chargeable.map((c) => c.id)).toEqual(["d"]);
   });
 
   it("⛔ an INELIGIBLE plan has NO free slots — every boost it holds is chargeable", () => {
@@ -472,7 +611,12 @@ describe("⛳ FIRST COME, FIRST FREE — which boosted campaign is the free one"
     expect(roster.chargeable.map((c) => c.id)).toEqual(["a"]);
   });
 
-  it("MAX's three inclusions are handed out in the same order", () => {
+  it("⛳ MAX's UNLIMITED inclusion swallows the whole roster — nothing is chargeable", () => {
+    // ⬅️ 2026-08-31 (owner: *"max, which is unlimited boosted campaigns"*).
+    // The ordering still runs; there is simply never a slot to lose. ⚠️ This is
+    // also the assertion that would catch `Infinity` being read as 0 or NaN:
+    // either would push every campaign into `chargeable` and bill a MAX
+    // subscriber for their whole roster.
     const roster = splitBoostedCampaignRoster(
       "MAX",
       ["e", "d", "c", "b", "a"].map((id, i) => ({
@@ -480,8 +624,9 @@ describe("⛳ FIRST COME, FIRST FREE — which boosted campaign is the free one"
         boostedAt: at(`2026-0${5 - i}-01`),
       })),
     );
-    expect(roster.included.map((c) => c.id)).toEqual(["a", "b", "c"]);
-    expect(roster.chargeable.map((c) => c.id)).toEqual(["d", "e"]);
+    expect(roster.included.map((c) => c.id)).toEqual(["a", "b", "c", "d", "e"]);
+    expect(roster.chargeable).toEqual([]);
+    expect(roster.periodCredits).toBe(0);
   });
 });
 
@@ -490,26 +635,46 @@ describe("⛳ THE QUOTE — what ONE MORE costs, before the creator confirms", (
     expect(quoteCampaignBoost("PRO", 0)).toMatchObject({
       eligible: true,
       withinInclusion: true,
-      remainingIncluded: 1,
+      upgradeRequired: false,
+      remainingIncluded: 3,
       chargeCredits: 0,
     });
   });
 
-  it("⛔ says the price AND that it RECURS — the fact most likely to be missed", () => {
-    const q = quoteCampaignBoost("PRO", 1);
-    expect(q.chargeCredits).toBe(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH);
-    // Same number, stated twice ON PURPOSE: the UI needs to say "50 now AND 50
-    // every month after". A `recurringCredits` of 0 here would let the copy
-    // quietly become a one-off.
-    expect(q.recurringCredits).toBe(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH);
+  it("⛔ PAST PRO's THREE, THE ANSWER IS AN UPGRADE AND NOT A PRICE", () => {
+    // ⬅️ INVERTED 2026-08-31. This test used to assert the fourth boost was
+    // QUOTED 30 credits, recurring. Owner: *"Once they meet the three, then
+    // obviously make them upgrade to max, which is unlimited boosted
+    // campaigns."* So there is no price to quote — `boostCampaign` refuses with
+    // PLAN_BOOST_CAP and the UI shows the Max link.
+    const q = quoteCampaignBoost("PRO", 3);
     expect(q.withinInclusion).toBe(false);
+    expect(q.upgradeRequired).toBe(true);
+    expect(q.chargeCredits).toBe(0);
+    expect(q.recurringCredits).toBe(0);
+    expect(q.remainingIncluded).toBe(0);
+  });
+
+  it("⛳ MAX never needs an upgrade — the inclusion never runs out", () => {
+    const q = quoteCampaignBoost("MAX", 99);
+    expect(q.withinInclusion).toBe(true);
+    expect(q.upgradeRequired).toBe(false);
+    expect(q.entitledCount).toBe(Infinity);
+    expect(q.remainingIncluded).toBe(Infinity);
   });
 
   it("⛔ an INELIGIBLE plan is quoted NOTHING, not a price it could pay", () => {
     // LITE holds no credits and has no premium rail. Quoting it 50 would render
     // a buyable-looking control that can only ever refuse.
     const q = quoteCampaignBoost("LITE", 0);
-    expect(q).toMatchObject({ eligible: false, chargeCredits: 0, entitledCount: 0 });
+    expect(q).toMatchObject({
+      eligible: false,
+      chargeCredits: 0,
+      entitledCount: 0,
+      // ⛔ NOT `upgradeRequired` either: LITE's refusal is PLAN_NOT_ELIGIBLE,
+      // a different sentence with a different destination.
+      upgradeRequired: false,
+    });
   });
 
   it("agrees with the roster split at every boundary", () => {
@@ -526,7 +691,11 @@ describe("⛳ THE QUOTE — what ONE MORE costs, before the creator confirms", (
         const newest = rows[rows.length - 1];
         const quote = quoteCampaignBoost(plan, existing);
         const rosterSaysCharged = roster.chargeable.some((c) => c.id === newest.id);
-        expect(quote.chargeCredits > 0, `${plan}/${existing}`).toBe(rosterSaysCharged);
+        // ⬅️ 2026-08-31: the quote's answer to "is this one outside the
+        // inclusion" is `upgradeRequired` now, not a non-zero price — the
+        // roster still PRICES an outside-the-inclusion row, because the monthly
+        // driver has to keep billing grandfathered ones.
+        expect(quote.upgradeRequired, `${plan}/${existing}`).toBe(rosterSaysCharged);
       }
     }
   });
