@@ -299,8 +299,16 @@ describe("/posts/create · scheduling to YouTube with no caption", () => {
     fireEvent.click(screen.getByRole("button", { name: /Schedule it/i }));
     await flush();
 
-    expect(patchedBodies).toHaveLength(1);
-    const sent = patchedBodies[0].youtubeSettings;
+    // ⛳ THE FINISH PATCH, PICKED BY THE FIELD IT OWNS — not `[0]` (2026-08-31).
+    // The composer autosaves the caption step as it is typed now
+    // (`usePlannerServerDraft`, owner: *"it should save on there if they
+    // exit"*), so the caption walk above legitimately PATCHes the draft before
+    // "Schedule it" is ever pressed. Those saves carry `description`/`hashtags`
+    // and nothing else. Exactly ONE request may carry `youtubeSettings`, and it
+    // is the one this case is about — a stricter test than the count was.
+    const finishBodies = patchedBodies.filter((b) => "youtubeSettings" in b);
+    expect(finishBodies).toHaveLength(1);
+    const sent = finishBodies[0].youtubeSettings;
     expect(routeYoutubeSettingsSchema.safeParse(sent).success).toBe(true);
     // The ENTIRE caption, with newlines flattened to single spaces — owner
     // directive 2026-08-10, reversing the first-line rule this test used to
