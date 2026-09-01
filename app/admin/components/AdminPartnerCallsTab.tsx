@@ -195,9 +195,15 @@ export default function AdminPartnerCallsTab() {
             <PhoneCall className="h-5 w-5" aria-hidden="true" />
             Partner calls
           </h2>
+          {/* ⚠️ DESCRIBES THE WHOLE TAB, NOT THE BILLED QUEUE. It used to say
+              "paid for but no account attached yet", which is true of the
+              second list only — and once the pending list moved in above it,
+              that sentence sat directly over rows nobody has paid for and
+              labelled them the opposite of what they are. Each list now
+              carries its own description. */}
           <p className="text-muted-foreground mt-1 text-sm">
-            Boosted UGC Deals that are paid for but have no account attached yet. One row per
-            UGC Deal. Each needs its own call.
+            Two lists, kept apart on purpose: boost requests nobody has acted on, and boosted
+            UGC Deals already being paid for that still need their accounts attached.
           </p>
         </div>
         <button
