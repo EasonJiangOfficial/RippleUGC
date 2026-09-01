@@ -53,9 +53,14 @@ interface PfmSocialAccount {
   metadata?: unknown;
 }
 
+// BOTH TikTok connection slugs map onto the SAME Platform enum value — one
+// platform, two connection methods (lib/providers/pfm-tiktok-business.ts).
+// Without the `tiktok_business` row here a freshly-connected Business account
+// would be silently skipped as "unsupported platform" and never bind.
 const PLATFORM_SLUG_TO_ENUM: Record<string, Platform> = {
   instagram: "INSTAGRAM",
   tiktok: "TIKTOK",
+  tiktok_business: "TIKTOK",
   youtube: "YOUTUBE",
   facebook: "FACEBOOK",
 };
@@ -353,6 +358,31 @@ async function fetchPfmSocialAccountsWithRetry(
  * Must be called from within a request handler — it uses next/server
  * `after()` to schedule the post-response feed sync + match job.
  */
+/**
+ * Put `tiktok_business` accounts LAST.
+ *
+ * After a creator reconnects, PFM holds TWO live social accounts for the same
+ * TikTok `user_id`: the legacy `tiktok` one and the new `tiktok_business` one.
+ * Both map to the same Platform, so both land on the SAME upsert key
+ * (userId + platform + platformUserId) and the last one written wins.
+ *
+ * PFM's list endpoint promises no order, so without this an unfiltered
+ * reconcile (the /accounts refresh, the nightly sweep) could re-point a
+ * just-migrated row back at the legacy `sa_*` and silently drop the creator
+ * back onto the capped rail. Business last = Business wins, every time.
+ *
+ * Stable: a plain partition, so the relative order within each group — which
+ * nothing else depends on — is untouched.
+ */
+function orderTikTokBusinessLast(
+  accounts: readonly PfmSocialAccount[],
+): PfmSocialAccount[] {
+  return [
+    ...accounts.filter((sa) => sa.platform !== "tiktok_business"),
+    ...accounts.filter((sa) => sa.platform === "tiktok_business"),
+  ];
+}
+
 export async function reconcilePfmAccounts(args: {
   userId: string;
   attachCampaignId: string | null;
@@ -393,9 +423,11 @@ export async function reconcilePfmAccounts(args: {
     providerAccountIds && providerAccountIds.length > 0
       ? new Set(providerAccountIds)
       : null;
-  const pfmAccounts = upsertFilter
-    ? allPfmAccounts.filter((sa) => upsertFilter.has(sa.id))
-    : allPfmAccounts;
+  const pfmAccounts = orderTikTokBusinessLast(
+    upsertFilter
+      ? allPfmAccounts.filter((sa) => upsertFilter.has(sa.id))
+      : allPfmAccounts,
+  );
   // Genuine per-account reconnect evidence: the caller (OAuth callback) named
   // the EXACT PFM account id(s) it just walked through auth for, so pfmAccounts
   // above is already narrowed to only those. Bare `connectedPlatform` match is
@@ -659,6 +691,10 @@ export async function reconcilePfmAccounts(args: {
         platformUserId,
         provider,
         providerAccountId: sa.id,
+        // PFM's own platform enum for this account, stored verbatim. It is the
+        // only authority on which TikTok connection type the row holds, and it
+        // decides the slug every future publish sends.
+        providerPlatformSlug: sa.platform,
         username: storedUsername,
         ...(storedDisplayName ? { displayName: storedDisplayName } : {}),
         profilePictureUrl: sa.profile_photo_url ?? null,
@@ -674,6 +710,11 @@ export async function reconcilePfmAccounts(args: {
       update: {
         provider,
         providerAccountId: sa.id,
+        // Re-asserted every reconcile. For a legacy row this writes "tiktok",
+        // which is exactly what NULL already meant — no behaviour change. For
+        // a row the creator has just reconnected it writes "tiktok_business",
+        // which is what moves that account onto the Business rail.
+        providerPlatformSlug: sa.platform,
         username: storedUsername,
         ...(storedDisplayName ? { displayName: storedDisplayName } : {}),
         profilePictureUrl: sa.profile_photo_url ?? null,

@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { differenceInDays, isBefore } from "date-fns";
 import { isAccountTokenExpired } from "@/lib/accounts/token-expired";
+import { needsTikTokBusinessReconnect } from "@/lib/providers/pfm-tiktok-business";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
 import {
@@ -209,6 +210,9 @@ export async function GET(_req: NextRequest, { params }: Params) {
           username: true,
           platformUserId: true,
           provider: true,
+          // Which PFM connection type the row holds — drives
+          // needsTikTokBusinessReconnect below.
+          providerPlatformSlug: true,
           tokenExpiresAt: true,
           // Health-sweep #40: PFM's transparent refresh covers routine token
           // refresh but NOT a dead refresh token / revoked permission /
@@ -497,6 +501,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
         // recover from (dead refresh token, revoked permission, invalidated
         // session — health-sweep #40).
         tokenExpired: isAccountTokenExpired({ ...a, needsReauthAt }),
+        // A TikTok account still on Post for Me's legacy `tiktok` connection,
+        // AND the reconnect prompt is switched on. NOT a health signal: the
+        // credential is fine. See lib/providers/pfm-tiktok-business.ts.
+        needsTikTokBusinessReconnect: needsTikTokBusinessReconnect(a),
         tokenExpiresInDays:
           a.provider === "POST_FOR_ME"
             ? null

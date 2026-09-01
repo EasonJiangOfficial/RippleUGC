@@ -300,15 +300,21 @@ describe("publishBatchForPost", () => {
     expect(call.caption).toBe("Caption");
     expect(call.platformCaption).toBe("Caption\n\n#tags");
     expect(call.videoUrl).toBe("https://cdn.example.com/video.mp4");
+    // Each target now carries the account's PFM CONNECTION SLUG, not the bare
+    // Platform enum — TikTok ships as two connection types (`tiktok` and
+    // `tiktok_business`) and the batch payload has to name the one this row
+    // actually holds. See lib/providers/pfm-tiktok-business.ts. These three
+    // accounts have no `providerPlatformSlug`, so each resolves to its
+    // platform's original slug, which is the legacy behaviour preserved.
     expect(call.targets).toEqual([
       {
         providerAccountId: "sa_instagram",
-        platform: "INSTAGRAM",
+        platform: "instagram",
         options: { instagram: { trialReelType: "manual" } },
       },
       {
         providerAccountId: "sa_tiktok",
-        platform: "TIKTOK",
+        platform: "tiktok",
         options: {
           tiktok: {
             privacyLevel: "PUBLIC_TO_EVERYONE",
@@ -322,7 +328,7 @@ describe("publishBatchForPost", () => {
       },
       {
         providerAccountId: "sa_youtube",
-        platform: "YOUTUBE",
+        platform: "youtube",
         options: {
           youtube: {
             title: "Caption #tags",
