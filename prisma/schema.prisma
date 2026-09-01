@@ -478,8 +478,11 @@ model User {
   /// PRESENTATION ONLY. Neither column touches account health, NON_ADMIN_PROVIDER
   /// or any posting predicate; they hide a row and nothing else. Defaults OFF,
   /// so no backfill and no existing row changes behaviour.
-  postingPausedBannerDismissed Boolean @default(false)
-  reconnectBannerDismissed     Boolean @default(false)
+  postingPausedBannerDismissed    Boolean @default(false)
+  reconnectBannerDismissed        Boolean @default(false)
+  /// Advisory "TikTok and YouTube may fail" notice (lib/posting/platform-degraded.ts).
+  /// Same presentation-only contract as the two above.
+  platformDegradedBannerDismissed Boolean @default(false)
 
   /// The Discord SNOWFLAKE of the Discord account this user has linked, or null
   /// when they have never linked one (the default for every existing row — the

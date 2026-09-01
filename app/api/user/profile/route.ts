@@ -52,12 +52,13 @@ const updateSchema = z
     // card (components/layout/JoinDiscordCard.tsx) — write-once true, never
     // sent back to false by any client surface today.
     joinDiscordDismissed: z.boolean().optional(),
-    // Permanent cross-device dismissal of the two dismissible app-shell
+    // Permanent cross-device dismissal of the dismissible app-shell
     // banners (lib/hooks/useBannerDismissal.ts). Same write-once-true shape
     // as joinDiscordDismissed above; presentation only — neither flag touches
     // account health or any posting predicate.
     postingPausedBannerDismissed: z.boolean().optional(),
     reconnectBannerDismissed: z.boolean().optional(),
+    platformDegradedBannerDismissed: z.boolean().optional(),
   })
   .refine(
     (v) =>
@@ -75,7 +76,8 @@ const updateSchema = z
       v.autoEditingEnabled !== undefined ||
       v.joinDiscordDismissed !== undefined ||
       v.postingPausedBannerDismissed !== undefined ||
-      v.reconnectBannerDismissed !== undefined,
+      v.reconnectBannerDismissed !== undefined ||
+      v.platformDegradedBannerDismissed !== undefined,
     { message: "No fields to update" },
   );
 
@@ -117,6 +119,7 @@ export async function PATCH(req: NextRequest) {
     joinDiscordDismissed?: boolean;
     postingPausedBannerDismissed?: boolean;
     reconnectBannerDismissed?: boolean;
+    platformDegradedBannerDismissed?: boolean;
   } = {};
   if (parsed.data.name !== undefined) data.name = parsed.data.name;
   // Persist the creator About with real blank→null normalization (never "").
@@ -148,6 +151,9 @@ export async function PATCH(req: NextRequest) {
     data.postingPausedBannerDismissed = parsed.data.postingPausedBannerDismissed;
   if (parsed.data.reconnectBannerDismissed !== undefined)
     data.reconnectBannerDismissed = parsed.data.reconnectBannerDismissed;
+  if (parsed.data.platformDegradedBannerDismissed !== undefined)
+    data.platformDegradedBannerDismissed =
+      parsed.data.platformDegradedBannerDismissed;
 
   const user = await prisma.user.update({
     where: { id: userId! },
@@ -171,6 +177,7 @@ export async function PATCH(req: NextRequest) {
       joinDiscordDismissed: true,
       postingPausedBannerDismissed: true,
       reconnectBannerDismissed: true,
+      platformDegradedBannerDismissed: true,
     },
   });
 
@@ -217,6 +224,7 @@ export async function GET() {
       joinDiscordDismissed: true,
       postingPausedBannerDismissed: true,
       reconnectBannerDismissed: true,
+      platformDegradedBannerDismissed: true,
       _count: {
         select: {
           connectedAccounts: true,
