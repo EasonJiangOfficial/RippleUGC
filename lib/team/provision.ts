@@ -14,8 +14,7 @@
  *    lands them on the org workspace), and keeps the default FREE plan with
  *    NO trial — a coach is an org-side role, not a creator subscription, so
  *    it must never consume or require a plan tier (`needsTrialDecision` is
- *    false when `trialEndsAt` is null, so the trial gate never fires however
- *    many posts the seat makes).
+ *    false when `trialEndsAt` is null, so the trial gate never fires).
  *
  *  - Invited email HAS an account (creator or otherwise) → their password,
  *    plan, role, and flags are NEVER touched. We only add the BrandTeamMember

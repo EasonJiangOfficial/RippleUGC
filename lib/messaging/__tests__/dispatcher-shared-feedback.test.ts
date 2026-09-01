@@ -168,15 +168,10 @@ const PLAN_USER = {
     stripeSubscriptionId: null,
     trialDecisionMade: false,
   },
-  // SPENT trial (all five free videos posted), no decision, no paid sub →
-  // effectivePlan FREE (downgraded). ⚠️ The past date alone no longer downgrades
-  // anyone (owner ruling 2026-08-15); the five posts do.
+  // Expired trial, no decision, no paid sub → effectivePlan FREE (downgraded).
   TRIAL_LAPSED: {
     plan: "MAX",
     trialEndsAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
-    scheduledPosts: Array.from({ length: 5 }, (_, i) => ({
-      createdAt: new Date(2026, 0, i + 1),
-    })),
     stripeSubscriptionId: null,
     trialDecisionMade: false,
   },

@@ -78,6 +78,31 @@ function walk(dir: string, out: string[] = []): string[] {
 
 const FILES = ROOTS.flatMap((r) => walk(join(process.cwd(), r)));
 
+/**
+ * ═══ THE ONE ALLOWED SURFACE, AND WHY IT IS ALLOWED ════════════════════════
+ *
+ * Added at the v2/catchup <- main merge (2026-08-31). The ban above is owner
+ * directive 2026-08-08 — *"in v2 remove commign soon from everything"*. The
+ * sidebar's greyed Editing row is a LATER and NARROWER instruction from the
+ * same owner, 2026-08-31: *"put editing in the navbar and grey it out and when
+ * someone clicks or hovers on it, it says coming soon"* (shipped on `main` as
+ * b39221dba and merged here). A newer, specific directive beats an older,
+ * general one, so this row is an exception rather than a violation.
+ *
+ * ⚠️ IT IS A ONE-FILE ALLOWLIST, NOT A RELAXED MATCHER, ON PURPOSE. The three
+ * mechanisms named in the docblock above each came back after being removed
+ * once; widening `BANNED` would re-open the door for all of them. Every other
+ * file in app/ and components/ is still held to the 08-08 rule, and this entry
+ * names the ONE row the owner asked for by name.
+ *
+ * ⚠️ WHAT IT DOES NOT COVER. The row's copy is asserted positively by
+ * components/layout/__tests__/sidebar-editing-coming-soon.test.tsx, so the
+ * string is still pinned somewhere — it is not merely un-checked here. If that
+ * row is ever removed, DELETE THIS ENTRY rather than leaving a standing licence
+ * for the phrase in the most-seen component in the product.
+ */
+const ALLOWED = new Set(["components/layout/Sidebar.tsx"]);
+
 describe("no user-facing 'coming soon'", () => {
   it("scanned a plausible number of source files (guards the guard)", () => {
     // If a refactor moves the tree and this silently scans nothing, the
@@ -110,8 +135,22 @@ describe("no user-facing 'coming soon'", () => {
   it("no live source under app/ or components/ renders it", () => {
     const offenders = FILES.filter((f) =>
       BANNED.test(normalize(stripComments(readFileSync(f, "utf8")))),
-    ).map((f) => f.replace(process.cwd() + "/", ""));
+    )
+      .map((f) => f.replace(process.cwd() + "/", ""))
+      .filter((f) => !ALLOWED.has(f));
 
     expect(offenders).toEqual([]);
+  });
+
+  it("the allowlist is not stale — every entry still contains the phrase", () => {
+    // An allowlist that outlives the code it excused silently licenses the
+    // phrase for a whole file. If the Editing row goes, this must fail.
+    for (const rel of ALLOWED) {
+      const src = readFileSync(join(process.cwd(), rel), "utf8");
+      expect(
+        BANNED.test(normalize(stripComments(src))),
+        `${rel} is allowlisted but no longer renders "coming soon" — drop it from ALLOWED`,
+      ).toBe(true);
+    }
   });
 });

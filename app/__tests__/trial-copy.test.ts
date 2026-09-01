@@ -7,6 +7,7 @@
  * `app/trial-copy.ts`, and this file fails if one drifts back out.
  */
 import { readFileSync } from "node:fs";
+import { stripComments } from "../../__tests__/design/strip-comments";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -90,14 +91,52 @@ describe("the trial's copy states both bounds and which one wins", () => {
   });
 });
 
-describe("no trial surface has retyped a day count", () => {
-  it.each(COPY_SURFACES)("%s never says '7-day trial' or 'N days ... trial'", (file) => {
-    const src = read(file);
-    expect(src).not.toMatch(/7[\s-]?day free trial/i);
-    expect(src).not.toMatch(/7[\s-]?day trial/i);
-    expect(src).not.toMatch(/free trial (expires|ends) in/i);
-    expect(src).not.toMatch(/days? of full Max access/i);
-    expect(src).not.toMatch(/left in free trial/i);
+/**
+ * ═══ REWRITTEN AT THE v2/catchup <- main MERGE (2026-08-31) ════════════════
+ *
+ * This guard used to ban ANY mention of days on a trial surface, because under
+ * the 2026-08-15 ruling the trial had NO clock and a day count was therefore
+ * always a lie. The owner has since overridden that ruling himself — *"When I
+ * said there was no clock, I didn't think about the system enough back then.
+ * Override that and implement the seven-day trial thing again"* — so the trial
+ * DOES end on a seven-day clock and naming days is honest again. Two of its
+ * patterns (`/days? of full Max access/`, `/7-day trial/`) had become
+ * assertions that the copy must NOT say something true.
+ *
+ * ⚠️ NARROWED, NOT WEAKENED. The property it really protects is unchanged and
+ * is the whole reason `app/trial-copy.ts` exists: no surface may HARDCODE the
+ * trial's numbers. Five pages once hand-typed five different claims while the
+ * code enforced a sixth. A bare literal typed into a page is still a failure;
+ * the same sentence built from `TRIAL_TOTAL_DAYS` / `TRIAL_FREE_POSTS` is fine,
+ * because changing the constant changes the copy with it.
+ *
+ * ⚠️ IT ANCHORS ON *OUR* NUMBERS, NOT ON `\d+`, AND THAT IS DELIBERATE — it is
+ * also how the original was built. `components/CompetitorComparisonTable.tsx`
+ * legitimately hardcodes OTHER products' trials ("14-day trial only"); those
+ * are facts about Later and Buffer, not claims about Ripple, and a `\d+`
+ * pattern flags them as violations. Interpolating the real constants keeps the
+ * guard pointed at Ripple's own promise, and it self-updates if the trial ever
+ * moves to 14 days — at which point a hardcoded "14-day free trial" on one of
+ * OUR surfaces correctly becomes a failure.
+ *
+ * ⚠️ COMMENTS ARE STRIPPED, same convention as __tests__/design/*: several of
+ * these files explain the rule in prose that names the numbers, and matching
+ * raw text would punish exactly the comments that keep the decision from being
+ * quietly reversed.
+ */
+describe("no trial surface has retyped the trial's numbers as literals", () => {
+  const D = String(TRIAL_TOTAL_DAYS);
+  const P = String(TRIAL_FREE_POSTS);
+
+  it.each(COPY_SURFACES)("%s builds its trial copy from the constants", (file) => {
+    const src = stripComments(read(file));
+    // Ripple's own day count, typed out.
+    expect(src).not.toMatch(new RegExp(`\\b${D}[\\s-]?day free trial`, "i"));
+    expect(src).not.toMatch(new RegExp(`\\b${D}[\\s-]?days? of full Max access`, "i"));
+    expect(src).not.toMatch(new RegExp(`free trial (expires|ends) in ${D}`, "i"));
+    // Ripple's own post budget, typed out.
+    expect(src).not.toMatch(new RegExp(`\\b${P} free (posts?|videos?)\\b`, "i"));
+    expect(src).not.toMatch(new RegExp(`trial ends after ${P} posted`, "i"));
   });
 });
 
@@ -198,5 +237,44 @@ describe("trialClosestBound — the bar shows whichever comes first", () => {
   it("clamps — an over-spent budget or a stale clock cannot go past the ends", () => {
     expect(trialClosestBound({ daysLeft: 99, postsUsed: 0 }).fraction).toBe(1);
     expect(trialClosestBound({ daysLeft: 3, postsUsed: 99 }).fraction).toBe(0);
+  });
+});
+
+/**
+ * ═══ KEPT FROM `main` AT THE v2/catchup <- main MERGE (2026-08-31) ══════════
+ *
+ * `main` carried a guard that `lib/stripe.ts` DERIVED `TRIAL_DURATION_MS` from
+ * the gate's own day constant, so "the stamp matches the gate". It was written
+ * as a source regex against a layout this branch does not have: here the
+ * constant LIVES in `lib/trial-gate.ts` and `lib/stripe.ts` only re-exports it,
+ * so there is ONE number rather than two that must be kept equal.
+ *
+ * The guard is REWRITTEN, not dropped — its property is stronger on this branch
+ * and still worth pinning, because the reason the constant moved (keeping the
+ * Stripe SDK out of the client bundle) makes re-inlining a tempting "fix".
+ */
+describe("the stamp and the gate are ONE constant (kept from main, rewritten)", () => {
+  it("lib/stripe.ts RE-EXPORTS TRIAL_DURATION_MS instead of redefining it", () => {
+    // ⚠️ THE OWNING MODULE IS NOT ASSERTED BY PATH, ON PURPOSE. It has already
+    // moved twice — lib/stripe.ts -> lib/trial-gate.ts (to keep the Stripe SDK
+    // out of the client bundle) -> lib/trial-duration.ts (a leaf, to break an
+    // import cycle). Pinning today's path would fail the next legitimate move
+    // while catching nothing. The PROPERTY that matters is that `lib/stripe.ts`
+    // forwards the constant rather than declaring a second copy of the number.
+    const src = read("lib/stripe.ts");
+    expect(src).toMatch(/export\s*\{\s*TRIAL_DURATION_MS\s*\}\s*from\s*"@\//);
+    // No second definition anywhere in the module.
+    expect(src).not.toMatch(/const\s+TRIAL_DURATION_MS\s*=/);
+  });
+
+  it("the value Stripe stamps IS the value the gate enforces", async () => {
+    // Whatever module owns it, these three must be the same number: what
+    // registration stamps, what `isTrialOver` compares against, and what the
+    // copy renders.
+    const gate = await import("@/lib/trial-gate");
+    const stripeMod = await import("@/lib/stripe");
+    expect(stripeMod.TRIAL_DURATION_MS).toBe(gate.TRIAL_DURATION_MS);
+    // ...and the copy's day total is derived from that same number.
+    expect(TRIAL_TOTAL_DAYS).toBe(Math.round(gate.TRIAL_DURATION_MS / 86_400_000));
   });
 });

@@ -1,0 +1,107 @@
+/**
+ * POST /api/inspiration/transcribe-url — resolve a pasted TikTok / Instagram /
+ * YouTube link into an inspiration-library reference row so the EXISTING
+ * transcription pipeline (POST /api/transcribe + useReferenceTranscript) can
+ * run against it.
+ *
+ * Body: { url: string }
+ * 200 { referenceVideoId, referenceType }
+ *
+ * ## Why this route exists at all
+ *
+ * `/api/transcribe` takes a `videoId` — a library ROW id — never a URL, and it
+ * is deliberately `requireSession()`-only because it merely replays inspiration
+ * rows we already hold. That reasoning does NOT survive a URL box, where the
+ * user picks arbitrary new media: bolting a resolver onto the session-only
+ * route would hand every FREE account unlimited arbitrary-URL scraping plus
+ * ASR that paying users fund. So the URL→row step lives here, behind
+ * `requireProUser()` and its own per-user rate limit, and hands the resolved
+ * row id back to the client, which then drives the unchanged /api/transcribe
+ * contract. Every cache and budget on that path (the cross-table transcript
+ * cache, the per-user hourly ASR rate limit, and the shared daily ASR budget)
+ * stays exactly where it is.
+ *
+ * ## This route WRITES
+ *
+ * `resolvePublicCreatorVideoFromUrl` reuses a library row when it has one and
+ * otherwise scrapes once and creates PublicCreator + PublicCreatorVideo rows.
+ * That scrape is metered and can take ~60s, hence the same 10/min/user limit
+ * the sibling paste-and-attach route uses.
+ *
+ * Errors: 400 unparseable URL (no scrape, no rows written) · 401/403 gate ·
+ * 422 valid URL we could not scrape (private / deleted / age-gated — the
+ * message is the resolver's per-mode user copy, never a vendor detail) ·
+ * 429 rate limit · 500 unexpected.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { requireProUser } from "@/lib/plan";
+import { checkRateLimit } from "@/lib/rate-limit";
+import {
+  resolvePublicCreatorVideoFromUrl,
+  InvalidReferenceUrlError,
+  ReferenceScrapeError,
+} from "@/lib/posts/reference-from-url";
+
+const bodySchema = z
+  .object({
+    url: z.string().trim().min(1).max(2048),
+  })
+  .strict();
+
+export async function POST(req: NextRequest) {
+  const { userId, error } = await requireProUser();
+  if (error) return error;
+
+  const rl = await checkRateLimit(`inspiration-transcribe-url:${userId}`, {
+    maxRequests: 10,
+    windowSec: 60,
+  });
+  if (!rl.allowed) {
+    return NextResponse.json(
+      {
+        error:
+          "You're transcribing links too quickly. Please try again in a minute.",
+      },
+      { status: 429 },
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
+
+  const parsed = bodySchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message ?? "Invalid request" },
+      { status: 400 },
+    );
+  }
+
+  try {
+    const resolved = await resolvePublicCreatorVideoFromUrl(parsed.data.url);
+    return NextResponse.json({
+      referenceVideoId: resolved.referenceVideoId,
+      referenceType: resolved.type,
+    });
+  } catch (err) {
+    if (err instanceof InvalidReferenceUrlError) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
+    }
+    if (err instanceof ReferenceScrapeError) {
+      // Already user-facing per-mode copy (InstagramMetadataUnavailableError's
+      // `userMessage`, the looter2 budget line, or the platform's own) — see
+      // lib/posts/reference-from-url.ts#userFacingScrapeMessage.
+      return NextResponse.json({ error: err.message }, { status: 422 });
+    }
+    console.error("[inspiration/transcribe-url] Failed:", err);
+    return NextResponse.json(
+      { error: "Could not look up that link." },
+      { status: 500 },
+    );
+  }
+}

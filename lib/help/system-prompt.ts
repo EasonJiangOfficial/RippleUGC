@@ -1,5 +1,8 @@
 import { INCLUDED_BOOSTED_CAMPAIGNS } from "@/lib/plan/boosted-campaigns";
-import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
+import { TRIAL_DURATION_MS, TRIAL_FREE_POSTS } from "@/lib/trial-gate";
+
+/** The trial's day bound, DERIVED — never typed, so it cannot go stale. */
+const TRIAL_DAYS = Math.round(TRIAL_DURATION_MS / 86_400_000);
 
 
 /**
@@ -67,7 +70,7 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 ## Plan Tiers
 
-**Free Trial** — New accounts start with ${TRIAL_FREE_POSTS} free posts on full Max access, no credit card needed. THERE IS NO TIME LIMIT: the trial is measured in videos that actually went out, not in days, and a post that failed to publish does not use one up. When the ${TRIAL_FREE_POSTS} are posted you choose to keep Max, downgrade to Pro, or drop to Free — there's no automatic charge.
+**Free Trial** — New accounts start with ${TRIAL_DAYS} days of full Max access and ${TRIAL_FREE_POSTS} free posted videos, no credit card needed. The trial ends at whichever of those two runs out first. When it ends you choose to keep Max, downgrade to Pro, or drop to Free — there's no automatic charge.
 
 **Free Plan** — Not a plan you can buy: it is what an account falls back to when a trial or subscription lapses. Post scheduling, 3 posts/day, 1 campaign, account connections, and the Portfolio Maker (free on every plan).
 

@@ -9,6 +9,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import {
   countTrialPostsPublished,
+  isTrialOver,
   TRIAL_FREE_POSTS,
   TRIAL_POSTS_SELECT,
 } from "@/lib/trial-gate";
@@ -59,15 +60,24 @@ function mapUserRow(
   u: UserRowInput,
   affiliations?: Map<string, UserAffiliations>,
 ) {
-  // ⚠️ POSTS, NOT DAYS (owner ruling 2026-08-15). `trialEndsAt` is read for
-  // PRESENCE only — it marks that a trial exists and is never compared to now.
-  // The trial is live until TRIAL_FREE_POSTS videos have actually gone out.
+  // ⚠️ POSTS **AND** DAYS — whichever lands first (v2/catchup <- main merge,
+  // 2026-08-31). The 2026-08-15 ruling this block was written under deleted the
+  // clock and the owner has since overridden it himself: *"When I said there was
+  // no clock, I didn't think about the system enough back then. Override that
+  // and implement the seven-day trial thing again"*.
+  //
+  // `trialEndsAt` is therefore read TWICE and the two readings do not conflict:
+  // for PRESENCE (does this account have a trial at all) and, via `isTrialOver`,
+  // as the seven-day expiry. Without the second one this panel showed an
+  // operator "trial user, 3 free posts left" for an account the app had already
+  // walled on the clock — the admin view disagreeing with the gate about who is
+  // on a trial is exactly the confusion this row exists to prevent.
   const trialPostsUsed = countTrialPostsPublished(u);
   const isTrialUser =
     (u.plan === "PRO" || u.plan === "MAX") &&
     !u.stripeSubscriptionId &&
     !!u.trialEndsAt &&
-    trialPostsUsed < TRIAL_FREE_POSTS;
+    !isTrialOver({ ...u, trialPostsPublished: trialPostsUsed });
   const aff = affiliations?.get(u.id);
   return {
     id: u.id,

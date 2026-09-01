@@ -160,6 +160,22 @@ function stubPlan(plan: string) {
           }),
       });
     }
+    // THE EDITING ROW'S SERVER ANSWER (v2 <- main merge, 2026-08-31). The row is
+    // LIVE only when GET /api/creator/editing-queue says `visible`, and greyed
+    // "Coming soon" otherwise (owner, 2026-08-31, arriving via `main` b39221dba).
+    // These fixtures carry no assigned editor and no job in flight, so the honest
+    // answer is the POOL-ELIGIBLE arm of lib/editor/editing-page-access.ts alone:
+    // the paying tiers. Without this the row would read "Coming soon" and the
+    // onboarding-unlock case below could no longer see the lock it is asserting on.
+    if (String(url).includes("/api/creator/editing-queue")) {
+      return Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            visible: plan === "PRO" || plan === "MAX" || plan === "ADMIN",
+          }),
+      });
+    }
     return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
   });
 }

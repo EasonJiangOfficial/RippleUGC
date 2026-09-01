@@ -70,7 +70,10 @@ import {
 } from "@/lib/team/workspace";
 import { toggleCreatorAccount } from "@/lib/creator/toggle-account";
 import { PLAN_BILLING_HREF } from "@/lib/plan/refusal-action";
-import { applyLiteEditingLock } from "@/lib/editor/lite-editing-lock";
+import {
+  applyLiteEditingLock,
+  LITE_EDITING_NAV_HREF,
+} from "@/lib/editor/lite-editing-lock";
 import { useToast } from "@/lib/toast-context";
 import { useUnreadAlerts } from "@/components/alerts/useUnreadAlerts";
 import { JoinDiscordCard } from "@/components/layout/JoinDiscordCard";
@@ -233,6 +236,23 @@ const creatorCoreNavigation: CreatorNavItem[] = [
   { name: "Finances", href: "/finances", icon: DollarSign },
 ];
 
+
+/*
+ * ⛳ `editingComingSoonNavItem` USED TO STAND HERE and was removed at the
+ * v2/catchup <- main merge (2026-08-31). It spread `...editingNavItem`, a
+ * module-level row that only `main` had — this branch keeps its single Editing
+ * row in `creatorCoreNavigation` instead, so the constant was left referencing
+ * a name that no longer exists.
+ *
+ * THE OWNER DIRECTIVE IT CARRIED IS NOT LOST — it moved, intact, into the lock
+ * map in `creatorCoreItems` below: *"put editing in the navbar and grey it out
+ * and when someone clicks or hovers on it, it says coming soon"*. It still
+ * reuses the same `locked` / `lockReason` affordance (greyed, lock icon, native
+ * title on hover, toast on click, sr-only reason, href neutralized to "#")
+ * rather than inventing a second disabled style, and it is still NOT a plan
+ * gate: no upgrade unlocks it, which is why the copy is a date-less
+ * "Coming soon".
+ */
 
 // Referrals lives in the account dropdown (bottom of the sidebar), not the
 // nav list — owner directive: "move the referrals item from the nav bar into
@@ -414,9 +434,17 @@ interface PlanData {
   trial?: {
     isTrialing: boolean;
     trialExpired: boolean;
-    trialPostsUsed: number;
-    trialPostsLimit: number;
+    /**
+     * ⛳ `daysLeft` IS NOT HERE, AND ITS ABSENCE IS DELIBERATE (merge,
+     * 2026-08-31). `main` sent a server-computed day count on this payload; a
+     * number computed on the server and then cached is wrong within the hour,
+     * and this rail renders on every page. The day count is derived CLIENT-side
+     * from `trialEndsAt` instead, re-evaluated on a timer — see `trialDaysLeft`
+     * (app/trial-copy.ts) and the `clockTick` interval below.
+     */
     trialEndsAt?: string | null;
+    /** Settled PLUS in-flight — the same meter `canCreatePost` admits against. */
+    trialPostsUsed?: number;
     postsUsed: number;
     postsLimit: number;
     /** The trial's credit balance, server-resolved. `null` off-trial. */
@@ -515,6 +543,24 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
+  }, [sessionRole]);
+
+  // Does this session see a LIVE Editing row? One cheap read of the SAME
+  // endpoint the page itself uses (`visible` = assigned editor, pool-eligible
+  // plan, or a job in flight), so the row and the page can never disagree.
+  // Ported from `main` (b39221dba) at the v2 merge; the greying it drives is
+  // composed with the plan lock in `creatorCoreItems` below.
+  //
+  // BRAND sessions with no creator account never ask (the route 403s them), and
+  // a failed or pending fetch leaves the row GREYED — never a live link that the
+  // page guard would immediately bounce.
+  const [showEditingNav, setShowEditingNav] = useState(false);
+  useEffect(() => {
+    if (sessionRole === "BRAND") return;
+    fetch("/api/creator/editing-queue")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => { if (data?.visible === true) setShowEditingNav(true); })
+      .catch(() => { });
   }, [sessionRole]);
 
   // Fetch avatar from profile API
@@ -722,6 +768,13 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // Onboarding-locked items STAY in the nav (owner directive: grey out +
   // explain, never remove) — only the `proOnly` plan gate still filters
   // items out entirely (unchanged, out of scope for the onboarding-lock work).
+  // ⚠️ NO EDITING ROW IS APPENDED HERE (v2/catchup ← main merge, 2026-08-31).
+  // `main` appended `showEditingNav ? editingNavItem : editingComingSoonNavItem`
+  // at this point, because on `main` the row was NOT in the module-level table.
+  // On this branch it IS — `creatorCoreNavigation` carries exactly one
+  // `{ name: "Editing", href: "/editing" }` row — so appending main's would have
+  // rendered TWO Editing rows and broken `getByRole("link", { name: /editing/i })`
+  // in both sides' suites. Main's rule is preserved, moved to the lock map below.
   const creatorCoreItems: CreatorNavItem[] = [
     ...creatorCoreNavigation,
   ]
@@ -747,9 +800,42 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
         !creatorRoadmapPutAway(creatorRoadmap),
     )
     .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps, creatorRoadmap?.navRules))
-    // Auto-editing's plan gate: LITE/FREE keep the row but it is greyed and
-    // unclickable (owner 2026-08-17). A no-op for every other href.
-    .map((item) => applyLiteEditingLock(item, planData.plan, planLoaded));
+    // ═══ THE EDITING ROW'S TWO GREYING RULES, COMBINED (merge, 2026-08-31) ═══
+    //
+    // `v2/catchup` greyed this row by PLAN (`applyLiteEditingLock`, owner
+    // 2026-08-17: LITE keeps the row, greyed, "Upgrade to Pro or Max").
+    // `main` greyed it by EDITOR ASSIGNMENT (b39221dba, owner 2026-08-31:
+    // *"put editing in the navbar and grey it out and when someone clicks or
+    // hovers on it, it says coming soon"*). Taking either side alone loses the
+    // other's rule, so they are composed here rather than picked between:
+    //
+    //   LIVE      iff the server says `visible` — which is
+    //             `hasAssignedEditor || poolEligible || hasInFlightEditing`
+    //             (lib/editor/editing-page-access.ts). This is the arm that
+    //             honours the standing rule that A CREATOR WHOSE ORG ASSIGNED
+    //             THEM AN EDITOR MUST REACH THE EDITING PAGE — including a LITE
+    //             creator, whom the plan lock alone would have walled.
+    //   GREYED    otherwise, and the PLAN decides only the WORDING:
+    //             "Upgrade to Pro or Max" when the plan is genuinely the
+    //             blocker, "Coming soon" for everyone else (main's copy — a
+    //             date-less teaser, deliberately not an upgrade prompt, because
+    //             no upgrade unlocks an editor that has not been assigned).
+    //
+    // ⚠️ `showEditingNav` STARTS false AND IS SET ASYNC, so the row paints as
+    // "Coming soon" for one tick before flipping live. That is `main`'s shipped
+    // behaviour too (its default row was the teaser) and is deliberate: a
+    // pending or failed fetch must never render a live link that the page guard
+    // then bounces.
+    //
+    // Authorization is never this row: app/editing/page.tsx re-decides both
+    // rules server-side (`redirectIfLiteEditingLocked`, `requireEditingAccess`).
+    .map((item) => {
+      if (item.href !== LITE_EDITING_NAV_HREF) return item;
+      if (showEditingNav) return item;
+      const planLocked = applyLiteEditingLock(item, planData.plan, planLoaded);
+      if (planLocked.locked) return planLocked;
+      return { ...item, locked: true, lockReason: "Coming soon" };
+    });
 
   // Referrals (account-dropdown item, see referralsNavItem above): same
   // onboarding-roadmap gate ("plan" step, NAV_RULES["/referrals"]) the old nav
@@ -1561,7 +1647,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           <div className="mb-2 flex items-center gap-1.5">
             <AlertTriangle className="h-3.5 w-3.5 text-[var(--color-danger)]" />
             <span className="text-label font-medium text-themed">
-              Free posts used up
+              Trial expired
             </span>
           </div>
           <p className="mb-2 text-label text-themed-dim">
