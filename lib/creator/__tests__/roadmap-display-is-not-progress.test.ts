@@ -120,6 +120,22 @@ describe("the source-level separation", () => {
     ).not.toMatch(/\bdisplay\b/);
   });
 
+  it("the /roadmap redirect is conditional on FINISHED, not on dismissal alone", () => {
+    // ⛳ THE OTHER HALF OF THE BOUNCE ABOVE. `creatorOnboardingBounce` sends an
+    // unfinished dismissed creator to /roadmap on purpose (see the case above).
+    // While the page redirected on dismissal ALONE, that bounce landed on a
+    // page that immediately sent them back — a ping-pong that served a blank
+    // content area. Reproduced live 2026-08-31 when the Discord step started
+    // applying to an already-dismissed account.
+    const PAGE_SRC = readFileSync(
+      fileURLToPath(new URL("../../../app/roadmap/page.tsx", import.meta.url)),
+      "utf8",
+    );
+    expect(PAGE_SRC).toContain(
+      "if (creatorRoadmapPutAway(roadmap) && !creatorOnboardingUnfinished(roadmap)) {",
+    );
+  });
+
   it("the server loader strips `display` before it calls the builder", () => {
     // The load-bearing line. If `display` were left in `...signals` it would be
     // handed straight to the builder.

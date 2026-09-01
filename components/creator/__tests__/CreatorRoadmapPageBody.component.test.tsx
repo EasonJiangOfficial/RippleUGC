@@ -162,6 +162,36 @@ describe("CreatorRoadmapPageBody — the dismissal", () => {
     expect(screen.queryByRole("button", { name: /bring onboarding back/i })).toBeNull();
   });
 
+  it("still shows the list to a DISMISSED creator whose roadmap re-opened", async () => {
+    // ⛳ THE BLANK-PAGE PING-PONG, reproduced live 2026-08-31 on a real local
+    // account: onboarding had been put away, then the Discord step started
+    // applying (the deployment configured DISCORD_BOT_TOKEN +
+    // DISCORD_COMMUNITY_GUILD_ID), so `nextStep` was non-null again.
+    // AppLayout bounced /dashboard -> /roadmap and the page redirected
+    // /roadmap -> /dashboard, so the creator was served an empty content area
+    // and could not use the product.
+    //
+    // `app/roadmap/page.tsx` now only redirects a dismissed creator who is
+    // FINISHED, so an unfinished one reaches this component on purpose - and
+    // it must render the honest checklist, not the same blank page.
+    render(
+      <CreatorRoadmapPageBody
+        roadmap={roadmapFixture({
+          display: { celebrated: true, dismissed: true },
+          steps: [{ ...step, completed: false }],
+          trail: [{ status: "upcoming", completed: false }],
+          done: 0,
+          pct: 0,
+          nextStep: { ...step, completed: false },
+        })}
+      />,
+    );
+    expect(screen.getByTestId("roadmap-card")).toBeTruthy();
+    // Not finished, so neither the celebration nor the put-away button belongs.
+    expect(screen.queryByTestId("roadmap-celebration")).toBeNull();
+    expect(screen.queryByTestId("roadmap-dismiss")).toBeNull();
+  });
+
   it("rolls the optimistic hide back when the write fails", async () => {
     fetchMock.mockResolvedValue({ ok: false });
     const user = userEvent.setup();

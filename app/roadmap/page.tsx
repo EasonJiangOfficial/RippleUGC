@@ -5,7 +5,10 @@ import { CreatorRoadmapPageBody } from "@/components/creator/CreatorRoadmapPageB
 import { authOptions } from "@/lib/auth";
 import { resolveActingUserId } from "@/lib/community/acting-user";
 import { getCreatorOnboardingRoadmap } from "@/lib/creator/onboarding-roadmap";
-import { creatorRoadmapPutAway } from "@/lib/creator/onboarding-roadmap-shared";
+import {
+  creatorOnboardingUnfinished,
+  creatorRoadmapPutAway,
+} from "@/lib/creator/onboarding-roadmap-shared";
 
 export const metadata: Metadata = {
   title: "Onboarding",
@@ -61,6 +64,26 @@ export const metadata: Metadata = {
  * here from other surfaces off the LIVE predicates, and this redirect runs
  * after that, so a creator who dismissed and then disconnected everything is
  * still bounced, still lands, and still sees the real list.
+ *
+ * ⛔ AND THAT LAST SENTENCE IS WHY THE REDIRECT IS CONDITIONAL ON `UNFINISHED`
+ * (fixed 2026-08-31). It used to fire on dismissal ALONE, which made the
+ * sentence above false and turned the two rules into a ping-pong: AppLayout
+ * bounces an unfinished creator /dashboard → /roadmap, this line sent them
+ * /roadmap → /dashboard, and they sat on a blank content area with no way out.
+ *
+ * It is not a rare state. Dismissal is offered once, but `nextStep` is
+ * recomputed from live predicates forever, so anything that re-opens the
+ * checklist re-opens the loop — a disconnected account, an archived deal, or
+ * the Discord join step becoming real on a deployment that finally set
+ * DISCORD_BOT_TOKEN + DISCORD_COMMUNITY_GUILD_ID. Reproduced live on
+ * 2026-08-31 on `max@ripple.local` the moment the Discord step started
+ * applying: a put-away creator, bounced here, served an empty page.
+ *
+ * A creator who is genuinely FINISHED and dismissed still gets what the owner
+ * asked for — the page does not show up. An UNFINISHED one lands and sees the
+ * honest list, which is the behaviour
+ * `lib/creator/__tests__/roadmap-display-is-not-progress.test.ts` already
+ * asserts the bounce provides.
  */
 export default async function CreatorRoadmapPage() {
   const session = await getServerSession(authOptions);
@@ -71,8 +94,11 @@ export default async function CreatorRoadmapPage() {
   if (("error" in acting && acting.error) || !acting.actingUserId) redirect("/login");
 
   const roadmap = await getCreatorOnboardingRoadmap(acting.actingUserId);
-  // Put away ⇒ the page is not here. See the docblock for why /dashboard and
-  // not a 404, and for why this can never become a gate.
-  if (creatorRoadmapPutAway(roadmap)) redirect("/dashboard");
+  // Put away AND finished ⇒ the page is not here. See the docblock for why
+  // /dashboard and not a 404, why this can never become a gate, and why the
+  // `unfinished` half is what stops the blank-page ping-pong.
+  if (creatorRoadmapPutAway(roadmap) && !creatorOnboardingUnfinished(roadmap)) {
+    redirect("/dashboard");
+  }
   return <CreatorRoadmapPageBody roadmap={roadmap} />;
 }

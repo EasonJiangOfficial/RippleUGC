@@ -73,7 +73,20 @@ export function CreatorRoadmapPageBody({
   const reduceMotion = useReducedMotion();
   const router = useRouter();
 
-  const [dismissed, setDismissed] = useState(roadmap.display?.dismissed === true);
+  // ⛳ SEEDED FROM `dismissed AND complete`, not from `dismissed` alone.
+  //
+  // `app/roadmap/page.tsx` only redirects a put-away creator away when their
+  // roadmap is FINISHED (see its docblock — redirecting on dismissal alone was
+  // a blank-page ping-pong with the AppLayout bounce). So an UNFINISHED
+  // dismissed creator now reaches this component on purpose, and seeding
+  // `true` here would hand them the very blank page that fix removed.
+  //
+  // The optimistic branch below is unaffected: "Put onboarding away" only
+  // renders when `complete`, so the same-tick dismissal it exists for is always
+  // a complete roadmap.
+  const [dismissed, setDismissed] = useState(
+    roadmap.display?.dismissed === true && complete,
+  );
   const [busy, setBusy] = useState(false);
   // Seeded from the SERVER stamp, so the burst survives neither a refresh nor a
   // second device. Absent `display` (a fixture, a client rebuild) reads as

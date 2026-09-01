@@ -73,10 +73,26 @@ export const DEALS_SURFACE_PATH = `${ACCOUNTS_SURFACE_PATHNAME}?tab=campaigns`;
 
 export type CreatorOnboardingStepId =
   // Owner directive 2026-08-08: "when they create a new account, force them to
-  // join the discord". FIRST because that is when they said it happens. It is
-  // SKIPPED whenever the Discord link is not configured on this deployment —
-  // see the note on `discordLinkConfigured` below; a required step nobody can
-  // complete is a locked-out user, and today NO environment configures it.
+  // join the discord". Re-stated 2026-08-31: *"for creator onboarding make sure
+  // joining discord is the first step"*. FIRST in this union, and FIRST is what
+  // a creator actually gets: `nextStep` is the first non-skipped, non-optional,
+  // incomplete step, and `creatorOnboardingBounce` lands every unfinished
+  // creator on CREATOR_ROADMAP_PATH — so an un-joined creator opens onboarding
+  // with this step outstanding at the top.
+  //
+  // ⚠️ SKIPPED ONLY WHEN THE MEMBERSHIP CHECK IS UNCONFIGURED — the gate is
+  // `signals.discordJoinConfigured` (`isDiscordJoinConfigured()`:
+  // DISCORD_BOT_TOKEN + DISCORD_COMMUNITY_GUILD_ID). That is what keeps a
+  // deployment with no Discord from locking every new creator behind a step
+  // nobody there can complete, and it is the ONE reason this step ever hides.
+  //
+  // ⛔ NOT `discordLinkConfigured`. That signal has been accepted-and-ignored
+  // since 2026-08-14 (see its docblock) — it asked "can they START the OAuth
+  // link?", which is the wrong question for a step that promises a channel in a
+  // guild. This comment named it, and also claimed "today NO environment
+  // configures it", until 2026-08-31: both were stale. Local dev and any
+  // deployment with a bot token and a guild id configure the REAL gate, where
+  // `isDiscordJoinConfigured()` returns true and this step applies.
   | "discord"
   | "campaign"
   // Owner directive 2026-08-08: a PRO/MAX creator's posts are published BY A
