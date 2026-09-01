@@ -8,7 +8,13 @@
  *   1. "This should be in que if it isnt and also remove it from
  *      marketplace" (owner) — the section renders on /editor/queue, is
  *      absent when there is nothing delivered (no third empty card), and is
- *      collapsed by default (a native `<details>`, not a second state var).
+ *      EXPANDED by default (a native `<details open>`, not a second state var).
+ *
+ *      ⚠️ SUPERSEDED 2026-08-31. This used to pin `open === false`. Owner,
+ *      2026-08-31, on the shipped section: *"It should be expanded by default.
+ *      It shouldn't be collapsed"*. The `<details>` is kept so the editor can
+ *      still fold it away, so the assertion flips rather than being deleted —
+ *      the section must still BE a `<details>`, just an open one.
  *
  *   2. "for the posts delivered it should allow the editor to click on it
  *      and see the performance if the post was posted" (owner) — a delivered
@@ -79,14 +85,16 @@ describe("the section itself", () => {
     expect(screen.queryByTestId("editor-queue-delivered")).toBeNull();
   });
 
-  it("renders the section, WITH the count, collapsed by default", () => {
+  it("renders the section, WITH the count, expanded by default (owner 2026-08-31)", () => {
     renderPanel();
     const section = screen.getByTestId(
       "editor-queue-delivered",
     ) as HTMLDetailsElement;
     expect(section.textContent).toMatch(/delivered by you/i);
     expect(section.textContent).toMatch(`(${MY_DELIVERED.length})`);
-    expect(section.open).toBe(false);
+    // Still a <details>, so the control exists — but it opens EXPANDED.
+    expect(section.tagName).toBe("DETAILS");
+    expect(section.open).toBe(true);
   });
 
   it("never accepts or renders a capacity/cap control — delivered work has none to show", () => {

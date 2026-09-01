@@ -970,7 +970,7 @@ export function EditorClaimedJobsPanel({
           the job and refunds the creator. Kept because it is a number, not a
           sentence: the capacity count, now a chip on the heading row. */}
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h2 className="font-mono text-micro uppercase text-themed-muted">
+        <h2 className="font-mono text-label uppercase text-themed-muted">
           {t("claimed.heading")}{" "}
           <span className="tabular-nums">({rows.length})</span>
         </h2>
@@ -979,7 +979,7 @@ export function EditorClaimedJobsPanel({
             data-testid="editor-queue-marketplace-capacity"
             data-active-claims={capacity.activeClaims}
             data-max-active-claims={capacity.maxActiveClaims}
-            className="font-mono text-micro uppercase tabular-nums text-themed-muted"
+            className="font-mono text-label uppercase tabular-nums text-themed-muted"
           >
             {t("capacity.count", {
               active: capacity.activeClaims,
@@ -1378,9 +1378,15 @@ function EditorIssueDialog({
  * list is exactly how that question stops being answerable at a glance —
  * the owner's rule for keeping ASSIGNED and MARKETPLACE apart applies with
  * equal force to keeping live and terminal apart. So this is its own
- * `<section>`, placed AFTER both live sections, and — because a working
- * editor accumulates many of these — collapsed by default via a native
- * `<details>` rather than a second state variable to wire up.
+ * `<section>`, placed AFTER both live sections, built on a native `<details>`
+ * rather than a second state variable to wire up.
+ *
+ * ⚠️ OPEN BY DEFAULT since 2026-08-31 — it used to be `collapsed by default`,
+ * on the reasoning that a working editor accumulates many of these. Owner,
+ * 2026-08-31, overruling that: *"It should be expanded by default. It
+ * shouldn't be collapsed"*. The `<details>` stays, so the editor can still
+ * fold it away; only the default flipped. Pinned by
+ * `components/editor/__tests__/editor-queue-delivered-section.component.test.tsx`.
  *
  * ⚠️ DOES NOT RENDER WHEN EMPTY. Unlike the two live sections above (which
  * explain an empty pool/queue so the page never reads as broken), a fresh
@@ -1416,13 +1422,21 @@ export function EditorDeliveredJobsPanel({
   if (rows.length === 0) return null;
 
   return (
-    <details data-testid="editor-queue-delivered" className="flex flex-col gap-3">
+    <details open data-testid="editor-queue-delivered" className="flex flex-col gap-3">
       {/* ⚠️ NO `uppercase` HERE, unlike every other section heading in this
           file — `<summary>` is an interactive control (it toggles the
           `<details>`), and the design guard bans caps on a control regardless
           of size (`__tests__/design/typography-hierarchy.test.ts`, "never
           sets an interactive control in caps"; its own rule is to fix the
           code, never grow the allowlist). */}
+      {/* ⚠️ `text-label` (12px), NOT `text-micro` (10px). Owner, 2026-08-31,
+          on this exact heading: *"I'm not sure why delivered by you is so
+          small... I feel like nothing is this small anywhere"*. 10px was the
+          smallest type on any editor page, and it sat under a `text-body-sm`
+          (15px) lede — the sibling section headings on /editor/jobs are
+          `font-mono text-label uppercase text-themed-muted`, so this now
+          matches them at the same SIZE and differs only in case, which is the
+          one difference the caps rule above forces. Do not shrink it back. */}
       {/* ⚠️ ONE KEY, NOT `EDITOR_REQUEST_STATE_META.DELIVERED.label` PLUS THE
           WORD "by you". The heading used to be assembled from the state table
           so it could never be headed one word while the cards under it wore
@@ -1430,7 +1444,7 @@ export function EditorDeliveredJobsPanel({
           word order differs, and that table is English-only. The whole heading
           is now one catalogue sentence, and the guard against the two drifting
           apart moves to the copy review rather than to string concatenation. */}
-      <summary className="cursor-pointer font-mono text-micro text-themed-muted">
+      <summary className="cursor-pointer font-mono text-label text-themed-muted">
         {t("delivered.heading")}{" "}
         <span className="tabular-nums">({rows.length})</span>
       </summary>

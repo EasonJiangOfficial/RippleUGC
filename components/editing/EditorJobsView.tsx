@@ -14,7 +14,8 @@
  * THREE SECTIONS, ONE PAGE, in the order work moves through them:
  *   1. Assigned jobs      `EditTask` rows from /api/editor/jobs.
  *   2. Marketplace jobs   `EditRequest` rows this editor CLAIMED. Deliver here.
- *   3. Delivered by you   terminal, collapsed by default, last.
+ *   3. Delivered by you   terminal, last, EXPANDED by default (owner,
+ *                          2026-08-31 — it used to open collapsed).
  *
  * ⚠️ TWO TRANSPORTS, ON PURPOSE, AND NEITHER IS NEW. `/api/editor/jobs` (below)
  * and `useEditorRequests()` (EditorMarketplaceView.tsx) read two genuinely
@@ -370,6 +371,10 @@ export function EditorJobsView() {
       />
 
       <section className="flex flex-col gap-3">
+        {/* ONE section-heading size across this page: `font-mono text-label
+            uppercase text-themed-muted` (12px). The two sections below used to
+            be 10px `text-micro`; owner, 2026-08-31: *"nothing is this small
+            anywhere"*. Keep all three on this class. */}
         <h2 className="font-mono text-label uppercase text-themed-muted">
           {t("view.assigned.heading")}{" "}
           <span className="tabular-nums">({rows.length})</span>
@@ -406,7 +411,7 @@ export function EditorJobsView() {
         onRefresh={refreshRequests}
       />
 
-      {/* Terminal, collapsed by default, LAST — its own docblock specifies
+      {/* Terminal and LAST, expanded by default — its own docblock specifies
           exactly this, and it renders nothing at all when empty. */}
       <EditorDeliveredJobsPanel
         rows={delivered}
