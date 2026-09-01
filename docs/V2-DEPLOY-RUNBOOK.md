@@ -383,7 +383,7 @@ those objects and will fail with "already exists". This MUST be resolved (idempo
 or a squash/baseline) before this branch is deployed. Pinned by
 `prisma/__tests__/migration-apply-order.adversarial.test.ts`.
 
-`prisma/migrations/` on this branch has **136** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **137** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,

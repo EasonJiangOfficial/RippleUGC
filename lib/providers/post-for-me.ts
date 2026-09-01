@@ -100,6 +100,10 @@ import {
   type DemuxedBatchResult,
   type PfmSocialPostResult as PfmBatchResult,
 } from "./pfm-batch";
+import {
+  pfmConnectPlatformSlug,
+  pfmPlatformSlug,
+} from "./pfm-tiktok-business";
 import { resolvePfmInstagramConnectionType } from "./pfm-instagram-connection";
 
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -126,16 +130,22 @@ function pfmHeaders(): Record<string, string> {
   };
 }
 
+/**
+ * The outbound platform slug for one account.
+ *
+ * Verified against PFM OpenAPI CreateSocialAccountDto.platform enum
+ * (api.postforme.dev/docs, fetched 2026-06-09 for facebook, re-fetched
+ * 2026-09-01 for tiktok_business).
+ *
+ * ⚠️ TikTok is TWO slugs, picked PER ACCOUNT from the stored
+ * `providerPlatformSlug` — never globally. See lib/providers/pfm-tiktok-business.ts
+ * for why flipping it globally would break every connected account at once.
+ */
 function platformSlug(
   platform: Platform,
-): "instagram" | "tiktok" | "youtube" | "facebook" {
-  if (platform === "INSTAGRAM") return "instagram";
-  if (platform === "TIKTOK") return "tiktok";
-  if (platform === "YOUTUBE") return "youtube";
-  // Verified against PFM OpenAPI CreateSocialAccountDto.platform enum
-  // (api.postforme.dev/docs, fetched 2026-06-09): the slug is "facebook".
-  if (platform === "FACEBOOK") return "facebook";
-  throw new Error(`POST_FOR_ME does not support platform ${platform}`);
+  storedSlug?: string | null,
+): "instagram" | "tiktok" | "tiktok_business" | "youtube" | "facebook" {
+  return pfmPlatformSlug(platform, storedSlug);
 }
 
 /**
@@ -428,7 +438,12 @@ export const postForMeProvider: PostingProvider = {
     if (returnUrl) callbackUrl.searchParams.set("returnUrl", returnUrl);
 
     const body: Record<string, unknown> = {
-      platform: platformSlug(platform),
+      // A NEW connect always starts on the current rail — for TikTok that is
+      // `tiktok_business`, which PFM requires be named at auth-url time
+      // ("You must specify the tiktok_business platform enum when generating
+      // the auth URL"). Existing accounts are untouched: they publish under
+      // the slug stored on their own row, resolved in `publish` below.
+      platform: pfmConnectPlatformSlug(platform),
       external_id: userId,
       // permissions=feeds enables sync of native posts (not just ones
       // published through Post for Me). Without it, GET feeds is empty.
@@ -496,7 +511,10 @@ export const postForMeProvider: PostingProvider = {
         `ConnectedAccount ${account.id} has no providerAccountId. Reconnect via Post for Me`,
       );
     }
-    const platform = platformSlug(account.platform);
+    // PER ACCOUNT, never global: a row connected under `tiktok` keeps
+    // publishing as `tiktok`; only a row reconnected onto TikTok Business
+    // carries `tiktok_business`.
+    const platform = platformSlug(account.platform, account.providerPlatformSlug);
 
     const platform_configurations: Record<string, unknown> = {};
     if (platform === "instagram") {
@@ -522,11 +540,14 @@ export const postForMeProvider: PostingProvider = {
           ? { trial_reel_type: trialReelType }
           : { share_to_feed: true }),
       };
-    } else if (platform === "tiktok") {
+    } else if (platform === "tiktok" || platform === "tiktok_business") {
       if (!options.tiktok) {
         throw new Error("TikTok publish requires options.tiktok");
       }
-      platform_configurations.tiktok = {
+      // Keyed by the account's OWN slug. PFM's PostConfigurationsDto carries a
+      // `tiktok` key and a separate `tiktok_business` key; sending the wrong
+      // one for the account's connection type silently drops the config.
+      platform_configurations[platform] = {
         caption: options.caption,
         // PFM only accepts "public" | "private" — see mapTikTokPrivacy
         // for why FRIENDS / FOLLOWERS collapse to public.

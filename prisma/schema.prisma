@@ -557,6 +557,14 @@ model User {
   /// Advisory "TikTok and YouTube may fail" notice (lib/posting/platform-degraded.ts).
   /// Same presentation-only contract as the two above.
   platformDegradedBannerDismissed Boolean @default(false)
+  /// One-off announcement: TikTok publishing moved to Post for Me's TikTok
+  /// Business connection, so every account connected under the OLD `tiktok`
+  /// enum has to be connected again (see lib/providers/pfm-tiktok-business.ts).
+  /// Its OWN column rather than reusing `reconnectBannerDismissed`: a creator
+  /// who already dismissed the dead-credential notice would otherwise never
+  /// see this one, and this notice is the whole point of the migration.
+  /// Same presentation-only contract as the three above.
+  tiktokBusinessBannerDismissed   Boolean @default(false)
 
   /// The Discord SNOWFLAKE of the Discord account this user has linked, or null
   /// when they have never linked one (the default for every existing row — the
@@ -1691,6 +1699,24 @@ model ConnectedAccount {
   // this account or when it reconciles through a completed re-auth
   // (lib/providers/pfm-reconcile.ts upsert).
   needsReauthAt DateTime?
+
+  /// The EXACT platform slug this account is connected under at Post for Me
+  /// (PFM's `SocialAccount.platform`). Stamped straight from PFM on every
+  /// reconcile — never derived, never guessed.
+  ///
+  /// It exists because PFM ships TikTok as TWO separate connection types with
+  /// two separate enum values, `tiktok` and `tiktok_business`, and one PFM
+  /// social account is created under exactly one of them. Our `Platform` enum
+  /// stays four values (one platform, two connection methods) — the method
+  /// belongs on the ACCOUNT, which is here.
+  ///
+  /// NULL = a row written before this column existed. Null MUST keep meaning
+  /// exactly what it meant then: the slug derived from `platform` alone, i.e.
+  /// `tiktok` for a TikTok row. That is why there is no backfill — every
+  /// existing account keeps publishing under the slug it was issued under, and
+  /// flipping the outbound slug globally would invalidate every one of them at
+  /// once. See pfmPlatformSlug() in lib/providers/pfm-tiktok-business.ts.
+  providerPlatformSlug String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

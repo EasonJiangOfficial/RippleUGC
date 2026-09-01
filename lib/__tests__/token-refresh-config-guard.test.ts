@@ -115,6 +115,7 @@ function makeAccount(overrides: Partial<ConnectedAccount> = {}): ConnectedAccoun
     proxyUrl: null,
     fingerprintSeed: null,
     needsReauthAt: null,
+    providerPlatformSlug: null,
     ...overrides,
   };
 }

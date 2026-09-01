@@ -77,6 +77,7 @@ import {
   PLATFORM_LABELS,
   platformLabel,
 } from "@/lib/community/platform-labels";
+import { TikTokBusinessReconnectNotice } from "@/components/accounts/TikTokBusinessReconnectNotice";
 
 /**
  * Post-For-Me connect-failure copy — platform + detail-slug aware.
@@ -176,6 +177,10 @@ interface ConnectedAccount {
   tokenExpiresAt: string | null;
   createdAt: string;
   tokenExpired: boolean;
+  /** Server-computed: still on Post for Me's legacy `tiktok` connection and
+   * has to be connected again. NOT a health signal — the credential is fine.
+   * See lib/providers/pfm-tiktok-business.ts. */
+  needsTikTokBusinessReconnect?: boolean;
   tokenExpiresInDays: number | null;
   cookieLinked: boolean;
   cookieExpired: boolean;
@@ -1721,6 +1726,16 @@ export function AccountsContent({
                       what an admin attached. */}
                   {!isPartnerManagedAccount(account) && (
                   <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+                    {account.needsTikTokBusinessReconnect && (
+                      /* The banner and the dashboard both send creators HERE
+                         to reconnect, so the reason has to be readable on the
+                         card itself. Per account, never blanket. */
+                      <TikTokBusinessReconnectNotice
+                        className="w-full"
+                        handles={[account.username]}
+                        onReconnect={() => startConnect("tiktok")}
+                      />
+                    )}
                     {shouldShowReconnectButton(account) && (
                       /* The one filled accent a card ever shows, and only when
                          the account genuinely needs the creator to act. */

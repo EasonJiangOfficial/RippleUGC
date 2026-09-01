@@ -224,7 +224,14 @@ const RUNBOOK_PATH = fileURLToPath(
 // ⚠️ ALSO DELIBERATELY *NOT* IN `EXPECTED_PENDING` — same reason as
 // 20260831120000_video_cover_image above: it came FROM main and ships to
 // production on main's own deploy, not at the V2 cutover.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 136;
+// 20260901160000_tiktok_business_connection — `ConnectedAccount.providerPlatformSlug`,
+// nullable, no backfill: NULL keeps its pre-column meaning (the legacy `tiktok`
+// rail), so no existing row changes behaviour.
+//
+// ⚠️ ALSO DELIBERATELY *NOT* IN `EXPECTED_PENDING` — same reason as the two
+// above: it came FROM main (PR #1588, `dc5677893`) and is already deployed to
+// production on main's own deploy, not at the V2 cutover.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 137;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [

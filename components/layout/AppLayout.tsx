@@ -28,6 +28,7 @@ import { AdminImpersonationBanner } from "@/components/AdminImpersonationBanner"
 import { PreviewRoleBanner } from "@/components/PreviewRoleBanner";
 import { StudentViewBanner } from "@/components/StudentViewBanner";
 import { ReconnectAccountsBanner } from "@/components/ReconnectAccountsBanner";
+import { TikTokBusinessReconnectBanner } from "@/components/TikTokBusinessReconnectBanner";
 import { PostingPausedBanner } from "@/components/PostingPausedBanner";
 import { CommunityFundingBanner } from "@/components/CommunityFundingBanner";
 import { PlatformDegradedBanner } from "@/components/PlatformDegradedBanner";
@@ -452,6 +453,11 @@ export const AppLayout = ({
         {status === "authenticated" && !isPublicPage && (
           <CommunityFundingBanner />
         )}
+        {/* The TikTok Business migration announcement. Renders nothing unless
+            this creator actually has a TikTok account on the old connection. */}
+        {status === "authenticated" && !isPublicPage && (
+          <TikTokBusinessReconnectBanner />
+        )}
         <main className="min-h-screen w-full relative z-10">{children}</main>
       </ToastProvider>
     );
@@ -519,6 +525,11 @@ export const AppLayout = ({
             hear it BEFORE the wall, and after the wall the wall is what they
             see. Renders nothing for anybody outside that cohort. */}
         <CommunityFundingBanner />
+        {/* The TikTok Business migration announcement. Its own row and its own
+            permanent dismissal — see TikTokBusinessReconnectBanner.tsx.
+            Renders nothing unless this creator actually has a TikTok account
+            still on the old connection. */}
+        <TikTokBusinessReconnectBanner />
         {/* Global notification bell — see GlobalNotificationBell.tsx for the
             visibility gate (org showNotificationBell preference). */}
         <GlobalNotificationBell />

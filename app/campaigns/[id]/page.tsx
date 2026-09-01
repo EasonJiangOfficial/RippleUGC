@@ -41,6 +41,7 @@ import {
   ManualMatchPanel,
   creatorMatchPanelEndpoints,
 } from "@/components/campaigns/ManualMatchPanel";
+import { TikTokBusinessReconnectNotice } from "@/components/accounts/TikTokBusinessReconnectNotice";
 import { DocumentList } from "@/components/brand/DocumentList";
 import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
 import { CreatorPayoutPrompt } from "@/components/creator/CreatorPayoutPrompt";
@@ -227,6 +228,10 @@ interface ConnectedAccount {
   partnerManaged?: boolean;
   tokenExpiresAt: string | null;
   tokenExpired?: boolean;
+  /** Server-computed: this TikTok account is still on Post for Me's legacy
+   * `tiktok` connection and has to be connected again. NOT a health signal —
+   * see lib/providers/pfm-tiktok-business.ts. */
+  needsTikTokBusinessReconnect?: boolean;
   cookieLinked: boolean;
   cookieExpired: boolean;
   cookieExpiresInDays: number | null;
@@ -2697,6 +2702,16 @@ export default function CampaignDetailPage() {
                         </button>
                       )}
                     </div>
+                    {/* Only for an account that genuinely still needs moving
+                        onto the TikTok Business connection. A deal with no
+                        TikTok account never reaches this map at all, and an
+                        already-reconnected account renders nothing. */}
+                    {a.needsTikTokBusinessReconnect && (
+                      <TikTokBusinessReconnectNotice
+                        handles={[a.username]}
+                        onReconnect={() => startConnect("tiktok")}
+                      />
+                    )}
                     {/* (removed: auto-warmup feature disabled — the per-account
                         "Auto Warmup" row + Toggle were removed. See the Instagram
                         block above for the same change.) */}

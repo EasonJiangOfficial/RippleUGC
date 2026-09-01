@@ -63,7 +63,8 @@ import { useCallback, useEffect, useState } from "react";
 type BannerField =
   | "postingPausedBannerDismissed"
   | "reconnectBannerDismissed"
-  | "platformDegradedBannerDismissed";
+  | "platformDegradedBannerDismissed"
+  | "tiktokBusinessBannerDismissed";
 
 export function useBannerDismissal(
   storageKey: string,

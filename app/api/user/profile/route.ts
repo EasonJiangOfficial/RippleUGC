@@ -103,6 +103,7 @@ const updateSchema = z
     roadmapCelebrated: z.literal(true).optional(),
     roadmapDismissed: z.boolean().optional(),
     platformDegradedBannerDismissed: z.boolean().optional(),
+    tiktokBusinessBannerDismissed: z.boolean().optional(),
   })
   .refine(
     (v) =>
@@ -124,7 +125,8 @@ const updateSchema = z
       v.v1NoticeDismissed !== undefined ||
       v.roadmapCelebrated !== undefined ||
       v.roadmapDismissed !== undefined ||
-      v.platformDegradedBannerDismissed !== undefined,
+      v.platformDegradedBannerDismissed !== undefined ||
+      v.tiktokBusinessBannerDismissed !== undefined,
     { message: "No fields to update" },
   );
 
@@ -170,6 +172,7 @@ export async function PATCH(req: NextRequest) {
     roadmapCelebratedAt?: Date;
     roadmapDismissedAt?: Date | null;
     platformDegradedBannerDismissed?: boolean;
+    tiktokBusinessBannerDismissed?: boolean;
   } = {};
   if (parsed.data.name !== undefined) data.name = parsed.data.name;
   // Persist the creator About with real blank→null normalization (never "").
@@ -215,6 +218,9 @@ export async function PATCH(req: NextRequest) {
   if (parsed.data.platformDegradedBannerDismissed !== undefined)
     data.platformDegradedBannerDismissed =
       parsed.data.platformDegradedBannerDismissed;
+  if (parsed.data.tiktokBusinessBannerDismissed !== undefined)
+    data.tiktokBusinessBannerDismissed =
+      parsed.data.tiktokBusinessBannerDismissed;
 
   const user = await prisma.user.update({
     where: { id: userId! },
@@ -244,6 +250,7 @@ export async function PATCH(req: NextRequest) {
       roadmapCelebratedAt: true,
       roadmapDismissedAt: true,
       platformDegradedBannerDismissed: true,
+      tiktokBusinessBannerDismissed: true,
     },
   });
 
@@ -328,6 +335,7 @@ export async function GET() {
        */
       ...V1_MIGRATION_NOTICE_SELECT,
       platformDegradedBannerDismissed: true,
+      tiktokBusinessBannerDismissed: true,
       _count: {
         select: {
           connectedAccounts: true,
