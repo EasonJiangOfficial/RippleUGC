@@ -101,6 +101,25 @@ async function openBoostOffer(): Promise<void> {
   if (btn) fireEvent.click(btn);
 }
 
+/**
+ * ⛳ OPEN AN `InfoTip` (owner, 2026-08-31: *"this is too much text, redesign
+ * this to express it in i icons or ui somewhere or simplify it into a few
+ * words"*).
+ *
+ * Three paragraphs of this panel moved behind `components/ui/InfoTip.tsx`, so
+ * the assertions on them moved from "is this text on screen" to "is this text
+ * ONE deliberate interaction away". That is the point of the change and the
+ * reason these cases were rewritten rather than deleted: the sentences are
+ * still pinned, exactly, they are just no longer printed.
+ *
+ * The trigger is a real <button>, which is what makes this testable at all —
+ * and what makes the tip reachable by keyboard and by tap for a creator.
+ */
+async function openTip(testId: string): Promise<HTMLElement> {
+  fireEvent.click(await screen.findByTestId(`${testId}-trigger`));
+  return screen.findByTestId(testId);
+}
+
 async function mountWith(p: BoostPreviewWire) {
   fetchMock.mockImplementation(async (_url: string, init?: { method?: string }) => {
     if (!init?.method || init.method === "GET") {
@@ -179,6 +198,21 @@ describe("⛔ A PAID BOOST IS TWO-STEP — one stray tap is not 50 credits", () 
     expect(confirm.textContent).toMatch(/does not refund/i);
   });
 
+  // ⛳⛳ THE IRREVERSIBILITY LINE IS NEVER BEHIND A HOVER *BEFORE* THE ACT.
+  // The 2026-08-31 rewrite pulled three explanatory paragraphs off this panel
+  // and into `i` tips. This one sentence went the other way as well: onto the
+  // confirm step, in plain sight, because this is the last screen on which a
+  // creator can still decline. A consequence a creator may need BEFORE they
+  // act is not a tooltip.
+  it("the confirmation says, on screen, that boosting cannot be reversed", async () => {
+    await mountWith(preview({ activeCount: 1, chargeCredits: 50, recurringCredits: 50 }));
+
+    fireEvent.click(await screen.findByRole("button", { name: /Boost this campaign/i }));
+
+    const confirm = await screen.findByTestId("boost-confirm-copy");
+    expect(confirm.textContent).toMatch(/cannot be switched back to normal/i);
+  });
+
   it("confirming POSTs", async () => {
     await mountWith(preview({ activeCount: 1, chargeCredits: 50, recurringCredits: 50 }));
 
@@ -217,10 +251,19 @@ describe("boosting is ONE-WAY for a creator", () => {
   // for the boosted campaigns you shouldnt be able to revert it to normal"*.
   // The affordance is gone, so the invariant is now the opposite one: this
   // panel offers no way off the rail and never issues a DELETE.
+  // ⛳⛳ WHERE THE ONE-WAY LINE LIVES NOW, AND WHY IT IS STILL PINNED HERE
+  // (owner, 2026-08-31: *"this is too much text ... simplify it into a few
+  // words"*). It was a standalone paragraph at the foot of the card. It is now
+  // in two places, and BOTH are asserted:
+  //   · the `i` on the BOOSTED badge, below — the line a creator reads to ask
+  //     "what is this deal?", so the tip is attached to something they look at
+  //     rather than parked on an icon they never visit;
+  //   · VISIBLY in `boost-confirm-copy`, asserted in the two-step block above,
+  //     which is the one screen where the consequence is still avoidable.
   it("says plainly that boosting cannot be switched back", async () => {
     await mountWith(preview({ boosted: true, activeCount: 1, boostedAt: "2026-07-01T00:00:00.000Z" }));
 
-    const copy = await screen.findByTestId("boost-one-way-copy");
+    const copy = await openTip("boost-one-way-copy");
     expect(copy.textContent).toMatch(/cannot be switched back/i);
     expect(copy.textContent).toMatch(/contact the team/i);
     // "UGC Deal", never "campaign", in user-facing copy.
@@ -231,7 +274,7 @@ describe("boosting is ONE-WAY for a creator", () => {
 
   it("never issues a DELETE to the boost route from a creator surface", async () => {
     await mountWith(preview({ boosted: true, activeCount: 1 }));
-    await screen.findByTestId("boost-one-way-copy");
+    await screen.findByTestId("boost-one-way-copy-trigger");
     // Click everything the panel offers; none of it may un-boost.
     for (const button of screen.queryAllByRole("button")) fireEvent.click(button);
     await waitFor(() =>
@@ -245,7 +288,15 @@ describe("boosting is ONE-WAY for a creator", () => {
     // The shared BoostedMark component (components/posts/BoostedMark.tsx) —
     // one visual treatment for "boosted", not a second badge invented here.
     expect(await screen.findByTestId("boosted-mark")).toBeTruthy();
-    expect(screen.getByText(/Boosted since Jul 1, 2026/)).toBeTruthy();
+    // ⛳ "Boosted" IS SAID ONCE (owner, 2026-08-31: *"this is too much
+    // text"*). The header used to carry it three times in four lines: a
+    // Zap-prefixed <h2>, this badge, and "Boosted since Jul 1, 2026". The
+    // badge is the heading now and the date stands alone, so the count is
+    // pinned rather than trusted to whoever edits the header next.
+    expect(screen.getByText(/Since Jul 1, 2026/)).toBeTruthy();
+    const header = screen.getByRole("heading", { name: "Boosted" })
+      .parentElement as HTMLElement;
+    expect(header.textContent?.match(/Boosted/g) ?? []).toHaveLength(1);
   });
 });
 
@@ -416,7 +467,15 @@ describe("⛔ the silences", () => {
     // ⛔ No creator-side tick since 2026-08-26. The booking link stays; the
     // copy names the partner as the one who marks it.
     expect(screen.queryByTestId("boost-partner-call-attest")).toBeNull();
-    expect(screen.getByTestId("boost-partner-call-partner-marks")).toBeTruthy();
+    expect(
+      (await openTip("boost-partner-call-partner-marks")).textContent,
+    ).toMatch(/marks the call as done/i);
+    // ⛳ ONE BOOKING ACTION, NOT TWO (owner, 2026-08-31: *"this is too much
+    // text"*). "Open the booking calendar" was printed TWICE on exactly this
+    // state: the setup-step CTA and the always-on footnote below it. The
+    // footnote stands down while the CTA is up, and its own case above still
+    // proves it is present in every state where the CTA is not.
+    expect(screen.queryByTestId("boost-booking-link")).toBeNull();
     // Already boosted, so nothing here offers to buy it again.
     expect(screen.queryByRole("button", { name: /Boost this campaign/i })).toBeNull();
     expect(screen.queryByTestId("boost-offer-open")).toBeNull();
@@ -513,10 +572,22 @@ describe("the FULFILMENT line reads `fulfilment` and nothing else", () => {
     // ⛔ AND THE COPY MUST READ AS A NEXT STEP, NOT AS A STUCK PURCHASE. This
     // is the difference the owner was pointing at; assert it on the words.
     const call = screen.getByTestId("boost-partner-call");
-    expect(call.textContent).toMatch(/boosted and live/i);
-    expect(call.textContent).toMatch(/connects them on that call/i);
-    expect(call.textContent).not.toMatch(/pending|before boosting|waiting/i);
+    // ⛳⛳ FOUR SENTENCES BECAME FIVE WORDS AND A BUTTON (owner, 2026-08-31:
+    // *"this is too much text, redesign this to express it in i icons or ui
+    // somewhere or simplify it into a few words"*). Three paragraphs used to
+    // explain one call. What is PRINTED is now the action and a five-word
+    // next step; the "why" is one click away and asserted below, unchanged.
+    expect(call.textContent).toMatch(/Last step: connect your accounts\./);
     expect(screen.getByTestId("boost-partner-call-book")).toBeTruthy();
+
+    // ⛔ AND IT STILL MUST NOT READ AS A STUCK PURCHASE — visibly OR in the
+    // tip. This is the difference the owner was pointing at, so the ban holds
+    // over both, not only over what shrank.
+    const why = await openTip("boost-partner-call-partner-marks");
+    expect(why.textContent).toMatch(/boosted and live/i);
+    expect(why.textContent).toMatch(/connects them on that call/i);
+    expect(call.textContent).not.toMatch(/pending|before boosting|waiting/i);
+    expect(why.textContent).not.toMatch(/pending|before boosting|waiting/i);
   });
 
   it("a BOOSTED deal with its call already booked shows no setup prompt", async () => {
