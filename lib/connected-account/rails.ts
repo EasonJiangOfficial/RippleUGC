@@ -183,3 +183,45 @@ export function sameRailAsWhere(account: ApiRailAccount): {
 } {
   return sameRailWhere(hasApiRail(account));
 }
+
+/**
+ * ⛳ THE CREATOR-FACING HALF OF THE SAME QUESTION — WHICH RAIL DOES THIS ROW
+ * BELONG TO, ASKED BY A BROWSER THAT CANNOT SEE `accessToken`.
+ *
+ * {@link hasApiRail} is the safety predicate and {@link sameRailWhere} is its
+ * SQL twin. Neither can run in a compose surface: `accessToken` is in
+ * `CONNECTED_ACCOUNT_FORBIDDEN_SELECT_FIELDS`, so it is never projected into a
+ * response and the client genuinely does not hold it. This is the DISPLAY
+ * predicate, and it reads the display marker the module header already names:
+ * `provider: "PARTNER"`, which only `upsertPartnerHandleAccount` ever writes
+ * and only ever together with `accessToken: ""`.
+ *
+ * ⚠️ THIS IS NOT A THIRD SAFETY PREDICATE AND MUST NEVER BE USED AS ONE. It
+ * decides what a creator SEES in a list. Nothing may reach a platform because
+ * this returned true — that stays `assertApiRail`, on the token, at the publish
+ * edge. It lives here rather than in a components/ file so the display marker
+ * and the safety predicate are read side by side and cannot drift apart.
+ *
+ * The two rails are DISJOINT: a row is a partner handle or it is not. So
+ * "carry the selection over" is never possible on a rail flip, and both compose
+ * surfaces clear instead of intersecting.
+ */
+export const PARTNER_PROVIDER = "PARTNER";
+
+/** The rail a creator picks per post. Mirrors `PostRail` in lib/credits. */
+export type DisplayRail = "NORMAL" | "BOOSTED";
+
+/** Display only — see {@link PARTNER_PROVIDER}. */
+export function isPartnerRailAccount(account: {
+  provider?: string | null;
+}): boolean {
+  return account.provider === PARTNER_PROVIDER;
+}
+
+/** Display only. True when this account belongs to the rail being shown. */
+export function accountMatchesRail(
+  account: { provider?: string | null },
+  rail: DisplayRail,
+): boolean {
+  return isPartnerRailAccount(account) === (rail === "BOOSTED");
+}

@@ -900,6 +900,10 @@ function AutoPosterPageInner() {
                   // composer went on offering dead accounts while the API
                   // already knew better.
                   tokenExpired: a.tokenExpired,
+                  // ⛳ THE RAIL MARKER. Without it every account reads as a
+                  // normal-rail account and the boosted half of the toggle
+                  // shows an empty list — see `accountMatchesRail`.
+                  provider: a.provider ?? null,
                 })),
               }))}
               onCreated={() => {

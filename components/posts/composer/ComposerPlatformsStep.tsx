@@ -68,7 +68,9 @@ export function PlatformsStep({
   hasCampaigns,
   accounts,
   accountGroups,
+  railControl,
   emptyNote,
+  emptyNoteConnect = false,
   staleAccounts = EMPTY_ACCOUNTS,
   accountIds,
   costNote,
@@ -99,7 +101,33 @@ export function PlatformsStep({
   }>;
   /** Shown INSTEAD of the generic empty state when the reason is "no UGC deal
    *  has been picked yet" — a different and more actionable fact. */
+  /**
+   * ⛳ THE RAIL TOGGLE, ABOVE THE LIST IT CHANGES (owner, 2026-08-31: *"The
+   * account list should switch"*).
+   *
+   * A NODE, for the same reason `costNote` is one: this component knows nothing
+   * about campaigns, rails or credits, and `BatchPostPanel` shares it without
+   * acquiring any of that. The caller owns the state; this owns the position.
+   *
+   * ⚠️ IT IS THE SAME NODE THE SCHEDULE STEP MOUNTS, NOT A SECOND CONTROL.
+   * One `rail` state, one `<PostRailChoice>`, rendered wherever the creator is
+   * standing — only one step is on screen at a time. Without it here the switch
+   * lived a step away from the list it rewrites, so the only evidence the list
+   * had changed was a toast.
+   */
+  readonly railControl?: React.ReactNode;
   readonly emptyNote?: string;
+  /**
+   * Does the `emptyNote` case still have "connect an account" as its fix?
+   *
+   * Default FALSE, preserving the original behaviour: the first `emptyNote`
+   * ("no UGC deal picked yet") is a case where offering a connect would be a
+   * false affordance. The RAIL notes split on exactly that question — a creator
+   * connects their own account for normal posting, but only the Ripple team can
+   * add a partner handle for boosted posting — so the button follows the note
+   * rather than being tied to whether a note exists at all.
+   */
+  readonly emptyNoteConnect?: boolean;
   /**
    * Cannot publish. Rendered disabled, with the reason and a way out.
    *
@@ -153,6 +181,9 @@ export function PlatformsStep({
 
   return (
     <div className="space-y-4">
+      {/* ⛳ THE RAIL FIRST, because it decides what the rest of this step even
+          contains: the account list below is the accounts of THIS rail. */}
+      {railControl}
       {/* The campaign picker used to live here. It is step ① now (owner,
           2026-08-02) — by the time this screen renders the flow is already
           scoped, so this step is purely "which accounts". */}
@@ -177,7 +208,7 @@ export function PlatformsStep({
               campaign is chosen before this screen exists, so the old
               "pick a campaign above" case — where offering a connect would
               have been a false affordance (§2.1) — can no longer occur. */}
-          {!emptyNote && (
+          {(!emptyNote || emptyNoteConnect) && (
             <Button
               type="button"
               variant="secondary"

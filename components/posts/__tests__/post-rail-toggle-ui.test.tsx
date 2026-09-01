@@ -86,12 +86,41 @@ const IG_ACCOUNT = {
   provider: "POST_FOR_ME",
 };
 
+/**
+ * ⛳ THE BOOSTED RAIL'S ACCOUNT. Added 2026-08-31, when the account list
+ * started following the toggle: a boosted deal now holds TWO sets of accounts
+ * and each rail lists only its own (`accountMatchesRail`). A fixture with only
+ * an API account describes a boosted deal whose boosted rail is EMPTY — a real
+ * and separately handled screen, but not the one these tests are about. The
+ * partner handle is what makes this a boosted deal that can actually
+ * boost-post, which is the premise every assertion here rests on.
+ */
+const PARTNER_ACCOUNT = {
+  id: "acc-partner-1",
+  platform: "INSTAGRAM",
+  username: "iggy.partner",
+  tokenExpiresAt: null,
+  provider: "PARTNER",
+};
+
+/**
+ * ⛳ ONLY A BOOSTED DEAL HOLDS PARTNER HANDLES. `upsertPartnerHandleAccount` is
+ * the only writer of a token-less `provider: "PARTNER"` row and it mints them
+ * against boosted campaigns, so a NORMAL deal carrying one would be a fixture
+ * describing a state the product cannot reach. Each deal therefore gets exactly
+ * the accounts it could really have — which is also what keeps the platform
+ * count an honest 1 on both sides of the toggle.
+ */
+function accountsFor(fulfilment: "BOOSTED" | "NORMAL") {
+  return fulfilment === "BOOSTED" ? [IG_ACCOUNT, PARTNER_ACCOUNT] : [IG_ACCOUNT];
+}
+
 function campaign(fulfilment: "BOOSTED" | "NORMAL") {
   return {
     id: "camp-1",
     name: "Personal Brand",
     color: "#3b82f6",
-    connectedAccounts: [IG_ACCOUNT],
+    connectedAccounts: accountsFor(fulfilment),
     brandId: null,
     requiredPlatforms: [],
     fulfilment,
@@ -105,7 +134,7 @@ function slideoutProps(fulfilment: "BOOSTED" | "NORMAL") {
     campaignId: "camp-1",
     campaignName: "Personal Brand",
     campaignColor: "#3b82f6",
-    campaignAccounts: [IG_ACCOUNT],
+    campaignAccounts: accountsFor(fulfilment),
     campaigns: [campaign(fulfilment)],
     prefillDate: "2030-06-09",
     onPostCreated: vi.fn(),
@@ -150,11 +179,20 @@ async function openCompose(fulfilment: "BOOSTED" | "NORMAL") {
   await screen.findByRole("button", { name: /schedule post/i });
 }
 
-/** Select the one connected account, so the platform count is a real 1. */
+/**
+ * Select the one connected account, so the platform count is a real 1.
+ *
+ * ⛳ NOT BY ID SINCE 2026-08-31. The account list now follows the toggle
+ * (`accountMatchesRail`), and this deal holds exactly one account per rail, so
+ * "the one connected account" is still exactly right — it is just a different
+ * row on each side of the switch and cannot be named by a fixed id. Asserts the
+ * count, so a fixture that grew a second account on one rail fails here rather
+ * than quietly making `platformCount: 1` a lie.
+ */
 async function selectAccount() {
-  const input = (await screen.findByTestId(
-    "account-checkbox-acc-ig-1",
-  )).querySelector("input") as HTMLInputElement;
+  const rows = await screen.findAllByTestId(/^account-checkbox-/);
+  expect(rows).toHaveLength(1);
+  const input = rows[0].querySelector("input") as HTMLInputElement;
   if (!input.checked) fireEvent.click(input);
 }
 

@@ -121,6 +121,21 @@ const CAMPAIGN: ComposerCampaign = {
       username: "glow.skin",
       tokenExpiresAt: null,
     },
+    /**
+     * ⛳ THE BOOSTED RAIL'S ACCOUNT. Added 2026-08-31, when the account list
+     * started following the toggle: a boosted deal holds TWO sets of accounts
+     * and each rail lists only its own (`accountMatchesRail`). Without a
+     * partner handle this fixture describes a boosted deal whose boosted rail
+     * is EMPTY — a real screen, separately handled, but not the one these
+     * stamping assertions are about.
+     */
+    {
+      id: "acc-ig-partner",
+      platform: "INSTAGRAM",
+      username: "glow.skin.partner",
+      tokenExpiresAt: null,
+      provider: "PARTNER",
+    },
   ],
   // ⬅️ 2026-08-12: premium posting requires a BOOSTED campaign. This file is
   // about whether the toggle's choice REACHES THE SERVER, not about the

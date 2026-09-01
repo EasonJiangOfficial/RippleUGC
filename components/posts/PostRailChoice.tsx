@@ -76,8 +76,8 @@ export function NormalRailWarmupNote({
       Normal posting publishes through the API. It is free, and auto-warm-up is
       not included, so it works best on accounts that already post regularly.{" "}
       {canSwitchToBoosted
-        ? "For a newer account, turn boosted posting on — it is warmed up before each post."
-        : "For a newer account, use a boosted UGC deal instead — those warm the account up with each post."}
+        ? "For a newer account, turn boosted posting on, and it is warmed up before each post."
+        : "For a newer account, use a boosted UGC deal instead, because those warm the account up with each post."}
     </p>
   );
 }
@@ -128,4 +128,45 @@ export function PostRailChoice({
       )}
     </div>
   );
+}
+
+/**
+ * ⛳ THE ACCOUNT LIST FOLLOWS THE TOGGLE — the copy, written once here beside
+ * the control that causes it (owner, 2026-08-31, verbatim: *"The account list
+ * should switch because boosted campaigns could have a different amount of
+ * accounts or different accounts connected than the normal posting"*).
+ *
+ * The FILTERING lives at each surface's existing account filter, because that
+ * is the point that already knows the rail. The two surfaces share no account
+ * component, so what is shared is this: the SENTENCES. A boosted deal's two
+ * rails hold genuinely different handles, so the same fact gets explained the
+ * same way in the planner slide-out and in the composer, or it gets explained
+ * two ways and one of them goes stale.
+ */
+
+/**
+ * What happened to the picks when the rail flipped.
+ *
+ * ⚠️ IT ALWAYS HAPPENS, AND THAT IS WHY IT IS SAID OUT LOUD. The rails are
+ * disjoint (`accountMatchesRail`), so nothing can be carried across: three
+ * chosen API handles are simply not targets on the boosted rail. Silently
+ * keeping them is the defect this whole feature exists to prevent — a post
+ * publishing to an account the creator can no longer see on screen.
+ */
+export function railSwitchNotice(rail: PostRail): string {
+  return rail === "BOOSTED"
+    ? "Boosted posting uses the partner's accounts, so your picks moved to those."
+    : "Normal posting uses your own connected accounts, so your picks moved to those.";
+}
+
+/**
+ * The rail is empty. Says WHICH rail and what to do, because the fix differs:
+ * a creator connects their own account, but only the Ripple team can add a
+ * partner handle, so offering "Connect an account" on the boosted rail would be
+ * a false affordance.
+ */
+export function emptyRailNotice(rail: PostRail): string {
+  return rail === "BOOSTED"
+    ? "No boosted accounts on this UGC deal yet. The Ripple team sets the partner handles up, so ask them to add one, or switch boosted posting off to use your own accounts."
+    : "No accounts of your own on this UGC deal yet. Normal posting publishes through the API, so connect one, or turn boosted posting back on to use the partner's accounts.";
 }

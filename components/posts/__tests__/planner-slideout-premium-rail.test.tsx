@@ -92,11 +92,28 @@ const IG_ACCOUNT = {
   provider: "POST_FOR_ME",
 };
 
+/**
+ * ⛳ THE BOOSTED RAIL'S ACCOUNT. Added 2026-08-31, when the account list
+ * started following the toggle: a boosted deal now holds TWO sets of accounts
+ * and each rail lists only its own (`accountMatchesRail`). A fixture with only
+ * an API account describes a boosted deal whose boosted rail is EMPTY — a real
+ * and separately handled screen, but not the one these tests are about. The
+ * partner handle is what makes this a boosted deal that can actually
+ * boost-post, which is the premise every assertion here rests on.
+ */
+const PARTNER_ACCOUNT = {
+  id: "acc-partner-1",
+  platform: "INSTAGRAM",
+  username: "iggy.partner",
+  tokenExpiresAt: null,
+  provider: "PARTNER",
+};
+
 const OWN_CAMPAIGN = {
   id: "camp-1",
   name: "Personal Brand",
   color: "#3b82f6",
-  connectedAccounts: [IG_ACCOUNT],
+  connectedAccounts: [IG_ACCOUNT, PARTNER_ACCOUNT],
   brandId: null,
   requiredPlatforms: [],
   // ⬅️ 2026-08-12: premium posting requires a BOOSTED campaign. This file is
@@ -113,7 +130,7 @@ function slideoutProps(over: Record<string, unknown> = {}) {
     campaignId: "camp-1",
     campaignName: "Personal Brand",
     campaignColor: "#3b82f6",
-    campaignAccounts: [IG_ACCOUNT],
+    campaignAccounts: [IG_ACCOUNT, PARTNER_ACCOUNT],
     campaigns: [OWN_CAMPAIGN],
     // Far future so the 9:00 AM prefill is always a valid schedule time.
     prefillDate: "2030-06-09",
