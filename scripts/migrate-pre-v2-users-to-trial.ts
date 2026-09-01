@@ -47,12 +47,26 @@
  * script does NOT touch `User.plan` at all — see the SQL file's own new
  * SUPERSEDED header for the full history.
  *
- * ═══ NO CLOCK. THE TRIAL IS FIVE VIDEOS. ════════════════════════════════════
- * Owner ruling 2026-08-15: the free trial is five posted videos. `trialEndsAt`
- * is only the marker that an account HAS a trial, never an expiry. A stored-MAX
- * row whose date passed still has its five videos. `decideCreatorTrialGrant`
- * therefore almost never grants on this sweep: those rows resolve MAX, not FREE.
- * Re-granting them would be a second trial they were not promised.
+ * ═══ SEVEN DAYS **OR** FIVE VIDEOS, WHICHEVER COMES FIRST ═══════════════════
+ * ⚠️ THIS PARAGRAPH IS THE 2026-08-31 REVERSAL OF THE ONE IT REPLACES. Owner,
+ * overriding his own 2026-08-15 ruling in his own words: *"When I said there
+ * was no clock, I didn't think about the system enough back then. Override that
+ * and implement the seven-day trial thing again"*. The superseded text read
+ * "NO CLOCK. THE TRIAL IS FIVE VIDEOS … a stored-MAX row whose date passed
+ * still has its five videos … re-granting them would be a second trial they
+ * were not promised."
+ *
+ * Two things about this script change with it, and both are behaviour, not
+ * wording:
+ *   · A STORED-MAX ROW WHOSE DATE PASSED NO LONGER RESOLVES MAX. It resolves
+ *     FREE through `needsTrialDecision`, so `decideCreatorTrialGrant` approves
+ *     it — which is the "gap case" that helper was written for and documents
+ *     by name (*"a lapsed-trial stored-MAX user whose trial expired + no
+ *     decision resolves to FREE → GRANT"*). It is a one-shot: the same write
+ *     stamps `creatorTrialGrantedAt`, so it can never fire twice on a row.
+ *   · THE TRIAL FLAG STAMPS `now + TRIAL_DURATION_MS`, NOT `now` — see (2)
+ *     below. A bare `now` marker under a clock is a trial that is over before
+ *     the transaction commits.
  *
  * What this script still must do, because nobody else writes these columns:
  *
@@ -60,11 +74,11 @@
  *       effective FREE). trialEndsAt + creatorTrialGrantedAt, CAS on the grant.
  *   (2) THE TRIAL FLAG — every NON-PAYING candidate who was not just granted.
  *       creatorTrialGrantedAt = now, CAS on itself. Does NOT rewrite an existing
- *       trialEndsAt. If trialEndsAt is null, stamps it to `now` as a MARKER
- *       (not now+7d), CAS on trialEndsAt — a pre-existing grant stamp must not
- *       block funding. `isTrialFunded` still keys on that column; without it the
- *       trial copy would promise 5 videos the gate does not give. `now` is not
- *       a countdown: nothing compares it to the clock to lock anyone out.
+ *       trialEndsAt. If trialEndsAt is null, stamps it to `now + 7d` (2026-08-31;
+ *       it was a bare `now` while a date ended nothing), CAS on trialEndsAt — a
+ *       pre-existing grant stamp must not block funding. `isTrialFunded` keys on
+ *       that column AND on the clock, so a `now` stamp would hand the cohort a
+ *       trial that is already over.
  *   (3) THE COHORT MARKER — EVERY candidate, granted / flagged / paying.
  *       migratedFromV1At = now, CAS on itself.
  *
@@ -125,6 +139,7 @@ import {
   type CreatorTrialGrantUser,
 } from "@/lib/plan/creator-trial-grant";
 import { isV1MigrationPayer } from "@/lib/plan/v1-migration-notice";
+import { TRIAL_DURATION_MS } from "@/lib/stripe";
 
 /** "pre-V2 user" for this migration — see the module header. */
 export const PRE_V2_TRIAL_MIGRATION_PLANS = ["PRO", "MAX"] as const;
@@ -183,14 +198,42 @@ export interface MigrationPrisma {
   };
 }
 
+/**
+ * The grant decision, plus ONE reason `decideCreatorTrialGrant` cannot express
+ * because it is specific to a BULK SWEEP. See {@link planTrialMigration}.
+ */
+export type MigrationDecision =
+  | CreatorTrialGrantDecision
+  | { readonly grant: false; readonly reason: "already-had-a-trial" };
+
 export interface MigrationRow {
   candidate: MigrationCandidate;
-  decision: CreatorTrialGrantDecision;
+  decision: MigrationDecision;
 }
 
 /**
- * PURE planning step: decide every candidate's outcome without touching the
- * DB. Reuses `decideCreatorTrialGrant` verbatim — no re-derived rule here.
+ * PURE planning step: decide every candidate's outcome without touching the DB.
+ *
+ * Reuses `decideCreatorTrialGrant` for the decision itself — no re-derived rule
+ * here — behind ONE sweep-specific guard.
+ *
+ * ═══ ⚠️ A ROW THAT ALREADY HAS A `trialEndsAt` IS NEVER GRANTED HERE ════════
+ * Added 2026-08-31, with the clock. `decideCreatorTrialGrant` keys on EFFECTIVE
+ * plan, and a lapsed-trial stored-MAX row now resolves FREE again (the clock
+ * ended its trial), so the helper approves it — by design: that is the "gap
+ * case" it documents by name, and it is right for POST /api/user/enable-creator,
+ * where a HUMAN just asked for a creator account.
+ *
+ * It is NOT right for this sweep. Nobody in this cohort asked for anything;
+ * they are legacy V1 rows being backfilled, and granting here would hand every
+ * lapsed-trial account a fresh seven days of MAX in a batch job. The owner's
+ * merge-day ruling says the opposite for exactly this population: *"If their
+ * plan expired ... then just make them choose. Obviously put them on the decide
+ * screen."*
+ *
+ * `trialEndsAt != null` is the test because it means THIS ACCOUNT ALREADY HAD A
+ * TRIAL — the one thing a second grant would silently re-issue. A row with no
+ * date at all is untouched by this guard and still reaches the helper.
  */
 export function planTrialMigration(
   candidates: readonly MigrationCandidate[],
@@ -198,7 +241,10 @@ export function planTrialMigration(
 ): MigrationRow[] {
   return candidates.map((candidate) => ({
     candidate,
-    decision: decideCreatorTrialGrant(candidate, now),
+    decision:
+      candidate.trialEndsAt != null
+        ? ({ grant: false, reason: "already-had-a-trial" } as const)
+        : decideCreatorTrialGrant(candidate, now),
   }));
 }
 
@@ -253,6 +299,7 @@ export async function runTrialMigration(
   let racedAndSkipped = 0;
   let flagged = 0;
   let marked = 0;
+  const trialWindowEnd = new Date(now.getTime() + TRIAL_DURATION_MS);
   for (const row of rows) {
     console.log(auditLine(tag, row));
     if (!apply) continue;
@@ -268,18 +315,31 @@ export async function runTrialMigration(
     } else if (!isLegacyPayer(row.candidate)) {
       // ─── (2) THE TRIAL FLAG — non-payers keep their existing trialEndsAt ──
       // An existing date is left alone (CAS on the grant column). A NULL
-      // date is stamped to `now` so `isTrialFunded` sees a trial marker,
-      // CAS on trialEndsAt — a leftover grant stamp must not block funding.
-      // Not now+7d: that would re-arm a window. Paid fields are not in
+      // date is stamped to `now + TRIAL_DURATION_MS`, CAS on trialEndsAt — a
+      // leftover grant stamp must not block funding. Paid fields are not in
       // this write. stripeSubscriptionId still wins above (payers skip).
+      //
+      // ⚠️ THE STAMP IS `now + 7d`, NOT `now` (fixed 2026-08-31). It was `now`
+      // while a date ended nothing, with the note "not now+7d: that would
+      // re-arm a window" — under the no-clock ruling a bare marker was enough
+      // and a future date was meaningless. The owner has since overridden that
+      // ruling — *"When I said there was no clock, I didn't think about the
+      // system enough back then. Override that and implement the seven-day
+      // trial thing again"* — and a marker of `now` under a clock is an
+      // ALREADY-EXPIRED trial: this write's whole purpose ("so `isTrialFunded`
+      // sees a trial") would be defeated at the instant it lands, and the
+      // cohort would be flagged straight onto /pricing/decide. `now + 7d` is
+      // what every other writer of this column stamps (lib/stripe.ts,
+      // lib/auth.ts, lib/plan/creator-trial-grant.ts) and what production
+      // always did.
       const flag = await db.user.updateMany(
         row.candidate.trialEndsAt == null
           ? {
               where: { id: row.candidate.id, trialEndsAt: null },
               data:
                 row.candidate.creatorTrialGrantedAt == null
-                  ? { creatorTrialGrantedAt: now, trialEndsAt: now }
-                  : { trialEndsAt: now },
+                  ? { creatorTrialGrantedAt: now, trialEndsAt: trialWindowEnd }
+                  : { trialEndsAt: trialWindowEnd },
             }
           : {
               where: { id: row.candidate.id, creatorTrialGrantedAt: null },

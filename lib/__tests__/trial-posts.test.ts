@@ -323,14 +323,19 @@ describe("null creatorTrialGrantedAt — counts the lifetime, and that is the co
 });
 
 /**
- * ═══ USAGE IS THE ONLY BOUND — A DATE ENDS NOTHING (owner ruling, 2026-08-15) ═
- * This describe used to be titled "the TIME bound survives the window
- * change" and pinned a SECOND trigger — 5 posts OR time, whichever came
- * first. The owner ruling deleted the clock: `needsTrialDecision` no longer
- * reads `now` at all, so a date past `trialEndsAt` changes nothing on its
- * own. Retitled to name the count instead of the clock.
+ * ═══ TWO BOUNDS, WHICHEVER COMES FIRST (owner override, 2026-08-31) ═════════
+ * This describe has now been retitled twice and its cases inverted twice, and
+ * nothing in it has ever been deleted:
+ *   · originally "the TIME bound survives the window change" — 5 posts OR time.
+ *   · 2026-08-15 "a date bounds nothing — only USAGE ends the trial", after
+ *     *"for trial contradctions fix them it should be 5 free psots"*.
+ *   · 2026-08-31, back to two bounds, because the owner overrode his own
+ *     ruling: *"When I said there was no clock, I didn't think about the system
+ *     enough back then. Override that and implement the seven-day trial thing
+ *     again"*.
+ * The combining rule lives in exactly one predicate, `isTrialOver`.
  */
-describe("a date bounds nothing — only USAGE ends the trial", () => {
+describe("TWO bounds — seven days or five videos, whichever comes first", () => {
   const expiredTrial = (trialPostsPublished: number) => ({
     plan: "MAX",
     stripeSubscriptionId: null,
@@ -339,22 +344,18 @@ describe("a date bounds nothing — only USAGE ends the trial", () => {
     trialPostsPublished,
   });
 
-  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "an expired trial gates with
-  // ZERO posts consumed — time alone ends it", asserting a past `trialEndsAt`
-  // alone forced the decision. Owner ruling: the trial ends on 5 posted
-  // videos, not a date, so an expired date with nothing spent is NOT gated.
-  it("an expired trial with ZERO posts consumed is NOT gated — a date ends nothing", () => {
-    expect(needsTrialDecision(expiredTrial(0))).toBe(false);
+  // ⚠️ INVERTED TWICE, NEVER DELETED. Original assertion, restored 2026-08-31:
+  // time alone ends it. (2026-08-15 had flipped this to "a date ends nothing".)
+  it("an expired trial gates with ZERO posts consumed — time alone ends it", () => {
+    expect(needsTrialDecision(expiredTrial(0))).toBe(true);
   });
 
-  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "an idle migrated user who
-  // posts nothing for 8 days is still asked to decide", asserting the same
-  // date trigger fired at both 0 and TRIAL_FREE_POSTS-1 posts. Owner ruling:
-  // there is no clock, so idling for any number of days changes nothing —
-  // only the 5th posted video ends the trial.
-  it("an idle migrated user who posts nothing for 8 days is NOT asked to decide — only the 5th video would end it", () => {
-    expect(needsTrialDecision(expiredTrial(0))).toBe(false);
-    expect(needsTrialDecision(expiredTrial(TRIAL_FREE_POSTS - 1))).toBe(false);
+  // ⚠️ INVERTED TWICE, NEVER DELETED. The same date trigger fires at both 0 and
+  // TRIAL_FREE_POSTS-1 posts: an idle account does not bank its unused videos
+  // past the seven days.
+  it("an idle migrated user who posts nothing for 8 days is still asked to decide", () => {
+    expect(needsTrialDecision(expiredTrial(0))).toBe(true);
+    expect(needsTrialDecision(expiredTrial(TRIAL_FREE_POSTS - 1))).toBe(true);
   });
 
   it("a live trial with the posts spent gates on USAGE alone — neither bound depends on the other", () => {

@@ -113,18 +113,18 @@ describe("lib/credits/effective-plan mirrors lib/plan.ts exactly", () => {
 });
 
 describe("the specific cases that make this rule load-bearing for billing", () => {
-  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "a LAPSED trial resolves to FREE
-  // even though the column still says MAX", which asserted that a past
-  // `trialEndsAt` alone downgrades a stored-MAX row. Owner ruling: the trial
-  // ends on 5 posted videos, not a date, so a past date now resolves NOTHING
-  // here — `CreditEffectivePlanUser` carries no post count, `needsTrialDecision`
-  // reads the absent count as 0 (< 5) and stays false, and the row falls
-  // through to the stored plan unchanged. The 135-of-139 population this used
-  // to protect is now protected by `canCreatePost`'s `countTrialPostBudgetUsed`
-  // read (lib/plan.ts), which DOES have a real count.
-  it("a LAPSED trial keeps MAX — resolveEffectivePlan has no post count, so a date resolves nothing", () => {
-    // Registration sets plan="MAX" and never auto-downgrades. With no count on
-    // this shape, a past trialEndsAt alone can no longer end the trial.
+  // ⚠️ INVERTED TWICE, NEVER DELETED. Original: "a LAPSED trial resolves to
+  // FREE even though the column still says MAX". 2026-08-15 flipped it to "a
+  // date resolves nothing". 2026-08-31 it is back, by *"When I said there was no clock, I didn't think about the
+  // system enough back then. Override that and implement the seven-day trial
+  // thing again"* (owner, 2026-08-31, overriding his own 2026-08-15 ruling).
+  //
+  // ⚠️ THIS IS THE MIRROR THE BILLING SEAM READS. `CreditEffectivePlanUser`
+  // carries no post count, so between 08-15 and 08-31 this shape could not end
+  // a trial AT ALL — the count was always absent and the date was ignored. The
+  // clock is the one bound this shape CAN evaluate, which makes it the only
+  // thing standing between a lapsed row and MAX-tier billing treatment here.
+  it("a LAPSED trial resolves FREE even though the column still says MAX", () => {
     expect(
       resolveEffectivePlan(
         {
@@ -135,7 +135,7 @@ describe("the specific cases that make this rule load-bearing for billing", () =
         },
         NOW,
       ),
-    ).toBe("MAX");
+    ).toBe("FREE");
   });
 
   it("a declined FREE user stays FREE even with a FUTURE trialEndsAt — decision, not date", () => {
@@ -152,12 +152,26 @@ describe("the specific cases that make this rule load-bearing for billing", () =
     ).toBe("FREE");
   });
 
-  it("an EXISTING trial with a PAST date still resolves MAX — videos left, not a clock", () => {
+  // ⚠️ INVERTED, NOT DELETED (2026-08-31), same override as above.
+  it("an EXISTING trial with a PAST date resolves FREE — the seven days ended it", () => {
     expect(
       resolveEffectivePlan(
         {
           plan: "FREE",
           trialEndsAt: PAST,
+          stripeSubscriptionId: null,
+          trialDecisionMade: false,
+        },
+        NOW,
+      ),
+    ).toBe("FREE");
+    // …and inside the window it is still MAX, which is what makes the case
+    // above about the DATE rather than about the stored FREE column.
+    expect(
+      resolveEffectivePlan(
+        {
+          plan: "FREE",
+          trialEndsAt: FUTURE,
           stripeSubscriptionId: null,
           trialDecisionMade: false,
         },
@@ -232,11 +246,15 @@ describe("the specific cases that make this rule load-bearing for billing", () =
   // MAX, both bare and behind the operator sentinel. Coverage for a spent
   // budget actually ending that trial lives where a real count exists —
   // `lib/plan.ts#canCreatePost`.
-  it("a lapsed trial DATE alone never downgrades MAX — no post count means the trial rule cannot fire", () => {
+  // ⚠️ INVERTED A THIRD TIME (2026-08-31), still never deleted. The date is a
+  // bound again, so a bare lapsed MAX row downgrades — while the OPERATOR
+  // SENTINEL half is unchanged and is the real content of the case: a comped
+  // account is somebody's deliberate decision and no clock may touch it.
+  it("a lapsed trial DATE downgrades a bare MAX row, but never a comped one", () => {
     const lapsed = { trialEndsAt: PAST, trialDecisionMade: false } as const;
     expect(
       resolveEffectivePlan({ plan: "MAX", ...lapsed, stripeSubscriptionId: null }, NOW),
-    ).toBe("MAX");
+    ).toBe("FREE");
     expect(
       resolveEffectivePlan(
         { plan: "MAX", ...lapsed, stripeSubscriptionId: "admin-override" },

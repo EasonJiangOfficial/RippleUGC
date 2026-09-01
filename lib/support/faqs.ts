@@ -46,6 +46,15 @@
 import { priceCredits } from "@/lib/credits/rates";
 import { CREDIT_METERED_PLANS } from "@/lib/credits/plans";
 import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
+import { TRIAL_DURATION_MS } from "@/lib/stripe";
+
+/**
+ * The trial's day bound, in whole days, derived from the constant that actually
+ * stamps `trialEndsAt`. Never typed as a digit here — the same rule
+ * `TRIAL_FREE_POSTS` follows, and for the same reason: five surfaces once
+ * hand-typed the trial's size and three of them disagreed.
+ */
+const TRIAL_TOTAL_DAYS = Math.round(TRIAL_DURATION_MS / (24 * 60 * 60 * 1000));
 import {
   BOOSTED_BENEFIT_HEADLINE,
   BOOSTED_BENEFIT_POINTS,
@@ -174,17 +183,24 @@ export function buildSupportFaqs(): readonly SupportFaqSection[] {
           id: "trial-length",
           question: "How long does the free trial last?",
           answer: [
-            // ⚠️ NO DAY BOUND (owner ruling, 2026-08-15). This line used to read
-            // "Your trial ends at whichever comes first: 5 published videos, or
-            // 7 days. It is both bounds, not one." The day bound is gone from
-            // `needsTrialDecision` (lib/trial-gate.ts), so the sentence would be
-            // a support page telling creators a false thing about their own
-            // account. The QUESTION's wording is kept, because "how long" is
-            // what a creator actually types; the answer now says there is no
-            // length rather than quoting a number that ends nothing.
-            `There is no time limit. Your trial ends once you have posted ${plural(TRIAL_FREE_POSTS, "video")}, however long that takes.`,
+            // ⚠️ BOTH BOUNDS AGAIN (owner, 2026-08-31), REVERSING THE 08-15
+            // EDIT THAT REMOVED THE DAY HALF. Verbatim: *"When I said there was
+            // no clock, I didn't think about the system enough back then.
+            // Override that and implement the seven-day trial thing again"*.
+            //
+            // A support page is the one surface a creator reads BECAUSE they are
+            // confused, so it must state exactly what `needsTrialDecision`
+            // enforces — which is now `isTrialOver`: seven days, or five posted
+            // videos, whichever lands first. The 08-15 wording ("There is no
+            // time limit") is the single most misleading sentence the product
+            // could carry today, because a creator who believes it will idle
+            // through the whole window.
+            //
+            // ⚠️ THE DAY COUNT IS DERIVED FROM `TRIAL_DURATION_MS`, NEVER TYPED.
+            // The digit is the source of truth's, exactly like TRIAL_FREE_POSTS.
+            `Your trial ends at whichever comes first: ${plural(TRIAL_FREE_POSTS, "published video")}, or ${plural(TRIAL_TOTAL_DAYS, "day")} from when it started.`,
             "Only videos that actually published count against the five. A post that failed does not use one up, and one video sent to several platforms is still one of the five.",
-            "When the five are used you pick a plan before you carry on posting. Nothing is charged automatically.",
+            "When either limit is reached you pick a plan before you carry on posting. Nothing is charged automatically.",
           ],
           link: { href: "/pricing", label: "See the plans" },
         },

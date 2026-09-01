@@ -164,17 +164,19 @@ describe("getPlanStatus().needsDecision — the usage trigger reaches the client
     expect(status?.trial.postsRemaining).toBe(0);
   });
 
-  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "is TRUE on an idle expired
-  // trial that posted nothing (the date trigger survives)", asserting a past
-  // `trialEndsAt` alone forced the decision page even at 0 posts. Owner
-  // ruling: the trial ends on 5 posted videos, not a date — there is no more
-  // date trigger to survive. An idle account whose date has passed and has
-  // posted NOTHING is NOT gated; nothing has been spent yet.
-  it("is NOT gated on an idle expired trial that posted nothing — a date ends nothing", async () => {
+  // ⚠️ INVERTED TWICE, NEVER DELETED. Original: "the date trigger survives".
+  // 2026-08-15 flipped it to "a date ends nothing". 2026-08-31 the owner
+  // overrode his own ruling — *"When I said there was no clock, I didn't think
+  // about the system enough back then. Override that and implement the
+  // seven-day trial thing again"* — so the original is live again. This is the
+  // CLIENT-FACING half: `needsDecision` on the plan payload is what redirects a
+  // creator to /pricing/decide, so it must agree with the server gate at every
+  // instant, and the server gate ends the trial on the seventh day.
+  it("IS gated on an idle expired trial that posted nothing — the seven days ended it", async () => {
     mockTrialingUser({ trialEndsAt: YESTERDAY });
     mockPublishedPosts(0);
 
-    expect((await getPlanStatus("u1"))?.needsDecision).toBe(false);
+    expect((await getPlanStatus("u1"))?.needsDecision).toBe(true);
   });
 
   it("is false for a paying subscriber who posted every trial video", async () => {

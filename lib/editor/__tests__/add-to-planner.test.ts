@@ -305,11 +305,21 @@ function seedPayingUser() {
   });
 }
 
+/**
+ * ⚠️ THE TRIAL IS SEEDED **LIVE** (fixed 2026-08-31). It used to be
+ * `now - 6 days`, i.e. an already-lapsed trial — harmless while a date ended
+ * nothing, and fatal to these cases once the owner brought the seven-day clock
+ * back (*"When I said there was no clock, I didn't think about the system
+ * enough back then. Override that and implement the seven-day trial thing
+ * again"*). With a lapsed date every case in the Q12.6 block would 403 on the
+ * CLOCK, including the ANTI-VACUITY one whose whole job is to prove the 5th
+ * mint still succeeds. The block tests the POST CAP, so the clock must be live.
+ */
 function seedTrialUser() {
   userRows.set(CREATOR, {
     id: CREATOR,
     plan: "MAX",
-    trialEndsAt: new Date(Date.now() - 6 * 86_400_000),
+    trialEndsAt: new Date(Date.now() + 6 * 86_400_000),
     stripeSubscriptionId: null,
     trialDecisionMade: false,
     creatorTrialGrantedAt: null,

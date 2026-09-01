@@ -23,9 +23,36 @@
  * So there is deliberately nothing here to keep in sync with it, and no day
  * number for any page to render.
  */
-import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
+import { TRIAL_DURATION_MS, TRIAL_FREE_POSTS } from "@/lib/trial-gate";
+
+/** One day, in ms. Local so the day helpers below read as arithmetic. */
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export { TRIAL_FREE_POSTS };
+
+/**
+ * ═══ WHERE A TRIAL CREATOR GOES TO UPGRADE ════════════════════════════════
+ *
+ * Owner, 2026-08-31, verbatim: *"For the trial period allow them to top up if
+ * they decide to choose an upgraded plan. Obviously put them through the type
+ * form if they haven't done it. If they have then just show the plan cards and
+ * how much it costs compared to how much they'll make, depending on the
+ * information they put in the form"*.
+ *
+ * ONE href, so the server refusal (`POST /api/credits/topup`) and the client
+ * that renders it can never point at two different screens.
+ *
+ * ⚠️ THE TYPEFORM-OR-CARDS BRANCH IS DECIDED AT THE DESTINATION, NOT BY THE
+ * CALLER. `/pricing/decide` is the only place that knows whether this creator
+ * has answers on file. A caller that tried to pick would be a second copy of
+ * that rule, and the two would drift.
+ *
+ * ⚠️ IT LIVES HERE, NOT IN THE ROUTE. A `route.ts` may only export the HTTP
+ * verbs Next permits (see app/__tests__/page-module-export-surface.test.ts);
+ * exporting a constant from one turns `tsc --noEmit` red as soon as a dev
+ * server compiles the route.
+ */
+export const TRIAL_UPGRADE_HREF = "/pricing/decide";
 
 /** The short label, e.g. "5 free posts". For buttons, badges and bullet rows. */
 export const TRIAL_SHORT_LABEL = `${TRIAL_FREE_POSTS} free posts`;
@@ -66,6 +93,74 @@ export const FREE_PLAN_RETIRED_HEADLINE = "Ripple no longer has a free plan";
  *  can never render a negative. */
 export function trialPostsRemaining(used: number): number {
   return Math.max(0, TRIAL_FREE_POSTS - used);
+}
+
+/**
+ * ═══ THE DAY BOUND, FOR EVERY SURFACE THAT SHOWS IT ═══════════════════════
+ *
+ * Owner, 2026-08-31, overriding his own 2026-08-15 ruling: *"When I said there
+ * was no clock, I didn't think about the system enough back then. Override
+ * that and implement the seven-day trial thing again"*, and on the sidebar
+ * widget: *"it should show the bar counting down seven days as well"*.
+ *
+ * ⚠️ THE TOTAL IS DERIVED FROM `TRIAL_DURATION_MS`, NEVER TYPED. That constant
+ * is what actually stamps `trialEndsAt` (lib/stripe.ts, lib/auth.ts,
+ * lib/plan/creator-trial-grant.ts). A literal 7 here would keep rendering 7
+ * after somebody changed the trial to 14, which is the exact class of bug
+ * this whole module exists to prevent.
+ */
+export const TRIAL_TOTAL_DAYS = Math.round(TRIAL_DURATION_MS / DAY_MS);
+
+/**
+ * Whole days left in the trial, rounded UP so the last partial day still reads
+ * as a day, and CLAMPED AT ZERO.
+ *
+ * ⚠️ THE CLAMP IS THE POINT. An expired trial must read as expired, never as
+ * "-2 days left" — and `trialEndsAt` sits in the past for every account that
+ * has already been walled, which is a large cohort, not an edge case.
+ *
+ * ⚠️ `now` IS A PARAMETER, SO THE CALLER OWNS FRESHNESS. A day count computed
+ * once (at mount, or on the server and cached) is wrong within the hour. The
+ * sidebar re-evaluates this on a timer; see components/layout/Sidebar.tsx.
+ */
+export function trialDaysLeft(
+  trialEndsAt: Date | string | null | undefined,
+  now: Date = new Date(),
+): number {
+  if (!trialEndsAt) return 0;
+  const ends = typeof trialEndsAt === "string" ? new Date(trialEndsAt) : trialEndsAt;
+  if (Number.isNaN(ends.getTime())) return 0;
+  return Math.max(0, Math.ceil((ends.getTime() - now.getTime()) / DAY_MS));
+}
+
+/** "3 days left", "1 day left", "Trial ended". Never a negative. */
+export function trialDaysSentence(daysLeft: number): string {
+  if (daysLeft <= 0) return "Trial ended";
+  return `${daysLeft} ${daysLeft === 1 ? "day" : "days"} left`;
+}
+
+/**
+ * ═══ WHICH BOUND IS CLOSER — THE COPY SIDE OF `isTrialOver` ═══════════════
+ *
+ * The trial ends at seven days OR five posted videos, whichever comes first
+ * ({@link isTrialOver}, lib/trial-gate.ts). A widget that draws one bar has to
+ * draw the bound that will actually end it, or it tells the creator they have
+ * more runway than they do.
+ *
+ * Returns the FRACTION REMAINING (1 = untouched, 0 = over) of whichever bound
+ * is nearer, plus which one it is, so the caller can label the bar honestly.
+ * ⛔ This does NOT re-derive the rule — it is the same `min` of the same two
+ * bounds, kept next to the copy that renders it, and the enforcement is
+ * `isTrialOver`'s alone.
+ */
+export function trialClosestBound(input: {
+  daysLeft: number;
+  postsUsed: number;
+}): { fraction: number; bound: "days" | "posts" } {
+  const days = TRIAL_TOTAL_DAYS > 0 ? input.daysLeft / TRIAL_TOTAL_DAYS : 0;
+  const posts = trialPostsRemaining(input.postsUsed) / TRIAL_FREE_POSTS;
+  const fraction = Math.max(0, Math.min(1, Math.min(days, posts)));
+  return { fraction, bound: days <= posts ? "days" : "posts" };
 }
 
 /** The counter every in-app surface renders INSTEAD of a countdown. */

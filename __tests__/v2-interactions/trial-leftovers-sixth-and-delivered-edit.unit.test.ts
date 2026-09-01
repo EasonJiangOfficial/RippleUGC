@@ -1,11 +1,19 @@
 /**
- * V2 leftovers — trial is 5 videos, not a date.
+ * V2 leftovers — the trial is 5 videos **or** 7 days, whichever comes first.
  *
- * Edges the leftover pass must keep:
+ * ⚠️ REWRITTEN 2026-08-31, NOTHING DELETED. Owner, overriding his own
+ * 2026-08-15 ruling in his own words: *"When I said there was no clock, I
+ * didn't think about the system enough back then. Override that and implement
+ * the seven-day trial thing again"*.
+ *
+ * Edges this file must keep:
  *   - the 6th posted video is refused even when trialEndsAt is still future
- *   - a past trialEndsAt with videos left does not end the trial
- *   - the delivered-edit subsidy refuses the 6th edit (date does not reopen it)
- *   - the isTrialFunded date FLAG is gone
+ *     (the COUNT bound, alone)
+ *   - a lapsed trialEndsAt ends the trial even with videos left
+ *     (the CLOCK bound, alone) — INVERTED from "does not end the trial"
+ *   - the delivered-edit subsidy refuses the 6th edit while the trial is live,
+ *     and stops SUBSIDISING altogether once the trial is over
+ *   - neither bound is re-derived outside `isTrialOver`
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -34,7 +42,10 @@ import {
 
 const NOW = new Date("2026-08-16T12:00:00.000Z");
 const PAST = new Date("2026-07-01T00:00:00.000Z");
-const FUTURE = new Date("2026-09-01T00:00:00.000Z");
+// ⚠️ FAR future on purpose — a fixture dated weeks ahead silently becomes a
+// LAPSED trial once that date passes, and every case here would then assert
+// the opposite of its own name. (It was 2026-09-01.)
+const FUTURE = new Date("2027-09-01T00:00:00.000Z");
 
 function trialRow(over: Record<string, unknown> = {}) {
   return {
@@ -86,8 +97,24 @@ describe("6th video — canCreatePost is the server backstop", () => {
     expect(result.reason).not.toMatch(/ended|expired|days?/i);
   });
 
-  it("still allows the 5th video when trialEndsAt is already in the past", async () => {
+  // ⚠️ INVERTED, NOT DELETED (2026-08-31). Was "still allows the 5th video when
+  // trialEndsAt is already in the past". With the owner's seven days back, a
+  // lapsed trial is over and the server must refuse — the same refusal the
+  // client gate shows, so the two cannot disagree.
+  it("refuses the 5th video once trialEndsAt is in the past", async () => {
     prismaMock.user.findUnique.mockResolvedValue(trialRow({ trialEndsAt: PAST }));
+    mockPublishedAndInflight(TRIAL_FREE_POSTS - 1);
+
+    const result = await canCreatePost("u_trial");
+
+    expect(result.allowed).toBe(false);
+  });
+
+  // ⚠️ THE ANTI-VACUITY HALF OF THE CASE ABOVE. With the clock live, the 5th
+  // video must still be allowed — otherwise the refusal above would prove
+  // nothing about the date.
+  it("still allows the 5th video while the seven days are running", async () => {
+    prismaMock.user.findUnique.mockResolvedValue(trialRow({ trialEndsAt: FUTURE }));
     mockPublishedAndInflight(TRIAL_FREE_POSTS - 1);
 
     const result = await canCreatePost("u_trial");
@@ -96,7 +123,9 @@ describe("6th video — canCreatePost is the server backstop", () => {
   });
 
   it("a 6th in-flight slot also spends the budget — 4 posted + 1 scheduled blocks the next", async () => {
-    prismaMock.user.findUnique.mockResolvedValue(trialRow({ trialEndsAt: PAST }));
+    // ⚠️ DATE MOVED PAST → FUTURE (2026-08-31): with a lapsed date the clock
+    // would refuse first and this case would stop testing in-flight rows.
+    prismaMock.user.findUnique.mockResolvedValue(trialRow({ trialEndsAt: FUTURE }));
     mockPublishedAndInflight(TRIAL_FREE_POSTS - 1, 1);
 
     const result = await canCreatePost("u_trial");
@@ -139,25 +168,33 @@ describe("delivered-edit cap — five subsidised edits, not a clock", () => {
     expect(sixth.message).toMatch(/5 edited videos/i);
   });
 
-  it("a past trialEndsAt does not reopen the 6th delivered edit", async () => {
+  // ⚠️ INVERTED, NOT DELETED (2026-08-31). Both cases below asserted that a
+  // PAST `trialEndsAt` left the subsidy exactly where it was — right while a
+  // date ended nothing. With the owner's clock back, a lapsed trial is not
+  // trial-FUNDED, so the subsidy does not apply at all: `subsidised: false`.
+  //
+  // ⚠️ READ `subsidised: false` CAREFULLY — IT IS NOT "FREE EDITS FOREVER".
+  // It means this gate is no longer the one deciding: the account is off
+  // Ripple's money, so it pays for editing the way any post-trial account does
+  // (credits / plan entitlement). The $17.50 lifetime ceiling this gate exists
+  // to enforce still binds every account that IS trial-funded, and a lapsed
+  // account cannot get back onto that path — `isTrialFunded` is false forever
+  // once the date passes.
+  it("a past trialEndsAt takes the account OFF the subsidy entirely", async () => {
     const sixth = await assertTrialEditBudget(
       editClient(TRIAL_FREE_EDITS) as never,
       "u_trial",
       trialRow({ trialEndsAt: PAST }),
       NOW,
     );
-    expect(sixth).toMatchObject({
-      subsidised: true,
-      allowed: false,
-      remaining: 0,
-    });
+    expect(sixth).toMatchObject({ subsidised: false });
   });
 
-  it("a past trialEndsAt with 4 delivered edits still has one left", async () => {
+  it("a LIVE trial with 4 delivered edits still has one subsidised edit left", async () => {
     const fifth = await assertTrialEditBudget(
       editClient(TRIAL_FREE_EDITS - 1) as never,
       "u_trial",
-      trialRow({ trialEndsAt: PAST }),
+      trialRow({ trialEndsAt: FUTURE }),
       NOW,
     );
     expect(fifth).toMatchObject({
@@ -168,14 +205,15 @@ describe("delivered-edit cap — five subsidised edits, not a clock", () => {
   });
 });
 
-describe("date FLAG is gone — isTrialFunded keys off videos", () => {
-  it("past date + 4 videos is still funded; 5 videos ends it on either side of the date", () => {
+describe("isTrialFunded answers BOTH bounds", () => {
+  // ⚠️ INVERTED, NOT DELETED. Was "past date + 4 videos is still funded".
+  it("past date + 4 videos ends it; 5 videos ends it on either side of the date", () => {
     expect(
       isTrialFunded(
         { stripeSubscriptionId: null, trialEndsAt: PAST, trialPostsPublished: 4 },
         NOW,
       ),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       needsTrialDecision(
         {
@@ -187,7 +225,14 @@ describe("date FLAG is gone — isTrialFunded keys off videos", () => {
         },
         NOW,
       ),
-    ).toBe(false);
+    ).toBe(true);
+    // …and with days left AND videos left, neither bound has landed.
+    expect(
+      isTrialFunded(
+        { stripeSubscriptionId: null, trialEndsAt: FUTURE, trialPostsPublished: 4 },
+        NOW,
+      ),
+    ).toBe(true);
 
     for (const trialEndsAt of [PAST, FUTURE]) {
       expect(
@@ -211,13 +256,17 @@ describe("date FLAG is gone — isTrialFunded keys off videos", () => {
     }
   });
 
-  it("isTrialFunded / plan-entitlement / credits have no leftover date FLAG", () => {
-    const files = [
-      "../../lib/trial-gate.ts",
+  // ⚠️ NARROWED, NOT DELETED (2026-08-31). It swept THREE files for any date
+  // compare. `lib/trial-gate.ts` is now the ONE file that must contain one, so
+  // it is checked the other way round and the other two are unchanged: the
+  // clock belongs to `isTrialOver`, and a consumer growing its own copy is the
+  // drift this case exists to catch.
+  it("the clock lives in trial-gate ONLY — no consumer re-derives it", () => {
+    const consumers = [
       "../../lib/plan-entitlement.ts",
       "../../lib/credits/effective-plan.ts",
     ];
-    for (const rel of files) {
+    for (const rel of consumers) {
       const src = readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
       const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
       expect(code, rel).not.toMatch(/FLAGGED, not\s+improvised/);
@@ -225,5 +274,12 @@ describe("date FLAG is gone — isTrialFunded keys off videos", () => {
       expect(code, rel).not.toMatch(/now\s*[<>=]=?\s*.*trialEndsAt/);
       expect(code, rel).not.toMatch(/trialEndsAt\.getTime\(\)\s*[<>]/);
     }
+    const gate = readFileSync(
+      fileURLToPath(new URL("../../lib/trial-gate.ts", import.meta.url)),
+      "utf8",
+    )
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*\/\/.*$/gm, "");
+    expect(gate).toMatch(/trialEndsAt\.getTime\(\) <= now\.getTime\(\)/);
   });
 });

@@ -24,14 +24,20 @@ export const stripe = new Proxy({} as Stripe, {
 /**
  * How far ahead registration stamps `trialEndsAt`.
  *
- * ⚠️ THIS IS NO LONGER A DEADLINE. Owner ruling 2026-08-15: the trial is
- * `TRIAL_FREE_POSTS` posted videos and has no clock. `trialEndsAt` survives as
- * the MARKER that an account HAS a trial (a team-provisioned seat never gets
- * one, and the Stripe webhook NULLs it on cancellation), and nothing compares
- * it to `now` any more. The value is kept only so the marker keeps getting a
- * non-null date; changing the number changes nothing a user can see.
+ * ⚠️ MOVED TO `lib/trial-gate.ts` ON 2026-08-31 AND RE-EXPORTED HERE, so every
+ * existing `import { TRIAL_DURATION_MS } from "@/lib/stripe"` keeps working.
+ * It moved because this module constructs the Stripe SDK, and a client
+ * component that renders "3 days left in your trial" must not drag that into
+ * the browser bundle to learn the number 7.
+ *
+ * ⚠️ AND IT IS A DEADLINE AGAIN. Owner, 2026-08-31, overriding his own
+ * 2026-08-15 ruling: *"When I said there was no clock, I didn't think about the
+ * system enough back then. Override that and implement the seven-day trial
+ * thing again"*. The 08-15 text that stood here — "THIS IS NO LONGER A
+ * DEADLINE ... changing the number changes nothing a user can see" — is
+ * superseded: changing it now changes when every trial ends.
  */
-export const TRIAL_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
+export { TRIAL_DURATION_MS } from "@/lib/trial-gate";
 
 /**
  * Stripe price IDs come from env ONLY (no hardcoded IDs). Required in every

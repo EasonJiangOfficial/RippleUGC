@@ -296,8 +296,24 @@ function CreditsPageInner() {
           }),
         });
         const body = (await res.json().catch(() => null)) as
-          | { url?: string | null; credits?: number; error?: string }
+          | {
+              url?: string | null;
+              credits?: number;
+              error?: string;
+              upgradeHref?: string;
+            }
           | null;
+        // ═══ A TRIAL CREATOR IS SENT TO THE UPGRADE FLOW, NOT STOPPED ════════
+        // Owner, 2026-08-31: *"For the trial period allow them to top up if
+        // they decide to choose an upgraded plan."* The server still refuses to
+        // open Checkout for a trial account, and it names where to go instead
+        // (`/pricing/decide`, which runs the typeform or shows the priced plan
+        // cards). Rendering that refusal as a toast left the creator on a page
+        // whose only button had just failed.
+        if (!res.ok && typeof body?.upgradeHref === "string") {
+          window.location.href = body.upgradeHref;
+          return;
+        }
         if (!res.ok || !body?.url) {
           setBusyPack(null);
           toast.error(body?.error ?? "Couldn't start the purchase. Please try again.");

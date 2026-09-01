@@ -19,10 +19,13 @@ import {
 } from "../migrate-pre-v2-users-to-trial";
 import { v1MigrationCohort } from "@/lib/plan/v1-migration-notice";
 import { isTrialFunded } from "@/lib/trial-gate";
+import { TRIAL_DURATION_MS } from "@/lib/stripe";
 
 const NOW = new Date("2026-08-14T12:00:00.000Z");
 const TEN_DAYS = 10 * 24 * 60 * 60 * 1000;
 const PAST = new Date(NOW.getTime() - TEN_DAYS);
+/** What the trial flag stamps on a null `trialEndsAt` — a REAL seven days. */
+const SEVEN_DAYS_FROM_NOW = new Date(NOW.getTime() + TRIAL_DURATION_MS);
 
 function candidate(overrides: Partial<MigrationCandidate> & { id: string }): MigrationCandidate {
   return {
@@ -93,8 +96,18 @@ describe("isLegacyPayer — the write-side discriminator", () => {
   });
 });
 
-describe("planTrialMigration — no clock, so a lapsed date is not a grant", () => {
-  it("skips a stored-MAX lapsed-date undecided user as effective-plan-MAX", () => {
+// ⚠️ INVERTED, NOT DELETED (2026-08-31). Owner, overriding his own 2026-08-15
+// ruling in his own words: *"When I said there was no clock, I didn't think
+// about the system enough back then. Override that and implement the seven-day
+// trial thing again"*. The REASON changes, the OUTCOME does not: this row used
+// to be skipped as `effective-plan-MAX` (its lapsed date resolved MAX, because
+// a date ended nothing). With the clock back, the lapsed date DOES end the
+// trial, the row resolves FREE, and `decideCreatorTrialGrant` would approve a
+// fresh seven days — so `planTrialMigration` now refuses it itself, as
+// `already-had-a-trial`. A bulk backfill must never re-issue a trial; see that
+// function's docblock. The assertion that matters — no grant — is unchanged.
+describe("planTrialMigration — a row that already had a trial is never re-granted", () => {
+  it("skips a stored-MAX lapsed-date undecided user as already-had-a-trial", () => {
     const rows = planTrialMigration(
       [candidate({ id: "u1", plan: "MAX", trialEndsAt: PAST, trialDecisionMade: false })],
       NOW,
@@ -103,7 +116,7 @@ describe("planTrialMigration — no clock, so a lapsed date is not a grant", () 
     const { decision } = rows[0];
     expect(decision.grant).toBe(false);
     if (decision.grant) throw new Error("expected no grant");
-    expect(decision.reason).toBe("effective-plan-MAX");
+    expect(decision.reason).toBe("already-had-a-trial");
   });
 });
 
@@ -256,14 +269,25 @@ describe("runTrialMigration — stamps the trial flag without rewriting the cloc
     expect(row.stripeSubscriptionId).toBeNull();
     expect(row.trialDecisionMade).toBe(false);
     expect(row.creatorTrialGrantedAt).toEqual(NOW);
-    expect(row.trialEndsAt).toEqual(NOW);
-    expect(row.trialEndsAt?.getTime()).toBe(NOW.getTime());
+    // ⚠️ WAS `NOW` — CHANGED 2026-08-31 BECAUSE THE CODE WAS WRONG, NOT THE
+    // TEST. The script stamped a bare `now` marker, which is fine when nothing
+    // compares it to the clock and is an ALREADY-EXPIRED trial once something
+    // does. This case's own name says the point: the stamp exists "so
+    // isTrialFunded matches the copy", and a `now` stamp made isTrialFunded
+    // FALSE the instant it was written. The script now stamps a real seven-day
+    // window, and the isTrialFunded assertion below — unchanged — is what
+    // proves it.
+    expect(row.trialEndsAt).toEqual(SEVEN_DAYS_FROM_NOW);
+    expect(row.trialEndsAt!.getTime() - NOW.getTime()).toBe(TRIAL_DURATION_MS);
     expect(
-      isTrialFunded({
-        stripeSubscriptionId: row.stripeSubscriptionId,
-        trialEndsAt: row.trialEndsAt,
-        plan: row.plan,
-      }),
+      isTrialFunded(
+        {
+          stripeSubscriptionId: row.stripeSubscriptionId,
+          trialEndsAt: row.trialEndsAt,
+          plan: row.plan,
+        },
+        NOW,
+      ),
     ).toBe(true);
     expect(
       v1MigrationCohort({
@@ -299,14 +323,19 @@ describe("runTrialMigration — stamps the trial flag without rewriting the cloc
     expect(row.stripeSubscriptionId).toBeNull();
     expect(row.trialDecisionMade).toBe(false);
     expect(row.creatorTrialGrantedAt).toEqual(grantedAt);
-    expect(row.trialEndsAt).toEqual(NOW);
-    expect(row.trialEndsAt?.getTime()).toBe(NOW.getTime());
+    // ⚠️ WAS `NOW` — same code fix as the case above (2026-08-31): a bare `now`
+    // marker is a trial that is over before the write commits.
+    expect(row.trialEndsAt).toEqual(SEVEN_DAYS_FROM_NOW);
+    expect(row.trialEndsAt!.getTime() - NOW.getTime()).toBe(TRIAL_DURATION_MS);
     expect(
-      isTrialFunded({
-        stripeSubscriptionId: row.stripeSubscriptionId,
-        trialEndsAt: row.trialEndsAt,
-        plan: row.plan,
-      }),
+      isTrialFunded(
+        {
+          stripeSubscriptionId: row.stripeSubscriptionId,
+          trialEndsAt: row.trialEndsAt,
+          plan: row.plan,
+        },
+        NOW,
+      ),
     ).toBe(true);
     expect(
       v1MigrationCohort({

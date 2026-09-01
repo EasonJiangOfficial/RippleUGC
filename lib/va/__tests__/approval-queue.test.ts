@@ -185,17 +185,14 @@ describe("getVaApprovalQueue — roster predicate (brand coupling retired)", () 
     expect(byId.get("p-community")?.isBrandSponsored).toBe(false);
   });
 
-  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "drops a LAPSED-TRIAL creator's
-  // posts — entitlement expired, roster row intact", which asserted a past
-  // `trialEndsAt` (row still MAX) dropped the creator's posts from the queue.
-  // Owner ruling: the trial ends on 5 posted videos, not a date — and the
-  // entitlement half (`hasManagedFulfilmentEntitlement`) never sees the post
-  // count (see lib/va/__tests__/managed-fulfilment-entitlement.test.ts's
-  // REGRESSION test), so once the trial clock reads inactive it falls
-  // straight through to the raw `plan` column, still "MAX" here. A merely
-  // PAST trial date therefore still surfaces. See the sibling test right
-  // below for the shape that actually drops one.
-  it("keeps a rostered creator's posts with a PAST trial date (a date ends nothing)", async () => {
+  // ⚠️ INVERTED TWICE, NEVER DELETED. Original: "drops a LAPSED-TRIAL creator's
+  // posts — entitlement expired, roster row intact". 2026-08-15 flipped it to
+  // "keeps"; 2026-08-31 the owner overrode that ruling himself — *"When I said
+  // there was no clock, I didn't think about the system enough back then.
+  // Override that and implement the seven-day trial thing again"* — so the
+  // original is live. This is staff WORK being queued: a lapsed creator's posts
+  // reaching a human VA is unpaid labour, so the strict answer is the right one.
+  it("drops a LAPSED-TRIAL creator's posts — entitlement expired, roster row intact", async () => {
     const lapsedDataset: Row[] = [
       row({ id: "p-entitled", userId: "cA" }),
       row({
@@ -210,7 +207,7 @@ describe("getVaApprovalQueue — roster predicate (brand coupling retired)", () 
     );
 
     const ids = (await getVaApprovalQueue(["cA"])).map((r) => r.id);
-    expect(ids.sort()).toEqual(["p-entitled", "p-lapsed"]);
+    expect(ids.sort()).toEqual(["p-entitled"]);
   });
 
   it("drops a GENUINELY FINISHED trial (decided, stored FREE) creator's posts — roster row intact", async () => {

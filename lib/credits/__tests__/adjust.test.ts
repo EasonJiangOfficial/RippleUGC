@@ -356,12 +356,19 @@ describe("accounts that cannot hold credits are REFUSED, with the reason", () =>
     expect(fp.accounts.size).toBe(0);
   });
 
-  it("⚠️ an EXISTING trial with a PAST date is still refused — the date ends nothing", async () => {
+  // ⚠️ THE FIXTURE'S DATE MOVED FROM PAST TO FUTURE (2026-08-31), AND THE CASE
+  // IS THE STRONGER FOR IT. It used to seed a LAPSED trial to prove the refusal
+  // did not key on the date. With the clock back a lapsed row is no longer
+  // trial-funded, so the refusal it was asserting would have come from the
+  // account simply not being on a trial any more — the case would have passed
+  // while testing nothing. Seeded LIVE, it still proves what it was written to
+  // prove: an account on Ripple's money cannot be handed credits.
+  it("⚠️ a LIVE trial is refused — a trial account can never hold credits", async () => {
     fp.seedUser({
       id: "u1",
       plan: "MAX",
       stripeSubscriptionId: null,
-      trialEndsAt: new Date(Date.now() - 5 * 86_400_000),
+      trialEndsAt: new Date(Date.now() + 5 * 86_400_000),
       trialDecisionMade: false,
     });
 

@@ -45,6 +45,7 @@ import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { CREDIT_PACKS } from "@/lib/credits/packs";
+import { TRIAL_UPGRADE_HREF } from "@/app/trial-copy";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 import { prisma } from "@/lib/prisma";
 import { stripe } from "@/lib/stripe";
@@ -162,12 +163,32 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // (lib/credits/trial-grant.ts), which is exactly the change that could flip
   // `creditMetered` to true and drop the trial straight through to checkout.
   // Keying on `trialFunded` holds under both.
+  // ═══ THE REFUSAL IS A REDIRECT, NOT A DEAD END (owner, 2026-08-31) ════════
+  // Verbatim: *"For the trial period allow them to top up if they decide to
+  // choose an upgraded plan. Obviously put them through the type form if they
+  // haven't done it. If they have then just show the plan cards and how much it
+  // costs compared to how much they'll make, depending on the information they
+  // put in the form"*.
+  //
+  // The REFUSAL stands — a trial account may not mint a Checkout session — but
+  // the creator is sent somewhere they can act instead of being told no. That
+  // somewhere is `/pricing/decide`, which owns the whole upgrade flow: it runs
+  // the typeform when there are no answers on file and shows the plan cards
+  // against the creator's own projected earnings when there are. ⚠️ THAT
+  // BRANCH IS DECIDED THERE, NOT HERE. This route knows nothing about typeform
+  // answers, and a second copy of that decision is a second thing to get wrong.
+  //
+  // ⚠️ AND IT STOPS APPLYING THE MOMENT THEY UPGRADE. The condition is
+  // `trialFunded`, which is false for any account with a real subscription, so
+  // a creator who buys a plan comes straight back to a working top-up with no
+  // flag to unset anywhere.
   if (trialFunded) {
     return NextResponse.json(
       {
         error:
-          "Credit top-ups aren't part of the free trial. Upgrade to one of the plans to buy credits.",
+          "Credit top-ups aren't part of the free trial. Pick a plan and top-ups unlock right away.",
         upgrade: true,
+        upgradeHref: TRIAL_UPGRADE_HREF,
       },
       { status: 403 },
     );

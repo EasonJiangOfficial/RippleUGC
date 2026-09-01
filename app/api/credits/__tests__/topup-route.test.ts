@@ -76,6 +76,7 @@ vi.mock("@/lib/alerts/record", () => ({
 }));
 
 import { POST } from "../topup/route";
+import { TRIAL_UPGRADE_HREF } from "@/app/trial-copy";
 import { CREDIT_PACKS } from "@/lib/credits/packs";
 import { CREDIT_TOPUP_KIND, CREDIT_TOPUP_PACK_CREDITS } from "@/lib/stripe/credit-topup";
 
@@ -181,10 +182,17 @@ describe("NO CREDIT TOP-UPS ON THE TRIAL", () => {
 
     expect(status).toBe(403);
     expect(mockSessionsCreate).not.toHaveBeenCalled();
-    // "Upgrade to one of the plans" — the owner asked for a way forward, not
-    // a bare refusal.
-    expect(body.error).toMatch(/upgrade to one of the plans/i);
+    // The owner asked for a way forward, not a bare refusal.
+    expect(body.error).toMatch(/pick a plan/i);
     expect(body.upgrade).toBe(true);
+    // ═══ AND THE WAY FORWARD IS A DESTINATION, NOT A SENTENCE ══════════════
+    // Owner, 2026-08-31: *"For the trial period allow them to top up if they
+    // decide to choose an upgraded plan. Obviously put them through the type
+    // form if they haven't done it. If they have then just show the plan
+    // cards..."*. The route names ONE href and /pricing/decide decides between
+    // typeform and cards, so this route never grows a second copy of that rule.
+    expect(body.upgradeHref).toBe(TRIAL_UPGRADE_HREF);
+    expect(body.upgradeHref).toBe("/pricing/decide");
   });
 
   /**
@@ -203,17 +211,23 @@ describe("NO CREDIT TOP-UPS ON THE TRIAL", () => {
     const { status, body } = await call();
 
     expect(status).toBe(403);
-    expect(body.error).toMatch(/upgrade to one of the plans/i);
+    expect(body.error).toMatch(/pick a plan/i);
+    expect(body.upgradeHref).toBe(TRIAL_UPGRADE_HREF);
     expect(mockSessionsCreate).not.toHaveBeenCalled();
   });
 
+  // ⚠️ THE OTHER HALF OF THE OWNER'S SENTENCE: *"allow them to top up if they
+  // decide to choose an upgraded plan"*. The refusal keys on `trialFunded`,
+  // which is false for any account with a real subscription, so upgrading is
+  // itself the unlock — there is no flag anyone has to remember to clear.
   it("does not refuse a paying MAX creator who is not on a trial", async () => {
     session.plan = "MAX";
     session.trialFunded = false;
 
-    const { status } = await call();
+    const { status, body } = await call();
 
     expect(status).toBe(200);
+    expect(body.upgradeHref).toBeUndefined();
     expect(mockSessionsCreate).toHaveBeenCalledTimes(1);
   });
 });

@@ -1287,6 +1287,21 @@ export async function getPlanStatus(userId: string) {
   const isPro = plan === "PRO" || plan === "MAX" || isAdmin;
   const isMax = plan === "MAX" || isAdmin;
   const trialUser = isTrialing && !user.stripeSubscriptionId;
+  // The trial's credit balance — see `creditsRemaining` on the payload below.
+  // Trial accounts only; `null` for everybody else. Dynamic import so the
+  // credit module is not pulled into every plan read.
+  //
+  // ⚠️ FAIL-QUIET, LIKE EVERY OTHER CREDIT READOUT. `SidebarCredits` documents
+  // the rule: a balance that will not load renders NOTHING, never a 0 — the
+  // fail-zero lie tells a funded creator they cannot post. Here the stake is
+  // higher, because this payload also carries `needsDecision`, `plan` and the
+  // whole nav's entitlements: a credit hiccup must never take the plan read
+  // down with it. `null` means "not shown", which the rail already handles.
+  const trialCreditsRemaining = trialUser
+    ? await import("@/lib/credits/account")
+        .then(async (m) => (await m.getCreditBalance(userId)).balanceCredits)
+        .catch(() => null)
+    : null;
   const limits = PLAN_LIMITS[plan];
   const postsToday = await countPostsCreatedToday(userId);
   // Self-heal joined programs the old downgrade bug wrongly archived, BEFORE we
@@ -1608,6 +1623,28 @@ export async function getPlanStatus(userId: string) {
       postsRemaining: Math.max(0, TRIAL_FREE_POSTS - trialBudgetUsed),
       campaignsUsed: user.trialCampaignsUsed,
       campaignsLimit: limits.campaigns,
+      // ═══ THE TRIAL'S CREDITS, ON THE PAYLOAD THE RAIL ALREADY FETCHES ═════
+      // Owner, 2026-08-31, on the sidebar trial widget: *"It should be a
+      // credits bar not like a videos left bar."* The trial is funded with
+      // `TRIAL_CREDIT_GRANT` (27.5, derived from the rate table), and the rail
+      // was showing only the post budget.
+      //
+      // ⚠️ IT COMES FROM `getCreditBalance`, NOT FROM A CONSTANT. Rendering
+      // 27.5 in the client would go stale the next time a rate version lands,
+      // and it would keep reading 27.5 after the creator had spent some.
+      //
+      // ⚠️ WHY NOT `/api/credits/balance`, WHICH THE OTHER TWO CREDIT WIDGETS
+      // USE. That endpoint answers `{ metered: false }` for a trial-funded
+      // account on purpose (`isCreditMeteredUser`, owner 2026-08-13: *"honestly
+      // just dont even do credits for the trial"*), so it cannot show a trial
+      // its own balance without changing what "metered" means on a money path.
+      // The rail already fetches THIS payload, so the number rides along on a
+      // request that was happening anyway and no metering rule moves.
+      //
+      // ⚠️ TRIAL ACCOUNTS ONLY — one extra read for the trial cohort, `null`
+      // for everybody else, so no other consumer pays for it and no non-trial
+      // client can render it.
+      creditsRemaining: trialCreditsRemaining,
     },
     posts: {
       today: postsToday,
@@ -1720,6 +1757,9 @@ export function impersonationViewPlanStatus() {
       postsRemaining: TRIAL_FREE_POSTS,
       campaignsUsed: 0,
       campaignsLimit: limits.campaigns,
+      // Shape parity with the real payload above: an impersonation view is not
+      // on a trial, so there is no trial balance to show.
+      creditsRemaining: null,
     },
     posts: {
       today: 0,

@@ -87,11 +87,13 @@ describe("isVaManagedFulfilmentActive — BOTH halves are required", () => {
   // shape (a decided FREE row) that actually ends it.
   it("a rostered creator with a PAST trial date KEEPS the managed exemption — a date ends nothing", () => {
     const lapsed = lapsedManagedCreator();
-    // The shape used to be the production hazard under the OLD time-based
-    // gate: membership intact, plan column still MAX, trial date in the past.
+    // Membership intact, plan column still MAX, trial date in the past.
+    // ⚠️ THE SECOND HALF IS INVERTED TWICE, NEVER DELETED (2026-08-31): the
+    // MEMBERSHIP half stays true (a roster row is not a plan), while
+    // FULFILMENT is denied again now that the clock ends the trial.
     expect(lapsed.plan).toBe("MAX");
     expect(isVaManagedCreator(lapsed)).toBe(true);
-    expect(isVaManagedFulfilmentActive(lapsed)).toBe(true);
+    expect(isVaManagedFulfilmentActive(lapsed)).toBe(false);
   });
 
   it("rostered + explicitly downgraded to FREE → DENIED", () => {
@@ -216,15 +218,16 @@ describe("FAIL-CLOSED on missing or ambiguous plan data", () => {
     expect(hasManagedFulfilmentEntitlement(null)).toBe(false);
     expect(hasManagedFulfilmentEntitlement({})).toBe(false);
     expect(hasManagedFulfilmentEntitlement(ENTITLED_PLAN_FIELDS)).toBe(true);
-    // ⚠️ INVERTED, NOT DELETED (2026-08-15). This line used to assert
-    // `LAPSED_TRIAL_PLAN_FIELDS` (past `trialEndsAt`, row still MAX) denied
-    // entitlement. Owner ruling: the trial ends on posts, not a date, and this
-    // function never sees the post count (see the REGRESSION test above), so a
-    // merely past trial date now resolves entitled — same as the row's raw
-    // MAX column. The sibling assertion right below keeps this test proving
-    // fail-closed: a GENUINELY finished trial (decided, stored FREE) still
-    // denies entitlement.
-    expect(hasManagedFulfilmentEntitlement(LAPSED_TRIAL_PLAN_FIELDS)).toBe(true);
+    // ⚠️ INVERTED TWICE, NEVER DELETED. Original: a lapsed trial denies
+    // entitlement. 2026-08-15: "a date ends nothing", so it resolved entitled.
+    // 2026-08-31: back to the original, by *"When I said there was no
+  // clock, I didn't think about the system enough back then. Override that and
+  // implement the seven-day trial thing again"* (owner, 2026-08-31, overriding
+  // his own 2026-08-15 ruling). This function never
+    // sees the post count, so the CLOCK is the only bound it can evaluate —
+    // which makes it the entire difference between fail-closed and
+    // "entitled forever on a raw MAX column".
+    expect(hasManagedFulfilmentEntitlement(LAPSED_TRIAL_PLAN_FIELDS)).toBe(false);
     expect(hasManagedFulfilmentEntitlement(FREE_PLAN_FIELDS)).toBe(false);
   });
 });
@@ -241,8 +244,9 @@ describe("SITE — isVaGridManaged (create/reschedule grid snap)", () => {
   // thin wrapper over `isVaManagedFulfilmentActive`, which stays entitled for
   // a merely-past trial date (see the REGRESSION test above). So the row
   // stays grid-managed.
-  it("rostered + a PAST trial date → STILL grid-managed (a date ends nothing)", () => {
-    expect(isVaGridManaged(lapsedManagedCreator(), null)).toBe(true);
+  it("rostered + a PAST trial date → NOT grid-managed (entitlement expired)", () => {
+    // ⚠️ INVERTED TWICE, NEVER DELETED (2026-08-31 restores the original).
+    expect(isVaGridManaged(lapsedManagedCreator(), null)).toBe(false);
   });
 
   it("rostered + FREE → NOT grid-managed", () => {
@@ -266,8 +270,9 @@ describe("SITE — isVaManagedDriveOwner (worker Drive-watch READY hold)", () =>
   // thin wrapper over `isVaManagedFulfilmentActive`, which stays entitled for
   // a merely-past trial date (see the REGRESSION test above). So footage
   // stays held for staff.
-  it("rostered + a PAST trial date → footage is STILL held (a date ends nothing)", () => {
-    expect(isVaManagedDriveOwner(lapsedManagedCreator())).toBe(true);
+  it("rostered + a PAST trial date → footage is NOT held (entitlement expired)", () => {
+    // ⚠️ INVERTED TWICE, NEVER DELETED (2026-08-31 restores the original).
+    expect(isVaManagedDriveOwner(lapsedManagedCreator())).toBe(false);
   });
 
   it("rostered + active trial → still held", () => {
@@ -353,7 +358,10 @@ describe("a fulfilment denial NEVER deletes the VaAssignment row", () => {
     // evaluating it is structurally incapable of mutating the roster.
     const before = lapsedManagedCreator();
     const snapshot = JSON.stringify(before);
-    expect(isVaManagedFulfilmentActive(before)).toBe(true);
+    // ⚠️ THE VERDICT FLIPPED WITH THE CLOCK (2026-08-31); the case is about the
+    // gate being PURE, and a denial is the harder half of that to get right —
+    // a denial is exactly where a "clean up the row" write would be tempting.
+    expect(isVaManagedFulfilmentActive(before)).toBe(false);
     expect(JSON.stringify(before)).toBe(snapshot);
     expect(before.managedByVa).toEqual({ id: "va-assignment-1" });
   });

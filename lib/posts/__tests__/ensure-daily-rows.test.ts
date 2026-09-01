@@ -504,14 +504,17 @@ describe("ensureDailyRows", () => {
     expect(res.created).toBe(0);
   });
 
-  it("a PAST trial date alone (budget unspent) gets MAX's FULL runway — a date ends nothing", async () => {
-    // Same fixture as above, minus the spent budget: `trialPostsPublished` is
-    // absent (reads as 0 < 5), so `needsTrialDecision` never fires and
-    // `effectivePlan` falls through to the raw "MAX" column — the same
-    // outcome as any other MAX row with no trial at all.
+  // ⚠️ THE DATE MOVED FROM PAST TO FUTURE (2026-08-31), AND THE CASE KEPT ITS
+  // POINT. It read "a PAST trial date alone (budget unspent) gets MAX's FULL
+  // runway — a date ends nothing". With the owner's clock back, a past date
+  // ends the trial, so the fixture would have been testing a LAPSED account's
+  // runway while claiming to test an unspent budget's. Seeded live, it still
+  // proves the thing it was written for: an unspent budget does not shorten the
+  // runway. The lapsed-account runway is covered by the spent-budget case above.
+  it("a LIVE trial with the budget unspent gets MAX's FULL runway", async () => {
     mocks.prisma.user.findUnique.mockResolvedValue({
       plan: "MAX",
-      trialEndsAt: new Date(Date.now() - 86_400_000),
+      trialEndsAt: new Date(Date.now() + 86_400_000),
       stripeSubscriptionId: null,
       trialDecisionMade: false,
     });

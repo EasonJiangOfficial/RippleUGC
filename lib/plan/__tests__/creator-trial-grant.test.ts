@@ -120,14 +120,28 @@ describe("decideCreatorTrialGrant — NO-OP when already MAX-or-better / active 
     expect(d.reason).toBe("effective-plan-MAX");
   });
 
-  it("EXISTING trial on stored-FREE with a PAST date is still a trial → no-op", () => {
+  // ⚠️ INVERTED, NOT DELETED (2026-08-31). Owner, overriding his own 2026-08-15
+  // ruling: *"When I said there was no clock, I didn't think about the system
+  // enough back then. Override that and implement the seven-day trial thing
+  // again"*. This case asserted that a LAPSED date was "still a trial", so the
+  // grant no-op'd. With the clock back the row resolves FREE, and granting is
+  // this helper's documented GAP CASE, spelled out in its own docblock: *"a
+  // lapsed-trial stored-MAX user whose trial expired + no decision resolves to
+  // FREE → GRANT"*. It is one-shot — the same write stamps
+  // `creatorTrialGrantedAt` — so it can never re-arm on a second toggle.
+  //
+  // ⚠️ THIS APPLIES TO A HUMAN ASKING FOR A CREATOR ACCOUNT, NEVER TO A BULK
+  // SWEEP. `scripts/migrate-pre-v2-users-to-trial.ts` refuses the same row
+  // itself ("already-had-a-trial") so a backfill cannot re-issue trials.
+  it("LAPSED trial on stored-FREE → GRANT (the documented gap case)", () => {
     const d = decideCreatorTrialGrant(
       user({ plan: "FREE", trialEndsAt: PAST, trialDecisionMade: false }),
       NOW,
     );
-    expect(d.grant).toBe(false);
-    if (d.grant) throw new Error("expected no grant");
-    expect(d.reason).toBe("effective-plan-MAX");
+    expect(d.grant).toBe(true);
+    if (!d.grant) throw new Error("expected a grant");
+    expect(d.reason).toBe("granted-free-to-max-trial");
+    expect(d.trialEndsAt.getTime()).toBe(NOW.getTime() + TRIAL_DURATION_MS);
   });
 
   it("genuine MAX user (decided, no active trial) → no-op", () => {

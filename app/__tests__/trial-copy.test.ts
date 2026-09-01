@@ -15,9 +15,14 @@ import {
   TRIAL_INCLUDES_SENTENCE,
   TRIAL_LIMIT_SENTENCE,
   TRIAL_SHORT_LABEL,
+  TRIAL_TOTAL_DAYS,
+  trialClosestBound,
+  trialDaysLeft,
+  trialDaysSentence,
   trialPostsRemaining,
   trialRemainingSentence,
 } from "@/app/trial-copy";
+import { TRIAL_DURATION_MS } from "@/lib/trial-gate";
 
 const ROOT = join(__dirname, "..", "..");
 const read = (p: string) => readFileSync(join(ROOT, p), "utf8");
@@ -33,6 +38,21 @@ const COPY_SURFACES = [
   "lib/notifications.ts",
 ];
 
+// ⚠️⚠️ KNOWN STALE, AND DELIBERATELY NOT CHANGED HERE (2026-08-31) ⚠️⚠️
+//
+// `TRIAL_LIMIT_SENTENCE` still reads "There is no time limit", and since the
+// owner brought the seven-day clock back that sentence is FALSE on
+// /pricing and the landing page. It is not fixed in this pass for one reason:
+// the three translated `trial.*` strings are mirrored key-for-key in
+// `lib/i18n/en/landing/pricing.ts` (guarded by
+// lib/i18n/__tests__/landing-pricing-copy-matches-source.test.ts) plus four
+// other locales, and that directory is owned by another agent working in it
+// right now. Changing the constant alone would break their file; changing both
+// would collide with their edits.
+//
+// The assertions below are left ASSERTING CURRENT BEHAVIOUR rather than
+// weakened or deleted — a red test here would be a worse signal than an honest
+// note. The replacement copy, all five locales, is handed over in the report.
 describe("the trial's copy states one number and no deadline", () => {
   it("the sentence names five posts and says out loud that there is no clock", () => {
     expect(TRIAL_LIMIT_SENTENCE).toContain(String(TRIAL_FREE_POSTS));
@@ -79,9 +99,96 @@ describe("the enforcement module and the copy cannot disagree", () => {
     expect(TRIAL_FREE_POSTS).toBe(gate.TRIAL_FREE_POSTS);
   });
 
-  it("lib/trial-gate.ts contains no comparison of a trial date to now", () => {
+  // ⚠️ INVERTED, NOT DELETED (2026-08-31). It asserted the enforcement module
+  // held NO date comparison at all. The owner reversed that himself: *"When I
+  // said there was no clock, I didn't think about the system enough back then.
+  // Override that and implement the seven-day trial thing again"*. What must
+  // still never come back is the wall-clock read — `Date.now()` inside a pure
+  // module — because that is what makes the gate untestable at a chosen instant.
+  it("lib/trial-gate.ts compares the trial date to an INJECTED now, never Date.now()", () => {
     const src = read("lib/trial-gate.ts");
-    // The whole class of bug: `trialEndsAt.getTime() > Date.now()`.
-    expect(src).not.toMatch(/trialEndsAt[\s\S]{0,40}(getTime\(\)\s*[<>]|Date\.now)/);
+    const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+    expect(code).toMatch(/trialEndsAt\.getTime\(\) <= now\.getTime\(\)/);
+    expect(code).not.toMatch(/Date\.now\s*\(/);
+  });
+});
+
+/**
+ * ═══ THE DAY BOUND'S COPY HELPERS (owner, 2026-08-31) ══════════════════════
+ * *"it should show the bar counting down seven days as well"*. The rail reads
+ * these; they are pure, so the arithmetic is pinned here rather than through a
+ * component render.
+ */
+describe("the trial's day bound", () => {
+  const NOW = new Date("2026-09-01T12:00:00.000Z");
+  const day = 24 * 60 * 60 * 1000;
+
+  it("derives the total from TRIAL_DURATION_MS — never a typed 7", () => {
+    expect(TRIAL_TOTAL_DAYS).toBe(Math.round(TRIAL_DURATION_MS / day));
+    expect(TRIAL_TOTAL_DAYS).toBe(7);
+  });
+
+  it("rounds UP, so the last part-day still reads as a day", () => {
+    expect(trialDaysLeft(new Date(NOW.getTime() + day * 3), NOW)).toBe(3);
+    expect(trialDaysLeft(new Date(NOW.getTime() + day * 2.1), NOW)).toBe(3);
+    expect(trialDaysLeft(new Date(NOW.getTime() + 1), NOW)).toBe(1);
+  });
+
+  // ⛔ THE ONE THAT MATTERS. `trialEndsAt` is in the past for every walled
+  // account, which is a large cohort — "-2 days left" would be the most-seen
+  // wrong string in the product.
+  it("NEVER renders a negative — an expired trial reads as ended", () => {
+    expect(trialDaysLeft(new Date(NOW.getTime() - day * 90), NOW)).toBe(0);
+    expect(trialDaysLeft(NOW, NOW)).toBe(0);
+    expect(trialDaysSentence(trialDaysLeft(new Date(NOW.getTime() - day), NOW))).toBe(
+      "Trial ended",
+    );
+  });
+
+  it("treats an absent or unparseable date as ended, never as NaN", () => {
+    expect(trialDaysLeft(null, NOW)).toBe(0);
+    expect(trialDaysLeft(undefined, NOW)).toBe(0);
+    expect(trialDaysLeft("not-a-date", NOW)).toBe(0);
+  });
+
+  it("accepts the ISO string the plan payload actually sends", () => {
+    expect(trialDaysLeft(new Date(NOW.getTime() + day * 4).toISOString(), NOW)).toBe(4);
+  });
+
+  it("says 'day' for one and 'days' for the rest", () => {
+    expect(trialDaysSentence(1)).toBe("1 day left");
+    expect(trialDaysSentence(5)).toBe("5 days left");
+  });
+});
+
+/**
+ * The copy side of `isTrialOver` — the bar must plot the bound that will end
+ * the trial, or it promises runway the gate will not honour.
+ */
+describe("trialClosestBound — the bar shows whichever comes first", () => {
+  it("draws DAYS when the clock is nearer", () => {
+    const r = trialClosestBound({ daysLeft: 1, postsUsed: 0 });
+    expect(r.bound).toBe("days");
+    expect(r.fraction).toBeCloseTo(1 / TRIAL_TOTAL_DAYS);
+  });
+
+  it("draws POSTS when the budget is nearer", () => {
+    const r = trialClosestBound({ daysLeft: TRIAL_TOTAL_DAYS, postsUsed: 4 });
+    expect(r.bound).toBe("posts");
+    expect(r.fraction).toBeCloseTo(1 / TRIAL_FREE_POSTS);
+  });
+
+  it("a fresh trial is full, and either bound landing empties it", () => {
+    expect(trialClosestBound({ daysLeft: TRIAL_TOTAL_DAYS, postsUsed: 0 }).fraction).toBe(1);
+    expect(trialClosestBound({ daysLeft: 0, postsUsed: 0 }).fraction).toBe(0);
+    expect(
+      trialClosestBound({ daysLeft: TRIAL_TOTAL_DAYS, postsUsed: TRIAL_FREE_POSTS })
+        .fraction,
+    ).toBe(0);
+  });
+
+  it("clamps — an over-spent budget or a stale clock cannot go past the ends", () => {
+    expect(trialClosestBound({ daysLeft: 99, postsUsed: 0 }).fraction).toBe(1);
+    expect(trialClosestBound({ daysLeft: 3, postsUsed: 99 }).fraction).toBe(0);
   });
 });

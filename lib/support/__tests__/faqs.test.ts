@@ -68,24 +68,28 @@ describe("support FAQs — every number is read, never typed", () => {
     }
   });
 
-  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was "states BOTH trial bounds, and
-  // that whichever lands first ends it" — it asserted the answer contained the
-  // day count derived from `TRIAL_DURATION_MS` plus the phrase "whichever comes
-  // first". Correct while the trial had two bounds. Owner ruling: *"for trial
-  // contradctions fix them it should be 5 free psots"*. There is ONE bound now,
-  // so a support page quoting a second one tells a creator a false thing about
-  // their own account. Same concern, asserted the other way round.
-  it("states the ONE trial bound and explicitly denies a day bound", () => {
+  // ⚠️ INVERTED TWICE, NEVER DELETED. Originally "states BOTH trial bounds, and
+  // that whichever lands first ends it"; 2026-08-15 flipped it to one bound
+  // plus an explicit denial of the other; 2026-08-31 it is back, because the
+  // owner overrode his own ruling — *"When I said there was no clock, I didn't
+  // think about the system enough back then. Override that and implement the
+  // seven-day trial thing again"*.
+  //
+  // This is the support page. Whatever it says, a confused creator believes.
+  // So it must name both bounds AND say which one wins, and it must never
+  // carry the 08-15 sentence "there is no time limit", which is now the most
+  // expensive wrong sentence in the product: a creator who believes it idles
+  // through the whole window and loses the trial without posting anything.
+  it("states BOTH trial bounds, and that whichever lands first ends it", () => {
     const text = answerText("trial-length");
-    expect(text).toContain(`${TRIAL_FREE_POSTS} videos`);
-    expect(text).toMatch(/no time limit/i);
-    expect(text).not.toMatch(/whichever comes first/i);
-    // No day number may reappear — including the real `TRIAL_DURATION_MS` one,
-    // which still exists and still stamps `trialEndsAt` as a has-a-trial marker.
+    expect(text).toContain(`${TRIAL_FREE_POSTS} published videos`);
+    expect(text).toMatch(/whichever comes first/i);
+    // The day number must be the REAL one, derived from the constant that
+    // stamps `trialEndsAt` — not a digit somebody typed here.
     const days = Math.round(TRIAL_DURATION_MS / (24 * 60 * 60 * 1000));
-    expect(text).not.toContain(`${days} days`);
-    expect(text).not.toMatch(/\d+[\s-]days?\b/i);
-    // The other half-truth that must not reappear here either.
+    expect(text).toContain(`${days} days`);
+    // ⛔ The superseded promise must be gone.
+    expect(text).not.toMatch(/no time limit/i);
     expect(text).not.toMatch(/not a countdown/i);
   });
 

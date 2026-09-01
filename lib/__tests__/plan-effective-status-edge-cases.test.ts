@@ -133,18 +133,39 @@ describe("effectivePlan", () => {
   });
 
   it("gates the exact boundary — the FIFTH posted video, not the sixth", () => {
-    // ⚠️ REPLACES "gates the exact boundary instant (trialEndsAt === now)".
-    // The boundary is a count now, not an instant (owner ruling 2026-08-15).
+    // ⚠️ THE FIXTURE'S DATE MOVED TO A LIVE ONE (2026-08-31). It was
+    // `2026-06-06T12:00` — the frozen `now` exactly — which was a harmless
+    // marker while a date ended nothing and is now the trial's LAST INSTANT.
+    // Left alone, both halves would have resolved FREE on the clock and this
+    // case would have stopped testing the count at all.
     const withPosts = (n: number) =>
       mk({
         plan: "MAX",
-        trialEndsAt: new Date("2026-06-06T12:00:00.000Z"),
+        trialEndsAt: new Date("2026-06-13T12:00:00.000Z"),
         scheduledPosts: Array.from({ length: n }, (_, i) => ({
           createdAt: new Date(2026, 0, i + 1),
         })),
       });
     expect(effectivePlan(withPosts(4))).toBe("MAX");
     expect(effectivePlan(withPosts(5))).toBe("FREE");
+  });
+
+  // ⚠️ RESTORED, NOT NEW (2026-08-31). The case above used to be titled
+  // "gates the exact boundary instant (trialEndsAt === now)" before the
+  // 2026-08-15 ruling replaced the instant with a count. The owner has since
+  // overridden that ruling himself — *"When I said there was no clock, I didn't
+  // think about the system enough back then. Override that and implement the
+  // seven-day trial thing again"* — so the instant is a boundary again, and
+  // both boundaries now get their own case instead of sharing one.
+  it("gates the exact boundary instant — trialEndsAt === now is OVER", () => {
+    expect(
+      effectivePlan(mk({ plan: "MAX", trialEndsAt: new Date("2026-06-06T12:00:00.000Z") })),
+    ).toBe("FREE");
+    expect(
+      effectivePlan(
+        mk({ plan: "MAX", trialEndsAt: new Date("2026-06-06T12:00:00.001Z") }),
+      ),
+    ).toBe("MAX");
   });
 
   it("does NOT downgrade a PAID MAX user whose trial expired (real sub keeps MAX)", () => {
@@ -183,7 +204,14 @@ describe("effectivePlan", () => {
     ).toBe("MAX");
   });
 
-  it("an EXISTING trial user with a PAST date still gets MAX — the date ends nothing", () => {
+  // ⚠️ INVERTED TWICE, NEVER DELETED. Original: a lapsed trial resolves FREE.
+  // 2026-08-15: "still gets MAX — the date ends nothing". 2026-08-31: back to
+  // the original, by the owner's own override — *"When I said there was no
+  // clock, I didn't think about the system enough back then. Override that and
+  // implement the seven-day trial thing again"*. This is the STRICT direction:
+  // an account whose seven days are up stops resolving to the paid tier, on
+  // either stored plan, and is asked to choose.
+  it("an EXISTING trial user with a PAST date resolves FREE — the seven days ended it", () => {
     expect(
       effectivePlan(
         mk({
@@ -192,7 +220,7 @@ describe("effectivePlan", () => {
           trialDecisionMade: false,
         }),
       ),
-    ).toBe("MAX");
+    ).toBe("FREE");
     expect(
       effectivePlan(
         mk({
@@ -201,7 +229,7 @@ describe("effectivePlan", () => {
           trialDecisionMade: false,
         }),
       ),
-    ).toBe("MAX");
+    ).toBe("FREE");
   });
 
   it("a declined FREE user keeps FREE even when trialEndsAt is still in the future", () => {
@@ -230,12 +258,15 @@ describe("effectivePlan", () => {
     }
   });
 
-  it("four posted videos keep MAX — the 6th video is the one that ends it", () => {
+  it("four posted videos keep MAX — the 5th video is the one that ends it", () => {
+    // ⚠️ THE DATE MOVED FROM 2020 TO A LIVE ONE (2026-08-31): with the clock
+    // back, a 2020 date ends the trial before the count is consulted and this
+    // case would have proved nothing about four videos.
     expect(
       effectivePlan({
         ...mk({
           plan: "MAX",
-          trialEndsAt: new Date("2020-01-01T00:00:00.000Z"),
+          trialEndsAt: new Date("2026-06-13T12:00:00.000Z"),
         }),
         trialPostsPublished: 4,
       }),

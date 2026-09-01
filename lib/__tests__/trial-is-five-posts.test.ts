@@ -1,8 +1,20 @@
 /**
  * THE OWNER'S TRIAL RULING, PINNED.
  *
- * Owner, 2026-08-15, verbatim: *"for trial contradctions fix them it should be
- * 5 free psots"*. The trial is FIVE POSTED VIDEOS and there is NO clock.
+ * ⚠️ REWRITTEN 2026-08-31, NOTHING DELETED. Owner, overriding his own
+ * 2026-08-15 ruling in his own words: *"When I said there was no clock, I
+ * didn't think about the system enough back then. Override that and implement
+ * the seven-day trial thing again"*, and *"It should still be a 7-day free
+ * trial and it should be a 7-day free trial with the Max plan."*
+ *
+ * So the trial is FIVE POSTED VIDEOS **or** SEVEN DAYS, whichever comes first.
+ * This file still pins the FIVE-VIDEO half — that half is unchanged and is
+ * still the half most of the product reads — and the fixtures now carry a LIVE
+ * clock so each case proves the count, not the date. The clock half is pinned
+ * next door in lib/__tests__/trial-gate.test.ts.
+ *
+ * SUPERSEDED, kept for the history: *"for trial contradctions fix them it
+ * should be 5 free psots"* (2026-08-15), under which there was no clock at all.
  *
  * Every test below is named so its intent is readable cold. If one of them
  * fails, the product has started contradicting the ruling again.
@@ -18,7 +30,14 @@ import {
 } from "@/lib/trial-gate";
 import { effectivePlan, type EffectivePlanUser } from "@/lib/plan";
 
-const MARKER = new Date("2026-01-01T00:00:00Z");
+/**
+ * A LIVE seven-day window. ⚠️ IT USED TO BE A PAST DATE (2026-01-01), which was
+ * harmless while a date ended nothing and would now end every trial in this
+ * file before its post count was ever consulted — every case below would pass
+ * for the wrong reason. It is far enough ahead that the calls which take the
+ * REAL clock (`effectivePlan`, which defaults `now`) also see a live trial.
+ */
+const MARKER = new Date("2027-06-01T00:00:00Z");
 const LONG_AGO = new Date("2020-01-01T00:00:00Z");
 const NOW = new Date("2026-08-20T00:00:00Z");
 
@@ -141,15 +160,22 @@ describe("the trial window — a fresh grant is genuinely fresh", () => {
   });
 });
 
-describe("THERE IS NO CLOCK — do not add one back", () => {
-  it("a trialEndsAt far in the PAST does not end a trial that still has posts left", () => {
-    // Migration case: someone whose seven days lapsed but who published NOTHING
-    // gets their five videos. We promised five posts and delivered zero, so the
-    // most defensible reading to a paying customer is that they are still owed
-    // them.
+// ⚠️ INVERTED, NOT DELETED (2026-08-31). This block was "THERE IS NO CLOCK —
+// do not add one back", and its first case asserted that a lapsed date left the
+// five videos owed. The owner reversed that himself: *"When I said there was no
+// clock, I didn't think about the system enough back then. Override that and
+// implement the seven-day trial thing again"*. Both bounds are live, so the
+// block now pins that EACH ONE ends the trial ON ITS OWN — which is the whole
+// content of "whichever comes first" and the thing a combined fixture hides.
+describe("EITHER bound ends it — seven days, or five videos", () => {
+  it("a trialEndsAt far in the PAST ends the trial even with all five videos left", () => {
+    // The case this reverses: someone whose seven days lapsed having published
+    // NOTHING. Under the 08-15 ruling they kept five videos indefinitely. Under
+    // the owner's override the seven days are the promise, so the trial is over
+    // and they are asked to choose a plan — with everything they made intact.
     const u = trialUser({ trialEndsAt: LONG_AGO, scheduledPosts: posts(0) });
-    expect(needsTrialDecision(u, NOW)).toBe(false);
-    expect(effectivePlan(u)).toBe("MAX");
+    expect(needsTrialDecision(u, NOW)).toBe(true);
+    expect(effectivePlan(u)).toBe("FREE");
   });
 
   it("a trialEndsAt far in the FUTURE does not keep a trial alive once five are posted", () => {
@@ -164,11 +190,18 @@ describe("THERE IS NO CLOCK — do not add one back", () => {
     expect(effectivePlan(u)).toBe("FREE");
   });
 
-  it("the verdict does not change when `now` moves by a decade", () => {
+  // ⚠️ INVERTED, NOT DELETED. Was "the verdict does not change when `now` moves
+  // by a decade" — the guard that a clock had not crept back in. It now guards
+  // the opposite failure, the clock being taken back OUT: with two videos
+  // posted, only the date can decide, so the verdict MUST move with `now`.
+  it("the verdict DOES move with `now` once only the clock can decide", () => {
     const u = trialUser({ scheduledPosts: posts(2) });
-    for (const now of [LONG_AGO, NOW, new Date("2036-01-01T00:00:00Z")]) {
-      expect(needsTrialDecision(u, now)).toBe(false);
-    }
+    // Inside the window: two videos spent, three left, trial alive.
+    expect(needsTrialDecision(u, NOW)).toBe(false);
+    // Past it: the seven days ended it, unspent videos and all.
+    expect(needsTrialDecision(u, new Date("2036-01-01T00:00:00Z"))).toBe(true);
+    // …and the count still ends it on its own, inside the window.
+    expect(needsTrialDecision(trialUser({ scheduledPosts: posts(5) }), NOW)).toBe(true);
   });
 });
 
