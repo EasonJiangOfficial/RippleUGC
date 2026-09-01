@@ -28,12 +28,26 @@
  * shown a credit NUMBER, and this route sends none: no balance, no allotment,
  * no price. The pack list is empty for them, so not even a pack size leaks.
  *
- * ⚠️ ADMIN is `purchasable: false`, same as LITE/FREE. It is unmetered
- * because it is never CHARGED, and `POST /api/credits/topup` 403s it on
- * the same `creditMetered` gate this route uses. List and purchase must
- * agree: a pack list with `purchasable: true` that 403s on Buy is a
- * button that exists to fail. Read-only either way; nothing here can
- * charge anything.
+ * ═══ ADMIN *CAN* BUY — REVERSED 2026-08-31 ════════════════════════════════
+ * This route used to answer `purchasable: false` for ADMIN, on the reasoning
+ * that ADMIN is unmetered and `POST /api/credits/topup` 403s it on the same
+ * `creditMetered` gate. That produced a DEAD END the owner walked into and
+ * screenshotted: `SidebarCredits` deliberately shows an admin the "Get more
+ * credits" link (owner: *"there should be a buy credits button that goes to a
+ * page where I can buy credits"*, pinned by `__tests__/SidebarCredits.test.tsx`),
+ * and the link landed on a page that said *"there is nothing here to buy on
+ * yours."* Two owner rulings, in contradiction, with the refusal winning.
+ *
+ * The refusal is the half that gives. ADMIN is now `purchasable: true` here and
+ * the top-up route admits it on the same rule, so list and purchase still
+ * AGREE — which was the real invariant, not the refusal itself. What has NOT
+ * changed: LITE/FREE and a funded trial stay `purchasable: false`, and this
+ * route still sends a non-purchasable creator no numbers at all (Q8).
+ *
+ * ⚠️ An admin's own posting is never charged, so credits bought on an ADMIN
+ * account sit unspent on it. The page says so rather than implying they need
+ * them. Granting credits to a DIFFERENT account is a separate admin tool and
+ * is not what this route does.
  */
 import { NextResponse } from "next/server";
 import { sellablePacks, toPublicPack, type PublicCreditPack } from "@/lib/credits/packs";
@@ -55,7 +69,10 @@ export async function GET(): Promise<NextResponse> {
   if (error) return error;
 
   // A trialing creator is not credit-metered, so they are never sold credits.
-  const purchasable = creditMetered;
+  // ADMIN is the one unmetered plan that MAY buy — see the docblock; the
+  // top-up route admits exactly the same set, so the list never offers a pack
+  // whose Buy button would 403.
+  const purchasable = creditMetered || plan === "ADMIN";
 
   return NextResponse.json({
     purchasable,

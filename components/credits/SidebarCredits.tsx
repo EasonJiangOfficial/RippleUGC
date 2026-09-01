@@ -65,10 +65,26 @@
  * rank through INK (full `text-themed` against muted neighbours) rather than
  * through size. That is the Linear discipline the redesign is built on.
  *
- * The meter keeps production's `h-1` geometry (components/portfolio/
- * FormStepper.tsx:290) and gains the `rounded-full` track and fill that
- * components/community/LessonAttachmentSlot.tsx:90 uses — which is what stops
- * a 100%-filled bar reading as a slab in a 240px rail.
+ * ═══ THE METER IS GONE. OWNER RULING, 2026-08-31 ══════════════════════════
+ * The rail used to plot the balance against the month's allotment: a figure, a
+ * `/ 190` denominator, and an `h-1` bar. The owner screenshotted it reading
+ * **`500 credits / 190`** with the bar completely full and said: *"im not
+ * really sure why it's out of 190, there should be no ceiling cap"*.
+ *
+ * They are right, and the defect is arithmetic rather than taste. The monthly
+ * allotment is ADDED to whatever is left (spec Q2, reversed 2026-07-31) and
+ * purchased credits stack on top of it, so the balance is not bounded by the
+ * allotment and never was. A fraction whose numerator may freely exceed its
+ * denominator measures nothing, and the bar it drives can only ever be full or
+ * wrong — which is why both `142 / 100` and `500 / 190` read as broken. The
+ * fix is not a bigger denominator; it is that there is no denominator.
+ *
+ * So: the balance is shown plainly. No `/ N`, no meter, and no full bar in the
+ * ADMIN branch either (it existed only to keep the two branches symmetric).
+ * `__tests__/SidebarCredits.test.tsx` was UPDATED to assert the new truth, not
+ * deleted — the clamp case it used to pin is now the absence of a fraction.
+ * What stays is the COST context, which is the half that makes a balance
+ * actionable at all.
  *
  * ═══ FROZEN IS NOT A SHORTFALL ═════════════════════════════════════════════
  * A frozen account gets the danger treatment and NO top-up button, matching
@@ -147,20 +163,10 @@ export function SidebarCredits({
         >
           Unlimited
         </p>
-        {/* A FULL bar, not a missing one. The owner asked for a usage bar in
-            the nav; rendering the metered branch's bar only would leave admin
-            accounts with a bare word and an empty gap where every other plan
-            shows a meter. Full is also the honest reading — an unlimited
-            account is never depleted. It is deliberately NOT a progressbar
-            role: there is no max to announce, so a screen reader gets the
-            "Unlimited" text above instead of a meaningless 100%. */}
-        <div
-          className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[var(--surface-hover)]"
-          aria-hidden="true"
-          data-testid="sidebar-credits-meter-unlimited"
-        >
-          <div className="h-full w-full rounded-full bg-[var(--link)]" />
-        </div>
+        {/* NO BAR. It existed only so the ADMIN branch stayed symmetric with
+            the metered meter beside it; that meter is gone (owner ruling
+            2026-08-31, see the header), and a lone decorative full bar under
+            the word "Unlimited" measures nothing at all. */}
         {topUpButton}
       </div>
     );
@@ -177,17 +183,10 @@ export function SidebarCredits({
       ? "var(--color-warning)"
       : "var(--link)";
 
-  // Credits ROLL OVER (spec Q2, reversed 2026-07-31), so a balance can exceed
-  // the month's allotment — the meter clamps at full rather than overflowing.
-  const allotment =
-    balance.monthlyAllotmentCredits > 0 ? balance.monthlyAllotmentCredits : null;
-  const filled = allotment
-    ? Math.min(100, Math.round((balance.balanceCredits / allotment) * 100))
-    : 0;
-
-  const readout = allotment
-    ? `${credits(balance.balanceCredits)} of ${allotment} this month`
-    : credits(balance.balanceCredits);
+  // NO DENOMINATOR — see the header. Credits roll over and purchased credits
+  // stack on top of the allotment, so the balance has no ceiling to be a
+  // fraction of.
+  const readout = credits(balance.balanceCredits);
 
   /**
    * What the next two actions cost. Read from the wire, never restated: these
@@ -205,6 +204,13 @@ export function SidebarCredits({
    * `credits()` rather than a hard-coded plural: a rate table can price an
    * action at exactly 1, and "1 credits" reads as a bug to the person seeing it.
    *
+   * ⛳ ONE COST PER LINE, UNDER A "Costs:" LABEL (2026-08-31). The two prices
+   * used to be one run joined by a middot, which the rail wrapped mid-phrase —
+   * `Post 0.5 credits per` / `platform · Edit 4 credits`. Owner: *"this is
+   * formatted weirdly have a costs: then under that each of the costs on
+   * separate lines on hover over credits"*. The popover is sized by its own
+   * content (`w-max`), so each line stays whole.
+   *
    * ⛳ "PER PLATFORM" IS PART OF THE PRICE TOO (fixed 2026-08-28). This read
    * `Post 0.5 credits`, which is the PER-PLATFORM UNIT — not what a post
    * costs. `PREMIUM_POST` has been priced per platform target since rate table
@@ -214,9 +220,11 @@ export function SidebarCredits({
    * a `null` platform count: state the RATE, which is true at every fan-out,
    * rather than a total it cannot compute. Never re-add a bare unit here.
    */
-  const costs = `Costs: Post ${credits(
-    balance.postCostCredits,
-  )} per platform · Edit ${credits(balance.editCostCredits)}`;
+  const costLines = [
+    `Post ${credits(balance.postCostCredits)} per platform`,
+    `Edit ${credits(balance.editCostCredits)}`,
+  ];
+  const costs = `Costs:\n${costLines.join("\n")}`;
   const costsSpoken = `A premium post costs ${credits(
     balance.postCostCredits,
   )} per platform, an edit costs ${credits(balance.editCostCredits)}`;
@@ -228,7 +236,7 @@ export function SidebarCredits({
       <div
         className={cn(FRAME, "flex flex-col items-center gap-1 px-2 py-2.5")}
         data-testid="sidebar-credits"
-        title={`${readout}: ${costs}`}
+        title={`${readout}\n${costs}`}
       >
         <Coins
           className="h-4 w-4 shrink-0"
@@ -266,36 +274,15 @@ export function SidebarCredits({
         )}
       </div>
 
-      <div className="mt-1.5 flex items-baseline justify-between gap-2">
+      <div className="mt-1.5">
         <p
           className="font-mono text-control leading-none nums text-themed"
+          style={frozen || balance.lowBalance ? { color: tone } : undefined}
           data-testid="sidebar-credits-amount"
         >
           {credits(balance.balanceCredits)}
         </p>
-        {allotment && (
-          <span className="font-mono text-label leading-none nums text-themed-dim">
-            / {allotment}
-          </span>
-        )}
       </div>
-
-      {allotment && (
-        <div
-          className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[var(--surface-hover)]"
-          role="progressbar"
-          aria-valuemin={0}
-          aria-valuemax={allotment}
-          aria-valuenow={balance.balanceCredits}
-          aria-label={readout}
-          data-testid="sidebar-credits-meter"
-        >
-          <div
-            className="h-full rounded-full transition-[width] duration-state ease-state"
-            style={{ width: `${filled}%`, background: tone }}
-          />
-        </div>
-      )}
 
       {/* WHAT THE NEXT ACTIONS COST — a HOVER POPOVER, not a third line.
           Owner, 2026-08-26: "make it so the costs show up in a translucent
@@ -318,15 +305,25 @@ export function SidebarCredits({
         aria-hidden="true"
         data-testid="sidebar-credits-costs"
         className={cn(
-          "pointer-events-none absolute inset-x-2 bottom-full z-20 mb-1.5",
-          "rounded-md bg-[var(--scrim)] px-2.5 py-1.5",
-          "font-mono text-label leading-none nums text-[var(--scrim-label)]",
+          // `w-max` rather than `inset-x-2`: the box is sized by its longest
+          // line, which is what keeps "Post 0.5 credits per platform" whole in
+          // a 240px rail. `max-w-[calc(100vw-2rem)]` is the only ceiling, so it
+          // cannot run off a 390px viewport.
+          "pointer-events-none absolute bottom-full left-2 z-20 mb-1.5",
+          "w-max max-w-[calc(100vw-2rem)]",
+          "rounded-md bg-[var(--scrim)] px-2.5 py-2",
+          "font-mono text-label nums text-[var(--scrim-label)]",
           "opacity-0 shadow-lg backdrop-blur-sm",
           "transition-opacity duration-state ease-state",
           "group-hover/credits:opacity-100 group-focus-within/credits:opacity-100",
         )}
       >
-        {costs}
+        <p className="leading-tight">Costs:</p>
+        {costLines.map((line) => (
+          <p key={line} className="leading-tight">
+            {line}
+          </p>
+        ))}
       </div>
       <span className="sr-only">{costsSpoken}</span>
 

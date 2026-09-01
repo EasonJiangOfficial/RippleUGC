@@ -179,8 +179,12 @@ describe("rate-table integrity", () => {
       while (estimateCredits(posts + 1, 0).totalCredits <= pack.credits) posts++;
       let combos = 0;
       while (estimateCredits(combos + 1, combos + 1).totalCredits <= pack.credits) combos++;
+      // ⬅️ SHORTENED 2026-08-31 with the blurb itself: the redesign moved the
+      // packs above the estimator, so "like the estimate above" pointed the
+      // wrong way and came out. The two DERIVED figures are what this case is
+      // about and both are still pinned.
       expect(pack.blurb).toContain(
-        `${posts} premium posts, or ${combos} premium posts with an edit each`,
+        `${posts} premium posts, or ${combos} with an edit each`,
       );
       // The blurb must say what it's assuming, using the SAME constant the
       // slider's "Assumes N platforms per post" label reads from.

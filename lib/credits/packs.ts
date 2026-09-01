@@ -212,9 +212,14 @@ function packBlurb(creditsAmount: number): string {
   const comboCost = postCost + priceCredits("EDIT");
   const posts = Math.floor(creditsAmount / postCost);
   const combos = Math.floor(creditsAmount / comboCost);
+  // ⛳ "like the estimate above" WAS A DANGLING DIRECTION (fixed 2026-08-31).
+  // The 2026-08-31 /credits redesign moved the packs ABOVE the estimator, so
+  // the parenthetical pointed at a card that is now below it. Copy that names
+  // its own neighbour breaks the moment the neighbour moves; this states the
+  // assumption instead, which is true wherever the blurb is rendered.
   return (
-    `${posts} premium posts, or ${combos} premium posts with an edit each ` +
-    `(assumes ${DEFAULT_PLATFORM_COUNT} platforms per post, like the estimate above).`
+    `${posts} premium posts, or ${combos} with an edit each, ` +
+    `at ${DEFAULT_PLATFORM_COUNT} platforms per post.`
   );
 }
 

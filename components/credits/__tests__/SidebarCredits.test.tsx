@@ -51,29 +51,49 @@ afterEach(() => {
 });
 
 describe("metered (PRO/MAX)", () => {
-  it("shows the balance, the allotment and the top-up action", () => {
+  it("shows the balance and the top-up action", () => {
     render(<SidebarCredits balance={METERED} />);
     expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("142 credits");
-    expect(screen.getByText("/ 500")).toBeTruthy();
     expect(screen.getByTestId("sidebar-credits-topup")).toBeTruthy();
   });
 
-  it("plots the balance against the monthly allotment", () => {
-    render(<SidebarCredits balance={METERED} />);
-    const meter = screen.getByTestId("sidebar-credits-meter");
-    expect(meter.getAttribute("aria-valuenow")).toBe("142");
-    expect(meter.getAttribute("aria-valuemax")).toBe("500");
-    // 142/500 ≈ 28%.
-    expect((meter.firstElementChild as HTMLElement).style.width).toBe("28%");
-  });
-
-  it("CLAMPS a rolled-over balance at full instead of overflowing the meter", () => {
-    // Credits roll over (spec Q2, reversed 2026-07-31), so a balance ABOVE the
-    // month's allotment is normal, not a bug — the bar must not run past 100%.
-    render(<SidebarCredits balance={{ ...METERED, balanceCredits: 900 }} />);
-    const meter = screen.getByTestId("sidebar-credits-meter");
-    expect((meter.firstElementChild as HTMLElement).style.width).toBe("100%");
-  });
+  /**
+   * ⬅️ REWRITTEN 2026-08-31, OWNER RULING. Two cases used to live here: one
+   * pinned the `/ 500` denominator and the meter's `aria-valuemax`, the other
+   * pinned that the bar CLAMPED when the balance ran past the allotment. The
+   * owner screenshotted the rail reading `500 credits / 190`, bar full, and
+   * said: *"im not really sure why it's out of 190, there should be no ceiling
+   * cap"*.
+   *
+   * They are right and it is arithmetic, not taste: the monthly allotment is
+   * ADDED to whatever is left (spec Q2, reversed 2026-07-31) and purchased
+   * credits stack on top, so the balance was never bounded by the allotment. A
+   * fraction whose numerator may exceed its denominator measures nothing, and
+   * the clamp the old case asserted was the defect wearing a guard.
+   *
+   * Nothing was weakened: the same two fixtures are still rendered, and the
+   * assertion is now that NO fraction and NO meter appear for either — which
+   * the old component would have failed.
+   */
+  it.each([142, 900])(
+    "shows a balance of %i with NO denominator and NO meter",
+    (balanceCredits) => {
+      const { container } = render(
+        <SidebarCredits balance={{ ...METERED, balanceCredits }} />,
+      );
+      expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe(
+        credits(balanceCredits),
+      );
+      expect(screen.queryByTestId("sidebar-credits-meter")).toBeNull();
+      // The allotment must not appear as a denominator anywhere in the block.
+      expect(container.textContent ?? "").not.toContain(
+        `/ ${METERED.monthlyAllotmentCredits}`,
+      );
+      expect(container.textContent ?? "").not.toContain(
+        `of ${METERED.monthlyAllotmentCredits}`,
+      );
+    },
+  );
 
   it("uses the singular for exactly one credit", () => {
     render(<SidebarCredits balance={{ ...METERED, balanceCredits: 1, lowBalance: true }} />);
@@ -133,11 +153,18 @@ describe("metered (PRO/MAX)", () => {
     // four-platform creator a quarter of what they are billed. This rail
     // cannot know a fan-out, so it states the RATE — true at every fan-out —
     // the same way `PremiumPostCostNote` does for a null platform count.
-    expect(costs.textContent).toContain(
-      `Costs: Post ${credits(METERED.postCostCredits)} per platform · Edit ${credits(
-        METERED.editCostCredits,
-      )}`,
-    );
+    // ⬅️ UPDATED 2026-08-31. The two prices used to be one run joined by a
+    // middot, which wrapped mid-phrase in a 240px rail. Owner: *"this is
+    // formatted weirdly have a costs: then under that each of the costs on
+    // separate lines"*. Each cost is its own element now, so the assertion is
+    // per LINE rather than on one concatenated string — which is also what
+    // proves they are separate lines and not one wrapped run.
+    const lines = Array.from(costs.querySelectorAll("p")).map((n) => n.textContent);
+    expect(lines).toEqual([
+      "Costs:",
+      `Post ${credits(METERED.postCostCredits)} per platform`,
+      `Edit ${credits(METERED.editCostCredits)}`,
+    ]);
     expect(costs.textContent).toMatch(/credits?/);
     // ⛳ IT HAS TO SAY IT IS A COST. Owner, 2026-08-26: "mention cost". Two
     // numbers beside a BALANCE readout are ambiguous — they read as another
@@ -151,9 +178,14 @@ describe("metered (PRO/MAX)", () => {
     render(
       <SidebarCredits balance={{ ...METERED, postCostCredits: 7, editCostCredits: 9 }} />,
     );
-    expect(screen.getByTestId("sidebar-credits-costs").textContent).toContain(
-      "Costs: Post 7 credits per platform · Edit 9 credits",
-    );
+    const lines = Array.from(
+      screen.getByTestId("sidebar-credits-costs").querySelectorAll("p"),
+    ).map((n) => n.textContent);
+    expect(lines).toEqual([
+      "Costs:",
+      "Post 7 credits per platform",
+      "Edit 9 credits",
+    ]);
   });
 
   it("a FROZEN account still sees the prices — it is a price list, not an offer", () => {
@@ -177,9 +209,12 @@ describe("unlimited (ADMIN)", () => {
     expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("Unlimited");
     expect(container.textContent ?? "").not.toMatch(/\d/);
     expect(screen.getByTestId("sidebar-credits-topup")).toBeInTheDocument();
-    // A FULL bar, not the metered progressbar — there is no max to plot.
+    // ⬅️ 2026-08-31: the decorative full bar is gone too. It existed only to
+    // keep this branch symmetric with the metered meter beside it, and that
+    // meter was removed by the owner's "no ceiling cap" ruling. A lone full bar
+    // under the word "Unlimited" measures nothing.
     expect(screen.queryByTestId("sidebar-credits-meter")).toBeNull();
-    expect(screen.getByTestId("sidebar-credits-meter-unlimited")).toBeInTheDocument();
+    expect(screen.queryByTestId("sidebar-credits-meter-unlimited")).toBeNull();
   });
 });
 
@@ -226,7 +261,9 @@ describe("the collapsed icon rail", () => {
     // prices joined the readout — the assertion is "the balance sentence is
     // still spoken", and pinning the WHOLE node made it fail on an addition it
     // was never about.
-    expect(screen.getByText(/142 credits of 500 this month/)).toBeTruthy();
+    // ⬅️ 2026-08-31: "of 500 this month" went with the denominator. The
+    // balance sentence is still spoken; it is just no longer a fraction.
+    expect(screen.getByText(/142 credits/)).toBeTruthy();
   });
 
   it("speaks the prices too — a bare figure is not actionable without them", () => {

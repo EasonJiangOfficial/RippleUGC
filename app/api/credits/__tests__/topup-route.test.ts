@@ -121,11 +121,33 @@ describe("FAIL CLOSED — unconfigured price id", () => {
 });
 
 describe("OWNER SPEC Q8 — LITE cannot buy credits", () => {
-  it.each(["LITE", "FREE", "ADMIN"] as const)("%s is refused with 403", async (plan) => {
+  it.each(["LITE", "FREE"] as const)("%s is refused with 403", async (plan) => {
     session.plan = plan;
     const { status } = await call();
     expect(status).toBe(403);
     expect(mockSessionsCreate).not.toHaveBeenCalled();
+  });
+
+  /**
+   * ⬅️ ADMIN MOVED OUT OF THIS LIST ON 2026-08-31, and the case was rewritten
+   * rather than dropped: the requirement inverted, so the assertion inverts
+   * with it. ADMIN is unmetered because it is never CHARGED, not because it is
+   * outside the product, and the blanket 403 turned the sidebar's deliberate
+   * "Get more credits" link (owner: *"there should be a buy credits button
+   * that goes to a page where I can buy credits"*, pinned by
+   * `components/credits/__tests__/SidebarCredits.test.tsx`) into a dead end
+   * that answered *"there is nothing here to buy on yours"*. Two owner rulings
+   * were in contradiction and the refusal was winning.
+   *
+   * LITE and FREE above are what keeps this from being a hole: the gate was
+   * narrowed to one named plan, not removed.
+   */
+  it("ADMIN is admitted — it is never charged, but it may still buy", async () => {
+    session.plan = "ADMIN";
+    const { status, body } = await call();
+    expect(status).toBe(200);
+    expect(body.url).toBe("https://stripe.test/cs_1");
+    expect(mockSessionsCreate).toHaveBeenCalledTimes(1);
   });
 });
 

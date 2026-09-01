@@ -306,6 +306,36 @@ describe("buying", () => {
     expect(Object.keys(body).sort()).toEqual(["from", "pack"]);
   });
 
+  /**
+   * ⬅️ ADDED 2026-08-31 with the redesign. `58439157c` landed the post-purchase
+   * celebration (`components/credits/TopupReturnCelebration.tsx`), and the ONLY
+   * thing that lets it tell "the webhook already landed" from "it has not
+   * landed yet" is the pre-purchase baseline this page stashes on the way out.
+   * Nothing else writes it. A redesign that reshuffled this page could have
+   * dropped the call and every symptom would have appeared on the RETURN leg,
+   * on a different page, after a real payment — so it is pinned here.
+   */
+  it("stashes the pre-purchase baseline the return celebration compares against", async () => {
+    window.sessionStorage.clear();
+    stubFetch({
+      balance: METERED,
+      topup: { url: "https://checkout.stripe.test/cs_1", credits: 300 },
+    });
+    render(<CreditsPage />);
+    await waitFor(() => expect(screen.getByTestId("credit-pack-buy-creator")).toBeTruthy());
+
+    fireEvent.click(screen.getByTestId("credit-pack-buy-creator"));
+
+    await waitFor(() =>
+      expect(window.sessionStorage.getItem("ripple.topup.pending")).toBeTruthy(),
+    );
+    expect(JSON.parse(window.sessionStorage.getItem("ripple.topup.pending")!)).toEqual({
+      // The SERVER's pack size off the top-up response, never the client's.
+      credits: 300,
+      balanceBefore: METERED.balanceCredits,
+    });
+  });
+
   it("carries the origin token through so a blocked creator is returned where they were", async () => {
     nav.search = "?from=editing";
     const mock = stubFetch({ balance: METERED });

@@ -144,7 +144,7 @@ describe("the wire carries no server config", () => {
 });
 
 describe("OWNER SPEC Q8 — a non-metered plan is told, not sold", () => {
-  it.each(["LITE", "FREE", "ADMIN"] as const)("%s gets purchasable:false and NO packs", async (plan) => {
+  it.each(["LITE", "FREE"] as const)("%s gets purchasable:false and NO packs", async (plan) => {
     for (const p of CREDIT_PACKS) process.env[p.priceEnvVar] = `price_${p.id}`;
     session.plan = plan;
 
@@ -171,11 +171,33 @@ describe("OWNER SPEC Q8 — a non-metered plan is told, not sold", () => {
     expect(body.packs.length).toBe(CREDIT_PACKS.length);
   });
 
-  it("list purchasable and topup 403 share the creditMetered gate", () => {
+  /**
+   * ⬅️ ADMIN LEFT THE Q8 LIST ON 2026-08-31. It used to be asserted here as
+   * `purchasable: false` alongside LITE/FREE; the owner walked the sidebar's
+   * admin-only "Get more credits" link into the refusal this produced and
+   * called the resulting page a dead end. See the route docblock. The case is
+   * REWRITTEN, not deleted — Q8 itself is untouched, and LITE/FREE above prove
+   * it still bites.
+   */
+  it("ADMIN gets purchasable:true and the full pack list", async () => {
+    for (const p of CREDIT_PACKS) process.env[p.priceEnvVar] = `price_${p.id}`;
+    session.plan = "ADMIN";
+
+    const { body } = await call();
+
+    expect(body.purchasable).toBe(true);
+    expect(body.packs.map((p: { id: string }) => p.id)).toEqual(
+      CREDIT_PACKS.map((p) => p.id),
+    );
+  });
+
+  it("list purchasable and topup admit the SAME set — a Buy button never 403s", () => {
+    // The invariant was never "ADMIN is refused"; it is that the list and the
+    // purchase agree. Both now read `creditMetered` plus the one named plan.
     const packsSrc = readFileSync(join(__dirname, "../packs/route.ts"), "utf8");
     const topupSrc = readFileSync(join(__dirname, "../topup/route.ts"), "utf8");
-    expect(packsSrc).toMatch(/const purchasable = creditMetered/);
-    expect(topupSrc).toMatch(/if \(!creditMetered\)/);
+    expect(packsSrc).toMatch(/const purchasable = creditMetered \|\| plan === "ADMIN"/);
+    expect(topupSrc).toMatch(/if \(!creditMetered && plan !== "ADMIN"\)/);
   });
 });
 

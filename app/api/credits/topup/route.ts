@@ -14,6 +14,19 @@
  * `/api/credits/balance`, which sends a LITE creator no numbers whatsoever, and
  * the two upsell buttons, which never render for them.
  *
+ * ═══ ADMIN IS THE ONE UNMETERED PLAN THAT MAY BUY (2026-08-31) ════════════
+ * ADMIN is unmetered because it is never CHARGED, not because it is outside
+ * the product, and the owner has ruled twice that an admin must be able to buy
+ * a pack (*"there should be a buy credits button that goes to a page where I
+ * can buy credits"*). The blanket `!creditMetered` 403 turned that link into a
+ * dead end — see the docblock of `GET /api/credits/packs`, which admits exactly
+ * the same set so the list and the purchase can never disagree.
+ *
+ * ⚠️ THE GATE IS THE ONLY THING THIS CHANGED. Nothing about the money path
+ * moves: the browser still sends a pack TOKEN, the server still resolves both
+ * the Stripe price and the credit count from one closed-table entry, and the
+ * webhook is still the only grantor.
+ *
  * ═══ FAIL CLOSED ON MISSING CONFIG ════════════════════════════════════════
  * `STRIPE_CREDIT_TOPUP_PRICE_ID` must name a one-time Stripe price selling
  * exactly one pack. Unset ⇒ 503 + a CRITICAL alert, exactly like
@@ -130,8 +143,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const guarded = await guardAdminImpersonation();
   if (guarded) return guarded;
 
-  // Trial-aware — see lib/editor/creator-session.ts.
-  if (!creditMetered) {
+  // Trial-aware — see lib/editor/creator-session.ts. ADMIN is admitted on
+  // purpose (see the docblock); LITE/FREE and a funded trial are not.
+  if (!creditMetered && plan !== "ADMIN") {
     return NextResponse.json(
       { error: "Your plan doesn't use credits." },
       { status: 403 },
