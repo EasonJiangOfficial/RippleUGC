@@ -371,11 +371,21 @@ export function EditorJobsView() {
       />
 
       <section className="flex flex-col gap-3">
-        {/* ONE section-heading size across this page: `font-mono text-label
-            uppercase text-themed-muted` (12px). The two sections below used to
-            be 10px `text-micro`; owner, 2026-08-31: *"nothing is this small
-            anywhere"*. Keep all three on this class. */}
-        <h2 className="font-mono text-label uppercase text-themed-muted">
+        {/* ONE section-heading size across this page: `text-heading-3 text-themed`
+            (24px). It was 12px `font-mono text-label uppercase` and before that
+            10px `text-micro`. Owner, 2026-08-31, twice: *"nothing is this small
+            anywhere"*, then again after the 12px pass: *"why is delivered by
+            you still small"*.
+
+            ⚠️ 12px was the wrong target. It matched the page's OWN siblings,
+            but the lede paragraph under each heading is `text-body-sm` (15px),
+            so the heading stayed smaller than its own body copy. Nowhere else
+            in the product is a section `<h2>` mono uppercase: they are
+            `text-heading-3` (24px) or `text-body-sm` (15px). Uppercase mono
+            also reads as a LABEL at any size, which is half of why it looked
+            small. Keep all three sections on this class. The capacity chips
+            beside them stay `text-label` — those really are labels. */}
+        <h2 className="text-heading-3 text-themed">
           {t("view.assigned.heading")}{" "}
           <span className="tabular-nums">({rows.length})</span>
         </h2>

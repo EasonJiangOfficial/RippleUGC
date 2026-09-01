@@ -970,7 +970,7 @@ export function EditorClaimedJobsPanel({
           the job and refunds the creator. Kept because it is a number, not a
           sentence: the capacity count, now a chip on the heading row. */}
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h2 className="font-mono text-label uppercase text-themed-muted">
+        <h2 className="text-heading-3 text-themed">
           {t("claimed.heading")}{" "}
           <span className="tabular-nums">({rows.length})</span>
         </h2>
@@ -1444,7 +1444,7 @@ export function EditorDeliveredJobsPanel({
           word order differs, and that table is English-only. The whole heading
           is now one catalogue sentence, and the guard against the two drifting
           apart moves to the copy review rather than to string concatenation. */}
-      <summary className="cursor-pointer font-mono text-label text-themed-muted">
+      <summary className="cursor-pointer text-heading-3 text-themed">
         {t("delivered.heading")}{" "}
         <span className="tabular-nums">({rows.length})</span>
       </summary>
@@ -1642,10 +1642,13 @@ function Section({
   return (
     <section data-testid={testId} className="flex flex-col gap-3">
       <div>
-        {/* `text-label`, not `text-micro`: the section that owns the page must
-            not be the smallest type on it (owner, 2026-08-27, on the whole
-            editor surface reading flat). */}
-        <h2 className="font-mono text-label uppercase text-themed-muted">
+        {/* `text-heading-3` (24px): the section that owns the page must not be
+            the smallest type on it (owner, 2026-08-27, on the editor surface
+            reading flat; again 2026-08-31 after 10px -> 12px was still too
+            small). The lede below is 15px, so a 12px heading lost to its own
+            body copy. Not mono, not uppercase — that treatment reads as a
+            label rather than a heading. */}
+        <h2 className="text-heading-3 text-themed">
           {title} <span className="tabular-nums">({count})</span>
         </h2>
         {subtitle && (
