@@ -339,17 +339,19 @@ describe("⛳ the approval hold is offered on the batch, opt-OUT", () => {
     const view = renderPanel();
     await stageAndArm(user, view, 3);
 
-    // The label and sub-label are byte-identical to PlannerSlideout's, on
-    // purpose: two surfaces that read differently are two features as far as a
-    // creator is concerned.
+    // The label is byte-identical to PlannerSlideout's, on purpose: two
+    // surfaces that read differently are two features as far as a creator is
+    // concerned.
     expect(
       screen.getByText("Require approval before publishing"),
     ).toBeInTheDocument();
+    // ⛔ AND THE SUB-LABEL IS GONE, ON ALL THREE SURFACES. Owner, 2026-08-31,
+    // from a screenshot: *"remove this subtext"*. Inverted rather than
+    // deleted — a test that merely STOPS checking gives the sentence no
+    // resistance, and this one was byte-identical across three files.
     expect(
-      screen.getByText(
-        "Hold this post at Pending approval. It won't publish until you approve it here, or someone approves it through this post's review link.",
-      ),
-    ).toBeInTheDocument();
+      screen.queryByText(/Hold this post at Pending approval/),
+    ).not.toBeInTheDocument();
     // ⛳ ON BY DEFAULT. Opt-out, not opt-in.
     expect(approvalToggle()).toHaveAttribute("aria-checked", "true");
   });

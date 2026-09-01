@@ -140,8 +140,11 @@ export function TrendingNowSection({
       aria-labelledby="trending-now-heading"
     >
       {/* Owner, 2026-08 ("remove live feed and video counter"): no eyebrow and
-          no "N videos" pill. The description line stays — he asked about the
-          mini text above the title, not the supporting copy under it. */}
+          no "N videos" pill.
+          ⛔ AND NO `description` since 2026-08-31 — the owner screenshotted this
+          block captioned *"remove this subtext"*. The heading carries it. The
+          grid / skeleton / <EmptyState> below always fills the block, so the
+          heading is never left over blank space. Do not put one back. */}
       <SectionHeader
         icon={Flame}
         accent="orange"
@@ -150,7 +153,6 @@ export function TrendingNowSection({
             Trending <em>now</em>
           </>
         }
-        description="The fastest-moving videos from popular creators, ranked by views per hour and weighted for recency."
       />
 
       <div

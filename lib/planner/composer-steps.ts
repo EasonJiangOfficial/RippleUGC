@@ -692,7 +692,29 @@ export function canAdvance(step: ComposerStepId, state: ComposerState): boolean 
   }
 }
 
-/** Why the Continue button is disabled — shown, never left to guesswork. */
+/**
+ * Why the Continue button is disabled.
+ *
+ * ⚠️ NO LONGER RENDERED AS A VISIBLE LINE (2026-08-31). The owner
+ * screenshotted "Upload a video to continue." captioned *"remove this
+ * subtext"*. The grey sentence beside a disabled Continue is gone from the
+ * layout — from ALL SIX of these messages, not one of them, because six
+ * refusals behaving two different ways is worse than either.
+ *
+ * IT IS STILL ANNOUNCED. `NewVideoComposer` keeps whatever this returns in
+ * the DOM as `sr-only` text, wired to the Continue button with
+ * `aria-describedby`, and puts the same string on the button's `title`. That
+ * is the pattern established the same night on the send-clips button
+ * (1efa3f3dd). The original reason for a visible line has not gone away — a
+ * greyed control with only a `title` is dead on touch and unread by a screen
+ * reader that never focuses a disabled button — so only the pixels went.
+ *
+ * ⛔ DO NOT MAKE THIS RETURN NULL TO HIDE THE WORDS. `NewVideoComposer`
+ * disables Continue from `canAdvance` and shows this alongside; the two are
+ * read together, and a caller that swaps a real reason for null hands the
+ * user a disabled control with no explanation anywhere — pointer, touch or
+ * screen reader. Hide it in the VIEW, never at the source.
+ */
 export function blockedReason(
   step: ComposerStepId,
   state: ComposerState,

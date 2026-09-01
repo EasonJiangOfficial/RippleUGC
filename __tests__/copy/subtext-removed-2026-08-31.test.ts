@@ -47,6 +47,23 @@ const REMOVED_COPY: readonly (readonly [string, string])[] = [
   ["final video card", "Already cut and ready to publish."],
   ["drive link field", "Paste a Google Drive share link."],
   ["seeded deal description", "Seeded boosted deal"],
+  // ── SECOND PASS, same night. Four more screenshots, "remove this subtext"
+  // and "same with this", one per section of the /inspiration page. Every one
+  // of those four sections renders a grid, a skeleton, an <ErrorRetry> or an
+  // <EmptyState> under its header in EVERY state, so none was left as a bare
+  // heading over blank space and none had to be hidden.
+  ["trending now section", "The fastest-moving videos from popular creators"],
+  ["tracked competitors section", "Follow specific accounts per UGC deal."],
+  ["popular creators section", "Hand-picked accounts worth studying"],
+  ["trending formats section", "Content formats and hooks that are working right now"],
+  // ── The require-approval toggle. ONE sentence that had been copied to THREE
+  // surfaces (composer, planner slide-out, batch panel) in four wordings. The
+  // owner screenshotted the composer's; copy that survives on one surface is
+  // copy that comes back to the others, so all four wordings are banned.
+  ["require-approval toggle, planner + batch wording", "Hold this post at Pending approval"],
+  ["require-approval toggle, composer on-branch", "Ripple holds this post at Pending approval"],
+  ["require-approval toggle, composer batch on-branch", "Ripple holds every one of these at Pending approval"],
+  ["require-approval toggle, composer off-branches", "without waiting for anyone"],
 ];
 
 /**
@@ -220,5 +237,70 @@ describe("no batch prompt inside a one-video planning row", () => {
     expect(src).toContain("BatchSendToEditorPanel");
     // Reached by a real control, not a dangling import.
     expect(src).toContain('testId="editing-submit-batch"');
+  });
+});
+
+/**
+ * ─── THE SIXTH ONE WAS NOT DECORATION ──────────────────────────────────────
+ *
+ * "Upload a video to continue." is one of a FAMILY OF SIX returned by
+ * `blockedReason` (lib/planner/composer-steps.ts) — the others being the UGC
+ * deal, the account, the date/time, the editor pairing and the reference-gap
+ * sentences. Removing one of six would have left the set incoherent, so all
+ * six stopped rendering at once.
+ *
+ * ⛔ THEY ARE HIDDEN IN THE VIEW, NOT REMOVED AT THE SOURCE. `blockedReason`
+ * still returns every one of them, because `NewVideoComposer` reads it beside
+ * `canAdvance` and a null reason would leave a disabled Continue with no
+ * explanation on any channel. The sentence is `sr-only`, wired to the button
+ * with `aria-describedby`, with `title` on top for the pointer — the same
+ * shape as the send-clips button (1efa3f3dd) the same night. `title` alone is
+ * dead on touch and unread by a screen reader on a disabled control, which is
+ * exactly what the old docblock recorded.
+ *
+ * So this block asserts the OPPOSITE of a removal: the words must still be
+ * produced and still be reachable. It fails if someone nulls the reason, and
+ * it fails if someone gives it a visible line back.
+ */
+describe("the Continue refusal: hidden, never silenced", () => {
+  const STEPS = readFileSync(join(ROOT, "lib/planner/composer-steps.ts"), "utf8");
+  const COMPOSER = readFileSync(
+    join(ROOT, "components/posts/composer/NewVideoComposer.tsx"),
+    "utf8",
+  );
+
+  it("blockedReason still returns all six, none of them null", () => {
+    for (const sentence of [
+      "Pick a UGC deal to continue.",
+      "Upload a video to continue.",
+      "Pick at least one account.",
+      "Pick a date and time.",
+      "Add at least one file for the editor, or turn editing off.",
+      "Turn editing on to send these files, or remove them.",
+    ]) {
+      expect(withoutComments(STEPS)).toContain(sentence);
+    }
+    // The platform-gap sentences come from `platformGapMessage`, which is the
+    // sixth shape of the same family and is still wired in.
+    expect(withoutComments(STEPS)).toContain("platformGapMessage(state.settingsGaps[0])");
+  });
+
+  it("the docblock records the 2026-08-31 removal instead of describing dead behaviour", () => {
+    // The old one said the reason was "shown, never left to guesswork" — that
+    // sentence became false the moment the line went `sr-only`, and a comment
+    // describing behaviour that no longer exists is its own failure mode here.
+    expect(STEPS).not.toContain("shown, never left to guesswork");
+    expect(STEPS).toContain("NO LONGER RENDERED AS A VISIBLE LINE (2026-08-31)");
+    expect(STEPS).toContain("aria-describedby");
+  });
+
+  it("the composer renders it sr-only and points the button at it", () => {
+    expect(COMPOSER).toContain('id={blockedReasonId} className="sr-only"');
+    expect(COMPOSER).toContain('data-testid="composer-blocked-reason"');
+    expect(COMPOSER).toContain("aria-describedby={blocked ? blockedReasonId : undefined}");
+    // The pointer half, on top of the hidden text — not instead of it.
+    expect(COMPOSER).toContain("title={blocked ?? undefined}");
+    // And NOT back on the visible ink ladder it used to sit on.
+    expect(COMPOSER).not.toContain('className="mr-auto text-xs text-themed-dim">{blocked}');
   });
 });

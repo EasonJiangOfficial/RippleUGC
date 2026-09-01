@@ -176,11 +176,19 @@ describe("PopularCreatorsSection · simplified header (owner: remove the mini te
     expect(screen.queryByText(/^\d+ creators$/)).toBeNull();
   });
 
-  it("still renders the title and the supporting line he did NOT ask to remove", async () => {
+  /**
+   * ⛔ 2026-08-31: HE DID ASK, and this assertion is inverted rather than
+   * deleted. The owner sent one screenshot per section captioned *"remove
+   * this subtext"* / *"same with this"*. The title stays and now carries the
+   * section on its own; the sentence must not grow back.
+   */
+  it("renders the title, and NOT the supporting line under it", async () => {
     vi.stubGlobal("fetch", mockFetch([makeCreator("c1")]));
     const { container } = render(<PopularCreatorsSection {...defaultProps} />);
     await screen.findByText("Creator c1");
     expect(container.textContent).toContain("Popular");
-    expect(container.textContent).toContain("Hand-picked accounts worth studying");
+    expect(container.textContent).not.toContain(
+      "Hand-picked accounts worth studying",
+    );
   });
 });

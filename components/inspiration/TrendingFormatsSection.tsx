@@ -240,7 +240,11 @@ export function TrendingFormatsSection({
   return (
     <section className="space-y-5" aria-labelledby="trending-formats-heading">
       <div className="flex items-start justify-between gap-4 flex-wrap">
-        {/* Owner, 2026-08 ("remove mini text"): no eyebrow. Description kept. */}
+        {/* Owner, 2026-08 ("remove mini text"): no eyebrow.
+            ⛔ AND NO `description` since 2026-08-31 — screenshotted, captioned
+            *"same with this"*. The heading carries it; the recency tabs sit
+            beside it and the format cards / <EmptyState> below always fill the
+            block. Do not put one back. */}
         <SectionHeader
           icon={Layers}
           accent="violet"
@@ -249,7 +253,6 @@ export function TrendingFormatsSection({
               Trending <em>formats</em>
             </>
           }
-          description="Content formats and hooks that are working right now, each with example videos to model."
         />
         {/* Recency window filter — filters formats by how recently each was
             confirmed trending (see formatInWindow), with a fresh example video

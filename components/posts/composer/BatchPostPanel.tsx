@@ -1031,7 +1031,11 @@ export function BatchPostPanel({
                   tone="emerald"
                   testId="batch-post-require-approval-toggle"
                   label="Require approval before publishing"
-                  description="Hold this post at Pending approval. It won't publish until you approve it here, or someone approves it through this post's review link."
+                  /* ⛔ NO `description`. Owner, 2026-08-31, from a screenshot of
+                     the same control in the composer. Removed here too because
+                     this sentence was byte-identical across three surfaces, and
+                     copy that survives on one of them is copy that comes back
+                     to the others. Label + switch state carry it. */
                 />
               </div>
             )}

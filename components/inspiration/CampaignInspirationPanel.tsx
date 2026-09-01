@@ -102,7 +102,11 @@ export function CampaignInspirationPanel() {
 
   return (
     <section className="space-y-5" aria-labelledby="tracked-competitors-heading">
-      {/* Owner, 2026-08 ("remove your watchlist"): no eyebrow. Description kept. */}
+      {/* Owner, 2026-08 ("remove your watchlist"): no eyebrow.
+          ⛔ AND NO `description` since 2026-08-31 — screenshotted, captioned
+          *"same with this"*. The heading carries it. What sits under it is
+          always filled: a skeleton, the error strip, an <EmptyState> naming
+          the missing UGC deal, or <InspirationSection>. Do not put one back. */}
       <SectionHeader
         icon={Target}
         accent="blue"
@@ -111,7 +115,6 @@ export function CampaignInspirationPanel() {
             Tracked <em>competitors</em>
           </>
         }
-        description="Follow specific accounts per UGC deal. Their latest videos surface here while you write scripts."
       />
 
       {loading ? (

@@ -134,7 +134,10 @@ export function PopularCreatorsSection({
   return (
     <section className="space-y-5" aria-labelledby="popular-creators-heading">
       {/* Owner, 2026-08 ("same with this remove the mini text and the counter
-          of creators"): no eyebrow and no "N creators" pill. Description kept. */}
+          of creators"): no eyebrow and no "N creators" pill.
+          ⛔ AND NO `description` since 2026-08-31 — screenshotted, captioned
+          *"remove this subtext"*. The heading carries it; the cards, skeleton
+          or <EmptyState> below always fill the block. Do not put one back. */}
       <SectionHeader
         icon={Star}
         accent="amber"
@@ -143,7 +146,6 @@ export function PopularCreatorsSection({
             Popular <em>creators</em>
           </>
         }
-        description="Hand-picked accounts worth studying: their best videos, grouped by niche."
       />
 
       {loading ? (

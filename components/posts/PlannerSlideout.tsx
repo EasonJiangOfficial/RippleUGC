@@ -3584,7 +3584,11 @@ export function PlannerSlideout({
             tone="emerald"
             testId="existing-creator-require-approval-toggle"
             label="Require approval before publishing"
-            description="Hold this post at Pending approval. It won't publish until you approve it here, or someone approves it through this post's review link."
+            /* ⛔ NO `description`. Owner, 2026-08-31, from a screenshot of the
+               same control in the composer: the "Pending approval" sentence
+               under this toggle is gone on every surface that carries it. The
+               label plus the switch's own on/off state say it. Do not put one
+               back on either of the two mutually exclusive branches here. */
           />
         )}
 
@@ -5063,7 +5067,11 @@ export function PlannerSlideout({
             tone="emerald"
             testId="creator-require-approval-toggle"
             label="Require approval before publishing"
-            description="Hold this post at Pending approval. It won't publish until you approve it here, or someone approves it through this post's review link."
+            /* ⛔ NO `description`. Owner, 2026-08-31, from a screenshot of the
+               same control in the composer: the "Pending approval" sentence
+               under this toggle is gone on every surface that carries it. The
+               label plus the switch's own on/off state say it. Do not put one
+               back on either of the two mutually exclusive branches here. */
           />
         )}
 

@@ -281,7 +281,7 @@ describe("the campaign is the FIRST step on both paths", () => {
     await choosePath(user, "Plan");
 
     expect(continueButton().hasAttribute("disabled")).toBe(true);
-    expect(screen.getByText("Pick a UGC deal to continue.")).toBeTruthy();
+    expectRefusalAnnouncedNotShown(continueButton(), "Pick a UGC deal to continue.");
 
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
     expect(continueButton().hasAttribute("disabled")).toBe(false);
@@ -853,3 +853,24 @@ describe("what the creator types survives closing the composer", () => {
     await waitFor(() => expect(calls.some((c) => c.method !== "GET")).toBe(false));
   });
 });
+
+/**
+ * ⛔ 2026-08-31 — THE CONTINUE REFUSAL IS OFF SCREEN, NOT GONE.
+ * Owner screenshotted "Upload a video to continue." captioned *"remove this
+ * subtext"*, and the whole family of six went with it (lib/planner/
+ * composer-steps.ts `blockedReason`). The sentence is still in the DOM as
+ * `sr-only`, wired to Continue with `aria-describedby` plus `title` — the
+ * original objection (a greyed control with only a tooltip is dead on touch
+ * and unread by a screen reader) is still true.
+ *
+ * Asserted, not merely un-asserted: the words must be PRESENT, HIDDEN, and
+ * REFERENCED by the disabled button. That fails both ways — if the visible
+ * line comes back, and if someone "cleans up" the hidden span.
+ */
+function expectRefusalAnnouncedNotShown(button: HTMLElement, text: string) {
+  const node = screen.getByTestId("composer-blocked-reason");
+  expect(node.textContent).toBe(text);
+  expect(node.className).toContain("sr-only");
+  expect(button.getAttribute("aria-describedby")).toBe(node.id);
+  expect(button.getAttribute("title")).toBe(text);
+}

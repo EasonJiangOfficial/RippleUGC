@@ -82,8 +82,23 @@ interface SectionHeaderProps {
   eyebrow?: string;
   /** Section title. An <em> inside renders as plain text (see the h2). */
   title: React.ReactNode;
-  /** One-line supporting copy. */
-  description: string;
+  /**
+   * One-line supporting copy.
+   *
+   * OPTIONAL, and omitted by all four sections on the /inspiration page
+   * (owner, 2026-08-31, one screenshot per section: *"remove this subtext"*,
+   * *"same with this"* — Trending now, Tracked competitors, Popular creators
+   * and Trending formats). The prop survives because <AllCreatorsSection>
+   * still passes one: that hub is an ADMIN surface rendered from
+   * AdminInspirationTab and deliberately kept off /inspiration, so the
+   * owner's screenshots never covered it.
+   *
+   * ⛔ Nothing is orphaned by leaving it out: every one of those four
+   * sections renders a grid, a skeleton, an <ErrorRetry> or an <EmptyState>
+   * with its own title and copy directly under this header in every state,
+   * so the heading never stands over blank space.
+   */
+  description?: string;
   icon: LucideIcon;
   accent: SectionAccent;
   /** Optional content rendered on the right (counts, refresh, etc.). */
@@ -145,9 +160,11 @@ export function SectionHeader({
           <h2 className="text-lg font-medium leading-tight tracking-[-0.012em] text-themed [&_em]:not-italic [&_em]:font-normal">
             {title}
           </h2>
-          <p className="text-sm leading-relaxed text-themed-muted max-w-xl">
-            {description}
-          </p>
+          {description && (
+            <p className="text-sm leading-relaxed text-themed-muted max-w-xl">
+              {description}
+            </p>
+          )}
         </div>
       </div>
       {meta && <div className="shrink-0">{meta}</div>}

@@ -270,8 +270,8 @@ describe("NewVideoComposer — platform selection defaults to opt-out", () => {
 
     await user.click(screen.getByRole("button", { name: /@glow\.skin/ }));
 
-    expect(screen.getByText("Pick at least one account.")).toBeTruthy();
     expect(continueButton()).toBeDisabled();
+    expectRefusalAnnouncedNotShown(continueButton(), "Pick at least one account.");
     await user.click(continueButton());
     expect(stepHeading()).toBe("Where should it post?");
   });
@@ -486,3 +486,24 @@ describe("PlannerSlideout — a saved selection is not clobbered by the opt-out 
     expect(checkbox("acc-tok").checked).toBe(false);
   });
 });
+
+/**
+ * ⛔ 2026-08-31 — THE CONTINUE REFUSAL IS OFF SCREEN, NOT GONE.
+ * Owner screenshotted "Upload a video to continue." captioned *"remove this
+ * subtext"*, and the whole family of six went with it (lib/planner/
+ * composer-steps.ts `blockedReason`). The sentence is still in the DOM as
+ * `sr-only`, wired to Continue with `aria-describedby` plus `title` — the
+ * original objection (a greyed control with only a tooltip is dead on touch
+ * and unread by a screen reader) is still true.
+ *
+ * Asserted, not merely un-asserted: the words must be PRESENT, HIDDEN, and
+ * REFERENCED by the disabled button. That fails both ways — if the visible
+ * line comes back, and if someone "cleans up" the hidden span.
+ */
+function expectRefusalAnnouncedNotShown(button: HTMLElement, text: string) {
+  const node = screen.getByTestId("composer-blocked-reason");
+  expect(node.textContent).toBe(text);
+  expect(node.className).toContain("sr-only");
+  expect(button.getAttribute("aria-describedby")).toBe(node.id);
+  expect(button.getAttribute("title")).toBe(text);
+}
