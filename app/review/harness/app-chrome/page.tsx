@@ -8,7 +8,7 @@ import {
  * Visual-verification harness — the signed-in app chrome (sidebar, mobile top
  * bar, mobile drawer, and the banner stack).
  *
- * `?banners=none|paused|three-danger|three-warning`, `?drawer=1`,
+ * `?banners=none|paused|degraded|three-danger|three-warning`, `?drawer=1`,
  * `?plan=trial|pro`, `?rail=1`. Gated out of production builds.
  */
 export default async function AppChromeHarnessPage({
@@ -25,7 +25,7 @@ export default async function AppChromeHarnessPage({
 
   const sp = await searchParams;
   const banners = (
-    ["none", "paused", "three-danger", "three-warning"] as const
+    ["none", "paused", "degraded", "three-danger", "three-warning"] as const
   ).includes(sp.banners as ChromeBanners)
     ? (sp.banners as ChromeBanners)
     : "none";

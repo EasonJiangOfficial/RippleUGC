@@ -64,7 +64,7 @@ const updateSchema = z
     // card (components/layout/JoinDiscordCard.tsx) — write-once true, never
     // sent back to false by any client surface today.
     joinDiscordDismissed: z.boolean().optional(),
-    // Permanent cross-device dismissal of the two dismissible app-shell
+    // Permanent cross-device dismissal of the dismissible app-shell
     // banners (lib/hooks/useBannerDismissal.ts). Same write-once-true shape
     // as joinDiscordDismissed above; presentation only — neither flag touches
     // account health or any posting predicate.
@@ -102,6 +102,7 @@ const updateSchema = z
      */
     roadmapCelebrated: z.literal(true).optional(),
     roadmapDismissed: z.boolean().optional(),
+    platformDegradedBannerDismissed: z.boolean().optional(),
   })
   .refine(
     (v) =>
@@ -122,7 +123,8 @@ const updateSchema = z
       v.reconnectBannerDismissed !== undefined ||
       v.v1NoticeDismissed !== undefined ||
       v.roadmapCelebrated !== undefined ||
-      v.roadmapDismissed !== undefined,
+      v.roadmapDismissed !== undefined ||
+      v.platformDegradedBannerDismissed !== undefined,
     { message: "No fields to update" },
   );
 
@@ -167,6 +169,7 @@ export async function PATCH(req: NextRequest) {
     v1NoticeDismissedAt?: Date;
     roadmapCelebratedAt?: Date;
     roadmapDismissedAt?: Date | null;
+    platformDegradedBannerDismissed?: boolean;
   } = {};
   if (parsed.data.name !== undefined) data.name = parsed.data.name;
   // Persist the creator About with real blank→null normalization (never "").
@@ -209,6 +212,9 @@ export async function PATCH(req: NextRequest) {
   if (parsed.data.roadmapCelebrated !== undefined) data.roadmapCelebratedAt = new Date();
   if (parsed.data.roadmapDismissed !== undefined)
     data.roadmapDismissedAt = parsed.data.roadmapDismissed ? new Date() : null;
+  if (parsed.data.platformDegradedBannerDismissed !== undefined)
+    data.platformDegradedBannerDismissed =
+      parsed.data.platformDegradedBannerDismissed;
 
   const user = await prisma.user.update({
     where: { id: userId! },
@@ -237,6 +243,7 @@ export async function PATCH(req: NextRequest) {
       ...V1_MIGRATION_NOTICE_SELECT,
       roadmapCelebratedAt: true,
       roadmapDismissedAt: true,
+      platformDegradedBannerDismissed: true,
     },
   });
 
@@ -320,6 +327,7 @@ export async function GET() {
        * nothing else. No entitlement, no money and no access follows from them.
        */
       ...V1_MIGRATION_NOTICE_SELECT,
+      platformDegradedBannerDismissed: true,
       _count: {
         select: {
           connectedAccounts: true,

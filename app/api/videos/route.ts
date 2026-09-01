@@ -8,6 +8,7 @@ import { prisma } from "@/lib/prisma";
 import {
   deleteStorageObject,
   deleteStorageObjects,
+  deleteVideoObject,
   listStorageObjects,
 } from "@/lib/storage";
 import { routeHandler } from "@/lib/api/json-boundary";
@@ -133,7 +134,10 @@ async function deleteHandler(req: NextRequest) {
   // catch — if we cannot close the public hole, we do not proceed to delete.
   await revokeReviewLinksForVideo(video.id);
 
-  await deleteStorageObject(video.storagePath);
+  // `deleteVideoObject`, not `deleteStorageObject`: an Instagram publish caches
+  // a compatible encode beside the original, and nothing else ever names that
+  // key — deleting only `storagePath` bills for it forever.
+  await deleteVideoObject(video.storagePath);
   if (video.thumbnailPath) {
     await deleteStorageObject(video.thumbnailPath).catch(() => {});
   }

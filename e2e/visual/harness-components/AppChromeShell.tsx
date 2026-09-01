@@ -45,12 +45,15 @@ import { PreviewRoleBanner } from "@/components/PreviewRoleBanner";
 import { StudentViewBanner } from "@/components/StudentViewBanner";
 import { ReconnectAccountsBanner } from "@/components/ReconnectAccountsBanner";
 import { PostingPausedBanner } from "@/components/PostingPausedBanner";
+import { PlatformDegradedBanner } from "@/components/PlatformDegradedBanner";
 
 /** Which banners the case puts on screen. */
 export type ChromeBanners =
   | "none"
   /** One system notice. */
   | "paused"
+  /** The advisory TikTok/YouTube notice on its own (PLATFORM_DEGRADED). */
+  | "degraded"
   /** The worst reachable stack: one DANGER identity row + both notices. */
   | "three-danger"
   /** The same depth with a WARNING identity row, so both tones get judged. */
@@ -188,7 +191,10 @@ export function AppChromeShell({ kase }: { kase: AppChromeCase }) {
           <ImpersonationBanner>
             <PreviewRoleBanner />
             <StudentViewBanner />
-            <PostingPausedBanner paused={kase.banners !== "none"} />
+            <PostingPausedBanner
+              paused={kase.banners !== "none" && kase.banners !== "degraded"}
+            />
+            <PlatformDegradedBanner degraded={kase.banners === "degraded"} />
             <ReconnectAccountsBanner />
             <GlobalNotificationBell />
 

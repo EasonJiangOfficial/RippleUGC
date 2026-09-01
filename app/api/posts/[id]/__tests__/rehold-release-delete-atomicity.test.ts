@@ -87,9 +87,22 @@ vi.mock("@/lib/va/warmup-reminder", () => ({
   scheduleVaWarmupRemindersForUltraPost: vi.fn(),
 }));
 vi.mock("@/lib/redis-pubsub", () => ({ publishPostEvent: vi.fn() }));
-vi.mock("@/lib/storage", () => ({
+vi.mock("@/lib/storage", async (importOriginal) => ({
   createSignedDownloadUrl: vi.fn(),
   deleteStorageObject: deleteStorageObjectMock,
+  // The route deletes a Video through `deleteVideoObject`, which is
+  // `deleteStorageObject` on the original PLUS a best-effort delete of the
+  // Instagram-compat sibling beside it. Wiring the real one onto the same spy
+  // keeps every assertion below meaning exactly what it did before — the
+  // original's key, and its failure still aborting the DB delete — while the
+  // sibling delete is exercised for real rather than stubbed away.
+  deleteVideoObject: async (path: string) => {
+    await deleteStorageObjectMock(path);
+    const { instagramCompatPath } = await importOriginal<
+      typeof import("@/lib/storage")
+    >();
+    await deleteStorageObjectMock(instagramCompatPath(path)).catch(() => {});
+  },
   getPublicUrl: vi.fn(),
 }));
 vi.mock("@/lib/plan", () => ({
@@ -601,8 +614,8 @@ describe("DELETE — parent-first locked cancellation gate (Codex F7)", () => {
     db.targets = [makeTarget({ status: "SCHEDULED" })];
 
     const events: string[] = [];
-    deleteStorageObjectMock.mockImplementation(async () => {
-      events.push("storage");
+    deleteStorageObjectMock.mockImplementation(async (key: string) => {
+      events.push(`storage:${key}`);
     });
     prismaMock.scheduledPost.update.mockImplementation(async (a: {
       where: { id: string };
@@ -626,7 +639,15 @@ describe("DELETE — parent-first locked cancellation gate (Codex F7)", () => {
     expect(res.status).toBe(200);
     // Neutralized to CANCELLED (unclaimable) BEFORE storage/DB deletion, then
     // hard-deleted. Storage delete precedes the row delete (existing ordering).
-    expect(events).toEqual(["neutralize", "storage", "delete"]);
+    // BOTH objects go: the original, and the Instagram-compat encode cached
+    // beside it, which nothing else in the codebase can ever name again once
+    // this row is gone.
+    expect(events).toEqual([
+      "neutralize",
+      "storage:videos/vid-1.mp4",
+      "storage:videos/vid-1.compat.mp4",
+      "delete",
+    ]);
     expect(spDeleteMock).toHaveBeenCalledTimes(1);
     expect(db.deleted).toBe(true);
     // Stale publish job removed from BullMQ.
@@ -659,7 +680,10 @@ describe("DELETE — parent-first locked cancellation gate (Codex F7)", () => {
     const res = await DELETE(delReq(), { params });
 
     expect(res.status).toBe(200);
-    expect(deleteStorageObjectMock).toHaveBeenCalledTimes(1);
+    expect(deleteStorageObjectMock.mock.calls.map((c) => c[0])).toEqual([
+      "videos/vid-1.mp4",
+      "videos/vid-1.compat.mp4",
+    ]);
     expect(spDeleteMock).toHaveBeenCalledTimes(1);
     expect(db.deleted).toBe(true);
   });
