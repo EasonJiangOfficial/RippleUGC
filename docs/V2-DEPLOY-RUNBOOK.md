@@ -383,7 +383,7 @@ those objects and will fail with "already exists". This MUST be resolved (idempo
 or a squash/baseline) before this branch is deployed. Pinned by
 `prisma/__tests__/migration-apply-order.adversarial.test.ts`.
 
-`prisma/migrations/` on this branch has **132** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **133** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
@@ -399,6 +399,15 @@ re-verification). `membership_personal_brand`'s timestamp lexically precedes sev
 already-listed entries, so despite landing LAST it sorts into the MIDDLE of the pending
 list below — that list is disk/lexical order (what `prisma migrate deploy` actually uses),
 not landing order.
+
+⚠️ **2026-08-31 — 132 → 133: `20260831120000_video_cover_image`, from the
+`origin/main` forward-merge. NOT pending for the V2 cutover.** It arrived with
+main #1579 ("let creators choose a video cover image") and therefore ships to
+production on **main's own deploy**, ahead of and independently of this cutover —
+so it is deliberately absent from §1's pending list below. By the time the V2
+deploy runs, production already has it. It adds two nullable columns to `Video`
+(`coverImagePath` TEXT, `coverFrameMs` INTEGER), no default and no backfill, so
+it is additive and cannot fail on apply in either order.
 
 ⚠️ **2026-08-27, later still — a seventeenth directory (126 → 127):
 `20260827160000_editor_country_and_locale`. This one IS pending.** The editor's country and

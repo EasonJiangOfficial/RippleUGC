@@ -22,7 +22,10 @@ export const stripe = new Proxy({} as Stripe, {
 });
 
 /**
- * How far ahead registration stamps `trialEndsAt`.
+ * Trial duration in milliseconds. It is the SAME constant `isTrialOver`
+ * enforces (it lives in `lib/trial-gate.ts`), so the number the gate enforces
+ * and the number registration stamps into `trialEndsAt` are one number, not two
+ * that agree by luck.
  *
  * ⚠️ MOVED TO `lib/trial-duration.ts` ON 2026-08-31 AND RE-EXPORTED HERE, so
  * every module that already reads TRIAL_DURATION_MS off this one keeps working.
@@ -43,6 +46,15 @@ export const stripe = new Proxy({} as Stripe, {
  * thing again"*. The 08-15 text that stood here — "THIS IS NO LONGER A
  * DEADLINE ... changing the number changes nothing a user can see" — is
  * superseded: changing it now changes when every trial ends.
+ *
+ * ⚠️ APP-SIDE ONLY (kept from `main` at the v2 merge, 2026-08-31). Nothing here
+ * reaches Stripe — we never pass `trial_period_days` on a subscription. This
+ * constant's only job is to write `User.trialEndsAt` at registration
+ * (`app/api/auth/register/route.ts`), on a creator-trial grant
+ * (`lib/plan/creator-trial-grant.ts`) and on trial restore
+ * (`lib/connected-account/trial-restore.ts`), which is precisely the column
+ * `isTrialOver` compares to `now`. So there is no Stripe-side trial window that
+ * could disagree with the app-side clock.
  */
 export { TRIAL_DURATION_MS } from "@/lib/trial-duration";
 

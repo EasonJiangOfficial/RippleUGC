@@ -47,19 +47,27 @@ vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: (...args: unknown[]) => mocks.checkRateLimit(...args),
 }));
-// Partial mocks: the pricing route now reads EFFECTIVE_PLAN_SELECT from
-// lib/plan, and lib/plan reads TRIAL_POSTS_SELECT from lib/trial-gate. A total
-// mock of either leaves those undefined and the route 500s before the guard
-// under test is reached.
-vi.mock("@/lib/plan", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/plan")>()),
+// EFFECTIVE_PLAN_SELECT ADDED AT THE v2 MERGE (2026-08-31), same reason as in
+// app/api/pricing/decision/__tests__/free.test.ts: the free-decision route this
+// file drives now spreads it into its Prisma `select` so the row carries the
+// trial's post budget. Taken from `@/lib/plan-entitlement`, the leaf that owns
+// it (no next-auth / Prisma imports), so the real select object is used.
+vi.mock("@/lib/plan", async () => ({
+  EFFECTIVE_PLAN_SELECT: (await import("@/lib/plan-entitlement")).EFFECTIVE_PLAN_SELECT,
   cancelStripeSubscription: (...args: unknown[]) =>
     mocks.cancelStripeSubscription(...args),
   isRealStripeSubscriptionId: (...args: unknown[]) =>
     mocks.isRealStripeSubscriptionId(...args),
 }));
-vi.mock("@/lib/trial-gate", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/trial-gate")>()),
+// ⛳ SPREADS THE REAL MODULE (v2 merge, 2026-08-31). This stub listed
+// `needsTrialDecision` alone, which was the whole trial-gate surface `lib/plan.ts`
+// touched on `main`. This branch's `EFFECTIVE_PLAN_SELECT` also pulls
+// `TRIAL_POSTS_SELECT` (the trial's post budget rides along in the same Prisma
+// select), so a hand-listed mock now fails at import with "No export is defined".
+// Spreading keeps the one behaviour this file actually pins — the gate never
+// fires — without having to track every constant the gate grows.
+vi.mock("@/lib/trial-gate", async (importActual) => ({
+  ...(await importActual<typeof import("@/lib/trial-gate")>()),
   needsTrialDecision: (...args: unknown[]) => mocks.needsTrialDecision(...args),
 }));
 vi.mock("@/lib/stripe", () => ({
