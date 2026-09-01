@@ -30,6 +30,7 @@ import { accountsUpdatedToast } from "@/components/posts/credits-adjustment-toas
 import { VideoCoverPicker } from "@/components/posts/VideoCoverPicker";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { safeJson } from "@/lib/safe-json";
+import { summarizePostLogMessage } from "@/lib/posts/failure-summary";
 import {
   UploadCloud,
   X,
@@ -3953,7 +3954,27 @@ export function PlannerSlideout({
                     <CheckCircle2 className="w-3.5 h-3.5 text-[var(--color-success)] shrink-0 mt-0.5" />
                   )}
                   <div className="flex-1 min-w-0">
-                    <p className="text-themed-muted">{log.message}</p>
+                    {/* Same single mapping the post-detail Activity Log uses —
+                        a creator never reads the raw provider blob by default,
+                        and the untouched original stays behind the toggle. */}
+                    {(() => {
+                      const { summary, detail } = summarizePostLogMessage(log.message);
+                      return (
+                        <>
+                          <p className="text-themed-muted">{summary}</p>
+                          {detail && (
+                            <details className="mt-1">
+                              <summary className="cursor-pointer text-[10px] text-themed-dim hover:text-themed-muted">
+                                Technical details
+                              </summary>
+                              <p className="mt-1 whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-themed-dim">
+                                {detail}
+                              </p>
+                            </details>
+                          )}
+                        </>
+                      );
+                    })()}
                     <p className="text-themed-dim text-[10px]">{timeAgo(log.createdAt)}</p>
                   </div>
                 </div>

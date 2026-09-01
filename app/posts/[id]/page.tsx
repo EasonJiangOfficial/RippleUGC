@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { useToast } from "@/lib/toast-context";
+import { summarizePostLogMessage } from "@/lib/posts/failure-summary";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { motion } from "framer-motion";
 import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
@@ -1729,7 +1730,32 @@ export default function PostDetailPage() {
               >
                 {getLogIcon(log.level)}
                 <div className="flex-1 min-w-0">
-                  <p className="text-themed-muted">{log.message}</p>
+                  {/* A raw provider failure (Google RPC internals, our own
+                      cloud project number, an internal target id) is NEVER the
+                      default text a creator reads. summarizePostLogMessage is
+                      the single mapping; the untouched original stays one
+                      click away for support and for the creator's own bug
+                      report. Rows that aren't provider failures come back
+                      unchanged with detail === null and render exactly as
+                      before. */}
+                  {(() => {
+                    const { summary, detail } = summarizePostLogMessage(log.message);
+                    return (
+                      <>
+                        <p className="text-themed-muted">{summary}</p>
+                        {detail && (
+                          <details className="mt-1">
+                            <summary className="cursor-pointer text-[10px] text-themed-dim hover:text-themed-muted">
+                              Technical details
+                            </summary>
+                            <p className="mt-1 whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-themed-dim">
+                              {detail}
+                            </p>
+                          </details>
+                        )}
+                      </>
+                    );
+                  })()}
                   <p className="text-[10px] text-themed-dim mt-0.5">
                     {format(new Date(log.createdAt), "MMM d, h:mm:ss a")}
                   </p>

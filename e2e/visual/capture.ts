@@ -2711,6 +2711,32 @@ const SURFACES: Surface[] = [
     path: "/review/harness/inspiration-transcribe-url",
     settleMs: 700,
   },
+  // ═══ Activity Log — humanised publish failures ═══════════════════════════
+  // The owner's own post showed ~900 characters of Google RPC internals (our
+  // Google Cloud project number included) and an internal database id in the
+  // creator-facing Activity Log. A REAL import of summarizePostLogMessage, so
+  // the sentences cannot drift from what ships, over verbatim production
+  // payloads: a YouTube project-wide upload-quota 429, TikTok's app-wide
+  // reached_active_user_cap, and a dead Meta credential. The "before" column
+  // is the raw row, so a capture proves the difference instead of asserting
+  // it. The second slug drives the REAL <details> toggles open, proving the
+  // full payload is still one click away for support.
+  {
+    slug: "activity-log-summary",
+    path: "/review/harness/activity-log-summary",
+  },
+  {
+    slug: "activity-log-summary-expanded",
+    path: "/review/harness/activity-log-summary",
+    action: async (page) => {
+      await page.evaluate(() => {
+        document
+          .querySelectorAll("[data-testid='after'] details")
+          .forEach((d) => d.setAttribute("open", ""));
+      });
+      await page.waitForTimeout(150);
+    },
+  },
 ];
 
 /**

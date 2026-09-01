@@ -12,6 +12,11 @@ export default function HarnessIndex() {
 
   const pages = [
     {
+      href: "/review/harness/activity-log-summary",
+      label:
+        "Activity Log — humanised publish failures (YouTube upload quota, TikTok's app-wide creator cap, a dead credential) beside the raw rows that shipped before, with the full payload behind Technical details",
+    },
+    {
       href: "/review/harness/analytics-day-calendars",
       label:
         "Analytics — Views by platform and Videos by platform, each with Chart | Calendar, plus View distribution",
