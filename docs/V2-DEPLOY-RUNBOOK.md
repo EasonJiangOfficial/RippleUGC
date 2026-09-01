@@ -383,7 +383,7 @@ those objects and will fail with "already exists". This MUST be resolved (idempo
 or a squash/baseline) before this branch is deployed. Pinned by
 `prisma/__tests__/migration-apply-order.adversarial.test.ts`.
 
-`prisma/migrations/` on this branch has **129** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **130** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
@@ -438,6 +438,18 @@ exists today, which is why there is no backfill. It is NOT a completion flag —
 Discord / PayPal / tax steps stay live predicates. The column is read in exactly one place,
 `GET /api/editor/onboarding`, AFTER the roadmap is built, so it cannot reach the claim gate
 or the payout gate.
+
+⚠️ **2026-08-31 — a twentieth directory (129 → 130):
+`20260831120000_drive_watch_folder_post_window`. This one IS pending.** The daily posting
+window for a Drive watch folder (owner: *"the user should be able to select ... the hour time
+frames every day"*). TWO statements, both `ALTER TABLE "DriveWatchFolder" ADD COLUMN`:
+`"postWindowStartHour" INTEGER` and `"postWindowEndHour" INTEGER`.
+
+⛳ **NO PRE-FLIGHT QUERY.** Both nullable, no default, no index, no constraint and no FK, so
+neither can reject a pre-existing row. NULL on both is the SAFE direction and the historic
+one: it means the 09:00-21:00 seed behaviour every existing folder already schedules, so no
+folder changes what it posts on apply. The hours are wall-clock and are read in the folder's
+EXISTING `timezone` column, so this adds no second source of truth about time.
 
 ⛳ **NO PRE-FLIGHT QUERY.** Both nullable, no default, no index, no constraint, no FK and no
 backfill, so neither can fail on apply and neither changes an existing row's behaviour. NULL
@@ -545,7 +557,7 @@ Production is unaffected (it applied main's copies first and will simply skip th
 Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 `migration_name`s recorded `applied`) and diffing against those directory names:
 
-**42 are pending**, in apply order (this is also filesystem/lexical order, which is what
+**43 are pending**, in apply order (this is also filesystem/lexical order, which is what
 `prisma migrate deploy` uses — Prisma does NOT reorder by dependency):
 
 ```
@@ -591,6 +603,7 @@ Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 20260827160000_editor_country_and_locale
 20260828120000_creator_roadmap_display_stamps
 20260829120000_editor_onboarding_dismissed
+20260831120000_drive_watch_folder_post_window
 ```
 
 `20260820120000_user_editors_may_work_outside` is additive only: ONE NOT NULL
