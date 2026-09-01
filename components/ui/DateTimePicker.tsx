@@ -65,6 +65,19 @@ import { computePopoverPlacement } from "@/lib/popover-placement";
 // enabled (warmup runs before publish), or 0 when it's disabled.
 const DEFAULT_MIN_LEAD_MINUTES = 0;
 
+/**
+ * "180 minutes" is not how anyone says three hours, and the boosted rail's lead
+ * time (owner, 2026-08-31) is exactly that — see `lib/scheduling/lead-time.ts`.
+ * Whole hours read as hours, anything else stays in minutes.
+ */
+function leadPhrase(minutes: number): string {
+  if (minutes >= 60 && minutes % 60 === 0) {
+    const h = minutes / 60;
+    return `${h} hour${h === 1 ? "" : "s"}`;
+  }
+  return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+}
+
 /* ─── Types ──────────────────────────────────────────────────────────────────── */
 
 interface DateTimePickerProps {
@@ -601,7 +614,7 @@ export function DateTimePicker({
       );
       if (minLeadMs > 0 && candidate.getTime() < Date.now() + minLeadMs) {
         setLeadError(
-          `Posts must be scheduled at least ${minLeadMinutes} minutes from now.`,
+          `Posts must be scheduled at least ${leadPhrase(minLeadMinutes)} from now.`,
         );
         return;
       }
@@ -635,7 +648,7 @@ export function DateTimePicker({
     (date: Date) => {
       if (!allowPast && minLeadMs > 0 && date.getTime() < Date.now() + minLeadMs) {
         setLeadError(
-          `Posts must be scheduled at least ${minLeadMinutes} minutes from now.`,
+          `Posts must be scheduled at least ${leadPhrase(minLeadMinutes)} from now.`,
         );
         return;
       }
