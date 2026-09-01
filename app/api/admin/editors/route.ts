@@ -3,7 +3,9 @@
  *
  *   GET    /api/admin/editors — the review queue. Pending applications FIRST.
  *   POST   /api/admin/editors — decide ONE row: APPROVE / DECLINE an
- *                               application, or GRANT a seat outright.
+ *                               application, GRANT a seat to an existing
+ *                               account, or CREATE the account and grant it in
+ *                               one step (full admin only).
  *   PATCH  /api/admin/editors — flip an existing editor's scope.
  *   DELETE /api/admin/editors — revoke (soft: active = false).
  *
@@ -41,6 +43,7 @@ import { normaliseEmail } from "@/lib/email/outbox";
 import { routeHandler } from "@/lib/api/json-boundary";
 import {
   EDITOR_PROFILE_STATUS,
+  createEditorAccount,
   provisionMarketplaceEditor,
   revokeMarketplaceEditor,
   reviewEditorApplication,
@@ -62,13 +65,27 @@ const reviewSchema = z
     // with no application to review — but a body with NO decision at all stays
     // a 400, because "the client forgot the field" must never silently mean
     // "mint this person a seat".
-    decision: z.enum(["APPROVE", "DECLINE", "GRANT"]),
-    /** GRANT only. Omit for the general Ripple pool (the owner's default). */
+    // ⚠️ `CREATE` is a FOURTH decision: an editor Ripple hired directly, who
+    // has no Ripple account yet. It is the only branch that mints a
+    // credential-bearing account, which is why it is gated harder below.
+    decision: z.enum(["APPROVE", "DECLINE", "GRANT", "CREATE"]),
+    /** GRANT/CREATE only. Omit for the general Ripple pool (the owner's default). */
     globalScope: z.boolean().optional(),
     note: z.string().trim().max(1000).optional(),
+    /**
+     * CREATE only. Same floor as app/api/auth/register/route.ts — a password
+     * this endpoint accepts must be one the login form would have accepted.
+     * ⛔ Never logged, never echoed back: it flows straight into bcrypt.
+     */
+    password: z.string().min(8, "Password must be at least 8 characters").max(200).optional(),
+    /** CREATE only. Falls back to the local part of the email. */
+    name: z.string().trim().max(200).optional(),
   })
   .refine((v) => Boolean(v.userId || v.email), {
     message: "userId or email is required",
+  })
+  .refine((v) => v.decision !== "CREATE" || Boolean(v.email && v.password), {
+    message: "An email and a password are required to create an editor account.",
   });
 
 async function getHandler() {
@@ -139,6 +156,42 @@ async function postHandler(req: Request) {
       },
       { status: 400 },
     );
+  }
+
+  /**
+   * ⚠️ CREATE IS GATED ON FULL ADMIN, NOT ON `page:editors`. Every other branch
+   * here changes an existing account's editor status; this one MINTS a
+   * credential-bearing account with a password the caller chooses. That is the
+   * strictest thing this route can do, so it takes the strictest gate the
+   * codebase has — bare `requireAdmin()`, which is full-admin-only and does not
+   * consult the scoped-grant table at all (see lib/admin-auth.ts). A scoped
+   * `page:editors` partner passing the guard above is still refused here.
+   *
+   * It also runs BEFORE the email→user lookup below, because for CREATE the
+   * absence of that user is the point, not a 404.
+   */
+  if (parsed.data.decision === "CREATE") {
+    const { userId: fullAdminId, error: notFullAdmin } = await requireAdmin();
+    if (notFullAdmin) return notFullAdmin;
+
+    const created = await createEditorAccount({
+      actorUserId: fullAdminId!,
+      email: parsed.data.email!,
+      password: parsed.data.password!,
+      name: parsed.data.name ?? null,
+      globalScope: parsed.data.globalScope,
+    });
+    if (!created.ok) {
+      return NextResponse.json({ error: created.message }, { status: created.status });
+    }
+    // ⛔ The password is deliberately absent from this body.
+    return NextResponse.json({
+      ok: true,
+      userId: created.userId,
+      editorProfileId: created.editorProfileId,
+      globalScope: created.globalScope,
+      platformSeatId: created.platformSeatId,
+    });
   }
 
   let targetUserId = parsed.data.userId;

@@ -21,12 +21,13 @@
  * must never grow one.
  */
 import { Prisma } from "@prisma/client";
+import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { getOrCreatePlatformOrg } from "@/lib/platform-org";
 import { EDITOR_STAFF_ROLES, EDITOR_TEAM_ROLE } from "@/lib/editor/session";
 import type { EditorApplicationAnswers } from "@/lib/editor/application";
 import { localeForCountry } from "@/lib/i18n/locales";
-import { enqueueEmail } from "@/lib/email/outbox";
+import { enqueueEmail, normaliseEmail } from "@/lib/email/outbox";
 import { buildEditorApplicationApprovedEmail } from "@/lib/email/editor-marketplace";
 
 /**
@@ -37,6 +38,9 @@ import { buildEditorApplicationApprovedEmail } from "@/lib/email/editor-marketpl
  * same fact as an application turned down, and a revoked profile keeps its
  * `reviewedByUserId` provenance instead of being deleted.
  */
+/** Same bcrypt cost as the register route and lib/team/provision.ts. */
+const BCRYPT_COST = 12;
+
 export const EDITOR_PROFILE_STATUS = {
   PENDING: "PENDING",
   APPROVED: "APPROVED",
@@ -935,4 +939,118 @@ export async function setEditorJobEmails(
     data: { emailOnNewJobs: enabled },
   });
   return true;
+}
+
+/**
+ * ═══ OWNER-CREATED EDITOR ACCOUNTS ═════════════════════════════════════════
+ * Owner, 2026-08-31: *"Become Editor is a way to apply to become an editor for
+ * Ripple but allow an admin like me to basically make editor accounts and then
+ * set passwords And set emails"*.
+ *
+ * `/become-editor` is the PUBLIC application path and is untouched. This is the
+ * path for an editor Ripple has already hired, who should not have to apply to
+ * a company that has hired them.
+ *
+ * ⚠️ IT IS NOT A SECOND WAY TO MINT AN EDITOR. It creates the `User` row and
+ * then calls `provisionMarketplaceEditor` — the exact function an admin's
+ * Approve button runs — so an owner-created editor and an approved applicant
+ * are the same state by construction, not by two implementations agreeing. Any
+ * future gate added to approval reaches this path for free.
+ *
+ * ⛔ THE PLAINTEXT PASSWORD LIVES ONLY IN THIS SCOPE. It flows into bcrypt and
+ * nowhere else — never logged, never returned, never stored. The owner typed
+ * it and already knows it; echoing it back only creates copies of a credential.
+ */
+export type CreateEditorAccountResult =
+  | {
+      ok: true;
+      userId: string;
+      editorProfileId: string;
+      globalScope: boolean;
+      platformSeatId: string | null;
+    }
+  | {
+      ok: false;
+      status: 403 | 409 | 500;
+      reason: "NOT_ADMIN" | "EMAIL_TAKEN" | "PROVISION_FAILED";
+      message: string;
+    };
+
+export async function createEditorAccount(input: {
+  actorUserId: string;
+  email: string;
+  /** Plaintext, min length enforced by the caller's schema. Hashed here. */
+  password: string;
+  name?: string | null;
+  globalScope?: boolean;
+}): Promise<CreateEditorAccountResult> {
+  // Same DB re-verification as every other write in this module, for the same
+  // reason: the rule has to hold for a caller that forgets the route guard.
+  if (!(await assertActorIsAdmin(input.actorUserId))) {
+    return {
+      ok: false,
+      status: 403,
+      reason: "NOT_ADMIN",
+      message: "Only an admin may create an editor account.",
+    };
+  }
+
+  const email = normaliseEmail(input.email);
+  const existing = await prisma.user.findUnique({
+    where: { email },
+    select: { id: true },
+  });
+  // A clear 409, never a unique-violation 500, and never a silent password
+  // reset of somebody's existing account from an admin form.
+  if (existing) {
+    return {
+      ok: false,
+      status: 409,
+      reason: "EMAIL_TAKEN",
+      message:
+        "That email already has an account. Leave the password blank to grant it editor access instead.",
+    };
+  }
+
+  const created = await prisma.user.create({
+    data: {
+      email,
+      name: input.name?.trim() || email.split("@")[0],
+      passwordHash: await bcrypt.hash(input.password, BCRYPT_COST),
+      // The owner hands these credentials over directly, so there is no address
+      // to verify — and `emailVerified` is a hard gate in the credentials
+      // provider (lib/auth/credentials.ts), so without it the account the owner
+      // just made cannot sign in. That is the exact failure this path exists to
+      // avoid.
+      emailVerified: true,
+      // Staff, not a creator signing up: the onboarding tour is not theirs.
+      onboardingCompleted: true,
+    },
+    select: { id: true },
+  });
+
+  const granted = await provisionMarketplaceEditor({
+    actorUserId: input.actorUserId,
+    targetUserId: created.id,
+    source: "ADMIN_DIRECT",
+    globalScope: input.globalScope,
+  });
+  if (!granted.ok) {
+    // The account exists and holds no editor status. Say so plainly rather
+    // than deleting a credential-bearing row out from under a retry.
+    return {
+      ok: false,
+      status: 500,
+      reason: "PROVISION_FAILED",
+      message: `Account created, but granting editor status failed: ${granted.message}`,
+    };
+  }
+
+  return {
+    ok: true,
+    userId: created.id,
+    editorProfileId: granted.editorProfileId,
+    globalScope: granted.globalScope,
+    platformSeatId: granted.platformSeatId,
+  };
 }

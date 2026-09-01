@@ -162,6 +162,10 @@ export default function AdminEditorsTab() {
   // already included in general for Ripple… Don't limit them."* Unticking it is
   // now the deliberate act, not ticking it.
   const [globalScope, setGlobalScope] = useState(true);
+  // Owner-created editor accounts. A password turns "Add editor" from a GRANT
+  // on an existing account into a CREATE — see handleAdd.
+  const [newName, setNewName] = useState("");
+  const [newPassword, setNewPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   /**
@@ -225,22 +229,53 @@ export default function AdminEditorsTab() {
     e.preventDefault();
     const trimmed = email.trim();
     if (!trimmed || submitting) return;
+    /**
+     * ONE FORM, TWO ACTS, AND THE PASSWORD IS WHAT PICKS. Blank password ⇒
+     * `GRANT`: an account already exists and gains editor status. Password
+     * filled ⇒ `CREATE`: Ripple hired this editor directly, so the owner sets
+     * their email and password here instead of making them apply at
+     * /become-editor and wait for their own approval.
+     *
+     * ⛔ The password is sent once and never held anywhere else: not in a
+     * banner, not in the URL, and it is cleared the moment the call returns.
+     */
+    const creating = newPassword.length > 0;
+    if (creating && newPassword.length < 8) {
+      showBanner("Error: Password must be at least 8 characters");
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await fetch("/api/admin/editors", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        // `decision: "GRANT"` — see the route. A body with no decision is a
-        // 400 there on purpose, so nobody mints a seat by forgetting a field.
-        body: JSON.stringify({ email: trimmed, decision: "GRANT", globalScope }),
+        // A body with no decision is a 400 at the route on purpose, so nobody
+        // mints a seat by forgetting a field.
+        body: JSON.stringify(
+          creating
+            ? {
+                email: trimmed,
+                decision: "CREATE",
+                globalScope,
+                password: newPassword,
+                ...(newName.trim() ? { name: newName.trim() } : {}),
+              }
+            : { email: trimmed, decision: "GRANT", globalScope },
+        ),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         showBanner(`Error: ${data.error ?? "Failed to add editor"}`);
         return;
       }
-      showBanner(`${trimmed} is now an editor${globalScope ? " (global)" : ""}`);
+      showBanner(
+        creating
+          ? `Created ${trimmed} and made them an editor${globalScope ? " (global)" : ""}. They can sign in now.`
+          : `${trimmed} is now an editor${globalScope ? " (global)" : ""}`,
+      );
       setEmail("");
+      setNewName("");
+      setNewPassword("");
       setGlobalScope(true);
       await load();
     } catch {
@@ -452,10 +487,16 @@ export default function AdminEditorsTab() {
           Add an editor
         </h2>
         <p className="text-sm text-themed-muted -mt-2">
-          Grants marketplace-editor status to an EXISTING account by email.
+          Leave the password blank to grant marketplace-editor status to an
+          EXISTING account by email. Set a password to CREATE the account here,
+          for an editor Ripple hired directly: they sign in at{" "}
+          <code>/login</code> with that email and password straight away, with
+          no application and no approval to wait for.
+        </p>
+        <p className="text-sm text-themed-muted -mt-2">
           Editors can also apply themselves at <code>/become-editor</code>.
           Those arrive below as <strong>Waiting for approval</strong> and can
-          claim nothing until you approve them. Either way, approval is yours.
+          claim nothing until you approve them.
         </p>
         <form onSubmit={handleAdd} className="flex flex-wrap items-end gap-3">
           <div className="flex-1 min-w-[220px]">
@@ -469,6 +510,35 @@ export default function AdminEditorsTab() {
               onChange={(e) => setEmail(e.target.value)}
               placeholder="editor@example.com"
               required
+              className="h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed"
+            />
+          </div>
+          <div className="flex-1 min-w-[180px]">
+            <label htmlFor="editor-name" className="mb-1 block text-xs font-medium text-themed-muted">
+              Name <span className="font-normal">(new account)</span>
+            </label>
+            <input
+              id="editor-name"
+              type="text"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="Optional"
+              autoComplete="off"
+              className="h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed"
+            />
+          </div>
+          <div className="flex-1 min-w-[180px]">
+            <label htmlFor="editor-password" className="mb-1 block text-xs font-medium text-themed-muted">
+              Password <span className="font-normal">(creates the account)</span>
+            </label>
+            <input
+              id="editor-password"
+              type="password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="Blank = existing account"
+              minLength={8}
+              autoComplete="new-password"
               className="h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed"
             />
           </div>
@@ -488,7 +558,7 @@ export default function AdminEditorsTab() {
             ) : (
               <UserPlus className="h-4 w-4" aria-hidden />
             )}
-            Add editor
+            {newPassword ? "Create editor" : "Add editor"}
           </button>
         </form>
       </Card>

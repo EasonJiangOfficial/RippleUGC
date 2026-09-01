@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
   provisionMarketplaceEditor: vi.fn(),
   revokeMarketplaceEditor: vi.fn(),
   setMarketplaceEditorScope: vi.fn(),
+  createEditorAccount: vi.fn(),
 }));
 
 vi.mock("@/lib/admin-auth", () => ({ requireAdmin: h.requireAdmin }));
@@ -29,6 +30,7 @@ vi.mock("@/lib/editor/provisioning", async (importOriginal) => {
     provisionMarketplaceEditor: h.provisionMarketplaceEditor,
     revokeMarketplaceEditor: h.revokeMarketplaceEditor,
     setMarketplaceEditorScope: h.setMarketplaceEditorScope,
+    createEditorAccount: h.createEditorAccount,
   };
 });
 
@@ -80,6 +82,13 @@ beforeEach(() => {
     globalScope: false,
     created: false,
     platformSeatId: null,
+  });
+  h.createEditorAccount.mockResolvedValue({
+    ok: true,
+    userId: "u-new",
+    editorProfileId: "p-new",
+    globalScope: true,
+    platformSeatId: "seat-new",
   });
 });
 
@@ -262,5 +271,97 @@ describe("the bodies AdminEditorsTab actually sends", () => {
     expect((await DELETE(req("DELETE", { userId: "u" }))).status).toBe(403);
     expect(h.setMarketplaceEditorScope).not.toHaveBeenCalled();
     expect(h.revokeMarketplaceEditor).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * OWNER-CREATED EDITOR ACCOUNTS. The gate is the point: `CREATE` is the only
+ * branch that mints a credential-bearing account, so it takes bare
+ * `requireAdmin()` (full admin only) on top of the `page:editors` guard every
+ * other branch takes.
+ */
+describe("POST decision: CREATE", () => {
+  /** requireAdmin() with NO argument is the full-admin-only shape. */
+  async function scopedAdminOnly() {
+    const { NextResponse } = await import("next/server");
+    h.requireAdmin.mockImplementation(async (grant?: string) =>
+      grant === undefined
+        ? {
+            userId: null,
+            error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
+          }
+        : { userId: "scoped-1", error: null },
+    );
+  }
+
+  it("creates the account and never echoes the password back", async () => {
+    const res = await POST(
+      post({
+        email: "New.Editor@Example.com ",
+        decision: "CREATE",
+        password: "hunter2hunter2",
+        name: "New Editor",
+      }),
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toEqual({
+      ok: true,
+      userId: "u-new",
+      editorProfileId: "p-new",
+      globalScope: true,
+      platformSeatId: "seat-new",
+    });
+    expect(JSON.stringify(body)).not.toContain("hunter2hunter2");
+    expect(h.createEditorAccount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        email: "New.Editor@Example.com",
+        password: "hunter2hunter2",
+        name: "New Editor",
+      }),
+    );
+    // It must NOT go looking for an existing user first: for CREATE, the
+    // absence of that user is the point, not a 404.
+    expect(h.userFindUnique).not.toHaveBeenCalled();
+  });
+
+  it("REFUSES a scoped page:editors admin — minting an account needs full admin", async () => {
+    await scopedAdminOnly();
+    const res = await POST(
+      post({ email: "a@b.com", decision: "CREATE", password: "hunter2hunter2" }),
+    );
+    expect(res.status).toBe(403);
+    expect(h.createEditorAccount).not.toHaveBeenCalled();
+  });
+
+  it("still lets that same scoped admin GRANT — the extra gate is CREATE-only", async () => {
+    await scopedAdminOnly();
+    h.userFindUnique.mockResolvedValue({ id: "u-9" });
+    const res = await POST(post({ email: "a@b.com", decision: "GRANT" }));
+    expect(res.status).toBe(200);
+    expect(h.provisionMarketplaceEditor).toHaveBeenCalled();
+  });
+
+  it("400s a short password, and a CREATE with no password at all", async () => {
+    expect(
+      (await POST(post({ email: "a@b.com", decision: "CREATE", password: "short" })))
+        .status,
+    ).toBe(400);
+    expect((await POST(post({ email: "a@b.com", decision: "CREATE" }))).status).toBe(400);
+    expect(h.createEditorAccount).not.toHaveBeenCalled();
+  });
+
+  it("passes a 409 for an email that already has an account straight through", async () => {
+    h.createEditorAccount.mockResolvedValue({
+      ok: false,
+      status: 409,
+      reason: "EMAIL_TAKEN",
+      message: "That email already has an account.",
+    });
+    const res = await POST(
+      post({ email: "a@b.com", decision: "CREATE", password: "hunter2hunter2" }),
+    );
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toContain("already has an account");
   });
 });
