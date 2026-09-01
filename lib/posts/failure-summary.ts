@@ -164,6 +164,14 @@ export const PROVIDER_BUSY_MESSAGE =
 export const UNCLASSIFIED_FAILURE_MESSAGE =
   "The platform refused this post and did not give a reason we can put in plain words. Press Retry to try again. If it keeps failing, send Ripple the technical details below and we will look into it.";
 
+/**
+ * The provider HAS the post and is still finishing it. Deliberately NOT a
+ * failure sentence: these rows are the deferred-to-reconciliation state, and
+ * "could not post" would flatly contradict them.
+ */
+export const SETTLING_MESSAGE =
+  "The platform has this post and is still finishing it. Ripple checks back automatically, so there is nothing for you to do.";
+
 /** A crashed publish that never reached the platform at all. */
 export const CRASHED_MID_PUBLISH_MESSAGE =
   "This post stopped part way through and never reached the platform. Ripple marked it failed so you can send it again. Press Retry.";
@@ -291,8 +299,22 @@ const TEMPLATES: readonly {
     label: 1,
     rest: 0,
     lead: "neutral",
-    fixed:
-      "The platform has this post and is still finishing it. Ripple checks back automatically, so there is nothing for you to do.",
+    fixed: SETTLING_MESSAGE,
+  },
+  // lib/posting/batch-publish.ts — the batch path's same settling state.
+  {
+    re: /^(?:\[\d+\/\d+\]\s*)?([^\n]{1,120}?) still processing\s*[—-]\s*leaving PUBLISHING for reconciliation cron[\s\S]*$/i,
+    label: 1,
+    rest: 0,
+    lead: "neutral",
+    fixed: SETTLING_MESSAGE,
+  },
+  // worker/index.ts — same state, logged without an account label.
+  {
+    re: /^\[publish\] left PUBLISHING for reconciliation cron[\s\S]*$/i,
+    rest: 0,
+    lead: "neutral",
+    fixed: SETTLING_MESSAGE,
   },
   // lib/posting/publish-recovery.ts — the crashed-worker sweep.
   {

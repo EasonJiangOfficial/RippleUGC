@@ -28,6 +28,7 @@ import {
   PROVIDER_BUSY_MESSAGE,
   UNCLASSIFIED_FAILURE_MESSAGE,
   CRASHED_MID_PUBLISH_MESSAGE,
+  SETTLING_MESSAGE,
 } from "../failure-summary";
 
 /** The exact row the owner was looking at, trimmed only of whitespace. */
@@ -44,6 +45,7 @@ const ALL_COPY = [
   PROVIDER_BUSY_MESSAGE,
   UNCLASSIFIED_FAILURE_MESSAGE,
   CRASHED_MID_PUBLISH_MESSAGE,
+  SETTLING_MESSAGE,
 ];
 
 describe("summarizePostLogMessage — the owner's YouTube quota row", () => {
@@ -248,5 +250,18 @@ describe("untrusted payloads of unbounded length", () => {
     const out = summarizePostLogMessage(row);
     expect(Date.now() - started).toBeLessThan(500);
     expect(out.summary).toContain(YOUTUBE_UPLOAD_QUOTA_MESSAGE);
+  });
+});
+
+describe("the deferred-to-reconciliation rows", () => {
+  it.each([
+    "[2/3] instagram @lucy still processing — leaving PUBLISHING for reconciliation cron | providerPostId=cmabcdefghijklmnopqrstuv",
+    "[publish] left PUBLISHING for reconciliation cron (PFM accepted the post; poll window elapsed) | providerPostId=cmabcdefghijklmnopqrstuv",
+  ])("never reads as a failure and never shows the provider id", (row) => {
+    const out = summarizePostLogMessage(row);
+    expect(out.summary).toContain(SETTLING_MESSAGE);
+    expect(out.summary).not.toMatch(/Could not post/i);
+    expect(out.summary).not.toMatch(/providerPostId|cmabcdefghijklmnopqrstuv/);
+    expect(out.detail).toBe(row);
   });
 });
