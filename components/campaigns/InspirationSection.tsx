@@ -624,14 +624,14 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
               )}
 
               <div className="space-y-2">
-                <p className="text-xs text-themed/50 font-medium uppercase tracking-wider">
-                  Tracked Creators
-                </p>
-                {manualSources.length === 0 ? (
-                  <p className="text-xs text-themed/40">
-                    Add a competitor username above. Your UGC deal-mates appear below.
-                  </p>
-                ) : (
+                {/* ⛔ NOTHING AT ALL WHEN EMPTY (owner, 2026-08-31: *"remove
+                    this subtext on the inspiration card"*). The removed line
+                    WAS the empty state, so deleting only the sentence would
+                    have left a "Tracked Creators" heading standing over blank
+                    space - a section that reads as broken rather than as one
+                    simply not in use yet. The heading returns with the first
+                    tracked creator. */}
+                {manualSources.length === 0 ? null : (
                   <div className="flex flex-wrap gap-2">
                     {visibleManual.map((source) =>
                       renderSourceChip(source, {
