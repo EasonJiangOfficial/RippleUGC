@@ -142,6 +142,27 @@ export interface ClipRetentionSweepResult {
   kept: number;
   /** Deletions that threw (the row is NOT stamped; the next tick retries). */
   failed: number;
+  /** Bytes freed (or, in a dry run, that WOULD be freed). */
+  bytes: number;
+  /** `postBlocksClipDeletion` reason -> how many candidates it kept. */
+  keptReasons: Record<string, number>;
+}
+
+/**
+ * ⚠️ DRY RUN IS THE DEFAULT EVERYWHERE A HUMAN CAN INVOKE THIS.
+ *
+ * There is no separate dev bucket: `S3_BUCKET_NAME` is production from every
+ * checkout. `worker/clip-retention-dry-run.ts` therefore refuses to delete
+ * unless it is passed `--delete` explicitly. The CRON tick is the one caller
+ * that passes `dryRun: false`, and it does so by name.
+ */
+export interface SweepOptions {
+  /** When true, nothing is deleted and nothing is stamped; counts still add up. */
+  dryRun?: boolean;
+}
+
+function tally(reasons: Record<string, number>, reason: string): void {
+  reasons[reason] = (reasons[reason] ?? 0) + 1;
 }
 
 const POST_SELECT = {
@@ -164,6 +185,7 @@ function toRow(p: {
 
 export async function runClipRetentionSweep(
   now: Date = new Date(),
+  { dryRun = false }: SweepOptions = {},
 ): Promise<ClipRetentionSweepResult> {
   // Coarse SQL filter only — "never swept, and at least one published post
   // uses it". The real decision is `postBlocksClipDeletion` below, so the
@@ -176,6 +198,7 @@ export async function runClipRetentionSweep(
     select: {
       id: true,
       storagePath: true,
+      sizeBytes: true,
       scheduledPosts: { select: POST_SELECT },
       deliveredForPosts: { select: POST_SELECT },
     },
@@ -188,6 +211,8 @@ export async function runClipRetentionSweep(
     deleted: 0,
     kept: 0,
     failed: 0,
+    bytes: 0,
+    keptReasons: {},
   };
 
   for (const video of candidates) {
@@ -199,6 +224,13 @@ export async function runClipRetentionSweep(
       .find((r) => r !== null);
     if (blocker) {
       result.kept += 1;
+      tally(result.keptReasons, blocker);
+      continue;
+    }
+
+    if (dryRun) {
+      result.deleted += 1;
+      result.bytes += Number(video.sizeBytes);
       continue;
     }
 
@@ -220,7 +252,10 @@ export async function runClipRetentionSweep(
       where: { id: video.id, clipsDeletedAt: null },
       data: { clipsDeletedAt: now },
     });
-    if (stamped.count > 0) result.deleted += 1;
+    if (stamped.count > 0) {
+      result.deleted += 1;
+      result.bytes += Number(video.sizeBytes);
+    }
   }
 
   return result;
@@ -240,4 +275,227 @@ function isMissingObject(err: unknown): boolean {
     e.Code === "NoSuchKey" ||
     e.$metadata?.httpStatusCode === 404
   );
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+ * PART TWO — THE RAW CLIPS (`EditRequestAsset.storagePath`)
+ *
+ * The half above deletes ONE file per post: the finished cut that was actually
+ * published. This half deletes the pile that made it — every clip, image and
+ * audio bed the creator uploaded and handed to an editor. There are many per
+ * job and they are unedited, so this is the bigger saving of the two.
+ *
+ * ── THE LINK THE FIRST HALF COULD NOT FIND ────────────────────────────────
+ * `EditRequest.scheduledPostId` is NULLABLE and is set ONLY when the New-video
+ * composer's Plan path raised the request. The common /editing flow leaves it
+ * NULL forever, so "was this posted?" is genuinely unanswerable through that
+ * column — which is exactly why the first half deferred this.
+ *
+ * The real link runs through the DELIVERED CUT, and it already exists in this
+ * codebase — `lib/editor/request-performance.ts` and
+ * `addDeliveredEditToPlanner` both walk it:
+ *
+ *     EditRequest.deliveredAssetPath  ──@unique──▶  Video.storagePath
+ *     Video ──▶ ScheduledPost.videoId (scheduledPosts)
+ *           └─▶ ScheduledPost.editedVideoId (deliveredForPosts)
+ *     ScheduledPost ──▶ PostTarget.status/publishedAt  ── "is it posted?"
+ *
+ * So the raw clips inherit the finished cut's publish state, and the ENTIRE
+ * "what counts as posted" question — both rails, the grace period, the
+ * SHEET_WRITTEN refusal — is answered by the SAME `postBlocksClipDeletion`
+ * predicate above. No second definition of "posted", no second grace constant.
+ *
+ * `EditRequest.scheduledPost` (the composer planner row) is unioned in on top,
+ * so a composer-raised job is judged by its planner row as well as by whatever
+ * the cut ended up on. More posts can only ever mean more blockers.
+ *
+ * ── WHAT HAS NO LINK, AND IS THEREFORE NEVER TOUCHED ──────────────────────
+ * A request that is not DELIVERED (AVAILABLE, CLAIMED, CANCELLED), a DELIVERED
+ * request whose cut never became a `Video`, and a cut whose `Video` no post
+ * ever used: all of these have NO traceable path to a publish, so they are
+ * kept, forever, by design. Raw footage is the creator's only copy — an honest
+ * partial that frees most of the bytes beats a complete one that eats
+ * somebody's work.
+ *
+ * ── THE REVISION WINDOW, WHICH IS THE DANGEROUS ONE ───────────────────────
+ * A revision needs the ORIGINAL clips, not the cut, so getting this wrong is
+ * the case most likely to destroy real work. Two facts, both verified against
+ * `requestEditRevision` (lib/editor/requests.ts):
+ *
+ *   1. It refuses unless `status = DELIVERED`. A round already in flight has
+ *      flipped the request back to CLAIMED, so `status !== "DELIVERED"` below
+ *      blocks every open round — including the second, third and nth.
+ *   2. There is NO time bound and NO round cap on it. A DELIVERED request can
+ *      be sent back for a remake at any point, forever.
+ *
+ * (2) means the window cannot be closed by the edit-request lifecycle alone —
+ * nothing ever closes it. The only thing that does is the post going LIVE and
+ * staying live: once the cut is published and `CLIP_RETENTION_GRACE_DAYS` have
+ * passed, the creator has posted the thing and moved on. That is the exact
+ * scenario the grace constant was written for ("a creator asking an editor for
+ * one more pass off the posted cut"), so it is reused rather than re-invented.
+ * A remake asked for after that gets the posted cut as its source, not the raw
+ * clips — the same trade the first half already made for `Video.storagePath`.
+ *
+ * ── STILL NOT COVERED (a real follow-up, not a silent gap) ────────────────
+ * `EditRequestRevision.supersededAssetPath` — a REJECTED cut's object — and a
+ * superseded `Video` that no post references any more are both untouched. The
+ * first half's candidate query requires `scheduledPosts: { some: PUBLISHED }`,
+ * and a superseded video is unhooked from its post by `requestEditRevision`,
+ * so it can never become a candidate. Deleting an orphan is a different
+ * predicate ("nothing references this") from this one ("everything that
+ * references this is done"), and it gets its own sweep.
+ * ══════════════════════════════════════════════════════════════════════════ */
+
+/** The only edit-request state in which a delivered cut exists and is settled. */
+const EDIT_REQUEST_DELIVERED = "DELIVERED";
+
+export interface EditAssetRetentionRow {
+  status: string;
+  deliveredAssetPath: string | null;
+  /** The composer planner row plus every post carrying the delivered cut. */
+  posts: RetentionPostRow[];
+}
+
+/**
+ * Returns a REASON the raw clips must be kept, or `null` when the job is done
+ * with them. Pure, so every branch below is unit-testable without a publish.
+ */
+export function editRequestBlocksAssetDeletion(
+  request: EditAssetRetentionRow,
+  now: Date,
+): string | null {
+  // A revision round in flight is CLAIMED, not DELIVERED — see the docblock.
+  // AVAILABLE/CLAIMED/CANCELLED all land here and all keep the clips.
+  if (request.status !== EDIT_REQUEST_DELIVERED) {
+    return `request=${request.status}`;
+  }
+  // Delivered with nothing stored: there is no cut to trace, so no link.
+  if (!request.deliveredAssetPath) return "no-delivered-cut";
+  // The delivered cut never became a Video, or no post ever used it.
+  if (request.posts.length === 0) return "no-linked-post";
+
+  // Every post carrying the cut must be genuinely published, on either rail,
+  // past the same grace. One blocker keeps the whole bundle.
+  return (
+    request.posts.map((p) => postBlocksClipDeletion(p, now)).find((r) => r !== null) ??
+    null
+  );
+}
+
+export interface EditAssetRetentionSweepResult extends ClipRetentionSweepResult {
+  /** Edit requests examined this tick (`scanned` counts ASSET rows). */
+  requestsScanned: number;
+}
+
+export async function runEditAssetRetentionSweep(
+  now: Date = new Date(),
+  { dryRun = false }: SweepOptions = {},
+): Promise<EditAssetRetentionSweepResult> {
+  // Coarse SQL filter only — "delivered, and still has un-swept assets". The
+  // real decision is `editRequestBlocksAssetDeletion`.
+  const requests = await prisma.editRequest.findMany({
+    where: {
+      status: EDIT_REQUEST_DELIVERED,
+      deliveredAssetPath: { not: null },
+      assets: { some: { clipsDeletedAt: null } },
+    },
+    select: {
+      id: true,
+      status: true,
+      deliveredAssetPath: true,
+      scheduledPost: { select: POST_SELECT },
+      assets: {
+        where: { clipsDeletedAt: null },
+        select: { id: true, storagePath: true, sizeBytes: true },
+      },
+    },
+    orderBy: { deliveredAt: "asc" },
+    take: MAX_PER_TICK,
+  });
+
+  const result: EditAssetRetentionSweepResult = {
+    requestsScanned: requests.length,
+    scanned: 0,
+    deleted: 0,
+    kept: 0,
+    failed: 0,
+    bytes: 0,
+    keptReasons: {},
+  };
+  if (requests.length === 0) return result;
+
+  // ONE join for the whole page: delivered path -> Video -> its posts. Doing
+  // this per request would be MAX_PER_TICK round trips inside a cron tick.
+  const paths = requests
+    .map((r) => r.deliveredAssetPath)
+    .filter((p): p is string => typeof p === "string" && p.length > 0);
+  const videos = await prisma.video.findMany({
+    where: { storagePath: { in: paths } },
+    select: {
+      storagePath: true,
+      scheduledPosts: { select: POST_SELECT },
+      deliveredForPosts: { select: POST_SELECT },
+    },
+  });
+  const postsByPath = new Map<string, RetentionPostRow[]>(
+    videos.map((v) => [
+      v.storagePath,
+      [...v.scheduledPosts, ...v.deliveredForPosts].map(toRow),
+    ]),
+  );
+
+  for (const request of requests) {
+    result.scanned += request.assets.length;
+    const posts = [
+      ...(request.scheduledPost ? [toRow(request.scheduledPost)] : []),
+      ...(request.deliveredAssetPath
+        ? (postsByPath.get(request.deliveredAssetPath) ?? [])
+        : []),
+    ];
+    const blocker = editRequestBlocksAssetDeletion(
+      {
+        status: request.status,
+        deliveredAssetPath: request.deliveredAssetPath,
+        posts,
+      },
+      now,
+    );
+    if (blocker) {
+      result.kept += request.assets.length;
+      for (let i = 0; i < request.assets.length; i += 1) {
+        tally(result.keptReasons, blocker);
+      }
+      continue;
+    }
+
+    for (const asset of request.assets) {
+      if (dryRun) {
+        result.deleted += 1;
+        result.bytes += asset.sizeBytes;
+        continue;
+      }
+      try {
+        // A DeleteObject on a key that is already gone is a 204, and a 404 from
+        // any other shape is treated as success too — a re-run must not fail.
+        await deleteStorageObject(asset.storagePath);
+      } catch (err) {
+        if (!isMissingObject(err)) {
+          result.failed += 1;
+          console.error(`[clip-retention] asset ${asset.id} delete failed:`, err);
+          continue;
+        }
+      }
+      const stamped = await prisma.editRequestAsset.updateMany({
+        where: { id: asset.id, clipsDeletedAt: null },
+        data: { clipsDeletedAt: now },
+      });
+      if (stamped.count > 0) {
+        result.deleted += 1;
+        result.bytes += asset.sizeBytes;
+      }
+    }
+  }
+
+  return result;
 }

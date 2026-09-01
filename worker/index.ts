@@ -3536,10 +3536,19 @@ if (roles.has("housekeeping")) cron.schedule("0 * * * *", () => {
   // 30 min TTL — up to 200 S3 DeleteObject round trips per tick.
   void safeWithCronLock("clip-retention-sweep", 30 * 60 * 1000, async () => {
     try {
-      const { runClipRetentionSweep } = await import("@/worker/clip-retention-sweep");
+      const { runClipRetentionSweep, runEditAssetRetentionSweep } = await import("@/worker/clip-retention-sweep");
       const r = await runClipRetentionSweep();
       console.log(
-        `[cron] clip-retention-sweep: ${r.scanned} scanned, ${r.deleted} deleted, ${r.kept} kept, ${r.failed} failed`,
+        `[cron] clip-retention-sweep: ${r.scanned} scanned, ${r.deleted} deleted, ${r.kept} kept, ${r.failed} failed, ${r.bytes} bytes`,
+      );
+      // Second half, SAME tick and SAME lock deliberately: the raw clips a
+      // creator handed an editor. They inherit the finished cut's publish state
+      // through `EditRequest.deliveredAssetPath -> Video.storagePath`, so they
+      // are judged by the same predicate and the same grace. A second cron
+      // would be a second registration and a second lock for one question.
+      const a = await runEditAssetRetentionSweep();
+      console.log(
+        `[cron] clip-retention-sweep assets: ${a.requestsScanned} requests, ${a.scanned} scanned, ${a.deleted} deleted, ${a.kept} kept, ${a.failed} failed, ${a.bytes} bytes`,
       );
     } catch (err) {
       console.error("[cron] Clip retention sweep error:", err);

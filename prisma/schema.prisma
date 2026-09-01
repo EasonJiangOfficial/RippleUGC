@@ -8073,6 +8073,21 @@ model EditRequestAsset {
   /// claim (the Resources-library rule).
   sizeBytes   Int
 
+  /// When the clip-retention sweep deleted this ingredient's BYTES from S3.
+  ///
+  /// The mirror of `Video.clipsDeletedAt`, for the OTHER half of the owner's
+  /// 2026-08-31 ruling: the finished cut is one file, these raw clips are many
+  /// and large. `worker/clip-retention-sweep.ts` is the only writer, and it
+  /// only writes here once the request's DELIVERED cut is itself published
+  /// past `CLIP_RETENTION_GRACE_DAYS` on every post that carries it.
+  ///
+  /// The ROW survives — filename, size and content type stay readable, so the
+  /// editor's ingredient list still renders and "where did my file go?" has a
+  /// dated answer. Non-null is also the sweep's idempotency marker: a second
+  /// tick never re-deletes and the scan advances instead of re-reading the
+  /// same page forever.
+  clipsDeletedAt DateTime?
+
   createdAt DateTime @default(now())
 
   request EditRequest @relation(fields: [editRequestId], references: [id], onDelete: Cascade)

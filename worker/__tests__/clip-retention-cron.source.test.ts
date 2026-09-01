@@ -30,4 +30,15 @@ describe("clip-retention sweep is registered behind a cron lock", () => {
     const arg = /safeWithCronLock\(\s*"([^"]+)"\s*,/.exec(code.slice(openIdx));
     expect(arg?.[1]).toBe("clip-retention-sweep");
   });
+
+  it("the raw-clip half runs in the SAME tick under the SAME lock", () => {
+    const calls = code.match(/runEditAssetRetentionSweep\(\)/g) ?? [];
+    expect(calls).toHaveLength(1);
+
+    const idx = code.indexOf("runEditAssetRetentionSweep()");
+    const openIdx = code.slice(0, idx).lastIndexOf("safeWithCronLock(");
+    expect(openIdx).toBeGreaterThan(-1);
+    const arg = /safeWithCronLock\(\s*"([^"]+)"\s*,/.exec(code.slice(openIdx));
+    expect(arg?.[1]).toBe("clip-retention-sweep");
+  });
 });

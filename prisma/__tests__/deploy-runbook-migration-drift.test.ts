@@ -180,7 +180,13 @@ const RUNBOOK_PATH = fileURLToPath(
 // that job and the roadmap's three steps stay live predicates; this column is
 // read in ONE place (GET /api/editor/onboarding), after the build, and decides
 // only whether the page and its nav row are shown.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 131;
+// 131 -> 132 on 2026-08-31: 20260831140000_edit_request_asset_clips_deleted_at
+// adds ONE column, "EditRequestAsset"."clipsDeletedAt" TIMESTAMP(3) — the raw-clip
+// half of the retention sweep (the entry above covered the finished cut only).
+// ADD COLUMN IF NOT EXISTS, nullable, no default and NO BACKFILL: NULL ("the
+// object is still in S3") is correct for every existing row, so it cannot fail on
+// apply and nothing reads the column except worker/clip-retention-sweep.ts.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 132;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
@@ -228,6 +234,7 @@ const EXPECTED_PENDING = [
   "20260829120000_editor_onboarding_dismissed",
   "20260831120000_drive_watch_folder_post_window",
   "20260831130000_video_clips_deleted_at",
+  "20260831140000_edit_request_asset_clips_deleted_at",
 ];
 
 function migrationDirs(): string[] {
