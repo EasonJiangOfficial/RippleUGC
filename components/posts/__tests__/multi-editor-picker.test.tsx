@@ -210,6 +210,16 @@ describe("no editor — the whole surface is gone", () => {
  * editors. They did: the heading and the toggle read the server's default
  * while the button read the creator's pick, so the slide-out said "Hand the
  * footage to Priya Raman" directly above a picker set to Sam Okafor.
+ *
+ * ⚠️ 2026-08-31 — THE HEADING HINT IS GONE, AND THAT IS THE POINT OF THE
+ * INVERTED ASSERTION BELOW. Owner, screenshotting the "Raw clips for your
+ * editor" card: *"remove the subtext"*. `rawClipsAreaHint()` was deleted with
+ * it, so the sentence that used to carry the contradiction cannot carry one
+ * again. The invariant this describe block exists for is UNCHANGED and still
+ * checked on the two surfaces that survive (the toggle and the button); what
+ * is added is a guard that the removed sentence stays removed, because a
+ * "helpful" hint growing back here is exactly how the mismatch shipped the
+ * first time.
  */
 describe("no surface names one editor while another is selected", () => {
   it("with several editors the heading and toggle stay generic", async () => {
@@ -227,9 +237,10 @@ describe("no surface names one editor while another is selected", () => {
       </RawClipsArea>,
     );
     expect(await screen.findByTestId("clips-dropzone")).toBeTruthy();
-    expect(
-      await screen.findByText(/Hand the footage to your editor/),
-    ).toBeTruthy();
+    // ⛔ REMOVED COPY, ASSERTED ABSENT (2026-08-31). No hint sentence under
+    // the heading, generic or named.
+    expect(screen.queryByText(/Hand the footage to/)).toBeNull();
+    expect(screen.queryByText(/Not cut yet/)).toBeNull();
     expect(await screen.findByText("Send these to my editor")).toBeTruthy();
     // The choice, and the button, DO name someone. Awaited, not read straight
     // after the heading: the area and the control each fetch access for
@@ -250,8 +261,10 @@ describe("no surface names one editor while another is selected", () => {
         />
       </RawClipsArea>,
     );
-    expect(await screen.findByText(/Hand the footage to Sam/)).toBeTruthy();
+    // The toggle names them; the deleted heading hint does not name anyone,
+    // because it no longer exists (2026-08-31, owner: "remove the subtext").
     expect(await screen.findByText("Send these to Sam")).toBeTruthy();
+    expect(screen.queryByText(/Hand the footage to/)).toBeNull();
     expect(await screen.findByText("Send clips to Sam")).toBeTruthy();
   });
 });

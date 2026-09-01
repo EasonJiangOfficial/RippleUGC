@@ -208,10 +208,19 @@ const wantCampaign = {
   // a self-attested booking — leaving this null keeps the *other* branch of
   // `resolvePartnerCallState` honestly untested rather than faked.
   partnerCallBookedAt: null,
+  // ⛔ NO DESCRIPTION. Owner, 2026-08-31, screenshotting the deal card:
+  // *"remove the subtext"*. That subtext was never a component string, it was
+  // THIS seeded value reaching the UI, which also means a seeded description
+  // is subject to `__tests__/copy/no-emdash-ui.test.ts` (the old value,
+  // "Seeded boosted deal <em dash> the one the MAX trial includes.", carried
+  // one). It lives in `wantCampaign` and not just in the create branch so a
+  // re-run REPAIRS the campaign the owner is already testing against, instead
+  // of only helping a fresh seed.
+  description: "",
 };
 const foundCampaign = await prisma.campaign.findFirst({
   where: { userId: user.id, name: CAMPAIGN_NAME },
-  select: { id: true, fulfilment: true, archivedAt: true },
+  select: { id: true, fulfilment: true, archivedAt: true, description: true },
 });
 let campaignId: string;
 if (!foundCampaign) {
@@ -220,7 +229,6 @@ if (!foundCampaign) {
       data: {
         userId: user.id,
         name: CAMPAIGN_NAME,
-        description: "Seeded boosted deal — the one the MAX trial includes.",
         ...wantCampaign,
       },
       select: { id: true },
@@ -229,7 +237,11 @@ if (!foundCampaign) {
   wrote.push("campaign");
 } else {
   campaignId = foundCampaign.id;
-  if (foundCampaign.fulfilment !== "BOOSTED" || foundCampaign.archivedAt !== null) {
+  if (
+    foundCampaign.fulfilment !== "BOOSTED" ||
+    foundCampaign.archivedAt !== null ||
+    (foundCampaign.description ?? "") !== ""
+  ) {
     await prisma.campaign.update({ where: { id: campaignId }, data: wantCampaign });
     wrote.push("campaign(fix)");
   }
