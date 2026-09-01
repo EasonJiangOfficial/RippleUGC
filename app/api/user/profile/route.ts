@@ -13,6 +13,7 @@ import {
 } from "@/lib/plan";
 import {
   isProTierFeatureEligible,
+  isResearchAgentEligible,
   isSoftwareFeatureEligible,
 } from "@/lib/plan-entitlement";
 import { V1_MIGRATION_NOTICE_SELECT } from "@/lib/plan/v1-migration-notice";
@@ -361,21 +362,32 @@ export async function GET() {
      */
     effectivePlan: effectivePlan(user as EffectivePlanUser),
     /**
-     * May this account use the marketed PRO/MAX FEATURE set? EXCLUDES a
-     * trial-funded account, exactly as `GET /api/user/plan` does — same
-     * predicate, one import, so the two endpoints cannot drift.
+     * May this account use the marketed PRO/MAX FEATURE set? Same predicate as
+     * `GET /api/user/plan`, one import, so the two endpoints cannot drift.
+     * A trial resolves to MAX and passes (owner, 2026-08-31: *"Trial gets max
+     * feature set"* — see lib/plan-entitlement.ts).
      */
     proFeaturesAvailable: isProTierFeatureEligible(user as EffectivePlanUser),
     /**
      * May this account use the SOFTWARE feature set (inspiration library +
-     * scraper, research agent, AI Video Feedback, Drive batch import,
-     * Discord/Slack auto-feedback, daily view refreshes)? Every SOLD tier
-     * including LITE — owner, 2026-08-15 — and still NOT a trial-funded
-     * account. Mirrors the field of the same name on `GET /api/user/plan`.
+     * scraper, AI Video Feedback, Drive batch import, Discord/Slack
+     * auto-feedback, daily view refreshes)? Every SOLD tier including LITE —
+     * owner, 2026-08-15 — plus an active trial. Mirrors the field of the same
+     * name on `GET /api/user/plan`.
+     *
+     * ⚠️ The RESEARCH AGENT is no longer in this set's marketed list: it stops
+     * at MAX (owner, 2026-08-31) and has its own field below.
      */
     softwareFeaturesAvailable: isSoftwareFeatureEligible(
       user as EffectivePlanUser,
     ),
+    /**
+     * May this account use the Ripple RESEARCH agent (`POST
+     * /api/inspiration/ask`)? MAX / ADMIN / active trial. PRO and LITE get the
+     * inspiration library plus the corner help bot instead. Mirrors the field
+     * of the same name on `GET /api/user/plan`.
+     */
+    researchAgentAvailable: isResearchAgentEligible(user as EffectivePlanUser),
     /**
      * Is there a Stripe customer to open a portal for? `POST
      * /api/stripe/portal` 404s ("No billing account found") without one, so a

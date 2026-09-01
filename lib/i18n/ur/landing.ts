@@ -568,7 +568,8 @@ export const landing = {
     "آپ روزانہ {count} پوسٹ کریں گے۔ دیکھیں ہر پلان سے آپ کو اصل میں کیا ملتا ہے۔",
 
 
-  "plan.tagline.lite": "ہر فیچر۔ نہ کریڈٹس، نہ بوسٹڈ کمپینز۔",
+  "plan.tagline.lite":
+    "آٹو پوسٹنگ اور مکمل انسپیریشن لائبریری۔ نہ کریڈٹس، نہ بوسٹڈ کمپینز۔",
   "plan.tagline.pro":
     "بوسٹڈ کمپینز، ساتھ ہینڈز آن پوسٹنگ اور ایڈیٹنگ کے لیے کریڈٹس۔",
   "plan.tagline.max":
@@ -580,7 +581,6 @@ export const landing = {
   "plan.included.lite.3": "روزانہ {refreshes} ویو ریفریش",
   "plan.included.lite.4": "Google Drive بیچ امپورٹ",
   "plan.included.lite.5": "ویڈیو انسپیریشن اسکریپر",
-  "plan.included.lite.6": "AI ریسرچ ایجنٹ",
 
   "plan.included.pro.0": "روزانہ {posts} API پوسٹس، کریڈٹ کے بغیر",
   "plan.included.pro.1": "لامحدود UGC ڈیلز",
@@ -590,14 +590,13 @@ export const landing = {
   "plan.included.pro.4": "{boosted} بوسٹڈ کمپین شامل",
   "plan.included.pro.5": "Google Drive بیچ امپورٹ",
   "plan.included.pro.6": "ویڈیو انسپیریشن اسکریپر",
-  "plan.included.pro.7": "AI ریسرچ ایجنٹ",
 
   "plan.included.max.0": "روزانہ {posts} API پوسٹس، کریڈٹ کے بغیر",
   "plan.included.max.1": "لامحدود UGC ڈیلز",
   "plan.included.max.2": "روزانہ {refreshes} ویو ریفریشز",
   "plan.included.max.3":
     "پریمیم پوسٹنگ اور ایڈیٹنگ کے لیے ہر ماہ {credits} کریڈٹس",
-  "plan.included.max.4": "{boosted} بوسٹڈ کمپینز شامل",
+  "plan.included.max.4": "لا محدود بوسٹڈ کمپینز شامل",
   "plan.included.max.5": "Google Drive بیچ امپورٹ",
   "plan.included.max.6": "ویڈیو انسپیریشن اسکریپر",
   "plan.included.max.7": "AI ریسرچ ایجنٹ",

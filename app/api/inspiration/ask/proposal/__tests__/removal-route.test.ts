@@ -18,14 +18,14 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextResponse } from "next/server";
 
 const {
-  requireSoftwareFeatureUserMock,
+  requireResearchAgentUserMock,
   remainingPostsTodayMock,
   readAskProposalMock,
   listRemovableRowsMock,
   guardAdminImpersonationMock,
   evaluateBatchPlanSpy,
 } = vi.hoisted(() => ({
-  requireSoftwareFeatureUserMock: vi.fn(),
+  requireResearchAgentUserMock: vi.fn(),
   remainingPostsTodayMock: vi.fn(),
   readAskProposalMock: vi.fn(),
   listRemovableRowsMock: vi.fn(),
@@ -34,10 +34,10 @@ const {
 }));
 
 vi.mock("@/lib/plan", () => ({
-  // ⛔ NOT `requireMaxUser` — that guard is a tombstone (lib/plan.ts) and the
+  // ⛔ NOT the tombstoned Max-tier guard (lib/plan.ts) — the
   // research agent is a LITE feature. Pinned by
   // lib/__tests__/plan-pro-max-feature-parity.test.ts.
-  requireSoftwareFeatureUser: requireSoftwareFeatureUserMock,
+  requireResearchAgentUser: requireResearchAgentUserMock,
   remainingPostsToday: remainingPostsTodayMock,
   // Identity: these cases feed `evaluateBatchPlan` the remaining-count directly,
   // which is what `remainingPostsTodayMock` already returns.
@@ -97,7 +97,7 @@ function stillRemovable(postIds: string[]) {
 }
 
 beforeEach(() => {
-  requireSoftwareFeatureUserMock.mockReset().mockResolvedValue({ userId: "u1", error: null });
+  requireResearchAgentUserMock.mockReset().mockResolvedValue({ userId: "u1", error: null });
   remainingPostsTodayMock.mockReset().mockResolvedValue(null);
   readAskProposalMock.mockReset();
   listRemovableRowsMock.mockReset().mockResolvedValue([]);
@@ -174,7 +174,7 @@ describe("a live removal proposal", () => {
 
 describe("the gate, re-asked at read time", () => {
   it("a lapsed paid plan 403s before the store is touched", async () => {
-    requireSoftwareFeatureUserMock.mockResolvedValue({
+    requireResearchAgentUserMock.mockResolvedValue({
       userId: null,
       error: NextResponse.json({ error: "Paid plan required" }, { status: 403 }),
     });

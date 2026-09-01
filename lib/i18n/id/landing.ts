@@ -590,7 +590,8 @@ export const landing = {
     "Kamu akan memposting {count} per hari. Ini yang sebenarnya kamu dapat di tiap paket.",
 
 
-  "plan.tagline.lite": "Semua fitur. Tanpa kredit, tanpa kampanye boosted.",
+  "plan.tagline.lite":
+    "Posting otomatis dan pustaka inspirasi lengkap. Tanpa kredit, tanpa kampanye boosted.",
   "plan.tagline.pro":
     "Kampanye boosted, plus kredit untuk posting dan editing yang dikerjakan tim.",
   "plan.tagline.max":
@@ -603,7 +604,6 @@ export const landing = {
   "plan.included.lite.3": "{refreshes} pembaruan views per hari",
   "plan.included.lite.4": "Impor massal dari Google Drive",
   "plan.included.lite.5": "Scraper inspirasi video",
-  "plan.included.lite.6": "Agen riset AI",
 
   "plan.included.pro.0": "{posts} posting lewat API per hari, tanpa kredit",
   "plan.included.pro.1": "Kerja sama UGC tanpa batas",
@@ -613,14 +613,13 @@ export const landing = {
   "plan.included.pro.4": "{boosted} kampanye boosted termasuk",
   "plan.included.pro.5": "Impor massal dari Google Drive",
   "plan.included.pro.6": "Scraper inspirasi video",
-  "plan.included.pro.7": "Agen riset AI",
 
   "plan.included.max.0": "{posts} posting lewat API per hari, tanpa kredit",
   "plan.included.max.1": "Kerja sama UGC tanpa batas",
   "plan.included.max.2": "{refreshes} pembaruan views per hari",
   "plan.included.max.3":
     "{credits} kredit sebulan untuk posting & editing premium",
-  "plan.included.max.4": "{boosted} kampanye boosted termasuk",
+  "plan.included.max.4": "Kampanye boosted tanpa batas termasuk",
   "plan.included.max.5": "Impor massal dari Google Drive",
   "plan.included.max.6": "Scraper inspirasi video",
   "plan.included.max.7": "Agen riset AI",

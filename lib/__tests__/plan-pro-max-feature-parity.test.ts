@@ -269,21 +269,28 @@ describe("MAX-only predicates are called from the registry and NOWHERE else", ()
     expect(feedbackSetup).toContain("isSoftwareFeatureEligible(");
   });
 
-  it("both Ask routes call the software guard, and neither still calls requireMaxUser", () => {
+  it("both Ask routes call the RESEARCH-AGENT guard, and neither resurrects requireMaxUser", () => {
     // Their own suites MOCK the gate, so only a source-level check can pin
     // WHICH gate the route reaches for.
     //
-    // ⚠️ 2026-08-15 — `requireSoftwareFeatureUser()`, was `requireProUser()`.
-    // The research agent is a LITE feature now. `requireMaxUser` is still
-    // asserted absent, which is the assertion that has never been allowed to
-    // regress.
+    // ⚠️ 2026-08-31 — `requireResearchAgentUser()`, was
+    // `requireSoftwareFeatureUser()` (which was `requireProUser()` before
+    // that). Owner, verbatim: *"Allow the new pro plan to have the inspiration
+    // page but don't allow them to have the ripple agent"*. So the agent is
+    // MAX / ADMIN / trial, while every OTHER /api/inspiration/* route stays on
+    // the software guard — the corpus is not what narrowed.
+    //
+    // ⛔ `requireMaxUser` is STILL asserted absent, and that is the assertion
+    // that has never been allowed to regress. A new MAX-only rule gets its own
+    // named guard over its own named set (`RESEARCH_AGENT_PLANS`); it does not
+    // revive a tombstone because the two happen to hold the same two strings.
     for (const file of [
       "app/api/inspiration/ask/route.ts",
       "app/api/inspiration/ask/[id]/route.ts",
     ]) {
       const code = CODE_BY_FILE.get(file);
       expect(code, `${file} not scanned`).toBeDefined();
-      expect(code).toContain("requireSoftwareFeatureUser()");
+      expect(code).toContain("requireResearchAgentUser()");
       expect(code).not.toContain("requireMaxUser");
     }
   });
@@ -420,8 +427,22 @@ describe("the pricing table does not advertise a difference that no longer exist
    * Only BOOLEAN rows. A string row is a quota ("10 / day"), and quotas still
    * differ on purpose — see section 6.
    */
+  /**
+   * ⚠️ ONE ROW IS EXEMPT SINCE 2026-08-31, BY NAME AND BY OWNER DIRECTION.
+   * *"Allow the new pro plan to have the inspiration page but don't allow them
+   * to have the ripple agent"*. The Research agent is now the single feature
+   * where PRO and MAX legitimately differ, and it is pinned SEPARATELY (see
+   * "the research agent is marketed as MAX-only" below) rather than exempted
+   * silently — an exemption with no replacement assertion is how a table stops
+   * being checked. The list is a literal, so a SECOND divergence still fails
+   * here and needs its own owner ruling.
+   */
+  const PRO_MAX_DIVERGENT_ROWS: readonly string[] = ["Research agent"];
   const booleanRows = PLAN_FEATURES.filter(
-    (row) => typeof row.pro === "boolean" && typeof row.max === "boolean",
+    (row) =>
+      typeof row.pro === "boolean" &&
+      typeof row.max === "boolean" &&
+      !PRO_MAX_DIVERGENT_ROWS.includes(row.name),
   );
 
   it("has boolean feature rows to check (precondition)", () => {
@@ -442,12 +463,20 @@ describe("the pricing table does not advertise a difference that no longer exist
     //
     // Now MAX-only rows are permitted again, because the ladder that made PRO
     // and MAX cost the same is gone (see this file's header). What replaces the
-    // blanket ban is the narrower, checkable rule: a MAX-only row must be an
-    // ADDITION — `lite`/`pro` false because the capability never existed for
-    // them — and must correspond to a registry entry in lib/plan/max-benefits.ts
-    // that names its enforcement point. A row that gives MAX something PRO used
-    // to have would show up here as `pro` flipping from a truthy value to
-    // false, which is what the assertion below catches.
+    // blanket ban is the checkable rule that survives: a MAX-only row must
+    // correspond to a registry entry in lib/plan/max-benefits.ts that names its
+    // enforcement point.
+    //
+    // ⚠️ THE "MUST BE AN ADDITION" HALF IS RETIRED (2026-08-31). It read: a
+    // MAX-only row must be an ADDITION, `lite`/`pro` false because the
+    // capability never existed for them, and a row that gives MAX something
+    // PRO used to have is forbidden. The owner then took one: *"Allow the new
+    // pro plan to have the inspiration page but don't allow them to have the
+    // ripple agent"*. The Research agent row is exactly the forbidden shape,
+    // by direction. What is NOT retired is the registry requirement below —
+    // a MAX-only claim still needs a server-side enforcement point recorded
+    // beside it, and that is what makes this a downgrade we can point at
+    // rather than one that quietly happened.
     const maxOnlyRows = PLAN_FEATURES.filter(
       (r) => r.max !== false && r.pro === false && r.lite === false,
     );
@@ -528,14 +557,44 @@ describe("the pricing table does not advertise a difference that no longer exist
     expect(PLAN_LANDING_INCLUDED.lite.length).toBeGreaterThanOrEqual(4);
   });
 
-  it("no marketed surface still calls the research agent Max-only", () => {
-    const claims = [
-      ...PLAN_LANDING_INCLUDED.pro,
-      ...PLAN_LANDING_INCLUDED.max,
-    ].join(" | ");
-    expect(claims).toContain("AI research agent");
+  // ── INVERTED 2026-08-31 ─────────────────────────────────────────────────
+  // WAS "no marketed surface still calls the research agent Max-only", which
+  // asserted `PLAN_LANDING_INCLUDED.pro` contains "AI research agent" and that
+  // the comparison row is `pro: true`. That test WAS the ratchet holding the
+  // 2026-08 "Pro and Max get the same features" ruling in place.
+  //
+  // Owner, 2026-08-31, verbatim: *"Allow the new pro plan to have the
+  // inspiration page but don't allow them to have the ripple agent"*, and for
+  // what PRO gets instead: *"they should just do it on the support page and
+  // also have the help or help support bot in the corner"*.
+  //
+  // So the research agent is the one place PRO and MAX now differ, and this is
+  // the assertion that keeps the COPY honest about it in both directions.
+  it("the research agent is marketed as MAX-only, and PRO's card no longer claims it", () => {
+    const proClaims = PLAN_LANDING_INCLUDED.pro.join(" | ").toLowerCase();
+    const maxClaims = PLAN_LANDING_INCLUDED.max.join(" | ").toLowerCase();
+    expect(proClaims).not.toContain("research agent");
+    expect(maxClaims).toContain("research agent");
+
     const researchRow = PLAN_FEATURES.find((r) => r.name === "Research agent");
-    expect(researchRow!.pro).toBe(true);
+    expect(researchRow).toBeDefined();
+    expect(researchRow!.lite).toBe(false);
+    expect(researchRow!.pro).toBe(false);
+    expect(researchRow!.max).toBe(true);
+  });
+
+  it("but PRO and LITE keep the inspiration LIBRARY — the corpus is not what narrowed", () => {
+    // The failure this guards against is over-correcting ruling 2 into "Pro
+    // loses inspiration". The owner said the opposite in the same sentence.
+    for (const name of ["Video inspiration scraper", "Google Drive batch auto-import"]) {
+      const row = PLAN_FEATURES.find((r) => r.name === name);
+      expect(row, name).toBeDefined();
+      expect(row!.lite, name).toBe(true);
+      expect(row!.pro, name).toBe(true);
+      expect(row!.max, name).toBe(true);
+    }
+    const liteClaims = PLAN_LANDING_INCLUDED.lite.join(" | ").toLowerCase();
+    expect(liteClaims).toContain("inspiration");
   });
 });
 

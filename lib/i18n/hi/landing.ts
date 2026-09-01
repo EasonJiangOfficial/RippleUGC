@@ -611,7 +611,8 @@ export const landing = {
 
 
   // ── The shared pricing prose ────────────────────────────────────────────
-  "plan.tagline.lite": "हर फ़ीचर. न क्रेडिट, न बूस्टेड कैंपेन.",
+  "plan.tagline.lite":
+    "ऑटो-पोस्टिंग और पूरी इंस्पिरेशन लाइब्रेरी. न क्रेडिट, न बूस्टेड कैंपेन.",
   "plan.tagline.pro":
     "बूस्टेड कैंपेन, साथ में हाथों-हाथ पोस्टिंग और एडिटिंग के लिए क्रेडिट.",
   "plan.tagline.max":
@@ -624,7 +625,6 @@ export const landing = {
   "plan.included.lite.3": "हर दिन {refreshes} व्यू रिफ़्रेश",
   "plan.included.lite.4": "Google Drive से बैच इम्पोर्ट",
   "plan.included.lite.5": "वीडियो इंस्पिरेशन स्क्रैपर",
-  "plan.included.lite.6": "AI रिसर्च एजेंट",
 
   "plan.included.pro.0": "हर दिन {posts} API पोस्ट, बिना क्रेडिट के",
   "plan.included.pro.1": "बेहिसाब UGC डील",
@@ -634,14 +634,13 @@ export const landing = {
   "plan.included.pro.4": "{boosted} बूस्टेड कैंपेन शामिल",
   "plan.included.pro.5": "Google Drive से बैच इम्पोर्ट",
   "plan.included.pro.6": "वीडियो इंस्पिरेशन स्क्रैपर",
-  "plan.included.pro.7": "AI रिसर्च एजेंट",
 
   "plan.included.max.0": "हर दिन {posts} API पोस्ट, बिना क्रेडिट के",
   "plan.included.max.1": "बेहिसाब UGC डील",
   "plan.included.max.2": "हर दिन {refreshes} व्यू रिफ़्रेश",
   "plan.included.max.3":
     "प्रीमियम पोस्टिंग और एडिटिंग के लिए हर महीने {credits} क्रेडिट",
-  "plan.included.max.4": "{boosted} बूस्टेड कैंपेन शामिल",
+  "plan.included.max.4": "अनलिमिटेड बूस्टेड कैंपेन शामिल",
   "plan.included.max.5": "Google Drive से बैच इम्पोर्ट",
   "plan.included.max.6": "वीडियो इंस्पिरेशन स्क्रैपर",
   "plan.included.max.7": "AI रिसर्च एजेंट",

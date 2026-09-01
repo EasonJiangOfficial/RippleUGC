@@ -74,13 +74,35 @@ beforeEach(() => {
 });
 
 describe("the entitlement the client is allowed to render", () => {
-  it("an ACTIVE trial resolves to MAX but is NOT granted the Pro feature set", async () => {
-    // The exact state the badge lied about: the column says MAX because
-    // registration wrote it, and an active trial legitimately resolves to MAX —
-    // yet the trial is 5 videos with auto-posting, not the full feature set.
+  // ── INVERTED 2026-08-31 ─────────────────────────────────────────────────
+  // WAS "an ACTIVE trial resolves to MAX but is NOT granted the Pro feature
+  // set", on the 2026-08-14 ruling that the trial was 5 videos with
+  // auto-posting and not the feature set. Owner, 2026-08-31, verbatim:
+  // *"Trial gets max feature set"* — reported after the Inspiration nav row was
+  // hidden from the owner's own trial account. Inverted, not deleted; the full
+  // supersession is recorded on lib/plan-entitlement.ts.
+  it("an ACTIVE trial resolves to MAX and IS granted the MAX feature set (was: refused)", async () => {
     const body = await get({ trialEndsAt: new Date(Date.now() + 48 * HOUR) });
     expect(body.effectivePlan).toBe("MAX");
-    expect(body.proFeaturesAvailable).toBe(false);
+    expect(body.proFeaturesAvailable).toBe(true);
+    expect(body.softwareFeaturesAvailable).toBe(true);
+    // Including the research agent, which stops at MAX for everyone else
+    // (owner, same day: PRO gets the inspiration page but not the ripple agent).
+    expect(body.researchAgentAvailable).toBe(true);
+  });
+
+  it("a paying PRO subscriber gets the library but NOT the research agent", async () => {
+    // The other half of the 2026-08-31 rulings, pinned on the payload the
+    // client renders from, so the two endpoints cannot drift on it.
+    const body = await get({
+      plan: "PRO",
+      trialEndsAt: null,
+      stripeSubscriptionId: "sub_live_pro",
+      trialDecisionMade: true,
+    });
+    expect(body.effectivePlan).toBe("PRO");
+    expect(body.softwareFeaturesAvailable).toBe(true);
+    expect(body.researchAgentAvailable).toBe(false);
   });
 
   // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was gated purely by a past
@@ -99,6 +121,9 @@ describe("the entitlement the client is allowed to render", () => {
     expect(body.plan).toBe("MAX");
     expect(body.effectivePlan).toBe("FREE");
     expect(body.proFeaturesAvailable).toBe(false);
+    // A SPENT trial keeps nothing — the five-video budget is what the
+    // 2026-08-31 supersession deliberately did NOT move.
+    expect(body.researchAgentAvailable).toBe(false);
   });
 
   it("a PAYING subscriber gets both the plan and the features", async () => {

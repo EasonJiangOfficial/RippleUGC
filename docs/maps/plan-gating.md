@@ -66,7 +66,7 @@ in 2026-08 but still read ❌ here.
 | Boosted campaigns included | 0 | 0 | 1 | 3 | 0 |
 | Planner runway (open slots / campaign)⁷ | 30 | 30 | 30 | **120** | 120 |
 | Inspiration page | ❌ | ✅⁸ | ✅ | ✅ | ✅ |
-| Research agent (Inspiration "AI Ask") | ❌ | ✅⁸ | ✅³ | ✅ | ✅ |
+| Research agent (Inspiration "AI Ask") | ❌ | **❌**¹⁰ | **❌**¹⁰ | ✅ | ✅ |
 | Inspiration scraper / search / trending | ❌ | ✅⁸ | ✅ | ✅ | ✅ |
 | Google Drive batch import | ❌ | ✅⁸ | ✅ | ✅ | ✅ |
 | Discord/Slack auto-feedback | ❌ | ✅⁸ | ✅³ | ✅ | ✅ |
@@ -107,9 +107,39 @@ directed that PRO and MAX carry the same feature access, and THREE gates were
 widened to PRO-or-above in one commit — the Inspiration research agent
 (`requireProUser` on `/api/inspiration/ask(/[id])`), AI Video Feedback
 (`isProTierPlan`, `lib/sapient/access.ts`) and Discord/Slack auto-feedback (the
-setup route AND the sessionless send path). All three are ✅ for PRO above.
+setup route AND the sessionless send path). ⛔ **ONLY TWO OF THE THREE ARE STILL
+✅ FOR PRO.** The research agent was pulled back to MAX on 2026-08-31 by explicit
+owner direction — see footnote ¹⁰. AI Video Feedback and Discord/Slack
+auto-feedback are unchanged.
 `lib/__tests__/plan-pro-max-feature-parity.test.ts` walks the tree to keep them
 that way.
+
+¹⁰ ⬅️ **THE 2026-08-31 NARROWING, AND THE TRIAL WIDENING. Two owner rulings on
+one day.** Verbatim: *"Allow the new pro plan to have the inspiration page but
+don't allow them to have the ripple agent"* and *"Trial gets max feature set"*.
+
+The research agent (Inspiration "AI Ask") is now **MAX / ADMIN / active-trial
+only**. LITE moves with PRO because the cheaper tier cannot keep a feature the
+tier above it is denied. This is a REMOVAL from two paying tiers — PRO held it
+from 2026-08 and LITE from 2026-08-15 — which is why it is recorded rather than
+quietly re-written: `lib/plan/max-benefits.ts` carries a `research-agent` entry
+whose `takenFrom` is `"pro-and-lite-2026-08-31"`, not `"nothing"`.
+
+**NOTHING ELSE MOVED.** LITE and PRO keep the entire inspiration library (page,
+scraper, search, trending, niches), Drive batch import, AI Video Feedback,
+Discord/Slack auto-feedback and their view refreshes — all still
+`requireSoftwareFeatureUser()`. And per the third ruling — *"For submitting help
+and asking for help, they should just be like a general. They just do it on the
+support page and also have the help or help agent... in the corner"* — the
+corner help bot (`components/help/HelpWidget.tsx`, mounted app-wide by
+`components/layout/AppLayout.tsx`) and `/support` are available on **every**
+plan, FREE included. A LITE or PRO user asking for help is not being sold an
+upgrade.
+
+The trial half deletes the trial-funded exclusion everywhere: an active trial
+resolves to MAX, so it gets the research agent too. Pinned by
+`lib/__tests__/plan-access-guards-edge-cases.test.ts` and
+`lib/__tests__/lite-matrix-matches-gates.test.ts`.
 
 ⁴ LITE is **outside** the credit system entirely (spec Q8) — its ❌ is not a
 zero balance. `isCreditMeteredPlan("LITE")` is false and
@@ -138,10 +168,13 @@ everything else. `lib/__tests__/lite-matrix-matches-gates.test.ts` scans the
 route sources and fails the build if this table's claims and the shipped guards
 disagree in either direction.
 
-**The trial is unaffected.** `isSoftwareFeatureEligible` refuses a trial-funded
+⚠️ **THE TRIAL PARAGRAPH HERE IS SUPERSEDED (2026-08-31).** It used to read:
+*"The trial is unaffected. `isSoftwareFeatureEligible` refuses a trial-funded
 account exactly as `isProTierFeatureEligible` does, so the free trial gains
-nothing here — it remains the five videos with auto-posting, auto-warmup and
-auto-editing (owner, 2026-08-14).
+nothing here."* The owner deleted that exclusion outright — *"Trial gets max
+feature set"* — so an active trial now resolves to **MAX everywhere**, including
+the research agent. See footnote ¹⁰. The trial's SIZE is unchanged: five videos
+with auto-posting, auto-warmup and auto-editing (owner, 2026-08-14).
 
 **LITE's view-refresh cap (1/day) is enforced from `PLAN_LIMITS.LITE.refreshesPerDay`,
 not from SiteSettings.** PRO/MAX read `maxProRefreshes`/`maxMaxRefreshes` so an
@@ -190,7 +223,7 @@ the same posts/day cap as every other platform.
 | Feature | Route(s) | Gate |
 |---|---|---|
 | Inspiration page + scraper/search/trending/niches | `/api/inspiration/*` (except ask) | ⬅️ **`requireSoftwareFeatureUser()` since 2026-08-15 → LITE\|PRO\|MAX\|ADMIN, trial EXCLUDED.** See footnote ⁸ |
-| **Research agent (AI Ask)** | `/api/inspiration/ask` (+ `[id]`) | ⬅️ **`requireSoftwareFeatureUser()` since 2026-08-15 → LITE\|PRO\|MAX\|ADMIN, trial EXCLUDED.** It was `requireMaxUser()`, then `requireProUser()`; see footnotes ³ and ⁸ |
+| **Research agent (AI Ask)** | `/api/inspiration/ask`, `/api/inspiration/ask/[id]`, `/api/inspiration/ask/proposal/[id]` | ⬅️ **`requireResearchAgentUser()` since 2026-08-31 (`lib/plan.ts`) → `RESEARCH_AGENT_PLANS = ["MAX","ADMIN"]` + an ACTIVE TRIAL, which resolves to MAX.** LITE and PRO are refused. It was `requireMaxUser()`, then `requireProUser()`, then `requireSoftwareFeatureUser()` (2026-08-15); see footnote ¹⁰. ⛔ Do NOT name `requireMaxUser`/`MAX_TIER_PLANS` as the gate — they are a tombstone. The client reads the new `researchAgentAvailable` boolean off `GET /api/user/plan` and `GET /api/user/profile` |
 | Campaign create | `canCreateCampaign()` | ⬅️ per-plan campaign cap — **`Infinity` on every SOLD tier since 2026-08-08**, so only FREE (cap 1, the lapsed-trial state) is still gated. Counts only **non-archived**, non-joined campaigns |
 | Post create | `canCreatePost()` | ⬅️ per-plan **API** posts/day cap (free 3, lite 40, pro 60, max 100), counted per video. Not credit-metered on any tier |
 | Premium (phone-farm) post | `resolvePublishRouting()` (`lib/plan/publish-routing.ts`) + `lib/scheduling/hooks.ts` | PRO/MAX only AND opt-in per post; debits 2 credits (`PREMIUM_POST`) |

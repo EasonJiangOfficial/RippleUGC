@@ -178,11 +178,13 @@ export function classifyRippleAgentRoute(question: string): RippleAgentRoute {
  *
  *   "full"    Help plus UNCAPPED corpus research: all retrieved citations,
  *             pasted-link transcription, script retrieval, and the propose
- *             tools. PRO / MAX / ADMIN.
+ *             tools. MAX / ADMIN / an active trial.
  *   "limited" Help plus corpus research CAPPED to
  *             `LIMITED_ASK_CITATION_CAP` (3) citations, with no pasted-link
- *             transcription, no script retrieval and no proposals. LITE.
+ *             transcription, no script retrieval and no proposals.
+ *             ⚠️ NO TIER RESOLVES HERE SINCE 2026-08-31 — see the resolver.
  *   "help"    The help agent only, which every signed-in user has always had.
+ *             LITE and PRO, plus anyone the ask route would refuse.
  *
  * ═══ CORRECTED 2026-08-29 — THIS SAID "WHY TWO LEVELS AND NOT V2'S THREE" ══
  * The old text claimed *"Neither the LITE plan nor `lib/plan-entitlement.ts`
@@ -191,48 +193,49 @@ export function classifyRippleAgentRoute(question: string): RippleAgentRoute {
  * `prisma/schema.prisma` carries `LITE` in the `Plan` enum, and
  * `lib/plan-entitlement.ts` is a real module holding
  * `SOFTWARE_FEATURE_PLANS = ["LITE","PRO","MAX","ADMIN"]`.
- *
- * So the middle tier DOES mean something, and the server has been serving it
- * all along — see `rippleAgentAccess` below for the live gate that was wrong
- * because of this comment.
  */
 export type RippleAgentAccess = "full" | "limited" | "help";
 
 /**
- * ⚠️ CORRECTED 2026-08-29 — THIS RESOLVER WAS `plan.isMax ? "full" : "help"`,
- * AND IT LOCKED PAYING PRO AND LITE CREATORS OUT OF A FEATURE THE SERVER
- * WOULD HAVE SERVED THEM.
+ * ⚠️ NARROWED 2026-08-31 — THE RESEARCH AGENT IS A MAX FEATURE NOW.
  *
- * The docblock it carried asserted that `app/api/inspiration/ask/route.ts`
- * guards both methods with `requireMaxUser()`. It does not, and has not for
- * some time: `requireMaxUser` is a TOMBSTONE with zero non-test callers
- * (lib/plan.ts), enforced by `lib/__tests__/plan-pro-max-feature-parity.test.ts`,
- * which asserts by name that both Ask routes call `requireSoftwareFeatureUser()`
- * and that neither mentions `requireMaxUser`.
+ * Owner, 2026-08-31: *"Allow the new pro plan to have the inspiration page but
+ * don't allow them to have the ripple agent"*, and *"For submitting help and
+ * asking for help, they should just be like a general. They just do it on the
+ * support page and also have the help or help agent or whatever help support
+ * bot in the corner"*. So PRO resolves to `"help"` — this widget IS the corner
+ * bot the owner asked for (`components/help/HelpWidget.tsx`, mounted app-wide
+ * by `components/layout/AppLayout.tsx`), with `/support` beside it.
  *
- * ═══ WHAT THE SERVER ACTUALLY DOES ═════════════════════════════════════════
- *  1. ADMISSION — `requireSoftwareFeatureUser()` on both GET and POST, i.e.
- *     `SOFTWARE_FEATURE_PLANS` = LITE / PRO / MAX / ADMIN.
- *  2. TIER SPLIT — inside, `fullAgent = isProTierFeatureEligible(user)`
- *     (PRO / MAX / ADMIN, minus trial-funded) decides pasted-link
- *     transcription, script retrieval and `canPropose`. A LITE account is
- *     admitted but its citations are capped by `capAskContext(retrieved,
- *     LIMITED_ASK_CITATION_CAP)`.
+ * ⚠️ AND LITE COMES WITH IT. LITE used to resolve to `"limited"` (a capped
+ * research agent). Leaving that would have sold the CHEAPER tier a feature the
+ * tier above it is explicitly denied, so the agent stops at MAX for both and
+ * `"limited"` is currently unreachable. The level, `LIMITED_ASK_CITATION_CAP`
+ * and `capAskContext` are kept — the cap machinery is pure, tested, and one
+ * ruling away from returning — but nothing resolves to it today.
  *
- * THE CLIENT MIRRORS THAT, NEVER RE-DECIDES IT, AND IS NEVER WIDER THAN IT.
- * Both fields read here are computed BY the same two server predicates in
- * `getPlanStatus` (lib/plan.ts) and shipped on the `/api/user/plan` payload:
- * `proFeaturesAvailable = isProTierFeatureEligible(...)` and
- * `softwareFeaturesAvailable = isSoftwareFeatureEligible(...)`. Reading them
- * rather than a plan name is what keeps the two halves from drifting again —
- * a policy change inside either predicate reaches this resolver for free.
+ * ═══ WHY THIS IS NOT A REPEAT OF THE BUG THE 2026-08-29 NOTE DESCRIBES ═════
+ * That correction reverted a resolver that had been hard-coded to
+ * `plan.isMax ? "full" : "help"` while the SERVER served PRO and LITE — a
+ * CLIENT-ONLY narrowing, which locked paying creators out of a feature they
+ * were entitled to. This change moves the SERVER first: all three Ask routes
+ * (`/api/inspiration/ask`, `/ask/[id]`, `/ask/proposal/[id]`) now call
+ * `requireResearchAgentUser()` (lib/plan.ts), i.e. `RESEARCH_AGENT_PLANS`.
  *
- * ⚠️ `isMax` IS DELIBERATELY NO LONGER READ. It is a TIER-MEMBERSHIP boolean
- * that `effectivePlan` collapses an active trial into, so it granted the full
- * research agent to trial-funded accounts the server refuses — the trial's
- * entitlement is auto-posting / auto-warmup / auto-editing and nothing else
- * (owner, 2026-08-14). Both fields above already exclude trial-funded, so
- * narrowing that cohort is not a new restriction, it is the server's answer.
+ * THE CLIENT STILL MIRRORS THE SERVER AND NEVER RE-DECIDES IT. Every field
+ * read below is computed BY a server predicate in `getPlanStatus`
+ * (lib/plan.ts) and shipped on `/api/user/plan`:
+ * `softwareFeaturesAvailable = isSoftwareFeatureEligible(...)` and
+ * `researchAgentAvailable = isResearchAgentEligible(...)` — the SAME function
+ * behind the route guard. Reading those booleans rather than a plan name is
+ * what stops the two halves drifting again, and it is preserved here: no plan
+ * name appears in this function.
+ *
+ * ⚠️ `isMax` AND `proFeaturesAvailable` ARE BOTH DELIBERATELY UNREAD.
+ * `isMax` is a TIER-MEMBERSHIP boolean, and `proFeaturesAvailable` admits PRO,
+ * whom the ask route now refuses — reading either would put the client back
+ * ahead of the server, in the opposite direction to 2026-08-29 but by the same
+ * mistake.
  *
  * Fails to "help" on a missing or unreadable payload: a working help agent
  * beats a wrongly-unlocked research composer.
@@ -241,15 +244,15 @@ export type RippleAgentAccess = "full" | "limited" | "help";
  * which reads the ask route's SOURCE so the two cannot drift apart silently.
  */
 export function rippleAgentAccess(plan: {
-  proFeaturesAvailable?: boolean | null;
+  researchAgentAvailable?: boolean | null;
   softwareFeaturesAvailable?: boolean | null;
 }): RippleAgentAccess {
-  // ADMISSION FIRST, then the tier split — the route's own order. Checking
+  // ADMISSION FIRST, then the depth split — the route's own order. Checking
   // software access first is what makes the client structurally incapable of
-  // being WIDER than the server: nothing the ask route would refuse at the
-  // door can reach "full" here, whatever `proFeaturesAvailable` says.
+  // being WIDER than the server: nothing the app would refuse at the door can
+  // reach "full" here, whatever `researchAgentAvailable` says.
   if (!plan.softwareFeaturesAvailable) return "help";
-  return plan.proFeaturesAvailable ? "full" : "limited";
+  return plan.researchAgentAvailable ? "full" : "help";
 }
 
 /**

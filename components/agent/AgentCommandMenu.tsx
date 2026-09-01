@@ -197,19 +197,34 @@ const GROUPS: readonly {
  * plan AND the way out, in the width of one truncating line, because this is
  * the only refusal a creator ever sees for these commands.
  *
- * ⚠️ CORRECTED 2026-08-29 — this read "Max plan. See pricing". The ask route
- * admits LITE (`requireSoftwareFeatureUser()`), and the pricing page has sold
- * "Inspiration library & research agent" on the LITE card the whole time
- * (lib/pricing-display.ts), so naming Max here upsold a creator three tiers
- * past what they needed to buy.
+ * ⚠️ IT NAMES MAX AGAIN (2026-08-31), AND THIS TIME THE ROUTE AGREES. Owner,
+ * verbatim: *"Allow the new pro plan to have the inspiration page but don't
+ * allow them to have the ripple agent"* — all three Ask routes now call
+ * `requireResearchAgentUser()` (`RESEARCH_AGENT_PLANS` = MAX / ADMIN, plus an
+ * active trial). LITE and PRO keep the inspiration library and the corner help
+ * bot; they cannot ask.
+ *
+ * ⚠️ THIS STRING HAS BEEN WRONG IN BOTH DIRECTIONS. It once read "Max plan.
+ * See pricing" while the route admitted LITE, upselling a creator three tiers
+ * past what they needed (corrected 2026-08-29 to Lite). Naming Lite is now the
+ * mirror-image lie: a creator would buy a tier that still cannot ask. The rule
+ * is the same both times — name the tier the SERVER GUARD admits.
  */
-export const AGENT_COMMAND_LOCKED_REASON = "Lite plan and up. See pricing";
+export const AGENT_COMMAND_LOCKED_REASON = "Max plan. See pricing";
 
 /**
- * The SECOND refusal, for a paying LITE creator on the three commands that
+ * The SECOND refusal, for a "limited" viewer on the three commands that
  * genuinely need the full agent. See `FULL_ONLY_COMMAND_IDS`.
+ *
+ * ⚠️ NO TIER RESOLVES TO "limited" SINCE 2026-08-31, so this string is not
+ * rendered today. Kept with the level itself — the cap machinery is pure,
+ * tested, and one ruling away from returning — but corrected to Max so it
+ * cannot ship a stale tier name the day it comes back.
  */
-export const AGENT_COMMAND_FULL_ONLY_REASON = "Pro plan and up. See pricing";
+// ⚠️ DELIBERATELY NOT BYTE-IDENTICAL to AGENT_COMMAND_LOCKED_REASON. Both name
+// Max now, and a "limited" viewer must still be distinguishable from a "help"
+// viewer in the rendered output — the tiering suite asserts exactly that.
+export const AGENT_COMMAND_FULL_ONLY_REASON = "Max plan for this one. See pricing";
 
 /**
  * The commands a "limited" (LITE) creator must still see greyed, because the
@@ -265,11 +280,11 @@ export function AgentCommandMenu({ access, onUseTemplate }: AgentCommandMenuProp
    *
    *  1. LEARN is the help path and is free on every plan.
    *  2. Everything else is corpus research, admitted by
-   *     `requireSoftwareFeatureUser()` — LITE and up. A "help" viewer sees it
-   *     all greyed.
+   *     `requireResearchAgentUser()` — MAX / ADMIN / active trial since
+   *     2026-08-31. A "help" viewer (FREE, LITE, PRO) sees it all greyed.
    *  3. The three `FULL_ONLY_COMMAND_IDS` additionally need `fullAgent`
    *     (`isProTierFeatureEligible`), so a "limited" viewer sees exactly those
-   *     greyed and the rest live.
+   *     greyed and the rest live. No tier resolves to "limited" today.
    *
    * Greyed, never hidden — a creator who never learns a capability exists
    * never buys it.

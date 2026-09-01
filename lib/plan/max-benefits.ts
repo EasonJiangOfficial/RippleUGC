@@ -34,15 +34,35 @@
  *                     BOOSTED_CAMPAIGN). If a future rate table ever prices one
  *                     of these axes, the entry stops being a differentiator and
  *                     the guard says so.
- *   `takenFrom`       what LITE/PRO lost to make this exist. ALWAYS `"nothing"`.
+ *   `takenFrom`       what LITE/PRO lost to make this exist. `"nothing"` for
+ *                     every entry except `research-agent` — see the reversal
+ *                     note below. The field exists precisely so a removal
+ *                     cannot be recorded as an addition.
  *
- * ═══ THE ONE RULE ══════════════════════════════════════════════════════════
- * ⚠️ **DIFFERENTIATE UP, NEVER DOWN.** Owner, verbatim: *"DO NOT TAKE ANYTHING
- * AWAY FROM LITE OR PRO TO MAKE MAX LOOK BETTER. Every current customer must be
- * unaffected."* Every entry below is either (a) headroom MAX already had, now
- * merely marketed honestly, or (b) a NEW allowance whose LITE/PRO value is
- * byte-identical to what shipped before this module existed. Nothing here is a
- * capability PRO used to have.
+ * ═══ THE ONE RULE, AND THE ONE TIME THE OWNER REVERSED IT ══════════════════
+ * ⚠️ **DIFFERENTIATE UP, NEVER DOWN.** Owner, 2026-08-08, verbatim: *"DO NOT
+ * TAKE ANYTHING AWAY FROM LITE OR PRO TO MAKE MAX LOOK BETTER. Every current
+ * customer must be unaffected."* Entries `api-post-headroom`,
+ * `view-refresh-headroom` and `planner-runway` all obey it: each is either (a)
+ * headroom MAX already had, now merely marketed honestly, or (b) a NEW
+ * allowance whose LITE/PRO value is byte-identical to what shipped before this
+ * module existed.
+ *
+ * ⛔ **`research-agent` DOES NOT, AND THAT IS DELIBERATE.** Owner, 2026-08-31,
+ * verbatim: *"Allow the new pro plan to have the inspiration page but don't
+ * allow them to have the ripple agent"*. The Inspiration "AI Ask" agent WAS on
+ * PRO (2026-08) and on LITE (2026-08-15) and has been taken away from both —
+ * LITE moving with PRO because a cheaper tier cannot keep a feature the tier
+ * above it is denied. That is a capability PRO used to have, so the rule above
+ * is superseded FOR THIS ONE ENTRY by later, explicit owner direction.
+ *
+ * It is recorded, not hidden: its `takenFrom` is `"pro-and-lite-2026-08-31"`,
+ * a value the type admits only so a removal can never be written down as
+ * `"nothing"`. Everything else PRO and LITE hold — the whole inspiration
+ * library (page, scraper, search, trending), Drive batch import, AI Video
+ * Feedback, view refreshes, the corner help bot and /support — is untouched.
+ * If a THIRD reversal ever arrives, add another dated member; do not reuse
+ * this one, and never widen it to a bare `string`.
  *
  * That rule is why this is a registry rather than a `PlanLimit` field. A field
  * forces a value for every tier and invites "…and lower it for PRO"; a registry
@@ -56,11 +76,12 @@
  * void for anyone who buys the new prices, and the owner has now directed the
  * opposite for MAX specifically.
  *
- * The ratchet is INVERTED, not deleted, and the invariant it really protected
- * survives intact: **no capability PRO has today may become MAX-only.** The
- * three gates that were widened to PRO in 2026-08 (the Inspiration research
- * agent, AI Video Feedback, Discord/Slack auto-feedback) are still asserted to
- * be `isProTierPlan`, and FREE/LITE still gain nothing.
+ * The ratchet is INVERTED, not deleted. Its remaining invariant is now: **no
+ * capability PRO has today may become MAX-only WITHOUT a dated owner ruling
+ * recorded in `takenFrom`.** Two of the three gates widened to PRO in 2026-08
+ * (AI Video Feedback, Discord/Slack auto-feedback) are still asserted to be
+ * `isProTierPlan`. The third, the Inspiration research agent, was pulled back
+ * to MAX on 2026-08-31 by the ruling quoted above and is the sole exception.
  */
 import { priceCredits } from "@/lib/credits/rates";
 import { isMaxTierPlan, type Plan } from "@/lib/plan-entitlement";
@@ -69,8 +90,25 @@ import { isMaxTierPlan, type Plan } from "@/lib/plan-entitlement";
 export type MarginalCost =
   /** Our own Postgres/compute on data we already store. ~$0. */
   | "none"
-  /** An external bill per unit (Post-for-Me, RapidAPI, the partner, an editor). */
+  /** An external bill per unit (Post-for-Me, RapidAPI, an LLM, the partner, an editor). */
   | "provider";
+
+/**
+ * What a lower tier gave up for a benefit.
+ *
+ * `"nothing"` is the rule and the default. Each other member is ONE dated owner
+ * reversal, spelled out so a capability removal can never be recorded as an
+ * addition, and so `git log -S` finds every one of them by name.
+ */
+export type TakenFrom =
+  /** Purely additive: no LITE or PRO account lost anything. */
+  | "nothing"
+  /**
+   * The Inspiration research agent, removed from PRO and LITE on 2026-08-31.
+   * Owner: *"Allow the new pro plan to have the inspiration page but don't
+   * allow them to have the ripple agent"*.
+   */
+  | "pro-and-lite-2026-08-31";
 
 export interface MaxBenefit {
   /** Stable id — what the guard, the pricing surfaces and a report all use. */
@@ -85,8 +123,11 @@ export interface MaxBenefit {
    * whole point. Proven against the live rate table by the guard.
    */
   readonly purchasable: false;
-  /** What LITE or PRO gave up for it. Always "nothing". */
-  readonly takenFrom: "nothing";
+  /**
+   * What LITE or PRO gave up for it. `"nothing"` everywhere except the one
+   * owner-directed removal — see {@link TakenFrom}.
+   */
+  readonly takenFrom: TakenFrom;
   /** Why the cost claim is true, in one sentence. Read by the guard for length. */
   readonly costNote: string;
 }
@@ -165,7 +206,9 @@ export const PLANNER_RUNWAY_ROWS_MAX = 120;
  * the tree takes.
  */
 export function plannerRunwayRows(plan: Plan): number {
-  return isMaxTierPlan(plan) ? PLANNER_RUNWAY_ROWS_MAX : PLANNER_RUNWAY_ROWS_BASE;
+  return isMaxTierPlan(plan)
+    ? PLANNER_RUNWAY_ROWS_MAX
+    : PLANNER_RUNWAY_ROWS_BASE;
 }
 
 /**
@@ -176,7 +219,8 @@ export function plannerRunwayRows(plan: Plan): number {
 export const MAX_ONLY_BENEFITS: readonly MaxBenefit[] = Object.freeze([
   {
     id: "api-post-headroom",
-    label: "100 API posts a day, 40 more than Pro, and not buyable with credits",
+    label:
+      "100 API posts a day, 40 more than Pro, and not buyable with credits",
     enforcedAt: "lib/plan.ts (canCreatePost → PLAN_LIMITS[plan].postsPerDay)",
     // ⚠️ HONEST: this one is NOT free to serve. Post-for-Me bills per post.
     // It is on the list because it is the single biggest NON-PURCHASABLE axis
@@ -187,6 +231,26 @@ export const MAX_ONLY_BENEFITS: readonly MaxBenefit[] = Object.freeze([
     takenFrom: "nothing",
     costNote:
       "Post-for-Me bills Ripple per API post, so the extra 40/day is real cost, but it is already shipped, already owner-settled, and no credit price exists for it.",
+  },
+  {
+    // ⛔ THE ONE ENTRY THAT WAS TAKEN, NOT ADDED. Owner, 2026-08-31: *"Allow the
+    // new pro plan to have the inspiration page but don't allow them to have
+    // the ripple agent"*. Placed at index 1 so `MAX_ONLY_BENEFIT_LABELS[0]`
+    // still resolves to `api-post-headroom` for the MAX pricing card; the
+    // card's `.slice(2)` moved to `.slice(3)` in lib/pricing-display.ts in the
+    // same change, because MAX already prints "AI research agent" as its own
+    // bullet and must not list it twice.
+    id: "research-agent",
+    label: 'The Inspiration research agent ("AI Ask"), and its planner writes',
+    enforcedAt:
+      "app/api/inspiration/ask/route.ts (requireResearchAgentUser → RESEARCH_AGENT_PLANS)",
+    // ⚠️ HONEST: not free to serve. Every Ask is an LLM call we are billed for,
+    // which is part of why it stopped being a $49-tier feature.
+    marginalCost: "provider",
+    purchasable: false,
+    takenFrom: "pro-and-lite-2026-08-31",
+    costNote:
+      "Each question bills an LLM provider per query, so this is real per-use cost rather than headroom we already own; no credit rate table prices an ASK action, so no top-up reaches it from PRO or LITE.",
   },
   {
     id: "view-refresh-headroom",

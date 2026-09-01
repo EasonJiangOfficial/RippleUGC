@@ -30,8 +30,8 @@
 // from @prisma/client reaches the client bundles that import this module.
 import {
   BOOSTED_BENEFIT_HEADLINE,
-  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   INCLUDED_BOOSTED_CAMPAIGNS,
+  isUnlimitedIncluded,
 } from "@/lib/plan/boosted-campaigns";
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 import {
@@ -331,7 +331,14 @@ function campaignsCell(count: number): string {
 function boostedCampaignsCell(tier: PlanTier): string | boolean {
   const included = INCLUDED_BOOSTED_CAMPAIGNS[tier];
   if (included === 0) return false;
-  return `${included} included, then ${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits/mo each`;
+  // ⛔ "then 30 credits/mo each" WAS HERE AND IS GONE (owner, 2026-08-31:
+  // *"Once they meet the three, then obviously make them upgrade to max, which
+  // is unlimited boosted campaigns"*). There is no paid extra to advertise any
+  // more — `boostCampaign` refuses past the inclusion instead of charging — and
+  // MAX's inclusion is `Infinity`, which must never reach a cell as the word
+  // "Infinity".
+  if (isUnlimitedIncluded(included)) return "Unlimited";
+  return `${included} included`;
 }
 
 /**
@@ -419,15 +426,16 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
   {
     // The one campaign axis that DOES cost money — the partner's phone farm
     // warms the accounts up and posts by hand, at $25/month of real cost to
-    // Ripple. PRO bundles 1 and MAX bundles 3 (owner, 2026-08-08); extras are
-    // 30 credits/month each (owner 2026-08-26, was 50). LITE is `false` — not
-    // unavailable, because LITE has no premium rail at all
-    // (lib/plan/publish-routing.ts) and no credits to buy one with.
+    // Ripple. PRO bundles 3 and MAX bundles UNLIMITED (owner, 2026-08-31:
+    // *"For Pro Yeah limited to three boosted campaigns. Once they meet the
+    // three, then obviously make them upgrade to max, which is unlimited
+    // boosted campaigns."*). LITE is `false` — not unavailable, because LITE
+    // has no premium rail at all (lib/plan/publish-routing.ts).
     //
-    // BOTH numbers are DERIVED — the inclusion from
-    // INCLUDED_BOOSTED_CAMPAIGNS, the price from the rate table — so this row
+    // The number is DERIVED from INCLUDED_BOOSTED_CAMPAIGNS, so this row
     // cannot drift from the margin arithmetic in lib/credits/plans.ts, which
-    // subtracts the bundled campaigns before the credits.
+    // subtracts the bundled campaigns before the credits. ⚠️ MAX's is now
+    // UNBOUNDED partner cost per subscriber — nothing in the repo caps it.
     feature: "Boosted campaigns (warmed up & posted for you)",
     name: "Boosted campaigns (warmed up & posted for you)",
     lite: false,
@@ -513,15 +521,32 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     max: true,
   },
   {
-    // PRO gained this on 2026-08 (owner: Pro and Max get the same features);
-    // LITE on 2026-08-15. The gate is app/api/inspiration/ask(/[id])/route.ts →
-    // `requireSoftwareFeatureUser`, and its client twin is
-    // components/inspiration/InspirationCreatorsPage.tsx, which reads
-    // `softwareFeaturesAvailable`.
+    // ⬅️ NARROWED TO MAX 2026-08-31. Owner, verbatim: *"allow the new pro plan
+    // to have the inspiration page but don't allow them to have the ripple
+    // agent"*. LITE moves with PRO because the cheaper tier cannot keep a
+    // feature the tier above it is denied.
+    //
+    // WHAT THIS SUPERSEDES, recorded rather than deleted: PRO gained the agent
+    // in 2026-08 ("Pro and Max get the same features") and LITE on 2026-08-15
+    // ("give LITE everything except boosted"), both through
+    // `requireSoftwareFeatureUser` on app/api/inspiration/ask(/[id])/route.ts.
+    // That reasoning is now void for THIS row only.
+    //
+    // The gate today is `requireResearchAgentUser()` (lib/plan.ts) →
+    // `RESEARCH_AGENT_PLANS = ["MAX","ADMIN"]` / `isResearchAgentEligible`
+    // (lib/plan-entitlement.ts), on all three Ask routes. An active trial
+    // resolves to MAX and is admitted. The client twin reads the new
+    // `researchAgentAvailable` boolean from GET /api/user/plan and
+    // GET /api/user/profile — NOT `softwareFeaturesAvailable`.
+    //
+    // ⚠️ NOTHING ELSE MOVED. LITE and PRO keep the WHOLE inspiration library
+    // (page, scraper, search, trending, niches), Drive batch import, AI Video
+    // Feedback and view refreshes, plus the corner help bot
+    // (components/help/HelpWidget.tsx) and /support, which every plan has.
     feature: "Research agent",
     name: "Research agent",
-    lite: true,
-    pro: true,
+    lite: false,
+    pro: false,
     max: true,
   },
   {

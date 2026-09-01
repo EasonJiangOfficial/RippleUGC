@@ -54,7 +54,16 @@ import { z } from "zod";
 // gates the Ask console on `isPro` — the two moved in the same commit and must
 // never diverge, or a PRO user gets a live button that 403s. FREE and LITE are
 // still refused by PRO_TIER_PLANS.
-import { requireSoftwareFeatureUser } from "@/lib/plan";
+// ⚠️ RESEARCH-AGENT GATE, NOT THE SOFTWARE GATE (owner, 2026-08-31:
+// *"Allow the new pro plan to have the inspiration page but don't allow them to
+// have the ripple agent"*). This route WAS on the SOFTWARE guard,
+// which admits LITE and PRO; the whole Ask surface now needs
+// `requireResearchAgentUser()` (MAX / ADMIN / active trial). LITE and PRO keep
+// every other /api/inspiration/* route — the library is not gated by this.
+// ⛔ Still NOT the tombstoned Max-tier guard in lib/plan.ts, which keeps its
+// zero non-test callers: a new rule gets its own named set and guard. Pinned by
+// lib/__tests__/plan-pro-max-feature-parity.test.ts, which fails on the name.
+import { requireResearchAgentUser } from "@/lib/plan";
 import {
   EFFECTIVE_PLAN_SELECT,
   isProTierFeatureEligible,
@@ -316,7 +325,7 @@ const PAGE_SIZE = 50;
  * page. Only returns the caller's own rows (Pro-gated).
  */
 export async function GET(req: NextRequest) {
-  const { userId, error } = await requireSoftwareFeatureUser();
+  const { userId, error } = await requireResearchAgentUser();
   if (error) return error;
 
   const { searchParams } = new URL(req.url);
@@ -364,7 +373,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const { userId, error } = await requireSoftwareFeatureUser();
+  const { userId, error } = await requireResearchAgentUser();
   if (error) return error;
 
   // Owner kill switch (2026-07-11): fail fast BEFORE creating any
@@ -416,21 +425,18 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // ═══ LITE CAN LOOK. PRO/MAX CAN ACT. ═══════════════════════════════════════
-  // Admission above is `requireSoftwareFeatureUser`, which admits LITE and is
-  // NOT widened here — the owner's rule is that LITE keeps the inspiration
-  // library and a LIMITED agent, not that it loses the agent. What LITE does
-  // not get is DEPTH: a lower citation cap and no script/transcript retrieval.
+  // ═══ DEPTH SPLIT — NOW ALWAYS TRUE ON THE LIVE PATH (2026-08-31) ══════════
+  // This used to read "LITE can look, PRO/MAX can act": admission was
+  // `requireSoftwareFeatureUser`, LITE was admitted, and this predicate capped
+  // its citations (`LIMITED_ASK_CITATION_CAP`) and withheld transcription,
+  // script retrieval and proposals. Admission is now
+  // `requireResearchAgentUser` (MAX / ADMIN / trial), so everyone who reaches
+  // this line is PRO-tier-or-better and `fullAgent` is true.
   //
-  // The predicate is `isProTierFeatureEligible` (lib/plan-entitlement.ts), the
-  // same one `GET /api/user/plan` reports to the client as
-  // `proFeaturesAvailable` — so the panel's greyed state and this route's
-  // behaviour can never disagree. It also excludes a TRIAL-FUNDED account, on
-  // purpose: `effectivePlan` resolves an active trial to MAX, and the trial's
-  // entitlement is auto-posting / auto-warmup / auto-editing over five videos,
-  // not the research agent (owner, 2026-08-14). A trial is refused at
-  // admission anyway (requirePlanAccess denies trial-funded), so this is
-  // belt-and-braces rather than the live path.
+  // It is KEPT rather than hard-coded because it is the belt to the guard's
+  // braces: if the admission set is ever widened again, the depth split still
+  // answers from the same predicate the client reads, instead of silently
+  // handing a newly-admitted tier the full agent.
   const entitlement = await prisma.user.findUnique({
     where: { id: userId! },
     select: EFFECTIVE_PLAN_SELECT,

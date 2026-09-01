@@ -7,28 +7,28 @@
  *   2. THE REFUSAL IS SERVED BEFORE THE BUTTON, as ONE sentence, and it is
  *      `evaluateBatchPlan`'s own — not a second copy of the rule.
  *
- * Plus the gate: `requireSoftwareFeatureUser`, the SAME predicate the ask itself
- * is behind,
+ * Plus the gate: `requireResearchAgentUser` (2026-08-31, was the software
+ * guard), the SAME predicate the ask itself is behind,
  * re-asked NOW because a proposal lives an hour and a plan can lapse inside one.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextResponse } from "next/server";
 
 const {
-  requireSoftwareFeatureUserMock,
+  requireResearchAgentUserMock,
   remainingPostsTodayMock,
   readAskProposalMock,
 } = vi.hoisted(() => ({
-  requireSoftwareFeatureUserMock: vi.fn(),
+  requireResearchAgentUserMock: vi.fn(),
   remainingPostsTodayMock: vi.fn(),
   readAskProposalMock: vi.fn(),
 }));
 
 vi.mock("@/lib/plan", () => ({
-  // ⛔ NOT `requireMaxUser` — that guard is a tombstone (lib/plan.ts) and the
+  // ⛔ NOT the tombstoned Max-tier guard (lib/plan.ts) — the
   // research agent is a LITE feature. Pinned by
   // lib/__tests__/plan-pro-max-feature-parity.test.ts.
-  requireSoftwareFeatureUser: requireSoftwareFeatureUserMock,
+  requireResearchAgentUser: requireResearchAgentUserMock,
   remainingPostsToday: remainingPostsTodayMock,
   // Identity: these cases feed `evaluateBatchPlan` the remaining-count directly,
   // which is what `remainingPostsTodayMock` already returns.
@@ -73,14 +73,14 @@ function proposal(itemCount: number) {
 }
 
 beforeEach(() => {
-  requireSoftwareFeatureUserMock.mockReset().mockResolvedValue({ userId: "u1", error: null });
+  requireResearchAgentUserMock.mockReset().mockResolvedValue({ userId: "u1", error: null });
   remainingPostsTodayMock.mockReset().mockResolvedValue(null);
   readAskProposalMock.mockReset();
 });
 
 describe("the gate", () => {
   it("is the software-feature gate — a lapsed creator cannot even read a proposal", async () => {
-    requireSoftwareFeatureUserMock.mockResolvedValue({
+    requireResearchAgentUserMock.mockResolvedValue({
       userId: null,
       error: NextResponse.json({ error: "Paid plan required" }, { status: 403 }),
     });

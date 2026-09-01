@@ -14,10 +14,22 @@
  *   2. A benefit that quietly becomes PURCHASABLE — someone prices the axis in
  *      a new credit rate table and the differentiator evaporates without a
  *      single line of this module changing.
- *   3. A benefit built by TAKING SOMETHING FROM LITE OR PRO. The owner's
- *      standing instruction is "differentiate UP, never down"; the planner
- *      runway is the only new allowance here and its non-MAX value must stay
- *      byte-identical to the constant that shipped before it.
+ *   3. A benefit built by TAKING SOMETHING FROM LITE OR PRO — recorded, or
+ *      silently. The owner's standing instruction is "differentiate UP, never
+ *      down"; the planner runway is the only new allowance here and its non-MAX
+ *      value must stay byte-identical to the constant that shipped before it.
+ *
+ * ⛔ SECTION 3 WAS REFRAMED ON 2026-08-31, NOT WEAKENED. It used to assert that
+ * EVERY entry's `takenFrom` is `"nothing"`. The owner then reversed the rule for
+ * exactly one capability — *"Allow the new pro plan to have the inspiration page
+ * but don't allow them to have the ripple agent"* — pulling the Inspiration
+ * research agent off PRO (it had it since 2026-08) and off LITE (since
+ * 2026-08-15, and it moves with PRO because a cheaper tier cannot keep a feature
+ * the tier above it is denied). So the assertion is now the stronger one: every
+ * entry is `"nothing"` EXCEPT `research-agent`, which must say out loud what it
+ * took and when. A future removal that tries to pass itself off as `"nothing"`
+ * fails here, and a second reversal has to add its own dated member and pin it
+ * below rather than reuse this one.
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync, existsSync } from "node:fs";
@@ -99,8 +111,12 @@ describe("every benefit is ENFORCED somewhere that exists", () => {
     // Positive half: the file existing is not the same as it still gating.
     const read = (f: string) => readFileSync(path.join(REPO_ROOT, f), "utf8");
     expect(read("lib/plan.ts")).toContain("PLAN_LIMITS[plan].postsPerDay");
-    expect(read("lib/refresh-cap.ts")).toContain("export async function claimDailyRefresh");
-    expect(read("lib/posts/ensure-daily-rows.ts")).toContain("plannerRunwayRows(");
+    expect(read("lib/refresh-cap.ts")).toContain(
+      "export async function claimDailyRefresh",
+    );
+    expect(read("lib/posts/ensure-daily-rows.ts")).toContain(
+      "plannerRunwayRows(",
+    );
   });
 });
 
@@ -123,7 +139,12 @@ describe("no benefit is purchasable with credits", () => {
       "EDIT",
       "PREMIUM_POST",
     ]);
-    for (const forbidden of ["POST", "REFRESH", "PLANNER_ROW", "VIEW_REFRESH"]) {
+    for (const forbidden of [
+      "POST",
+      "REFRESH",
+      "PLANNER_ROW",
+      "VIEW_REFRESH",
+    ]) {
       expect(
         (CURRENT_BILLABLE_ACTIONS as readonly string[]).includes(forbidden),
         `${forbidden} is priceable — a MAX differentiator just became a top-up`,
@@ -141,8 +162,56 @@ describe("no benefit is purchasable with credits", () => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("differentiate UP, never down", () => {
-  it("every entry records that nothing was taken", () => {
-    for (const b of MAX_ONLY_BENEFITS) expect(b.takenFrom).toBe("nothing");
+  it("every entry except the one owner-directed removal records that nothing was taken", () => {
+    for (const b of MAX_ONLY_BENEFITS) {
+      if (b.id === "research-agent") continue;
+      expect(b.takenFrom, b.id).toBe("nothing");
+    }
+  });
+
+  it("the research agent records EXACTLY what it took, from whom, and when", () => {
+    // The honesty assertion. `"nothing"` here would be a lie: PRO held this
+    // capability from 2026-08 and LITE from 2026-08-15, and both lost it on
+    // 2026-08-31 by owner direction — *"Allow the new pro plan to have the
+    // inspiration page but don't allow them to have the ripple agent"*.
+    const agent = maxBenefit("research-agent")!;
+    expect(agent, "the registry must carry the removal").toBeDefined();
+    expect(agent.takenFrom).toBe("pro-and-lite-2026-08-31");
+    // Pinned by id so the value cannot drift onto some other entry, and so a
+    // second reversal must mint its own dated member instead of reusing this.
+    for (const b of MAX_ONLY_BENEFITS) {
+      if (b.id !== "research-agent") {
+        expect(
+          b.takenFrom,
+          `${b.id} must not borrow the reversal marker`,
+        ).not.toBe("pro-and-lite-2026-08-31");
+      }
+    }
+    // It is a MAX-only gate on the SERVER, not a hidden button.
+    expect(agent.enforcedAt).toContain("app/api/inspiration/ask/route.ts");
+    expect(agent.enforcedAt).toContain("requireResearchAgentUser");
+    expect(
+      readFileSync(
+        path.join(REPO_ROOT, "app/api/inspiration/ask/route.ts"),
+        "utf8",
+      ),
+    ).toContain("requireResearchAgentUser");
+    // And it costs a provider per query, so it may never be marketed as free.
+    expect(agent.marginalCost).toBe("provider");
+  });
+
+  it("the label sits at index 1 so the MAX card's derived bullets do not move", () => {
+    // MAX's pricing card reads `MAX_ONLY_BENEFIT_LABELS[0]` for its headline
+    // bullet and `.slice(3)` for the rest (lib/pricing-display.ts). Index 0
+    // must stay the API-post headroom, and the research agent must sit inside
+    // the skipped prefix — the card already prints "AI research agent" in its
+    // own words and would otherwise say it twice.
+    expect(MAX_ONLY_BENEFITS[0].id).toBe("api-post-headroom");
+    expect(MAX_ONLY_BENEFITS[1].id).toBe("research-agent");
+    expect(MAX_ONLY_BENEFITS[2].id).toBe("view-refresh-headroom");
+    expect(MAX_ONLY_BENEFIT_LABELS.slice(3)).not.toContain(
+      maxBenefit("research-agent")!.label,
+    );
   });
 
   it("the planner runway for every non-MAX tier is the ORIGINAL constant", () => {
@@ -180,7 +249,9 @@ describe("differentiate UP, never down", () => {
     expect(maxBenefit("view-refresh-headroom")!.label).toContain(
       String(PLAN_LIMITS.max.refreshesPerDay),
     );
-    expect(PLAN_LIMITS.max.postsPerDay).toBeGreaterThan(PLAN_LIMITS.pro.postsPerDay);
+    expect(PLAN_LIMITS.max.postsPerDay).toBeGreaterThan(
+      PLAN_LIMITS.pro.postsPerDay,
+    );
     expect(PLAN_LIMITS.max.refreshesPerDay).toBeGreaterThan(
       PLAN_LIMITS.pro.refreshesPerDay,
     );

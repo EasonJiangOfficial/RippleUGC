@@ -86,7 +86,17 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // its four leg questions, the reveal, the personalised earnings badge and
   // the plan clip lines added, translated in hi, tl, ur and id. Nothing was
   // parked as pending.
-  landing: 461,
+  //
+  // ⬅️ 461 -> 459 (2026-08-31). THE ONE LEGITIMATE WAY THIS NUMBER GOES DOWN:
+  // the ENGLISH source deleted the keys, so Indonesian did not "shrink", it
+  // mirrored a deletion. `plan.included.lite.6` and `plan.included.pro.7` were
+  // both "AI research agent", removed from the LITE and PRO cards when the
+  // owner narrowed the agent to MAX (*"Allow the new pro plan to have the
+  // inspiration page but don't allow them to have the ripple agent"*).
+  // `plan.included.max.7` is untouched. Lowering this literal for any OTHER
+  // reason is the exact regression it exists to catch: check `lib/i18n/en/**`
+  // no longer defines the key before you touch it.
+  landing: 459,
 };
 
 describe("the Indonesian catalogue", () => {

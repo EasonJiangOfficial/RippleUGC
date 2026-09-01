@@ -11,21 +11,26 @@ export const metadata: Metadata = {
 };
 
 /**
- * Inspiration Creators — visible to all logged-in users. Free users land here
- * and see a greyed preview with an "Upgrade to Pro" CTA; Pro users (PRO / MAX /
- * ADMIN / active trial) see the full research workspace, research agent
- * INCLUDED. Every /api/inspiration/* route stays guarded by
- * requireSoftwareFeatureUser() for defense in depth.
+ * Inspiration Creators — visible to all logged-in users. FREE users land here
+ * and see a greyed preview with an "Upgrade" CTA; every SOLD tier (LITE / PRO /
+ * MAX / ADMIN) and an active TRIAL see the full research workspace. Every
+ * /api/inspiration/* route stays guarded by requireSoftwareFeatureUser() for
+ * defense in depth.
  *
  * ⚠️ 2026-08-15 — LITE SEES THE FULL WORKSPACE TOO. The owner named this page
  * when he moved the line: *"make sure the lite plan has the inspiration
- * library"*. Only FREE (and a trial-funded account, which is not entitled to
- * the software feature set) still gets the greyed preview.
+ * library"*.
  *
- * The research agent used to be greyed out for non-Max. That fork is gone
- * (2026-08, owner: Pro and Max have the same feature access) — the Ask routes
- * moved from requireMaxUser to the Pro-tier guard and the client stopped reading
- * `isMax` in the same commit.
+ * ⚠️ 2026-08-31, TWO RULINGS LAND HERE AT ONCE.
+ *  · *"Trial gets max feature set"* — a trial-funded account used to get the
+ *    greyed preview, which is what the owner hit: the Inspiration nav row was
+ *    hidden on their own trial account. It now sees the full workspace.
+ *  · *"Allow the new pro plan to have the inspiration page but don't allow them
+ *    to have the ripple agent"* — so the PAGE is unchanged for PRO and LITE,
+ *    but the research composer inside it is not: `rippleAgentAccess`
+ *    (lib/agent/ripple-agent-route.ts) resolves both to "help", and the Ask
+ *    routes admit only MAX / ADMIN / trial (`requireResearchAgentUser`).
+ *    The corpus is not what narrowed; the agent is.
  */
 export default async function Page() {
   // ⛳ THE ONBOARDING STEP'S ONLY SIGNAL (owner, 2026-08-27: *"use inspiration

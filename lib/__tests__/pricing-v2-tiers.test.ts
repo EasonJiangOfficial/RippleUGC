@@ -104,25 +104,37 @@ describe("annual pricing is per-tier and self-consistent", () => {
     // "equal" is the whole point of the rewrite — a relationship, not a
     // number, so it is exactly what would silently invert if a later edit
     // touched one tier's figures without checking the other two.
-    expect(ANNUAL_DISCOUNT_PERCENT.lite).toBeLessThan(ANNUAL_DISCOUNT_PERCENT.pro);
-    expect(ANNUAL_DISCOUNT_PERCENT.pro).toBeLessThan(ANNUAL_DISCOUNT_PERCENT.max);
+    expect(ANNUAL_DISCOUNT_PERCENT.lite).toBeLessThan(
+      ANNUAL_DISCOUNT_PERCENT.pro,
+    );
+    expect(ANNUAL_DISCOUNT_PERCENT.pro).toBeLessThan(
+      ANNUAL_DISCOUNT_PERCENT.max,
+    );
     // Not equal, unlike the pre-2026-08-14 scheme.
-    expect(new Set(SOLD_TIERS.map((t) => ANNUAL_DISCOUNT_PERCENT[t])).size).toBe(3);
+    expect(
+      new Set(SOLD_TIERS.map((t) => ANNUAL_DISCOUNT_PERCENT[t])).size,
+    ).toBe(3);
   });
 
   it("ANNUAL_DISCOUNT_PERCENT_MAX is the biggest of the three declared discounts", () => {
     // This is what shared copy ("save up to N%") is now allowed to claim —
     // never a single flat number implying every tier gets the same cut.
     expect(ANNUAL_DISCOUNT_PERCENT_MAX).toBe(ANNUAL_DISCOUNT_PERCENT.max);
-    expect(ANNUAL_DISCOUNT_PERCENT_MAX).toBeGreaterThanOrEqual(ANNUAL_DISCOUNT_PERCENT.lite);
-    expect(ANNUAL_DISCOUNT_PERCENT_MAX).toBeGreaterThanOrEqual(ANNUAL_DISCOUNT_PERCENT.pro);
+    expect(ANNUAL_DISCOUNT_PERCENT_MAX).toBeGreaterThanOrEqual(
+      ANNUAL_DISCOUNT_PERCENT.lite,
+    );
+    expect(ANNUAL_DISCOUNT_PERCENT_MAX).toBeGreaterThanOrEqual(
+      ANNUAL_DISCOUNT_PERCENT.pro,
+    );
   });
 
   it("renders cents without dropping a trailing zero", () => {
     // The bug this guards: `${107.5}` renders "107.5", which reads as a typo on
     // a pricing card. Whole dollars must NOT gain ".00".
     for (const tier of SOLD_TIERS) {
-      expect(formatPrice(PRICING[tier].monthly)).toBe(String(PRICING[tier].monthly));
+      expect(formatPrice(PRICING[tier].monthly)).toBe(
+        String(PRICING[tier].monthly),
+      );
       expect(formatPrice(PRICING[tier].yearlyMonthly)).toBe(
         Number.isInteger(PRICING[tier].yearlyMonthly)
           ? String(PRICING[tier].yearlyMonthly)
@@ -194,8 +206,16 @@ describe("LITE's marketed bullets match what the code actually enforces", () => 
     const bullets = PLAN_LANDING_INCLUDED.lite.join(" | ").toLowerCase();
     expect(bullets).toContain("drive");
     expect(bullets).toContain("inspiration");
-    expect(bullets).toContain("research agent");
     expect(bullets).toContain("view refresh");
+    // ⬅️ INVERTED AGAIN 2026-08-31. This line read
+    // `expect(bullets).toContain("research agent")`. Owner, verbatim: *"Allow
+    // the new pro plan to have the inspiration page but don't allow them to
+    // have the ripple agent"* — and LITE moves with PRO, because the cheaper
+    // tier cannot keep a feature the tier above it is denied. The gate is
+    // `requireResearchAgentUser()` on all three Ask routes, so a bullet here
+    // would advertise a 403. Everything else LITE was unlocked for in
+    // 2026-08-15 stays asserted above.
+    expect(bullets).not.toContain("research agent");
   });
 
   it("still advertises NEITHER of the two things LITE genuinely cannot have", () => {
@@ -235,10 +255,15 @@ describe("LITE's marketed bullets match what the code actually enforces", () => 
     // Kept as an assertion (not deleted) because the failure it now catches is
     // the reverse and just as bad: a well-meaning revert to `false` would
     // un-sell a tier's headline features with nothing else going red.
+    //
+    // ⬅️ "Research agent" WAS IN THIS LIST AND IS NOW ASSERTED THE OTHER WAY
+    // (2026-08-31). Owner, verbatim: *"Allow the new pro plan to have the
+    // inspiration page but don't allow them to have the ripple agent"*. LITE
+    // moves with PRO. Everything else on the 2026-08-15 unlock is untouched,
+    // which is exactly what the list below still pins.
     const softwareRows = [
       "Google Drive batch auto-import",
       "Video inspiration scraper",
-      "Research agent",
       "AI Video Feedback (brain-response scoring)",
       "Auto-feedback via Discord & Slack",
     ];
@@ -246,6 +271,45 @@ describe("LITE's marketed bullets match what the code actually enforces", () => 
       const row = PLAN_FEATURES.find((f) => f.name === name);
       expect(row, `missing row: ${name}`).toBeDefined();
       expect(row!.lite, name).toBe(true);
+    }
+  });
+
+  it("the research agent row is MAX-only, and no card claims it below MAX", () => {
+    // ⬅️ NEW 2026-08-31, and it is the drift guard for the whole ruling. Owner,
+    // verbatim: *"Allow the new pro plan to have the inspiration page but don't
+    // allow them to have the ripple agent"*.
+    //
+    // Two halves, because the copy and the table drift apart independently: a
+    // well-meaning revert of either one alone is what this catches.
+    const row = PLAN_FEATURES.find((f) => f.name === "Research agent");
+    expect(row, "the Research agent row must still exist").toBeDefined();
+    expect(row!.lite, "LITE").toBe(false);
+    expect(row!.pro, "PRO").toBe(false);
+    expect(row!.max, "MAX").toBe(true);
+
+    expect(
+      PLAN_LANDING_INCLUDED.pro.join(" | ").toLowerCase(),
+      "the PRO card must not sell a feature requireResearchAgentUser() refuses",
+    ).not.toContain("research agent");
+    expect(
+      PLAN_LANDING_INCLUDED.lite.join(" | ").toLowerCase(),
+      "nor the LITE card",
+    ).not.toContain("research agent");
+    // MAX keeps it — this is a narrowing, not a deletion.
+    expect(PLAN_LANDING_INCLUDED.max.join(" | ").toLowerCase()).toContain(
+      "research agent",
+    );
+
+    // The inspiration LIBRARY did not move. If this ever goes red alongside the
+    // rows above, someone read "no ripple agent" as "no inspiration page".
+    for (const stillLite of [
+      "Video inspiration scraper",
+      "Google Drive batch auto-import",
+    ]) {
+      expect(
+        PLAN_FEATURES.find((f) => f.name === stillLite)!.lite,
+        stillLite,
+      ).toBe(true);
     }
   });
 

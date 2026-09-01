@@ -68,6 +68,7 @@ import {
   redirectIfNotPro,
   requireMaxUser,
   requireProUser,
+  requireResearchAgentUser,
   requireSoftwareFeatureUser,
 } from "@/lib/plan";
 
@@ -136,18 +137,46 @@ describe("requireSoftwareFeatureUser", () => {
     expect(result.error?.status).toBe(403);
   });
 
-  it("BLOCKS a trial-funded user, exactly as requireProUser does", async () => {
-    // ⚠️ THE ASSERTION THAT MAKES THE WIDENING SAFE. `effectivePlan` resolves an
-    // active undecided trial to MAX, which IS in SOFTWARE_FEATURE_PLANS — so
-    // the tier set alone would admit every free trial. `requirePlanAccess`'s
-    // `isTrialFunded` denial is what stops it, and it is shared, not
-    // re-implemented. If this goes red, the trial has silently been given the
-    // whole feature set.
+  // ── INVERTED 2026-08-31 ─────────────────────────────────────────────────
+  // WAS "BLOCKS a trial-funded user, exactly as requireProUser does", on the
+  // 2026-08-14 ruling that the trial was five videos with auto-posting,
+  // auto-warmup and auto-editing and nothing else.
+  //
+  // Owner, 2026-08-31, verbatim: *"Trial gets max feature set"*. Reported after
+  // the Inspiration nav row was hidden from the owner's own trial account —
+  // this denial, in `requirePlanAccess`, is what hid it. `effectivePlan` has
+  // always resolved an active undecided trial to MAX; every gate now agrees
+  // with it. Inverted, not deleted.
+  it("ALLOWS a trial-funded user — owner, 2026-08-31: the trial gets the MAX feature set (was: blocked)", async () => {
     mockUserFindUnique.mockResolvedValue({
       plan: "MAX",
       trialEndsAt: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000),
       stripeSubscriptionId: null,
       trialDecisionMade: false,
+    });
+
+    const result = await requireSoftwareFeatureUser();
+
+    expect(result.userId).toBe("u1");
+    expect(result.error).toBeNull();
+  });
+
+  it("still BLOCKS a SPENT trial — the five-video budget is not what changed", async () => {
+    // `needsTrialDecision` resolves a trial that has published its five to
+    // FREE inside `effectivePlan`, and FREE is in no allowed set. The
+    // 2026-08-31 supersession widened what a LIVE trial gets; the budget that
+    // ends it is untouched.
+    mockUserFindUnique.mockResolvedValue({
+      plan: "MAX",
+      trialEndsAt: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000),
+      stripeSubscriptionId: null,
+      trialDecisionMade: false,
+      scheduledPosts: Array.from({ length: 5 }, (_, i) => ({
+        id: `p${i}`,
+        status: "POSTED",
+        postedAt: new Date(),
+        scheduledFor: new Date(),
+      })),
     });
 
     const result = await requireSoftwareFeatureUser();
@@ -242,15 +271,15 @@ describe("requireProUser", () => {
     expect(result.error).toBeNull();
   });
 
-  // ── INVERTED 2026-08-14 ──────────────────────────────────────────────────
-  // This case used to be "allows a FREE user inside an active trial (effective
-  // MAX ∈ allowed)". Owner ruling: the trial is "5 videos with auto-posting,
-  // auto-warmup and auto-editing" — the PRO-tier FEATURE set requireProUser
-  // gates (Drive import, inspiration/research agent, …) was never part of that
-  // promise. requirePlanAccess (lib/plan.ts) now also refuses a trial-funded
-  // account even though `allowedPlans` admits its effective MAX — see
-  // lib/plan-entitlement.ts#isProTierFeatureEligible. Inverted, not deleted.
-  it("BLOCKS a trial-funded user (effective MAX, no subscription) — not part of the 5-video trial (was: allowed)", async () => {
+  // ── INVERTED TWICE. 2026-08-14 blocked it; 2026-08-31 allows it again. ───
+  // Originally "allows a FREE user inside an active trial (effective MAX ∈
+  // allowed)". The 2026-08-14 ruling narrowed the trial to five videos with
+  // auto-posting, auto-warmup and auto-editing, so `requirePlanAccess` refused
+  // a trial-funded account even though `allowedPlans` admitted its effective
+  // MAX. Owner, 2026-08-31, verbatim: *"Trial gets max feature set"* — that
+  // denial is gone from the shared guard. Inverted, never deleted, so the
+  // history of the rule is readable from the test that pins it.
+  it("ALLOWS a trial-funded user (effective MAX, no subscription) — owner, 2026-08-31 (was: blocked)", async () => {
     mockUserFindUnique.mockResolvedValue({
       plan: "FREE",
       trialEndsAt: new Date(Date.now() + 60_000),
@@ -260,8 +289,8 @@ describe("requireProUser", () => {
 
     const result = await requireProUser();
 
-    expect(result.userId).toBeNull();
-    expect(result.error?.status).toBe(403);
+    expect(result.userId).toBe("u1");
+    expect(result.error).toBeNull();
   });
 
   it("still allows a paying subscriber even with a stray future trialEndsAt (a real sub always wins)", async () => {
@@ -498,12 +527,11 @@ describe("redirectIfNotPro / redirectIfNotMax", () => {
     await expectRedirect(redirectIfNotMax, "/billing");
   });
 
-  // ── INVERTED 2026-08-14 ──────────────────────────────────────────────────
-  // Was "does NOT redirect an active-trial FREE user (effective MAX) on a
-  // MAX-gated page". `redirectIfMissingAccess` now also refuses a trial-
-  // funded user — see the matching requireProUser inversion above and
-  // lib/plan-entitlement.ts#isProTierFeatureEligible.
-  it("redirects a trial-funded user (effective MAX, no subscription) to /billing on a MAX-gated page (was: no redirect)", async () => {
+  // ── INVERTED TWICE, back to the original. 2026-08-14 redirected it;
+  // 2026-08-31 does not. Owner: *"Trial gets max feature set"*, so a page-level
+  // gate must let a trialling creator through exactly as a MAX creator is.
+  // The matching `requireProUser` inversion is above.
+  it("does NOT redirect a trial-funded user (effective MAX) on a MAX-gated page — owner, 2026-08-31", async () => {
     mockGetServerSession.mockResolvedValue({ user: { id: "u1" } });
     mockUserFindUnique.mockResolvedValue({
       plan: "FREE",
@@ -511,7 +539,9 @@ describe("redirectIfNotPro / redirectIfNotMax", () => {
       stripeSubscriptionId: null,
       trialDecisionMade: false,
     });
-    await expectRedirect(redirectIfNotMax, "/billing");
+
+    await expect(redirectIfNotMax()).resolves.toBeUndefined();
+    expect(mockRedirect).not.toHaveBeenCalled();
   });
 
   it("does NOT redirect a paying subscriber even with a stray future trialEndsAt", async () => {
@@ -525,5 +555,73 @@ describe("redirectIfNotPro / redirectIfNotMax", () => {
 
     await expect(redirectIfNotMax()).resolves.toBeUndefined();
     expect(mockRedirect).not.toHaveBeenCalled();
+  });
+});
+
+// ── requireResearchAgentUser ─────────────────────────────────────────────────
+//
+// NEW 2026-08-31. Owner, verbatim: *"Allow the new pro plan to have the
+// inspiration page but don't allow them to have the ripple agent"*, and for
+// what PRO gets instead: *"they should just do it on the support page and also
+// have the help or help support bot in the corner"*.
+//
+// It is `requirePlanAccess(RESEARCH_AGENT_PLANS)` — MAX, ADMIN, and an active
+// trial. LITE moves with PRO: it previously had a CAPPED research agent, and
+// the cheaper tier cannot keep a feature the tier above it is denied.
+//
+// ⛔ It is NOT `requireMaxUser`, which stays a tombstone with zero non-test
+// callers (lib/__tests__/plan-pro-max-feature-parity.test.ts pins that).
+describe("requireResearchAgentUser", () => {
+  const PAYING = { trialEndsAt: null, stripeSubscriptionId: "sub_real", trialDecisionMade: true };
+
+  beforeEach(() => {
+    mockRequireSession.mockResolvedValue({ userId: "u1", error: null });
+  });
+
+  it.each(["MAX", "ADMIN"] as const)("ALLOWS a paying %s user", async (plan) => {
+    mockUserFindUnique.mockResolvedValue({ plan, ...PAYING });
+
+    const result = await requireResearchAgentUser();
+
+    expect(result.userId).toBe("u1");
+    expect(result.error).toBeNull();
+  });
+
+  it.each(["PRO", "LITE", "FREE"] as const)(
+    "REFUSES a %s user with 403 — the library stays open, the agent does not",
+    async (plan) => {
+      mockUserFindUnique.mockResolvedValue({ plan, ...PAYING });
+
+      const result = await requireResearchAgentUser();
+
+      expect(result.userId).toBeNull();
+      expect(result.error?.status).toBe(403);
+    },
+  );
+
+  it("ALLOWS a trial-funded user — the trial gets the MAX feature set", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      plan: "FREE",
+      trialEndsAt: new Date(Date.now() + 60_000),
+      stripeSubscriptionId: null,
+      trialDecisionMade: false,
+    });
+
+    const result = await requireResearchAgentUser();
+
+    expect(result.userId).toBe("u1");
+    expect(result.error).toBeNull();
+  });
+
+  it("and requireSoftwareFeatureUser still ADMITS the same PRO and LITE users", async () => {
+    // The single difference between the two guards, pinned from both sides. If
+    // this goes red, PRO or LITE has lost the inspiration library as well as
+    // the agent, which is not what the owner ruled.
+    for (const plan of ["PRO", "LITE"] as const) {
+      mockUserFindUnique.mockResolvedValue({ plan, ...PAYING });
+      const result = await requireSoftwareFeatureUser();
+      expect(result.userId, plan).toBe("u1");
+      expect(result.error, plan).toBeNull();
+    }
   });
 });

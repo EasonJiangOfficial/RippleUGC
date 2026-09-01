@@ -33,10 +33,13 @@ import {
   isMaxTierPlan,
   isProTierFeatureEligible,
   isProTierPlan,
+  isResearchAgentEligible,
+  isResearchAgentPlan,
   isSoftwareFeatureEligible,
   isSoftwareFeaturePlan,
   MAX_TIER_PLANS,
   PRO_TIER_PLANS,
+  RESEARCH_AGENT_PLANS,
   SOFTWARE_FEATURE_PLANS,
 } from "@/lib/plan-entitlement";
 import {
@@ -206,10 +209,13 @@ export {
   isMaxTierPlan,
   isProTierFeatureEligible,
   isProTierPlan,
+  isResearchAgentEligible,
+  isResearchAgentPlan,
   isSoftwareFeatureEligible,
   isSoftwareFeaturePlan,
   MAX_TIER_PLANS,
   PRO_TIER_PLANS,
+  RESEARCH_AGENT_PLANS,
   SOFTWARE_FEATURE_PLANS,
 };
 export type { EffectivePlanUser };
@@ -1053,15 +1059,19 @@ async function requirePlanAccess(
   }
 
   const plan = effectivePlan(user as EffectivePlanUser);
-  // ⚠️ TRIAL-FUNDED DENIAL (owner, 2026-08-14): the trial is "5 videos with
-  // auto-posting, auto-warmup and auto-editing", not the PRO/MAX feature set.
-  // `effectivePlan` still resolves an active trial to MAX so those THREE
-  // capabilities keep working (see isProTierFeatureEligible's docblock), but a
-  // Pro-tier-gated FEATURE (Drive import, inspiration/research agent, …) must
-  // still refuse a trial-funded account even though `allowedPlans` admits MAX.
-  // A genuinely paying subscriber is unaffected — isTrialFunded is false the
-  // moment a real stripeSubscriptionId exists.
-  if (!allowedPlans.includes(plan) || isTrialFunded(user as EffectivePlanUser)) {
+  // ⚠️ THE TRIAL-FUNDED DENIAL THAT USED TO SIT HERE IS GONE (owner,
+  // 2026-08-31: *"Trial gets max feature set"*). It read "the trial is 5 videos
+  // with auto-posting, auto-warmup and auto-editing, not the PRO/MAX feature
+  // set" (owner, 2026-08-14) and refused a trial-funded account at every gate
+  // even when `allowedPlans` admitted MAX — which is what hid the Inspiration
+  // nav row from a trialling creator. The full supersession, with both quotes
+  // and the RapidAPI cost note, is recorded on `isProTierFeatureEligible`
+  // (lib/plan-entitlement.ts); this guard now simply asks the tier question.
+  //
+  // A SPENT trial is still refused, and by the right mechanism: `effectivePlan`
+  // resolves it to "FREE" through `needsTrialDecision`, and FREE is in none of
+  // the allowed sets.
+  if (!allowedPlans.includes(plan)) {
     return {
       userId: null,
       error: NextResponse.json(
@@ -1100,6 +1110,30 @@ export async function requireSoftwareFeatureUser(): Promise<{
   error: NextResponse | null;
 }> {
   return requirePlanAccess(SOFTWARE_FEATURE_PLANS, "paid-plan");
+}
+
+/**
+ * The route guard for the Ripple RESEARCH agent — MAX, ADMIN, and an active
+ * trial (owner, 2026-08-31: PRO keeps the inspiration page but not the ripple
+ * agent; the trial gets the max feature set).
+ *
+ * ⛔ NOT `requireMaxUser` below. That guard is a tombstone whose zero-caller
+ * property is enforced by `lib/__tests__/plan-pro-max-feature-parity.test.ts`,
+ * and reviving it would also revive `MAX_TIER_PLANS` as a feature-gate set.
+ * A new rule gets its own named set — see `RESEARCH_AGENT_PLANS`
+ * (lib/plan-entitlement.ts) — even though the two currently hold the same two
+ * strings: they answer different questions and will move independently.
+ *
+ * Its client twin is `researchAgentAvailable` on `GET /api/user/plan`, read by
+ * `rippleAgentAccess` (lib/agent/ripple-agent-route.ts). Both come from
+ * `isResearchAgentEligible`, so admission and the rendered access level cannot
+ * disagree.
+ */
+export async function requireResearchAgentUser(): Promise<{
+  userId: string | null;
+  error: NextResponse | null;
+}> {
+  return requirePlanAccess(RESEARCH_AGENT_PLANS, "Max");
 }
 
 /**
@@ -1155,9 +1189,10 @@ async function redirectIfMissingAccess(allowedPlans: readonly Plan[]): Promise<v
     return;
   }
   const plan = effectivePlan(user as EffectivePlanUser);
-  // See the matching note in requirePlanAccess above: a trial-funded MAX must
-  // not pass a Pro-tier-gated PAGE either.
-  if (!allowedPlans.includes(plan) || isTrialFunded(user as EffectivePlanUser)) {
+  // See the matching note in requirePlanAccess above: the trial-funded denial
+  // was removed here too on 2026-08-31, so a trialling creator reaches a
+  // Pro-tier-gated PAGE exactly as a MAX creator does.
+  if (!allowedPlans.includes(plan)) {
     redirect(PLAN_BILLING_HREF);
   }
 }
@@ -1521,6 +1556,15 @@ export async function getPlanStatus(userId: string) {
   // so the two fields differ on exactly one cohort — a paying LITE subscriber.
   const softwareFeaturesAvailable = isSoftwareFeatureEligible(entitlementUser);
 
+  // ⚠️ NEW 2026-08-31 — THE RIPPLE RESEARCH AGENT'S OWN FIELD, because it is
+  // now the one software feature that stops at MAX (owner: PRO gets the
+  // inspiration page but not the ripple agent). A client surface that decides
+  // whether to open the RESEARCH composer must read THIS, not
+  // `softwareFeaturesAvailable` (which admits LITE and PRO to the library) and
+  // not `proFeaturesAvailable` (which admits PRO). Same predicate the
+  // `requireResearchAgentUser` route guard uses, computed once here.
+  const researchAgentAvailable = isResearchAgentEligible(entitlementUser);
+
   const creditMetered = isCreditMeteredUser({ ...user, plan });
 
   // Best-effort, one-time "you have free boosted campaign slots" nudge — see
@@ -1537,6 +1581,7 @@ export async function getPlanStatus(userId: string) {
     isMax,
     proFeaturesAvailable,
     softwareFeaturesAvailable,
+    researchAgentAvailable,
     isVaManaged,
     isAdmin,
     // THE gate the UI must read to decide credit-balance vs. legacy daily-quota
@@ -1719,6 +1764,9 @@ export function impersonationViewPlanStatus() {
     // 2026-08-15) does not silently see `undefined` and grey itself out inside
     // a view-as session.
     softwareFeaturesAvailable: true,
+    // A MAX-level render has the research agent, so a leader viewing-as sees
+    // the same agent the creator would. Same reasoning as the two fields above.
+    researchAgentAvailable: true,
     // MAX is credit-metered (lib/credits/plans.ts) — kept consistent with the
     // real getPlanStatus field rather than hand-picking `true`, so a future
     // change to which plans meter credits can't silently diverge here.

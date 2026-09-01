@@ -7,7 +7,9 @@ const { requireProUserMock, findUniqueMock, deleteMock } = vi.hoisted(() => ({
   deleteMock: vi.fn(),
 }));
 
-vi.mock("@/lib/plan", () => ({ requireSoftwareFeatureUser: requireProUserMock }));
+// ⚠️ 2026-08-31 — the route moved to `requireResearchAgentUser` (MAX / ADMIN
+// / trial). Owner: PRO gets the inspiration page but not the ripple agent.
+vi.mock("@/lib/plan", () => ({ requireResearchAgentUser: requireProUserMock }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     trendAskQuery: {

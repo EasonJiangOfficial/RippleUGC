@@ -620,7 +620,7 @@ export const landing = {
 
   // ── Ang pinagsasaluhang pricing prose ──────────────────────────────────
   "plan.tagline.lite":
-    "Lahat ng feature. Walang credits, walang boosted campaign.",
+    "Auto-posting at ang buong inspiration library. Walang credits, walang boosted campaign.",
   "plan.tagline.pro":
     "Mga boosted campaign, kasama ang credits para sa hands-on na pag-post at pag-edit.",
   "plan.tagline.max":
@@ -633,7 +633,6 @@ export const landing = {
   "plan.included.lite.3": "{refreshes} view refresh kada araw",
   "plan.included.lite.4": "Batch import mula sa Google Drive",
   "plan.included.lite.5": "Scraper ng video na pagkukunan ng ideya",
-  "plan.included.lite.6": "AI research agent",
 
   "plan.included.pro.0": "{posts} API post kada araw, walang credit",
   "plan.included.pro.1": "Walang limitasyong UGC deal",
@@ -643,14 +642,13 @@ export const landing = {
   "plan.included.pro.4": "{boosted} boosted campaign na kasama na",
   "plan.included.pro.5": "Batch import mula sa Google Drive",
   "plan.included.pro.6": "Scraper ng video na pagkukunan ng ideya",
-  "plan.included.pro.7": "AI research agent",
 
   "plan.included.max.0": "{posts} API post kada araw, walang credit",
   "plan.included.max.1": "Walang limitasyong UGC deal",
   "plan.included.max.2": "{refreshes} view refresh kada araw",
   "plan.included.max.3":
     "{credits} credits kada buwan para sa premium na pag-post at pag-edit",
-  "plan.included.max.4": "{boosted} boosted campaign na kasama na",
+  "plan.included.max.4": "Walang limiteng boosted campaign na kasama na",
   "plan.included.max.5": "Batch import mula sa Google Drive",
   "plan.included.max.6": "Scraper ng video na pagkukunan ng ideya",
   "plan.included.max.7": "AI research agent",

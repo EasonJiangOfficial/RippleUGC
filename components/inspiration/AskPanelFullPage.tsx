@@ -143,13 +143,22 @@ function RippleAgentTierMark({ access }: { access: RippleAgentAccess }) {
  * The way out of the tier limit. `null` for the full agent — a creator who is
  * not being refused anything must not be sold to.
  *
- * ⚠️ CORRECTED 2026-08-29. This said *"It says MAX, not Pro, because
- * `app/api/inspiration/ask/route.ts` guards both of its methods with
- * `requireMaxUser()`."* The route does no such thing — it admits on
- * `requireSoftwareFeatureUser()` (LITE and up) and splits on
- * `isProTierFeatureEligible` (PRO and up). Naming Max sold a creator three
- * tiers past what the feature costs, which is the same class of error the
- * old sentence was written to avoid, pointing the other way.
+ * ⚠️ THE TIER IT NAMES IS MAX AGAIN (2026-08-31), AND THIS TIME THE ROUTE
+ * AGREES. Owner, verbatim: *"Allow the new pro plan to have the inspiration
+ * page but don't allow them to have the ripple agent"*. All three Ask routes
+ * call `requireResearchAgentUser()` — `RESEARCH_AGENT_PLANS` = MAX / ADMIN,
+ * plus an active trial, which `effectivePlan` resolves to MAX.
+ *
+ * ⚠️ Read the two corrections before editing this string; the copy has been
+ * wrong in BOTH directions and each time it cost a real creator:
+ *  · It once said *"It says MAX, not Pro, because the ask route guards both
+ *    methods with `requireMaxUser()`"*. That was false — the route admitted
+ *    LITE and up — so it sold a creator three tiers past what the feature
+ *    cost. Corrected 2026-08-29 to name Lite.
+ *  · Naming Lite is now false in the other direction: a LITE or PRO creator
+ *    reading "starts on Lite" would buy a tier that still cannot ask.
+ * The rule is the same both times: name the tier the SERVER GUARD admits,
+ * never the tier the copy wishes were true.
  */
 function RippleAgentUpgradeNotice({ access }: { access: RippleAgentAccess }) {
   if (access === "full") return null;
@@ -161,12 +170,12 @@ function RippleAgentUpgradeNotice({ access }: { access: RippleAgentAccess }) {
       <span className="font-medium text-themed">
         {access === "limited"
           ? "Researching your niches, with cited videos, is part of your plan."
-          : "Asking how Ripple works is free on every plan."}
+          : "Asking how Ripple works is free on every plan, and so is support."}
       </span>
       <span>
         {access === "limited"
-          ? "Pro widens the sources on every answer and adds pasted link scripts and planner proposals."
-          : "Researching your niches, with cited videos, starts on Lite."}
+          ? "Max widens the sources on every answer and adds pasted link scripts and planner proposals."
+          : "Researching your niches, with cited videos, is on Max."}
       </span>
       <a
         href="/pricing"
@@ -356,7 +365,7 @@ export function AskPanelFullPage({
                   like data loss. */}
               {access === "help" && (
                 <p className="px-2 py-6 text-center text-xs leading-relaxed text-themed-dim">
-                  Research threads are saved here from the Lite plan up.
+                  Research threads are saved here on the Max plan.
                 </p>
               )}
 

@@ -39,7 +39,9 @@ const {
 const featureFlags = vi.hoisted(() => ({ INSPIRATION_ASK_DISABLED: false }));
 vi.mock("@/lib/feature-flags", () => featureFlags);
 
-vi.mock("@/lib/plan", () => ({ requireSoftwareFeatureUser: requireProUserMock }));
+// ⚠️ 2026-08-31 — the route moved to `requireResearchAgentUser` (MAX / ADMIN
+// / trial). Owner: PRO gets the inspiration page but not the ripple agent.
+vi.mock("@/lib/plan", () => ({ requireResearchAgentUser: requireProUserMock }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     trendAskQuery: {
@@ -51,9 +53,10 @@ vi.mock("@/lib/prisma", () => ({
     campaign: { findMany: campaignFindManyMock },
     niche: { findUnique: nicheFindUniqueMock, findMany: nicheFindManyMock },
     // 2026-08-16: the route re-reads the caller's entitlement columns to
-    // decide FULL vs LIMITED agent depth. Admission is still
-    // requireSoftwareFeatureUser (LITE included) — this only chooses how deep
-    // the retrieval goes and whether pasted links are transcribed.
+    // decide FULL vs LIMITED agent depth. Since 2026-08-31 admission is
+    // requireResearchAgentUser (MAX / ADMIN / trial), so on the live path this
+    // only ever answers FULL; it stays a predicate as the belt to that guard's
+    // braces.
     user: { findUnique: userFindUniqueMock },
   },
 }));
@@ -303,14 +306,25 @@ describe("POST /api/inspiration/ask", () => {
   });
 
   /**
-   * ═══ LITE CAN LOOK. PRO/MAX CAN ACT. ═══════════════════════════════════════
-   * Owner, 2026-08-16: the full Ripple agent is PRO/MAX; LITE keeps the
-   * inspiration library and a LIMITED agent. Admission is unchanged
-   * (`requireSoftwareFeatureUser` still admits LITE — a LITE creator is not
-   * refused), so the whole tier difference lives in these two behaviours, and
-   * they are the part with revenue attached.
+   * ═══ THE DEPTH PREDICATE, NOW BEHIND A NARROWER DOOR ══════════════════════
+   * Owner, 2026-08-16: the full Ripple agent is PRO/MAX; LITE kept the
+   * inspiration library and a LIMITED agent, and admission
+   * (`requireSoftwareFeatureUser`) admitted LITE, so the whole tier difference
+   * lived in these two behaviours.
+   *
+   * ⚠️ 2026-08-31 — ADMISSION NARROWED TO `requireResearchAgentUser`
+   * (MAX / ADMIN / trial). Owner: *"Allow the new pro plan to have the
+   * inspiration page but don't allow them to have the ripple agent"*, and LITE
+   * moved with PRO rather than keeping a feature the tier above it is denied.
+   * No LITE row reaches this route any more.
+   *
+   * These cases are KEPT, and they are not vacuous: the route still asks
+   * `isProTierFeatureEligible` rather than hard-coding `fullAgent = true`, so
+   * this describe is what proves the depth split still WORKS if admission is
+   * ever widened again. It pins a predicate, not a live cohort — the live
+   * refusal is pinned in lib/__tests__/plan-access-guards-edge-cases.test.ts.
    */
-  describe("agent tier: LIMITED (a paying LITE subscriber)", () => {
+  describe("agent depth: LIMITED (the capped path, no longer reachable at the door)", () => {
     /** A genuinely paying LITE row: real subscription, no trial funding. */
     const LITE_USER = {
       plan: "LITE",

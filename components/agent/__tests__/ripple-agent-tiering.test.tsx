@@ -70,17 +70,24 @@ describe("Ripple agent commands, by plan", () => {
   });
 
   it("a plan without research: every research command is greyed and says what to do", () => {
-    // This is a FREE / lapsed creator. A PRO one is "full" and a paying LITE
-    // one is "limited" — neither reaches this branch.
+    // ⚠️ 2026-08-31 — THIS BRANCH IS NOW MOST PAYING CREATORS, not just a
+    // lapsed one. Owner: *"Allow the new pro plan to have the inspiration page
+    // but don't allow them to have the ripple agent"*, and LITE moved with PRO.
+    // FREE, LITE and PRO all resolve to "help"; only MAX / ADMIN / an active
+    // trial resolve to "full".
     renderMenu("help");
     for (const label of RESEARCH_LABELS) {
       const button = screen.getByText(label).closest("button")!;
       expect(button, label).toBeDisabled();
       // The refusal names the plan AND the way out, in the one line it has.
       expect(button.textContent, label).toContain(AGENT_COMMAND_LOCKED_REASON);
-      // ⚠️ 2026-08-29 — was `/Max/`. The cheapest plan that actually reaches
-      // the research agent is LITE, and naming Max upsold three tiers past it.
-      expect(AGENT_COMMAND_LOCKED_REASON).toMatch(/Lite/);
+      // ⚠️ INVERTED TWICE. It asserted `/Max/`, then `/Lite/` on 2026-08-29
+      // (the route admitted LITE, so naming Max upsold three tiers), and now
+      // `/Max/` again — because on 2026-08-31 the route itself narrowed to
+      // `requireResearchAgentUser()`. The invariant behind all three versions
+      // is the same: this string names the tier the SERVER GUARD admits.
+      expect(AGENT_COMMAND_LOCKED_REASON).toMatch(/Max/);
+      expect(AGENT_COMMAND_LOCKED_REASON).not.toMatch(/Lite|Pro/);
       expect(AGENT_COMMAND_LOCKED_REASON).toMatch(/pricing/i);
     }
   });
@@ -201,7 +208,7 @@ describe("LIMITED — a paying LITE creator", () => {
     expect(onUseTemplate).toHaveBeenCalledTimes(1);
   });
 
-  it("the three fullAgent-only commands are greyed, and name PRO not MAX", () => {
+  it("the three fullAgent-only commands are greyed, and name MAX (was: PRO)", () => {
     renderMenu("limited");
     for (const label of FULL_ONLY_LABELS) {
       const button = screen.getByText(label).closest("button")!;
@@ -210,9 +217,14 @@ describe("LIMITED — a paying LITE creator", () => {
         AGENT_COMMAND_FULL_ONLY_REASON,
       );
     }
-    expect(AGENT_COMMAND_FULL_ONLY_REASON).toMatch(/Pro/);
+    // ⚠️ INVERTED 2026-08-31 — was `/Pro/` and `not /Max/`. The full agent is
+    // a MAX feature now, so naming Pro would sell a tier that cannot ask.
+    expect(AGENT_COMMAND_FULL_ONLY_REASON).toMatch(/Max/);
     expect(AGENT_COMMAND_FULL_ONLY_REASON).toMatch(/pricing/i);
-    expect(AGENT_COMMAND_FULL_ONLY_REASON).not.toMatch(/Max/);
+    expect(AGENT_COMMAND_FULL_ONLY_REASON).not.toMatch(/Pro|Lite/);
+    // The two refusals must stay DISTINGUISHABLE, or the case below (a
+    // "limited" viewer is not a "help" viewer) silently stops proving anything.
+    expect(AGENT_COMMAND_FULL_ONLY_REASON).not.toBe(AGENT_COMMAND_LOCKED_REASON);
   });
 
   it("is NOT the help tier — it never shows the paid-plan refusal", () => {

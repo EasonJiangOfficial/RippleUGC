@@ -74,9 +74,16 @@ const FEATURE_ROW_GATES: Readonly<Record<string, readonly string[]>> = {
     "app/api/posts/[id]/reference-video/route.ts",
     "app/api/posts/[id]/reference-video/from-url/route.ts",
   ],
+  // ⚠️ LITE-FALSE SINCE 2026-08-31, so both loops below SKIP this row. Owner,
+  // verbatim: *"Allow the new pro plan to have the inspiration page but don't
+  // allow them to have the ripple agent"*. The skip is why the dedicated
+  // positive case further down exists: without it, a row flipped to `false`
+  // would be unchecked in both directions and the routes could quietly stay
+  // open to LITE and PRO while the table said Max-only.
   "Research agent": [
     "app/api/inspiration/ask/route.ts",
     "app/api/inspiration/ask/[id]/route.ts",
+    "app/api/inspiration/ask/proposal/[id]/route.ts",
   ],
   "Google Drive batch auto-import": [
     "app/api/drive/folders/route.ts",
@@ -148,6 +155,39 @@ describe("the LITE column and the LITE gates agree", () => {
       lying,
       "the pricing table sells these to LITE and the server refuses them",
     ).toEqual([]);
+  });
+
+  it("the Research agent row is MAX-only in the table AND on every one of its routes", () => {
+    // ⚠️ THE HOLE THIS FILLS. Both loops above `continue` on `lite === false`,
+    // so the day the owner narrowed this row (2026-08-31) it stopped being
+    // checked at all — the table could say Max-only while the server happily
+    // admitted LITE and PRO, which is the exact class of drift this whole file
+    // exists to catch, just running in the opposite direction.
+    const row = PLAN_FEATURES.find((f) => f.name === "Research agent");
+    expect(row).toBeDefined();
+    expect(row!.lite).toBe(false);
+    expect(row!.pro).toBe(false);
+    expect(row!.max).toBe(true);
+
+    for (const file of FEATURE_ROW_GATES["Research agent"]!) {
+      const src = read(file);
+      expect(src, `${file} must gate on the research-agent guard`).toContain(
+        "requireResearchAgentUser(",
+      );
+      expect(
+        src,
+        `${file} still admits LITE and PRO via ${SOFTWARE_GUARD}`,
+      ).not.toContain(`${SOFTWARE_GUARD}(`);
+      // ⛔ And it is still not the tombstone.
+      expect(src, file).not.toContain("requireMaxUser");
+    }
+
+    // The LIBRARY did not move with it. The owner's sentence gives PRO the
+    // inspiration page in the same breath as it takes the agent away, so the
+    // scraper routes must still be on the software guard.
+    for (const file of FEATURE_ROW_GATES["Video inspiration scraper"]!) {
+      expect(read(file), file).not.toContain("requireResearchAgentUser(");
+    }
   });
 
   it("every unlocked route actually calls the software guard", () => {
@@ -262,7 +302,20 @@ describe("what LITE must NOT gain", () => {
   });
 });
 
-describe("the trial gains nothing from LITE's widened access", () => {
+// ── REWRITTEN 2026-08-31 ────────────────────────────────────────────────────
+// WAS `describe("the trial gains nothing from LITE's widened access")`. Owner,
+// 2026-08-31, verbatim: *"Trial gets max feature set"* — reported after the
+// Inspiration nav row was hidden from the owner's own trial account, which is
+// exactly what the assertions below used to pin.
+//
+// The 2026-08-14 ruling they encoded (*"the trial shouldnt give the max
+// capability for seven days... the trial is changing to posting five videos...
+// with auto-posting, auto-warm up, and auto editing"*) is superseded and
+// recorded in full on `isProTierFeatureEligible` (lib/plan-entitlement.ts).
+// Inverted, not deleted, and the case that still matters — a SPENT trial keeps
+// nothing — is added below, because that is the boundary the supersession did
+// NOT move.
+describe("the trial now gets the MAX feature set, and a spent trial still gets nothing", () => {
   const TRIAL_FUNDED = {
     // Registration writes MAX for every signup, so an active trial resolves to
     // MAX — this is the exact shape that made the VA incident possible.
@@ -291,8 +344,27 @@ describe("the trial gains nothing from LITE's widened access", () => {
     trialDecisionMade: true,
   };
 
-  it("refuses a trial-funded account despite it resolving to MAX", () => {
-    expect(isSoftwareFeatureEligible(TRIAL_FUNDED)).toBe(false);
+  it("ADMITS a trial-funded account, exactly as it resolves to MAX (was: refused)", () => {
+    expect(isSoftwareFeatureEligible(TRIAL_FUNDED)).toBe(true);
+  });
+
+  it("but a SPENT trial is refused — the five-video budget is what ends it", () => {
+    // `needsTrialDecision` resolves a trial that has published its five to
+    // FREE inside `effectivePlan`, and FREE is in no set here. This is the
+    // boundary the 2026-08-31 supersession left alone, and the reason widening
+    // the trial is not the same as giving MAX away.
+    expect(
+      isSoftwareFeatureEligible({
+        ...TRIAL_FUNDED,
+        scheduledPosts: Array.from({ length: 5 }, (_, i) => ({
+          id: `p${i}`,
+          status: "POSTED" as const,
+          postedAt: new Date(),
+          scheduledFor: new Date(),
+          createdAt: new Date(),
+        })),
+      }),
+    ).toBe(false);
   });
 
   it("admits a genuinely paying LITE subscriber", () => {
@@ -310,12 +382,15 @@ describe("the trial gains nothing from LITE's widened access", () => {
     ).toBe(true);
   });
 
-  it("keeps the route guard's trial denial — the tier set is not the whole gate", () => {
-    // `requirePlanAccess` denies on `isTrialFunded` REGARDLESS of the tier set
-    // it was handed, which is what makes `requireSoftwareFeatureUser` safe to
-    // point at a set containing the trial's own resolved plan.
+  it("the route guard's trial denial is GONE, and the tier set is now the whole gate", () => {
+    // WAS: `requirePlanAccess` denies on `isTrialFunded` REGARDLESS of the tier
+    // set it was handed. That denial is what hid the Inspiration nav row from a
+    // trialling creator; the owner removed it on 2026-08-31. The tier set is
+    // now the entire admission decision, and a spent trial is refused because
+    // `effectivePlan` reports FREE for it, not because of a second predicate.
     const src = read("lib/plan.ts");
-    expect(src).toContain("isTrialFunded(user as EffectivePlanUser)");
+    expect(src).not.toContain("isTrialFunded(user as EffectivePlanUser)");
     expect(src).toContain("requirePlanAccess(SOFTWARE_FEATURE_PLANS");
+    expect(src).toContain("requirePlanAccess(RESEARCH_AGENT_PLANS");
   });
 });

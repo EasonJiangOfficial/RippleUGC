@@ -136,30 +136,59 @@ describe("rippleAgentAccess", () => {
    * The resolver now reads the two fields `getPlanStatus` computes with the
    * server's OWN predicates, so no plan name is re-derived on the client.
    */
-  it("PRO / MAX / ADMIN get the full agent (proFeaturesAvailable)", () => {
+  /**
+   * ═══ NARROWED AGAIN 2026-08-31, AND THIS TIME THE SERVER MOVED FIRST ═════
+   * Owner, verbatim: *"Allow the new pro plan to have the inspiration page but
+   * don't allow them to have the ripple agent"* and *"Trial gets max feature
+   * set"*. All three Ask routes now call `requireResearchAgentUser()`
+   * (MAX / ADMIN / trial), so the client reads the new `researchAgentAvailable`
+   * boolean rather than `proFeaturesAvailable`.
+   *
+   * ⚠️ This is NOT the 2026-08-29 lockout returning. That one narrowed the
+   * CLIENT against a wider server. Here the server is the narrow half and the
+   * client mirrors it; `lib/agent/__tests__/ripple-agent-access-mirrors-server.test.ts`
+   * reads both sources to prove it.
+   */
+  it("MAX / ADMIN / an active trial get the full agent (researchAgentAvailable)", () => {
     expect(
       rippleAgentAccess({
-        proFeaturesAvailable: true,
+        researchAgentAvailable: true,
         softwareFeaturesAvailable: true,
       }),
     ).toBe("full");
   });
 
-  it("a paying LITE subscriber gets the LIMITED agent, not the help agent", () => {
-    // The server admits them and caps their citations to
-    // LIMITED_ASK_CITATION_CAP; it does not refuse them.
+  it("a paying PRO subscriber gets the HELP agent — the corner bot, not the research agent", () => {
+    // WAS "PRO gets the full agent". Owner, 2026-08-31. PRO keeps the whole
+    // inspiration library (`softwareFeaturesAvailable` stays true), which is
+    // why the payload below is the shape it is.
     expect(
       rippleAgentAccess({
-        proFeaturesAvailable: false,
+        researchAgentAvailable: false,
         softwareFeaturesAvailable: true,
       }),
-    ).toBe("limited");
+    ).toBe("help");
+  });
+
+  it("a paying LITE subscriber gets the HELP agent too — no tier below PRO may exceed it", () => {
+    // WAS "a paying LITE subscriber gets the LIMITED agent". LITE and PRO now
+    // answer identically here: leaving LITE on the capped research agent would
+    // have sold the cheaper tier a feature the tier above it is denied.
+    // Nothing resolves to "limited" today; the level and `capAskContext` are
+    // kept because the cap machinery is pure and one ruling away from
+    // returning.
+    expect(
+      rippleAgentAccess({
+        researchAgentAvailable: false,
+        softwareFeaturesAvailable: true,
+      }),
+    ).toBe("help");
   });
 
   it("FREE (and any lapsed account) gets the help agent", () => {
     expect(
       rippleAgentAccess({
-        proFeaturesAvailable: false,
+        researchAgentAvailable: false,
         softwareFeaturesAvailable: false,
       }),
     ).toBe("help");
@@ -170,30 +199,41 @@ describe("rippleAgentAccess", () => {
     expect(rippleAgentAccess({})).toBe("help");
     expect(
       rippleAgentAccess({
-        proFeaturesAvailable: null,
+        researchAgentAvailable: null,
         softwareFeaturesAvailable: null,
       }),
     ).toBe("help");
   });
 
-  it("a TRIAL-FUNDED account gets the help agent, matching the server", () => {
-    // ⚠️ THE ONE CASE THAT NARROWED. `isMax` collapsed an active trial to MAX
-    // and handed it the full research agent; the server refuses it, because
-    // both `isProTierFeatureEligible` and `isSoftwareFeatureEligible` return
-    // false for a trial-funded user (the trial is auto-posting / auto-warmup /
-    // auto-editing, owner 2026-08-14). getPlanStatus therefore reports BOTH
-    // fields false, and the client now agrees.
+  it("a TRIAL account now gets the FULL agent, matching the server", () => {
+    // ⚠️ INVERTED 2026-08-31. This case used to assert "help", because both
+    // server predicates refused a trial-funded account (the trial was
+    // auto-posting / auto-warmup / auto-editing, owner 2026-08-14). Owner,
+    // 2026-08-31: *"Trial gets max feature set"* — `getPlanStatus` now reports
+    // both fields TRUE for an active trial, and the client agrees.
     expect(
       rippleAgentAccess({
-        proFeaturesAvailable: false,
+        researchAgentAvailable: true,
+        softwareFeaturesAvailable: true,
+      }),
+    ).toBe("full");
+  });
+
+  it("⛔ can never be wider than the server: no library admission, no full agent", () => {
+    expect(
+      rippleAgentAccess({
+        researchAgentAvailable: true,
         softwareFeaturesAvailable: false,
       }),
     ).toBe("help");
   });
 
-  it("never reads isMax — a tier-membership flag is not an entitlement", () => {
+  it("never reads isMax or proFeaturesAvailable — neither is this entitlement", () => {
+    // `isMax` is tier membership; `proFeaturesAvailable` admits PRO, whom the
+    // ask route now refuses. Reading either would put the client back ahead of
+    // the server.
     expect(
-      rippleAgentAccess({ isMax: true } as Parameters<
+      rippleAgentAccess({ isMax: true, proFeaturesAvailable: true } as Parameters<
         typeof rippleAgentAccess
       >[0]),
     ).toBe("help");

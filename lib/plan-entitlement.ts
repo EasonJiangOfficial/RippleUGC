@@ -33,7 +33,6 @@ import type { Plan as PrismaPlan } from "@prisma/client";
 
 import { type PlanTier, planTierFromDb } from "@/lib/plan-tiers";
 import {
-  isTrialFunded,
   needsTrialDecision,
   TRIAL_POSTS_SELECT,
   type TrialCountedPost,
@@ -51,11 +50,22 @@ export type DbPlan = PrismaPlan;
 /**
  * Does this row still get the trial's MAX UPGRADE?
  *
- * ⚠️ THERE IS NO CLOCK (owner ruling, 2026-08-15 / leftover 2026-08-16).
- * `trialEndsAt` is the marker that a trial EXISTS. It is never compared to
- * `now`. A past date with videos left is still a trial — existing users keep
- * the rest of their five. A future date with the five spent is not (that
- * flip is `needsTrialDecision` two lines up, when a caller passes the count).
+ * ⚠️ SUPERSEDED 2026-08-31 — THE CLOCK IS BACK. This said *"THERE IS NO CLOCK
+ * (owner ruling, 2026-08-15 / leftover 2026-08-16). `trialEndsAt` is the
+ * marker that a trial EXISTS. It is never compared to `now`. A past date with
+ * videos left is still a trial."* Owner, 2026-08-31, verbatim: *"When I said
+ * there was no clock, I didn't think about the system enough back then.
+ * Override that and implement the seven-day trial thing again."*
+ *
+ * A trial now ends at SEVEN DAYS OR FIVE PUBLISHED VIDEOS, whichever lands
+ * first (`isTrialOver`, lib/trial-gate.ts).
+ *
+ * THE CODE IN THIS FUNCTION IS UNCHANGED AND STILL CORRECT, which is exactly
+ * why the old comment was dangerous: `isTrialActive` only reads the three
+ * MARKER columns and never compares a date, because the ending is not its job.
+ * `needsTrialDecision` two lines up owns it, and `effectivePlan` calls that
+ * FIRST — so a trial past either limit resolves to `"FREE"` before this
+ * function's answer can matter.
  *
  * A creator who takes the decide page's FREE option keeps `trialEndsAt`
  * (`POST /api/pricing/decision/free` does not clear it). `trialDecisionMade`
@@ -272,73 +282,120 @@ export function isSoftwareFeaturePlan(plan: Plan): boolean {
 }
 
 /**
- * ═══ THE TRIAL'S ENTITLEMENT IS THREE CAPABILITIES, NOT A TIER (owner,
- * 2026-08-14) ════════════════════════════════════════════════════════════════
- * Verbatim: *"the trial shouldnt give the max capability for seven days...
- * the trial is changing to posting five videos... with auto-posting, auto-
- * warm up, and auto editing."*
+ * ═══ SUPERSEDED 2026-08-31 — THE TRIAL NOW GETS THE FULL MAX FEATURE SET ═══
+ * Owner, 2026-08-31, verbatim: *"Trial gets max feature set"*. Reported
+ * against the live app: signed in as the trial account, the Inspiration nav
+ * row was HIDDEN and the owner expected to see it.
  *
- * `effectivePlan` still resolves an active, undecided trial to `"MAX"` — that
- * is deliberately UNCHANGED, because auto-posting (every plan), auto-warmup
- * (the premium/partner rail, PRO+ via `isExternalHandoffPlan`) and auto-
- * editing (bounded separately by `TRIAL_FREE_EDITS`, not by plan tier at all)
- * all key off it and must keep working during the trial.
+ * ═══ WHAT THIS SUPERSEDES (recorded, not deleted) ══════════════════════════
+ * Owner, 2026-08-14, verbatim: *"the trial shouldnt give the max capability
+ * for seven days... the trial is changing to posting five videos... with
+ * auto-posting, auto-warm up, and auto editing."*
  *
- * What resolving to MAX ALSO grants, as a side effect nobody asked for: the
- * PRO/MAX FEATURE set — Google Drive batch import, the inspiration/research
- * agent, AI Video Feedback, Discord/Slack auto-feedback, and (added 2026-08-15,
- * see the incident below) a staff VA assignment. None of those is "auto-
- * posting, auto-warmup, or auto-editing", and none was part of the five-
- * video promise. THIS is the predicate that closes that gap: it answers "is
- * this account genuinely entitled to the PRO-TIER FEATURE SET", which for a
- * trial-funded account (see {@link isTrialFunded}) is NO even though
- * `effectivePlan` says MAX. A real paying PRO/MAX/ADMIN account is unaffected
- * — `isTrialFunded` is false the moment a real `stripeSubscriptionId` exists.
+ * On that reading the trial's entitlement was THREE CAPABILITIES rather than a
+ * tier, so both predicates below opened with
+ * `if (isTrialFunded(user)) return false;`, and `requirePlanAccess` /
+ * `redirectIfMissingAccess` (lib/plan.ts) carried the same denial at the route
+ * and page level. Together those three denials are what hid the Inspiration
+ * row from a trialling account. All three are removed by the 2026-08-31
+ * ruling; `isTrialFunded` (lib/trial-gate.ts) survives for the surfaces that
+ * ask "is this account paying?" for a non-feature reason.
  *
- * ═══ THE VA INCIDENT (2026-08-15) ══════════════════════════════════════════
- * The four VA-request ADMISSION sites (the since-deleted ultra va-invites
- * route, its [token] and [token]/accept children, and the admin
- * ultra va-assignments route) all inlined
- * `isProTierPlan(effectivePlan(user))` — a raw plan-name check — instead of
- * this predicate, which the docblock above did NOT list the VA under at the
- * time. `effectivePlan` resolves any active, undecided trial to `"MAX"`, so
- * that check waved every FREE-TRIAL user straight through to a REAL human VA:
- * actual labour, given away, on a tier that was never supposed to include it.
- * Fixed by routing all four sites through `isProTierFeatureEligible`. The
- * FULFILMENT gate (lib/va/managed-creator.ts, `hasManagedFulfilmentEntitlement`
- * / `isVaManagedFulfilmentActive`) is DELIBERATELY untouched — see that file's
- * comment at the call site for why unifying it would be a different, larger
- * change (it would flip the worker from holding footage to auto-publishing it).
+ * ⚠️ THE TRIAL'S END IS UNTOUCHED. It was never a feature gate:
+ * `needsTrialDecision` -> `isTrialOver` (clock OR five videos, lib/trial-gate.ts)
+ * still flips a FINISHED trial to `"FREE"` inside `effectivePlan` above, and
+ * FREE is in none of the sets in this file, so a finished trial still loses
+ * everything at once. What the supersession changes is only what an account
+ * gets WHILE its trial is live — now everything MAX gets, which is what "max
+ * feature set" says.
  *
- * ⚠️ DELIBERATELY NOT WIRED INTO `isExternalHandoffPlan` / the boosted-campaign
- * inclusion / the MAX-only benefit registry — those three ARE (or gate) the
- * "auto-warmup" promise itself, so narrowing them would break the trial's own
- * capability rather than the excess around it.
+ * ⛔ AND IT IS FEATURES, NOT PARTNER-FUNDED SLOTS. Boosted campaigns stay
+ * capped at `TRIAL_BOOSTED_CAMPAIGN_CAP` (1) for a trial
+ * (lib/plan/boosted-campaigns.ts, owner 2026-08-14: *"cap it to 1 boosted for
+ * trial"*). That cap keys off `creditMetered` — a trial is outside the credit
+ * system — so nothing in this file can widen it, and nothing here should try:
+ * a boosted campaign is $25/month of real partner spend.
+ *
+ * ⚠️ AND THE COST IS REAL, SO IT IS STATED HERE RATHER THAN DISCOVERED LATER.
+ * The inspiration corpus is refreshed through RapidAPI, billed per call, and
+ * there is NO per-account cap on that path — only the GLOBAL daily provider
+ * budgets (lib/scrape/looter2-budget.ts, lib/scrape/tiktok-api23-budget.ts)
+ * and the per-plan `refreshesPerDay` counter, which a trial now draws at MAX's
+ * 5/day. A trial reaching the scrapers is unpaid spend by design of this
+ * ruling, not by oversight.
  */
 export function isProTierFeatureEligible(user: EffectivePlanUser): boolean {
-  if (isTrialFunded(user)) return false;
   return isProTierPlan(effectivePlan(user));
 }
 
 /**
  * Is this account genuinely entitled to the SOFTWARE feature set
- * ({@link SOFTWARE_FEATURE_PLANS})?
+ * ({@link SOFTWARE_FEATURE_PLANS})? The inspiration library and scraper, Drive
+ * batch import, AI Video Feedback, Discord/Slack auto-feedback, daily view
+ * refreshes.
  *
- * ⚠️ THE TRIAL EXCLUSION IS UNCHANGED AND MUST STAY. `effectivePlan` resolves
- * an active, undecided trial to `"MAX"`, so a plan-name check waves every
- * free-trial account through. The trial's entitlement is THREE CAPABILITIES —
- * auto-posting, auto-warmup, auto-editing over five videos (owner, 2026-08-14)
- * — and the software feature set is not among them. Widening LITE's access does
- * NOT widen the trial's: a trial-funded account is refused here exactly as it is
- * by {@link isProTierFeatureEligible}, and for the same reason. A real paying
- * LITE/PRO/MAX/ADMIN account is unaffected — `isTrialFunded` is false the moment
- * a real `stripeSubscriptionId` exists.
+ * ⚠️ Its trial exclusion is GONE — see the supersession note on
+ * {@link isProTierFeatureEligible}. An active trial resolves to `"MAX"` in
+ * `effectivePlan` and now passes here, which is the owner ruling, not a drift.
  *
- * The two predicates therefore differ on exactly one cohort: a paying LITE
- * subscriber, who passes this and fails `isProTierFeatureEligible`. Everything
- * else answers identically.
+ * The two predicates therefore differ on exactly one cohort: a LITE
+ * subscriber, who passes this and fails {@link isProTierFeatureEligible}.
+ * Everything else answers identically.
  */
 export function isSoftwareFeatureEligible(user: EffectivePlanUser): boolean {
-  if (isTrialFunded(user)) return false;
   return isSoftwareFeaturePlan(effectivePlan(user));
+}
+
+/**
+ * ═══ THE RIPPLE RESEARCH AGENT IS A MAX FEATURE (owner, 2026-08-31) ════════
+ * Verbatim: *"Allow the new pro plan to have the inspiration page but don't
+ * allow them to have the ripple agent"*, and for what PRO gets instead:
+ * *"For submitting help and asking for help, they should just be like a
+ * general. They just do it on the support page and also have the help or help
+ * agent or whatever help support bot in the corner"*.
+ *
+ * So the corpus is NOT the line — the AGENT is. PRO (and LITE) keep the whole
+ * inspiration library: browsing, semantic search, trending, formats, the
+ * scraper. What they lose is `POST /api/inspiration/ask` — pgvector retrieval,
+ * citations, and an up-to-18-minute queued worker job
+ * (lib/inspiration/ask-budgets.ts). Their agent is the HELP path
+ * (`POST /api/help/chat`, one Groq call, about a second), reached from the
+ * corner trigger `components/help/HelpWidget.tsx` on every authenticated page,
+ * with `/support` beside it.
+ *
+ * ⚠️ LITE IS HERE TOO, DELIBERATELY. The owner named Trial, Pro and Max and
+ * not LITE. LITE previously had a CAPPED research agent
+ * ({@link LIMITED_ASK_CITATION_CAP} in lib/agent/ripple-agent-route.ts), and
+ * leaving that in place would have sold the cheaper tier a feature the tier
+ * above it is explicitly denied. Two adjacent tiers cannot contradict each
+ * other on the same feature, so the agent stops at MAX for both.
+ *
+ * ⛔ THIS IS NOT `MAX_TIER_PLANS`, AND NOT `requireMaxUser`. That guard is a
+ * documented tombstone with zero non-test callers and `MAX_TIER_PLANS` is a
+ * TIER-MEMBERSHIP set that `lib/__tests__/plan-pro-max-feature-parity.test.ts`
+ * keeps free of feature gates. A new rule gets a new, properly named set; it
+ * does not resurrect a tombstone that happens to hold the same two strings.
+ *
+ * A trial resolves to `"MAX"` in `effectivePlan` and therefore HAS the research
+ * agent — that is ruling 1 ("Trial gets max feature set") landing here.
+ */
+export const RESEARCH_AGENT_PLANS: readonly Plan[] = ["MAX", "ADMIN"];
+
+/** True when an already-resolved effective plan may use the research agent. */
+export function isResearchAgentPlan(plan: Plan): boolean {
+  return RESEARCH_AGENT_PLANS.includes(plan);
+}
+
+/**
+ * Is this account entitled to the Ripple RESEARCH agent (the inspiration Ask
+ * path)? MAX, ADMIN, and an active trial (which resolves to MAX).
+ *
+ * Shipped to the client as `researchAgentAvailable` on `GET /api/user/plan`
+ * (lib/plan.ts `getPlanStatus`) and read there by `rippleAgentAccess`
+ * (lib/agent/ripple-agent-route.ts). The client MIRRORS this boolean rather
+ * than re-deriving a plan name, which is the property that stopped the client
+ * and server drifting apart on 2026-08-29 and must be preserved.
+ */
+export function isResearchAgentEligible(user: EffectivePlanUser): boolean {
+  return isResearchAgentPlan(effectivePlan(user));
 }

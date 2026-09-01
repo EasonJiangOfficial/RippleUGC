@@ -45,7 +45,10 @@
  * translates.
  */
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
-import { INCLUDED_BOOSTED_CAMPAIGNS } from "@/lib/plan/boosted-campaigns";
+import {
+  INCLUDED_BOOSTED_CAMPAIGNS,
+  formatIncludedCount,
+} from "@/lib/plan/boosted-campaigns";
 import { PLAN_LIMITS } from "@/lib/plan-features";
 import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 import { TRIAL_TOTAL_DAYS } from "@/app/trial-copy";
@@ -139,7 +142,8 @@ export const landingPricing = {
   // ── The reveal ─────────────────────────────────────────────────────────
   "flow.reveal.eyebrow": "Your month, as it stands",
   "flow.reveal.hoursLine": "for {hours} hours of work.",
-  "flow.reveal.videosLine": "{videos} videos over {days} days, {minutes} minutes each.",
+  "flow.reveal.videosLine":
+    "{videos} videos over {days} days, {minutes} minutes each.",
   // ⚠️ Shown INSTEAD of the hours line when the answers describe a day that
   // does not exist (50 videos a day at 45 minutes each is 37.5 hours). The
   // money is still shown; only the hours CLAIM is withheld, and nothing the
@@ -226,10 +230,14 @@ export const landingPricing = {
     "You'd post {count} a day. Here's what each plan actually gets you.",
 
   // ── The shared pricing prose (mirrored — see the docblock) ──────────────
-  "plan.tagline.lite": "Every feature. No credits, no boosted campaigns.",
+  // ⬅️ RETRANSLATED 2026-08-31 to byte-match PLAN_CARD_TAGLINES.lite, which
+  // stopped saying "Every feature." when the research agent became MAX-only.
+  "plan.tagline.lite":
+    "Auto-posting and the full inspiration library. No credits, no boosted campaigns.",
   "plan.tagline.pro":
     "Boosted campaigns, plus the credits for hands-on posting and editing.",
-  "plan.tagline.max": "The API-posting ceiling money can't buy on Pro: 100 a day.",
+  "plan.tagline.max":
+    "The API-posting ceiling money can't buy on Pro: 100 a day.",
 
   "plan.included.lite.0": "{posts} video uploads per day",
   "plan.included.lite.1": "Unlimited UGC deals",
@@ -237,24 +245,31 @@ export const landingPricing = {
   "plan.included.lite.3": "{refreshes} view refresh per day",
   "plan.included.lite.4": "Google Drive batch import",
   "plan.included.lite.5": "Video inspiration scraper",
-  "plan.included.lite.6": "AI research agent",
+  // ⛔ NO `lite.6`. "AI research agent" was deleted 2026-08-31 with the bullet
+  // it mirrored (PLAN_LANDING_INCLUDED.lite) — the agent is MAX-only now.
 
   "plan.included.pro.0": "{posts} API posts per day, credit-free",
   "plan.included.pro.1": "Unlimited UGC deals",
   "plan.included.pro.2": "{refreshes} view refreshes per day",
   "plan.included.pro.3":
     "{credits} credits a month for premium posting & editing",
-  "plan.included.pro.4": "{boosted} boosted campaign included",
+  "plan.included.pro.4": "{boosted} boosted campaigns included",
   "plan.included.pro.5": "Google Drive batch import",
   "plan.included.pro.6": "Video inspiration scraper",
-  "plan.included.pro.7": "AI research agent",
+  // ⛔ NO `pro.7` either, same date, same ruling. `max.7` STAYS — MAX is the
+  // only tier that keeps the agent.
 
   "plan.included.max.0": "{posts} API posts per day, credit-free",
   "plan.included.max.1": "Unlimited UGC deals",
   "plan.included.max.2": "{refreshes} view refreshes per day",
   "plan.included.max.3":
     "{credits} credits a month for premium posting & editing",
-  "plan.included.max.4": "{boosted} boosted campaigns included",
+  // ⛔ NO `{boosted}` TOKEN HERE ANY MORE. MAX includes `Infinity` since
+  // 2026-08-31 (owner: *"upgrade to max, which is unlimited boosted
+  // campaigns"*) and interpolating it would print the word "Infinity" on the
+  // landing card. The English source says "Unlimited" and so does every
+  // locale, in its own words.
+  "plan.included.max.4": "Unlimited boosted campaigns included",
   "plan.included.max.5": "Google Drive batch import",
   "plan.included.max.6": "Video inspiration scraper",
   "plan.included.max.7": "AI research agent",
@@ -314,14 +329,18 @@ const PLAN_INCLUDED_VARS: Record<SoldTier, Vars> = {
     posts: PLAN_LIMITS.max.postsPerDay,
     refreshes: PLAN_LIMITS.max.refreshesPerDay,
     credits: MONTHLY_CREDIT_ALLOTMENT.MAX,
-    boosted: INCLUDED_BOOSTED_CAMPAIGNS.MAX,
+    // FORMATTED, not raw: MAX's inclusion is `Infinity`, and any locale that
+    // still interpolates `{boosted}` must read "Unlimited", never "Infinity".
+    boosted: formatIncludedCount(INCLUDED_BOOSTED_CAMPAIGNS.MAX),
   },
 };
 
 /** How many bullets each tier's card shows. Mirrors PLAN_LANDING_INCLUDED. */
 const PLAN_INCLUDED_COUNT: Record<SoldTier, number> = {
-  lite: 7,
-  pro: 8,
+  // ⬅️ lite 7→6 and pro 8→7 on 2026-08-31: both lost their "AI research agent"
+  // bullet when the owner narrowed the agent to MAX. `max` is unchanged at 9.
+  lite: 6,
+  pro: 7,
   max: 9,
 };
 
