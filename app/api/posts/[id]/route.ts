@@ -133,6 +133,8 @@ import {
 } from "@/lib/sheets/handoff-writer";
 import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 import { stampPremiumRail } from "@/lib/plan/publish-routing";
+import { sameRailWhere } from "@/lib/connected-account/rails";
+import { railMismatchRefusal } from "@/lib/connected-account/rail-mismatch";
 
 const patchSchema = z.object({
   // Caption is optional and may be cleared to empty — a post can have no
@@ -2782,6 +2784,40 @@ async function patchHandler(
       );
       nextPremiumRail = stamped;
       effectivePremiumRail = stamped;
+    }
+  }
+
+  // ⛳ THE TARGETS MUST BE ON THE STAMPED RAIL — see
+  // lib/connected-account/rail-mismatch.ts for why, and the twin guard in
+  // POST /api/posts. `ownedAccountsForRetarget` is resolved by OWNERSHIP ONLY.
+  //
+  // ⚠️ IT SITS HERE, NOT BESIDE THAT QUERY, FOR TWO REASONS: the rail is not
+  // final until the stamp block directly above has run, and the promotion
+  // charge is directly below — the refusal must land BEFORE any credit is
+  // debited, the same ordering the ownership check itself was hoisted for.
+  if (ownedAccountsForRetarget) {
+    const onRailIds = new Set(
+      (
+        await prisma.connectedAccount.findMany({
+          where: {
+            id: { in: postToAccountIds! },
+            userId: userId!,
+            ...sameRailWhere(!effectivePremiumRail),
+          },
+          select: { id: true },
+        })
+      ).map((a) => a.id),
+    );
+    if (onRailIds.size !== ownedAccountsForRetarget.length) {
+      // MIXED refuses whole — silently dropping the off-rail half would
+      // publish to fewer places than the creator chose.
+      return NextResponse.json(
+        railMismatchRefusal(
+          effectivePremiumRail,
+          ownedAccountsForRetarget.filter((a) => !onRailIds.has(a.id)),
+        ),
+        { status: 400 },
+      );
     }
   }
 

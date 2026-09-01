@@ -52,6 +52,8 @@ import { effectivePlan } from "@/lib/plan";
 import { requireLinkedAccountCampaign } from "@/lib/posts/require-linked-account-campaign";
 import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 import { stampPremiumRail } from "@/lib/plan/publish-routing";
+import { sameRailWhere } from "@/lib/connected-account/rails";
+import { railMismatchRefusal } from "@/lib/connected-account/rail-mismatch";
 import { isScheduleCreditsRefusedError } from "@/lib/scheduling/hooks";
 import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
 import {
@@ -486,6 +488,36 @@ export async function POST(req: NextRequest) {
           "turn off the real-device toggle to post on the normal API rail.",
         code: "PREMIUM_REQUIRES_BOOSTED_CAMPAIGN",
       },
+      { status: 400 },
+    );
+  }
+
+  // ⛳ THE TARGETS MUST BE ON THE STAMPED RAIL — see
+  // lib/connected-account/rail-mismatch.ts for why. `accounts` above is
+  // resolved by OWNERSHIP ONLY, so without this a boosted-stamped post could
+  // carry the creator's own API accounts (and a normal one the partner's
+  // handles). Asked of Postgres with `sameRailWhere` — the ONE predicate — so
+  // the token itself is never projected into this handler.
+  const onRailIds = new Set(
+    (
+      await prisma.connectedAccount.findMany({
+        where: {
+          id: { in: accountIds },
+          userId: userId!,
+          ...sameRailWhere(!stampedPremiumRail),
+        },
+        select: { id: true },
+      })
+    ).map((a) => a.id),
+  );
+  if (onRailIds.size !== accountIds.length) {
+    // MIXED refuses whole — silently dropping the off-rail half would publish
+    // to fewer places than the creator chose.
+    return NextResponse.json(
+      railMismatchRefusal(
+        stampedPremiumRail,
+        accounts.filter((a) => !onRailIds.has(a.id)),
+      ),
       { status: 400 },
     );
   }
