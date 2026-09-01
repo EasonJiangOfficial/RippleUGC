@@ -92,15 +92,60 @@ describe("every pricing surface states the two-rail rule, from ONE source", () =
   // which is stricter than what this file asserted before, not looser.
   const I18N_SOURCED = new Set(["app/page.tsx"]);
 
-  it.each(PRICING_SURFACES)("%s renders the one rails sentence", (file) => {
+  // ═══ 2026-08-31: THE ASSERTION IS "THE FACT SURVIVES", NOT "THIS SENTENCE
+  // RENDERS" ════════════════════════════════════════════════════════════════
+  // Owner, on the /pricing paragraph: "remove this subtext". It was redundant
+  // there and only there — every plan card on that page already states BOTH
+  // halves of it as its own feature row, on every sold tier:
+  //
+  //   "API auto-posting: no credits, ever: 40 / day"          (free API rail)
+  //   "Credits for premium posting & editing (0.5 per ...)"   (what credits buy)
+  //
+  // …the second as a ✗ row on Lite, which still says what credits are for.
+  //
+  // So the guard is NOT weakened and NOT exempted: a surface must still state
+  // the two-rail fact, it may now do so through the comparison rows instead of
+  // the paragraph. What is forbidden — a surface that quotes a price and says
+  // NEITHER — is still forbidden, and `PLAN_FEATURES_STATES_THE_FACT` below
+  // pins the rows that are now carrying it.
+  const ROWS_SOURCED = new Set(["app/pricing/page.tsx"]);
+
+  it.each(PRICING_SURFACES)("%s states the two-rail fact", (file) => {
     const code = SURFACE_CODE.get(file)!;
     if (I18N_SOURCED.has(file)) {
       expect(code).toMatch(/\{t\("plan\.railsSummary"\)\}/);
       return;
     }
+    if (ROWS_SOURCED.has(file)) {
+      // It carries the fact by RENDERING the comparison rows, so it must
+      // actually render them — mapping over PLAN_FEATURES (directly, or via a
+      // local re-ordering of it) inside JSX.
+      expect(code).toContain("PLAN_FEATURES");
+      expect(code).toMatch(/\{(?:CARD_FEATURES|PLAN_FEATURES)\.map\(/);
+      return;
+    }
     expect(code).toContain("PLAN_RAILS_SUMMARY");
     // Rendered, not merely imported.
     expect(code).toMatch(/\{PLAN_RAILS_SUMMARY\}/);
+  });
+
+  it("PLAN_FEATURES really does state both halves, on every sold tier", () => {
+    // This is what a row-sourced surface is leaning on. If either row loses its
+    // promise, or the API row is ever switched off for a tier, that surface
+    // silently stops telling the truth — so it fails here instead.
+    const api = PLAN_FEATURES.find((r) => /API auto-posting/i.test(r.name))!;
+    const credits = PLAN_FEATURES.find((r) => /^Credits for/i.test(r.name))!;
+    expect(api.name.toLowerCase()).toContain("no credits");
+    expect(credits.name.toLowerCase()).toMatch(/premium posting/);
+    expect(credits.name.toLowerCase()).toMatch(/editing/);
+    for (const tier of SOLD_TIERS) {
+      // The API row must be INCLUDED (a ✓ with its cap) on every tier — a
+      // `false` here would render "no credits, ever" as an excluded feature.
+      expect(api[tier], tier).not.toBe(false);
+    }
+    // The credits row renders on every card whatever its cell says: Lite shows
+    // it as a ✗ and still reads "Credits for premium posting & editing".
+    expect(PLAN_FEATURES).toContain(credits);
   });
 
   it("the catalogue mirror is byte-identical to the constant", () => {

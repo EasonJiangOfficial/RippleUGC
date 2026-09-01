@@ -11,7 +11,6 @@ import { cn } from "@/lib/utils";
 import {
   PLAN_FEATURES,
   PLAN_LIMITS,
-  PLAN_RAILS_SUMMARY,
   type PlanFeature,
 } from "@/lib/plan-features";
 import {
@@ -60,6 +59,32 @@ function tierValue(f: PlanFeature, tier: SoldTier): string | null {
   if (v === true) return f.name;
   return `${f.name}: ${v}`;
 }
+
+/**
+ * ═══ INCLUDED FIRST, AND STILL COMPARABLE ACROSS THE THREE CARDS ══════════
+ * Owner, 2026-08-31: "for the benefits put the ones that the plans dont have
+ * toward the bottom". Sorting each card's list independently would satisfy
+ * that and destroy the other half of the table's job — "Research agent" would
+ * sit at a different height in every column and a reader could no longer scan
+ * across tiers.
+ *
+ * Both hold at once because THE SOLD TIERS ARE STRICTLY NESTED
+ * (lite ⊆ pro ⊆ max). Order the rows ONCE by how many tiers include them —
+ * all-three rows, then pro+max rows, then max-only rows — and every card gets
+ * the SAME row at the SAME index while each card's own ✓ rows all land above
+ * its own ✗ rows. `sort` is stable, so the canonical PLAN_FEATURES order
+ * survives inside each group.
+ *
+ * ⚠️ If a tier ever gains something a higher tier lacks, the nesting breaks
+ * and a card would show a ✗ above a ✓. `app/pricing/__tests__/
+ * pricing-card-feature-order.test.ts` fails the moment that happens.
+ */
+const includedTierCount = (f: PlanFeature) =>
+  SOLD_TIERS.filter((t) => f[t] !== false).length;
+
+const CARD_FEATURES: readonly PlanFeature[] = [...PLAN_FEATURES].sort(
+  (a, b) => includedTierCount(b) - includedTierCount(a),
+);
 
 function PricingPageInner() {
   const router = useRouter();
@@ -178,7 +203,7 @@ function PricingPageInner() {
   const yearly = interval === "yearly";
 
   return (
-    <div className="mx-auto w-full max-w-[860px] px-6 py-12 sm:py-16">
+    <div className="mx-auto w-full max-w-[1080px] px-6 py-12 sm:py-16">
       <Link
         href="/settings"
         className="inline-flex items-center gap-1 text-[13px] text-[var(--text-muted)] transition-colors duration-state ease-state hover:text-[var(--text-primary)]"
@@ -195,15 +220,17 @@ function PricingPageInner() {
         <p className="mt-3 text-[15px] leading-[1.6] tracking-[-0.011em] text-[var(--text-muted)]">
           {TRIAL_INCLUDES_SENTENCE} {TRIAL_LIMIT_SENTENCE} Cancel anytime.
         </p>
-        {/* THE TWO RAILS. Without this line a buyer reads the credit numbers
-            in the table below as their posting budget and prices the whole
-            product wrong — API posting is free on every plan. Sourced from
-            lib/plan-features.ts so all three pricing surfaces say it
-            identically and none of them can drift. Lost in the V2 merge and
-            restored; pinned by lib/__tests__/pricing-two-rails-honesty.test.ts. */}
-        <p className="mt-3 max-w-[560px] text-[13px] leading-[1.6] text-[var(--text-faint)]">
-          {PLAN_RAILS_SUMMARY}
-        </p>
+        {/* THE TWO RAILS used to be restated here as a paragraph
+            (PLAN_RAILS_SUMMARY). Owner, 2026-08-31: "remove this subtext".
+            It is safe to remove from THIS surface ONLY because every card
+            below now states both halves of it as its own feature row, on
+            every tier: "API auto-posting: no credits, ever: N / day" and
+            "Credits for premium posting & editing (...)" — the latter as a
+            ✗ row on Lite, which still says what credits are for. The fact is
+            not gone, it is stated per card. Still pinned by
+            lib/__tests__/pricing-two-rails-honesty.test.ts, which now
+            asserts THE FACT survives on each surface rather than that this
+            one sentence renders. */}
       </div>
 
       {/* Checkout failure, in the page — this was a native alert(), and after
@@ -251,7 +278,17 @@ function PricingPageInner() {
       </div>
 
       {/* ── Tier panels — Lite + Pro + Max ──────────────────────────── */}
-      <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3">
+      {/* ROOM, at every width (owner, 2026-08-31: "these cards are too compact
+          together allow more room"). Spacing is the 4px scale in
+          docs/design/ripple-v2-visual-spec.md §"Spacing scale": gap 16 → 24,
+          card padding 24 → 32 once there is width to spend.
+
+          ⚠️ THREE COLUMNS START AT `lg`, NOT `md`. At 768 a three-up grid in
+          this container gives each card 224px — 176px of content once padding
+          is removed — which is tighter than the layout this was meant to fix.
+          768–1023 stays two-up (~348–475px cards) and three-up begins at 1024,
+          where a column is 309px. */}
+      <div className="mt-8 grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 sm:gap-6 lg:grid-cols-3">
         {cards.map((c) => {
           const price = PRICING[c.key];
           const monthly = yearly ? price.yearlyMonthly : price.monthly;
@@ -266,7 +303,7 @@ function PricingPageInner() {
               key={c.tier}
               data-testid={chosen ? "pricing-card-chosen" : undefined}
               className={cn(
-                "flex flex-col rounded-xl border bg-[var(--surface)] p-6",
+                "flex flex-col rounded-xl border bg-[var(--surface)] p-6 xl:p-8",
                 chosen || (c.primary && !highlightedTier)
                   ? "border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
                   : "border-[var(--glass-border)]",
@@ -315,8 +352,8 @@ function PricingPageInner() {
 
               <PlanEarningsBadge plan={c.key} className="mt-4" />
 
-              <ul className="mt-6 flex flex-1 flex-col gap-2.5 border-t border-[var(--glass-border)] pt-6 text-[13px] leading-[1.45]">
-                {PLAN_FEATURES.map((f) => {
+              <ul className="mt-6 flex flex-1 flex-col gap-3 border-t border-[var(--glass-border)] pt-6 text-[13px] leading-[1.45]">
+                {CARD_FEATURES.map((f) => {
                   const line = tierValue(f, c.key);
                   return (
                     <li
@@ -325,7 +362,11 @@ function PricingPageInner() {
                         "flex items-start gap-2.5",
                         line
                           ? "text-[var(--text-body)]"
-                          : "text-[var(--text-faint)]",
+                          : // Not in this plan is a LABEL, and a label has to
+                            // be readable: --text-faint (#62666d on dark) sits
+                            // under 4.5:1 on --surface. --text-muted is the
+                            // dimmest token that clears it in BOTH themes.
+                            "text-[var(--text-muted)]",
                       )}
                     >
                       {line ? (
