@@ -260,7 +260,7 @@ export const landing = {
     "Dia memposting {count} video dan memanaskannya otomatis.",
   "pricing.trialCta": "Ambil {count} video gratis kamu",
   "pricing.trialFinePrint":
-    "Gratis sampai video kelima tayang. Batalkan kapan saja.",
+    "Gratis selama {days} hari. Batalkan kapan saja.",
   "pricing.badgeMostPopular": "PALING POPULER",
   "pricing.badgePowerCreator": "KREATOR SERIUS",
   "pricing.ugcVideos": "video UGC",
@@ -610,7 +610,7 @@ export const landing = {
   "plan.included.pro.2": "{refreshes} pembaruan views per hari",
   "plan.included.pro.3":
     "{credits} kredit sebulan untuk posting & editing premium",
-  "plan.included.pro.4": "{boosted} kampanye boosted termasuk",
+  "plan.included.pro.4": "{boosted} kampanye boosted termasuk, hingga {ceiling}",
   "plan.included.pro.5": "Impor massal dari Google Drive",
   "plan.included.pro.6": "Scraper inspirasi video",
 
@@ -633,9 +633,7 @@ export const landing = {
   "plan.railsSummary":
     "Posting otomatis lewat API gratis di semua paket: kredit hanya untuk posting yang dikerjakan tim dan untuk editing. Tim Ripple memanaskan akun kamu dan memposting untuk kamu.",
 
-  "trial.limitSentence":
-    "Trial kamu berakhir pada yang lebih dulu tercapai: {posts} video yang diterbitkan, atau {days} hari.",
-  "trial.shortLabel": "{posts} postingan gratis",
-  "trial.includesSentence":
-    "{posts} postingan gratis dengan akses penuh Max, tanpa kartu.",
+  "trial.limitSentence": "Trial kamu berakhir setelah {days} hari.",
+  "trial.shortLabel": "Trial gratis {days} hari",
+  "trial.includesSentence": "Akses penuh Max, tanpa kartu.",
 } satisfies Namespace;

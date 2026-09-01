@@ -90,6 +90,8 @@ describe("GET — what the picker shows", () => {
       // never "unknown" and never zero: a client doing `?? 0` on the far
       // side would show a MAX subscriber zero included deals.
       entitledCount: null,
+      // MAX's CEILING is unlimited too — both numbers, both mapped.
+      ceilingCount: null,
       campaigns: [
         { id: "c1", boosted: false },
         { id: "c2", boosted: true },
@@ -97,16 +99,23 @@ describe("GET — what the picker shows", () => {
     });
   });
 
-  it("PRO ships the real number — three, the count the owner capped it at (2026-08-31)", async () => {
-    // The other half of the same ruling: PRO moved 1 → 3. A finite inclusion
-    // must still cross the wire as a NUMBER, so this pins that
-    // `includedCountForWire` only rewrites `Infinity` and passes 3 through.
+  it("⛳⛳ PRO SHIPS BOTH NUMBERS — 1 included, ceiling 3 (owner, 2026-08-31)", async () => {
+    // Owner, verbatim: *"no for pro it's 1 boosted campaign included, with a
+    // ceiling of 3"*. TWO fields, because they answer two questions: the
+    // picker spends FREE slots, and the page needs the ceiling to know whether
+    // "boost another for 30 credits" is still true. Also pins that
+    // `includedCountForWire` only rewrites `Infinity` and passes a finite
+    // number straight through.
     requireCreatorWithPlanMock.mockResolvedValue(asSession("PRO"));
     findManyMock.mockResolvedValue([]);
 
     const res = await GET();
 
-    expect(await res.json()).toMatchObject({ eligible: true, entitledCount: 3 });
+    expect(await res.json()).toMatchObject({
+      eligible: true,
+      entitledCount: 1,
+      ceilingCount: 3,
+    });
   });
 
   it("⛔ a TRIAL account (creditMetered: false) is offered the CAPPED count, never MAX's unlimited", async () => {
@@ -142,19 +151,16 @@ describe("GET — what the picker shows", () => {
 
 describe("POST — server-authoritative selection", () => {
   it("⛔ refuses a selection larger than the REAL allowance, regardless of what the client sent", async () => {
-    // ⬅️ MOVED 2026-08-31, not weakened: the boundary is the same, the
-    // number under it changed. Owner, verbatim: *"For Pro Yeah limited to
-    // three boosted campaigns."* PRO's inclusion went 1 → 3, so the old
-    // fixture (two ids against an inclusion of 1) is now a selection the
-    // route must ACCEPT. Four ids is the smallest selection that still
-    // crosses the line, so this keeps testing the refusal and not the
-    // happy path.
-    requireCreatorWithPlanMock.mockResolvedValue(asSession("PRO")); // 3 included
+    // ⛔ THE PICKER SPENDS **FREE** SLOTS ONLY, so the boundary is the
+    // INCLUSION (PRO 1), never the ceiling (PRO 3). Two ids is the smallest
+    // selection that crosses it. The 2nd and 3rd deals are bought from a
+    // deal's own page, where they are priced.
+    requireCreatorWithPlanMock.mockResolvedValue(asSession("PRO")); // 1 included
 
-    const res = await POST(postReq({ boostIds: ["c1", "c2", "c3", "c4"] }));
+    const res = await POST(postReq({ boostIds: ["c1", "c2"] }));
 
     expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({ entitledCount: 3 });
+    expect(await res.json()).toMatchObject({ entitledCount: 1 });
     expect(boostCampaignMock).not.toHaveBeenCalled();
   });
 
@@ -259,15 +265,13 @@ describe("POST — server-authoritative selection", () => {
 // this route was the one that disagreed with it.
 // ══════════════════════════════════════════════════════════════════════════
 describe("POST — the REMAINING allowance, not the TOTAL (the 150-credit bug)", () => {
-  // ⬅️ RE-BASED ON PRO, 2026-08-31. Every case below needs a plan with a
-  // FINITE inclusion of three to have a boundary at all, and MAX stopped
-  // being one: owner, verbatim: *"For Pro Yeah limited to three boosted
-  // campaigns. Once they meet the three, then obviously make them upgrade
-  // to max, which is unlimited boosted campaigns."* PRO (1 → 3) is now the
-  // tier that holds three, so the regression these tests guard is asserted
-  // where it can still fail — under MAX they would all pass vacuously.
-  it("selecting a campaign when the user has 3 included and 0 already boosted charges NOTHING", async () => {
-    requireCreatorWithPlanMock.mockResolvedValue(asSession("PRO")); // 3 included
+  // PRO includes ONE free deal (owner, 2026-08-31: *"no for pro it's 1 boosted
+  // campaign included, with a ceiling of 3"*), so the boundary this regression
+  // lives on is 1. ⛔ Not the ceiling of 3: this picker hands out FREE slots,
+  // and comparing a selection against the ceiling is exactly how it would
+  // silently charge again.
+  it("selecting a campaign when the user has 1 included and 0 already boosted charges NOTHING", async () => {
+    requireCreatorWithPlanMock.mockResolvedValue(asSession("PRO")); // 1 included
     findManyMock.mockResolvedValue([]); // 0 already boosted
     boostCampaignMock.mockResolvedValue({ ok: true, chargedCredits: 0 });
 
@@ -277,57 +281,57 @@ describe("POST — the REMAINING allowance, not the TOTAL (the 150-credit bug)",
     expect(boostCampaignMock).toHaveBeenCalledTimes(1);
   });
 
-  it("selecting the 2nd and 3rd charge NOTHING", async () => {
-    requireCreatorWithPlanMock.mockResolvedValue(asSession("PRO")); // 3 included
-    findManyMock.mockResolvedValue([{ id: "b1" }]); // 1 already boosted -> 2 remaining
+  it("⛔ selecting a 2nd FREE slot is refused — the paid band is not sold from here", async () => {
+    // The 2nd deal costs 30 credits a month. This screen never shows a price,
+    // so it must never be the thing that buys one: the refusal names the
+    // deal's own page, which does show it.
+    requireCreatorWithPlanMock.mockResolvedValue(asSession("PRO")); // 1 included
+    findManyMock.mockResolvedValue([{ id: "b1" }]); // the free slot is gone
     boostCampaignMock.mockResolvedValue({ ok: true, chargedCredits: 0 });
 
-    const res = await POST(postReq({ boostIds: ["c2", "c3"] }));
-
-    expect(res.status).toBe(200);
-    expect(boostCampaignMock).toHaveBeenCalledTimes(2);
-  });
-
-  it("selecting the 4th is REFUSED, and there is no longer any price it could be sold at", async () => {
-    // ⬅️ RENAMED AND INVERTED 2026-08-31. This was "selecting the 4th
-    // charges 150" — the old worry was that the route let three extra picks
-    // through at 50 credits each. Owner, verbatim: *"Once they meet the
-    // three, then obviously make them upgrade to max, which is unlimited
-    // boosted campaigns."* Past the inclusion there is nothing to sell at
-    // all: `quoteCampaignBoost` returns `chargeCredits: 0` with
-    // `upgradeRequired`, and `boostCampaign` refuses with `PLAN_BOOST_CAP`.
-    // The 400 this asserts is therefore now the ONLY correct answer, not
-    // merely the cheaper of two — which makes the assertion stronger, not
-    // weaker: `boostCampaign` must still never run.
-    requireCreatorWithPlanMock.mockResolvedValue(asSession("PRO")); // 3 included
-    findManyMock.mockResolvedValue([{ id: "b1" }, { id: "b2" }, { id: "b3" }]); // 0 remaining
-    boostCampaignMock.mockResolvedValue({ ok: true, chargedCredits: 0 });
-
-    const res = await POST(postReq({ boostIds: ["c4", "c5", "c6"] }));
+    const res = await POST(postReq({ boostIds: ["c2"] }));
 
     expect(res.status).toBe(400);
     expect(boostCampaignMock).not.toHaveBeenCalled();
-    expect(await res.json()).toMatchObject({ entitledCount: 3, remainingIncluded: 0 });
+    const body = await res.json();
+    expect(body).toMatchObject({ entitledCount: 1, remainingIncluded: 0 });
+    expect(body.error).toMatch(/30 credits a month/i);
+    expect(body.error).not.toMatch(/upgrade to max/i);
   });
 
-  it("the route's charge decision and quoteCampaignBoost's price AGREE for the same inputs", async () => {
-    const { quoteCampaignBoost } = await import("@/lib/plan/boosted-campaigns");
-
-    requireCreatorWithPlanMock.mockResolvedValue(asSession("PRO")); // 3 included
-    findManyMock.mockResolvedValue([{ id: "b1" }, { id: "b2" }]); // 2 already boosted -> 1 remaining
+  it("AT THE CEILING the refusal stops naming a price and names Max", async () => {
+    // Three live boosted deals is PRO's ceiling. There is nothing left to buy,
+    // so a "30 credits a month" sentence here would advertise a purchase
+    // `boostCampaign` refuses with PLAN_BOOST_CAP.
+    requireCreatorWithPlanMock.mockResolvedValue(asSession("PRO"));
+    findManyMock.mockResolvedValue([{ id: "b1" }, { id: "b2" }, { id: "b3" }]);
     boostCampaignMock.mockResolvedValue({ ok: true, chargedCredits: 0 });
 
-    // quoteCampaignBoost says exactly 1 slot remains for 2 already active...
-    // ⬅️ PRO, not MAX, since 2026-08-31: MAX's `remainingIncluded` is
-    // `Infinity` and has no boundary left for the route to agree with.
-    expect(quoteCampaignBoost("PRO", 2).remainingIncluded).toBe(1);
+    const res = await POST(postReq({ boostIds: ["c4"] }));
 
-    // ...and the route must allow exactly 1 and refuse 2, the SAME boundary.
-    const withinRemaining = await POST(postReq({ boostIds: ["c3"] }));
+    expect(res.status).toBe(400);
+    expect(boostCampaignMock).not.toHaveBeenCalled();
+    const body = await res.json();
+    expect(body.error).toMatch(/upgrade to max/i);
+    expect(body.error).not.toMatch(/credits/i);
+  });
+
+  it("the route's free-slot boundary and quoteCampaignBoost's AGREE for the same inputs", async () => {
+    const { quoteCampaignBoost } = await import("@/lib/plan/boosted-campaigns");
+
+    requireCreatorWithPlanMock.mockResolvedValue(asSession("PRO"));
+    findManyMock.mockResolvedValue([]); // 0 already boosted -> 1 remaining
+    boostCampaignMock.mockResolvedValue({ ok: true, chargedCredits: 0 });
+
+    // quoteCampaignBoost says exactly 1 free slot remains for 0 already active
+    // — the route must allow exactly 1 and refuse 2, the SAME boundary.
+    expect(quoteCampaignBoost("PRO", 0).remainingIncluded).toBe(1);
+
+    const withinRemaining = await POST(postReq({ boostIds: ["c1"] }));
     expect(withinRemaining.status).toBe(200);
 
-    findManyMock.mockResolvedValue([{ id: "b1" }, { id: "b2" }]);
-    const beyondRemaining = await POST(postReq({ boostIds: ["c3", "c4"] }));
+    findManyMock.mockResolvedValue([]);
+    const beyondRemaining = await POST(postReq({ boostIds: ["c1", "c2"] }));
     expect(beyondRemaining.status).toBe(400);
     expect(await beyondRemaining.json()).toMatchObject({ remainingIncluded: 1 });
   });

@@ -52,8 +52,7 @@ vi.mock("@/lib/admin-auth", () => ({
 }));
 
 import { createBoostedFakePrisma } from "@/lib/plan/__tests__/fake-boosted-prisma";
-import { DELETE as DELETE_BOOST } from "@/app/api/campaigns/[id]/boost/route";
-import { runBoostedCampaignCharges } from "@/lib/plan/boosted-campaign-billing";
+import { DELETE as DELETE_BOOST, POST as POST_BOOST } from "@/app/api/campaigns/[id]/boost/route";
 import {
   BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   BOOSTED_CAMPAIGN_REF_TYPE,
@@ -109,32 +108,13 @@ afterEach(() => {
 
 describe("delete boosted post refunds the post; un-boost refunds the campaign never", () => {
   it("DELETE /boost leaves the PREMIUM_POST debit; reconcile on delete gives that post back", async () => {
-    // ⬅️ RE-POINTED 2026-08-31 (owner: *"For Pro Yeah limited to three boosted
-    // campaigns. Once they meet the three, then obviously make them upgrade to
-    // max, which is unlimited boosted campaigns."*).
-    //
-    // USED TO create the BOOSTED_CAMPAIGN debit by POSTing /boost twice on PRO,
-    // the second of which bought a 30-credit paid extra. Pressing Boost no
-    // longer charges anything, and PRO cannot reach a fourth campaign at all —
-    // so the roster here is GRANDFATHERED and the debit comes from the MONTHLY
-    // driver, which still bills rows beyond an inclusion. The case's claim is
-    // unchanged: DELETE /boost gives back NOTHING, while deleting a boosted
-    // POST refunds that post's PREMIUM_POST charge.
     await fund("u1");
-    for (const [i, id] of ["fill1", "fill2", "included", "paid"].entries()) {
-      fp.seedCampaign({
-        id,
-        userId: "u1",
-        fulfilment: "BOOSTED",
-        boostedAt: new Date(`2026-05-0${i + 1}T00:00:00.000Z`),
-      });
-    }
-    // PRO includes three; `paid` boosted last, so `paid` is the billed one.
-    expect(await runBoostedCampaignCharges({ now: MID_CYCLE })).toMatchObject({
-      charged: 1,
-      chargedCredits: BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
-      included: 3,
-    });
+    fp.seedCampaign({ id: "included", userId: "u1" });
+    fp.seedCampaign({ id: "paid", userId: "u1" });
+    expect((await POST_BOOST(new Request("http://localhost/x"), params("included"))).status).toBe(
+      200,
+    );
+    expect((await POST_BOOST(new Request("http://localhost/x"), params("paid"))).status).toBe(200);
     expect(entriesOf(BOOSTED_CAMPAIGN_REF_TYPE).some((e) => e.type === "DEBIT")).toBe(true);
 
     const cycleKey = billingCycleKey(fp.users.get("u1")!, MID_CYCLE);

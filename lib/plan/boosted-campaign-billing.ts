@@ -294,15 +294,16 @@ export type BoostRefusalReason =
    * campaigns. Once they meet the three, then obviously make them upgrade to
    * max, which is unlimited boosted campaigns."*
    *
-   * ⛔ THIS REPLACED A SALE. Until this ruling, the campaign after the last
-   * included one was CHARGED `BOOSTED_CAMPAIGN_CREDITS_PER_MONTH`, recurring.
-   * It is now refused: the way past PRO's three is MAX, not a paid extra and
-   * not a credit top-up. So it is 403 and `upgradeRequired`, never 402 —
-   * sending this creator to a credit checkout sells them something that
-   * cannot unblock them.
+   * ⛔ IT IS THE **CEILING**, NOT THE INCLUSION. Owner, 2026-08-31: *"no for
+   * pro it's 1 boosted campaign included, with a ceiling of 3"*. A PRO creator
+   * past their ONE free deal is CHARGED
+   * `BOOSTED_CAMPAIGN_CREDITS_PER_MONTH` for the 2nd and the 3rd — only the
+   * 4th lands here. Past the ceiling there is nothing left to sell, so it is
+   * 403 and `upgradeRequired`, never 402: sending this creator to a credit
+   * checkout sells them something that cannot unblock them.
    *
-   * Only PRO can reach it. MAX includes `Infinity`, and LITE/FREE/ADMIN are
-   * refused earlier as `PLAN_NOT_ELIGIBLE`.
+   * Only PRO can reach it. MAX's ceiling is `Infinity`, and LITE/FREE/ADMIN
+   * are refused earlier as `PLAN_NOT_ELIGIBLE`.
    */
   | "PLAN_BOOST_CAP";
 
@@ -453,6 +454,10 @@ export async function boostCampaign(input: {
             nonStickyCount(others, stickyIds),
             input.purchasedAddOns,
             creditMetered,
+            // ⛔ TOTAL, not the non-sticky count. A PAID campaign still
+            // occupies a ceiling slot even though it is out of the free-slot
+            // race — see quoteCampaignBoost's last parameter.
+            others.length,
           ),
         };
       }
@@ -501,26 +506,30 @@ export async function boostCampaign(input: {
         nonStickyCount(existing, existingStickyIds),
         input.purchasedAddOns,
         creditMetered,
+        // ⛔ TOTAL, not the non-sticky count — otherwise a PRO creator holding
+        // 1 free + 2 paid (both sticky) would be sold a 4th.
+        existing.length,
       );
 
-      // ⛳⛳ OUT OF INCLUDED SLOTS ⇒ REFUSE, NEVER CHARGE (owner, 2026-08-31:
-      // *"Once they meet the three, then obviously make them upgrade to
-      // max"*).
+      // ⛳⛳ THREE ZONES, NOT TWO (owner, 2026-08-31: *"no for pro it's 1
+      // boosted campaign included, with a ceiling of 3"*).
       //
-      // ⛔ A ~30-LINE `debitCreditsInTx` BLOCK STOOD HERE AND IS DELIBERATELY
-      // GONE. It charged `BOOSTED_CAMPAIGN_CREDITS_PER_MONTH` for the campaign
-      // after the last included one. There is no longer anything to sell here:
-      // a boost this function allows is inside the inclusion and therefore
-      // free, so `quote.chargeCredits` is 0 on every reachable path. The
-      // MONTHLY driver below still prices rows already beyond an inclusion —
-      // that is a different question (what does an EXISTING roster cost this
-      // period) and it must keep working for grandfathered rows.
+      //   · inside the inclusion  → free.
+      //   · the PAID band above it → BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+      //     recurring, debited here and again every period by the driver.
+      //   · past the CEILING      → refused. There is nothing left to sell and
+      //     the way out is Max, so it is 403 `PLAN_BOOST_CAP`, never a 402
+      //     credit checkout that could not unblock them anyway.
       //
-      // ⚠️ THE TRIAL BRANCH MUST STAY FIRST AND MUST STAY ITS OWN REASON.
-      // `debitCreditsInTx` treats every trial-funded charge as a no-op SUCCESS
-      // (owner — credits never gate a trial), which is why the cap was never
-      // enforceable through money; and a trial cannot fix this by upgrading to
-      // MAX specifically (it is already ON max), so it gets its own sentence.
+      // ⛔ THE CEILING CHECK COMES FIRST. A creator past it must never reach
+      // `debitCreditsInTx`: taking 30 credits and then refusing the boost is
+      // the one ordering that loses the customer money.
+      //
+      // ⚠️ THE TRIAL BRANCH MUST STAY ITS OWN REASON. `debitCreditsInTx`
+      // treats every trial-funded charge as a no-op SUCCESS (owner — credits
+      // never gate a trial), which is why the cap was never enforceable
+      // through money; and a trial cannot fix this by upgrading to MAX
+      // specifically (it is already ON max), so it gets its own sentence.
       if (quote.upgradeRequired) {
         if (!creditMetered) {
           return {
@@ -534,12 +543,67 @@ export async function boostCampaign(input: {
         return {
           ok: false as const,
           reason: "PLAN_BOOST_CAP" as const,
-          message: planBoostCapMessage(quote.entitledCount),
+          message: planBoostCapMessage(quote.ceilingCount),
         };
       }
 
-      const chargedCredits = 0;
-      const balanceCredits: number | null = null;
+      let chargedCredits = 0;
+      let balanceCredits: number | null = null;
+
+      if (quote.chargeCredits > 0 && !creditMetered) {
+        // ⚠️ MUST be checked BEFORE debitCreditsInTx, never after. That
+        // function treats every trial-funded charge as a no-op SUCCESS (owner
+        // ruling — credits never gate a trial), so calling it here would
+        // silently boost this campaign for free instead of enforcing the cap.
+        // Unreachable today (a trial's inclusion and ceiling are both clamped
+        // to TRIAL_BOOSTED_CAMPAIGN_CAP, so a trial is refused above before it
+        // can be priced) and kept as the fail-safe for the day either clamp
+        // moves. See TRIAL_BOOST_CAP's docblock.
+        return {
+          ok: false as const,
+          reason: "TRIAL_BOOST_CAP" as const,
+          message:
+            `Your trial includes ${TRIAL_BOOSTED_CAMPAIGN_CAP} boosted campaign. ` +
+            "Upgrade to Pro or Max to boost more.",
+        };
+      }
+
+      if (quote.chargeCredits > 0) {
+        // ⛔⛔ THE IDEMPOTENCY KEY IS NOT OPTIONAL. `boostedCampaignChargeKey`
+        // is (campaign, billing period) and `CreditLedgerEntry.idempotencyKey`
+        // is UNIQUE, so a double-submit acks as `duplicate` and writes
+        // NOTHING. Without it the serializable transaction is the only guard
+        // left, and a monthly charge that runs twice is theft — read that
+        // function's docblock before touching this line.
+        const debit = await debitCreditsInTx(tx, {
+          userId: input.userId,
+          plan: input.plan,
+          action: "BOOSTED_CAMPAIGN",
+          unitCount: 1,
+          refType: BOOSTED_CAMPAIGN_REF_TYPE,
+          refId: campaign.id,
+          idempotencyKey: boostedCampaignChargeKey(campaign.id, cycleKey),
+          cycleKey,
+          memo: `Boosted campaign "${campaign.name}" — ${cycleKey}`,
+        });
+
+        if (!debit.ok) {
+          // RETURNING, not throwing: nothing has been written yet, so the
+          // transaction commits an empty change set and the campaign stays
+          // NORMAL. Throwing would work too, but the refusal carries the numbers
+          // the top-up upsell needs and an exception would strand them.
+          return {
+            ok: false as const,
+            reason: debit.reason,
+            message: debit.message,
+            requiredCredits: debit.requiredCredits,
+            balanceCredits: debit.balanceCredits,
+            shortfallCredits: debit.shortfallCredits,
+          };
+        }
+        chargedCredits = debit.metered ? debit.chargedCredits : 0;
+        balanceCredits = debit.metered ? debit.balanceCredits : null;
+      }
 
       // NORMAL → BOOSTED: detach OAuth while the campaign is still NORMAL so
       // the bind guard allows the write. Same transaction as the charge — a
@@ -991,6 +1055,12 @@ export interface BoostPreview {
   entitledCount: number | null;
   /** Inclusion slots still unused. `null` when unlimited — see above. */
   remainingIncluded: number | null;
+  /**
+   * ⛳ THE CEILING — the most boosted UGC Deals this plan may hold at all, free
+   * plus paid (PRO 3). ⛔ NOT the same number as {@link entitledCount}, which
+   * is how many are FREE (PRO 1). `null` is unlimited, same wire spelling.
+   */
+  ceilingCount: number | null;
   /** Credits turning this ON costs right now. 0 inside the inclusion. */
   chargeCredits: number;
   /** ...and every period after, if left on. Same number — it RECURS. */
@@ -1062,6 +1132,7 @@ export async function previewCampaignBoost(input: {
     activeCount: 0,
     entitledCount: 0,
     remainingIncluded: 0,
+    ceilingCount: 0,
     chargeCredits: 0,
     recurringCredits: 0,
     cycleKey: "",
@@ -1114,6 +1185,7 @@ export async function previewCampaignBoost(input: {
       nonStickyCount(others, othersStickyIds),
       input.purchasedAddOns,
       creditMetered,
+      others.length,
     );
 
     // A trial-funded account never holds a real balance (getCreditBalance
@@ -1140,15 +1212,15 @@ export async function previewCampaignBoost(input: {
     // 2026-08-31. It used to sit first and refuse the quote as
     // PARTNER_CALL_REQUIRED; a missing call now blocks ACCOUNT SETUP, never
     // the boost. Mirrors `boostCampaign`, which has no such refusal either.
-    // ⛳ THE CAP IS A BLOCK, NOT A PRICE (2026-08-31). This ladder used to read
-    // `quote.chargeCredits > 0`, which is now 0 on every path — the question
-    // "are they out of included slots" is `quote.upgradeRequired`. A creator
-    // whose slots are gone is refused (PLAN_BOOST_CAP for a paying account,
-    // TRIAL_BOOST_CAP for a trial-funded one) rather than quoted a charge.
+    // ⛳ THE **CEILING** IS A BLOCK; THE PAID BAND BELOW IT IS A PRICE. Out of
+    // FREE slots is `quote.chargeCredits > 0` and quotes a charge; out of
+    // ceiling slots is `quote.upgradeRequired` and refuses. A trial-funded
+    // account gets TRIAL_BOOST_CAP for either, because no top-up can lift it.
     // ⚠️ Only on a campaign that is NOT already boosted: the quote excludes the
     // campaign being previewed, so a boosted deal on a full roster must not
     // render its own existence as a refusal.
     const capped = !boosted && quote.upgradeRequired;
+    const trialPriced = !boosted && !creditMetered && quote.chargeCredits > 0;
     const blockedReason: BoostRefusalReason | null =
       campaign.archivedAt !== null
         ? "ARCHIVED"
@@ -1156,7 +1228,9 @@ export async function previewCampaignBoost(input: {
           ? creditMetered
             ? "PLAN_BOOST_CAP"
             : "TRIAL_BOOST_CAP"
-          : null;
+          : trialPriced
+            ? "TRIAL_BOOST_CAP"
+            : null;
 
     return {
       available: true,
@@ -1168,6 +1242,8 @@ export async function previewCampaignBoost(input: {
       // Infinity → null, explicitly. See BoostPreview.entitledCount.
       entitledCount: includedCountForWire(quote.entitledCount),
       remainingIncluded: includedCountForWire(quote.remainingIncluded),
+      // Infinity → null too. MAX has no ceiling to print.
+      ceilingCount: includedCountForWire(quote.ceilingCount),
       chargeCredits: quote.chargeCredits,
       recurringCredits: quote.recurringCredits,
       cycleKey,

@@ -10,18 +10,9 @@
  * ⛔ THE REVENUE HOLE THIS GUARDS. Making a joined deal boostable while
  * leaving it OUT of `BOOSTED_CAMPAIGN_WHERE` would have made every joined deal
  * a free, uncounted, partner-run campaign the owner pays for and never bills.
- * So the load-bearing case below is not "the boost succeeds" but "the boosted
- * replica CONSUMES A SLOT", which can only be true if it is counted.
- *
- * ⬅️ HOW THAT IS MEASURED CHANGED 2026-08-31, the claim did not. It used to be
- * measured in MONEY — the second boosted deal was CHARGED, which could only
- * happen if the replica had eaten PRO's single included slot. Owner, verbatim:
- * *"For Pro Yeah limited to three boosted campaigns. Once they meet the three,
- * then obviously make them upgrade to max, which is unlimited boosted
- * campaigns."* Nothing is sold past the inclusion any more, so the same fact is
- * now measured in REFUSAL: with the replica holding the third of three slots,
- * the next deal comes back `PLAN_BOOST_CAP`. An uncounted replica would leave a
- * slot free and that boost would succeed.
+ * So the load-bearing case below is not "the boost succeeds" but "the SECOND
+ * boosted deal is charged", which can only be true if the first one was
+ * counted against the PRO entitlement of one.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -134,58 +125,40 @@ describe("a joined UGC Deal boosts like any other", () => {
     expect(fp.campaigns.get("replica-1")!.fulfilment).toBe("BOOSTED");
   });
 
-  // ⛔ THE REVENUE ASSERTION. PRO includes exactly THREE boosted deals since
-  // 2026-08-31. Two of them are taken here, the replica takes the third, and
-  // the fourth deal must be REFUSED. If the boosted replica were not counted by
-  // BOOSTED_CAMPAIGN_WHERE, that fourth boost would succeed and every joined
-  // deal would be an unbilled partner-run campaign.
-  //
-  // ⬅️ RE-MEASURED 2026-08-31. This USED TO ASSERT that the second boost came
-  // back with `chargedCredits > 0` (or a `shortfallCredits > 0` refusal) — the
-  // 30-credit paid extra. There is no paid extra to observe now; the cap is
-  // the observable, and it is a strictly sharper one.
+  // ⛔ THE REVENUE ASSERTION. PRO includes exactly ONE boosted deal. If the
+  // boosted replica were not counted by BOOSTED_CAMPAIGN_WHERE, this second
+  // boost would come back free and every joined deal would be an unbilled
+  // partner-run campaign.
   it("a boosted joined deal COUNTS against the plan entitlement", async () => {
     await fund("u1");
-    const called = new Date("2026-07-19T00:00:00.000Z");
-    // The first two of PRO's three, boosted before this test's subject so the
-    // replica lands on the LAST included slot.
-    for (const id of ["owned-1", "owned-2"]) {
-      fp.seedCampaign({ id, userId: "u1", masterCampaignId: null, partnerCallBookedAt: called });
-      const res = await POST(new Request("http://localhost/x"), params(id));
-      expect(res.status, id).toBe(200);
-    }
     fp.seedCampaign({
       id: "replica-1",
       userId: "u1",
       masterCampaignId: "master-1",
-      partnerCallBookedAt: called,
+      partnerCallBookedAt: new Date("2026-07-19T00:00:00.000Z"),
     });
     fp.seedCampaign({
-      id: "owned-4",
+      id: "owned-2",
       userId: "u1",
       masterCampaignId: null,
-      partnerCallBookedAt: called,
+      partnerCallBookedAt: new Date("2026-07-19T00:00:00.000Z"),
     });
 
-    const third = await POST(new Request("http://localhost/x"), params("replica-1"));
-    expect(third.status).toBe(200);
-    const thirdBody = (await third.json()) as { chargedCredits?: number };
-    expect(thirdBody.chargedCredits).toBe(0);
+    const first = await POST(new Request("http://localhost/x"), params("replica-1"));
+    expect(first.status).toBe(200);
+    const firstBody = (await first.json()) as { chargedCredits?: number };
+    expect(firstBody.chargedCredits).toBe(0);
 
-    const fourth = await POST(new Request("http://localhost/x"), params("owned-4"));
-    const fourthBody = (await fourth.json()) as {
+    const second = await POST(new Request("http://localhost/x"), params("owned-2"));
+    const secondBody = (await second.json()) as {
+      chargedCredits?: number;
+      shortfallCredits?: number;
       reason?: string;
-      upgradeRequired?: boolean;
-      error?: string;
     };
-    // ⛳ THE WHOLE POINT. The replica occupied the third slot, so this one is
-    // capped. A 200 here would mean the replica was never counted.
-    expect(fourth.status).toBe(403);
-    expect(fourthBody.reason).toBe("PLAN_BOOST_CAP");
-    expect(fourthBody.upgradeRequired).toBe(true);
-    expect(fp.campaigns.get("owned-4")!.fulfilment).toBe("NORMAL");
-    // Refused, never sold: no credits changed hands on any of this.
-    expect(boostLedger()).toHaveLength(0);
+    // Either it charged, or it refused for lack of balance. Both prove the
+    // replica ate the one included slot. A `chargedCredits: 0` here would mean
+    // it did not.
+    expect(secondBody.chargedCredits ?? secondBody.shortfallCredits ?? 0).toBeGreaterThan(0);
   });
 
   it("an owned campaign boosts the same way a replica does", async () => {

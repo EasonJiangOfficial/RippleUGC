@@ -260,7 +260,7 @@ export const landing = {
     "Magpo-post siya ng {count} video at kusang wa-warm up ang mga ito.",
   "pricing.trialCta": "Kunin ang {count} libreng video mo",
   "pricing.trialFinePrint":
-    "Libre hanggang lumabas ang ikalimang video. Puwedeng i-cancel kahit kailan.",
+    "Libre sa loob ng {days} araw. Puwedeng i-cancel kahit kailan.",
   "pricing.badgeMostPopular": "PINAKASIKAT",
   "pricing.badgePowerCreator": "POWER CREATOR",
   "pricing.ugcVideos": "UGC na video",
@@ -639,7 +639,7 @@ export const landing = {
   "plan.included.pro.2": "{refreshes} view refresh kada araw",
   "plan.included.pro.3":
     "{credits} credits kada buwan para sa premium na pag-post at pag-edit",
-  "plan.included.pro.4": "{boosted} boosted campaign na kasama na",
+  "plan.included.pro.4": "{boosted} boosted campaign na kasama na, hanggang {ceiling}",
   "plan.included.pro.5": "Batch import mula sa Google Drive",
   "plan.included.pro.6": "Scraper ng video na pagkukunan ng ideya",
 
@@ -663,9 +663,7 @@ export const landing = {
   "plan.railsSummary":
     "Libre ang auto-posting sa API sa bawat plan: para lang sa hands-on na pag-post at sa pag-edit ang credits. Ang Ripple team ang nagwa-warm up ng mga account mo at nagpo-post para sa iyo.",
 
-  "trial.limitSentence":
-    "Matatapos ang trial mo sa alinman ang mauna: {posts} na-publish na video, o {days} araw.",
-  "trial.shortLabel": "{posts} libreng post",
-  "trial.includesSentence":
-    "{posts} libreng post na may buong Max access, walang kailangang card.",
+  "trial.limitSentence": "Matatapos ang trial mo pagkatapos ng {days} araw.",
+  "trial.shortLabel": "{days}-araw na libreng trial",
+  "trial.includesSentence": "Buong Max access, walang kailangang card.",
 } satisfies Namespace;

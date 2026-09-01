@@ -55,6 +55,7 @@ function preview(over: Partial<BoostPreviewWire> = {}): BoostPreviewWire {
     activeCount: 0,
     entitledCount: 3,
     remainingIncluded: 3,
+    ceilingCount: 3,
     chargeCredits: 0,
     recurringCredits: 0,
     cycleKey: "2026-07-15",
@@ -163,6 +164,7 @@ describe("what the creator is told before they confirm", () => {
         activeCount: 3,
         entitledCount: 3,
         remainingIncluded: 0,
+        ceilingCount: 3,
         blockedReason: "PLAN_BOOST_CAP",
       }),
     );
@@ -411,7 +413,7 @@ describe("⛔ the silences", () => {
     const copy = await screen.findByTestId("boost-ineligible");
     // ⬅️ 2026-08-31: "Pro includes one boosted campaign and Max includes three"
     // became "Pro includes three boosted UGC Deals and Max includes unlimited".
-    expect(copy.textContent).toMatch(/Pro\s+includes three/i);
+    expect(copy.textContent).toMatch(/Pro\s+includes one boosted UGC Deal and allows up to three/i);
     expect(copy.textContent).toMatch(/Max includes unlimited/i);
     expect(screen.queryByRole("button", { name: /Boost this UGC Deal: included/i })).toBeNull();
   });

@@ -48,7 +48,10 @@ import {
   type SoldTier,
 } from "@/lib/pricing-display";
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
-import { INCLUDED_BOOSTED_CAMPAIGNS } from "@/lib/plan/boosted-campaigns";
+import {
+  BOOSTED_CAMPAIGN_CEILING,
+  INCLUDED_BOOSTED_CAMPAIGNS,
+} from "@/lib/plan/boosted-campaigns";
 import { PLAN_LIMITS } from "@/lib/plan-features";
 import {
   TRIAL_FREE_POSTS,
@@ -73,6 +76,7 @@ const PLAN_VARS: Record<SoldTier, Record<string, string | number>> = {
     refreshes: PLAN_LIMITS.pro.refreshesPerDay,
     credits: MONTHLY_CREDIT_ALLOTMENT.PRO,
     boosted: INCLUDED_BOOSTED_CAMPAIGNS.PRO,
+    ceiling: BOOSTED_CAMPAIGN_CEILING.PRO,
   },
   max: {
     posts: PLAN_LIMITS.max.postsPerDay,

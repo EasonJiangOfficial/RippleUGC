@@ -44,6 +44,7 @@ function preview(over: Partial<BoostPreviewWire>): BoostPreviewWire {
     activeCount: 0,
     entitledCount: 1,
     remainingIncluded: 1,
+    ceilingCount: 3,
     chargeCredits: 0,
     recurringCredits: 0,
     cycleKey: "2026-08-15",
@@ -95,6 +96,7 @@ function installStubFetch(state: string) {
             eligible: false,
             entitledCount: 0,
             remainingIncluded: 0,
+            ceilingCount: 3,
             blockedReason: "PLAN_NOT_ELIGIBLE",
           }),
         );
@@ -104,6 +106,7 @@ function installStubFetch(state: string) {
           campaignId: TRIAL_CAP_CAMPAIGN,
           activeCount: 1,
           remainingIncluded: 0,
+          ceilingCount: 3,
           blockedReason: "TRIAL_BOOST_CAP",
         }),
       );

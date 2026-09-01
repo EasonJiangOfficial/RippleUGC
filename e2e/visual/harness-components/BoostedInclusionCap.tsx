@@ -44,8 +44,9 @@ function preview(over: Partial<BoostPreviewWire>): BoostPreviewWire {
     boosted: false,
     boostedAt: null,
     activeCount: 0,
-    entitledCount: 3,
-    remainingIncluded: 3,
+    entitledCount: 1,
+    remainingIncluded: 1,
+    ceilingCount: 3,
     chargeCredits: 0,
     recurringCredits: 0,
     cycleKey: "2026-08-15",
@@ -82,6 +83,7 @@ function installStubFetch() {
             campaignId: AT_CAP,
             activeCount: 3,
             remainingIncluded: 0,
+            ceilingCount: 3,
             blockedReason: "PLAN_BOOST_CAP",
           }),
         );
@@ -95,10 +97,20 @@ function installStubFetch() {
             activeCount: 3,
             entitledCount: null,
             remainingIncluded: null,
+            ceilingCount: null,
           }),
         );
       }
-      return json({ ...preview({ campaignId: BELOW_CAP, activeCount: 1, remainingIncluded: 2 }) });
+      // The PAID band: the included one is spent, the ceiling is not.
+      return json({
+        ...preview({
+          campaignId: BELOW_CAP,
+          activeCount: 1,
+          remainingIncluded: 0,
+          chargeCredits: 30,
+          recurringCredits: 30,
+        }),
+      });
     }
     if (url.includes("/api/credits/balance")) {
       return json({ plan: "PRO", balanceCredits: 120, metered: true });
@@ -142,21 +154,21 @@ export function BoostedInclusionCap() {
           Harness: the included allowance, and the cap
         </h1>
         <p className="mt-1 text-body-sm text-themed-muted">
-          Pro includes {INCLUDED_BOOSTED_CAMPAIGNS.PRO}; Max is unlimited. Judge
+          Pro includes {INCLUDED_BOOSTED_CAMPAIGNS.PRO} free with a ceiling of 3; Max is unlimited. Judge
           both themes at 1440 and at 390.
         </p>
       </div>
 
       <Section
-        title="Pro · below the cap"
-        note="One of three used. The stats strip carries the figure; no new sentence."
+        title="Pro · the paid 2nd deal"
+        note="The one included deal is spent, the ceiling is not. Opening the offer must quote 30 credits a month, recurring."
       >
         <BoostCampaignPanel campaignId={BELOW_CAP} />
       </Section>
 
       <Section
         title="Pro · AT the cap"
-        note="All three used. The way out is Max, and it must be a real link — never a price and never a top-up."
+        note="All three used, one free and two paid. The way out is Max, and it must be a real link — never a price and never a top-up."
       >
         <BoostCampaignPanel campaignId={AT_CAP} />
       </Section>

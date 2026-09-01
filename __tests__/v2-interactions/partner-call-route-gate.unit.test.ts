@@ -138,54 +138,31 @@ describe("POST /boost boosts when the call is missing", () => {
     expect(body.partnerCallRequired).toBe(true);
   });
 
-  it("self-attestation then POST: the three included slots are free and the fourth is 403 PLAN_BOOST_CAP", async () => {
-    // ⬅️ INVERTED 2026-08-31. USED TO ASSERT: the SECOND POST came back 200
-    // with `chargedCredits: BOOSTED_CAMPAIGN_CREDITS_PER_MONTH`, the balance
-    // down by that much, and ONE BOOSTED_CAMPAIGN ledger row — i.e. the route
-    // SOLD the paid extra. Owner, verbatim: *"For Pro Yeah limited to three
-    // boosted campaigns. Once they meet the three, then obviously make them
-    // upgrade to max, which is unlimited boosted campaigns."*
-    //
-    // ⛔ 403, NEVER 402. Sending this creator to a credit checkout sells them
-    // something that cannot unblock them — only a plan change can.
+  it("self-attestation then POST debits the paid extra, not the included slot", async () => {
     await fund("u1");
     const booked = new Date("2026-07-19T12:00:00.000Z");
-    for (const id of ["inc1", "inc2", "inc3", "capped"]) {
-      fp.seedCampaign({ id, userId: "u1", partnerCallBookedAt: booked });
-    }
+    fp.seedCampaign({ id: "included", userId: "u1", partnerCallBookedAt: booked });
+    fp.seedCampaign({ id: "paid", userId: "u1", partnerCallBookedAt: booked });
 
-    for (const id of ["inc1", "inc2", "inc3"]) {
-      const res = await POST(new Request("http://localhost/x"), params(id));
-      expect(res.status, id).toBe(200);
-      expect((await res.json()) as { chargedCredits?: number }, id).toMatchObject({
-        chargedCredits: 0,
-      });
-    }
+    const first = await POST(new Request("http://localhost/x"), params("included"));
+    expect(first.status).toBe(200);
+    expect((await first.json()) as { chargedCredits?: number }).toMatchObject({
+      chargedCredits: 0,
+    });
 
-    const beforeCapped = (await fp.client.creditAccount.findUnique({
+    const beforePaid = (await fp.client.creditAccount.findUnique({
       where: { userId: "u1" },
     }))!.balanceCredits.toNumber();
 
-    const fourth = await POST(new Request("http://localhost/x"), params("capped"));
-    expect(fourth.status).toBe(403);
-    const body = (await fourth.json()) as {
-      reason?: string;
-      upgradeRequired?: boolean;
-      error?: string;
-      message?: string;
-    };
-    expect(body.reason).toBe("PLAN_BOOST_CAP");
-    expect(body.upgradeRequired).toBe(true);
-    expect(`${body.error ?? ""}${body.message ?? ""}`).toContain("Upgrade to Max");
-
-    const afterCapped = (await fp.client.creditAccount.findUnique({
+    const second = await POST(new Request("http://localhost/x"), params("paid"));
+    expect(second.status).toBe(200);
+    expect((await second.json()) as { chargedCredits?: number }).toMatchObject({
+      chargedCredits: BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+    });
+    const afterPaid = (await fp.client.creditAccount.findUnique({
       where: { userId: "u1" },
     }))!.balanceCredits.toNumber();
-    expect(afterCapped).toBe(beforeCapped);
-    expect(fp.campaigns.get("capped")!.fulfilment).toBe("NORMAL");
-    expect(boostLedger()).toHaveLength(0);
-    // Non-vacuity: the monthly price is unchanged — the MONTHLY driver still
-    // bills grandfathered rows; a boost is just no longer a charging moment.
-    expect(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH).toBeGreaterThan(0);
+    expect(beforePaid - afterPaid).toBe(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH);
+    expect(boostLedger()).toHaveLength(1);
   });
 });

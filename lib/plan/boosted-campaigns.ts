@@ -225,30 +225,35 @@ export const BOOSTED_CAMPAIGN_MARGIN_CENTS =
   BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH;
 
 /**
- * Boosted campaigns INCLUDED in each tier's subscription price.
+ * ⛳⛳ TWO NUMBERS, NOT ONE. READ BOTH NAMES BEFORE YOU USE EITHER.
  *
- * ⛳ OWNER, 2026-08-31, VERBATIM: *"For Pro Yeah limited to three boosted
- * campaigns. Once they meet the three, then obviously make them upgrade to
- * max, which is unlimited boosted campaigns."* PRO moved 1 → 3 and MAX moved
- * 3 → `Infinity` on that ruling. It superseded the 2026-08-08 split (PRO 1,
- * MAX 3).
+ * Owner, 2026-08-31, verbatim: *"no for pro it's 1 boosted campaign included,
+ * with a ceiling of 3"*.
+ *
+ *   · {@link INCLUDED_BOOSTED_CAMPAIGNS} — HOW MANY ARE **FREE** with the plan.
+ *   · {@link BOOSTED_CAMPAIGN_CEILING}   — HOW MANY THEY MAY **HAVE AT ALL**.
+ *
+ * PRO is 1 free and a ceiling of 3: the 2nd and 3rd are SOLD at
+ * {@link BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits a month each, and the 4th
+ * is refused with "upgrade to Max". MAX is unlimited on both.
+ *
+ * ⛔ A PREVIOUS REVISION OVERLOADED THE INCLUSION AS THE CEILING (PRO 3 free,
+ * nothing sellable past it). That made PRO LOSS-MAKING — $149 − $75 of bundled
+ * partner cost − $78.75 of editor pay = −$4.75/month — and deleted the boost
+ * -time debit. Both halves are undone. Do not merge these two constants again:
+ * "free" and "allowed" are different questions and they have different answers
+ * on exactly the tier that pays the bills.
  *
  * ⚠️ THIS IS REAL MONEY, NOT A MARKETING NUMBER.
  * `BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH` is $25/month PAID TO THE PARTNER per
- * campaign, whether or not the customer uses the slot, and it is subtracted
- * BEFORE the credit allotment in the margin arithmetic (lib/credits/plans.ts):
- *   · PRO's floor moves from $25 to $75/month of partner cost per subscriber.
+ * campaign, whether or not the customer uses the slot, and the INCLUDED count
+ * (never the ceiling) is what is subtracted BEFORE the credit allotment in the
+ * margin arithmetic (lib/credits/plans.ts):
+ *   · PRO carries $25/month of partner cost per subscriber. The 2nd and 3rd
+ *     campaigns are REVENUE (30 credits = $30 against $25 of cost), not cost.
  *   · MAX's is UNBOUNDED per subscriber. Nothing in this repo caps it — see
  *     `boostedCampaignEntitlement`. That is the owner's stated deal, recorded
  *     here rather than quietly bounded by a number they did not ask for.
- *
- * ⛳ AND PAST THE INCLUSION THERE IS NO LONGER ANYTHING TO SELL. The owner's
- * "make them upgrade to max" is a REFUSAL, not an upsell to a paid extra:
- * `quoteCampaignBoost` returns `upgradeRequired` and `boostCampaign` refuses
- * with `PLAN_BOOST_CAP` instead of charging. The recurring
- * `BOOSTED_CAMPAIGN` price still exists and is still charged MONTHLY for rows
- * that are already beyond an inclusion — it just cannot be entered into any
- * more.
  *
  * A `Record<PlanTier, …>` so a new tier is a compile error rather than an
  * unbudgeted zero — or, worse, an unbudgeted `undefined` that arithmetic turns
@@ -279,14 +284,45 @@ export const INCLUDED_BOOSTED_CAMPAIGNS: Readonly<Record<PlanTier, number>> =
   Object.freeze({
     FREE: 0,
     LITE: 0,
+    PRO: 1,
+    MAX: Infinity,
+    ADMIN: Infinity,
+  });
+
+/**
+ * ⛳ THE CEILING — the most boosted campaigns a tier may hold, free or paid.
+ *
+ * Owner, 2026-08-31: *"no for pro it's 1 boosted campaign included, with a
+ * ceiling of 3"*, and earlier the same day *"Once they meet the three, then
+ * obviously make them upgrade to max, which is unlimited boosted campaigns"*.
+ *
+ * ⛔ NOT THE SAME QUESTION AS {@link INCLUDED_BOOSTED_CAMPAIGNS}. That one says
+ * what the subscription price already carries; this one says where the product
+ * stops selling. Between the two there is a PAID band — PRO's 2nd and 3rd
+ * campaigns, {@link BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits a month each,
+ * recurring. Past the ceiling there is nothing to sell and the answer is Max.
+ *
+ * ⚠️ EVERY TIER'S CEILING IS ≥ ITS INCLUSION, and a test pins that. A ceiling
+ * BELOW an inclusion would entitle a creator to free campaigns they are then
+ * refused, which is the one shape of this pair that cannot be true.
+ */
+export const BOOSTED_CAMPAIGN_CEILING: Readonly<Record<PlanTier, number>> =
+  Object.freeze({
+    FREE: 0,
+    LITE: 0,
     PRO: 3,
     MAX: Infinity,
     ADMIN: Infinity,
   });
 
-/** How many boosted campaigns this plan's price already covers (PRO 3, MAX unlimited). */
+/** How many boosted campaigns this plan's price already covers, FREE (PRO 1, MAX unlimited). */
 export function includedBoostedCampaigns(plan: PrismaPlan): number {
   return INCLUDED_BOOSTED_CAMPAIGNS[planTierFromDb(plan)];
+}
+
+/** The most boosted campaigns this plan may hold at all, free + paid (PRO 3, MAX unlimited). */
+export function boostedCampaignCeiling(plan: PrismaPlan): number {
+  return BOOSTED_CAMPAIGN_CEILING[planTierFromDb(plan)];
 }
 
 /**
@@ -320,19 +356,24 @@ export function formatIncludedCount(count: number | null): string {
 }
 
 /**
- * ⛳ THE ONE SENTENCE A CREATOR AT THEIR CAP READS — server refusal and client
- * label, from one function so they cannot drift.
+ * ⛳ THE ONE SENTENCE A CREATOR AT THEIR CEILING READS — server refusal and
+ * client label, from one function so they cannot drift.
  *
- * It NAMES THE WAY OUT, because the owner's ruling is an upgrade and not a
- * price: *"Once they meet the three, then obviously make them upgrade to max,
- * which is unlimited boosted campaigns"* (2026-08-31). ⛔ Never add a credit
- * figure or a top-up prompt to it — there is nothing beyond the inclusion to
- * buy any more.
+ * ⛔ IT TAKES THE **CEILING**, NOT THE INCLUSION. A PRO creator reaching this
+ * has 3 boosted UGC Deals: one free and two they PAID for. Telling them "your
+ * plan includes 1 and you are using all of them" would be false twice over.
+ * Pass {@link BOOSTED_CAMPAIGN_CEILING}'s number.
+ *
+ * It NAMES THE WAY OUT, because past the CEILING the owner's answer is an
+ * upgrade and not a price: *"Once they meet the three, then obviously make
+ * them upgrade to max, which is unlimited boosted campaigns"* (2026-08-31).
+ * ⛔ Never add a credit figure or a top-up prompt to it — the paid band is
+ * BELOW the ceiling and this sentence is only ever shown above it.
  */
-export function planBoostCapMessage(includedCount: number): string {
-  const deals = includedCount === 1 ? "boosted UGC Deal" : "boosted UGC Deals";
+export function planBoostCapMessage(ceilingCount: number): string {
+  const deals = ceilingCount === 1 ? "boosted UGC Deal" : "boosted UGC Deals";
   return (
-    `Your plan includes ${includedCount} ${deals} and you are using all of them. ` +
+    `Your plan allows up to ${ceilingCount} ${deals} and you are using all of them. ` +
     "Upgrade to Max for unlimited boosted UGC Deals."
   );
 }
@@ -405,6 +446,32 @@ export function boostedCampaignEntitlement(
 }
 
 /**
+ * ⛳ HOW MANY BOOSTED CAMPAIGNS MAY THIS CREATOR HAVE **AT ALL** — free ones
+ * plus the paid band above them. The sibling of
+ * {@link boostedCampaignEntitlement}, over {@link BOOSTED_CAMPAIGN_CEILING}
+ * instead of {@link INCLUDED_BOOSTED_CAMPAIGNS}.
+ *
+ * ⛔ NEVER FEED THIS TO `splitBoostedCampaignRoster`. That function decides
+ * which campaigns are FREE, and the free count is the INCLUSION. Passing the
+ * ceiling there would hand a PRO creator three free campaigns and re-create the
+ * loss-making revision this pair exists to prevent.
+ *
+ * Same trial clamp, same fail-safe direction: a plan that cannot reach the
+ * premium rail gets 0 whatever it bought, and a trial-funded account is
+ * clamped to {@link TRIAL_BOOSTED_CAMPAIGN_CAP} so its CEILING can never
+ * exceed the one campaign the trial is budgeted for.
+ */
+export function boostedCampaignCeilingEntitlement(
+  plan: PrismaPlan,
+  purchasedAddOns = 0,
+  creditMetered = true,
+): number {
+  if (!isExternalHandoffPlan(plan)) return 0;
+  const total = boostedCampaignCeiling(plan) + Math.max(0, purchasedAddOns);
+  return creditMetered ? total : Math.min(total, TRIAL_BOOSTED_CAMPAIGN_CAP);
+}
+
+/**
  * ⛳ THE COUNTING PREDICATE, WRITTEN DOWN ONCE.
  *
  * Spread this into the `where` of ANY query that counts a creator's BOOSTED
@@ -438,8 +505,8 @@ export function boostedCampaignEntitlement(
  * the page"*. A joined UGC Deal can now be boosted.
  *
  * ⛔ AND THE MOMENT IT CAN, IT MUST BE COUNTED HERE. This fragment is what
- * measures a creator's boosted deals against their plan entitlement (Pro 1,
- * Max 3). Leaving the exclusion in while making joined deals boostable would
+ * measures a creator's boosted deals against their plan entitlement (Pro 1
+ * free with a ceiling of 3, Max unlimited). Leaving the exclusion in while making joined deals boostable would
  * have made every joined deal a FREE, UNCOUNTED partner-run campaign that the
  * owner pays for and never bills. One rule, one counter: a boosted joined deal
  * counts exactly like any other boosted deal, everywhere this fragment is
@@ -756,28 +823,36 @@ export interface BoostedCampaignQuote {
   /** Does THIS boost fall inside the inclusion? */
   readonly withinInclusion: boolean;
   /**
-   * ⛳ THE ANSWER IS "UPGRADE", NOT "PAY" (owner, 2026-08-31: *"Once they meet
-   * the three, then obviously make them upgrade to max"*).
+   * ⛳ EVERY INCLUDED **AND** PAID SLOT IS GONE — THE ANSWER IS "UPGRADE",
+   * NOT "PAY" (owner, 2026-08-31: *"no for pro it's 1 boosted campaign
+   * included, with a ceiling of 3"*, and *"Once they meet the three, then
+   * obviously make them upgrade to max"*).
    *
-   * True when this plan may boost, but every included slot is taken. Only PRO
-   * can reach it: MAX includes `Infinity`. `boostCampaign` REFUSES on it
-   * (`PLAN_BOOST_CAP`, or `TRIAL_BOOST_CAP` for a trial-funded account) — it
-   * is never a price, never a top-up prompt, and never a paid extra.
+   * ⛔ THIS IS THE CEILING, NOT THE INCLUSION. A PRO creator who has used
+   * their ONE free deal is not `upgradeRequired` — they are
+   * {@link chargeCredits}. Only the 4th trips this. `boostCampaign` REFUSES on
+   * it (`PLAN_BOOST_CAP`, or `TRIAL_BOOST_CAP` for a trial-funded account) —
+   * never a price and never a top-up. MAX can never reach it.
    */
   readonly upgradeRequired: boolean;
   /**
    * Credits turning this boost on costs NOW.
    *
-   * ⚠️ ALWAYS 0 SINCE 2026-08-31, and that is not an oversight: a boost you are
-   * allowed to make is inside your inclusion, and one outside it is refused
-   * rather than sold. The field stays because the wire and the panel read it —
-   * and because {@link BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} is still charged
-   * MONTHLY by the driver for rows already beyond an inclusion
-   * (`splitBoostedCampaignRoster`), which is a different question from this one.
+   * ⛳ 0 INSIDE THE INCLUSION, {@link BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} IN
+   * THE PAID BAND ABOVE IT, AND 0 AGAIN PAST THE CEILING — because past the
+   * ceiling the boost is REFUSED, not sold, so there is no price to quote.
+   * Read it together with {@link upgradeRequired}: `chargeCredits === 0` alone
+   * does not mean "free".
+   *
+   * ⚠️ IT RECURS. The same number is debited every billing period the campaign
+   * stays boosted, by the MONTHLY driver (lib/plan/boosted-campaign-billing.ts)
+   * over `splitBoostedCampaignRoster` — not just once at boost time.
    */
   readonly chargeCredits: number;
   /** Credits it will cost EVERY period after this one, if left on. Same number. */
   readonly recurringCredits: number;
+  /** The ceiling this quote measured against. `Infinity` on MAX/ADMIN. */
+  readonly ceilingCount: number;
 }
 
 export function quoteCampaignBoost(
@@ -786,18 +861,42 @@ export function quoteCampaignBoost(
   purchasedAddOns = 0,
   /** See `boostedCampaignEntitlement`'s `creditMetered` param. */
   creditMetered = true,
+  /**
+   * ⛳ THE **TOTAL** LIVE COUNT, WHICH IS NOT ALWAYS `activeCountExcludingThis`.
+   *
+   * `activeCountExcludingThis` is the count competing for FREE slots, and
+   * `boostCampaign` passes `nonStickyCount(...)` for it — already-charged
+   * campaigns are pulled out of that race (see
+   * {@link BOOSTED_CAMPAIGN_ORDER_BY}). But a paid campaign still OCCUPIES a
+   * ceiling slot, so measuring the ceiling against the non-sticky count would
+   * let a PRO creator with 3 live deals (1 free + 2 paid, both sticky) buy a
+   * 4th. Defaults to `activeCountExcludingThis` so a caller with no sticky set
+   * is unchanged.
+   */
+  totalActiveExcludingThis = activeCountExcludingThis,
 ): BoostedCampaignQuote {
   const eligible = isExternalHandoffPlan(plan);
   const entitledCount = boostedCampaignEntitlement(plan, purchasedAddOns, creditMetered);
+  const ceilingCount = boostedCampaignCeilingEntitlement(
+    plan,
+    purchasedAddOns,
+    creditMetered,
+  );
   const remainingIncluded = Math.max(0, entitledCount - activeCountExcludingThis);
   const withinInclusion = eligible && remainingIncluded > 0;
-  // Eligible, but out of slots. The owner's answer to that is Max, not a bill.
-  const upgradeRequired = eligible && !withinInclusion;
-  const chargeCredits = 0;
+  // Eligible, past the inclusion AND past the ceiling. The owner's answer to
+  // that is Max, not a bill.
+  const upgradeRequired = eligible && totalActiveExcludingThis >= ceilingCount;
+  // The paid band: past the free slots, still under the ceiling.
+  const chargeCredits =
+    eligible && !withinInclusion && !upgradeRequired
+      ? BOOSTED_CAMPAIGN_CREDITS_PER_MONTH
+      : 0;
   return {
     eligible,
     activeCount: activeCountExcludingThis,
     entitledCount,
+    ceilingCount,
     remainingIncluded,
     withinInclusion,
     upgradeRequired,

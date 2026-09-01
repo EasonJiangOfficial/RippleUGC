@@ -69,6 +69,7 @@ function preview(over: Partial<BoostPreviewWire> = {}): BoostPreviewWire {
     activeCount: 0,
     entitledCount: 1,
     remainingIncluded: 1,
+    ceilingCount: 3,
     chargeCredits: 0,
     recurringCredits: 0,
     cycleKey: "2026-07-15",
@@ -104,12 +105,21 @@ function mountPicker(
   entitledCount: number | null,
   campaigns: PickerCampaign[],
   eligible = entitledCount === null || entitledCount > 0,
+  /** The CEILING (Pro 3), a DIFFERENT number from the inclusion. `null` is
+   *  unlimited, same wire spelling. */
+  ceilingCount: number | null = null,
 ) {
   vi.stubGlobal(
     "fetch",
     vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ available: true, eligible, entitledCount, campaigns }),
+      json: async () => ({
+        available: true,
+        eligible,
+        entitledCount,
+        ceilingCount,
+        campaigns,
+      }),
     }),
   );
   return render(<BoostedSlotPickerPage />);
@@ -146,7 +156,7 @@ describe("the campaign's boost panel", () => {
     // numbers, because the ladder it points at is the whole reason the
     // refusal exists.
     expect((await screen.findByTestId("boost-ineligible")).textContent).toMatch(
-      /Pro includes three/i,
+      /Pro\s+includes one boosted UGC Deal and allows up to three/i,
     );
     expect((await screen.findByTestId("boost-ineligible")).textContent).toMatch(
       /Max includes unlimited/i,
@@ -169,41 +179,43 @@ describe("the boosted picker — a full page reached only from a notification", 
     );
   });
 
-  it("a SPENT inclusion IS an upgrade prompt now — Max is the only way past three", async () => {
-    // ⬅️ INVERTED 2026-08-31, and it is the owner's ruling that inverted it.
-    // Verbatim: *"For Pro Yeah limited to three boosted campaigns. Once they
-    // meet the three, then obviously make them upgrade to max, which is
-    // unlimited boosted campaigns."*
-    //
-    // This test used to assert the OPPOSITE — `queryByTestId("picker-upgrade")`
-    // had to be `null`, on the reasoning that "selling a plan to a PRO creator
-    // who simply used their inclusion is a lie about what would change; the
-    // exit is navigation, not checkout." That reasoning was correct while an
-    // extra boosted deal could be BOUGHT with credits from the deal's own page:
-    // upgrading changed nothing the creator could not already do. It stopped
-    // being correct the moment the extra stopped being for sale. There is now
-    // exactly one thing that changes a spent PRO inclusion, and it is Max — so
-    // withholding the link would be the dead end this whole file exists to
-    // delete.
-    mountPicker(3, [
-      { id: "a", name: "a", color: null, boosted: true },
-      { id: "b", name: "b", color: null, boosted: true },
-      { id: "c", name: "c", color: null, boosted: true },
-    ]);
+  it("a SPENT INCLUSION under the ceiling names the PRICE, not an upgrade", async () => {
+    // Owner, 2026-08-31: *"no for pro it's 1 boosted campaign included, with a
+    // ceiling of 3"*. A PRO creator who has used their ONE free deal can still
+    // buy the 2nd and 3rd from that deal's own page, so sending them to
+    // checkout for a plan would be a lie about what would change. The exit
+    // here is navigation.
+    mountPicker(1, [{ id: "a", name: "a", color: null, boosted: true }], true, 3);
+    const spent = await screen.findByTestId("picker-inclusion-spent");
+    expect(spent.textContent).toContain("already used all 1");
+    expect(spent.textContent).toMatch(/credits a month/i);
+    expect(screen.queryByTestId("picker-upgrade")).toBeNull();
+  });
+
+  it("AT THE CEILING it IS an upgrade prompt — Max is the only way past three", async () => {
+    // The other half. Once the ceiling is reached there is nothing left to
+    // buy, so withholding the link would be the dead end this whole file
+    // exists to delete. The SHARED sentence, not a hand-typed one: the same
+    // string the server refuses a POST with, so the screen and the 400 cannot
+    // drift.
+    mountPicker(
+      1,
+      [
+        { id: "a", name: "a", color: null, boosted: true },
+        { id: "b", name: "b", color: null, boosted: true },
+        { id: "c", name: "c", color: null, boosted: true },
+      ],
+      true,
+      3,
+    );
     expect((await screen.findByTestId("picker-back")).getAttribute("href")).toBe(
       "/campaigns",
     );
-    // The SHARED sentence, not a hand-typed one: the same string the server
-    // refuses a POST with, so the screen and the 400 cannot drift.
-    expect((await screen.findByTestId("picker-inclusion-spent")).textContent).toContain(
-      planBoostCapMessage(3),
-    );
-    // ⛔ And no price anywhere near it — there is nothing beyond the
-    // inclusion to buy, so a credit figure here would advertise a purchase
-    // the server refuses.
-    expect(
-      (await screen.findByTestId("picker-inclusion-spent")).textContent,
-    ).not.toMatch(/credits/i);
+    const spent = await screen.findByTestId("picker-inclusion-spent");
+    expect(spent.textContent).toContain(planBoostCapMessage(3));
+    // ⛔ And no price anywhere near it — past the ceiling there is nothing to
+    // buy, so a credit figure would advertise a purchase the server refuses.
+    expect(spent.textContent).not.toMatch(/credits/i);
     await expectUpgradeLink("picker-upgrade");
   });
 

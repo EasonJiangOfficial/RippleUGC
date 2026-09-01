@@ -240,7 +240,7 @@ export const landing = {
   "pricing.trialStep3": "وہ کال پر آپ کے سارے اکاؤنٹس جوڑ دیتے ہیں۔",
   "pricing.trialStep4": "وہ {count} ویڈیوز پوسٹ کرتے ہیں اور خود بخود وارم اپ کرتے ہیں۔",
   "pricing.trialCta": "اپنی {count} مفت ویڈیوز حاصل کریں",
-  "pricing.trialFinePrint": "پانچویں ویڈیو جانے تک مفت۔ جب چاہیں منسوخ کریں۔",
+  "pricing.trialFinePrint": "{days} دن تک مفت۔ جب چاہیں منسوخ کریں۔",
   "pricing.badgeMostPopular": "سب سے مقبول",
   "pricing.badgePowerCreator": "پاور کریئٹر",
   "pricing.ugcVideos": "UGC ویڈیوز",
@@ -587,7 +587,7 @@ export const landing = {
   "plan.included.pro.2": "روزانہ {refreshes} ویو ریفریشز",
   "plan.included.pro.3":
     "پریمیم پوسٹنگ اور ایڈیٹنگ کے لیے ہر ماہ {credits} کریڈٹس",
-  "plan.included.pro.4": "{boosted} بوسٹڈ کمپین شامل",
+  "plan.included.pro.4": "{boosted} بوسٹڈ کمپین شامل، زیادہ سے زیادہ {ceiling} تک",
   "plan.included.pro.5": "Google Drive بیچ امپورٹ",
   "plan.included.pro.6": "ویڈیو انسپیریشن اسکریپر",
 
@@ -609,9 +609,7 @@ export const landing = {
   "plan.railsSummary":
     "API کے ذریعے آٹو پوسٹنگ ہر پلان پر مفت ہے: کریڈٹس صرف ہینڈز آن پوسٹنگ اور ایڈیٹنگ کے لیے ہیں۔ Ripple ٹیم آپ کے اکاؤنٹس وارم اپ کرتی ہے اور آپ کے لیے پوسٹ کرتی ہے۔",
 
-  "trial.limitSentence":
-    "آپ کا ٹرائل ان میں سے جو پہلے ہو جائے تب ختم ہوتا ہے: {posts} شائع شدہ ویڈیوز، یا {days} دن۔",
-  "trial.shortLabel": "{posts} مفت پوسٹس",
-  "trial.includesSentence":
-    "پوری Max رسائی کے ساتھ {posts} مفت پوسٹس، کارڈ کی ضرورت نہیں۔",
+  "trial.limitSentence": "آپ کا ٹرائل {days} دن بعد ختم ہوتا ہے۔",
+  "trial.shortLabel": "{days} دن کا مفت ٹرائل",
+  "trial.includesSentence": "پوری Max رسائی، کارڈ کی ضرورت نہیں۔",
 } satisfies Namespace;

@@ -262,7 +262,7 @@ export const landing = {
     "वे {count} वीडियो पोस्ट करते हैं और उन्हें अपने आप वॉर्म अप करते हैं.",
   "pricing.trialCta": "अपने {count} फ़्री वीडियो लें",
   "pricing.trialFinePrint":
-    "पाँचवाँ वीडियो जाने तक फ़्री. जब चाहें बंद कर दें.",
+    "{days} दिन तक फ़्री. जब चाहें बंद कर दें.",
   "pricing.badgeMostPopular": "सबसे लोकप्रिय",
   "pricing.badgePowerCreator": "पावर क्रिएटर",
   "pricing.ugcVideos": "UGC वीडियो",
@@ -631,7 +631,7 @@ export const landing = {
   "plan.included.pro.2": "हर दिन {refreshes} व्यू रिफ़्रेश",
   "plan.included.pro.3":
     "प्रीमियम पोस्टिंग और एडिटिंग के लिए हर महीने {credits} क्रेडिट",
-  "plan.included.pro.4": "{boosted} बूस्टेड कैंपेन शामिल",
+  "plan.included.pro.4": "{boosted} बूस्टेड कैंपेन शामिल, अधिकतम {ceiling} तक",
   "plan.included.pro.5": "Google Drive से बैच इम्पोर्ट",
   "plan.included.pro.6": "वीडियो इंस्पिरेशन स्क्रैपर",
 
@@ -653,9 +653,7 @@ export const landing = {
   "plan.railsSummary":
     "API से ऑटो पोस्टिंग हर प्लान पर फ़्री है: क्रेडिट सिर्फ़ हाथों-हाथ पोस्टिंग और एडिटिंग के लिए हैं. Ripple की टीम आपके अकाउंट वॉर्म अप करती है और आपके लिए पोस्ट करती है.",
 
-  "trial.limitSentence":
-    "आपका ट्रायल इनमें से जो पहले हो जाए तब ख़त्म होता है: {posts} पब्लिश किए गए वीडियो, या {days} दिन.",
-  "trial.shortLabel": "{posts} फ़्री पोस्ट",
-  "trial.includesSentence":
-    "पूरे Max एक्सेस के साथ {posts} फ़्री पोस्ट, कार्ड की ज़रूरत नहीं.",
+  "trial.limitSentence": "आपका ट्रायल {days} दिन बाद ख़त्म होता है.",
+  "trial.shortLabel": "{days} दिन का फ़्री ट्रायल",
+  "trial.includesSentence": "पूरा Max एक्सेस, कार्ड की ज़रूरत नहीं.",
 } satisfies Namespace;

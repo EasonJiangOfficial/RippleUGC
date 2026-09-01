@@ -1,4 +1,8 @@
-import { INCLUDED_BOOSTED_CAMPAIGNS } from "@/lib/plan/boosted-campaigns";
+import {
+  BOOSTED_CAMPAIGN_CEILING,
+  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+  INCLUDED_BOOSTED_CAMPAIGNS,
+} from "@/lib/plan/boosted-campaigns";
 import { TRIAL_DURATION_MS, TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 
 /** The trial's day bound, DERIVED — never typed, so it cannot go stale. */
@@ -22,7 +26,7 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 **Dashboard** (/dashboard) — Overview of your activity: scheduled posts, published today, failed posts, recent posts, quick actions, and XP/level progress.
 
-**Campaigns** (/campaigns) — Organize your work by brand/project. Each campaign can have its own videos, posting schedule, hashtags, earnings tracking, and inspiration sources. Lite, Pro and Max all get UNLIMITED campaigns (2026-08-08) — a normal campaign posts through the API and costs nothing to run. A "boosted" campaign is the paid kind: the accounts are warmed up and posted by hand. Pro includes ${INCLUDED_BOOSTED_CAMPAIGNS.PRO} boosted campaigns and Max includes unlimited (owner, 2026-08-31). There are no paid extras: a Pro creator who has used all ${INCLUDED_BOOSTED_CAMPAIGNS.PRO} upgrades to Max rather than buying a fourth. Lite has none.
+**Campaigns** (/campaigns) — Organize your work by brand/project. Each campaign can have its own videos, posting schedule, hashtags, earnings tracking, and inspiration sources. Lite, Pro and Max all get UNLIMITED campaigns (2026-08-08) — a normal campaign posts through the API and costs nothing to run. A "boosted" campaign is the paid kind: the accounts are warmed up and posted by hand. Pro includes ${INCLUDED_BOOSTED_CAMPAIGNS.PRO} boosted campaign free and may hold up to ${BOOSTED_CAMPAIGN_CEILING.PRO}; the ones past the included count cost ${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits a month each, recurring. Max includes unlimited (owner, 2026-08-31). A Pro creator who has used all ${BOOSTED_CAMPAIGN_CEILING.PRO} upgrades to Max rather than buying a fourth. Lite has none.
 
 **Campaign Detail** (/campaigns/[id]) — Manage a single campaign: add videos, schedule posts, set payment rates (per-video and view bonuses), configure hashtags, and add inspiration creators to study.
 
@@ -70,17 +74,17 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 ## Plan Tiers
 
-**Free Trial** — New accounts start with ${TRIAL_DAYS} days of full Max access and ${TRIAL_FREE_POSTS} free posted videos, no credit card needed. The trial ends at whichever of those two runs out first. When it ends you choose to keep Max, downgrade to Pro, or drop to Free — there's no automatic charge.
+**Free Trial** — New accounts start with ${TRIAL_DAYS} days of full Max access, no credit card needed. The trial ends after ${TRIAL_DAYS} days and that is the ONLY thing that ends it: posting through the API is free on every plan, so publishing never uses the trial up. The trial's credits cover about ${TRIAL_FREE_POSTS} videos edited and posted on the boosted rail. When the ${TRIAL_DAYS} days are up you choose to keep Max, downgrade to Pro, or drop to Free — there's no automatic charge.
 
 **Free Plan** — Not a plan you can buy: it is what an account falls back to when a trial or subscription lapses. Post scheduling, 3 posts/day, 1 campaign, account connections, and the Portfolio Maker (free on every plan).
 
 **Lite Plan** ($49/mo) — 40 posts/day through the API, unlimited campaigns, and the Portfolio Maker. No credits, no editing, no boosted campaigns.
 
-**Pro Plan** ($149/mo) — 60 posts/day, unlimited campaigns, 90 credits/month, and ${INCLUDED_BOOSTED_CAMPAIGNS.PRO} boosted campaigns included. The Portfolio Maker is included free here too.
+**Pro Plan** ($149/mo) — 60 posts/day, unlimited campaigns, 90 credits/month, and ${INCLUDED_BOOSTED_CAMPAIGNS.PRO} boosted campaign included (up to ${BOOSTED_CAMPAIGN_CEILING.PRO} in total). The Portfolio Maker is included free here too.
 
 **Max Plan** ($349/mo) — 100 posts/day, unlimited campaigns, 190 credits/month, and unlimited boosted campaigns included. The Portfolio Maker is free on every plan, so it is not a Max perk.
 
-**What credits buy** — a warmed-up premium post costs 0.5 credits PER PLATFORM you post it to (1 platform = 0.5 credits, up to 4 platforms = 2 credits), so deselecting platforms lowers the price. An edit costs 4. Boosted campaigns are not bought with credits: they are included with the plan (Pro ${INCLUDED_BOOSTED_CAMPAIGNS.PRO}, Max unlimited). Ordinary API posting costs NO credits on any plan.
+**What credits buy** — a warmed-up premium post costs 0.5 credits PER PLATFORM you post it to (1 platform = 0.5 credits, up to 4 platforms = 2 credits), so deselecting platforms lowers the price. An edit costs 4. A boosted campaign past the plan's included count costs ${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits a month, recurring (Pro includes ${INCLUDED_BOOSTED_CAMPAIGNS.PRO} free and allows up to ${BOOSTED_CAMPAIGN_CEILING.PRO}; Max includes unlimited). Ordinary API posting costs NO credits on any plan.
 
 To upgrade: go to Settings → Billing, or visit the Pricing page.
 

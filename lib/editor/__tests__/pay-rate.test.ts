@@ -253,7 +253,7 @@ describe("the Q16 constraint, RE-RUN with a credit finally worth something", () 
     expect(editorCostDollars(CREDITS_PER_MONTH.MAX)).toBe(166.25);
   });
 
-  it("⛔ THE FLOOR WENT NEGATIVE ON PRO AND UNBOUNDED ON MAX (owner, 2026-08-31)", () => {
+  it("⛔ PRO'S FLOOR IS BACK ABOVE WATER; MAX IS STILL UNBOUNDED (owner, 2026-08-31)", () => {
     // ⬅️ ADDED 2026-08-08. Q16's constraint was "rate < plan price ÷ max edits",
     // which only bounded the LOSS. The owner's ladder set a TARGET instead, and
     // this is it — computed from the real plan prices and the real bundled-campaign
@@ -263,13 +263,13 @@ describe("the Q16 constraint, RE-RUN with a credit finally worth something", () 
     // the arithmetic rather than presentation: at $25/month of partner cost EACH,
     // carried whether or not the customer spends a single credit.
     //
-    // ⛔⛔ 2026-08-31 — PRO now includes THREE and MAX includes UNLIMITED (owner:
-    // *"For Pro Yeah limited to three boosted campaigns. Once they meet the
-    // three, then obviously make them upgrade to max, which is unlimited boosted
-    // campaigns."*). The worst case therefore went from a +30% floor on PRO to a
-    // NEGATIVE one, and MAX has no floor at all. This test used to assert
-    // "$45 (30%) on PRO and $108 (31%) on MAX"; the numbers below are what the
-    // owner's ruling actually costs, recorded rather than softened.
+    // ⛳⛳ IT IS THE **INCLUSION** THAT IS SUBTRACTED, NEVER THE CEILING. Owner,
+    // 2026-08-31: *"no for pro it's 1 boosted campaign included, with a ceiling
+    // of 3"*. A revision that briefly made all THREE free put this figure at
+    // −$4.75 (a LOSS on every Pro subscriber). With one included it is
+    // $149 − $25 − $78.75 = $45.25, a 30% floor, and Pro's 2nd and 3rd deals
+    // are REVENUE (30 credits = $30 against $25 of partner cost) rather than
+    // cost. Do not re-point this at BOOSTED_CAMPAIGN_CEILING.
     //
     // This is the WORST case (every credit on editing). Realistic usage is a mix,
     // which the owner modelled at ~46% and ~45%.
@@ -281,10 +281,10 @@ describe("the Q16 constraint, RE-RUN with a credit finally worth something", () 
       MONTHLY_LIST_PRICE.pro - bundledCost("pro") - editorCostDollars(CREDITS_PER_MONTH.PRO);
     const maxMargin =
       MONTHLY_LIST_PRICE.max - bundledCost("max") - editorCostDollars(CREDITS_PER_MONTH.MAX);
-    expect(bundledCost("pro")).toBe(75);
+    expect(bundledCost("pro")).toBe(25);
     expect(bundledCost("max")).toBe(Infinity);
-    expect(proMargin).toBe(-4.75);
-    expect(Math.round((proMargin / MONTHLY_LIST_PRICE.pro) * 100)).toBe(-3);
+    expect(proMargin).toBe(45.25);
+    expect(Math.round((proMargin / MONTHLY_LIST_PRICE.pro) * 100)).toBe(30);
     // Nothing in the repo bounds MAX's boosted count, so its worst case is not
     // a small number — it is no number.
     expect(maxMargin).toBe(-Infinity);

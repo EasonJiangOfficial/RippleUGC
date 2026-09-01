@@ -75,6 +75,7 @@ import {
   type PlanCeiling,
 } from "@/lib/landing/earnings-flow";
 import {
+  BOOSTED_CAMPAIGN_CEILING,
   INCLUDED_BOOSTED_CAMPAIGNS,
   formatIncludedCount,
 } from "@/lib/plan/boosted-campaigns";
@@ -467,9 +468,10 @@ export const PLAN_LANDING_INCLUDED: Record<SoldTier, readonly string[]> = {
     campaignLabel(PLAN_LIMITS.pro.campaigns),
     `${PLAN_LIMITS.pro.refreshesPerDay} view refreshes per day`,
     `${MONTHLY_CREDIT_ALLOTMENT.PRO} credits a month for premium posting & editing`,
-    // Owner, 2026-08-31: *"For Pro Yeah limited to three boosted campaigns"*.
-    // DERIVED, so the card cannot drift from what the server entitles.
-    `${INCLUDED_BOOSTED_CAMPAIGNS.PRO} boosted campaigns included`,
+    // Owner, 2026-08-31: *"no for pro it's 1 boosted campaign included, with a
+    // ceiling of 3"*. BOTH numbers, both DERIVED, so the card cannot drift
+    // from what the server entitles or from what it will still sell.
+    `${INCLUDED_BOOSTED_CAMPAIGNS.PRO} boosted campaign included, up to ${BOOSTED_CAMPAIGN_CEILING.PRO}`,
     "Google Drive batch import",
     "Video inspiration scraper",
     // ⛔ NO "AI research agent" HERE (removed 2026-08-31) — same owner ruling

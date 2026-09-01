@@ -64,7 +64,7 @@ function renderReview(
 }
 
 describe("StepReview · a boosted UGC Deal is priced where it is confirmed", () => {
-  it("shows the ONE charge that survives, read from the rate constants, next to the pending note", async () => {
+  it("shows BOTH charges, read from the rate constants, next to the pending note", async () => {
     renderReview("BOOSTED");
 
     // The pending note STAYS: nothing has been charged at this point.
@@ -76,24 +76,22 @@ describe("StepReview · a boosted UGC Deal is priced where it is confirmed", () 
     expect(price.textContent).toContain(String(PREMIUM_POST_CREDITS));
     expect(price.textContent).toContain(`$${PREMIUM_POST_CREDITS.toFixed(2)}`);
 
-    // ⬅️ INVERTED 2026-08-31 — the title said "both charges" and this block
-    // asserted `BOOSTED_CAMPAIGN_CREDITS_PER_MONTH` was ON the card. Owner,
-    // verbatim: *"For Pro Yeah limited to three boosted campaigns. Once they
-    // meet the three, then obviously make them upgrade to max, which is
-    // unlimited boosted campaigns."* There is no extra boosted deal to buy
-    // any more, so the monthly figure must not be quoted on the last screen
-    // before the deal is created. Still read from the rate table, so a price
-    // change cannot leave this guard checking a stale number.
-    expect(price.textContent).not.toContain(
+    // ⛳ THE MONTHLY EXTRA IS BACK ON THE CARD, AND BOUNDED. Owner,
+    // 2026-08-31: *"no for pro it's 1 boosted campaign included, with a
+    // ceiling of 3"*. Pro's 2nd and 3rd deals ARE for sale at
+    // `BOOSTED_CAMPAIGN_CREDITS_PER_MONTH`, so the chip must quote it — a
+    // revision that deleted this chip also deleted the sale and made Pro
+    // loss-making. Read from the rate table, never a literal.
+    expect(price.textContent).toContain(
       `$${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH.toFixed(2)}`,
     );
-    expect(price.textContent).not.toMatch(
+    expect(price.textContent).toMatch(
       new RegExp(`${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits`),
     );
 
-    // What replaces it: the live inclusion. PRO is three since the ruling.
+    // ...beside the live INCLUSION, which is a different number: PRO is 1.
     expect((await screen.findByTestId("boosted-included-count")).textContent).toMatch(
-      /left of\s*3\s*included/i,
+      /left of\s*1\s*included/i,
     );
   });
 

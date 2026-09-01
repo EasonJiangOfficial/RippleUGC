@@ -14,16 +14,17 @@
  * and the confirm screen now render the same component, with the same test
  * ids, from the same constants.
  *
- * ⛳ ONE CHARGE, NOT TWO, SINCE 2026-08-31. `PREMIUM_POST_CREDITS` per
- * platform published to (posting and auto-warmup are one coupled action) is
- * the only price on this card now.
+ * TWO DISTINCT CHARGES, never collapsed into one figure:
+ *   1. per POST: `PREMIUM_POST_CREDITS`, charged per platform published to
+ *      (posting and auto-warmup are one coupled action).
+ *   2. per DEAL: `BOOSTED_CAMPAIGN_CREDITS_PER_MONTH` a month, recurring, and
+ *      only past the plan's INCLUDED allowance.
  *
- * ⛔ THE "Extra: 30 credits a month per UGC Deal" CHIP IS GONE. Owner, on the
- * inclusion: *"For Pro Yeah limited to three boosted campaigns. Once they meet
- * the three, then obviously make them upgrade to max, which is unlimited
- * boosted campaigns."* There is no extra to buy any more — past the inclusion
- * `boostCampaign` REFUSES (`PLAN_BOOST_CAP`) — so a chip quoting a price for
- * one would be advertising a purchase the server will not accept.
+ * ⛳ THE EXTRA IS REAL AND BOUNDED (owner, 2026-08-31: *"no for pro it's 1
+ * boosted campaign included, with a ceiling of 3"*). Pro's 2nd and 3rd deals
+ * are sold at that price; the 4th is refused with "upgrade to Max"
+ * (`PLAN_BOOST_CAP`). A revision that briefly deleted this chip made every
+ * deal past the first unsellable and Pro loss-making.
  *
  * ⚠️ EVERY NUMBER IS READ, NEVER RE-TYPED. Both constants are
  * `priceCredits(...)` against the versioned rate table (lib/credits/rates.ts),
@@ -42,6 +43,8 @@ import type { Plan as PrismaPlan } from "@prisma/client";
 
 import { useCreditBalance } from "@/components/credits/use-credit-balance";
 import {
+  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+  boostedCampaignCeiling,
   includedBoostedCampaigns,
   isUnlimitedIncluded,
 } from "@/lib/plan/boosted-campaigns";
@@ -140,6 +143,22 @@ export function BoostedDealCostSummary({ footnote }: BoostedDealCostSummaryProps
               left of <span className="font-mono tabular-nums">{included}</span> included
             </>
           )}
+        </span>
+      )}
+      {/* ⛔ ONLY WHERE THERE IS SOMETHING TO SELL. On Max every deal is
+          included, so an "extra" chip there would price a purchase that can
+          never happen. */}
+      {!isUnlimitedIncluded(included) && boostedCampaignCeiling(plan) > included && (
+        <span className="border border-themed px-2 py-0.5 text-[11px] text-themed-muted">
+          Extra:{" "}
+          <span className="font-mono tabular-nums">
+            {BOOSTED_CAMPAIGN_CREDITS_PER_MONTH}
+          </span>{" "}
+          credits ({dollars(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH)}) a month per UGC
+          Deal, up to{" "}
+          <span className="font-mono tabular-nums">
+            {boostedCampaignCeiling(plan)}
+          </span>
         </span>
       )}
       <span className="border border-themed px-2 py-0.5 text-[11px] text-themed-muted">

@@ -10,17 +10,20 @@
  * four facts unmissable BEFORE the creator confirms, because each one is a
  * support ticket if they discover it afterwards:
  *
- *   1. WHETHER THIS ONE IS FREE. Pro includes THREE boosted UGC Deals and Max
- *      includes UNLIMITED (owner, 2026-08-31), so a boost this panel offers is
- *      always inside the inclusion.
- *   2. HOW MUCH OF THE INCLUSION IS LEFT. "2 of 3" is the number that explains
- *      why the next one needs Max. ⛔ On Max it reads "Unlimited" — never
+ *   1. WHETHER THIS ONE IS FREE. Owner, 2026-08-31: *"no for pro it's 1
+ *      boosted campaign included, with a ceiling of 3"*. Pro's FIRST is free;
+ *      its 2nd and 3rd cost 30 credits a month each; Max is unlimited. A
+ *      creator told "30 credits" when the answer is "included" will not press
+ *      the button, and one told "included" when the answer is 30 credits a
+ *      month for ever will open a ticket.
+ *   2. HOW MUCH OF THE INCLUSION IS LEFT. "1 of 1" is the number that explains
+ *      why the next one costs. ⛔ On Max it reads "Unlimited" — never
  *      "3 of Infinity" and never "3 of null" (`Infinity` does not survive JSON;
  *      the wire spelling of unlimited is `null`).
- *   3. WHAT HAPPENS AT THE CAP. Owner, 2026-08-31: *"Once they meet the three,
- *      then obviously make them upgrade to max"*. A Pro creator at three is
- *      REFUSED with a link to Max — never quoted a price, never offered a
- *      top-up. The 30-credit paid extra this panel used to sell is gone.
+ *   3. WHAT HAPPENS AT THE CEILING. Owner: *"Once they meet the three, then
+ *      obviously make them upgrade to max"*. A Pro creator at THREE is REFUSED
+ *      with a link to Max — never quoted a price, never offered a top-up. That
+ *      is the CEILING, two above the inclusion.
  *   4. THAT TURNING IT OFF DOES NOT REFUND THE MONTH. Stated on the OFF
  *      confirmation, where it is actionable, not buried in terms.
  *   5. WHAT THE MONEY BUYS, BEFORE THE NUMBER (added 2026-08-15, owner: "make
@@ -34,9 +37,9 @@
  *
  * ═══ THE CONFIRM STEP IS NOT DECORATION ════════════════════════════════════
  * A one-click paid boost is a 30-credit charge behind a single stray tap on a
- * card the creator opened to check their post schedule. So a PAID boost is
- * two-step (quote → confirm) and a FREE one is one-step: the friction is
- * attached to the charge, not to the feature.
+ * card the creator opened to check their post schedule. Every boost is
+ * two-step (quote → confirm): the paid ones because of the money, the free
+ * ones because boosting is ONE-WAY for a creator.
  *
  * ⚠️ THE PANEL NEVER DECIDES THE PRICE. Every number here comes from
  * `GET /api/campaigns/:id/boost`, which reads the same
@@ -81,6 +84,8 @@ export interface BoostPreviewWire {
   /** ⛔ `null` means UNLIMITED (Max), never zero. Never `?? 0` it. */
   entitledCount: number | null;
   remainingIncluded: number | null;
+  /** The CEILING (Pro 3), not the inclusion (Pro 1). `null` is unlimited. */
+  ceilingCount: number | null;
   chargeCredits: number;
   recurringCredits: number;
   cycleKey: string;
@@ -238,6 +243,7 @@ export function BoostCampaignPanel({
    */
   const unlimitedIncluded = isUnlimitedIncluded(preview.entitledCount);
   const boostedSince = formatDay(preview.boostedAt);
+  const nextCharge = formatDay(preview.nextChargeAt);
 
   return (
     <div className="surface-card space-y-4 p-5">
@@ -332,8 +338,17 @@ export function BoostCampaignPanel({
             <dt className="font-mono text-micro uppercase text-themed-muted">
               Boosted now
             </dt>
-            <dd className="mt-1 font-mono text-mono-data tabular-nums text-themed">
-              {preview.activeCount}
+            {/* ⛳ THE CEILING, ON SCREEN. "2 of 3" is the fact that explains
+                why a 4th is refused, and it is a DIFFERENT number from
+                "Included used" above (Pro: 1 free, 3 allowed). Max has no
+                denominator to print. */}
+            <dd
+              data-testid="boost-active-of-ceiling"
+              className="mt-1 font-mono text-mono-data tabular-nums text-themed"
+            >
+              {isUnlimitedIncluded(preview.ceilingCount)
+                ? preview.activeCount
+                : `${preview.activeCount} of ${preview.ceilingCount ?? 0}`}
             </dd>
           </div>
           {preview.balanceCredits !== null && (
@@ -357,7 +372,8 @@ export function BoostCampaignPanel({
             className="text-body-sm text-themed-muted"
           >
             {BOOSTED_BENEFIT_HEADLINE} Your plan does not include it. Pro
-            includes three boosted UGC Deals and Max includes unlimited.
+            includes one boosted UGC Deal and allows up to three. Max includes
+            unlimited.
           </p>
           {/* ⚠️ THE LINK THAT WAS NEVER HERE. This panel named the two plans
               that would fix the refusal and shipped nothing to press — the
@@ -414,7 +430,7 @@ export function BoostCampaignPanel({
       {preview.eligible && preview.blockedReason === "PLAN_BOOST_CAP" && (
         <div className="border-t border-[var(--hairline)] pt-4">
           <p data-testid="boost-plan-cap" className="text-body-sm text-themed-muted">
-            {planBoostCapMessage(preview.entitledCount ?? 0)}
+            {planBoostCapMessage(preview.ceilingCount ?? 0)}
           </p>
           <Link
             href={PLAN_UPGRADE_ACTION.href}
@@ -548,16 +564,36 @@ export function BoostCampaignPanel({
             </ul>
           </div>
 
-          {/* ⛔ THE "so this one costs 30 credits a month" BRANCH IS GONE
-              (owner, 2026-08-31). Every boost this panel can still offer is
-              inside the inclusion — the one outside it is refused above with a
-              link to Max — so a price here could only ever be wrong. */}
+          {/* ⛳ TWO BRANCHES, BECAUSE THERE ARE TWO ANSWERS. Inside the
+              inclusion it is free; in the PAID band above it (Pro's 2nd and
+              3rd) it is 30 credits now and 30 every month it stays on. The
+              third case — past the CEILING — never reaches here: it is refused
+              above with a link to Max. */}
           <p data-testid="boost-quote" className="text-body-sm text-themed">
-            Boosting this UGC Deal is{" "}
-            <span className="font-mono tabular-nums">included</span> in your plan
-            {unlimitedIncluded
-              ? ", and Max includes unlimited boosted UGC Deals."
-              : `, ${preview.remainingIncluded ?? 0} of ${preview.entitledCount ?? 0} still free.`}
+            {preview.chargeCredits === 0 ? (
+              <>
+                Boosting this UGC Deal is{" "}
+                <span className="font-mono tabular-nums">included</span> in your
+                plan
+                {unlimitedIncluded
+                  ? ", and Max includes unlimited boosted UGC Deals."
+                  : `, ${preview.remainingIncluded ?? 0} of ${preview.entitledCount ?? 0} still free.`}
+              </>
+            ) : (
+              <>
+                You have used every boosted UGC Deal your plan includes, so this
+                one costs{" "}
+                <span className="font-mono tabular-nums">
+                  {preview.chargeCredits}
+                </span>{" "}
+                credits now and{" "}
+                <span className="font-mono tabular-nums">
+                  {preview.recurringCredits}
+                </span>{" "}
+                credits every month it stays on
+                {nextCharge ? `, next on ${nextCharge}` : ""}.
+              </>
+            )}
           </p>
 
           {preview.shortfallCredits > 0 && (
@@ -573,11 +609,12 @@ export function BoostCampaignPanel({
           {confirming === "on" ? (
             <div className="space-y-3">
               <p data-testid="boost-confirm-copy" className="text-body-sm text-themed">
-                This UGC Deal is included in your plan, so nothing is charged.
+                {preview.chargeCredits === 0
+                  ? "This UGC Deal is included in your plan, so nothing is charged."
+                  : `${preview.chargeCredits} credits will be charged now, and ${preview.recurringCredits} credits again every month until you turn boosting off. Turning it off later does not refund the month you are in.`}
                 {/* ⛳ THE ONE PLACE THE ONE-WAY RULE IS A DECISION AND NOT A
                     FACT: after this button there is no creator-side way back,
-                    so it is printed here rather than hidden. The charge
-                    sentences that stood beside it went with the paid extra. */}{" "}
+                    so it is printed here rather than hidden. */}{" "}
                 Boosting cannot be switched back to normal from here.
               </p>
               <div className="flex flex-wrap gap-2">
@@ -587,7 +624,9 @@ export function BoostCampaignPanel({
                   isLoading={busy}
                   disabled={preview.shortfallCredits > 0}
                 >
-                  Boost this UGC Deal
+                  {preview.chargeCredits > 0
+                    ? `Charge ${preview.chargeCredits} credits and boost`
+                    : "Boost this UGC Deal"}
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => setConfirming(null)}>
                   Cancel
@@ -595,21 +634,21 @@ export function BoostCampaignPanel({
               </div>
             </div>
           ) : (
-            /* ⛳ STILL TWO-STEP, AND THE REASON MOVED RATHER THAN LEFT.
-               It used to be two-step only when money changed hands ("one stray
-               tap is not 30 credits"). Nothing is charged any more — but
-               boosting is ONE-WAY for a creator (owner, 2026-08-26: *"for the
-               boosted campaigns you shouldnt be able to revert it to normal"*),
-               and an irreversible flip is exactly the thing that must not
-               happen on a single stray tap on a card somebody opened to check
-               their schedule. The friction is attached to the IRREVERSIBILITY
-               now, which is the only consequence left. */
+            /* ⛳ ALWAYS TWO-STEP, FOR TWO REASONS NOW. A paid boost is a
+               recurring 30-credit charge behind one stray tap; a free one is
+               still ONE-WAY for a creator (owner, 2026-08-26: *"for the
+               boosted campaigns you shouldnt be able to revert it to
+               normal"*), and an irreversible flip must not happen on a single
+               stray tap on a card somebody opened to check their schedule. */
             <Button
               size="sm"
               onClick={() => setConfirming("on")}
               isLoading={busy}
+              disabled={preview.shortfallCredits > 0}
             >
-              Boost this UGC Deal: included
+              {preview.chargeCredits > 0
+                ? `Boost this UGC Deal: ${preview.chargeCredits} credits a month`
+                : "Boost this UGC Deal: included"}
             </Button>
           )}
         </div>

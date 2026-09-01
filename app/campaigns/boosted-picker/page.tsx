@@ -34,6 +34,7 @@ import { PLAN_UPGRADE_ACTION } from "@/lib/plan/refusal-action";
 import {
   BOOSTED_BENEFIT_HEADLINE,
   BOOSTED_BENEFIT_POINTS,
+  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   isUnlimitedIncluded,
   planBoostCapMessage,
 } from "@/lib/plan/boosted-campaigns";
@@ -99,6 +100,8 @@ interface PickerData {
   eligible: boolean;
   /** ⛔ `null` is UNLIMITED (Max), never zero — see BoostPreview.entitledCount. */
   entitledCount: number | null;
+  /** The CEILING (Pro 3), not the inclusion (Pro 1). `null` is unlimited. */
+  ceilingCount?: number | null;
   campaigns: PickerCampaign[];
 }
 
@@ -144,6 +147,12 @@ export default function BoostedSlotPickerPage() {
       ? Infinity
       : (data.entitledCount ?? 0);
   const unlimited = totalIncluded === Infinity;
+  // ⛳ THE SECOND LIMIT. Absent or null means unlimited — never 0, for exactly
+  // the reason `?? 0` is banned on the inclusion.
+  const ceiling =
+    !data || data.ceilingCount === undefined || isUnlimitedIncluded(data.ceilingCount)
+      ? Infinity
+      : (data.ceilingCount ?? 0);
   const normalCampaigns = (data?.campaigns ?? []).filter((c) => !c.boosted);
   const alreadyBoosted = (data?.campaigns ?? []).filter((c) => c.boosted);
   // ⛔ REGRESSION (the 150-credit bug): this used to be `data?.entitledCount`
@@ -284,7 +293,7 @@ export default function BoostedSlotPickerPage() {
     return (
       <DeadEnd upgrade testId="picker-ineligible">
         Your plan doesn&apos;t include any free boosted UGC Deals. Upgrade to
-        Pro for three, or to Max for unlimited.
+        Pro for one included (up to three), or to Max for unlimited.
       </DeadEnd>
     );
   }
@@ -305,13 +314,26 @@ export default function BoostedSlotPickerPage() {
     // this. Make the space explicit rather than reflowing the lines to hide it;
     // a later `prettier --write` would silently re-break an implicit one.
     return (
-      <DeadEnd upgrade testId="picker-inclusion-spent">
-        {/* ⛔ THIS USED TO SELL AN EXTRA ("Boost another for 30 credits a
-            month from that UGC Deal's own page"). Owner, 2026-08-31: past the
-            included three the answer is Max, not a purchase. Same shared
-            sentence the server refuses with, so the screen and the 400 cannot
-            disagree. */}
-        {planBoostCapMessage(totalIncluded)}
+      <DeadEnd
+        upgrade={alreadyBoosted.length >= ceiling}
+        testId="picker-inclusion-spent"
+      >
+        {/* ⛳ TWO LIMITS, TWO SENTENCES. Out of FREE slots but under the
+            ceiling, there is still a deal to buy (Pro's 2nd and 3rd, 30
+            credits a month). AT the ceiling there is not, and the answer is
+            Max — the shared sentence the server refuses with, so this screen
+            and the 400 cannot disagree. */}
+        {alreadyBoosted.length >= ceiling ? (
+          planBoostCapMessage(ceiling)
+        ) : (
+          <>
+            You&apos;ve already used all {totalIncluded}{" "}
+            of your plan&apos;s included boosted{" "}
+            {totalIncluded === 1 ? "UGC Deal" : "UGC Deals"}. Boost another for{" "}
+            {BOOSTED_CAMPAIGN_CREDITS_PER_MONTH}{" "}
+            credits a month from that UGC Deal&apos;s own page.
+          </>
+        )}
       </DeadEnd>
     );
   }

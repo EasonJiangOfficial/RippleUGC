@@ -12,19 +12,11 @@
  * gates ACCOUNT SETUP; it never gates the money.
  *
  * ⛳ WHAT THIS FILE NOW PROVES, and why it was worth inverting rather than
- * deleting: INCLUSION-VS-CAP ACCOUNTING WITH NO GATE IN BETWEEN. Under the old
- * rule an unbooked campaign never reached the money at all, so the ordering was
- * never exercised at full speed. Now the boosts take the free slots the instant
- * they commit, and the one past the inclusion is REFUSED — asserted on the
- * BALANCE and the ledger, against the real `boostCampaign` /
- * `previewCampaignBoost`.
- *
- * ⬅️ RE-POINTED AGAIN, SAME DAY (2026-08-31). The cases below used to end in a
- * 30-credit DEBIT for the second campaign. Owner, verbatim: *"For Pro Yeah
- * limited to three boosted campaigns. Once they meet the three, then obviously
- * make them upgrade to max, which is unlimited boosted campaigns."* The paid
- * extra is gone; the file's actual claim — the call changes NOTHING about the
- * money ladder — is unchanged and is now proved against the CAP.
+ * deleting: INCLUDED-VS-PAID ACCOUNTING WITH NO GATE IN BETWEEN. Under the old
+ * rule an unbooked campaign never reached the debit, so the ordering was never
+ * exercised at full speed. Now the first boost takes the free slot the instant
+ * it commits and the second one pays 50 — asserted on the BALANCE and the
+ * ledger, against the real `boostCampaign` / `previewCampaignBoost`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -91,112 +83,85 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("an unbooked campaign runs the money ladder exactly like a booked one", () => {
-  it("the fourth campaign is REFUSED after the three included slots are taken — call or no call", async () => {
-    // ⚠️ NO CAMPAIGN HERE HAS A BOOKED CALL. That used to make every one of
-    // them refuse; the point is that the money ladder behaves identically
-    // without it.
-    //
-    // ⬅️ INVERTED 2026-08-31. This USED TO ASSERT that the SECOND boost was
-    // quoted BOOSTED_CAMPAIGN_CREDITS_PER_MONTH by the preview, then DEBITED
-    // that much (`withinInclusion: false`, balance down 30, one ledger row).
-    // Owner, verbatim: *"For Pro Yeah limited to three boosted campaigns. Once
-    // they meet the three, then obviously make them upgrade to max, which is
-    // unlimited boosted campaigns."* So the boost past the inclusion is a
-    // REFUSAL, and the money assertion is that NOTHING moved.
+describe("an unbooked campaign debits 50 exactly like a booked one", () => {
+  it("the second campaign pays 50 after the included slot is taken — call or no call", async () => {
+    // ⚠️ NEITHER CAMPAIGN HAS A BOOKED CALL. That used to make both refuse;
+    // the point now is that the money ladder behaves identically without it.
     await fundCreator("u1");
-    for (const id of ["inc1", "inc2", "inc3", "capped"]) {
-      fp.seedCampaign({ id, userId: "u1" });
-    }
+    fp.seedCampaign({ id: "included", userId: "u1" });
+    fp.seedCampaign({ id: "paid", userId: "u1" });
 
-    for (const [i, id] of ["inc1", "inc2", "inc3"].entries()) {
-      const res = await boostCampaign({
-        userId: "u1",
-        plan: "PRO",
-        campaignId: id,
-        now: new Date(MID_CYCLE.getTime() + i * 1000),
-      });
-      expect(res, id).toMatchObject({ ok: true, chargedCredits: 0, withinInclusion: true });
-      expect(fp.campaigns.get(id)!.fulfilment, id).toBe("BOOSTED");
-    }
+    const first = await boostCampaign({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "included",
+      now: MID_CYCLE,
+    });
+    expect(first).toMatchObject({ ok: true, chargedCredits: 0, withinInclusion: true });
+    expect(fp.campaigns.get("included")!.fulfilment).toBe("BOOSTED");
     expect(boostLedger()).toHaveLength(0);
     const afterIncluded = await balanceOf("u1");
 
     const preview = await previewCampaignBoost({
       userId: "u1",
       plan: "PRO",
-      campaignId: "capped",
+      campaignId: "paid",
       now: MID_CYCLE,
     });
-    // ⛳ THE CAP IS A BLOCK, NOT A PRICE. `chargeCredits` was
-    // BOOSTED_CAMPAIGN_CREDITS_PER_MONTH here until 2026-08-31.
-    expect(preview.chargeCredits).toBe(0);
-    expect(preview.recurringCredits).toBe(0);
-    expect(preview.blockedReason).toBe("PLAN_BOOST_CAP");
-    // ⛔ …and the call is STILL only reported, never the blocker. This was
-    // `"PARTNER_CALL_REQUIRED"` before 2026-08-31, which is the thing this
-    // whole file exists to keep out.
+    expect(preview.chargeCredits).toBe(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH);
+    // ⛔ REPORTED, NOT BLOCKING. This was `"PARTNER_CALL_REQUIRED"`.
+    expect(preview.blockedReason).toBeNull();
     expect(preview.partnerCallRequired).toBe(true);
-    // No 402-shaped upsell on a refusal only a PLAN change can lift.
-    expect(preview.shortfallCredits).toBe(0);
 
-    const fourth = await boostCampaign({
+    const second = await boostCampaign({
       userId: "u1",
       plan: "PRO",
-      campaignId: "capped",
+      campaignId: "paid",
       now: MID_CYCLE,
     });
 
-    expect(fourth).toMatchObject({ ok: false, reason: "PLAN_BOOST_CAP" });
-    expect(fourth.ok === false && fourth.message).toContain("Upgrade to Max");
-    expect(fp.campaigns.get("capped")!.fulfilment).toBe("NORMAL");
-    expect(await balanceOf("u1")).toBe(afterIncluded);
-    expect(boostLedger()).toHaveLength(0);
-    // Non-vacuity: the monthly price still exists for grandfathered rosters —
-    // a boost is simply no longer a moment at which anything is charged.
-    expect(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH).toBeGreaterThan(0);
+    expect(second).toMatchObject({
+      ok: true,
+      chargedCredits: BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+      withinInclusion: false,
+    });
+    expect(fp.campaigns.get("paid")!.fulfilment).toBe("BOOSTED");
+    expect(await balanceOf("u1")).toBe(
+      afterIncluded! - BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+    );
+    expect(boostLedger()).toHaveLength(1);
   });
 
   it("attesting the call changes NOTHING about the money", async () => {
-    // ⛳ THE CLEANEST STATEMENT OF THE RULING: the same four boosts, with the
-    // call marked, produce the same quotes, the same (absent) charges and the
-    // same ledger. If a call gate ever creeps back in, these two tests
-    // disagree.
-    //
-    // ⬅️ INVERTED 2026-08-31 alongside the case above: the fourth line used to
-    // read `chargedCredits: BOOSTED_CAMPAIGN_CREDITS_PER_MONTH` on a second
-    // campaign, and the ledger used to hold one row.
+    // ⛳ THE CLEANEST STATEMENT OF THE RULING: the same two boosts, with the
+    // call marked, produce the same quote, the same charge and the same
+    // ledger. If a call gate ever creeps back in, these two tests disagree.
     await fundCreator("u1");
     const booked = new Date("2026-07-19T12:00:00.000Z");
-    for (const id of ["inc1", "inc2", "inc3", "capped"]) {
-      fp.seedCampaign({ id, userId: "u1", partnerCallBookedAt: booked });
-    }
+    fp.seedCampaign({ id: "included", userId: "u1", partnerCallBookedAt: booked });
+    fp.seedCampaign({ id: "paid", userId: "u1", partnerCallBookedAt: booked });
 
-    const included: Awaited<ReturnType<typeof boostCampaign>>[] = [];
-    for (const [i, id] of ["inc1", "inc2", "inc3"].entries()) {
-      included.push(
-        await boostCampaign({
-          userId: "u1",
-          plan: "PRO",
-          campaignId: id,
-          now: new Date(MID_CYCLE.getTime() + i * 1000),
-        }),
-      );
-    }
-    const capped = await boostCampaign({
+    const included = await boostCampaign({
       userId: "u1",
       plan: "PRO",
-      campaignId: "capped",
+      campaignId: "included",
+      now: MID_CYCLE,
+    });
+    const paid = await boostCampaign({
+      userId: "u1",
+      plan: "PRO",
+      campaignId: "paid",
       now: MID_CYCLE,
     });
 
-    for (const res of included) {
-      expect(res).toMatchObject({ ok: true, chargedCredits: 0, withinInclusion: true });
-      // The only difference a booked call makes is this flag.
-      expect(res).toMatchObject({ partnerCallRequired: false });
-    }
-    expect(capped).toMatchObject({ ok: false, reason: "PLAN_BOOST_CAP" });
-    expect(boostLedger()).toHaveLength(0);
+    expect(included).toMatchObject({ ok: true, chargedCredits: 0, withinInclusion: true });
+    expect(paid).toMatchObject({
+      ok: true,
+      chargedCredits: BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+    });
+    expect(boostLedger()).toHaveLength(1);
+    // The only difference a booked call makes is this flag.
+    expect(paid).toMatchObject({ partnerCallRequired: false });
   });
 
   it("preview REPORTS the outstanding call without blocking the quote", async () => {

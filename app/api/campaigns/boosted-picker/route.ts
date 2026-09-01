@@ -67,6 +67,8 @@ import {
   isBoostedBillingUnavailable,
 } from "@/lib/plan/boosted-campaign-billing";
 import {
+  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+  boostedCampaignCeilingEntitlement,
   boostedCampaignEntitlement,
   BOOSTED_CAMPAIGN_WHERE,
   includedCountForWire,
@@ -78,6 +80,11 @@ export async function GET() {
   if (error) return error;
 
   const entitledCount = boostedCampaignEntitlement(plan, 0, creditMetered);
+  // ⛔ A SECOND, DIFFERENT NUMBER. `entitledCount` is how many are FREE (Pro
+  // 1); this is how many they may HAVE (Pro 3). The picker only ever spends
+  // free slots, but the page needs the ceiling to know whether "boost another
+  // for 30 credits a month" is still true or whether the answer is Max.
+  const ceilingCount = boostedCampaignCeilingEntitlement(plan, 0, creditMetered);
 
   try {
     // The creator's OWN, live campaigns — the population this ONBOARDING
@@ -105,6 +112,7 @@ export async function GET() {
       // since 2026-08-31 and `Infinity` does not survive JSON. See
       // BoostPreview.entitledCount for why `?? 0` on the far side is banned.
       entitledCount: includedCountForWire(entitledCount),
+      ceilingCount: includedCountForWire(ceilingCount),
       usedIncluded,
       campaigns: campaigns.map((c) => ({
         id: c.id,
@@ -126,7 +134,8 @@ export async function GET() {
         available: false,
         eligible: false,
         entitledCount: 0,
-        usedIncluded: 0,
+        ceilingCount: 0,
+          usedIncluded: 0,
         campaigns: [],
       });
     }
@@ -156,6 +165,7 @@ export async function POST(req: NextRequest) {
   }
 
   const entitledCount = boostedCampaignEntitlement(plan, 0, creditMetered);
+  const ceilingCount = boostedCampaignCeilingEntitlement(plan, 0, creditMetered);
   const ids = Array.from(new Set(parsed.data.boostIds));
 
   // ⛔ REGRESSION (the 150-credit bug): this used to refuse only
@@ -187,12 +197,18 @@ export async function POST(req: NextRequest) {
           entitledCount === 0
             ? "Your plan doesn't include any free boosted campaigns."
             : remainingIncluded === 0
-              ? // ⛔ THIS USED TO NAME A PRICE ("Boosting another costs 30
-                // credits a month — do that from that campaign's own page").
-                // There is no "another" to buy since 2026-08-31: past the
-                // inclusion the answer is Max. One shared sentence, so this
-                // route and the deal page cannot say two different things.
-                planBoostCapMessage(entitledCount)
+              ? // ⛳ TWO ANSWERS, BECAUSE THERE ARE TWO LIMITS. Out of FREE
+                // slots but under the ceiling, there IS another to buy (Pro's
+                // 2nd and 3rd, 30 credits a month, from that deal's own page).
+                // At the ceiling there is not, and the answer is Max — the
+                // same shared sentence the deal page prints, so this route and
+                // that screen cannot disagree.
+                alreadyBoostedIds.length >= ceilingCount
+                ? planBoostCapMessage(ceilingCount)
+                : `You've already used all ${entitledCount} of your plan's included boosted ` +
+                  `campaign${entitledCount === 1 ? "" : "s"}. Boosting another costs ` +
+                  `${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits a month — do that from that ` +
+                  `campaign's own page.`
               : `You can pick at most ${remainingIncluded} more included boosted ` +
                 `campaign${remainingIncluded === 1 ? "" : "s"}. You selected ${ids.length}.`,
         entitledCount: includedCountForWire(entitledCount),

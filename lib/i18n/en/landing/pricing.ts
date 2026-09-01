@@ -46,6 +46,7 @@
  */
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 import {
+  BOOSTED_CAMPAIGN_CEILING,
   INCLUDED_BOOSTED_CAMPAIGNS,
   formatIncludedCount,
 } from "@/lib/plan/boosted-campaigns";
@@ -253,7 +254,10 @@ export const landingPricing = {
   "plan.included.pro.2": "{refreshes} view refreshes per day",
   "plan.included.pro.3":
     "{credits} credits a month for premium posting & editing",
-  "plan.included.pro.4": "{boosted} boosted campaigns included",
+  // ⛳ TWO NUMBERS: `{boosted}` is what the price includes free, `{ceiling}`
+  // is the most Pro may hold (owner, 2026-08-31: *"no for pro it's 1 boosted
+  // campaign included, with a ceiling of 3"*). Every locale carries both.
+  "plan.included.pro.4": "{boosted} boosted campaign included, up to {ceiling}",
   "plan.included.pro.5": "Google Drive batch import",
   "plan.included.pro.6": "Video inspiration scraper",
   // ⛔ NO `pro.7` either, same date, same ruling. `max.7` STAYS — MAX is the
@@ -284,11 +288,9 @@ export const landingPricing = {
   "plan.railsSummary":
     "Auto-posting through the API is free on every plan: credits are only for hands-on posting and for editing. The Ripple team warms your accounts up and posts for you.",
 
-  "trial.limitSentence":
-    "Your trial ends at whichever comes first: {posts} published videos, or {days} days.",
-  "trial.shortLabel": "{posts} free posts",
-  "trial.includesSentence":
-    "{posts} free posts with full Max access, no card required.",
+  "trial.limitSentence": "Your trial ends after {days} days.",
+  "trial.shortLabel": "{days}-day free trial",
+  "trial.includesSentence": "Full Max access, no card required.",
 } as const;
 
 /**
@@ -324,6 +326,7 @@ const PLAN_INCLUDED_VARS: Record<SoldTier, Vars> = {
     refreshes: PLAN_LIMITS.pro.refreshesPerDay,
     credits: MONTHLY_CREDIT_ALLOTMENT.PRO,
     boosted: INCLUDED_BOOSTED_CAMPAIGNS.PRO,
+    ceiling: BOOSTED_CAMPAIGN_CEILING.PRO,
   },
   max: {
     posts: PLAN_LIMITS.max.postsPerDay,
@@ -381,9 +384,11 @@ export function planNotIncludedLite(t: LandingT): string[] {
  */
 export const TRIAL_VARS: Vars = {
   posts: TRIAL_FREE_POSTS,
-  // ⚠️ `{days}` JOINED `{posts}` ON 2026-08-31, when the owner put the
-  // seven-day bound back and `trial.limitSentence` started naming BOTH. Same
-  // rule as the post count: derived from `TRIAL_DURATION_MS`, never typed, so
-  // moving the trial to 14 days cannot leave four languages saying 7.
+  // ⚠️ `{days}` IS NOW THE ONLY BOUND THESE STRINGS NAME (owner, 2026-08-31,
+  // later the same day: *"it should be 7 days, theres no 5 posts and the trial
+  // is over"*). `{posts}` stays in the bag because `pricing.trial*` still
+  // describes what the credit grant buys. Same rule as ever: derived from
+  // `TRIAL_DURATION_MS`, never typed, so moving the trial to 14 days cannot
+  // leave four languages saying 7.
   days: TRIAL_TOTAL_DAYS,
 };

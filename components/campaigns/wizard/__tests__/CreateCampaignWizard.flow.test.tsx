@@ -511,7 +511,7 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
     expect(screen.getByRole("button", { name: /continue/i })).toBeEnabled();
   });
 
-  it("the boosted price shown is read from the rate constants, and the monthly EXTRA is no longer sold", async () => {
+  it("the boosted price shown is read from the rate constants, EXTRA included", async () => {
     installFetch("PRO");
     render(<CreateCampaignWizardPage />);
     await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
@@ -524,27 +524,22 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
     expect(price.textContent).toContain(String(PREMIUM_POST_CREDITS));
     expect(price.textContent).toContain(`$${PREMIUM_POST_CREDITS.toFixed(2)}`);
 
-    // ⬅️ INVERTED 2026-08-31. These two lines used to assert the OPPOSITE —
-    // that the card CONTAINED `BOOSTED_CAMPAIGN_CREDITS_PER_MONTH` (the
-    // "Extra: 30 credits a month per UGC Deal" chip). Owner, verbatim: *"For
-    // Pro Yeah limited to three boosted campaigns. Once they meet the three,
-    // then obviously make them upgrade to max, which is unlimited boosted
-    // campaigns."* Past the inclusion nothing is for sale — `boostCampaign`
-    // refuses with `PLAN_BOOST_CAP` — so a chip quoting a monthly extra would
-    // advertise a purchase the server rejects. The constant is still imported
-    // and asserted here, just from the other side: the price that must NOT
-    // appear is read from the rate table too, so a rate change cannot make
-    // this guard silently vacuous.
-    expect(price.textContent).not.toContain(
+    // ⛳ THE MONTHLY EXTRA IS BACK ON THE CARD, AND BOUNDED. Owner,
+    // 2026-08-31: *"no for pro it's 1 boosted campaign included, with a
+    // ceiling of 3"*. Pro's 2nd and 3rd deals ARE for sale at
+    // `BOOSTED_CAMPAIGN_CREDITS_PER_MONTH`, so the chip must quote it — a
+    // revision that deleted this chip also deleted the sale and made Pro
+    // loss-making. Read from the rate table, never a literal.
+    expect(price.textContent).toContain(
       `$${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH.toFixed(2)}`,
     );
-    expect(price.textContent).not.toMatch(
+    expect(price.textContent).toMatch(
       new RegExp(`${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits`),
     );
 
     // What the card says INSTEAD: the live inclusion, three on PRO.
     expect((await screen.findByTestId("boosted-included-count")).textContent).toMatch(
-      /left of\s*3\s*included/i,
+      /left of\s*1\s*included/i,
     );
   });
 

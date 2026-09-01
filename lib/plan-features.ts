@@ -30,6 +30,8 @@
 // from @prisma/client reaches the client bundles that import this module.
 import {
   BOOSTED_BENEFIT_HEADLINE,
+  BOOSTED_CAMPAIGN_CEILING,
+  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   INCLUDED_BOOSTED_CAMPAIGNS,
   isUnlimitedIncluded,
 } from "@/lib/plan/boosted-campaigns";
@@ -317,7 +319,7 @@ function campaignsCell(count: number): string {
 }
 
 /**
- * "1 included, then 30 credits/mo each" — both halves DERIVED, never re-typed.
+ * "1 included, then 30 credits/mo each up to 3" — every half DERIVED, never re-typed.
  * The inclusion is the owner's bundling decision (and real money: $25/month of
  * partner cost per bundled campaign) and the price is the rate table.
  *
@@ -331,14 +333,17 @@ function campaignsCell(count: number): string {
 function boostedCampaignsCell(tier: PlanTier): string | boolean {
   const included = INCLUDED_BOOSTED_CAMPAIGNS[tier];
   if (included === 0) return false;
-  // ⛔ "then 30 credits/mo each" WAS HERE AND IS GONE (owner, 2026-08-31:
-  // *"Once they meet the three, then obviously make them upgrade to max, which
-  // is unlimited boosted campaigns"*). There is no paid extra to advertise any
-  // more — `boostCampaign` refuses past the inclusion instead of charging — and
-  // MAX's inclusion is `Infinity`, which must never reach a cell as the word
+  // ⛔ MAX's inclusion is `Infinity`, which must never reach a cell as the word
   // "Infinity".
   if (isUnlimitedIncluded(included)) return "Unlimited";
-  return `${included} included`;
+  // ⛳ BOTH NUMBERS, because there are two (owner, 2026-08-31: *"no for pro
+  // it's 1 boosted campaign included, with a ceiling of 3"*). The inclusion is
+  // free; the band up to the ceiling is sold at the rate table's price; past
+  // the ceiling the answer is Max.
+  return (
+    `${included} included, then ${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits/mo ` +
+    `each up to ${BOOSTED_CAMPAIGN_CEILING[tier]}`
+  );
 }
 
 /**
@@ -426,16 +431,15 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
   {
     // The one campaign axis that DOES cost money — the partner's phone farm
     // warms the accounts up and posts by hand, at $25/month of real cost to
-    // Ripple. PRO bundles 3 and MAX bundles UNLIMITED (owner, 2026-08-31:
-    // *"For Pro Yeah limited to three boosted campaigns. Once they meet the
-    // three, then obviously make them upgrade to max, which is unlimited
-    // boosted campaigns."*). LITE is `false` — not unavailable, because LITE
-    // has no premium rail at all (lib/plan/publish-routing.ts).
+    // Ripple. PRO bundles ONE and allows up to THREE, MAX bundles UNLIMITED
+    // (owner, 2026-08-31: *"no for pro it's 1 boosted campaign included, with
+    // a ceiling of 3"*). LITE is `false` — not unavailable, because LITE has
+    // no premium rail at all (lib/plan/publish-routing.ts).
     //
     // The number is DERIVED from INCLUDED_BOOSTED_CAMPAIGNS, so this row
     // cannot drift from the margin arithmetic in lib/credits/plans.ts, which
-    // subtracts the bundled campaigns before the credits. ⚠️ MAX's is now
-    // UNBOUNDED partner cost per subscriber — nothing in the repo caps it.
+    // subtracts the INCLUDED campaigns (never the ceiling) before the credits.
+    // ⚠️ MAX's is UNBOUNDED partner cost per subscriber — nothing caps it.
     feature: "Boosted campaigns (warmed up & posted for you)",
     name: "Boosted campaigns (warmed up & posted for you)",
     lite: false,
