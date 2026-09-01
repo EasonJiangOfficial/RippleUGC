@@ -192,7 +192,19 @@ vi.mock("@/lib/session", () => ({
 }));
 
 const deleteStorageObject = vi.hoisted(() => vi.fn(async () => {}));
-vi.mock("@/lib/storage", () => ({ deleteStorageObject }));
+// `listStorageObjects` / `deleteStorageObjects`: the DELETE handler sweeps the
+// whole `covers/<user>/<video>` prefix, because a cover is several objects now
+// (the published bytes, the uncropped `.src` original, one per rendered crop).
+// Empty by default so nothing in this file changes behaviour.
+const listStorageObjects = vi.hoisted(() => vi.fn(async () => [] as { key: string }[]));
+const deleteStorageObjects = vi.hoisted(() =>
+  vi.fn(async () => ({ deleted: 0, errors: [] })),
+);
+vi.mock("@/lib/storage", () => ({
+  deleteStorageObject,
+  listStorageObjects,
+  deleteStorageObjects,
+}));
 
 const revokeReviewLinksForVideo = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("@/lib/review-link/token", () => ({ revokeReviewLinksForVideo }));

@@ -5,7 +5,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { deleteStorageObject } from "@/lib/storage";
+import {
+  deleteStorageObject,
+  deleteStorageObjects,
+  listStorageObjects,
+} from "@/lib/storage";
 import { routeHandler } from "@/lib/api/json-boundary";
 import { revokeReviewLinksForVideo } from "@/lib/review-link/token";
 import { TRIAL_COUNTED_POST_STATUSES } from "@/lib/trial-posts";
@@ -133,9 +137,18 @@ async function deleteHandler(req: NextRequest) {
   if (video.thumbnailPath) {
     await deleteStorageObject(video.thumbnailPath).catch(() => {});
   }
-  // An uploaded published cover is a third object under this video. Best
-  // effort like the thumbnail — a stray cover is wasted bytes, not a leak.
-  if (video.coverImagePath) {
+  // The cover is a whole PREFIX, not one object: the published bytes, the
+  // uncropped `.src` original, and one rendered crop per framing the creator
+  // published with. Deleting only `coverImagePath` left the rest behind the
+  // moment covers could be zoomed. Best effort like the thumbnail — a stray
+  // cover is wasted bytes, not a leak.
+  const coverKeys = await listStorageObjects(
+    `covers/${userId}/${video.id}`,
+    100,
+  ).catch(() => []);
+  if (coverKeys.length > 0) {
+    await deleteStorageObjects(coverKeys.map((o) => o.key)).catch(() => {});
+  } else if (video.coverImagePath) {
     await deleteStorageObject(video.coverImagePath).catch(() => {});
   }
   await prisma.video.delete({ where: { id } });

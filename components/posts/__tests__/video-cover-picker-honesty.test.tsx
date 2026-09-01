@@ -63,6 +63,8 @@ function stubFetch(routes: {
   cover?: Reply;
   filmstrip?: Reply | Reply[];
   onCoverPost?: (body: unknown) => void;
+  /** What the POST answers with. Defaults to a saved frame at 0:07. */
+  coverPostReply?: unknown;
 }) {
   const filmstripReplies = Array.isArray(routes.filmstrip)
     ? [...routes.filmstrip]
@@ -83,7 +85,11 @@ function stubFetch(routes: {
         routes.onCoverPost?.(
           typeof init.body === "string" ? JSON.parse(init.body) : init.body,
         );
-        return { ok: true, json: async () => ({ frameMs: 7250, imageUrl: null }) };
+        return {
+          ok: true,
+          json: async () =>
+            routes.coverPostReply ?? { frameMs: 7250, imageUrl: null },
+        };
       }
       const reply = routes.cover ?? { body: { frameMs: null, imageUrl: null } };
       return { ok: reply.ok ?? true, json: async () => reply.body };
@@ -277,5 +283,190 @@ describe("the render is asked for once, not once per poll", () => {
       String(c[0]).includes("/filmstrip"),
     ).length;
     expect(afterFirst).toBe(1);
+  });
+});
+
+/**
+ * ─────────────────────────────────────────────────────────────────────────────
+ * ZOOM AND POSITION.
+ *
+ * Added 2026-09-01 for a creator who could not adjust the cover Instagram
+ * shows: *"it pre cuts it when it inserts it into preview for Instagram"* /
+ * *"for preview for insta I usually like to zoom up a little"*. Supplying a
+ * cover at all is what removes Instagram's own cover editor, so the editor is
+ * rebuilt here — and every honesty guarantee above has to survive it.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+describe("the crop window shows the shape the platform will actually use", () => {
+  it("is drawn at 9:16, not at the video's own shape", async () => {
+    stubFetch({ filmstrip: { body: READY } });
+    render(<VideoCoverPicker videoId="vid-1" />);
+    await openPicker();
+
+    const window = await screen.findByTestId("cover-crop-window");
+    expect(window.style.aspectRatio).toBe(String(9 / 16));
+    expect(screen.getByText(/9:16 cover Instagram and TikTok show/)).toBeInTheDocument();
+  });
+
+  it("starts at 1x, which frames exactly what a cover framed before today does", async () => {
+    stubFetch({ filmstrip: { body: READY } });
+    render(<VideoCoverPicker videoId="vid-1" />);
+    await openPicker();
+
+    await screen.findByTestId("cover-crop-window");
+    expect(screen.getByTestId("cover-zoom-label")).toHaveTextContent("1.0x");
+  });
+
+  it("moves the picture inside the window as the zoom goes up", async () => {
+    stubFetch({ filmstrip: { body: READY } });
+    render(<VideoCoverPicker videoId="vid-1" />);
+    await openPicker();
+
+    const stage = await screen.findByTestId("cover-crop-stage");
+    expect(stage.style.width).toBe("100%");
+
+    fireEvent.change(screen.getByLabelText("Cover zoom"), { target: { value: "2" } });
+    expect(stage.style.width).toBe("200%");
+    expect(screen.getByTestId("cover-zoom-label")).toHaveTextContent("2.0x");
+  });
+});
+
+describe("a zoom is saved with the frame, and an unzoomed cover stays unchanged", () => {
+  it("sends the crop alongside the offset of the tile on screen", async () => {
+    const saved: unknown[] = [];
+    stubFetch({ filmstrip: { body: READY }, onCoverPost: (b) => saved.push(b) });
+    render(<VideoCoverPicker videoId="vid-1" />);
+    await openPicker();
+
+    await screen.findByTestId("cover-filmstrip");
+    fireEvent.change(screen.getByLabelText("Cover frame position"), {
+      target: { value: "6" },
+    });
+    fireEvent.change(screen.getByLabelText("Cover zoom"), { target: { value: "1.5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Use this frame" }));
+
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]).toEqual({
+      frameMs: OFFSETS[6],
+      crop: { z: 1.5, x: 0.5, y: 0.5 },
+    });
+  });
+
+  it("sends NO crop field at 1x — the pre-feature payload, byte for byte", async () => {
+    const saved: unknown[] = [];
+    stubFetch({ filmstrip: { body: READY }, onCoverPost: (b) => saved.push(b) });
+    render(<VideoCoverPicker videoId="vid-1" />);
+    await openPicker();
+
+    await screen.findByTestId("cover-filmstrip");
+    // Zoom in, then all the way back out again.
+    fireEvent.change(screen.getByLabelText("Cover zoom"), { target: { value: "2.4" } });
+    fireEvent.change(screen.getByLabelText("Cover zoom"), { target: { value: "1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Use this frame" }));
+
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]).toEqual({ frameMs: OFFSETS[0] });
+  });
+
+  it("re-opens on the crop that was saved, not on 1x", async () => {
+    stubFetch({
+      cover: { body: { frameMs: 7250, imageUrl: null, crop: { z: 2.5, x: 0.2, y: 0.8 } } },
+      filmstrip: { body: READY },
+    });
+    render(<VideoCoverPicker videoId="vid-1" />);
+
+    // The collapsed state says it is zoomed, so a reload cannot hide the crop.
+    await screen.findByText(/Frame at 0:07, zoomed 2\.5x/);
+    await openPicker();
+
+    await screen.findByTestId("cover-filmstrip");
+    await waitFor(() =>
+      expect(screen.getByLabelText("Cover zoom")).toHaveValue("2.5"),
+    );
+    const stage = screen.getByTestId("cover-crop-stage");
+    expect(stage.style.width).toBe("250%");
+    // x = 0.2 of 150% of slack.
+    expect(stage.style.left).toBe("-30%");
+  });
+});
+
+describe("an uploaded image can be zoomed too — the complaint covered both", () => {
+  const UPLOADED = {
+    frameMs: null,
+    imageUrl: "https://bucket/covers/user-1/vid-1.jpg",
+    sourceImageUrl: "https://bucket/covers/user-1/vid-1.src",
+    crop: null,
+  };
+
+  it("offers the control at all, once an image cover exists", async () => {
+    stubFetch({ cover: { body: UPLOADED } });
+    render(<VideoCoverPicker videoId="vid-1" />);
+    expect(
+      await screen.findByRole("button", { name: "Zoom and position" }),
+    ).toBeInTheDocument();
+  });
+
+  it("frames the UNCROPPED original, so adjusting twice is not a crop of a crop", async () => {
+    stubFetch({ cover: { body: UPLOADED } });
+    render(<VideoCoverPicker videoId="vid-1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Zoom and position" }));
+
+    expect(await screen.findByTestId("cover-source-image")).toHaveAttribute(
+      "src",
+      UPLOADED.sourceImageUrl,
+    );
+  });
+
+  it("saves the zoom against the image cover, without re-uploading it", async () => {
+    const saved: unknown[] = [];
+    stubFetch({
+      cover: { body: UPLOADED },
+      onCoverPost: (b) => saved.push(b),
+      coverPostReply: { ...UPLOADED, crop: { z: 1.8, x: 0.5, y: 0.5 } },
+    });
+    render(<VideoCoverPicker videoId="vid-1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Zoom and position" }));
+
+    fireEvent.change(await screen.findByLabelText("Cover zoom"), {
+      target: { value: "1.8" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save cover" }));
+
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]).toEqual({ crop: { z: 1.8, x: 0.5, y: 0.5 } });
+    await screen.findByText(/Uploaded image, zoomed 1\.8x/);
+  });
+
+  it("shows no frame slider when it is an image being framed", async () => {
+    stubFetch({ cover: { body: UPLOADED } });
+    render(<VideoCoverPicker videoId="vid-1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Zoom and position" }));
+
+    await screen.findByTestId("cover-crop-window");
+    expect(screen.queryByLabelText("Cover frame position")).not.toBeInTheDocument();
+    expect(screen.getByTestId("cover-frame-offset")).toHaveTextContent("");
+  });
+});
+
+describe("zooming did NOT weaken the refusal — no frame, no controls", () => {
+  it("offers no zoom at all when the filmstrip failed", async () => {
+    stubFetch({ filmstrip: { body: { status: "failed", reason: "no-video-stream" } } });
+    render(<VideoCoverPicker videoId="vid-1" />);
+    await openPicker();
+
+    await screen.findByTestId("cover-frame-failed");
+    expect(screen.queryByLabelText("Cover zoom")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("cover-crop-window")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Use this frame" })).toBeDisabled();
+  });
+
+  it("offers no zoom while the render is still queued", async () => {
+    stubFetch({ filmstrip: { body: { status: "pending" } } });
+    render(<VideoCoverPicker videoId="vid-1" />);
+    await openPicker();
+
+    await screen.findByTestId("cover-frame-pending");
+    expect(screen.queryByLabelText("Cover zoom")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("cover-crop-window")).not.toBeInTheDocument();
   });
 });

@@ -37,6 +37,11 @@ export default function HarnessIndex() {
         "UGC deal — Revenue Tracking card + the relocated deal status control (?mode=view|edit, ?earnings=empty|some, ?archived=1). Measured by e2e/visual/tools/dealgap.mjs",
     },
     {
+      href: "/review/harness/video-cover-crop",
+      label:
+        "Cover image — zoom and position on a picked frame and on an uploaded image, with the 9:16 crop window (?videoId=<id>, needs a signed-in owner of that video)",
+    },
+    {
       href: "/review/harness/deal-view-window-banner?state=shown",
       label:
         "UGC Deal view-window warning — shown vs hidden (?state=shown|hidden)",

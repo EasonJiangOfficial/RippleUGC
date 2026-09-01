@@ -33,6 +33,7 @@ import { retryPublishTarget } from "@/lib/posts/retry-publish";
 import { isBatchEligible } from "@/lib/posting/batch-eligibility";
 import { publishBatchForPost } from "@/lib/posting/batch-publish";
 import { resolveVideoCover } from "@/lib/posts/cover";
+import { coverForPublish } from "./cover-render";
 import {
   findStuckPublishingTargetsWithProviderId,
   recoverStuckPublishingTarget,
@@ -1057,7 +1058,18 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
 
     // Creator-chosen cover, if any. `undefined` means we send no cover fields
     // at all and the platform picks its own frame — the pre-feature default.
-    const cover = resolveVideoCover(post.video);
+    //
+    // `coverForPublish` then applies the creator's ZOOM. A cropped frame has
+    // to become a real image because a `thumbnail_timestamp_ms` cannot carry a
+    // crop, and only this process can decode a video. Without a crop it hands
+    // `resolveVideoCover`'s answer straight back, so every cover saved before
+    // 2026-09-01 publishes byte-identically. A render failure degrades to the
+    // uncropped frame rather than failing the post — see lib/posts/cover-render.ts.
+    const cover = await coverForPublish(
+      resolveVideoCover(post.video),
+      post.video,
+      (message) => void log("WARN", message),
+    );
 
     // Build final caption = description + hashtags, with a campaign-default
     // fallback when the post's own hashtags are empty (buildFinalCaption) — so

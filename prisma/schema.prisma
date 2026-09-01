@@ -1817,6 +1817,29 @@ model Video {
   // never carry both fields; see `buildPfmMediaItem`.
   coverImagePath String? // bucket key, minted server-side: covers/<userId>/<videoId>.jpg
   coverFrameMs   Int? // offset into the video of the frame to use as the cover
+
+  /// HOW the creator framed that cover: `{ z, x, y }` — zoom, and where the
+  /// window sits in the room it has to move. See lib/posts/cover-crop.ts.
+  ///
+  /// A crop CANNOT be expressed as `coverFrameMs`: an integer offset says
+  /// which frame, never which part of it. So it is a THIRD column, and it is
+  /// deliberately orthogonal to the mutually-exclusive pair above — it
+  /// qualifies whichever source is set, because the creator's complaint
+  /// ("for preview for insta I usually like to zoom up a little") is about
+  /// both a picked frame and an uploaded image.
+  ///
+  /// NULL means no crop, which is what every row written before 2026-09-01
+  /// carries and is exactly the pre-feature framing: the platform's own
+  /// centred fit. `{ z: 1, ... }` is normalised to NULL on write so there is
+  /// one representation of "unchanged" and no existing cover can drift.
+  ///
+  /// For an UPLOADED image the crop is already baked into the bytes at
+  /// `coverImagePath` (sharp, at save time) and this column exists so the
+  /// picker can re-open and re-adjust non-destructively against the untouched
+  /// original at `covers/<userId>/<videoId>.src`. For a PICKED FRAME nothing
+  /// can be baked until something decodes the video, so the publish worker
+  /// renders it with ffmpeg at send time.
+  coverCrop      Json?
   sizeBytes      BigInt
   mimeType       String
   durationSec    Float?

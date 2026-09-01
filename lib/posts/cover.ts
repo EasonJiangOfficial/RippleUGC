@@ -26,6 +26,19 @@ export function coverStoragePath(userId: string, videoId: string): string {
   return `covers/${userId}/${videoId}.jpg`;
 }
 
+/**
+ * Where the UNCROPPED upload is kept.
+ *
+ * `coverStoragePath` holds the bytes we publish, which for a zoomed cover are
+ * a crop. Re-opening the picker must re-crop the ORIGINAL, or adjusting the
+ * zoom a second time would crop the crop and eat the picture one save at a
+ * time. Same rule as every other key here: minted from the server's own ids,
+ * never from a request.
+ */
+export function coverSourceStoragePath(userId: string, videoId: string): string {
+  return `covers/${userId}/${videoId}.src`;
+}
+
 /** Largest cover image we accept. Platform covers are a single still. */
 export const MAX_COVER_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_COVER_IMAGE_LABEL = "5 MB";

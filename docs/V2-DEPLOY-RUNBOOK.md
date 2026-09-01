@@ -383,7 +383,7 @@ those objects and will fail with "already exists". This MUST be resolved (idempo
 or a squash/baseline) before this branch is deployed. Pinned by
 `prisma/__tests__/migration-apply-order.adversarial.test.ts`.
 
-`prisma/migrations/` on this branch has **134** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **135** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
@@ -469,6 +469,16 @@ with us before v2"*). ONE statement:
 backfill. NULL means "never claimed the 30%", which is the correct value for every existing
 row — including the merge-day cohort this discount exists for. Nothing reads the column until
 `STRIPE_V2_LOYALTY_COUPON_ID` is set, so applying it early changes no behaviour.
+
+⚠️ **2026-09-01 — a twenty-fourth directory (134 → 135):
+`20260901120000_video_cover_crop`. This one IS pending.** How the creator framed their
+chosen cover (owner: *"Yeah for The image covers allow zoom in"*, answering a creator who
+could not adjust the still Instagram shows). ONE statement:
+`ALTER TABLE "Video" ADD COLUMN "coverCrop" JSONB`.
+
+⛳ **NO PRE-FLIGHT QUERY.** Nullable, no default, no index, no constraint, no FK and no
+backfill. NULL means "no crop", which is what every existing row means and is exactly the
+framing those covers already publish with, so no live scheduled post changes behaviour.
 
 ⚠️ **2026-08-31 — a twenty-second directory (131 → 132):
 `20260831140000_edit_request_asset_clips_deleted_at`. This one IS pending.** The second half
@@ -598,7 +608,7 @@ Production is unaffected (it applied main's copies first and will simply skip th
 Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 `migration_name`s recorded `applied`) and diffing against those directory names:
 
-**46 are pending**, in apply order (this is also filesystem/lexical order, which is what
+**47 are pending**, in apply order (this is also filesystem/lexical order, which is what
 `prisma migrate deploy` uses — Prisma does NOT reorder by dependency):
 
 ```
@@ -648,6 +658,7 @@ Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 20260831130000_video_clips_deleted_at
 20260831140000_edit_request_asset_clips_deleted_at
 20260901090000_v2_loyalty_claimed_at
+20260901120000_video_cover_crop
 ```
 
 `20260820120000_user_editors_may_work_outside` is additive only: ONE NOT NULL

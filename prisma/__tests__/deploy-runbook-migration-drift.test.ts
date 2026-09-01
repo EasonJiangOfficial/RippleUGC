@@ -206,7 +206,15 @@ const RUNBOOK_PATH = fileURLToPath(
 // default and NO BACKFILL: NULL ("never claimed") is correct for every existing
 // row, including the merge-day cohort the discount is for. It cannot fail on
 // apply, and nothing reads it until STRIPE_V2_LOYALTY_COUPON_ID is set.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 134;
+// 134 -> 135 on 2026-09-01: 20260901120000_video_cover_crop adds ONE column,
+// "Video"."coverCrop" JSONB — how the creator framed their chosen cover (owner:
+// *"Yeah for The image covers allow zoom in"*). A zoom and a position CANNOT be
+// expressed as "coverFrameMs", which is an integer offset and says only WHICH
+// frame, so the framing needs a column of its own. Nullable, no default and NO
+// BACKFILL: NULL ("no crop") is correct for every existing row and is exactly
+// the framing those covers already publish with, so it cannot fail on apply and
+// no live scheduled post changes behaviour.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 135;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
@@ -256,6 +264,7 @@ const EXPECTED_PENDING = [
   "20260831130000_video_clips_deleted_at",
   "20260831140000_edit_request_asset_clips_deleted_at",
   "20260901090000_v2_loyalty_claimed_at",
+  "20260901120000_video_cover_crop",
 ];
 
 function migrationDirs(): string[] {

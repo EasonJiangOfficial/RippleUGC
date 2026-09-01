@@ -54,7 +54,20 @@ vi.mock("@/lib/prisma", () => ({
 const mockDeleteStorageObject = vi.fn();
 vi.mock("@/lib/storage", () => ({
   deleteStorageObject: (...a: unknown[]) => mockDeleteStorageObject(...a),
+  // The DELETE handler sweeps the whole `covers/<user>/<video>` PREFIX, not
+  // one key — an uploaded cover now has an uncropped `.src` original and one
+  // rendered object per framing beside it. Empty by default so every case in
+  // this file keeps the behaviour it was written for.
+  listStorageObjects: mockListStorageObjects,
+  deleteStorageObjects: mockDeleteStorageObjects,
 }));
+
+const mockListStorageObjects = vi.hoisted(() =>
+  vi.fn(async (_prefix: string, _max?: number) => [] as { key: string }[]),
+);
+const mockDeleteStorageObjects = vi.hoisted(() =>
+  vi.fn(async (_keys: string[]) => ({ deleted: 0, errors: [] })),
+);
 
 const mockRevokeReviewLinks = vi.fn();
 vi.mock("@/lib/review-link/token", () => ({
