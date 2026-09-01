@@ -440,10 +440,13 @@ interface PlanData {
      * (app/trial-copy.ts) and the `clockTick` interval below.
      */
     trialEndsAt?: string | null;
-    /** Settled PLUS in-flight — the same meter `canCreatePost` admits against. */
-    trialPostsUsed?: number;
-    postsUsed: number;
-    postsLimit: number;
+    /**
+     * ⛔ `trialPostsUsed` / `postsUsed` / `postsLimit` WERE DECLARED HERE AND
+     * NEVER READ (removed 2026-08-31). The rail they belonged to — "N of your 5
+     * free videos left" — became the day countdown when the trial narrowed to
+     * the clock. They are gone from `GET /api/user/plan` too, along with the
+     * `scheduledPost.count` behind them.
+     */
     /** The trial's credit balance, server-resolved. `null` off-trial. */
     creditsRemaining?: number | null;
   };

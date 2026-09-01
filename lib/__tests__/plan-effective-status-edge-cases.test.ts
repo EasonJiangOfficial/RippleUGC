@@ -426,7 +426,6 @@ describe("getPlanStatus", () => {
 
       expect(status!.trial.isTrialing).toBe(false);
       expect(status!.trial.trialExpired).toBe(true);
-      expect(status!.trial.postsRemaining).toBe(0);
       expect(status!.trialUser).toBe(false);
       expect(status!.needsDecision).toBe(true);
     }
@@ -445,8 +444,11 @@ describe("getPlanStatus", () => {
     expect(live!.trial.isTrialing).toBe(true);
     expect(live!.trial.trialExpired).toBe(false);
     expect(live!.needsDecision).toBe(false);
-    // The COUNTER still reads 0 remaining — it reports, it does not gate.
-    expect(live!.trial.postsRemaining).toBe(0);
+    // ⬅️ DROPPED 2026-08-31: `postsRemaining` (and the four other trial
+    // post-budget fields) are gone from the payload — no reader, and a
+    // `scheduledPost.count` per plan fetch behind them. The property this line
+    // carried, "the count reports and does not gate", is pinned in full by
+    // `lib/__tests__/trial-five-posts-is-not-a-bound.test.ts`.
   });
 
   it("does NOT flag trialExpired for a PAID user whose trial date is in the past", async () => {

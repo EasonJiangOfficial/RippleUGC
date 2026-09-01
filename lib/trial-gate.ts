@@ -81,8 +81,11 @@ import type { PostStatus } from "@prisma/client";
  * WHAT MAY STILL READ IT:
  *   · copy that describes the grant ("enough for 5 videos edited and posted"),
  *   · the informational counters — the admin roster's "N posts left"
- *     (app/api/admin/route.ts), `trial.postsUsed` on GET /api/user/plan, and
- *     the worker's trial nudge — all of which merely REPORT,
+ *     (app/api/admin/route.ts) and the worker's trial nudge — both of which
+ *     merely REPORT. ⚠️ `trial.postsUsed` on GET /api/user/plan was on this
+ *     list until 2026-08-31 and is DELETED: it had no reader left once the
+ *     sidebar rail became a day countdown, and the query behind it ran on
+ *     every plan fetch,
  *   · {@link TRIAL_POSTS_SELECT}'s `take`, an O(5) read cap for those counters.
  *
  * ⛔ WHAT MAY NOT: {@link isTrialOver}, or any gate that refuses a post. The

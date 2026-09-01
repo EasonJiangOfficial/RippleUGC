@@ -11,9 +11,10 @@
  * The suite that used to pin `incrementPostUsage`'s write is gone with it; what
  * survives is the half that was always the real contract:
  *
- *   1. `getPlanStatus().trial` reports used / limit / remaining in the SAME
- *      unit, so the decide page can say "you have posted your 5". `postsLimit`
- *      used to be the plan's DAILY cap next to a LIFETIME counter.
+ *   1. `getPlanStatus().trial` carries NO post-budget numbers, and issues no
+ *      query for them. ⬅️ INVERTED 2026-08-31: it used to report used / limit /
+ *      remaining in the same unit, for a decide page that no longer says "you
+ *      have posted your 5" — the trial ends on the clock. See the block itself.
  *   2. The USAGE trigger reaches the client gate via `needsDecision`.
  *
  * ⚠️ `@/lib/trial-gate` is deliberately NOT mocked here — the point is that the
@@ -123,27 +124,69 @@ describe("the trial budget counts PUBLISHED posts, never created ones", () => {
   });
 });
 
-describe("getPlanStatus().trial — used / limit / remaining agree", () => {
-  it("reports the TRIAL budget as the cap, not the plan's daily post cap", async () => {
+/**
+ * ⛔ INVERTED 2026-08-31, NOT DELETED. This block read "reports the TRIAL budget
+ * as the cap, not the plan's daily post cap" and "floors remaining at 0", over
+ * `trial.postsUsed` / `postsLimit` / `postsRemaining`.
+ *
+ * Those fields are REMOVED from `GET /api/user/plan`. They had no reader left in
+ * app/, components/, lib/, e2e/ or the harnesses once the sidebar's "N of your 5
+ * free videos left" row became a day countdown, and behind them sat a
+ * `scheduledPost.count` (`countTrialPostsInFlight`) issued on EVERY plan fetch
+ * for EVERY trial account.
+ *
+ * So the case is inverted rather than dropped: what used to be "these numbers
+ * are right" is now "these numbers are gone, and so is the query" — which is the
+ * property a future refactor could silently undo by re-adding a counter nobody
+ * renders.
+ */
+describe("getPlanStatus().trial — the dead post-budget numbers stay gone", () => {
+  it("⛳ carries none of the five removed fields", async () => {
     mockTrialingUser();
     mockPublishedPosts(2);
 
-    const status = await getPlanStatus("u1");
+    const trial = (await getPlanStatus("u1"))?.trial as
+      | Record<string, unknown>
+      | undefined;
 
-    expect(status?.trial.postsLimit).toBe(TRIAL_FREE_POSTS);
-    expect(status?.trial.postsUsed).toBe(2);
-    expect(status?.trial.postsRemaining).toBe(TRIAL_FREE_POSTS - 2);
-    // The old value — the MAX plan's posts/day — must not be what a client reads.
-    expect(status?.trial.postsLimit).not.toBe(status?.limits.postsPerDay);
+    expect(trial).toBeDefined();
+    for (const dead of [
+      "trialPostsUsed",
+      "trialPostsLimit",
+      "postsUsed",
+      "postsLimit",
+      "postsRemaining",
+    ]) {
+      expect(trial).not.toHaveProperty(dead);
+    }
   });
 
-  it("floors remaining at 0 when the count overshoots the cap", async () => {
+  it("GUARDS THE GUARD: the fields it DOES still carry are present", async () => {
+    // Without this, a `getPlanStatus` that returned an empty trial object — or
+    // threw and was swallowed — would satisfy every assertion above.
     mockTrialingUser();
-    mockPublishedPosts(TRIAL_FREE_POSTS + 3);
+    mockPublishedPosts(2);
 
-    const status = await getPlanStatus("u1");
+    const trial = (await getPlanStatus("u1"))?.trial;
 
-    expect(status?.trial.postsRemaining).toBe(0);
+    expect(trial).toHaveProperty("isTrialing");
+    expect(trial).toHaveProperty("trialExpired");
+    expect(trial).toHaveProperty("trialEndsAt");
+  });
+
+  it("⛳ issues NO in-flight `scheduledPost.count` — the query is gone", async () => {
+    // The waste that removing the fields bought back. The deleted meter was the
+    // only status-filtered count `getPlanStatus` ever issued; the settled half
+    // rides along inside `EFFECTIVE_PLAN_SELECT` as rows.
+    mockTrialingUser();
+    mockPublishedPosts(2);
+
+    await getPlanStatus("u1");
+
+    const statusFiltered = prismaMock.scheduledPost.count.mock.calls
+      .map((c) => c[0] as { where?: { status?: { in?: string[] } } } | undefined)
+      .filter((a) => a?.where?.status?.in);
+    expect(statusFiltered).toHaveLength(0);
   });
 });
 
@@ -167,8 +210,6 @@ describe("getPlanStatus().needsDecision — the usage trigger reaches the client
 
     const status = await getPlanStatus("u1");
     expect(status?.needsDecision).toBe(false);
-    // The counter reports; it does not gate.
-    expect(status?.trial.postsRemaining).toBe(0);
   });
 
   // ⚠️ INVERTED TWICE, NEVER DELETED. Original: "the date trigger survives".

@@ -257,53 +257,26 @@ async function countPostsCreatedToday(userId: string): Promise<number> {
  */
 
 /**
- * The statuses that mean "this creator has already COMMITTED one of their five
- * videos" — queued, awaiting review, or mid-publish.
+ * ⛔ TOMBSTONE — THE TRIAL'S IN-FLIGHT METER, DELETED 2026-08-31.
  *
- * ⚠️ DELIBERATELY NOT IN lib/trial-posts.ts, and deliberately not merged into
- * `TRIAL_COUNTED_POST_STATUSES`. That set answers "did this video GO OUT?" and
- * is shared with `lib/pay-cycle-service.ts`, where money depends on it meaning
- * exactly that. This set answers a different question — "is a slot spoken
- * for?" — and only the ADMISSION gate may ask it. Settling is still counted by
- * the shared helper alone, so a post that FAILS or is CANCELLED leaves BOTH
- * sets and frees its slot again: we never charge a creator for our failure.
+ * `TRIAL_IN_FLIGHT_POST_STATUSES` and `countTrialPostsInFlight` lived here to
+ * add SCHEDULED / PENDING_APPROVAL / PUBLISHING rows to the trial's DISPLAYED
+ * post budget, so the sidebar's "N of your 5 free videos left" agreed with the
+ * meter `canCreatePost` admitted against.
+ *
+ * Both ends of that are gone. `canCreatePost` stopped counting posts when the
+ * trial narrowed to the clock alone (`isTrialOver`, lib/trial-gate.ts), and the
+ * sidebar row it fed was replaced by the day countdown. The `count` was still
+ * being issued on every `GET /api/user/plan` for every trial account, for four
+ * payload numbers (`trialPostsUsed` / `trialPostsLimit` / `postsUsed` /
+ * `postsLimit`, plus the derived `postsRemaining`) that no client read.
+ *
+ * ⚠️ {@link TRIAL_FREE_POSTS} ITSELF SURVIVES and is not affected: it is the
+ * SIZE of the 27.5-credit grant (five videos edited and posted on the boosted
+ * rail) and it is still rendered by the FAQ, the help bot, the admin roster and
+ * the landing card. What is deleted is only the per-request query that fed
+ * counters nothing rendered.
  */
-const TRIAL_IN_FLIGHT_POST_STATUSES = [
-  "SCHEDULED",
-  "PENDING_APPROVAL",
-  "PUBLISHING",
-] as const satisfies readonly PostStatus[];
-
-/**
- * The IN-FLIGHT half of the trial meter: SCHEDULED / PENDING_APPROVAL /
- * PUBLISHING rows inside the trial window — "a slot is spoken for".
- *
- * ⚠️ THE WINDOW IS `createdAt`, MATCHING lib/trial-posts.ts EXACTLY — one meter
- * may not have two windows. `ScheduledPost` has no `publishedAt`, `updatedAt`
- * is bumped by any write (one touch on a legacy row after the V2 cutover would
- * re-enter the window and burn a slot) and `scheduledAt` is user-settable;
- * `createdAt` is `@default(now())` and never rewritten. A NULL grant sends NO
- * filter — the whole lifetime, identical to the settled half.
- *
- * Extracted 2026-08-28 so `getPlanStatus` can add it to the DISPLAYED budget
- * without re-reading the settled half it already has on the user row. One
- * formula, two callers; never a second hand-written copy of the status list.
- */
-function countTrialPostsInFlight(
-  userId: string,
-  since: Date | null | undefined,
-  client: PrismaTx,
-): Promise<number> {
-  return client.scheduledPost.count({
-    where: {
-      userId,
-      status: { in: [...TRIAL_IN_FLIGHT_POST_STATUSES] },
-      // Spread, not `createdAt: undefined` — the null case must send NO filter.
-      ...(since ? { createdAt: { gte: since } } : {}),
-    },
-  });
-}
-
 
 export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   const user = await prisma.user.findUnique({
@@ -1174,29 +1147,6 @@ export async function getPlanStatus(userId: string) {
   // yes for exactly that cohort.
   const isTrialing = isTrialFunded({ ...user, trialPostsPublished });
 
-  // ═══ THE DISPLAYED BUDGET IS THE ADMISSION METER'S BUDGET (2026-08-28) ════
-  // `trialPostsPublished` counts SETTLED rows only, while `canCreatePost`
-  // admits against `countTrialPostBudgetUsed` = settled + IN-FLIGHT. A creator
-  // holding five SCHEDULED posts and nothing published was therefore shown
-  // "5 of your 5 free videos left" on the sidebar — the most-seen surface in
-  // the product — while every new post was refused with "you have posted all
-  // 5". One number, two meters, and the visible one was the wrong one.
-  //
-  // ⚠️ ONLY THE DISPLAY MOVES. `trialBudgetSpent`, `isTrialing` and
-  // `effectivePlan` above still derive from the SETTLED count: Ripple's
-  // subsidy ends when the five videos actually GO OUT, and ending entitlement
-  // on a queued row would revoke MAX for posts that may still FAIL or be
-  // CANCELLED — which frees the slot again.
-  //
-  // One extra `count` for trial accounts only; nobody else pays for it.
-  const trialInFlight = hasTrial
-    ? await countTrialPostsInFlight(userId, user.creatorTrialGrantedAt, prisma)
-    : 0;
-  const trialBudgetUsed = Math.min(
-    TRIAL_FREE_POSTS,
-    trialPostsPublished + trialInFlight,
-  );
-
   const plan = effectivePlan({
     plan: user.plan,
     trialEndsAt: user.trialEndsAt,
@@ -1575,24 +1525,24 @@ export async function getPlanStatus(userId: string) {
         !user.stripeSubscriptionId &&
         isTrialOver({ ...user, trialPostsPublished }),
       trialEndsAt: user.trialEndsAt,
-      // ═══ THE TRIAL POST BUDGET — all three numbers name the SAME thing ═════
-      // `postsLimit` used to be `limits.postsPerDay`, a DAILY cap paired with a
-      // LIFETIME counter: "3 / 30" for a creator who had used 3 of their 5 free
-      // videos. The decide page has to be able to say "you have used your 5", so
-      // the cap here is the trial's own budget and `postsRemaining` is derived
-      // from it rather than recomputed by each client.
-      // Production's explicit names for the SAME two numbers, kept because they
-      // say which budget they mean at the call site and several suites read
-      // them. They are aliases, not a second meter.
-      // ⛳ ALL FOUR READ `trialBudgetUsed` — settled PLUS in-flight, the SAME
-      // meter `canCreatePost` admits against. See the block where it is
-      // computed: a counter that ignored queued posts told a walled creator
-      // they had all five left.
-      trialPostsUsed: trialBudgetUsed,
-      trialPostsLimit: TRIAL_FREE_POSTS,
-      postsUsed: trialBudgetUsed,
-      postsLimit: TRIAL_FREE_POSTS,
-      postsRemaining: Math.max(0, TRIAL_FREE_POSTS - trialBudgetUsed),
+      // ⛔ THE FIVE TRIAL POST NUMBERS ARE GONE (2026-08-31): `trialPostsUsed`,
+      // `trialPostsLimit`, `postsUsed`, `postsLimit`, `postsRemaining`. They
+      // were five names for ONE dead number. The sidebar row that rendered them
+      // ("N of your 5 free videos left") was replaced by the day countdown when
+      // the trial narrowed to the clock (`isTrialOver`, lib/trial-gate.ts), and
+      // a `grep` across app/, components/, lib/, e2e/ and the harnesses found
+      // no remaining reader — the admin roster counts its own via
+      // `countTrialPostsPublished` on `GET /api/admin`.
+      //
+      // Deleting them is what let `countTrialPostsInFlight` go (see its
+      // tombstone above): a `scheduledPost.count` on every plan fetch for every
+      // trial account, feeding numbers nothing rendered. Fields REMOVED rather
+      // than zeroed — a counter that always reads 0 is an invitation to render
+      // "0 of 5 left", which is the exact wrong sentence for a live trial.
+      //
+      // ⚠️ {@link TRIAL_FREE_POSTS} IS UNTOUCHED. It is the SIZE of the credit
+      // grant, still true, and still rendered by the FAQ, the help bot, the
+      // admin roster and the landing card.
       campaignsUsed: user.trialCampaignsUsed,
       campaignsLimit: limits.campaigns,
       // ═══ THE TRIAL'S CREDITS, ON THE PAYLOAD THE RAIL ALREADY FETCHES ═════
@@ -1721,15 +1671,8 @@ export function impersonationViewPlanStatus() {
       isTrialing: false,
       trialExpired: false,
       trialEndsAt: null,
-      // Same three fields, same meaning as the real getPlanStatus above — an
-      // impersonation view is not on a trial, so nothing is used and the whole
-      // budget reads as remaining. Shape parity matters: a consumer reading
-      // `postsRemaining` must not get `undefined` here.
-      trialPostsUsed: 0,
-      trialPostsLimit: TRIAL_FREE_POSTS,
-      postsUsed: 0,
-      postsLimit: TRIAL_FREE_POSTS,
-      postsRemaining: TRIAL_FREE_POSTS,
+      // Shape parity with getPlanStatus above, which no longer carries the
+      // five trial post numbers either — see the note there.
       campaignsUsed: 0,
       campaignsLimit: limits.campaigns,
       // Shape parity with the real payload above: an impersonation view is not
