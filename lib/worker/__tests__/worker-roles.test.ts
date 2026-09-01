@@ -175,6 +175,12 @@ describe("coverage invariant — every worker/ BullMQ queue is owned exactly onc
     // Discord trending-drops (U7, tmp/PLAN-discord-trending-drops.md §6.2) —
     // ONE queue, concurrency 1, shared by the scheduled sweep AND /trending.
     "discord-trend-drop",
+    // filmstrip.ts — the cover picker's server-rendered frames. Housekeeping
+    // because ffmpeg already runs on that service, but note it is the OPPOSITE
+    // shape to lesson-transcode above: a creator IS waiting on it, and it is
+    // cheap (seeked single-frame grabs that range-read the source rather than
+    // downloading it). See lib/posts/filmstrip.ts.
+    "video-filmstrip",
     // separate entrypoints
     "generate-portfolio",
   ];
@@ -191,8 +197,11 @@ describe("coverage invariant — every worker/ BullMQ queue is owned exactly onc
   // BullMQ queue behind the Discord trending-drop sweep and its resume tick.
   // Both crons were dropped by the merge and are re-registered in
   // worker/index.ts; the queue they feed is counted here.
-  it("index.ts registers exactly 22 queues across ROLE_QUEUES", () => {
-    expect(flatRoleQueues.length).toBe(22);
+  // 22 → 23 (2026-09-01): "video-filmstrip", registered by worker/filmstrip.ts
+  // so the cover picker's frames are cut by ffmpeg on the worker instead of
+  // being decoded by a browser that cannot open `video/quicktime`.
+  it("index.ts registers exactly 23 queues across ROLE_QUEUES", () => {
+    expect(flatRoleQueues.length).toBe(23);
   });
 
   it("every known queue is owned by exactly one place (no orphan)", () => {
