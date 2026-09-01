@@ -97,7 +97,7 @@ import {
   leadTimeRefusal,
   scheduleLeadTime,
 } from "@/lib/scheduling/lead-time";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
@@ -462,6 +462,13 @@ export function NewVideoComposer({
    */
   const [requireApproval, setRequireApproval] = useState(true);
   const [step, setStep] = useState<ComposerStepId>("campaign");
+  /**
+   * Ties the visually-hidden Continue refusal to the button it refuses. Up
+   * here with the other hooks on purpose: the render below has several early
+   * `return`s before the footer, so a `useId` next to its use would be
+   * conditional.
+   */
+  const blockedReasonId = useId();
   /** The "Batch plan vids" door. A sibling of `path` — see the fork below. */
   const [batchOpen, setBatchOpen] = useState(false);
   /**
@@ -3988,7 +3995,13 @@ export function NewVideoComposer({
 
               {/* ── Require approval, ON by default ──────────────────────
                   It sits on THIS step because this is the step that produces
-                  the file the hold would hold. Only the POST path has it. */}
+                  the file the hold would hold. Only the POST path has it.
+
+                  ⛔ NO `description`, on EITHER branch and on either of the
+                  batch/single wordings. Owner, 2026-08-31, from a screenshot:
+                  the "On: Ripple holds this post at Pending approval…"
+                  sentence is gone. The label plus the switch's own on/off
+                  state carry it. Do not put one back. */}
               <Toggle
                 checked={requireApproval}
                 onChange={setRequireApproval}
@@ -3997,18 +4010,6 @@ export function NewVideoComposer({
                 className="rounded-xl border border-themed px-3 py-2.5 !mx-0"
                 testId="composer-require-approval"
                 label="Require approval before publishing"
-                description={
-                  // A batch arms this on EVERY row it creates, so the sentence
-                  // has to say so. One post's wording on ten posts reads like
-                  // a per-row control that is not there.
-                  batch
-                    ? requireApproval
-                      ? "On: Ripple holds every one of these at Pending approval. Each publishes once you approve it here, or someone approves it through its review link."
-                      : "Off: Ripple publishes these at their scheduled times without waiting for anyone."
-                    : requireApproval
-                      ? "On: Ripple holds this post at Pending approval. It publishes once you approve it here, or someone approves it through this post's review link."
-                      : "Off: Ripple publishes this post at its scheduled time without waiting for anyone."
-                }
               />
 
               {/* NO raw-clips area here. The `video` step is POST-ONLY
@@ -4951,14 +4952,32 @@ export function NewVideoComposer({
 
         {!outcomes && (
         <div className="mt-6 flex flex-wrap items-center justify-end gap-3 border-t border-themed pt-5">
+          {/* ── THE REFUSAL: OFF SCREEN, STILL ANNOUNCED ────────────────────
+              Owner, 2026-08-31, from a screenshot of "Upload a video to
+              continue." — the grey line beside a disabled Continue is gone
+              from the layout, but NOT from the DOM.
+
+              It was there for a reason that has not gone away: a greyed
+              control with only a `title` is dead on touch and unread by a
+              screen reader that never focuses a disabled button. So the
+              sentence is kept as visually-hidden text, wired to the button
+              with `aria-describedby`, with `title` on top for the pointer.
+
+              ⛔ Do not make `blockedReason` return null to hide it — see the
+              docblock on that function. The whole family of six behaves this
+              one way; do not give one of them a visible line back. */}
           {blocked && (
-            <span className="mr-auto text-xs text-themed-dim">{blocked}</span>
+            <span id={blockedReasonId} className="sr-only" data-testid="composer-blocked-reason">
+              {blocked}
+            </span>
           )}
           {isLastStep && <PostingPausedNote className="mr-auto" />}
           <Button
             type="button"
             variant="primary"
             onClick={goNext}
+            title={blocked ?? undefined}
+            aria-describedby={blocked ? blockedReasonId : undefined}
             // Only the LAST step publishes ("Schedule it"). Gating every step
             // would strand a creator mid-flow, and walking the flow is exactly
             // what maintenance mode keeps open.
