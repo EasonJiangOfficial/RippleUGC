@@ -5,11 +5,21 @@
  * The three properties worth pinning: it is gated NOW (not at proposal time), a
  * dead proposal is a 410 with the SAME sentence the confirm door uses, and a
  * proposal belonging to somebody else is indistinguishable from a dead one.
+ *
+ * ⚠️ 2026-08-31 — WHICH GATE IT IS CHANGED, WHAT THIS FILE PINS DID NOT. The
+ * door was `requireSoftwareFeatureUser` (every sold tier, LITE included) until
+ * the owner ruled *"Allow the new pro plan to have the inspiration page but
+ * don't allow them to have the ripple agent"* (commit a2355efb3). It is now
+ * `requireResearchAgentUser` — MAX, ADMIN and an active trial — the SAME guard
+ * the Ask route itself is behind, so a proposal can never be readable by
+ * someone who could not have made it. The mock and the "gated at READ time"
+ * case moved with it; the door's own tier boundary is pinned in
+ * lib/__tests__/plan-access-guards-edge-cases.test.ts, not here.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const kv = vi.hoisted(() => new Map<string, string>());
-const gates = vi.hoisted(() => ({ softwareFeature: null as null | { status: number } }));
+const gates = vi.hoisted(() => ({ researchAgent: null as null | { status: number } }));
 
 vi.mock("@/lib/rate-limit", () => ({
   sharedRedis: () => ({
@@ -24,9 +34,9 @@ vi.mock("@/lib/rate-limit", () => ({
 vi.mock("@/lib/plan", async () => {
   const { NextResponse } = await import("next/server");
   return {
-    requireSoftwareFeatureUser: async () =>
-      gates.softwareFeature
-        ? { userId: null, error: NextResponse.json({ error: "gated" }, gates.softwareFeature) }
+    requireResearchAgentUser: async () =>
+      gates.researchAgent
+        ? { userId: null, error: NextResponse.json({ error: "gated" }, gates.researchAgent) }
         : { userId: "creator-1", error: null },
     // The read door prices the batch against the day cap so it can print the
     // refusal BEFORE the button. `null` = no cap, which keeps these cases about
@@ -69,7 +79,7 @@ async function propose(userId = "creator-1"): Promise<string> {
 
 beforeEach(() => {
   kv.clear();
-  gates.softwareFeature = null;
+  gates.researchAgent = null;
 });
 
 describe("GET /api/inspiration/ask/proposal/[id]", () => {
@@ -122,7 +132,7 @@ describe("GET /api/inspiration/ask/proposal/[id]", () => {
 
   it("is gated at READ time — a lapsed plan cannot even see the list", async () => {
     const id = await propose();
-    gates.softwareFeature = { status: 403 };
+    gates.researchAgent = { status: 403 };
 
     expect((await get(id)).status).toBe(403);
   });

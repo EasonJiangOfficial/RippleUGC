@@ -525,11 +525,19 @@ describe("shared feedback channel — PRO+ plan gate (send-time)", () => {
     expect(discordFeedbackSend).toHaveBeenCalledTimes(1);
   });
 
-  // The case that must NOT be swept along, and the one that fails if someone
-  // "simplifies" the gate to `plan !== "FREE"`: an ACTIVE TRIAL resolves to MAX
-  // and would pass any plan-name check. Auto-feedback was never one of the
-  // trial's three capabilities, so it must still send nothing.
-  it("an ACTIVE-TRIAL owning brand still sends NOTHING", async () => {
+  // ── INVERTED 2026-08-31 ───────────────────────────────────────────────
+  // Was "an ACTIVE-TRIAL owning brand still sends NOTHING", added as the case
+  // that must not be swept along by the LITE/PRO widenings: an active trial
+  // resolves to MAX and would pass any plan-name check, and auto-feedback was
+  // not one of the trial's three capabilities (owner, 2026-08-14).
+  //
+  // Owner, 2026-08-31, verbatim: *"Trial gets max feature set"*. The
+  // trial-funded denial is gone from `isSoftwareFeatureEligible`
+  // (lib/plan-entitlement.ts, commit a2355efb3), so a live trial sends.
+  // Inverted, not deleted — the fixture is still the one that would pass a
+  // naive `plan !== "FREE"` check, and the LAPSED-trial case below is now the
+  // guard against that shortcut.
+  it("an ACTIVE-TRIAL owning brand sends exactly once (was skipped until 2026-08-31)", async () => {
     seedHeldPost("post-trial");
     seedDiscordIntegration({
       campaign: {
@@ -541,11 +549,9 @@ describe("shared feedback channel — PRO+ plan gate (send-time)", () => {
         },
       },
     });
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const res = await reject("post-trial");
     expect(res.success).toBe(true);
-    expect(discordFeedbackSend).not.toHaveBeenCalled();
-    warnSpy.mockRestore();
+    expect(discordFeedbackSend).toHaveBeenCalledTimes(1);
   });
 
   it("a MAX owning brand sends exactly once", async () => {
@@ -562,23 +568,25 @@ describe("shared feedback channel — PRO+ plan gate (send-time)", () => {
     expect(discordFeedbackSend).toHaveBeenCalledTimes(1);
   });
 
-  // ── INVERTED 2026-08-14 ──────────────────────────────────────────────────
-  // This case used to be "an ACTIVE-trial owning brand (effectivePlan MAX) is
-  // allowed to send" and asserted the OLD contract: an active trial's
-  // effective MAX admitted every PRO-tier feature. Owner ruling: the trial is
-  // "5 videos with auto-posting, auto-warmup and auto-editing" — Discord/Slack
-  // auto-feedback is none of those, so it must be SKIPPED for a trial-funded
-  // brand even though effectivePlan still reads MAX. See
-  // lib/plan-entitlement.ts#isProTierFeatureEligible. The assertion is
-  // inverted, not deleted.
-  it("an ACTIVE-trial owning brand (effectivePlan MAX) is SKIPPED — not part of the 5-video trial (was: allowed)", async () => {
+  // ── INVERTED 2026-08-14, AND INVERTED BACK 2026-08-31 ────────────────────
+  // The round trip is recorded in full because it is the same cohort twice.
+  //  · Originally: "an ACTIVE-trial owning brand (effectivePlan MAX) is allowed
+  //    to send" — an active trial's effective MAX admitted every PRO-tier
+  //    feature.
+  //  · 2026-08-14 it became SKIPPED, on the ruling that the trial is *"5 videos
+  //    with auto-posting, auto-warm up, and auto editing"* and auto-feedback is
+  //    none of those.
+  //  · 2026-08-31 the owner overrode that: *"Trial gets max feature set"*. The
+  //    trial-funded denial is deleted from `isProTierFeatureEligible` and
+  //    `isSoftwareFeatureEligible` (commit a2355efb3), so the original answer
+  //    is the live one again.
+  // The fixture and the coverage are unchanged; only the expected answer moved.
+  it("an ACTIVE-trial owning brand (effectivePlan MAX) sends exactly once — trial gets the max feature set, 2026-08-31 (was: skipped)", async () => {
     seedHeldPost("post-trial");
     seedDiscordIntegration({ campaign: { user: { ...PLAN_USER.TRIAL_ACTIVE } } });
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const res = await reject("post-trial");
     expect(res.success).toBe(true);
-    expect(discordFeedbackSend).not.toHaveBeenCalled();
-    warnSpy.mockRestore();
+    expect(discordFeedbackSend).toHaveBeenCalledTimes(1);
   });
 
   it("a LAPSED-trial owning brand (downgraded to FREE after setup) is skipped", async () => {

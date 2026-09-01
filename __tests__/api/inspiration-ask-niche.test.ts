@@ -34,8 +34,14 @@ vi.mock("@/lib/feature-flags", () => ({ INSPIRATION_ASK_DISABLED: false }));
 vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: async () => ({ allowed: true, remaining: 9, retryAfterSec: 0 }),
 }));
+// ⚠️ 2026-08-31 — the admission gate on POST /api/inspiration/ask moved from
+// `requireSoftwareFeatureUser` (every sold tier) to `requireResearchAgentUser`
+// (MAX / ADMIN / active trial). Owner: *"Allow the new pro plan to have the
+// inspiration page but don't allow them to have the ripple agent"* (commit
+// a2355efb3). Admission is not what this file pins — niche resolution is — so
+// the caller is simply admitted, as before.
 vi.mock("@/lib/plan", () => ({
-  requireSoftwareFeatureUser: async () => ({ userId: "creator-1", error: null }),
+  requireResearchAgentUser: async () => ({ userId: "creator-1", error: null }),
 }));
 vi.mock("@/lib/plan-entitlement", () => ({
   EFFECTIVE_PLAN_SELECT: {},

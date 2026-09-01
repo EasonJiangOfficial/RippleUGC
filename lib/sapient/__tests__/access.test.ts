@@ -134,16 +134,25 @@ describe("requireSapientAccess", () => {
     expect(r.error?.status).toBe(403);
   });
 
-  // NEW 2026-08-14: `effectivePlan` is mocked above to "MAX" for the purpose of
-  // this test's `r.plan` assertions, but `requireSapientAccess` now also runs
-  // the REAL `isProTierFeatureEligible`, which computes the REAL effectivePlan
-  // internally (not through the mocked "@/lib/plan" export — see
-  // lib/plan-entitlement.ts). This fixture is a genuine active-trial shape
-  // (trialEndsAt in the future, no stripeSubscriptionId), so the real
-  // computation agrees with the mock (MAX), but `isTrialFunded` is also true —
-  // and AI Video Feedback is not one of the trial's three capabilities
-  // (auto-posting, auto-warmup, auto-editing), so it must still be refused.
-  it("an ACTIVE trial (effectivePlan MAX, no subscription) is refused — not part of the 5-video trial", async () => {
+  // ── INVERTED 2026-08-31 ───────────────────────────────────────────────
+  // Added 2026-08-14 as "an ACTIVE trial (effectivePlan MAX, no subscription)
+  // is refused — not part of the 5-video trial", pinning the ruling that the
+  // trial was *"5 videos with auto-posting, auto-warm up, and auto editing"*
+  // and nothing else, so `isSoftwareFeatureEligible` refused a trial-funded
+  // account even where the tier set admitted MAX.
+  //
+  // Owner, 2026-08-31, verbatim: *"Trial gets max feature set"*. The
+  // trial-funded denial is deleted from `isSoftwareFeatureEligible` and
+  // `isProTierFeatureEligible` (lib/plan-entitlement.ts, commit a2355efb3), so
+  // an active trial resolves to MAX and is ADMITTED here. Inverted, not
+  // deleted: the case still exists to pin how a trial is treated, and the
+  // lapsed-trial case above is what keeps the hole closed.
+  //
+  // `effectivePlan` is mocked to "MAX" for `r.plan`, but the gate runs the REAL
+  // `isSoftwareFeatureEligible`, which recomputes effectivePlan internally from
+  // these columns — hence the genuine active-trial fixture (future
+  // `trialEndsAt`, no `stripeSubscriptionId`, undecided).
+  it("ALLOWS an ACTIVE trial (effectivePlan MAX, no subscription) — trial gets the max feature set, 2026-08-31 (was: refused)", async () => {
     mockFindUnique.mockResolvedValue({
       plan: "MAX",
       trialEndsAt: new Date(Date.now() + 86_400_000),
@@ -154,10 +163,15 @@ describe("requireSapientAccess", () => {
     mockEffectivePlan.mockReturnValue("MAX");
     const { requireSapientAccess } = await load(true);
     const r = await requireSapientAccess();
-    expect(r.error?.status).toBe(403);
-    const body = await r.error!.json();
-    expect(body.upgrade).toBe(true);
+    expect(r.error).toBeNull();
+    expect(r.userId).toBe("u1");
+    expect(r.plan).toBe("MAX");
   });
+
+  // ⚠️ The other half of that ruling — a trial that is OVER resolves to FREE and
+  // loses the whole feature set at once — is already pinned by "a LAPSED MAX
+  // trial (effectivePlan FREE) is still refused" above, which stays green. The
+  // widening moved exactly one cohort, and that case is what proves it.
 
   it("propagates an unauthenticated session error", async () => {
     mockRequireSession.mockResolvedValue({

@@ -3,11 +3,26 @@
  *
  * Two properties:
  *
- *   ① LITE CAN LOOK, PRO/MAX CAN ACT. A LITE ask gets NO transcripts and NO
- *      permission to propose planner rows. Both ride the SAME boolean the
- *      pasted-link drop already uses (`isProTierFeatureEligible`), deliberately
- *      — a second entitlement check here is a second thing that can disagree
- *      with what `GET /api/user/plan` tells the panel.
+ *   ① ⚠️ SUPERSEDED 2026-08-31 — WAS "LITE CAN LOOK, PRO/MAX CAN ACT".
+ *      It read: *"A LITE ask gets NO transcripts and NO permission to propose
+ *      planner rows. Both ride the SAME boolean the pasted-link drop already
+ *      uses (`isProTierFeatureEligible`)"*. That described a route whose
+ *      admission was `requireSoftwareFeatureUser` and which therefore had to
+ *      serve LITE a shallower agent.
+ *
+ *      Owner, 2026-08-31, verbatim: *"Allow the new pro plan to have the
+ *      inspiration page but don't allow them to have the ripple agent"*. LITE
+ *      moved with PRO — the cheaper tier cannot keep a feature the tier above
+ *      it is denied — so admission is `requireResearchAgentUser`
+ *      (`RESEARCH_AGENT_PLANS = ["MAX","ADMIN"]`, plus an active trial, which
+ *      resolves to MAX). NEITHER LITE NOR PRO REACHES THIS ROUTE AT ALL: the
+ *      403 is the whole answer, and it is asserted below.
+ *
+ *      The DEPTH SPLIT is still live code and still pinned. The route asks
+ *      `isProTierFeatureEligible` rather than hard-coding `fullAgent = true`,
+ *      as the belt to that guard's braces, so the shallow-path case is kept —
+ *      it now pins a PREDICATE that protects a future widening, not a live
+ *      cohort.
  *
  *   ② RETRIEVAL IS THE ROUTE'S JOB, NOT THE MODEL'S. The filters handed to
  *      `findScripts` are parsed here, deterministically, before the prompt
@@ -19,7 +34,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
-const gates = vi.hoisted(() => ({ pro: true }));
+const gates = vi.hoisted(() => ({ pro: true, researchAgent: true }));
 const captured = vi.hoisted(() => ({
   jobs: [] as Array<Record<string, any>>,
   scriptFilters: [] as Array<Record<string, any>>,
@@ -31,9 +46,26 @@ vi.mock("@/lib/feature-flags", () => ({ INSPIRATION_ASK_DISABLED: false }));
 vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: async () => ({ allowed: true, remaining: 9, retryAfterSec: 0 }),
 }));
-vi.mock("@/lib/plan", () => ({
-  requireSoftwareFeatureUser: async () => ({ userId: "creator-1", error: null }),
-}));
+// ⚠️ 2026-08-31 — ADMISSION, which is now the whole tier story (see the header).
+// `requireResearchAgentUser` replaced `requireSoftwareFeatureUser` on this route
+// in commit a2355efb3. It is mocked as a real DOOR, not a stub that always
+// admits, because the refusals below are what pin the new matrix: a refused
+// caller must never reach retrieval or the queue.
+vi.mock("@/lib/plan", async () => {
+  const { NextResponse } = await import("next/server");
+  return {
+    requireResearchAgentUser: async () =>
+      gates.researchAgent
+        ? { userId: "creator-1", error: null }
+        : {
+            userId: null,
+            error: NextResponse.json(
+              { error: "This is a Max feature. Upgrade to access it." },
+              { status: 403 },
+            ),
+          },
+  };
+});
 vi.mock("@/lib/plan-entitlement", () => ({
   EFFECTIVE_PLAN_SELECT: {},
   isProTierFeatureEligible: () => gates.pro,
@@ -142,6 +174,7 @@ function enqueuedContext(): Record<string, any> {
 beforeEach(() => {
   vi.clearAllMocks();
   gates.pro = true;
+  gates.researchAgent = true;
   captured.jobs = [];
   captured.scriptFilters = [];
   captured.scriptItems = [script()];
@@ -149,11 +182,16 @@ beforeEach(() => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
-// ① LITE CAN LOOK, PRO/MAX CAN ACT
+// ① THE AGENT IS A MAX FEATURE (2026-08-31). Was "LITE can look, PRO/MAX can
+//    act" — see the supersession note in the file header.
 // ═══════════════════════════════════════════════════════════════════════════
 
-describe("⛳ transcripts and the act grant are PRO/MAX only", () => {
-  it("a PRO ask gets the scripts and may propose", async () => {
+describe("⛳ transcripts and the act grant are MAX / ADMIN / trial only", () => {
+  // Renamed from "a PRO ask gets the scripts and may propose". Same assertions,
+  // different cohort: PRO no longer reaches this line, and an ADMITTED caller
+  // (MAX, ADMIN, or an active trial — *"Trial gets max feature set"*, owner
+  // 2026-08-31) is PRO-tier-or-better by construction, so `fullAgent` is true.
+  it("an ADMITTED ask (MAX / ADMIN / trial) gets the scripts and may propose", async () => {
     await route.POST(ask("pull the scripts for @lj_tradez"));
 
     const ctx = enqueuedContext();
@@ -163,7 +201,43 @@ describe("⛳ transcripts and the act grant are PRO/MAX only", () => {
     expect(ctx.scriptNote).toContain("so here is the thing");
   });
 
-  it("a LITE ask gets NEITHER — no transcript reaches it, and it cannot act", async () => {
+  // Was "a PRO ask gets the scripts and may propose". PRO keeps the whole
+  // inspiration library — browsing, semantic search, trending, the scraper —
+  // and loses exactly this route. Same coverage, new truth.
+  it("a PRO ask is REFUSED at the door — 403, and nothing is enqueued", async () => {
+    gates.researchAgent = false;
+
+    const res = await route.POST(ask("pull the scripts for @lj_tradez"));
+
+    expect(res.status).toBe(403);
+    expect(captured.jobs).toHaveLength(0);
+    // ⛳ AND THE QUERY NEVER RAN. A refusal that still pays for retrieval is a
+    // refusal in name only — this route's costs are a pgvector read and an
+    // up-to-18-minute worker job.
+    const { findScripts } = await import("@/lib/inspiration/ask-scripts");
+    expect(findScripts).not.toHaveBeenCalled();
+  });
+
+  // Was "a LITE ask gets NEITHER — no transcript reaches it, and it cannot act",
+  // which pinned LITE's CAPPED agent (`capAskContext`,
+  // `LIMITED_ASK_CITATION_CAP`). LITE moved with PRO on 2026-08-31: the cheaper
+  // tier cannot keep a feature the tier above it is denied. It is now the same
+  // 403 PRO gets, at the same door.
+  it("a LITE ask is refused at the SAME door, not served a capped agent", async () => {
+    gates.researchAgent = false;
+
+    const res = await route.POST(ask("pull the scripts for @lj_tradez"));
+
+    expect(res.status).toBe(403);
+    expect(captured.jobs).toHaveLength(0);
+  });
+
+  // ⛳ THE BELT TO THAT GUARD'S BRACES, AND THE REASON THE DEPTH SPLIT SURVIVES
+  // AS LIVE CODE. Nothing resolves to the shallow path today, so this case
+  // pins a PREDICATE, not a cohort: if admission is ever widened again, a
+  // newly-admitted non-PRO-tier caller must still get no transcript and no act
+  // grant, rather than silently inheriting the full agent.
+  it("a caller admitted at the door but below the PRO tier still gets NEITHER", async () => {
     gates.pro = false;
 
     await route.POST(ask("pull the scripts for @lj_tradez"));
@@ -171,8 +245,6 @@ describe("⛳ transcripts and the act grant are PRO/MAX only", () => {
     const ctx = enqueuedContext();
     expect(enqueuedJob().canPropose).toBe(false);
     expect(ctx.scriptNote).toBeUndefined();
-    // ⛳ AND THE QUERY NEVER RAN. "LITE gets no script retrieval" has to mean
-    // the read does not happen, not that its result is filtered afterwards.
     const { findScripts } = await import("@/lib/inspiration/ask-scripts");
     expect(findScripts).not.toHaveBeenCalled();
   });

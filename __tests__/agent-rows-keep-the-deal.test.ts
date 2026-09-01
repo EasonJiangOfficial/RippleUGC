@@ -68,8 +68,25 @@ vi.mock("@/lib/session", () => ({
 }));
 vi.mock("@/lib/plan", () => ({
   requireMaxUser: vi.fn(async () => ({ userId: OWNER, error: null })),
-  // The proposal read door is gated on the SOFTWARE-feature predicate, not
-  // `requireMaxUser` — the research agent is a LITE feature.
+  /**
+   * ⚠️ 2026-08-31 — THE PROPOSAL READ DOOR MOVED GUARD, so this mock grew a
+   * second entry rather than swapping one. This comment used to read *"the
+   * proposal read door is gated on the SOFTWARE-feature predicate, not
+   * `requireMaxUser` — the research agent is a LITE feature"*, and that stopped
+   * being true when the owner ruled *"Allow the new pro plan to have the
+   * inspiration page but don't allow them to have the ripple agent"* (commit
+   * a2355efb3): `GET /api/inspiration/ask/proposal/[id]` now calls
+   * `requireResearchAgentUser` (MAX / ADMIN / active trial), and LITE moved
+   * with PRO.
+   *
+   * BOTH entries are needed and neither is redundant — this suite spans two
+   * doors with two different gates:
+   *   · the proposal READ door  → `requireResearchAgentUser`
+   *   · `POST /api/posts/batch-plan` (the WRITE door) → `requireSoftwareFeatureUser`
+   * The tier boundary itself is not what this file pins; both are admitted so
+   * the end-to-end deal-id property is what fails when it breaks.
+   */
+  requireResearchAgentUser: vi.fn(async () => ({ userId: OWNER, error: null })),
   requireSoftwareFeatureUser: vi.fn(async () => ({ userId: OWNER, error: null })),
   // Production turned the daily allowance into an object read through
   // `batchGateRemaining`; `null` here means "no cap", which is what this test

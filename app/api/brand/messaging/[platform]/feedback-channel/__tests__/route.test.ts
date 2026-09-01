@@ -74,10 +74,11 @@ const PLAN_USER = {
     stripeSubscriptionId: null,
     trialDecisionMade: false,
   },
-  // ACTIVE trial, undecided, no paid sub → effectivePlan MAX (auto-posting,
-  // auto-warmup and auto-editing all work), but Auto-feedback via Discord/Slack
-  // is not one of the trial's three capabilities (owner, 2026-08-14) and must
-  // still be refused — see lib/plan-entitlement.ts#isProTierFeatureEligible.
+  // ACTIVE trial, undecided, no paid sub → effectivePlan MAX. It was refused
+  // here between 2026-08-14 ("the trial is 5 videos, not the PRO/MAX feature
+  // set") and 2026-08-31, when the owner overrode that: *"Trial gets max
+  // feature set"*. The trial-funded denial is gone from
+  // `isSoftwareFeatureEligible` (lib/plan-entitlement.ts), so it is ADMITTED.
   TRIAL_ACTIVE: {
     plan: "MAX",
     trialEndsAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
@@ -368,11 +369,23 @@ describe("feedback-channel · plan gate (setup is PRO+)", () => {
     expect(mockPrisma.campaignMessaging.update).not.toHaveBeenCalled();
   });
 
-  it("an ACTIVE trial (stored MAX, effective MAX) → 403, row NOT written — the trial is 5 videos, not the PRO/MAX feature set", async () => {
+  // ── INVERTED 2026-08-31 ───────────────────────────────────────────────
+  // Was "an ACTIVE trial (stored MAX, effective MAX) → 403, row NOT written —
+  // the trial is 5 videos, not the PRO/MAX feature set", pinning the
+  // 2026-08-14 ruling. Owner, 2026-08-31, verbatim: *"Trial gets max feature
+  // set"*; the trial-funded denial is deleted from `isSoftwareFeatureEligible`
+  // (commit a2355efb3). Inverted, not deleted, and its send-time twin
+  // (lib/messaging/__tests__/dispatcher-shared-feedback.test.ts) was inverted
+  // with it — a brand that can enable a channel here but gets no messages
+  // there is the exact bug both halves exist to prevent.
+  it("an ACTIVE trial (stored MAX, effective MAX) → 200, row written (was 403 until 2026-08-31)", async () => {
     mockPrisma.user.findUnique.mockResolvedValue({ ...PLAN_USER.TRIAL_ACTIVE });
     const res = await PUT(putReq({ channelId: "chan-9" }), ctx());
-    expect(res.status).toBe(403);
-    expect(mockPrisma.campaignMessaging.update).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(mockPrisma.campaignMessaging.update).toHaveBeenCalledWith({
+      where: { id: "cm-1" },
+      data: { feedbackChannelId: "chan-9", feedbackChannelName: null },
+    });
   });
 
   it("a missing brand user (no row) → 403, fail closed", async () => {
