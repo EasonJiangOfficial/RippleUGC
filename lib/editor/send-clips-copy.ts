@@ -181,19 +181,22 @@ export const RIPPLE_POOL_LABEL = "Ripple editors";
  */
 export const FINAL_VIDEO_AREA_TITLE = "Final video";
 
-export const FINAL_VIDEO_AREA_HINT =
-  "Already cut and ready to publish. Ripple posts this exact file for you.";
-
 export const RAW_CLIPS_AREA_TITLE = "Raw clips for your editor";
 
-/** What happens to raw footage, naming the editor when there is one. */
-export function rawClipsAreaHint(editorName: string | null | undefined): string {
-  const name = editorName?.trim();
-  if (name) {
-    return `Not cut yet. Hand the footage to ${name} and the finished video comes back onto this post.`;
-  }
-  return "Not cut yet. Hand the footage to your editor and the finished video comes back onto this post.";
-}
+/**
+ * ⛔ NEITHER AREA CARRIES SUBTEXT ANY MORE, AND NEITHER GETS IT BACK.
+ *
+ * Owner, 2026-08-31, one screenshot per line, each captioned *"remove the
+ * subtext"*. Two of those screenshots were these areas:
+ *   · under "Final video"           "Already cut and ready to publish. ..."
+ *   · under "Raw clips for your editor"  "Not cut yet. Hand the footage ..."
+ *
+ * The two TITLES are the difference, so the sentences were restating the
+ * heading. `FINAL_VIDEO_AREA_HINT` and `rawClipsAreaHint()` are deleted, and
+ * `UploadArea` no longer takes a `hint` prop at all, so there is nowhere for a
+ * replacement sentence to land without a deliberate re-add. Guarded by
+ * `__tests__/copy/subtext-removed-2026-08-31.test.ts`.
+ */
 
 // ═══════════════════════════════════════════════════════════════════════════
 // AFTER THE SEND — "AWAITING FINAL VIDEO"

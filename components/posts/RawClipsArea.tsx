@@ -60,9 +60,7 @@ import { ClipsHandoffPanel } from "@/components/posts/ClipsHandoffPanel";
 import { AwaitingFinalVideoCard } from "@/components/posts/AwaitingFinalVideoCard";
 import {
   RAW_CLIPS_AREA_TITLE,
-  RIPPLE_POOL_LABEL,
   canSeeAutoEditingUi,
-  rawClipsAreaHint,
 } from "@/lib/editor/send-clips-copy";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
 import { isOutAtEditor, hasUnacceptedEdit } from "@/lib/posts/editor-hold";
@@ -209,25 +207,13 @@ export function RawClipsArea({
       data-testid="raw-clips-area"
       className="mt-3 rounded-md border border-themed p-3"
     >
-      <h3 className="flex items-center gap-2 text-[13px] font-medium text-themed">
+      <h3 className="mb-2 flex items-center gap-2 text-[13px] font-medium text-themed">
         <Scissors className="h-3.5 w-3.5 text-themed-muted" />
         {RAW_CLIPS_AREA_TITLE}
       </h3>
-      <p className="mt-0.5 mb-2 text-[12px] text-themed-dim">
-        {/* With SEVERAL editors assigned there is no single name to put here:
-            the choice is the picker below, and naming one editor in the
-            heading while the picker names another is the contradiction this
-            avoids. One editor still gets named. */}
-        {/* With no assigned editor at all the destination IS Ripple's pool,
-            so name it — "your editor" would be a stranger the creator does
-            not have. */}
-        {rawClipsAreaHint(
-          access.editors.length > 1
-            ? null
-            : (access.editorName ??
-              (access.poolEligible ? RIPPLE_POOL_LABEL : null)),
-        )}
-      </p>
+      {/* ⛔ No hint sentence under the heading. Owner, 2026-08-31:
+          *"remove the subtext"*. The destination is named by the picker
+          below, which is the control that actually decides it. */}
       {postId === undefined ? (
         children
       ) : (

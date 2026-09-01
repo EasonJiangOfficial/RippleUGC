@@ -157,9 +157,7 @@ import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
 import {
   canSeeAutoEditingUi,
   FINAL_VIDEO_AREA_TITLE,
-  FINAL_VIDEO_AREA_HINT,
   RAW_CLIPS_AREA_TITLE,
-  rawClipsAreaHint,
 } from "@/lib/editor/send-clips-copy";
 import {
   BatchOrganiseScreen,
@@ -3966,7 +3964,6 @@ export function NewVideoComposer({
                 <UploadArea
                   testId="composer-final-video-area"
                   title={FINAL_VIDEO_AREA_TITLE}
-                  hint={FINAL_VIDEO_AREA_HINT}
                 >
                   <VideoStep
                     videoId={videoId}
@@ -4307,7 +4304,6 @@ export function NewVideoComposer({
             <UploadArea
               testId="composer-clips-step-area"
               title={RAW_CLIPS_AREA_TITLE}
-              hint={rawClipsAreaHint(clipsAccess.editorName)}
             >
               {/* MANY files, mixed types — not the one-video picker this step
                   used to render. Owner, 2026-08-19: *"for editing people are
@@ -5150,15 +5146,19 @@ function PathCard({
  * A headed upload area. The heading is the whole point: it is what makes
  * "final video" and "raw clips" two different things instead of one box.
  */
+/**
+ * ⛔ NO `hint` PROP. Owner, 2026-08-31: *"remove the subtext"* on both the
+ * "Final video" and "Raw clips for your editor" cards. The prop is gone rather
+ * than passed an empty string, so a new sentence cannot be reintroduced by
+ * accident.
+ */
 function UploadArea({
   testId,
   title,
-  hint,
   children,
 }: {
   readonly testId: string;
   readonly title: string;
-  readonly hint: string;
   readonly children: React.ReactNode;
 }) {
   return (
@@ -5166,8 +5166,7 @@ function UploadArea({
       data-testid={testId}
       className="rounded-md border border-themed p-3"
     >
-      <h3 className="text-[13px] font-medium text-themed">{title}</h3>
-      <p className="mt-0.5 mb-2.5 text-[12px] text-themed-dim">{hint}</p>
+      <h3 className="mb-2.5 text-[13px] font-medium text-themed">{title}</h3>
       {children}
     </section>
   );
