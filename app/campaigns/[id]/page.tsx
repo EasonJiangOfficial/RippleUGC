@@ -2042,9 +2042,12 @@ export default function CampaignDetailPage() {
   const normalAccounts = campaign.connectedAccounts.filter(
     (a) => !isPartnerAccount(a),
   );
+  // ⛳ `fulfilment` AND NOTHING ELSE (owner 2026-08-31: *"voice cursor is a
+  // boosted campaign what do you mean pending"*). This used to also pass
+  // `boostRequestedAt`, which is how this page showed a BOOSTED badge for a
+  // deal the database said was NORMAL.
   const isPartnerRailDeal = isPartnerRailCampaign({
     fulfilment: campaign.fulfilment,
-    boostRequestedAt: campaign.boostRequestedAt,
   });
   /** Only a boosted deal has two rails, so only a boosted deal gets a toggle. */
   const showPartnerAccountSet = isPartnerRailDeal && accountRail === "boosted";
@@ -3026,16 +3029,12 @@ export default function CampaignDetailPage() {
       <BoostCampaignPanel campaignId={id} onChanged={fetchCampaign} />
 
       {/* ⛳ `boosted` here picks the EMPTY-STATE COPY only ("the Ripple partner
-          attaches your handles" vs "no accounts connected yet"), so it reads
-          the partner-rail predicate rather than `fulfilment` raw: a PENDING
-          boost gets the same sentence, because the creator's next action is
-          the same. Nothing here is billed or counted. */}
+          attaches your handles" vs "no accounts connected yet"). It reads
+          `fulfilment` through the one predicate — there is no pending state to
+          include any more (owner 2026-08-31). */}
       <CampaignStatsCard
         campaignId={id}
-        boosted={isPartnerRailCampaign({
-          fulfilment: campaign.fulfilment,
-          boostRequestedAt: campaign.boostRequestedAt,
-        })}
+        boosted={isPartnerRailDeal}
       />
 
       {/* Activity Chart */}

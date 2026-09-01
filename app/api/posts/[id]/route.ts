@@ -5540,6 +5540,7 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
       description: post.description,
       targetCount: post._count.targets,
       hasEditRequest: (post._count.plannedEditRequests ?? 0) > 0,
+      hashtags: post.hashtags,
     })
   ) {
     // CAS the soft-cancel on the (id, status, publishJobId) tuple read above so a

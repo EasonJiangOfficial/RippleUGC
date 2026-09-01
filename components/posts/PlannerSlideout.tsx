@@ -90,6 +90,7 @@ import { BoostedMark, BoostedRailNote } from "@/components/posts/BoostedMark";
 import {
   PostRailChoice,
   emptyRailNotice,
+  noAccountsSelectedNotice,
   railSwitchNotice,
 } from "@/components/posts/PostRailChoice";
 import { accountMatchesRail } from "@/lib/connected-account/rails";
@@ -2357,7 +2358,17 @@ export function PlannerSlideout({
       return toast.error("Please enter a Google Drive link.");
     }
     if (selectedAccounts.size === 0) {
-      return toast.error("Select at least one account.");
+      // ⛳ SAYS WHICH RAIL IS EMPTY when there was nothing to select. The
+      // server refuses this either way (`accountIds` is `.min(1)` in
+      // app/api/posts/route.ts's `createSchema`), so this is the advice, not
+      // the enforcement — and "select at least one account" is impossible
+      // advice on a boosted deal with no partner handles.
+      return toast.error(
+        noAccountsSelectedNotice({
+          rail: listRail,
+          railEmpty: validAccounts.length === 0,
+        }),
+      );
     }
     if (!scheduledAt) {
       return toast.error("Please select a schedule time.");
@@ -5014,6 +5025,28 @@ export function PlannerSlideout({
             </div>
         */}
 
+        {/* ⛳ THE RAIL, CHOSEN DIRECTLY ABOVE THE LIST IT REWRITES. Owner,
+            2026-08-31, verbatim: *"For account selection on the Post Planner
+            slide out, this is where the Boosted vs Normal tab should be for
+            social media accounts selection"*.
+
+            It used to sit beside the Schedule button, next to the price it
+            decides — but the thing it VISIBLY changes is `validAccounts` (the
+            rails are disjoint, so every pick is replaced on a flip), and a
+            switch a whole panel away from its own effect reads as broken. The
+            price still follows it: `PremiumPostCostNote` re-renders from the
+            same `rail` state on the submit button below.
+
+            A NORMAL deal renders no switch here, only the guidance line — the
+            boosted rail is unreachable on it, not merely unselected (see
+            PostRailChoice). */}
+        <PostRailChoice
+          boostLive={boostLive}
+          rail={rail}
+          onRailChange={setRail}
+          className="mb-4"
+        />
+
         {/* Account checkboxes */}
         <div>
           <label className="block text-sm font-medium text-themed-muted mb-2">
@@ -5337,11 +5370,6 @@ export function PlannerSlideout({
             which is what `PREMIUM_POST` multiplies by since rate table v3. A
             flat per-post figure would be wrong for anyone posting to two or
             three, which is most of them. */}
-        {/* ⛳ THE RAIL, CHOSEN HERE — directly above the price it decides and
-            the button that spends it, so the cost is visible before the person
-            commits. A normal deal renders no switch, only the guidance line
-            (see PostRailChoice). */}
-        <PostRailChoice boostLive={boostLive} rail={rail} onRailChange={setRail} />
         <PremiumPostCostNote
           /* FOLLOWS THE TOGGLE, not the campaign: `premiumRail` is
              `campaignBoosted && the chosen rail`, so switching to normal

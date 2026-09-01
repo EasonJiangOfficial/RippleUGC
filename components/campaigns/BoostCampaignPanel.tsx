@@ -70,8 +70,6 @@ export interface BoostPreviewWire {
   eligible: boolean;
   campaignId: string;
   boosted: boolean;
-  /** Picked as Boosted, awaiting the partner call. `fulfilment` is still NORMAL. */
-  boostPending?: boolean;
   boostedAt: string | null;
   activeCount: number;
   entitledCount: number;
@@ -83,6 +81,11 @@ export interface BoostPreviewWire {
   balanceCredits: number | null;
   shortfallCredits: number;
   blockedReason: string | null;
+  /**
+   * ⛳ SETUP, NOT PURCHASE (owner 2026-08-31). True when this deal's partner
+   * call has not been attested. On a BOOSTED deal it means "your accounts
+   * cannot be connected yet"; it NEVER means the boost is incomplete.
+   */
   partnerCallRequired?: boolean;
   partnerCallBookingUrl?: string | null;
 }
@@ -222,24 +225,18 @@ export function BoostCampaignPanel({
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <Zap className="h-4 w-4 shrink-0 text-themed-dim" aria-hidden="true" />
             <h2 className="text-heading-3 text-themed">
-              {/* ⛳ A PENDING BOOST READS AS BOOSTED, NOT AS NORMAL. Owner,
-                  2026-08-27, on seeing both on one screen: *"this is a boosted
-                  campaign yet it says normal posting"*. The page's banner and
-                  its partner-run cards already said Boosted; this panel read
-                  only `boosted` (which stays false until the charge lands) and
-                  so contradicted them, and offered to boost a deal that was
-                  already on its way. */}
-              {preview.boosted || preview.boostPending ? "Boosted" : "Normal posting"}
+              {/* ⛳⛳ `boosted` AND NOTHING ELSE — this is `fulfilment`, over
+                  the wire. Owner, 2026-08-31: *"voice cursor is a boosted
+                  campaign what do you mean pending"*. This line used to also
+                  read `boostPending`, so it said "Boosted" with a BOOSTED
+                  badge for a deal the database recorded as NORMAL. A screen
+                  must not assert what the database denies. */}
+              {preview.boosted ? "Boosted" : "Normal posting"}
             </h2>
-            {(preview.boosted || preview.boostPending) && <BoostedMark />}
+            {preview.boosted && <BoostedMark />}
           </div>
           <p className="mt-1.5 text-body-sm text-themed-muted">
-            {preview.boostPending && !preview.boosted
-              ? // Says WHAT IS OUTSTANDING, not what they bought: the money has
-                // not moved yet, and the creator cannot do the outstanding
-                // thing themselves — only a partner can mark the call.
-                "A Ripple partner runs the call, connects your accounts on it, and boosting starts from then."
-              : preview.boosted
+            {preview.boosted
               ? // ⛳ THE SHARED BENEFIT HEADLINE, not a local restatement. The
                 // sentence that used to sit here said "warmed up and posted by
                 // hand on the partner rail" — "partner rail" is OUR word for
@@ -341,7 +338,7 @@ export function BoostCampaignPanel({
       )}
 
       {/* ── THE OPT-IN. Nothing about boosting shows until this is clicked. ── */}
-      {preview.eligible && !preview.boosted && !preview.boostPending && !boostOfferOpen && (
+      {preview.eligible && !preview.boosted && !boostOfferOpen && (
         <div className="border-t border-[var(--hairline)] pt-4">
           <Button
             type="button"
@@ -355,38 +352,34 @@ export function BoostCampaignPanel({
         </div>
       )}
 
-      {/* ── THE CALL GATE, BEFORE THE CHARGE (owner 2026-08-15) ─────────── */}
-      {preview.eligible &&
-        !preview.boosted &&
-        !preview.boostPending &&
-        boostOfferOpen &&
-        preview.blockedReason === "PARTNER_CALL_REQUIRED" && (
+      {/* ── ⛳⛳ THE CALL, AFTER THE BOOST — A NEXT STEP, NOT A BLOCKER ────
+          Owner, 2026-08-31: *"yeah require a booked meeting to get social
+          media accounts set up for boosted campaigns but dont make it make the
+          boosted account pending"*.
+
+          ⚠️ THE CONDITION IS `preview.boosted`, THE EXACT OPPOSITE OF WHAT IT
+          WAS. This block used to render INSTEAD of the boost button and gated
+          the purchase; it now renders only ONCE THE DEAL IS BOOSTED AND PAID,
+          because that is when connecting accounts becomes the next thing to
+          do. A creator whose call has not happened has still bought exactly
+          what they bought.
+
+          ⛔ THE COPY CARRIES THAT DIFFERENCE AND MUST KEEP CARRYING IT. Not
+          "book before boosting" (their purchase is done), not "waiting" or
+          "pending" (nothing is). It names the ONE thing the call unlocks:
+          getting their handles connected. */}
+      {preview.eligible && preview.boosted && preview.partnerCallRequired && (
         <div
           data-testid="boost-partner-call"
           className="space-y-3 border-t border-[var(--hairline)] pt-4"
         >
-          <div data-testid="boost-benefits" className="space-y-1.5">
-            <p className="text-body-sm font-medium text-themed">
-              {BOOSTED_BENEFIT_HEADLINE}
-            </p>
-            <ul className="space-y-1">
-              {BOOSTED_BENEFIT_POINTS.map((point) => (
-                <li
-                  key={point}
-                  className="flex items-start gap-2 text-body-sm text-themed-muted"
-                >
-                  <span
-                    aria-hidden="true"
-                    className="mt-[7px] h-[7px] w-[7px] shrink-0 bg-[var(--color-primary)]"
-                  />
-                  <span>{point}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-          <p className="text-body-sm text-themed">
-            Book a partner call for this UGC Deal before boosting. The partner
-            connects the accounts on that call.
+          <p className="text-body-sm font-medium text-themed">
+            Next: book your account setup call
+          </p>
+          <p className="text-body-sm text-themed-muted">
+            This UGC Deal is boosted and live. A Ripple partner logs into your
+            social accounts and connects them on that call — it is the one step
+            that cannot be done self-serve on a boosted deal.
           </p>
           <div className="flex flex-wrap items-center gap-2">
             {preview.partnerCallBookingUrl && (
@@ -419,7 +412,6 @@ export function BoostCampaignPanel({
       {/* ── OFF → ON ─────────────────────────────────────────────────────── */}
       {preview.eligible &&
         !preview.boosted &&
-        !preview.boostPending &&
         boostOfferOpen &&
         preview.blockedReason === null && (
         <div className="space-y-3 border-t border-[var(--hairline)] pt-4">

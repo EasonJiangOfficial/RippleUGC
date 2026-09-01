@@ -53,16 +53,32 @@ describe("authorisation", () => {
 });
 
 describe("the happy path", () => {
-  it("returns id/name/ownerLabel, preferring the owner's name over email", async () => {
+  it("names the owning creator on every row: label, plus the email always", async () => {
     campaignFindMany.mockResolvedValue([
       { id: "c1", name: "Summer push", user: { name: "Jamie", email: "jamie@x.com" } },
       { id: "c2", name: "No-name owner", user: { name: null, email: "anon@x.com" } },
     ]);
     const body = await (await GET()).json();
     expect(body.unavailable).toBe(false);
+    // ⛳ `ownerEmail` IS UNCONDITIONAL, `ownerLabel` IS NOT. Owner 2026-08-31:
+    // *"for each boosted campaigns it should list the creator who owns it"*.
+    // `ownerLabel` falls back to the email only when a name is MISSING (c2), so
+    // on a named creator (c1) it alone leaves nobody reachable — hence both.
     expect(body.campaigns).toEqual([
-      { id: "c1", name: "Summer push", ownerLabel: "Jamie", needsAttach: true },
-      { id: "c2", name: "No-name owner", ownerLabel: "anon@x.com", needsAttach: true },
+      {
+        id: "c1",
+        name: "Summer push",
+        ownerLabel: "Jamie",
+        ownerEmail: "jamie@x.com",
+        needsAttach: true,
+      },
+      {
+        id: "c2",
+        name: "No-name owner",
+        ownerLabel: "anon@x.com",
+        ownerEmail: "anon@x.com",
+        needsAttach: true,
+      },
     ]);
   });
 });

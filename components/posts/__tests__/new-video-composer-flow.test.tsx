@@ -724,3 +724,132 @@ describe("the caption field starts small and grows", () => {
     }
   });
 });
+
+/**
+ * ⛳ "IT SHOULD SAVE ON THERE IF THEY EXIT" (owner, 2026-08-31).
+ *
+ * Verbatim: *"As soon as a person enters the planning stage, once they change
+ * anything, including the post name, caption, whatever, it should be added to
+ * the post planner. It should save on there if they exit"*.
+ *
+ * ═══ WHAT WAS BROKEN, AND WHY NO FILTER COULD HAVE FIXED IT ════════════════
+ * `caption` and `hashtags` were component state and the ONLY request that
+ * carried them was `handleFinish`'s PATCH, on the last screen. Close the
+ * composer on the caption step and the text was gone from the browser without
+ * ever having reached the server — so the lazily minted row was still
+ * `description: ""`, no video, no targets, NOT_STARTED, i.e. an empty daily
+ * shell the planner's row X could dismiss and `GET /api/posts` then hid for
+ * good. There was nothing on the row for a predicate to recognise.
+ *
+ * The autosaver (`usePlannerServerDraft`, 500ms, diff-minimal) flushes on
+ * unmount, so unmounting IS the exit these cases drive.
+ *
+ * ⚠️ THE SECOND CASE IS AS LOAD-BEARING AS THE FIRST. Opening the composer and
+ * closing it writes NOTHING. Minting on anything the app filled in for the
+ * creator — today's date, the auto-selected campaign, the opt-out account
+ * selection, the campaign's seeded hashtags — would litter every planner with
+ * empty rows forever, which is the exact reverse of this fix.
+ */
+describe("what the creator types survives closing the composer", () => {
+  interface Call {
+    readonly url: string;
+    readonly method: string;
+    readonly body: Record<string, unknown> | null;
+  }
+
+  function recordFetch(): Call[] {
+    const calls: Call[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push({
+          url: String(url),
+          method: init?.method ?? "GET",
+          body:
+            typeof init?.body === "string"
+              ? (JSON.parse(init.body) as Record<string, unknown>)
+              : null,
+        });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ id: "draft-1" }),
+          text: async () => JSON.stringify({ id: "draft-1" }),
+        };
+      }),
+    );
+    return calls;
+  }
+
+  /** Walk the Plan path to the one screen that owns the caption. */
+  async function toCaptionStep(user: ReturnType<typeof userEvent.setup>) {
+    await choosePath(user, "Plan");
+    while (stepHeading() !== "Choose a caption and hashtags") {
+      await user.click(continueButton());
+    }
+  }
+
+  it("mints the row and PATCHes the caption, without finishing the flow", async () => {
+    const user = userEvent.setup();
+    const calls = recordFetch();
+    const view = renderComposer([GLOW]);
+
+    await toCaptionStep(user);
+    await user.type(screen.getByLabelText("Caption"), "serum routine take 3");
+
+    // The row exists the moment there is something a human typed on it.
+    await waitFor(() =>
+      expect(
+        calls.some((c) => c.url.includes("/api/posts/draft") && c.method === "POST"),
+      ).toBe(true),
+    );
+
+    // Exit. `dispose()` flushes the pending debounce, which is the whole point.
+    view.unmount();
+
+    await waitFor(() => {
+      const patch = calls.find(
+        (c) => c.method === "PATCH" && c.url.includes("/api/posts/draft-1"),
+      );
+      expect(patch?.body?.description).toBe("serum routine take 3");
+    });
+  });
+
+  it("saves typed hashtags too, and never the campaign's seeded default", async () => {
+    const user = userEvent.setup();
+    const calls = recordFetch();
+    const view = renderComposer([GLOW]);
+
+    await toCaptionStep(user);
+    // GLOW seeds "#glowskincare #grwm" into the box. Untouched, that is the
+    // app's value and must not be written anywhere.
+    expect((screen.getByLabelText("Hashtags") as HTMLInputElement).value).toBe(
+      "#glowskincare #grwm",
+    );
+    expect(calls.some((c) => c.method !== "GET")).toBe(false);
+
+    await user.type(screen.getByLabelText("Hashtags"), " #serum");
+    view.unmount();
+
+    await waitFor(() => {
+      const patch = calls.find(
+        (c) => c.method === "PATCH" && c.url.includes("/api/posts/draft-1"),
+      );
+      expect(patch?.body?.hashtags).toBe("#glowskincare #grwm #serum");
+    });
+  });
+
+  it("⚠️ opening the composer and closing it writes NOTHING", async () => {
+    const user = userEvent.setup();
+    const calls = recordFetch();
+    const view = renderComposer([GLOW]);
+
+    // Every default this screen carries is one the app wrote: the schedule
+    // time, the pre-ticked accounts, the auto-selected single campaign and the
+    // seeded hashtags. Walking past all of them is not a change.
+    await toCaptionStep(user);
+    view.unmount();
+
+    await waitFor(() => expect(calls.some((c) => c.method !== "GET")).toBe(false));
+  });
+});

@@ -59,7 +59,6 @@ import {
   type BasicsDraft,
   type StepDraft,
   boostFailureMessage,
-  isBoostPendingRefusal,
 } from "@/components/campaigns/wizard/create-wizard-core";
 import {
   JOIN_FIRST_STEP,
@@ -628,16 +627,12 @@ export default function JoinCampaignWizardPage() {
             );
             if (!boostRes.ok) {
               const boostBody = await boostRes.json().catch(() => null);
-              // ⛳ A PENDING BOOST IS NOT AN ERROR. Same rule as the create
-              // wizard: `PARTNER_CALL_REQUIRED` means the server recorded the
-              // intent on `Campaign.boostRequestedAt` and is waiting on a
-              // PARTNER, not on this creator — so continue as boosted. Every
-              // other refusal still stops here in red.
-              if (!isBoostPendingRefusal(boostBody)) {
-                setBoostError(boostFailureMessage(boostBody));
-                setFinishing(false);
-                return;
-              }
+              // ⛳ EVERY REFUSAL IS A REAL FAILURE AGAIN (2026-08-31) — same
+              // rule as the create wizard. The pending-boost escape is gone
+              // because the refusal it caught is gone.
+              setBoostError(boostFailureMessage(boostBody));
+              setFinishing(false);
+              return;
             }
           } catch {
             setBoostError(

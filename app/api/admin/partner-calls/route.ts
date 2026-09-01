@@ -42,8 +42,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
-import { BOOSTED_CAMPAIGN_WHERE } from "@/lib/plan/boosted-campaigns";
-import { activatePendingBoost } from "@/lib/plan/boosted-campaign-billing";
+import {
+  BOOSTED_CAMPAIGN_WHERE,
+  PENDING_BOOST_CAMPAIGN_WHERE,
+} from "@/lib/plan/boosted-campaigns";
 import { isBoostedBillingUnavailable } from "@/lib/plan/boosted-campaign-billing";
 
 export const runtime = "nodejs";
@@ -60,6 +62,34 @@ export interface PartnerCallQueueRow {
   /** SELF-ATTESTED booking for THIS campaign. Never a verified booking. */
   readonly bookedAt: string | null;
   readonly status: "AWAITING_BOOKING" | "BOOKED";
+}
+
+/**
+ * ⛳ A BOOST REQUEST THAT IS WAITING ON THE OWNER — and a SEPARATE shape from
+ * {@link PartnerCallQueueRow} on purpose.
+ *
+ * ⛔ THIS IS NOT THE BILLED QUEUE AND MUST NEVER BE MERGED INTO IT. Nothing
+ * here has been charged: `fulfilment` is still NORMAL, no plan-included slot
+ * is spent, the monthly sweep cannot see these rows, and the owner is paying
+ * the partner nothing for them (see `Campaign.boostRequestedAt`'s schema doc
+ * and `PENDING_BOOST_CAMPAIGN_WHERE`). One list is money already committed;
+ * this one is a decision nobody has taken yet. Rendering them as one list is
+ * how a pending row silently becomes a billed one.
+ *
+ * ⚠️ THE CLOCK IS `boostRequestedAt`, NOT `boostedAt`. `boostedAt` is null on
+ * every row here by definition — that is what makes them pending — so the only
+ * honest "waiting since" is when the creator asked.
+ */
+export interface PendingBoostRow {
+  readonly campaignId: string;
+  readonly campaignName: string;
+  readonly creatorId: string;
+  readonly creatorName: string | null;
+  readonly creatorEmail: string | null;
+  /** When the creator CHOSE boosted. The wait is measured against this. */
+  readonly requestedAt: string | null;
+  /** A partner marked the call. Still pending until the charge actually lands. */
+  readonly bookedAt: string | null;
 }
 
 const MAX_ROWS = 200;
@@ -97,6 +127,44 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       take: MAX_ROWS,
     });
 
+    // ⛳ THE SECOND, SEPARATE READ — boost requests nobody has acted on.
+    //
+    // ⛔ A DISTINCT QUERY WITH A DISJOINT `where`, NOT a widened version of the
+    // one above. `PENDING_BOOST_CAMPAIGN_WHERE` is the complement of
+    // `BOOSTED_CAMPAIGN_WHERE` on `fulfilment`, so no campaign can appear in
+    // both arrays and nothing here can leak into a billed count. It is also
+    // NOT filtered by `?status=` — that parameter splits the BILLED queue by
+    // booking state and means nothing on a rail nobody is paying for yet.
+    //
+    // ⚠️ NO `connectedAccounts: { none: ... }` FILTER EITHER. The billed queue
+    // uses that as its completion signal ("the accounts are attached, the call
+    // did its job"), but a pending deal is not waiting on accounts — it is
+    // waiting on a decision. It leaves this list only when `fulfilment` flips.
+    const pendingRows = await prisma.campaign.findMany({
+      where: PENDING_BOOST_CAMPAIGN_WHERE,
+      select: {
+        id: true,
+        name: true,
+        boostRequestedAt: true,
+        partnerCallBookedAt: true,
+        user: { select: { id: true, name: true, email: true } },
+      },
+      // OLDEST REQUEST FIRST — the point of the list is "who has been waiting
+      // longest on me", so the top row is the most overdue decision.
+      orderBy: [{ boostRequestedAt: { sort: "asc", nulls: "last" } }, { id: "asc" }],
+      take: MAX_ROWS,
+    });
+
+    const pending: PendingBoostRow[] = pendingRows.map((c) => ({
+      campaignId: c.id,
+      campaignName: c.name,
+      creatorId: c.user.id,
+      creatorName: c.user.name,
+      creatorEmail: c.user.email,
+      requestedAt: c.boostRequestedAt ? c.boostRequestedAt.toISOString() : null,
+      bookedAt: c.partnerCallBookedAt ? c.partnerCallBookedAt.toISOString() : null,
+    }));
+
     const queue: PartnerCallQueueRow[] = rows.map((c) => ({
       campaignId: c.id,
       campaignName: c.name,
@@ -117,6 +185,11 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
         awaitingBooking: queue.filter((r) => r.status === "AWAITING_BOOKING").length,
         booked: queue.filter((r) => r.status === "BOOKED").length,
         truncated: rows.length === MAX_ROWS,
+        // ⛔ ITS OWN KEY AND ITS OWN COUNT. `awaitingBooking` and `booked`
+        // above describe the BILLED queue only; a pending request is neither.
+        pending,
+        pendingCount: pending.length,
+        pendingTruncated: pendingRows.length === MAX_ROWS,
       },
       { status: 200, headers: { "Cache-Control": "no-store" } },
     );
@@ -131,7 +204,16 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     // billing module uses, so there is one definition of "not switched on yet".
     if (isBoostedBillingUnavailable(err)) {
       return NextResponse.json(
-        { queue: [], awaitingBooking: 0, booked: 0, truncated: false, available: false },
+        {
+          queue: [],
+          awaitingBooking: 0,
+          booked: 0,
+          truncated: false,
+          pending: [],
+          pendingCount: 0,
+          pendingTruncated: false,
+          available: false,
+        },
         { status: 200, headers: { "Cache-Control": "no-store" } },
       );
     }
@@ -202,33 +284,20 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       }
     }
 
-    // ⛳⛳ MARKING THE CALL IS WHAT ACTIVATES A PENDING BOOST (owner
-    // 2026-08-27). A creator who picked Boosted in the wizard has
-    // `Campaign.boostRequestedAt` set and is still `fulfilment: NORMAL` —
-    // deliberately, because the charge waits for a partner. This is that
-    // partner. `activatePendingBoost` routes straight into `boostCampaign`,
-    // the ONE place that debits and flips `fulfilment`; there is no second
-    // copy of the charge here.
+    // ⛔⛔ MARKING THE CALL NO LONGER CHARGES ANYBODY (2026-08-31). This used
+    // to call `activatePendingBoost`, which debited the pending boost
+    // `boostCampaign` had refused. Both are gone: boosting charges the moment
+    // the creator presses Boost, so a call being marked has nothing left to
+    // activate.
     //
-    // ⛔ AND ITS FAILURE IS RETURNED, NOT SWALLOWED. `boostActivation` rides
-    // in this response so the partner who just ticked the box sees "no
-    // credits" / "entitlement full" instead of a silent green tick; the
-    // creator is told separately in their inbox. Only `booked: true`
-    // activates — un-marking must never charge anybody.
-    const boostActivation = booked
-      ? await activatePendingBoost({ campaignId }).catch((err) => {
-          console.error(
-            "[admin/partner-calls] pending boost activation threw:",
-            err instanceof Error ? err.message : "unknown error",
-          );
-          return {
-            status: "FAILED" as const,
-            reason: "BILLING_UNAVAILABLE" as const,
-            message:
-              "The call is marked, but boosting could not be turned on just now. Try again.",
-          };
-        })
-      : { status: "NOT_PENDING" as const };
+    // ⛔ DO NOT RE-ADD IT FOR THE LEFTOVER `boostRequestedAt` ROWS. Those
+    // creators never completed a purchase; charging them from an admin tick
+    // would take real money for something they never confirmed. The queue
+    // above REPORTS them so staff can reach out — that is the whole remedy.
+    //
+    // `boostActivation` is still in the response, permanently `NOT_PENDING`,
+    // so an older admin client cannot crash on a missing field.
+    const boostActivation = { status: "NOT_PENDING" as const };
 
     return NextResponse.json(
       { ok: true, campaignId, booked, boostActivation },

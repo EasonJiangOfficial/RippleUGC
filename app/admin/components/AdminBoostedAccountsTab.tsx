@@ -57,6 +57,8 @@ interface BoostedCampaignListItem {
   id: string;
   name: string;
   ownerLabel: string;
+  /** Always present. Rendered beside the name so a row names WHO owns it. */
+  ownerEmail: string;
   /** true = needs an account attached; false = has one; null = can't tell
    *  (AdminAccountConnection unreadable — see the API route's doc comment). */
   needsAttach: boolean | null;
@@ -433,8 +435,19 @@ export default function AdminBoostedAccountsTab() {
                 }`}
               >
                 <span className="truncate max-w-[160px]">{c.name}</span>
-                <span className="text-micro uppercase text-themed-dim">
-                  {c.ownerLabel}
+                {/* WHO OWNS IT. The name alone is not enough to act on — two
+                    creators can share a display name and neither is reachable
+                    from one — so the email always rides with it. */}
+                <span
+                  data-testid="boosted-campaign-owner"
+                  className="flex min-w-0 flex-col items-start leading-tight text-themed-dim"
+                >
+                  <span className="text-micro truncate max-w-[160px]">{c.ownerLabel}</span>
+                  {c.ownerEmail !== c.ownerLabel && (
+                    <span className="text-micro truncate max-w-[160px] opacity-70">
+                      {c.ownerEmail}
+                    </span>
+                  )}
                 </span>
                 {c.needsAttach === true && (
                   <span

@@ -134,7 +134,6 @@ import {
   BOOSTED_CAMPAIGN_REF_TYPE,
   BOOSTED_CAMPAIGN_WHERE,
   CAMPAIGN_FULFILMENT,
-  isBoostPending,
   TRIAL_BOOSTED_CAMPAIGN_CAP,
   boostedCampaignChargeKey,
   quoteCampaignBoost,
@@ -245,9 +244,6 @@ const BOOST_CAMPAIGN_SELECT = {
   // partner call is part of what they are buying. See
   // `BoostPreview.partnerCallRequired`.
   partnerCallBookedAt: true,
-  // The PENDING-BOOST marker. Read so the refusal below is FIRST-WINS: the
-  // date is when the creator chose boosted, and re-clicking must not move it.
-  boostRequestedAt: true,
 } as const;
 
 interface BoostCampaignRow {
@@ -260,13 +256,6 @@ interface BoostCampaignRow {
   masterCampaignId: string | null;
   /** The PER-CAMPAIGN self-attested partner-call marker. Never a verified booking. */
   partnerCallBookedAt: Date | null;
-  /**
-   * The creator chose boosted and NOTHING HAS BEEN CHARGED. Presentational
-   * only — `BOOSTED_CAMPAIGN_WHERE` does not read it, so a pending row is
-   * invisible to the entitlement count, this module's sweep and the admin
-   * roll-up. See `isBoostPending` (lib/plan/boosted-campaigns.ts).
-   */
-  boostRequestedAt: Date | null;
 }
 
 export type BoostRefusalReason =
@@ -296,13 +285,12 @@ export type BoostRefusalReason =
    * returned BEFORE `debitCreditsInTx` is ever called, for exactly that
    * reason — see `boostCampaign`.
    */
-  | "TRIAL_BOOST_CAP"
-  /**
-   * Owner 2026-08-15: the partner call sits BEFORE the boost charge.
-   * A booking URL is configured and this campaign has not been attested.
-   * Not 402 — no top-up unblocks it. Book the call, then boost.
-   */
-  | "PARTNER_CALL_REQUIRED";
+  | "TRIAL_BOOST_CAP";
+
+// ⛔ `PARTNER_CALL_REQUIRED` WAS A MEMBER OF THIS UNION AND WAS REMOVED
+// 2026-08-31 (owner: *"what is pending boost ... that shoudlnt be a thing"*).
+// Boosting is never refused for a missing partner call. The call still gates
+// ACCOUNT SETUP on a boosted campaign — see `Campaign.partnerCallBookedAt`.
 
 export type BoostCampaignResult =
   | {
@@ -467,44 +455,25 @@ export async function boostCampaign(input: {
       // BOOSTED_CAMPAIGN_WHERE no longer excludes replicas, so the entitlement
       // check below sees it. Do not re-add an exclusion on one side only.
 
-      // ⛳ THE CALL GATE, BEFORE ANY DEBIT (owner 2026-08-15: the booked
-      // meeting is required for every new boosted campaign, and it sits
-      // BEFORE the boost charge). Already-boosted returns above, so this
-      // cannot re-lock an idempotent retry. Unset booking URL ⇒ gate ABSENT,
-      // matching resolvePartnerCallState — a forced step with no destination
-      // is a locked-out user.
-      if (campaign.partnerCallBookedAt === null) {
-        const bookingUrl = await getPartnerCallBookingUrl().catch(() => null);
-        if (bookingUrl !== null) {
-          // ⛳ RECORD THE INTENT, THEN REFUSE THE CHARGE (owner 2026-08-27:
-          // *"it should continue as boosted"*). The creator picked boosted;
-          // what is missing is a PARTNER, not their decision. Writing this
-          // marker is what lets the wizard finish without an apology and the
-          // deal page read "Boosted" from the moment it is created.
-          //
-          // FIRST-WINS: the stored date is when they first chose it, so
-          // re-clicking boost cannot move it.
-          //
-          // ⛔ THIS IS NOT THE CHARGE AND IT IS NOT `fulfilment`. Nothing is
-          // debited, no included slot is consumed, and `BOOSTED_CAMPAIGN_WHERE`
-          // still cannot see this row. `activatePendingBoost` (below), driven
-          // by a partner marking the call, is the only thing that turns this
-          // into money.
-          if (campaign.boostRequestedAt === null) {
-            await tx.campaign.update({
-              where: { id: campaign.id },
-              data: { boostRequestedAt: now },
-            });
-          }
-          return {
-            ok: false as const,
-            reason: "PARTNER_CALL_REQUIRED" as const,
-            message:
-              "Book a partner call for this campaign before boosting. " +
-              "The partner connects the accounts on that call.",
-          };
-        }
-      }
+      // ⛳⛳ THE CALL GATE THAT USED TO SIT HERE IS GONE (owner, 2026-08-31:
+      // *"what is pending boost ... that shoudlnt be a thing"*, *"boosted
+      // status doesnt depend on social media account connection ... and it
+      // doesnt depend on jumping on a call"*). Boosting charges immediately.
+      //
+      // ⛔ THE CALL ITSELF IS NOT GONE — IT MOVED, and it is still required:
+      // *"yeah require a booked meeting to get social media accounts set up
+      // for boosted campaigns but dont make it make the boosted account
+      // pending"*. `Campaign.partnerCallBookedAt` now gates ACCOUNT SETUP
+      // only. A BOOSTED campaign refuses the creator's own OAuth bind
+      // (`isAdminControlledConnect`, lib/connected-account/admin-connect-policy.ts)
+      // and a partner attaches the accounts on that call. Re-adding a refusal
+      // here re-creates the pending state the owner deleted.
+      //
+      // ⚠️ FREE-SLOT ACCOUNTING IS UNCHANGED BY THE INSTANT BOOST. The
+      // entitlement read (`liveBoostedCampaigns`) and the `boostedAt` write
+      // are in the SAME serializable transaction they always were, so the
+      // FIRST COME FIRST FREE order (BOOSTED_CAMPAIGN_ORDER_BY) is decided by
+      // commit order exactly as before — the gate never contributed to it.
 
       const existing = await liveBoostedCampaigns(tx, input.userId);
       const existingStickyIds = await stickyPaidCampaignIds(tx, input.userId, existing);
@@ -573,10 +542,11 @@ export async function boostCampaign(input: {
         where: { id: campaign.id },
         // `boostedAt` is written in the SAME statement as `fulfilment`, so a
         // BOOSTED row can never exist without the timestamp the inclusion order
-        // is decided by. `boostRequestedAt` is cleared in the same statement for
-        // the mirror reason: the request has been HONOURED, and a row that is
-        // both live-boosted and still "pending" would let a surface render both
-        // states at once.
+        // is decided by. `boostRequestedAt` is still CLEARED here (2026-08-31):
+        // the column is retired and never written any more, but a leftover row
+        // from the old pending flow must not stay marked once its creator
+        // actually boosts — that is the one way a retired column could still
+        // leak into the admin "waiting" list as a false positive.
         data: {
           fulfilment: CAMPAIGN_FULFILMENT.BOOSTED,
           boostedAt: now,
@@ -662,127 +632,19 @@ function billingUnavailableRefusal(): BoostCampaignResult {
   };
 }
 
-/**
- * The notification a creator gets when the partner marked their call but the
- * boost could NOT be charged. Its own type, never folded into
- * {@link BOOST_SUSPENDED_NOTIFICATION_TYPE}: nothing was suspended here,
- * because nothing was ever live.
- */
-export const BOOST_ACTIVATION_FAILED_NOTIFICATION_TYPE =
-  "BOOSTED_CAMPAIGN_ACTIVATION_FAILED";
-
-export type ActivatePendingBoostResult =
-  /** There was no pending boost on this deal. Nothing to do, nothing wrong. */
-  | { status: "NOT_PENDING" }
-  /** Charged and flipped to BOOSTED. */
-  | { status: "ACTIVATED"; chargedCredits: number; withinInclusion: boolean }
-  /** The charge was refused. The marker STAYS so a retry is possible. */
-  | { status: "FAILED"; reason: BoostRefusalReason; message: string };
-
-/**
- * ⛳⛳ MARKING THE CALL CLOSES THE LOOP (owner 2026-08-27).
- *
- * Before this existed the two halves never met: `POST /api/admin/partner-calls`
- * set `partnerCallBookedAt` and charged nothing, while `boostCampaign` refused
- * every boost until that column was set. A creator who chose Boosted, had the
- * call, and had their accounts attached by the partner was left on a deal that
- * was still `fulfilment: NORMAL` — a partner-run rail the owner pays $25/month
- * for and never billed. This is the join.
- *
- * ⛔ IT DOES NOT COPY THE CHARGE. It calls {@link boostCampaign}, the ONE place
- * that debits credits and writes `fulfilment`, with the campaign OWNER's
- * EFFECTIVE plan — never the acting admin's, and never `user.plan` raw (135 of
- * production's 140 MAX rows are trial-created, and a lapsed trial still stores
- * MAX). Every gate that protects a creator-initiated boost — the entitlement
- * cap, the trial cap, the kill switch, idempotency per (campaign, period) —
- * therefore protects this path unchanged.
- *
- * ⛔ A FAILURE IS NEVER SWALLOWED. The refusal is RETURNED to the partner who
- * marked the call, AND the creator is notified in their inbox. The pending
- * marker is deliberately LEFT IN PLACE on failure: the intent is still true,
- * and it is what makes a retry (top up, then re-mark, or boost from the deal
- * page) land on the same deal rather than silently dropping the request.
- */
-export async function activatePendingBoost(input: {
-  campaignId: string;
-  now?: Date;
-}): Promise<ActivatePendingBoostResult> {
-  const now = input.now ?? new Date();
-
-  const deal = await prisma.campaign.findUnique({
-    where: { id: input.campaignId },
-    select: { id: true, name: true, userId: true, fulfilment: true, boostRequestedAt: true },
-  });
-  // Already BOOSTED, or never requested ⇒ nothing pending. Both are ordinary.
-  if (!deal || !isBoostPending(deal)) return { status: "NOT_PENDING" };
-
-  const owner = await prisma.user.findUnique({
-    where: { id: deal.userId },
-    select: { id: true, ...CREDIT_EFFECTIVE_PLAN_SELECT },
-  });
-  if (!owner) return { status: "NOT_PENDING" };
-
-  const plan = resolveEffectivePlan(owner, now);
-  const result = await boostCampaign({
-    userId: deal.userId,
-    plan,
-    campaignId: deal.id,
-    now,
-    creditMetered: isCreditMeteredUser({ ...owner, plan }, now),
-  });
-
-  if (result.ok) {
-    return {
-      status: "ACTIVATED",
-      chargedCredits: result.chargedCredits,
-      withinInclusion: result.withinInclusion,
-    };
-  }
-
-  // ── VISIBLE TO BOTH SIDES, OR IT DID NOT HAPPEN ────────────────────────────
-  // The partner sees the reason in this call's response; the creator sees it in
-  // their inbox. Neither notification failing may mask the refusal, so both are
-  // best-effort around a return value that always carries the truth.
-  try {
-    await createNotification({
-      userId: deal.userId,
-      type: BOOST_ACTIVATION_FAILED_NOTIFICATION_TYPE,
-      title: `Boosting could not start on ${deal.name}`,
-      body:
-        `Your partner call for "${deal.name}" is marked as done, but boosting could not ` +
-        `be turned on: ${result.message} Nothing was charged. Open the UGC Deal to try again.`,
-      linkUrl: `/campaigns/${deal.id}`,
-      // Deduped per (deal, day) so a partner re-marking a call they cannot
-      // fund a dozen times cannot spam the creator's inbox a dozen times.
-      dedupeKey: `boosted-campaign-activation-failed:${deal.id}:${now.toISOString().slice(0, 10)}`,
-    });
-  } catch (err) {
-    console.error(
-      `[boost-activate] deal ${deal.id} could not be boosted after the partner call ` +
-        `AND the creator could not be notified: ` +
-        `${err instanceof Error ? err.message : String(err)}`,
-      err,
-    );
-  }
-
-  try {
-    await recordAlert({
-      severity: "ERROR",
-      source: ALERT_SOURCES.API_CAMPAIGN_BOOST,
-      code: ALERT_CODES.CAMPAIGN_BOOSTED_NEEDS_ACCOUNT_ATTACH,
-      message:
-        `Partner call marked on "${deal.name}" but the pending boost could NOT be ` +
-        `charged (${result.reason}). The deal is still NORMAL and the creator has been told.`,
-      entityType: "Campaign",
-      entityId: deal.id,
-      context: { campaignId: deal.id, userId: deal.userId, reason: result.reason },
-    });
-  } catch {
-    // An alert is the third channel; the first two already carry the failure.
-  }
-
-  return { status: "FAILED", reason: result.reason, message: result.message };
-}
+// ⛔⛔ `activatePendingBoost` AND `BOOST_ACTIVATION_FAILED_NOTIFICATION_TYPE`
+// LIVED HERE AND WERE DELETED 2026-08-31.
+//
+// They existed to close a loop that no longer opens: a partner marking the
+// call charged the pending boost `boostCampaign` had refused. With the refusal
+// gone, boosting charges at the moment the creator presses the button, so
+// there is nothing left to activate later.
+//
+// ⛔ DO NOT RESURRECT THIS FOR THE LEFTOVER `boostRequestedAt` ROWS. Making an
+// admin action charge them would take real money from people who never
+// completed a purchase. Those campaigns are plain NORMAL campaigns their
+// creator can boost themselves; the admin queue only REPORTS them
+// (`PENDING_BOOST_CAMPAIGN_WHERE`, lib/plan/boosted-campaigns.ts).
 
 /** The creator's LIVE boosted campaigns, in inclusion order. ONE definition. */
 async function liveBoostedCampaigns(
@@ -1102,21 +964,9 @@ export interface BoostPreview {
   campaignId: string;
   /** Is this campaign boosted right now? */
   boosted: boolean;
-  /**
-   * The creator picked Boosted, but the boost has not been charged yet because
-   * the partner call is outstanding. `fulfilment` is still NORMAL.
-   *
-   * ⛳ WITHOUT THIS THE DEAL PAGE CONTRADICTS ITSELF. The page's own banner and
-   * its partner-run account cards read `isBoostPending` and say "set up as
-   * Boosted"; `BoostCampaignPanel` reads only `boosted` and so announced
-   * "Normal posting" with a "Boost this UGC Deal" button, on the same screen,
-   * for the same deal. Reported by the owner 2026-08-27.
-   *
-   * It is deliberately SEPARATE from `boosted` rather than folded into it:
-   * `boosted` means "live, charged, counting against the plan", and every money
-   * reader depends on that meaning staying exact.
-   */
-  boostPending: boolean;
+  // ⛔ `boostPending` WAS A FIELD HERE AND WAS REMOVED 2026-08-31. There is no
+  // pending boost any more (owner: *"that shoudlnt be a thing"*). `boosted` is
+  // the whole answer, and it is `fulfilment === BOOSTED`.
   boostedAt: string | null;
   /** Live boosted campaigns this creator runs (this one included). */
   activeCount: number;
@@ -1137,13 +987,16 @@ export interface BoostPreview {
   /** True when this campaign cannot be boosted for a structural reason. */
   blockedReason: BoostRefusalReason | null;
   /**
-   * ⚠️⚠️ THE GATE, SHOWN BEFORE THE MONEY MOVES (owner 2026-08-15: *"book a
-   * call each time to connect accounts on boosted campaigns"*).
+   * ⛳ THE CALL IS STILL NEEDED — FOR ACCOUNT SETUP, NEVER FOR THE BOOST
+   * (owner 2026-08-31: *"yeah require a booked meeting to get social media
+   * accounts set up for boosted campaigns but dont make it make the boosted
+   * account pending"*).
    *
-   * True when a booking URL is configured AND this campaign has not already
-   * been attested. Folded into `blockedReason: "PARTNER_CALL_REQUIRED"` on
-   * the same preview so the quote and the charge refuse the same way —
-   * owner 2026-08-15: the gate sits BEFORE the boost charge.
+   * True when a booking URL is configured AND this campaign has not been
+   * attested. ⛔ IT IS NO LONGER A `blockedReason` AND MUST NEVER BECOME ONE
+   * AGAIN: boosting is never refused for a missing call. On a BOOSTED campaign
+   * this means "your accounts cannot be connected yet, here is the next step";
+   * the campaign itself is live and billed.
    */
   partnerCallRequired: boolean;
   /**
@@ -1187,7 +1040,6 @@ export async function previewCampaignBoost(input: {
     eligible,
     campaignId: input.campaignId,
     boosted: false,
-    boostPending: false,
     boostedAt: null,
     activeCount: 0,
     entitledCount: 0,
@@ -1259,30 +1111,29 @@ export async function previewCampaignBoost(input: {
         : 0;
 
     const bookingUrl = await getPartnerCallBookingUrl().catch(() => null);
+    // ⚠️ NOT `!boosted && ...` any more (2026-08-31). A BOOSTED campaign whose
+    // call has not happened is now a REACHABLE state — boosting no longer
+    // implies the call — and it is exactly the campaign that most needs the
+    // prompt, because its accounts cannot be connected until the call.
     const partnerCallRequired =
-      !boosted && bookingUrl !== null && campaign.partnerCallBookedAt === null;
+      bookingUrl !== null && campaign.partnerCallBookedAt === null;
 
-    // Same order as boostCampaign: the call gate sits BEFORE the money
-    // question. A trial that is both over cap and unbooked therefore
-    // refuses as PARTNER_CALL_REQUIRED on quote and charge alike.
+    // ⛔ `partnerCallRequired` IS DELIBERATELY ABSENT FROM THIS LADDER as of
+    // 2026-08-31. It used to sit first and refuse the quote as
+    // PARTNER_CALL_REQUIRED; a missing call now blocks ACCOUNT SETUP, never
+    // the boost. Mirrors `boostCampaign`, which has no such refusal either.
     const blockedReason: BoostRefusalReason | null =
       campaign.archivedAt !== null
         ? "ARCHIVED"
-        : partnerCallRequired
-            ? "PARTNER_CALL_REQUIRED"
-            : !creditMetered && quote.chargeCredits > 0
-              ? "TRIAL_BOOST_CAP"
-              : null;
+        : !creditMetered && quote.chargeCredits > 0
+          ? "TRIAL_BOOST_CAP"
+          : null;
 
     return {
       available: true,
       eligible,
       campaignId: campaign.id,
       boosted,
-      // Pending only while NOT yet boosted — once the charge lands,
-      // `boostRequestedAt` is cleared in the same statement that sets
-      // `fulfilment`, so the two can never both be true.
-      boostPending: !boosted && campaign.boostRequestedAt !== null,
       boostedAt: campaign.boostedAt ? campaign.boostedAt.toISOString() : null,
       activeCount: live.length,
       entitledCount: quote.entitledCount,

@@ -460,39 +460,61 @@ describe("⛔ the silences", () => {
   });
 });
 
-describe("a PENDING boost never reads as Normal posting", () => {
-  it("says Boosted, explains the call, and does not offer to boost again", async () => {
-    // ⛳ THE OWNER'S REPORT, 2026-08-27: *"this is a boosted campaign yet it
-    // says normal posting"* — the deal page's own banner and its partner-run
-    // account cards said Boosted while THIS panel said "Normal posting" and
-    // offered a "Boost this UGC Deal" button, on the same screen.
+describe("the FULFILMENT line reads `fulfilment` and nothing else", () => {
+  it("a NORMAL deal says Normal posting even with a stale boostRequestedAt", async () => {
+    // ⛳⛳ THE OWNER'S REPORT, 2026-08-31, and the reason this block is the
+    // INVERSE of what it was: *"voice cursor is a boosted campaign what do you
+    // mean pending"*, *"what is pending boost ... that shoudlnt be a thing"*.
     //
-    // Cause: the panel read only `boosted`, which stays FALSE until the charge
-    // lands. A deal awaiting its partner call is `boostPending` with
-    // `fulfilment` still NORMAL, so every surface that read `boosted` alone
-    // announced the opposite of the truth.
+    // The 2026-08-27 version of this test asserted the OPPOSITE — that a
+    // pending deal must say "Boosted". That was the defect: the panel said
+    // Boosted, with a BOOSTED badge, for a deal the database recorded as
+    // NORMAL. `boostPending` no longer exists on the wire, so a NORMAL deal
+    // says Normal posting and offers the boost, full stop.
     fetchMock.mockImplementation(async () => ({
       ok: true,
-      json: async () => preview({ boosted: false, boostPending: true }),
+      json: async () => preview({ boosted: false }),
     }));
     render(<BoostCampaignPanel campaignId="c1" />);
 
-    expect(
-      await screen.findByRole("heading", { name: "Boosted" }),
-    ).toBeTruthy();
-    expect(screen.queryByText("Normal posting")).toBeNull();
-    // The outstanding thing is named, and it is named as the PARTNER's job —
-    // the creator cannot mark the call themselves.
-    expect(screen.getByText(/partner runs the call/i)).toBeTruthy();
-    // ⛔ And it must not invite a second boost on a deal already on its way.
-    expect(screen.queryByTestId("boost-offer-open")).toBeNull();
-    expect(screen.queryByRole("button", { name: /Boost this/i })).toBeNull();
+    expect(await screen.findByText("Normal posting")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Boosted" })).toBeNull();
+    // It IS boostable, and pressing the button is all it takes.
+    expect(screen.getByTestId("boost-offer-open")).toBeTruthy();
   });
 
-  it("a LIVE boost still reads as boosted, so pending did not swallow it", async () => {
+  it("a BOOSTED deal with NO booked call reads Boosted and shows the setup step", async () => {
+    // ⛳ THE NEW, REACHABLE STATE (owner 2026-08-31: *"yeah require a booked
+    // meeting to get social media accounts set up for boosted campaigns but
+    // dont make it make the boosted account pending"*). It did not exist
+    // before, because boosting implied the call.
     fetchMock.mockImplementation(async () => ({
       ok: true,
-      json: async () => preview({ boosted: true, boostPending: false }),
+      json: async () =>
+        preview({
+          boosted: true,
+          partnerCallRequired: true,
+          partnerCallBookingUrl: "https://calendar.example/book",
+        }),
+    }));
+    render(<BoostCampaignPanel campaignId="c1" />);
+
+    // Boosted, truthfully — the purchase is complete.
+    expect(await screen.findByRole("heading", { name: "Boosted" })).toBeTruthy();
+    expect(screen.queryByText("Normal posting")).toBeNull();
+    // ⛔ AND THE COPY MUST READ AS A NEXT STEP, NOT AS A STUCK PURCHASE. This
+    // is the difference the owner was pointing at; assert it on the words.
+    const call = screen.getByTestId("boost-partner-call");
+    expect(call.textContent).toMatch(/boosted and live/i);
+    expect(call.textContent).toMatch(/connects them on that call/i);
+    expect(call.textContent).not.toMatch(/pending|before boosting|waiting/i);
+    expect(screen.getByTestId("boost-partner-call-book")).toBeTruthy();
+  });
+
+  it("a BOOSTED deal with its call already booked shows no setup prompt", async () => {
+    fetchMock.mockImplementation(async () => ({
+      ok: true,
+      json: async () => preview({ boosted: true, partnerCallRequired: false }),
     }));
     render(<BoostCampaignPanel campaignId="c1" />);
 
@@ -500,6 +522,7 @@ describe("a PENDING boost never reads as Normal posting", () => {
       await screen.findByRole("heading", { name: "Boosted" }),
     ).toBeTruthy();
     expect(screen.queryByTestId("boost-offer-open")).toBeNull();
+    expect(screen.queryByTestId("boost-partner-call")).toBeNull();
   });
 });
 

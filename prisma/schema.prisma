@@ -1253,6 +1253,33 @@ model Campaign {
   // boosted campaigns set up, book a call each time to connect accounts on
   // boosted campaigns"*.
   //
+  // ⛳⛳ HALF SUPERSEDED, 2026-08-31 — AND ONLY HALF. Owner, verbatim:
+  // *"voice cursor is a boosted campaign what do you mean pending"*,
+  // *"what is pending boost ... that shoudlnt be a thing"*,
+  // *"boosted status doesnt depend on social media account connection if
+  // thats the issue"*, *"and it doesnt depend on jumping on a call"*, and the
+  // clarification that settles which half survives: *"yeah require a booked
+  // meeting to get social media accounts set up for boosted campaigns but
+  // dont make it make the boosted account pending"*.
+  //
+  //   · REVERSED — requiring the call BEFORE a campaign can BE boosted.
+  //     Pressing Boost now charges and writes `fulfilment: BOOSTED` +
+  //     `boostedAt` immediately, with no call in between. `boostCampaign`
+  //     (lib/plan/boosted-campaign-billing.ts) no longer has a
+  //     PARTNER_CALL_REQUIRED refusal, and there is no "pending boost" state.
+  //
+  //   · STANDS — *"book a call each time to connect accounts on boosted
+  //     campaigns"*. THIS COLUMN IS STILL LOAD-BEARING. It gates ACCOUNT
+  //     SETUP, not boosted STATUS: on a BOOSTED campaign the creator's own
+  //     OAuth bind is refused (`isAdminControlledConnect`,
+  //     lib/connected-account/admin-connect-policy.ts) and a partner attaches
+  //     the accounts on the call this column attests.
+  //
+  // ⇒ BOOSTED WITH NO BOOKED CALL IS NOW A NORMAL, REACHABLE STATE. It did
+  // not exist before, because boosting implied the call. Such a campaign is
+  // boosted, is billed, and reads "Boosted" everywhere — and still shows the
+  // booking prompt, as the NEXT SETUP STEP, never as "your purchase is stuck".
+  //
   // ⚠️ THIS COLUMN EXISTS BECAUSE `User.partnerCallBookedAt` ANSWERS THE WRONG
   // QUESTION. That marker is ONE booking per USER, so a creator who attested
   // once — for campaign A — satisfied the gate forever, and campaign B, boosted
@@ -1277,9 +1304,27 @@ model Campaign {
   // one of them is in scope for this gate on deploy day.
   partnerCallBookedAt DateTime?
 
-  // ⛳ THE PENDING BOOST. The creator CHOSE boosted and nothing has been
-  // charged yet — set when `boostCampaign` refuses with PARTNER_CALL_REQUIRED,
-  // cleared the moment the charge lands and `fulfilment` flips to BOOSTED.
+  // ⛳ THE PENDING BOOST — ⛔ RETIRED 2026-08-31, DATA KEPT, NEVER WRITTEN AGAIN.
+  //
+  // Owner, verbatim: *"what is pending boost ... that shoudlnt be a thing"*.
+  // A campaign is boosted or it is not. `boostCampaign` no longer refuses, so
+  // it no longer stamps this column, and NOTHING in the product reads it as a
+  // gate or as a label any more — `isPartnerRailCampaign`
+  // (lib/plan/boosted-campaigns.ts) reads `fulfilment` and nothing else.
+  //
+  // ⚠️ THE COLUMN STAYS, AND SO DOES ITS DATA, DELIBERATELY. Dropping it in
+  // the same change as the behaviour would make this unrecoverable, and the
+  // rows in it are real people's real intent. The surviving rows (e.g.
+  // "Voice Cursor", requested 2026-08-27) are LEFT AS PLAIN NORMAL CAMPAIGNS
+  // the creator can boost themselves whenever they like. ⛔ THEY ARE NOT
+  // AUTO-BOOSTED: nobody completed a purchase, so charging them now would
+  // take real money for something never confirmed. The only remaining reader
+  // is the admin partner-call queue's read-only "waiting" list
+  // (`PENDING_BOOST_CAMPAIGN_WHERE`), which reports the leftovers so staff can
+  // reach out rather than letting them vanish silently.
+  //
+  // HISTORICAL (2026-08-27 → 2026-08-31): set when `boostCampaign` refused
+  // with PARTNER_CALL_REQUIRED, cleared when the charge landed.
   //
   // ⛔ IT IS DELIBERATELY **NOT** PART OF `BOOSTED_CAMPAIGN_WHERE`
   // (lib/plan/boosted-campaigns.ts). A pending boost is an INTENT, not a live

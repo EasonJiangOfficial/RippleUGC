@@ -381,46 +381,51 @@ export const BOOSTED_CAMPAIGN_WHERE = Object.freeze({
 } as const);
 
 /**
- * ⛳ A PENDING BOOST — the creator CHOSE boosted, and NOTHING HAS BEEN CHARGED.
+ * ⛔ THE PENDING-BOOST DATABASE FRAGMENT — LEGACY ROWS ONLY, AS OF 2026-08-31.
  *
- * Owner 2026-08-27, on the create wizard refusing a boost the creator had just
- * picked: *"the red text shouldnt show up at all"*, *"it should continue as
- * boosted"*. The refusal is real — `boostCampaign` will not debit before a
- * partner has marked the call — but the creator's CHOICE is not a failure, and
- * a deal that silently reverts to NORMAL is the actual defect. So the intent is
- * recorded on `Campaign.boostRequestedAt` and every surface can say "Boosted".
+ * Owner, verbatim: *"what is pending boost"*, *"that shoudlnt be a thing"*.
+ * The pending state is RETIRED: `boostCampaign` charges immediately and
+ * `Campaign.boostRequestedAt` is never written again. See that column's schema
+ * doc for the full supersession note.
  *
- * ⛔ THIS IS NOT `BOOSTED_CAMPAIGN_WHERE`, AND IT MUST NEVER BE FOLDED INTO IT.
- * That fragment answers ONE question — "is the owner being billed $25/month for
- * this deal, and does it eat a plan-included slot?" — and the answer for a
- * pending boost is NO, because nothing was charged and no partner has set it
- * up. Counting a pending deal there gives away an included slot for free;
- * writing `fulfilment: BOOSTED` without a charge starts the monthly sweep
- * billing a rail that does not exist. Both directions are real money defects.
+ * ⛔ IT IS NOT A LABEL AND IT IS NOT A GATE. Its ONE surviving reader is the
+ * admin partner-call queue's read-only "waiting" list, which exists so the
+ * handful of rows stranded by the old flow (creators who chose boosted, were
+ * refused, and were never charged) stay VISIBLE to staff instead of vanishing.
+ * Those campaigns are plain NORMAL campaigns their creator can boost at any
+ * time. ⛔ Never auto-boost them — nobody completed that purchase.
  *
- * PURE and presentational: the only thing this predicate is allowed to change
- * is what a screen SAYS.
+ * ⛔ NEVER FOLD IT INTO `BOOSTED_CAMPAIGN_WHERE`. That fragment answers "is the
+ * owner being billed $25/month for this deal, and does it eat a plan-included
+ * slot?" and the answer here is NO. The two are DISJOINT on `fulfilment` by
+ * construction, so no query can double-count.
  */
-export function isBoostPending(campaign: {
-  readonly fulfilment?: string | null;
-  readonly boostRequestedAt?: Date | string | null;
-}): boolean {
-  return (
-    campaign.fulfilment !== CAMPAIGN_FULFILMENT.BOOSTED &&
-    campaign.boostRequestedAt != null
-  );
-}
+export const PENDING_BOOST_CAMPAIGN_WHERE = Object.freeze({
+  fulfilment: { not: CAMPAIGN_FULFILMENT.BOOSTED },
+  boostRequestedAt: { not: null },
+  archivedAt: null,
+} as const);
 
 /**
- * "Show this deal on the partner-run rail" — BOOSTED, or boost-requested.
- * The one predicate every creator-facing boosted surface reads, so the live
- * and the pending case can never drift apart visually.
+ * "Show this deal on the partner-run rail" — the ONE predicate every
+ * creator-facing boosted surface reads.
+ *
+ * ⛳⛳ IT READS `fulfilment` AND NOTHING ELSE, AND THAT IS THE WHOLE POINT
+ * (owner, 2026-08-31: *"voice cursor is a boosted campaign what do you
+ * mean pending"*, *"boosted status doesnt depend on social media account
+ * connection ... and it doesnt depend on jumping on a call"*).
+ *
+ * ⚠️ THE BUG THIS CLOSES. Until 2026-08-31 this also returned true for
+ * `boostRequestedAt != null`, so the UGC Deal page rendered
+ * "FULFILMENT: Boosted" with a BOOSTED badge for a campaign whose `fulfilment`
+ * was NORMAL — a screen asserting a fact the database contradicted. Adding a
+ * second input to this predicate is exactly how that returns. There is only
+ * one question and `fulfilment` is the only column that answers it.
  */
 export function isPartnerRailCampaign(campaign: {
   readonly fulfilment?: string | null;
-  readonly boostRequestedAt?: Date | string | null;
 }): boolean {
-  return campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED || isBoostPending(campaign);
+  return campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED;
 }
 
 /**

@@ -217,6 +217,7 @@ import {
 // unit — that module is pure, with a type-only Prisma import, so it is safe in
 // a client bundle.
 import { AUTO_EDIT_SCHEDULE_NOTICE } from "@/lib/posts/edit-gates";
+import { usePlannerServerDraft } from "@/lib/hooks/usePlannerServerDraft";
 import type {
   ReferenceVideoSnapshot,
   ReferenceVideoType,
@@ -230,6 +231,7 @@ import { isPartnerRailCampaign } from "@/lib/plan/boosted-campaigns";
 import {
   PostRailChoice,
   emptyRailNotice,
+  noAccountsSelectedNotice,
   railSwitchNotice,
 } from "@/components/posts/PostRailChoice";
 import {
@@ -2074,6 +2076,89 @@ export function NewVideoComposer({
   }, [postId, campaignId, toast]);
 
   /**
+   * ⛳ WHAT THE CREATOR TYPES SURVIVES CLOSING THE COMPOSER.
+   *
+   * Owner, 2026-08-31: *"As soon as a person enters the planning stage, once
+   * they change anything, including the post name, caption, whatever, it should
+   * be added to the post planner. It should save on there if they exit"*.
+   *
+   * ⚠️ NOTHING TYPED USED TO REACH THE SERVER UNTIL "Schedule it". `caption`
+   * and `hashtags` were component state and the ONLY write that carried them
+   * was `handleFinish`'s PATCH, six screens in. Close the composer on the
+   * caption step and the text was gone — and because the lazily-minted row is
+   * still `description: ""` / no video / no targets / NOT_STARTED, it was also
+   * a textbook empty shell: dismissable by the planner's row X and then hidden
+   * by `GET /api/posts` for good. No predicate could have saved that; there was
+   * nothing on the row to recognise.
+   *
+   * `usePlannerServerDraft` is the planner slideout's OWN debounced autosaver
+   * (lib/planner/draft-autosaver.ts) — diff-minimal, 500ms, and it flushes on
+   * unmount, which is exactly "it should save on there if they exit". Reused
+   * rather than reinvented so the composer and the slideout cannot drift.
+   *
+   * ⛔ SINGLE FLOWS ONLY. A batch has no row until `POST /api/posts/batch-plan`
+   * mints them all at submit, so there is nothing to PATCH and an autosave
+   * would have to invent one.
+   */
+  const { queueSave: queueDraftSave } = usePlannerServerDraft(postId, {
+    enabled: !batch,
+  });
+
+  /**
+   * ⚠️ THE MINT GATE IS NOT THE SAVE GATE, AND THAT IS THE WHOLE CARE HERE.
+   *
+   * Minting a row is what puts a line in someone's planner, so it may only ever
+   * happen on something a HUMAN typed. Every other value on this screen is one
+   * the app wrote for them and would litter the planner forever if it counted:
+   *
+   *   · `scheduledAt`  — defaults to now + 60 minutes (`localDatetimeIn`).
+   *   · `accountIds`   — every eligible account starts SELECTED (opt-out).
+   *   · `campaignId`   — auto-selected when the creator has exactly one.
+   *   · `hashtags`     — SEEDED from the campaign's defaults by the effect
+   *                      above, which is why the gate reads
+   *                      `hashtagsTouchedRef` (set synchronously by the input's
+   *                      own onChange) and not the value.
+   *
+   * That leaves the caption and typed hashtags, which are also the only two
+   * fields this screen owns that exist nowhere but component state. A video, a
+   * reference video and a clips hand-off all mint the row through their own
+   * paths already and all leave a column behind that says so.
+   *
+   * Once the row EXISTS the save gate opens all the way: clearing a caption you
+   * typed is itself a change, and a row that already exists cannot be littered
+   * twice.
+   */
+  const draftHasTypedContent =
+    caption.trim() !== "" || (hashtagsTouchedRef.current && hashtags.trim() !== "");
+
+  useEffect(() => {
+    if (batch) return;
+    if (!postId) {
+      // Nothing a human typed yet ⇒ no row. Opening the composer and closing it
+      // must leave the planner exactly as it was.
+      if (!draftHasTypedContent) return;
+      // Mint it and stop: `postId` is a dependency, so the save runs on the
+      // very next pass with the id in hand. Queuing here instead would race the
+      // POST — `createDraftAutosaver.send()` drops its pending body when it
+      // fires without an id.
+      void ensureDraft();
+      return;
+    }
+    queueDraftSave({
+      description: caption,
+      ...(hashtagsTouchedRef.current ? { hashtags: hashtags.trim() || null } : {}),
+    });
+  }, [
+    batch,
+    caption,
+    hashtags,
+    postId,
+    draftHasTypedContent,
+    ensureDraft,
+    queueDraftSave,
+  ]);
+
+  /**
    * Campaign chosen. Re-seeds the account selection — but ONLY on a real
    * change.
    *
@@ -3226,7 +3311,16 @@ export function NewVideoComposer({
     // pointless.
     if (accountIds.length === 0) {
       setStep("platforms");
-      preflightError("Pick at least one account.");
+      // ⛳ SAME SENTENCE AS THE SLIDE-OUT, from the same helper — and it says
+      // which rail is empty rather than asking for a pick that cannot be made.
+      // The server refuses regardless (`accountIds` is `.min(1)` in
+      // app/api/posts/route.ts's `createSchema`); this is the advice.
+      preflightError(
+        noAccountsSelectedNotice({
+          rail: listRail,
+          railEmpty: availableAccounts.length === 0,
+        }),
+      );
       return;
     }
     const gap = settingsGaps[0];

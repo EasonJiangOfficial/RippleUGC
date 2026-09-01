@@ -74,8 +74,9 @@ const REFUSAL_STATUS: Record<BoostRefusalReason, number> = {
   // PLAN_NOT_ELIGIBLE, not 402: a trial account cannot top up its way past
   // the cap, only upgrade past being trial-funded at all.
   TRIAL_BOOST_CAP: 403,
-  // Book the call — money cannot substitute for it.
-  PARTNER_CALL_REQUIRED: 403,
+  // ⛔ `PARTNER_CALL_REQUIRED: 403` WAS HERE, REMOVED 2026-08-31 with the
+  // refusal itself (owner: *"that shoudlnt be a thing"*). Boosting is never
+  // refused for a missing partner call.
 };
 
 /**
@@ -97,9 +98,8 @@ const REFUSAL_STATUS: Record<BoostRefusalReason, number> = {
  * is deliberately false — it is a 402, the client already shows the top-up
  * upsell built from `requiredCredits`/`shortfallCredits`, and selling a PLAN to
  * someone who needs CREDITS sends them to a checkout that cannot unblock them.
- * `PARTNER_CALL_REQUIRED` is false for the same shape of reason: the call is
- * what unblocks it, and no amount of money substitutes for booking it. That is
- * this route header's own 402-vs-403 distinction, carried through to the button.
+ * (`PARTNER_CALL_REQUIRED` used to be listed here too. The refusal was removed
+ * 2026-08-31 — the call no longer blocks boosting at all.)
  */
 const REFUSAL_IS_UPGRADEABLE: Record<BoostRefusalReason, boolean> = {
   NOT_FOUND: false,
@@ -110,7 +110,6 @@ const REFUSAL_IS_UPGRADEABLE: Record<BoostRefusalReason, boolean> = {
   ACCOUNT_FROZEN: false,
   BILLING_UNAVAILABLE: false,
   TRIAL_BOOST_CAP: true,
-  PARTNER_CALL_REQUIRED: false,
 };
 
 export async function GET(_req: Request, { params }: Params) {

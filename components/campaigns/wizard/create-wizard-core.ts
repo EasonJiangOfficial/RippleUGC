@@ -421,46 +421,24 @@ export function clearCreateDraft(): void {
   }
 }
 
-/**
- * ⛳ IS THIS BOOST REFUSAL ACTUALLY A **PENDING BOOST**, NOT A FAILURE?
- *
- * Owner 2026-08-27, on the create wizard's finish step, verbatim: *"the red
- * text shouldnt show up at all and the finish wihtout boosting shouldnt show
- * up"*, *"it should continue as boosted"*.
- *
- * `PARTNER_CALL_REQUIRED` is the ONE refusal that means "you chose correctly,
- * a human just has to do their part". The server has, by the time it says
- * this, already recorded the intent on `Campaign.boostRequestedAt`
- * (lib/plan/boosted-campaign-billing.ts), so the deal reads as Boosted
- * everywhere and a partner marking the call turns it into a real charge. There
- * is nothing for the creator to fix, so there is nothing to show them in red
- * and no "Finish without boosting" downgrade to offer.
- *
- * ⛔ EVERY OTHER REASON STILL FAILS LOUDLY. `INSUFFICIENT_CREDITS`,
- * `TRIAL_BOOST_CAP`, `PLAN_NOT_ELIGIBLE`, `CREDITS_HALTED`, `ACCOUNT_FROZEN`,
- * `ARCHIVED`, `BILLING_UNAVAILABLE`, `NOT_FOUND` and any transport error keep
- * the red {@link StepError} and the downgrade action — those DO need an action
- * from the creator, and suppressing them would hide a deal that is not boosted
- * and never will be. This predicate is deliberately an equality test on one
- * reason, not an allow-list that can quietly grow.
- */
-export function isBoostPendingRefusal(body: unknown): boolean {
-  return (body as { reason?: unknown })?.reason === "PARTNER_CALL_REQUIRED";
-}
+// ⛔⛔ `isBoostPendingRefusal` LIVED HERE AND WAS DELETED 2026-08-31.
+//
+// It existed to swallow the ONE refusal that meant "you chose correctly, a
+// human has to do their part" — `PARTNER_CALL_REQUIRED` — so the wizard could
+// finish as boosted instead of showing red text. That refusal no longer
+// exists: pressing Boost charges and flips `fulfilment` straight away, so a
+// successful finish IS a boosted deal and every remaining refusal is a genuine
+// failure the creator has to act on. Re-introducing a "carry on anyway" path
+// here re-introduces the pending state the owner deleted.
 
 /**
- * Finish-time boost refusal, in words. PARTNER_CALL_REQUIRED is a 403 with a
- * `reason` field and must never render as a generic "Couldn't boost".
+ * Finish-time boost refusal, in words.
  *
  * Shared by the CREATE wizard and the JOIN wizard since 2026-08-26, when a
  * joined UGC Deal became boostable (owner: *"you should be able to choose
  * normal vs boosted"*). Two copies of this string would drift immediately.
  */
 export function boostFailureMessage(body: unknown): string {
-  const reason = (body as { reason?: unknown })?.reason;
-  if (reason === "PARTNER_CALL_REQUIRED") {
-    return "Book a partner call for this UGC Deal before boosting. The partner connects the accounts on that call, and marks the call once you have spoken.";
-  }
   const error = (body as { error?: unknown })?.error;
   return typeof error === "string" && error.length > 0
     ? error

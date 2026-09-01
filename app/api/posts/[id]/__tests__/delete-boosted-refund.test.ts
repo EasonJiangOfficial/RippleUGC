@@ -384,6 +384,30 @@ describe("⛔ a row whose clips are out at an editor may not be deleted", () => 
     expect(reconcileMock).not.toHaveBeenCalled();
   });
 
+  /**
+   * ⚠️ THE REFUSAL ABOVE MUST NOT BECOME A TRAP. The composer now autosaves the
+   * caption as it is typed, so plenty of rows carry real content and no editing
+   * job at all. A creator who typed something and changed their mind still owns
+   * that row: the 409 is keyed on a LIVE `EditRequest` (paid work in flight),
+   * never on the row merely having been touched.
+   */
+  it("a row the creator only typed into still deletes", async () => {
+    prismaMock.scheduledPost.findFirst.mockImplementation(async () => ({
+      ...currentRow,
+      description: "serum routine take 3",
+      hashtags: "#skincare",
+      video: { id: "vid-1", storagePath: "users/user-1/vid-1.mp4" },
+      engagementSessions: [],
+      _count: { targets: 3, plannedEditRequests: 0 },
+      plannedEditRequests: [],
+    }));
+
+    const res = await del();
+
+    expect(res.status).toBe(200);
+    expect(prismaMock.scheduledPost.delete).toHaveBeenCalledTimes(1);
+  });
+
   it("still deletes normally once no job is live", async () => {
     prismaMock.scheduledPost.findFirst.mockImplementation(async () => ({
       ...currentRow,

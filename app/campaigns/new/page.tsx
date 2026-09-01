@@ -72,7 +72,6 @@ import {
   type PendingCampaignFields,
   type StepDraft,
   boostFailureMessage,
-  isBoostPendingRefusal,
 } from "@/components/campaigns/wizard/create-wizard-core";
 import type { FulfilmentValue } from "@/components/campaigns/wizard/FulfilmentChoice";
 
@@ -456,13 +455,13 @@ export default function CreateCampaignWizardPage() {
             method: "POST",
           });
           const body: unknown = await res.json().catch(() => null);
-          // ⛳ A PENDING BOOST IS NOT AN ERROR — CARRY ON AS BOOSTED (owner
-          // 2026-08-27: *"it should continue as boosted"*). The server has
-          // already stamped `Campaign.boostRequestedAt`, so this deal reads as
-          // Boosted from here on and a partner marking the call is what turns
-          // it into a charge. Every OTHER refusal still stops here in red with
-          // the "Finish without boosting" way out — see `isBoostPendingRefusal`.
-          if (!res.ok && !isBoostPendingRefusal(body)) {
+          // ⛳ EVERY REFUSAL IS A REAL FAILURE AGAIN (2026-08-31). There used
+          // to be a `!isBoostPendingRefusal(body)` escape here, because a
+          // missing partner call refused the boost while still recording the
+          // intent. Boosting is no longer refused for a call, so a non-ok
+          // response now means the deal genuinely is NOT boosted and the
+          // creator must see it, with the "Finish without boosting" way out.
+          if (!res.ok) {
             setFinishing(false);
             setBoostError(boostFailureMessage(body));
             return;

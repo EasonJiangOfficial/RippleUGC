@@ -45,7 +45,7 @@
  * identical to "nobody is waiting".
  */
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, CalendarCheck, PhoneCall, RefreshCw } from "lucide-react";
+import { AlertTriangle, CalendarCheck, Hourglass, PhoneCall, RefreshCw } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
@@ -58,6 +58,25 @@ interface QueueRow {
   boostedAt: string | null;
   bookedAt: string | null;
   status: "AWAITING_BOOKING" | "BOOKED";
+}
+
+/**
+ * ⛳ A BOOST REQUEST WAITING ON THE OWNER. Nothing has been charged.
+ *
+ * ⛔ KEPT IN ITS OWN STATE AND ITS OWN SECTION, never appended to `rows`.
+ * These two lists mean opposite things about money: `QueueRow` is a deal the
+ * owner is ALREADY paying a partner $25/month for, `PendingRow` is a deal
+ * nobody has paid a cent on. Merging them is how a pending deal starts looking
+ * billed — see `Campaign.boostRequestedAt`'s schema doc.
+ */
+interface PendingRow {
+  campaignId: string;
+  campaignName: string;
+  creatorId: string;
+  creatorName: string | null;
+  creatorEmail: string | null;
+  requestedAt: string | null;
+  bookedAt: string | null;
 }
 
 type StatusFilter = "ALL" | "AWAITING_BOOKING" | "BOOKED";
@@ -84,6 +103,8 @@ function formatDate(iso: string | null): string {
 
 export default function AdminPartnerCallsTab() {
   const [rows, setRows] = useState<QueueRow[]>([]);
+  const [pending, setPending] = useState<PendingRow[]>([]);
+  const [pendingTruncated, setPendingTruncated] = useState(false);
   const [awaitingBooking, setAwaitingBooking] = useState(0);
   const [booked, setBooked] = useState(0);
   const [truncated, setTruncated] = useState(false);
@@ -107,6 +128,9 @@ export default function AdminPartnerCallsTab() {
       }
       const data = await res.json();
       setRows(Array.isArray(data.queue) ? data.queue : []);
+      // ⛔ READ FROM ITS OWN KEY. Never spread into `rows`.
+      setPending(Array.isArray(data.pending) ? data.pending : []);
+      setPendingTruncated(Boolean(data.pendingTruncated));
       setAwaitingBooking(data.awaitingBooking ?? 0);
       setBooked(data.booked ?? 0);
       setTruncated(Boolean(data.truncated));
@@ -219,6 +243,103 @@ export default function AdminPartnerCallsTab() {
           </div>
         </Card>
       )}
+
+      {/* ── Waiting on you ───────────────────────────────────────────────────
+          ⛔ A SEPARATE SECTION, ABOVE THE BILLED QUEUE AND VISIBLY NOT PART OF
+          IT. Nothing in here is charged, counted against a plan entitlement, or
+          seen by the monthly sweep — `Campaign.fulfilment` is still NORMAL. It
+          is a decision the owner has not taken, and the reason it exists is
+          that one such request sat unseen for days with no surface anywhere.
+          The billed queue below starts at its own heading. */}
+      {!loading && pending.length > 0 && (
+        <section data-testid="pending-boost-section" className="space-y-2">
+          <div>
+            <h3 className="flex items-center gap-2 text-base font-semibold">
+              <Hourglass className="h-4 w-4" aria-hidden="true" />
+              Waiting on you
+              <span className="rounded-full bg-[var(--warning-fill)] px-2 py-0.5 text-xs text-[var(--warning-fill-label)]">
+                {pending.length}
+              </span>
+            </h3>
+            <p className="text-muted-foreground mt-1 text-sm">
+              Creators who chose Boosted and never completed the purchase. Nothing has been
+              charged, no partner rail is set up, and these are not in the paid list below.
+            </p>
+          </div>
+          {pending.map((r) => {
+            const waiting = daysWaiting(r.requestedAt);
+            return (
+              <Card
+                key={r.campaignId}
+                data-testid="pending-boost-row"
+                className="border-[var(--warning-fill)] p-4"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <p className="truncate font-medium">{r.campaignName}</p>
+                      <span className="rounded-full bg-[var(--warning-fill)] px-2 py-0.5 text-xs text-[var(--warning-fill-label)]">
+                        Not charged yet
+                      </span>
+                    </div>
+                    <p className="text-muted-foreground mt-1 truncate text-sm">
+                      {r.creatorName ?? "Unnamed creator"}
+                      {r.creatorEmail ? ` · ${r.creatorEmail}` : ""}
+                    </p>
+                  </div>
+                  <div className="text-muted-foreground shrink-0 text-right text-xs">
+                    <p>
+                      Requested {formatDate(r.requestedAt)}
+                      {waiting !== null && (
+                        <>
+                          {" · "}
+                          <span
+                            className={
+                              waiting >= 3 ? "font-semibold text-[var(--warning-fill)]" : ""
+                            }
+                          >
+                            {waiting}d waiting
+                          </span>
+                        </>
+                      )}
+                    </p>
+                    <p className="mt-1 flex items-center justify-end gap-1">
+                      <CalendarCheck className="h-3 w-3" aria-hidden="true" />
+                      {r.bookedAt ? `Call marked ${formatDate(r.bookedAt)}` : "No call booked"}
+                    </p>
+                  </div>
+                </div>
+                {/* ⛔ READ-ONLY, AND THERE IS DELIBERATELY NO BUTTON HERE.
+                    An admin action that charged these rows was deleted on
+                    2026-08-31 along with `activatePendingBoost` — see that
+                    tombstone in lib/plan/boosted-campaign-billing.ts. Boosting
+                    now charges when the CREATOR presses the button, so a row
+                    here is somebody who started and never finished a purchase,
+                    and taking their money from this screen would be charging
+                    for a sale that was never made. The queue REPORTS them; the
+                    creator completes it from their own boost flow. */}
+                <p className="text-muted-foreground mt-3 text-xs italic">
+                  Nothing to do here. Boosting is charged when the creator confirms it in
+                  their own boost flow, so this is a purchase they started and did not
+                  finish. Reach out if it has been sitting a while.
+                </p>
+              </Card>
+            );
+          })}
+          {pendingTruncated && (
+            <p className="text-muted-foreground p-2 text-center text-xs">
+              Showing the 200 longest-waiting requests. There are more.
+            </p>
+          )}
+        </section>
+      )}
+
+      <div>
+        <h3 className="text-base font-semibold">Paid for, not set up</h3>
+        <p className="text-muted-foreground mt-1 text-sm">
+          Boosted and billed. These need a call so their accounts can be attached.
+        </p>
+      </div>
 
       <div className="grid grid-cols-2 gap-3">
         <Card className="p-4">

@@ -204,3 +204,4 @@ e2e/.auth/
 
 # Scratch file seeded into agent worktrees during the V2 catch-up sweep.
 MY-FILES.txt
+.env*

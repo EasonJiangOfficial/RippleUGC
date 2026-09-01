@@ -170,3 +170,37 @@ export function emptyRailNotice(rail: PostRail): string {
     ? "No boosted accounts on this UGC deal yet. The Ripple team sets the partner handles up, so ask them to add one, or switch boosted posting off to use your own accounts."
     : "No accounts of your own on this UGC deal yet. Normal posting publishes through the API, so connect one, or turn boosted posting back on to use the partner's accounts.";
 }
+
+/**
+ * ⛳ NOTHING IS SELECTED AND SCHEDULE WAS PRESSED. Owner, 2026-08-31, verbatim:
+ * *"if the user is posting with Boosted, don't allow them to schedule a post
+ * unless they select the social media accounts. If they hit the schedule button
+ * without selecting any social media accounts, it should tell them to select
+ * some"*.
+ *
+ * ⚠️ THE REFUSAL ALREADY EXISTED AND IS ALREADY SERVER-SIDE — `createSchema`
+ * in app/api/posts/route.ts declares
+ * `accountIds: z.array(z.string()).min(1, "Select at least one account")`, so a
+ * zero-target post has been a 400 on BOTH rails since long before this. What
+ * was missing was not the rule, it was the ADVICE: "select at least one
+ * account" is impossible instruction on a boosted deal that holds no partner
+ * handles, because there is nothing on screen to select and only the Ripple
+ * team can add one. This is the sentence, chosen by which of those two
+ * situations the person is actually in.
+ *
+ * It reuses {@link emptyRailNotice} verbatim for the empty case rather than
+ * writing a second explanation of the same fact, so the toast and the empty
+ * list under it cannot end up telling the person two different things.
+ */
+export function noAccountsSelectedNotice({
+  rail,
+  railEmpty,
+}: {
+  /** The rail on screen, or null where the deal offers no choice. */
+  readonly rail: PostRail | null;
+  /** Are there zero accounts to pick from on that rail? */
+  readonly railEmpty: boolean;
+}): string {
+  if (railEmpty && rail) return emptyRailNotice(rail);
+  return "Select at least one account to schedule this post.";
+}

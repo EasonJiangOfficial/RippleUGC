@@ -23,7 +23,17 @@ import { BOOSTED_CAMPAIGN_WHERE } from "@/lib/plan/boosted-campaigns";
 export interface BoostedCampaignListItem {
   readonly id: string;
   readonly name: string;
+  /** Display name, falling back to the email when the creator never set one. */
   readonly ownerLabel: string;
+  /**
+   * ⛳ THE EMAIL, ALWAYS, AND SEPARATE FROM {@link ownerLabel}. Owner
+   * 2026-08-31: *"for each boosted campaigns it should list the creator who
+   * owns it"*. `ownerLabel` alone could not answer that — it collapses to the
+   * email only when a name is MISSING, so a named creator rendered as a
+   * display name with no way to reach or disambiguate them. This is the field
+   * that makes a boosted row actionable.
+   */
+  readonly ownerEmail: string;
   /**
    * `true` = boosted AND zero LIVE `AdminAccountConnection` rows — the "needs
    * attach" signal audit 2.4 asks for. `false` = at least one live
@@ -74,6 +84,7 @@ export async function GET() {
       id: c.id,
       name: c.name,
       ownerLabel: c.user.name || c.user.email,
+      ownerEmail: c.user.email,
       needsAttach:
         liveAttachedCampaignIds === null ? null : !liveAttachedCampaignIds.has(c.id),
     }));
