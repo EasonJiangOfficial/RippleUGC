@@ -151,10 +151,17 @@ export function RailTogglePlacement() {
 
   return (
     <SessionProvider
-      session={{
-        user: { id: "user-1", email: "creator@example.com" },
-        expires: "2999-01-01T00:00:00.000Z",
-      }}
+      session={
+        {
+          // `id` is NOT on NextAuth's base `Session["user"]` (`name` / `email` /
+          // `image` only) - the app augments it, and components under this
+          // harness read it. Cast to the prop's own type so the fixture matches
+          // RUNTIME rather than the un-augmented base, without inventing a
+          // second session shape for tests to drift against.
+          user: { id: "user-1", email: "creator@example.com" },
+          expires: "2999-01-01T00:00:00.000Z",
+        } as unknown as React.ComponentProps<typeof SessionProvider>["session"]
+      }
     >
       <ToastProvider>
         <main data-testid="rail-placement-harness">
