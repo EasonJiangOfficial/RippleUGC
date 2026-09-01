@@ -28,6 +28,7 @@ import { workspace as hiWorkspace } from "../hi/workspace";
 import { marketplace as hiMarketplace } from "../hi/marketplace";
 import { earnings as hiEarnings } from "../hi/earnings";
 import { jobs as hiJobs } from "../hi/jobs";
+import { landing as hiLanding } from "../hi/landing";
 import type { Namespace } from "../catalogue";
 
 const HI: Record<NamespaceName, Namespace> = {
@@ -35,6 +36,7 @@ const HI: Record<NamespaceName, Namespace> = {
   marketplace: hiMarketplace,
   earnings: hiEarnings,
   jobs: hiJobs,
+  landing: hiLanding,
 };
 
 /** Every distinct `{token}` in a string. A SET: order and repeats do not matter. */

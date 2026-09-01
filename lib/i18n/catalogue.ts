@@ -84,6 +84,15 @@ import { workspace as idWorkspace } from "./id/workspace";
 import { marketplace as idMarketplace } from "./id/marketplace";
 import { earnings as idEarnings } from "./id/earnings";
 import { jobs as idJobs } from "./id/jobs";
+/**
+ * ⚠️ THE LANDING NAMESPACE, 2026-08-31. One file per locale rather than four,
+ * because the English side is split by COMPONENT (three fragments, so three
+ * extractions could run at once) while translation parallelises by LANGUAGE.
+ */
+import { landing as hiLanding } from "./hi/landing";
+import { landing as tlLanding } from "./tl/landing";
+import { landing as urLanding } from "./ur/landing";
+import { landing as idLanding } from "./id/landing";
 
 export const TRANSLATIONS: Record<Exclude<Locale, "en">, PartialCatalogue> = {
   hi: {
@@ -91,24 +100,28 @@ export const TRANSLATIONS: Record<Exclude<Locale, "en">, PartialCatalogue> = {
     marketplace: hiMarketplace,
     earnings: hiEarnings,
     jobs: hiJobs,
+    landing: hiLanding,
   },
   tl: {
     workspace: tlWorkspace,
     marketplace: tlMarketplace,
     earnings: tlEarnings,
     jobs: tlJobs,
+    landing: tlLanding,
   },
   ur: {
     workspace: urWorkspace,
     marketplace: urMarketplace,
     earnings: urEarnings,
     jobs: urJobs,
+    landing: urLanding,
   },
   id: {
     workspace: idWorkspace,
     marketplace: idMarketplace,
     earnings: idEarnings,
     jobs: idJobs,
+    landing: idLanding,
   },
 };
 
@@ -163,10 +176,23 @@ export function interpolate(
   isolate = false,
 ): string {
   if (!vars) return template;
-  return template.replace(/\{(\w+)\}/g, (whole, token: string) => {
+  // ⚠️ A CURRENCY SYMBOL IMMEDIATELY BEFORE THE TOKEN IS PART OF THE VALUE.
+  //
+  // Isolating only the substituted digits was not enough, and the landing page
+  // proved it: `"${amount}"` rendered as `2,840$` for an Urdu reader. The
+  // isolate stops the paragraph reordering the INSIDE of the number, but the
+  // `$` sits OUTSIDE it, still a neutral character in an RTL paragraph, so
+  // bidi rule L1 still flushes it to the right. The symbol has to be inside
+  // the same isolated run as the figure it belongs to.
+  //
+  // Captured from the TEMPLATE rather than sniffed from the value, so a
+  // catalogue that writes `"${price}/mo"` needs no change and no call site has
+  // to pre-format money. LTR is byte-identical either way: `isolate` is false
+  // and the symbol is simply concatenated back where it already was.
+  return template.replace(/([$€£¥₹₨])?\{(\w+)\}/g, (whole, currency: string | undefined, token: string) => {
     if (!(token in vars)) return whole;
-    const value = String(vars[token]);
-    return isolate ? `${FSI}${value}${PDI}` : value;
+    const body = `${currency ?? ""}${String(vars[token])}`;
+    return isolate ? `${FSI}${body}${PDI}` : body;
   });
 }
 

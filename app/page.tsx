@@ -1,11 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import {
-  TRIAL_FREE_POSTS,
-  TRIAL_LIMIT_SENTENCE,
-  TRIAL_SHORT_LABEL,
-} from "@/app/trial-copy";
+import { TRIAL_FREE_POSTS } from "@/app/trial-copy";
 import dynamic from "next/dynamic";
 
 // Draggable 3D brain (react-three-fiber) — client-only, no SSR. Powers the
@@ -51,9 +47,19 @@ import {
 } from "lucide-react";
 import { useInView } from "framer-motion";
 import { Toggle } from "@/components/ui/Toggle";
-import { PRICING, EARNINGS_ASSUMPTIONS, computePlanEarnings, vidsForPrice, formatPrice, ANNUAL_DISCOUNT_PERCENT_MAX, PLAN_LANDING_INCLUDED, PLAN_LANDING_NOT_INCLUDED_LITE, PLAN_CARD_TAGLINES, PLAN_RAILS_SUMMARY } from "@/lib/pricing-display";
+import { PRICING, EARNINGS_ASSUMPTIONS, computePlanEarnings, vidsForPrice, formatPrice, ANNUAL_DISCOUNT_PERCENT_MAX } from "@/lib/pricing-display";
+// The plan prose moved into the `landing` namespace (the `plan.*` / `trial.*`
+// fragment). These helpers read it through the SAME `t`, so there is still one
+// shared source per tier and no per-card literal can come back.
+import { planTagline, planIncluded, planNotIncludedLite, TRIAL_VARS } from "@/lib/i18n/en/landing/pricing";
 import { EarningsFlow } from "@/components/pricing/EarningsFlow";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
+import {
+  EditorDirection,
+  EditorLocaleProvider,
+  useEditorT,
+} from "@/lib/i18n/useEditorLocale";
+import { LanguagePopover } from "@/components/i18n/LanguagePopover";
 
 /* ─── Animation helpers ─────────────────────────────────────────── */
 const fadeUp = {
@@ -477,7 +483,7 @@ function HeroIconField() {
   return (
     <div
       ref={fieldRef}
-      className="absolute top-0 left-0 right-0 pointer-events-none overflow-hidden"
+      className="absolute top-0 inset-x-0 pointer-events-none overflow-hidden"
       style={{
         height: "100vh",
         zIndex: 0,
@@ -558,7 +564,7 @@ function HeroImage({ mouseX, mouseY, src, placeholder }: {
       >
         {/* Reflection/glow under the image */}
         <div
-          className="absolute -bottom-8 left-[10%] right-[10%] h-32 rounded-full blur-3xl opacity-20"
+          className="absolute -bottom-8 inset-x-[10%] h-32 rounded-full blur-3xl opacity-20"
           style={{ background: "linear-gradient(90deg, #93c5fd, #3b82f6, #1d4ed8)" }}
         />
         {imgErr ? (
@@ -584,6 +590,7 @@ function HeroImage({ mouseX, mouseY, src, placeholder }: {
 
 /* ─── Glow-follow CTA button ──────────────────────────────────── */
 function HeroCTA() {
+  const t = useEditorT("landing");
   const btnRef = useRef<HTMLAnchorElement>(null);
   const [glowPos, setGlowPos] = useState({ x: 50, y: 50 });
 
@@ -614,8 +621,9 @@ function HeroCTA() {
           }}
         />
         <span className="relative z-10 flex items-center gap-2">
-          Start your free trial
-          <span className="inline-block transition-transform duration-200 group-hover:translate-x-1">
+          {t("hero.cta")}
+          {/* The glyph points the way the reader reads, so it turns for Urdu. */}
+          <span className="inline-block transition-transform duration-200 group-hover:translate-x-1 rtl:rotate-180">
             &rarr;
           </span>
         </span>
@@ -625,15 +633,23 @@ function HeroCTA() {
 }
 
 /* ─── Morphing hero word ─────────────────────────────────────────── */
-const MORPH_WORDS = ["Automate", "Scale", "Simplify", "Monetize"];
+// The catalogue KEYS, not the words. The words themselves live in
+// lib/i18n/en/landing/page.ts under `hero.morph1..4`.
+const MORPH_WORD_KEYS = [
+  "hero.morph1",
+  "hero.morph2",
+  "hero.morph3",
+  "hero.morph4",
+] as const;
 function MorphingWord() {
+  const t = useEditorT("landing");
   const [index, setIndex] = useState(0);
   const measureRef = useRef<HTMLSpanElement>(null);
   const [width, setWidth] = useState<number | undefined>(undefined);
 
   useEffect(() => {
     const interval = setInterval(() => {
-      setIndex((i) => (i + 1) % MORPH_WORDS.length);
+      setIndex((i) => (i + 1) % MORPH_WORD_KEYS.length);
     }, 2800);
     return () => clearInterval(interval);
   }, []);
@@ -647,23 +663,23 @@ function MorphingWord() {
 
   return (
     <span
-      className="inline-block relative font-display italic text-[1.12em] mr-[0.28em] align-baseline overflow-visible"
+      className="inline-block relative font-display italic text-[1.12em] me-[0.28em] align-baseline overflow-visible"
       style={{ width: width ? `${width}px` : "auto", transition: "width 0.35s cubic-bezier(0.25, 0.4, 0.25, 1)" }}
     >
       {/* Hidden measurer — renders current word offscreen to get its width */}
       <span ref={measureRef} className="invisible absolute whitespace-nowrap" aria-hidden="true">
-        {MORPH_WORDS[index]}
+        {t(MORPH_WORD_KEYS[index])}
       </span>
       <AnimatePresence mode="popLayout">
         <motion.span
-          key={MORPH_WORDS[index]}
+          key={MORPH_WORD_KEYS[index]}
           initial={{ opacity: 0, y: 30, filter: "blur(8px)" }}
           animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
           exit={{ opacity: 0, y: -30, filter: "blur(8px)" }}
           transition={{ duration: 0.35, ease: [0.25, 0.4, 0.25, 1] }}
-          className="absolute left-0 top-0 text-shimmer whitespace-nowrap"
+          className="absolute start-0 top-0 text-shimmer whitespace-nowrap"
         >
-          {MORPH_WORDS[index]}
+          {t(MORPH_WORD_KEYS[index])}
         </motion.span>
       </AnimatePresence>
       {/* Invisible height keeper */}
@@ -697,7 +713,11 @@ function AnimatedCounter({ value, prefix = "", suffix = "" }: { value: number; p
     return unsub;
   }, [springVal, value]);
 
-  return <span ref={ref}>{prefix}{display}{suffix}</span>;
+  // `dir="ltr"` because the content is a NUMBER with a currency prefix: an RTL
+  // paragraph would otherwise push the `$` to the far side of the figure. Only
+  // digits and symbols ever go in here; the translated unit ("hrs") is rendered
+  // as a SIBLING, outside this isolate.
+  return <span ref={ref} dir="ltr">{prefix}{display}{suffix}</span>;
 }
 
 /* ─── Magnetic button wrapper ────────────────────────────────────── */
@@ -848,7 +868,24 @@ const TIMELINE_STEPS = [
   { step: "Tracking Payment", icon: DollarSign, automated: true },
 ];
 
+/**
+ * The English `step:` literal above is the JOIN KEY into the catalogue, not the
+ * copy that renders. It stays English, byte for byte, because
+ * app/__tests__/landing-workflow-strip-coming-soon.test.ts pins both step lists
+ * verbatim to prove the retired `comingSoon` flag has not come back. Keying the
+ * arrays in place would have broken that guard and bought nothing.
+ */
+const TIMELINE_STEP_KEYS = {
+  "Finding Inspiration": "workflow.step.inspiration",
+  Filming: "workflow.step.filming",
+  Editing: "workflow.step.editing",
+  "Warming Up Account": "workflow.step.warmup",
+  Posting: "workflow.step.posting",
+  "Tracking Payment": "workflow.step.payment",
+} as const;
+
 function ScrollTimeline() {
+  const t = useEditorT("landing");
   const containerRef = useRef<HTMLDivElement>(null);
   const fillRef = useRef<HTMLDivElement>(null);
   const nodeRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -918,11 +955,14 @@ function ScrollTimeline() {
   return (
     <motion.div variants={fadeUp} ref={containerRef} className="relative hidden md:block">
       {/* Background track */}
-      <div className="absolute top-[32px] left-0 right-0 h-0.5 bg-gray-200 z-0" />
+      <div className="absolute top-[32px] inset-x-0 h-0.5 bg-gray-200 z-0" />
       {/* Animated fill */}
       <div
         ref={fillRef}
-        className="absolute top-[32px] left-0 right-0 h-0.5 z-[1] origin-left"
+        // `origin-left` has no logical form and needs none: it anchors a
+        // scroll-driven scaleX fill, which grows with SCROLL PROGRESS rather
+        // than with reading direction.
+        className="absolute top-[32px] inset-x-0 h-0.5 z-[1] origin-left"
         style={{
           background: "linear-gradient(90deg, #93c5fd, #3b82f6, #1d4ed8)",
           transform: "scaleX(0)",
@@ -945,22 +985,22 @@ function ScrollTimeline() {
                 ref={(el) => { labelRefs.current[i] = el; }}
                 style={{ opacity: 0.4, transition: "opacity 0.4s ease" }}
               >
-                <p className={`text-sm font-medium mb-1.5 ${item.automated ? "text-gray-900" : "text-gray-500"}`}>{item.step}</p>
+                <p className={`text-sm font-medium mb-1.5 ${item.automated ? "text-gray-900" : "text-gray-500"}`}>{t(TIMELINE_STEP_KEYS[item.step as keyof typeof TIMELINE_STEP_KEYS])}</p>
                 {item.automated ? (
                   <span
                     ref={(el) => { tagRefs.current[i] = el; }}
                     className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-semibold"
                     style={{ transform: "scale(0)", opacity: 0, transition: "transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.3s ease" }}
-                  ><Check className="w-3 h-3" />Automated</span>
+                  ><Check className="w-3 h-3" />{t("workflow.tagAutomated")}</span>
                 ) : (
                   <span
                     ref={(el) => { tagRefs.current[i] = el; }}
                     className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gray-100 text-gray-500 text-[10px] font-medium"
                     style={{ transform: "scale(0)", opacity: 0, transition: "transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.3s ease" }}
-                  >You</span>
+                  >{t("workflow.tagYou")}</span>
                 )}
                 {"note" in item && item.note ? (
-                  <p className="mt-1.5 text-[10px] text-gray-500">{item.note}</p>
+                  <p className="mt-1.5 text-[10px] text-gray-500">{t("workflow.postingNote")}</p>
                 ) : null}
               </div>
             </div>
@@ -1101,7 +1141,7 @@ function FeatureCarousel({ features, renderCard }: {
     return (
       <div className="grid grid-cols-1 gap-6">
         {features.map((f, i) => (
-          <div key={f.title}>{renderCard(f, i)}</div>
+          <div key={f.id}>{renderCard(f, i)}</div>
         ))}
       </div>
     );
@@ -1116,12 +1156,18 @@ function FeatureCarousel({ features, renderCard }: {
       <div className="sticky overflow-visible" style={{ top: "max(15vh, 120px)", height: cardH > 0 ? `${cardH + 32}px` : "auto" }}>
         <div
           ref={trackRef}
-          className="flex gap-[2vw] pl-[10vw] items-stretch"
+          // This track is driven by a JS `translateX()` whose maths
+          // (`plOffset`, `maxTranslate`, the spotlight at `viewW * 0.45`) is
+          // measured from the physical left edge. The lead-in padding must sit
+          // on the same side as that origin or the first card starts
+          // off-screen; flipping it means flipping the scroll maths too, which
+          // is a carousel rewrite rather than a class swap.
+          className="flex gap-[2vw] pl-[10vw] items-stretch" /* rtl-physical-ok: lead-in for a JS translateX carousel measured from the physical left */
           style={{ willChange: "transform" }}
         >
           {features.map((f, i) => (
             <div
-              key={f.title}
+              key={f.id}
               ref={(el) => { cardRefs.current[i] = el; }}
               className="shrink-0 flex"
               style={{
@@ -1206,55 +1252,71 @@ function ScrollRevealChart() {
 }
 
 /* ─── Small feature card data ───────────────────────────────────── */
+/**
+ * ⚠️ THIS IS DATA, SO AN AST SCAN OF THE JSX NEVER SAW IT. The titles, the
+ * descriptions and the image `placeholder`s are all read by a human, so they
+ * are catalogue KEYS here and resolved with `t()` at the render site.
+ *
+ * `id` replaces `title` as the identity: the carousel keys its React children
+ * on it AND its per-card mock illustration is chosen by it, and neither may
+ * depend on a string that changes with the reader's language.
+ */
 const smallFeatures = [
   {
+    id: "calendar",
     icon: LayoutGrid,
-    title: "Visual Content Calendar",
-    desc: "See your entire content schedule at a glance. Month, week, or day view. Drag and drop to reschedule.",
+    titleKey: "more.calendar.title",
+    descKey: "more.calendar.desc",
     image: "/features/content-calendar.webp",
-    placeholder: "Visual content calendar with month view showing scheduled Instagram and TikTok posts",
+    placeholderKey: "more.calendar.placeholder",
     iconBg: "bg-blue-50",
     iconColor: "text-blue-600",
   },
   {
+    id: "scraper",
     icon: Sparkles,
-    title: "Video Inspiration Scraper",
-    desc: "Scrape competitor accounts to see what's going viral. View counts, likes, engagement. Find what works.",
+    titleKey: "more.scraper.title",
+    descKey: "more.scraper.desc",
     image: "/features/inspiration-scraper.webp",
-    placeholder: "Video inspiration scraper showing competitor TikTok and Instagram videos with view counts and engagement",
+    placeholderKey: "more.scraper.placeholder",
     iconBg: "bg-amber-50",
     iconColor: "text-amber-600",
   },
   {
+    id: "library",
     icon: CloudUpload,
-    title: "Cloud Video Library",
-    desc: "Upload once, reuse forever. All your videos stored securely, ready to schedule to any account.",
+    titleKey: "more.library.title",
+    descKey: "more.library.desc",
     image: "/features/video-library.webp",
-    placeholder: "Cloud video library with uploaded UGC videos ready to schedule across social accounts",
+    placeholderKey: "more.library.placeholder",
     iconBg: "bg-emerald-50",
     iconColor: "text-emerald-600",
   },
   {
+    id: "batch",
     icon: Layers,
-    title: "Batch Upload from Google Drive",
-    desc: "Paste a Drive folder link, scan all videos, and schedule in bulk with auto-spaced times.",
+    titleKey: "more.batch.title",
+    descKey: "more.batch.desc",
     image: "/features/batch-upload.webp",
-    placeholder: "Batch upload videos from Google Drive with auto-spaced scheduling times",
+    placeholderKey: "more.batch.placeholder",
     iconBg: "bg-blue-50",
     iconColor: "text-blue-600",
   },
   {
+    id: "inspiration",
     icon: Library,
-    title: "Inspiration Library & Research Agent",
-    desc: "Save trending videos to your library and ask the AI research agent what's working: winning formats, hooks, and niches pulled from real creators.",
+    titleKey: "more.inspiration.title",
+    descKey: "more.inspiration.desc",
     image: "/features/inspiration-scraper.webp",
-    placeholder: "Inspiration library of saved trending videos with an AI research agent answering what's working",
+    placeholderKey: "more.inspiration.placeholder",
     iconBg: "bg-blue-50",
     iconColor: "text-blue-600",
   },
-];
+] as const;
 
 /* ─── Brand logos ──────────────────────────────────────────────── */
+// i18n-exempt: brand names. A logo's `alt` is the company's own name, which is
+// the same string in Hindi, Tagalog, Urdu and Indonesian.
 const brandLogos = [
   { src: "/slider/sideshift-logo.webp", alt: "SideShift" },
   { src: "/slider/turbolearn-logo.webp", alt: "Turbo AI" },
@@ -1317,7 +1379,40 @@ function FeatureImg({
 /* ════════════════════════════════════════════════════════════════════
    LANDING PAGE
    ════════════════════════════════════════════════════════════════════ */
+/**
+ * THE LANDING PAGE, IN THE READER'S LANGUAGE.
+ *
+ * Owner, 2026-08-31: *"also have it on the landing page nav bar too to
+ * translate the landing page"*. This is the SAME mechanism the editor
+ * workspace uses — one provider, one catalogue, one `useEditorT` — mounted a
+ * third time. Nothing about a second i18n system exists.
+ *
+ * ⚠️ `persist={false}` IS MANDATORY HERE, AND IT IS NOT A PREFERENCE.
+ * A visitor to the marketing site has no account, and `/api/editor/locale`
+ * sits behind the editor gate in middleware.ts: a GET would 403 and a PATCH
+ * would 403-then-ROLL-BACK, so the selector would visibly snap back to English
+ * the moment anyone used it. With the flag off, `localStorage` under
+ * `ripple.editor.locale` IS the store — the SAME key `/become-editor` writes,
+ * so somebody who picks Urdu on this page is still reading Urdu when they open
+ * the application form, and still in Urdu on their first workspace load (until
+ * the database, which then has a row, wins).
+ *
+ * `EditorDirection` puts `dir`, `lang` and the `locale-ur` Nastaliq class on
+ * `<html>` while this page is mounted, and restores them on unmount. It is the
+ * ONE direction mechanism; do not add a second.
+ */
 export default function LandingPage() {
+  return (
+    <EditorLocaleProvider persist={false}>
+      <EditorDirection>
+        <LandingPageBody />
+      </EditorDirection>
+    </EditorLocaleProvider>
+  );
+}
+
+function LandingPageBody() {
+  const t = useEditorT("landing");
   const { setTheme } = useTheme();
   // Prevent scroll-in animations from firing during initial hydration
   const [mounted, setMounted] = useState(false);
@@ -1394,17 +1489,19 @@ export default function LandingPage() {
         }`}
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
+        {/* i18n-exempt: brand name — the product's own name is its alt text. */}
         <img src="/logo-black.webp" alt="RippleUGC logo" className="h-7 w-auto" width={1353} height={341} />
 
-        <div className="hidden md:flex items-center gap-7 text-[13px] text-gray-500 absolute left-1/2 -translate-x-1/2">
+        {/* `left-1/2 -translate-x-1/2` is the centring idiom, not a side. */}
+        <div className="hidden md:flex items-center gap-7 text-control text-gray-500 absolute left-1/2 -translate-x-1/2" /* rtl-physical-ok: left-1/2 + -translate-x-1/2 is horizontal centring, direction-independent */>
           <a href="#features" className="hover:text-gray-900 transition-colors">
-            Features
+            {t("nav.features")}
           </a>
           <a href="#how-it-works" className="hover:text-gray-900 transition-colors">
-            How It Works
+            {t("nav.howItWorks")}
           </a>
           <a href="#pricing" className="hover:text-gray-900 transition-colors">
-            Pricing
+            {t("nav.pricing")}
           </a>
           {/* Marketplace disabled (owner directive 2026-07-17 — /marketplace route killed). Restore this link when the route is re-enabled.
           <Link href="/marketplace" className="hover:text-gray-900 transition-colors">
@@ -1415,21 +1512,30 @@ export default function LandingPage() {
 
         <div className="flex items-center gap-3">
           <div className="hidden md:flex items-center gap-3">
-            <Link href="/login" className="px-3 py-1.5 text-[13px] text-gray-500 hover:text-gray-900 transition-colors">
-              Sign In
+            {/* The nav is light-only and its links are 13px grey, which is the
+                named `text-control` step. The trigger takes the same skin so it
+                reads as one more nav item rather than a control bolted on. */}
+            <LanguagePopover
+              side="bottom"
+              align="end"
+              testId="landing-nav-language-select"
+              triggerClassName="text-control text-gray-500 hover:text-gray-900 hover:bg-gray-100 hover:border-gray-200 data-[state=open]:bg-gray-100 data-[state=open]:text-gray-900"
+            />
+            <Link href="/login" className="px-3 py-1.5 text-control text-gray-500 hover:text-gray-900 transition-colors">
+              {t("nav.signIn")}
             </Link>
             <Link
               href="/register"
-              className="px-4 py-1.5 text-[13px] font-semibold text-white bg-gray-900 rounded-xl hover:bg-gray-800 transition-colors"
+              className="px-4 py-1.5 text-control font-semibold text-white bg-gray-900 rounded-xl hover:bg-gray-800 transition-colors"
             >
-              Get Started
+              {t("nav.getStarted")}
             </Link>
           </div>
           <button
             type="button"
             className="md:hidden p-2 text-gray-500 hover:text-gray-900 transition-colors"
             onClick={() => setMobileNavOpen(prev => !prev)}
-            aria-label="Toggle navigation menu"
+            aria-label={t("nav.toggleMenu")}
           >
             {mobileNavOpen ? (
               <X className="w-5 h-5" />
@@ -1450,15 +1556,22 @@ export default function LandingPage() {
             className="fixed top-14 inset-x-0 z-40 bg-white/95 backdrop-blur-xl border-b border-gray-200 md:hidden"
           >
             <div className="flex flex-col px-6 py-4 gap-1">
-              <a href="#features" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Features</a>
-              <a href="#how-it-works" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">How It Works</a>
-              <a href="#pricing" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Pricing</a>
+              <a href="#features" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">{t("nav.features")}</a>
+              <a href="#how-it-works" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">{t("nav.howItWorks")}</a>
+              <a href="#pricing" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">{t("nav.pricing")}</a>
               {/* Marketplace disabled (owner directive 2026-07-17 — /marketplace route killed). Restore when re-enabled.
               <Link href="/marketplace" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Marketplace</Link>
               */}
               <div className="border-t border-gray-200 my-2" />
-              <Link href="/login" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Sign In</Link>
-              <Link href="/register" onClick={() => setMobileNavOpen(false)} className="block text-sm font-semibold text-white bg-gray-900 rounded-xl py-2.5 text-center hover:bg-gray-800 transition-colors">Get Started</Link>
+              <LanguagePopover
+                side="bottom"
+                align="start"
+                testId="landing-mobile-language-select"
+                className="-ms-2 self-start"
+                triggerClassName="text-sm text-gray-600 hover:text-gray-900 hover:bg-gray-100 hover:border-gray-200 data-[state=open]:bg-gray-100 data-[state=open]:text-gray-900"
+              />
+              <Link href="/login" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">{t("nav.signIn")}</Link>
+              <Link href="/register" onClick={() => setMobileNavOpen(false)} className="block text-sm font-semibold text-white bg-gray-900 rounded-xl py-2.5 text-center hover:bg-gray-800 transition-colors">{t("nav.getStarted")}</Link>
             </div>
           </motion.div>
         )}
@@ -1489,7 +1602,7 @@ export default function LandingPage() {
             className="inline-flex items-center gap-2 bg-gray-100 border border-gray-200 px-4 py-1.5 rounded-full text-sm text-gray-600 mb-5"
           >
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            Now posting to Instagram, TikTok, YouTube &amp; Facebook
+            {t("hero.pill")}
           </motion.div>
 
           {/* Headline — morphing accent word on desktop, static on mobile */}
@@ -1497,14 +1610,17 @@ export default function LandingPage() {
             className="text-4xl md:text-6xl font-extrabold tracking-tight max-w-4xl leading-[1.12] text-gray-900"
           >
             {mounted && isMobile ? (
-              <><span className="font-display italic text-shimmer text-[1.12em]">Automate</span>{" "}</>
+              <><span className="font-display italic text-shimmer text-[1.12em]">{t("hero.morph1")}</span>{" "}</>
             ) : (
               <MorphingWord />
             )}
-            {[" your", " UGC"].map((word, i) => (
+            {/* ONE key per visual line, split on whitespace only to drive the
+                per-word entrance. A translator reorders inside the line; they
+                are never handed a bag of single words. */}
+            {t("hero.headlineLine1").split(/\s+/).map((word, i) => (
               <motion.span
                 key={word}
-                className="inline-block mr-[0.28em]"
+                className="inline-block me-[0.28em]"
                 initial={mounted && !isMobile ? { opacity: 0, y: 40, filter: "blur(8px)" } : false}
                 animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
                 transition={{ duration: 0.5, delay: 0.15 + i * 0.08, ease: [0.25, 0.4, 0.25, 1] }}
@@ -1513,10 +1629,10 @@ export default function LandingPage() {
               </motion.span>
             ))}
             <br />
-            {["content", "workflow."].map((word, i) => (
+            {t("hero.headlineLine2").split(/\s+/).map((word, i) => (
               <motion.span
                 key={word}
-                className="inline-block mr-[0.28em]"
+                className="inline-block me-[0.28em]"
                 initial={mounted && !isMobile ? { opacity: 0, y: 40, filter: "blur(8px)" } : false}
                 animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
                 transition={{ duration: 0.5, delay: 0.39 + i * 0.08, ease: [0.25, 0.4, 0.25, 1] }}
@@ -1533,8 +1649,7 @@ export default function LandingPage() {
             transition={{ duration: 0.6, delay: 0.5 }}
             className="mt-4 text-sm md:text-base text-gray-500 max-w-2xl leading-relaxed"
           >
-            Schedule videos to Instagram, TikTok, YouTube and Facebook across all your accounts. Upload
-            once, set your time, and let RippleUGC handle the rest, even while you sleep.
+            {t("hero.subhead")}
           </motion.p>
 
           {/* CTA with glow-follow */}
@@ -1554,7 +1669,7 @@ export default function LandingPage() {
           variants={fadeIn}
           className="text-center text-micro text-gray-500 uppercase font-medium mb-8"
         >
-          Used by creators from these brands
+          {t("logos.heading")}
         </motion.p>
         <div className="overflow-hidden logo-fade">
           <div className="flex animate-scroll w-max items-center">
@@ -1584,13 +1699,13 @@ export default function LandingPage() {
         >
           <motion.div variants={fadeUp} className="text-center mb-10 md:mb-14">
             <div className="inline-flex items-center gap-2 bg-emerald-50 border border-emerald-100 px-3 py-1 rounded-full text-xs text-emerald-600 uppercase tracking-widest mb-4">
-              WORKFLOW
+              {t("workflow.eyebrow")}
             </div>
             <h2 className="text-fluid-heading font-bold text-gray-900 mb-4">
-              You create. We handle <span className="font-display italic text-shimmer text-[1.12em]">the rest.</span>
+              {t("workflow.headingLead")} <span className="font-display italic text-shimmer text-[1.12em]">{t("workflow.headingAccent")}</span>
             </h2>
             <p className="text-gray-500 text-base md:text-lg max-w-2xl mx-auto leading-relaxed">
-              RippleUGC automates every step of your content workflow except the creative part, so you can focus on what matters.
+              {t("workflow.subhead")}
             </p>
           </motion.div>
 
@@ -1599,26 +1714,29 @@ export default function LandingPage() {
             {/* Stats row */}
             <div className="grid grid-cols-3 gap-2">
               <div className="bg-white rounded-xl border border-gray-200 px-2 py-3 text-center shadow-sm">
-                <p className="text-lg font-bold text-gray-900"><AnimatedCounter value={5} /> of 6</p>
-                <p className="text-[9px] text-gray-500">automated</p>
+                <p className="text-lg font-bold text-gray-900"><AnimatedCounter value={5} /> {t("workflow.ofSix")}</p>
+                <p className="text-[9px] text-gray-500">{t("workflow.automatedShort")}</p>
               </div>
               <div className="bg-white rounded-xl border border-gray-200 px-2 py-3 text-center shadow-sm">
-                <p className="text-lg font-bold text-gray-900"><AnimatedCounter value={maxEarnings.hoursSavedPerMonth} suffix=" hrs" /></p>
-                <p className="text-[9px] text-gray-500">saved / mo</p>
+                <p className="text-lg font-bold text-gray-900"><AnimatedCounter value={maxEarnings.hoursSavedPerMonth} /> {t("workflow.hrs")}</p>
+                <p className="text-[9px] text-gray-500">{t("workflow.savedShort")}</p>
               </div>
               <div className="bg-white rounded-xl border border-emerald-200 px-2 py-3 text-center shadow-sm">
                 <p className="text-lg font-bold text-emerald-600"><AnimatedCounter value={maxEarnings.monthlyEarnings} prefix="$" suffix="+" /></p>
-                <p className="text-[9px] text-gray-500">extra / mo</p>
+                <p className="text-[9px] text-gray-500">{t("workflow.extraShort")}</p>
               </div>
             </div>
             <p className="text-[9px] text-gray-400 text-center mt-1.5 mb-6">
-              Max plan: {maxEarnings.brands} brands × {EARNINGS_ASSUMPTIONS.videosPerBrandPerDay}/day. Not including view bonuses.
+              {t("workflow.maxNote", {
+                brands: maxEarnings.brands,
+                perDay: EARNINGS_ASSUMPTIONS.videosPerBrandPerDay,
+              })}
             </p>
 
             {/* Compact vertical timeline */}
-            <div className="relative pl-8">
+            <div className="relative ps-8">
               {/* Vertical line */}
-              <div className="absolute left-[15px] top-2 bottom-2 w-0.5 bg-gray-200" />
+              <div className="absolute start-[15px] top-2 bottom-2 w-0.5 bg-gray-200" />
 
               <div className="flex flex-col gap-3">
                 {[
@@ -1632,22 +1750,26 @@ export default function LandingPage() {
                   const Icon = item.icon;
                   return (
                     <div key={item.step} className="flex items-center gap-3 relative">
-                      {/* Dot on the line */}
-                      <div className={`absolute -left-8 w-[9px] h-[9px] rounded-full border-2 ${
+                      {/* Dot on the line. The old form was `-left-8` plus an
+                          inline `translateX(11px)`; CSS has no logical
+                          translate, so the offset is folded into ONE logical
+                          inset (-32px + 11px) that lands on the rail in both
+                          directions. */}
+                      <div className={`absolute -start-[21px] w-[9px] h-[9px] rounded-full border-2 ${
                         item.automated ? "border-emerald-400 bg-emerald-100" : "border-gray-300 bg-white"
-                      }`} style={{ top: "50%", transform: "translateY(-50%) translateX(11px)" }} />
+                      }`} style={{ top: "50%", transform: "translateY(-50%)" }} />
                       <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
                         item.automated ? "bg-emerald-50 text-emerald-600" : "bg-gray-50 text-gray-400"
                       }`}>
                         <Icon className="w-4 h-4" />
                       </div>
                       <div className="flex flex-col min-w-0">
-                        <p className={`text-sm font-medium ${item.automated ? "text-gray-900" : "text-gray-400"}`}>{item.step}</p>
+                        <p className={`text-sm font-medium ${item.automated ? "text-gray-900" : "text-gray-400"}`}>{t(TIMELINE_STEP_KEYS[item.step as keyof typeof TIMELINE_STEP_KEYS])}</p>
                         {"note" in item && item.note ? (
-                          <p className="text-[10px] text-gray-500 mt-0.5">{item.note}</p>
+                          <p className="text-[10px] text-gray-500 mt-0.5">{t("workflow.postingNote")}</p>
                         ) : null}
                       </div>
-                      {item.automated && <Check className="w-3.5 h-3.5 text-emerald-500 ml-auto shrink-0" />}
+                      {item.automated && <Check className="w-3.5 h-3.5 text-emerald-500 ms-auto shrink-0" />}
                     </div>
                   );
                 })}
@@ -1662,20 +1784,29 @@ export default function LandingPage() {
           <motion.div variants={fadeUp} className="hidden md:block mt-14">
             <div className="flex items-center justify-center gap-3">
               <div className="bg-white rounded-2xl border border-gray-200 px-6 py-5 text-center shadow-sm hover:shadow-lg hover:-translate-y-2 transition-all duration-300 conic-border">
-                <p className="text-4xl font-bold text-gray-900"><AnimatedCounter value={5} /> of 6</p>
-                <p className="text-sm text-gray-500 mt-1">steps automated</p>
+                <p className="text-4xl font-bold text-gray-900"><AnimatedCounter value={5} /> {t("workflow.ofSix")}</p>
+                <p className="text-sm text-gray-500 mt-1">{t("workflow.stepsAutomated")}</p>
               </div>
               <div className="bg-white rounded-2xl border border-gray-200 px-6 py-5 text-center shadow-sm hover:shadow-lg hover:-translate-y-2 transition-all duration-300 conic-border">
-                <p className="text-4xl font-bold text-gray-900"><AnimatedCounter value={maxEarnings.hoursSavedPerMonth} suffix=" hrs" /></p>
-                <p className="text-sm text-gray-500 mt-1">saved per month</p>
+                <p className="text-4xl font-bold text-gray-900"><AnimatedCounter value={maxEarnings.hoursSavedPerMonth} /> {t("workflow.hrs")}</p>
+                <p className="text-sm text-gray-500 mt-1">{t("workflow.savedPerMonth")}</p>
               </div>
               <div className="bg-white rounded-2xl border border-emerald-200 px-6 py-5 text-center shadow-sm hover:shadow-lg hover:-translate-y-2 transition-all duration-300 conic-border">
                 <p className="text-4xl font-bold text-emerald-600"><AnimatedCounter value={maxEarnings.monthlyEarnings} prefix="$" suffix="+" /></p>
-                <p className="text-sm text-gray-500 mt-1">extra earning potential/mo</p>
+                <p className="text-sm text-gray-500 mt-1">{t("workflow.extraEarning")}</p>
               </div>
             </div>
+            {/* ONE key with six tokens, not six fragments: the sentence is
+                broken only by numbers, so a translator gets the whole thing. */}
             <p className="text-center text-xs text-gray-400 mt-4 max-w-lg mx-auto">
-              Max earnings: {maxEarnings.brands} brands × {EARNINGS_ASSUMPTIONS.videosPerBrandPerDay} videos/day = {maxEarnings.videosPerDay}/day. Automating upload &amp; posting saves ~{EARNINGS_ASSUMPTIONS.minutesSavedPerVideo} min/video. Reinvested into filming, that&apos;s ~{maxEarnings.extraVideosPerMonth.toLocaleString()} more videos/mo at ${EARNINGS_ASSUMPTIONS.payPerVideo} each. Not including view bonuses.
+              {t("workflow.maxEarningsNote", {
+                brands: maxEarnings.brands,
+                perBrandPerDay: EARNINGS_ASSUMPTIONS.videosPerBrandPerDay,
+                perDay: maxEarnings.videosPerDay,
+                minutes: EARNINGS_ASSUMPTIONS.minutesSavedPerVideo,
+                extraVideos: maxEarnings.extraVideosPerMonth.toLocaleString(),
+                pay: EARNINGS_ASSUMPTIONS.payPerVideo,
+              })}
             </p>
           </motion.div>
         </motion.div>
@@ -1696,38 +1827,35 @@ export default function LandingPage() {
         >
           <motion.div variants={fadeUp}>
             <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-100 px-3 py-1 rounded-full text-xs text-blue-600 uppercase tracking-widest mb-4">
-              SCHEDULING
+              {t("scheduling.eyebrow")}
             </div>
             <h2 className="text-fluid-heading font-bold text-gray-900 mb-6">
-              Schedule once, publish <span className="font-display italic text-shimmer text-[1.12em]">everywhere</span>
+              {t("scheduling.headingLead")} <span className="font-display italic text-shimmer text-[1.12em]">{t("scheduling.headingAccent")}</span>
             </h2>
             <p className="text-gray-500 text-sm md:text-base leading-relaxed mb-8">
-              Connect all your Instagram, TikTok, YouTube and Facebook accounts. Pick your video, write your caption,
-              choose the time, and RippleUGC posts it automatically across every account you select. Drag
-              and drop in the calendar to reschedule instantly. Posts publish through the platforms&apos;
-              official APIs, so auto-posting <span className="font-medium text-gray-700">never affects your view count or reach</span>.
+              {t("scheduling.body")} <span className="font-medium text-gray-700">{t("scheduling.bodyEmphasis")}</span>.
             </p>
             <ul className="space-y-3">
-              {[
-                "Auto-posting never affects your view count or reach",
-                "Post to multiple accounts simultaneously",
-                "Visual calendar with month, week, and day views",
-                "Drag and drop to reschedule posts",
-                "Automatic retry on temporary failures",
-              ].map((b) => (
-                <li key={b} className="flex items-start gap-3 text-gray-600">
+              {([
+                "scheduling.bullet1",
+                "scheduling.bullet2",
+                "scheduling.bullet3",
+                "scheduling.bullet4",
+                "scheduling.bullet5",
+              ] as const).map((k) => (
+                <li key={k} className="flex items-start gap-3 text-gray-600">
                   <Check className="w-5 h-5 text-blue-600 mt-0.5 shrink-0" />
-                  {b}
+                  {t(k)}
                 </li>
               ))}
             </ul>
           </motion.div>
           <motion.div variants={fadeUp} className="relative hidden md:block h-[580px]">
             {/* Card 1 (back-left): Caption + Script + Hashtags */}
-            <ParallaxLayer speed={-0.04} className="absolute left-0 top-0 w-[65%] z-0">
+            <ParallaxLayer speed={-0.04} className="absolute start-0 top-0 w-[65%] z-0">
             <div className="bg-white rounded-2xl shadow-xl shadow-gray-200/60 border border-gray-200 p-6 hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300 conic-border">
               <div className="flex items-center justify-between mb-5">
-                <h3 className="text-base font-semibold text-gray-900">New Post</h3>
+                <h3 className="text-base font-semibold text-gray-900">{t("scheduling.mock.newPost")}</h3>
                 <div className="w-6 h-6 rounded-full bg-gray-100 flex items-center justify-center">
                   <X className="w-3.5 h-3.5 text-gray-400" />
                 </div>
@@ -1736,44 +1864,46 @@ export default function LandingPage() {
               {/* Caption */}
               <div className="mb-4">
                 <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-medium text-gray-500">Caption</label>
+                  <label className="text-xs font-medium text-gray-500">{t("scheduling.mock.caption")}</label>
                   <span className="text-[10px] text-gray-400">0 / 5000</span>
                 </div>
-                <p className="text-[10px] text-gray-400 mb-1.5">This will be posted as the caption on Instagram, TikTok, YouTube & Facebook</p>
+                <p className="text-[10px] text-gray-400 mb-1.5">{t("scheduling.mock.captionHint")}</p>
                 <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
-                  <p className="text-xs text-gray-400">Write an engaging caption...</p>
+                  <p className="text-xs text-gray-400">{t("scheduling.mock.captionPlaceholder")}</p>
                 </div>
               </div>
 
               {/* Script */}
               <div className="mb-4">
                 <label className="text-xs font-medium text-gray-500 flex items-center gap-1.5 mb-1.5">
-                  <MessageSquare className="w-3 h-3" /> Script
+                  <MessageSquare className="w-3 h-3" /> {t("scheduling.mock.script")}
                 </label>
-                <p className="text-[10px] text-gray-400 mb-1.5">Personal notes only, not included when posting</p>
+                <p className="text-[10px] text-gray-400 mb-1.5">{t("scheduling.mock.scriptHint")}</p>
                 <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
-                  <p className="text-xs text-gray-400">Your talking points, script notes...</p>
+                  <p className="text-xs text-gray-400">{t("scheduling.mock.scriptPlaceholder")}</p>
                 </div>
               </div>
 
               {/* Hashtags */}
               <div className="mb-4">
                 <label className="text-xs font-medium text-gray-500 flex items-center gap-1.5 mb-1.5">
-                  # Hashtags
+                  {t("scheduling.mock.hashtags")}
                 </label>
                 <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
-                  <p className="text-xs text-gray-700">#studying #college #essays #midterms #student</p>
+                  {/* i18n-exempt: hashtag strings are posted verbatim. */}
+                  <p className="text-xs text-gray-700" dir="ltr">#studying #college #essays #midterms #student</p>
                 </div>
-                <p className="text-[10px] text-gray-400 mt-1">Appended to description at posting time</p>
+                <p className="text-[10px] text-gray-400 mt-1">{t("scheduling.mock.hashtagsHint")}</p>
               </div>
 
               {/* Video (partial) */}
               <div>
                 <label className="text-xs font-medium text-gray-500 flex items-center gap-1.5 mb-1.5">
-                  <CalendarDays className="w-3 h-3" /> Video
+                  <CalendarDays className="w-3 h-3" /> {t("scheduling.mock.video")}
                 </label>
                 <div className="flex gap-1 p-0.5 bg-gray-100 rounded-lg w-fit">
-                  <span className="px-3 py-1 text-[10px] font-medium rounded-md bg-white text-blue-600 shadow-sm">File</span>
+                  <span className="px-3 py-1 text-[10px] font-medium rounded-md bg-white text-blue-600 shadow-sm">{t("scheduling.mock.file")}</span>
+                  {/* i18n-exempt: brand name (Google Drive). */}
                   <span className="px-3 py-1 text-[10px] font-medium rounded-md text-gray-400">Drive</span>
                 </div>
               </div>
@@ -1781,45 +1911,48 @@ export default function LandingPage() {
             </ParallaxLayer>
 
             {/* Card 2 (front-right): Video + Schedule + Accounts */}
-            <ParallaxLayer speed={0.03} className="absolute right-0 top-10 w-[65%] z-10">
+            <ParallaxLayer speed={0.03} className="absolute end-0 top-10 w-[65%] z-10">
             <div className="bg-white rounded-2xl shadow-2xl shadow-gray-300/50 border border-gray-200 p-5 md:p-6 hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300 conic-border">
               {/* Video upload */}
               <div className="mb-4">
                 <label className="text-xs font-medium text-gray-500 flex items-center gap-1.5 mb-1.5">
-                  <CalendarDays className="w-3 h-3" /> Video
+                  <CalendarDays className="w-3 h-3" /> {t("scheduling.mock.video")}
                 </label>
                 <div className="flex gap-1 p-0.5 bg-gray-100 rounded-lg w-fit mb-2">
-                  <span className="px-3 py-1 text-[10px] font-medium rounded-md bg-white text-blue-600 shadow-sm">File</span>
+                  <span className="px-3 py-1 text-[10px] font-medium rounded-md bg-white text-blue-600 shadow-sm">{t("scheduling.mock.file")}</span>
+                  {/* i18n-exempt: brand name (Google Drive). */}
                   <span className="px-3 py-1 text-[10px] font-medium rounded-md text-gray-400">Drive</span>
                 </div>
                 <div className="rounded-xl border-2 border-dashed border-gray-200 bg-gray-50 py-6 flex flex-col items-center gap-1">
                   <CloudUpload className="w-5 h-5 text-gray-300" />
-                  <p className="text-xs font-medium text-gray-500">Click or drag to upload</p>
-                  <p className="text-[10px] text-gray-400">MP4, MOV, WebM up to 500MB</p>
+                  <p className="text-xs font-medium text-gray-500">{t("scheduling.mock.uploadCta")}</p>
+                  <p className="text-[10px] text-gray-400">{t("scheduling.mock.uploadFormats")}</p>
                 </div>
               </div>
 
               {/* Schedule */}
               <div className="mb-4">
                 <label className="text-xs font-medium text-gray-500 flex items-center gap-1.5 mb-1.5">
-                  <Clock className="w-3 h-3" /> Schedule
+                  <Clock className="w-3 h-3" /> {t("scheduling.mock.schedule")}
                 </label>
                 <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
-                  <p className="text-xs text-gray-700">Apr 1, 2026 at 9:00 AM</p>
+                  <p className="text-xs text-gray-700">{t("scheduling.mock.scheduleValue")}</p>
                 </div>
               </div>
 
               {/* Accounts */}
               <div className="mb-4">
-                <label className="text-xs font-medium text-gray-500 mb-2 block">Accounts</label>
+                <label className="text-xs font-medium text-gray-500 mb-2 block">{t("scheduling.mock.accounts")}</label>
                 <div className="space-y-2">
                   <div className="flex items-center justify-between rounded-xl bg-blue-50 border border-blue-200 px-3 py-2.5">
                     <div className="flex items-center gap-2">
                       <div className="w-5 h-5 rounded-full bg-gray-900 flex items-center justify-center">
                         <svg className="w-3 h-3 fill-white" viewBox="0 0 448 512"><path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" /></svg>
                       </div>
-                      <div>
+                      <div dir="ltr">
+                        {/* i18n-exempt: social handle. */}
                         <p className="text-xs font-medium text-gray-900">@writingwitheason</p>
+                        {/* i18n-exempt: platform name. */}
                         <p className="text-[10px] text-gray-400">TIKTOK</p>
                       </div>
                     </div>
@@ -1832,8 +1965,10 @@ export default function LandingPage() {
                       <div className="w-5 h-5 rounded-full bg-blue-600 flex items-center justify-center">
                         <Instagram className="w-3 h-3 text-white" />
                       </div>
-                      <div>
+                      <div dir="ltr">
+                        {/* i18n-exempt: social handle. */}
                         <p className="text-xs font-medium text-gray-900">@writingwitheason</p>
+                        {/* i18n-exempt: platform name. */}
                         <p className="text-[10px] text-gray-400">INSTAGRAM</p>
                       </div>
                     </div>
@@ -1846,7 +1981,7 @@ export default function LandingPage() {
 
               {/* Submit */}
               <div className="w-full py-2.5 rounded-xl bg-gray-100 text-center">
-                <span className="text-xs font-semibold text-gray-500">Submit for Approval</span>
+                <span className="text-xs font-semibold text-gray-500">{t("scheduling.mock.submit")}</span>
               </div>
             </div>
             </ParallaxLayer>
@@ -1856,40 +1991,42 @@ export default function LandingPage() {
           <motion.div variants={fadeUp} className="md:hidden">
             <div className="bg-white rounded-2xl shadow-xl shadow-gray-200/60 border border-gray-200 p-5">
               <div className="flex items-center justify-between mb-4">
-                <h3 className="text-base font-semibold text-gray-900">New Post</h3>
+                <h3 className="text-base font-semibold text-gray-900">{t("scheduling.mock.newPost")}</h3>
                 <div className="w-6 h-6 rounded-full bg-gray-100 flex items-center justify-center">
                   <X className="w-3.5 h-3.5 text-gray-400" />
                 </div>
               </div>
               <div className="space-y-3">
                 <div>
-                  <label className="text-xs font-medium text-gray-500 mb-1 block">Caption</label>
+                  <label className="text-xs font-medium text-gray-500 mb-1 block">{t("scheduling.mock.caption")}</label>
                   <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
-                    <p className="text-xs text-gray-400">Write an engaging caption...</p>
+                    <p className="text-xs text-gray-400">{t("scheduling.mock.captionPlaceholder")}</p>
                   </div>
                 </div>
                 <div>
-                  <label className="text-xs font-medium text-gray-500 mb-1 block"># Hashtags</label>
+                  <label className="text-xs font-medium text-gray-500 mb-1 block">{t("scheduling.mock.hashtags")}</label>
                   <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
-                    <p className="text-xs text-gray-700">#studying #college #essays #midterms</p>
+                    {/* i18n-exempt: hashtag strings are posted verbatim. */}
+                    <p className="text-xs text-gray-700" dir="ltr">#studying #college #essays #midterms</p>
                   </div>
                 </div>
                 <div>
                   <label className="text-xs font-medium text-gray-500 mb-1 block flex items-center gap-1.5">
-                    <Clock className="w-3 h-3" /> Schedule
+                    <Clock className="w-3 h-3" /> {t("scheduling.mock.schedule")}
                   </label>
                   <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
-                    <p className="text-xs text-gray-700">Apr 1, 2026 at 9:00 AM</p>
+                    <p className="text-xs text-gray-700">{t("scheduling.mock.scheduleValue")}</p>
                   </div>
                 </div>
                 <div className="space-y-2">
-                  <label className="text-xs font-medium text-gray-500 block">Accounts</label>
+                  <label className="text-xs font-medium text-gray-500 block">{t("scheduling.mock.accounts")}</label>
                   <div className="flex items-center justify-between rounded-xl bg-blue-50 border border-blue-200 px-3 py-2">
                     <div className="flex items-center gap-2">
                       <div className="w-5 h-5 rounded-full bg-gray-900 flex items-center justify-center">
                         <svg className="w-3 h-3 fill-white" viewBox="0 0 448 512"><path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" /></svg>
                       </div>
-                      <span className="text-xs font-medium text-gray-900">@writingwitheason</span>
+                      {/* i18n-exempt: social handle. */}
+                      <span className="text-xs font-medium text-gray-900" dir="ltr">@writingwitheason</span>
                     </div>
                     <Check className="w-4 h-4 text-blue-500" />
                   </div>
@@ -1898,13 +2035,14 @@ export default function LandingPage() {
                       <div className="w-5 h-5 rounded-full bg-blue-600 flex items-center justify-center">
                         <Instagram className="w-3 h-3 text-white" />
                       </div>
-                      <span className="text-xs font-medium text-gray-900">@writingwitheason</span>
+                      {/* i18n-exempt: social handle. */}
+                      <span className="text-xs font-medium text-gray-900" dir="ltr">@writingwitheason</span>
                     </div>
                     <Check className="w-4 h-4 text-blue-500" />
                   </div>
                 </div>
                 <div className="w-full py-2.5 rounded-xl bg-gray-900 text-center">
-                  <span className="text-xs font-semibold text-white">Schedule Post</span>
+                  <span className="text-xs font-semibold text-white">{t("scheduling.mock.schedulePost")}</span>
                 </div>
               </div>
             </div>
@@ -1923,15 +2061,16 @@ export default function LandingPage() {
         >
           <motion.div variants={fadeUp} className="text-center mb-12">
             <div className="inline-flex items-center gap-2 bg-amber-50 border border-amber-100 px-3 py-1 rounded-full text-xs text-amber-600 uppercase tracking-widest mb-4">
-              EARNINGS
+              {t("earningsSection.eyebrow")}
             </div>
+            {/* Three fragments because the shimmer span sits MID-sentence and
+                `{token}` substitution cannot produce JSX. Splitting at the span
+                is what lets a translator move the emphasised word. */}
             <h2 className="text-fluid-heading font-bold text-gray-900 mb-6">
-              Track <span className="font-display italic text-shimmer text-[1.12em]">every</span> dollar you earn
+              {t("earningsSection.headingLead")} <span className="font-display italic text-shimmer text-[1.12em]">{t("earningsSection.headingAccent")}</span> {t("earningsSection.headingTail")}
             </h2>
             <p className="text-gray-500 text-sm md:text-base leading-relaxed max-w-2xl mx-auto">
-              See exactly how much you&apos;ve made: per video, per UGC deal, per month. RippleUGC
-              automatically calculates base pay plus view-based bonuses, so you always know what
-              you&apos;re owed.
+              {t("earningsSection.subhead")}
             </p>
           </motion.div>
           <motion.div variants={fadeUp}>
@@ -1939,29 +2078,30 @@ export default function LandingPage() {
               {/* Header */}
               <div className="flex items-center justify-between mb-5">
                 <div>
-                  <h3 className="text-lg font-bold text-gray-900">Finances</h3>
-                  <p className="text-xs text-gray-400 mt-0.5">Track your earnings across all UGC deals and videos.</p>
+                  <h3 className="text-lg font-bold text-gray-900">{t("earningsSection.mock.title")}</h3>
+                  <p className="text-xs text-gray-400 mt-0.5">{t("earningsSection.mock.subtitle")}</p>
                 </div>
                 <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-200 text-xs text-gray-500">
-                  <CloudUpload className="w-3 h-3" /> Export CSV
+                  <CloudUpload className="w-3 h-3" /> {t("earningsSection.mock.exportCsv")}
                 </div>
               </div>
 
-              {/* Stat cards */}
+              {/* Stat cards. The figures are money literals in a mock and stay
+                  as they are; only the LABELS are copy. */}
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
-                {[
-                  { label: "Total Earned", value: "$1,847.10", icon: DollarSign, color: "text-emerald-500", bg: "bg-emerald-50" },
-                  { label: "This Month", value: "$625.10", icon: BarChart3, color: "text-blue-500", bg: "bg-blue-50" },
-                  { label: "Avg per Video", value: "$39.30", icon: DollarSign, color: "text-amber-500", bg: "bg-amber-50" },
-                  { label: "Total Videos", value: "47", icon: CalendarDays, color: "text-blue-500", bg: "bg-blue-50" },
-                ].map((s) => (
-                  <div key={s.label} className="rounded-xl border border-gray-100 bg-gray-50/50 p-3 flex items-center gap-3">
+                {([
+                  { labelKey: "earningsSection.mock.totalEarned", value: "$1,847.10", icon: DollarSign, color: "text-emerald-500", bg: "bg-emerald-50" },
+                  { labelKey: "earningsSection.mock.thisMonth", value: "$625.10", icon: BarChart3, color: "text-blue-500", bg: "bg-blue-50" },
+                  { labelKey: "earningsSection.mock.avgPerVideo", value: "$39.30", icon: DollarSign, color: "text-amber-500", bg: "bg-amber-50" },
+                  { labelKey: "earningsSection.mock.totalVideos", value: "47", icon: CalendarDays, color: "text-blue-500", bg: "bg-blue-50" },
+                ] as const).map((s) => (
+                  <div key={s.labelKey} className="rounded-xl border border-gray-100 bg-gray-50/50 p-3 flex items-center gap-3">
                     <div className={`w-8 h-8 rounded-lg ${s.bg} flex items-center justify-center`}>
                       <s.icon className={`w-4 h-4 ${s.color}`} />
                     </div>
                     <div>
-                      <p className="text-[10px] text-gray-400">{s.label}</p>
-                      <p className="text-sm font-bold text-gray-900">{s.value}</p>
+                      <p className="text-[10px] text-gray-400">{t(s.labelKey)}</p>
+                      <p className="text-sm font-bold text-gray-900" dir="ltr">{s.value}</p>
                     </div>
                   </div>
                 ))}
@@ -1972,21 +2112,22 @@ export default function LandingPage() {
                 <div className="flex items-center justify-between mb-4">
                   <div className="flex items-center gap-2">
                     <BarChart3 className="w-4 h-4 text-gray-400" />
-                    <span className="text-sm font-semibold text-gray-700">Earnings Over Time</span>
+                    <span className="text-sm font-semibold text-gray-700">{t("earningsSection.mock.chartTitle")}</span>
                   </div>
                   <div className="flex gap-0.5 p-0.5 bg-gray-100 rounded-lg">
-                    <span className="px-2.5 py-1 text-[10px] font-medium rounded-md text-gray-400">Week</span>
-                    <span className="px-2.5 py-1 text-[10px] font-medium rounded-md bg-white text-blue-600 shadow-sm">Month</span>
-                    <span className="px-2.5 py-1 text-[10px] font-medium rounded-md text-gray-400">Year</span>
+                    <span className="px-2.5 py-1 text-[10px] font-medium rounded-md text-gray-400">{t("earningsSection.mock.week")}</span>
+                    <span className="px-2.5 py-1 text-[10px] font-medium rounded-md bg-white text-blue-600 shadow-sm">{t("earningsSection.mock.month")}</span>
+                    <span className="px-2.5 py-1 text-[10px] font-medium rounded-md text-gray-400">{t("earningsSection.mock.year")}</span>
                   </div>
                 </div>
                 {/* SVG chart lines */}
                 <div className="relative h-40 md:h-48">
                   {/* Grid lines */}
                   <div className="absolute inset-0 flex flex-col justify-between">
+                    {/* Currency + digits: punctuation, not copy. */}
                     {["$800", "$600", "$400", "$200", "$0"].map((label) => (
                       <div key={label} className="flex items-center gap-2">
-                        <span className="text-[9px] text-gray-400 w-7 text-right shrink-0">{label}</span>
+                        <span className="text-[9px] text-gray-400 w-7 text-right shrink-0" dir="ltr" /* rtl-physical-ok: y-axis tick labels are right-aligned against the plot area, which the ScrollRevealChart SVG draws left-to-right in both locales */>{label}</span>
                         <div className="flex-1 border-t border-dashed border-gray-200" />
                       </div>
                     ))}
@@ -1994,9 +2135,17 @@ export default function LandingPage() {
                   {/* Chart lines - scroll-reveal from left to right */}
                   <ScrollRevealChart />
                   {/* X-axis labels */}
-                  <div className="absolute bottom-0 left-9 right-0 flex justify-between">
-                    {["Oct", "Nov", "Dec", "Jan", "Feb", "Mar", "Apr"].map((m) => (
-                      <span key={m} className="text-[9px] text-gray-400">{m}</span>
+                  <div className="absolute bottom-0 left-9 right-0 flex justify-between" /* rtl-physical-ok: x-axis label row, inset past the y-axis gutter of an SVG plot the chart always draws left-to-right */>
+                    {([
+                      "earningsSection.mock.monthOct",
+                      "earningsSection.mock.monthNov",
+                      "earningsSection.mock.monthDec",
+                      "earningsSection.mock.monthJan",
+                      "earningsSection.mock.monthFeb",
+                      "earningsSection.mock.monthMar",
+                      "earningsSection.mock.monthApr",
+                    ] as const).map((m) => (
+                      <span key={m} className="text-[9px] text-gray-400">{t(m)}</span>
                     ))}
                   </div>
                 </div>
@@ -2004,25 +2153,25 @@ export default function LandingPage() {
                 <div className="flex items-center gap-5 mt-3">
                   <div className="flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-blue-500" />
-                    <span className="text-[10px] text-gray-500">Base Pay</span>
+                    <span className="text-[10px] text-gray-500">{t("earningsSection.mock.basePay")}</span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-amber-500" />
-                    <span className="text-[10px] text-gray-500">View Bonus</span>
+                    <span className="text-[10px] text-gray-500">{t("earningsSection.mock.viewBonus")}</span>
                   </div>
                 </div>
               </div>
             </div>
           </motion.div>
           <motion.div variants={fadeUp} className="flex flex-wrap justify-center gap-x-8 gap-y-3 mt-10">
-            {[
-              "Base pay + view bonus tracking per video",
-              "Filter by UGC deal, time period, or platform",
-              "Export your earnings to CSV anytime",
-            ].map((b) => (
-              <div key={b} className="flex items-center gap-2 text-gray-600">
+            {([
+              "earningsSection.bullet1",
+              "earningsSection.bullet2",
+              "earningsSection.bullet3",
+            ] as const).map((k) => (
+              <div key={k} className="flex items-center gap-2 text-gray-600">
                 <Check className="w-5 h-5 text-blue-600 shrink-0" />
-                <span className="text-sm">{b}</span>
+                <span className="text-sm">{t(k)}</span>
               </div>
             ))}
           </motion.div>
@@ -2040,25 +2189,23 @@ export default function LandingPage() {
         >
           <motion.div variants={fadeUp}>
             <div className="inline-flex items-center gap-2 bg-emerald-50 border border-emerald-100 px-3 py-1 rounded-full text-xs text-emerald-600 uppercase tracking-widest mb-4">
-              DASHBOARD
+              {t("dashboard.eyebrow")}
             </div>
             <h2 className="text-fluid-heading font-bold text-gray-900 mb-6">
-              Your <span className="font-display italic text-shimmer text-[1.12em]">command center</span><br />at a glance
+              {t("dashboard.headingLead")} <span className="font-display italic text-shimmer text-[1.12em]">{t("dashboard.headingAccent")}</span><br />{t("dashboard.headingTail")}
             </h2>
             <p className="text-gray-500 text-sm md:text-base leading-relaxed mb-8">
-              See exactly how many posts are scheduled, how many went live today, and flag any failures,
-              all from one dashboard. Real-time stats, recent activity, and actionable insights
-              without digging through menus.
+              {t("dashboard.subhead")}
             </p>
             <ul className="space-y-3">
-              {[
-                "Scheduled, published, and failed post counts",
-                "Recent post activity with live status",
-                "Instant failure alerts so nothing slips through",
-              ].map((b) => (
-                <li key={b} className="flex items-start gap-3 text-gray-600">
+              {([
+                "dashboard.bullet1",
+                "dashboard.bullet2",
+                "dashboard.bullet3",
+              ] as const).map((k) => (
+                <li key={k} className="flex items-start gap-3 text-gray-600">
                   <Check className="w-5 h-5 text-blue-600 mt-0.5 shrink-0" />
-                  {b}
+                  {t(k)}
                 </li>
               ))}
             </ul>
@@ -2066,21 +2213,21 @@ export default function LandingPage() {
           <motion.div variants={fadeUp}>
             <div className="bg-white rounded-2xl shadow-xl shadow-gray-200/60 border border-gray-200 p-4 md:p-5 hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300 conic-border">
               <div className="grid grid-cols-3 gap-2.5">
-                {[
-                  { label: "Total Posted", value: "847", icon: CheckCircle2, color: "text-emerald-500", bg: "bg-emerald-50" },
-                  { label: "Scheduled", value: "12", icon: CalendarDays, color: "text-blue-500", bg: "bg-blue-50" },
-                  { label: "Total Views", value: "2,483,219", icon: Eye, color: "text-blue-500", bg: "bg-blue-50" },
-                  { label: "Earnings", value: "$18,725", icon: DollarSign, color: "text-amber-500", bg: "bg-amber-50" },
-                  { label: "This Week", value: "23", icon: BarChart3, color: "text-blue-500", bg: "bg-blue-50" },
-                  { label: "Failed", value: "1", icon: AlertCircle, color: "text-red-400", bg: "bg-red-50" },
-                ].map((s) => (
-                  <div key={s.label} className="rounded-xl border border-gray-100 bg-gray-50/50 p-3 flex items-center gap-2.5">
+                {([
+                  { labelKey: "dashboard.mock.totalPosted", value: "847", icon: CheckCircle2, color: "text-emerald-500", bg: "bg-emerald-50" },
+                  { labelKey: "dashboard.mock.scheduled", value: "12", icon: CalendarDays, color: "text-blue-500", bg: "bg-blue-50" },
+                  { labelKey: "dashboard.mock.totalViews", value: "2,483,219", icon: Eye, color: "text-blue-500", bg: "bg-blue-50" },
+                  { labelKey: "dashboard.mock.earnings", value: "$18,725", icon: DollarSign, color: "text-amber-500", bg: "bg-amber-50" },
+                  { labelKey: "dashboard.mock.thisWeek", value: "23", icon: BarChart3, color: "text-blue-500", bg: "bg-blue-50" },
+                  { labelKey: "dashboard.mock.failed", value: "1", icon: AlertCircle, color: "text-red-400", bg: "bg-red-50" },
+                ] as const).map((s) => (
+                  <div key={s.labelKey} className="rounded-xl border border-gray-100 bg-gray-50/50 p-3 flex items-center gap-2.5">
                     <div className={`w-7 h-7 rounded-lg ${s.bg} flex items-center justify-center shrink-0`}>
                       <s.icon className={`w-3.5 h-3.5 ${s.color}`} />
                     </div>
                     <div className="min-w-0">
-                      <p className="text-[9px] text-gray-400 truncate">{s.label}</p>
-                      <p className="text-sm font-bold text-gray-900 tabular-nums">{s.value}</p>
+                      <p className="text-[9px] text-gray-400 truncate">{t(s.labelKey)}</p>
+                      <p className="text-sm font-bold text-gray-900 tabular-nums" dir="ltr">{s.value}</p>
                     </div>
                   </div>
                 ))}
@@ -2109,18 +2256,20 @@ export default function LandingPage() {
                     <HardDrive className="w-5 h-5 text-blue-600" />
                   </div>
                   <div>
+                    {/* i18n-exempt: brand name (Google Drive). */}
                     <p className="text-sm font-semibold text-gray-900">Google Drive</p>
-                    <p className="text-xs text-gray-500">Connected</p>
+                    <p className="text-xs text-gray-500">{t("drive.mock.connected")}</p>
                   </div>
-                  <div className="ml-auto w-2 h-2 rounded-full bg-emerald-400" />
+                  <div className="ms-auto w-2 h-2 rounded-full bg-emerald-400" />
                 </div>
                 <div className="space-y-3">
+                  {/* i18n-exempt: file names are file names in every language. */}
                   {["Morning_Routine.mp4", "GRWM_Date_Night.mp4", "Product_Review.mp4"].map((name, i) => (
                     <div key={name} className="flex items-center gap-3 p-3 rounded-xl bg-gray-50 border border-gray-100">
                       <div className="w-8 h-8 rounded-lg bg-blue-100 flex items-center justify-center text-xs font-bold text-blue-600">{i + 1}</div>
                       <div className="flex-1 min-w-0">
-                        <p className="text-xs font-medium text-gray-900 truncate">{name}</p>
-                        <p className="text-[10px] text-gray-500">{["9:00 AM", "12:00 PM", "6:00 PM"][i]} · Auto-scheduled</p>
+                        <p className="text-xs font-medium text-gray-900 truncate" dir="ltr">{name}</p>
+                        <p className="text-[10px] text-gray-500">{t("drive.mock.slot", { time: ["9:00 AM", "12:00 PM", "6:00 PM"][i] })}</p>
                       </div>
                       <Check className="w-4 h-4 text-emerald-500" />
                     </div>
@@ -2132,27 +2281,25 @@ export default function LandingPage() {
           </motion.div>
           <motion.div variants={fadeUp} className="order-1 lg:order-2">
             <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-100 px-3 py-1 rounded-full text-xs text-blue-600 uppercase tracking-widest mb-4">
-              AUTO-SCHEDULE
+              {t("drive.eyebrow")}
             </div>
             <h2 className="text-fluid-heading font-bold text-gray-900 mb-6">
-              <span className="block whitespace-nowrap">Drop videos in Drive,</span>
-              <span className="block whitespace-nowrap">we handle <span className="font-display italic text-shimmer text-[1.12em]">the&nbsp;rest</span></span>
+              <span className="block whitespace-nowrap">{t("drive.headingLine1")}</span>
+              <span className="block whitespace-nowrap">{t("drive.headingLine2Lead")} <span className="font-display italic text-shimmer text-[1.12em]">{t("drive.headingLine2Accent")}</span></span>
             </h2>
             <p className="text-gray-500 text-sm md:text-base leading-relaxed mb-8">
-              Connect a Google Drive folder to any UGC deal. Every time you add a new video,
-              RippleUGC automatically detects it, uploads it, and schedules it across your accounts,
-              with smart time spacing based on your daily posting target.
+              {t("drive.subhead")}
             </p>
             <ul className="space-y-3">
-              {[
-                "Auto-detects new videos every 2 minutes",
-                "Smart scheduling based on your daily post target",
-                "Uses filename as caption + UGC deal default hashtags",
-                "Supports personal and shared Google Drive folders",
-              ].map((b) => (
-                <li key={b} className="flex items-start gap-3 text-gray-600">
+              {([
+                "drive.bullet1",
+                "drive.bullet2",
+                "drive.bullet3",
+                "drive.bullet4",
+              ] as const).map((k) => (
+                <li key={k} className="flex items-start gap-3 text-gray-600">
                   <Check className="w-5 h-5 text-blue-600 mt-0.5 shrink-0" />
-                  {b}
+                  {t(k)}
                 </li>
               ))}
             </ul>
@@ -2173,13 +2320,13 @@ export default function LandingPage() {
         >
           <motion.div variants={fadeUp} className="text-center mb-16">
             <div className="inline-flex items-center gap-2 bg-gray-100 border border-gray-200 px-3 py-1 rounded-full text-xs text-gray-600 uppercase tracking-widest mb-3">
-              AND MORE
+              {t("more.eyebrow")}
             </div>
             <h2 className="text-fluid-heading font-bold text-gray-900 max-w-3xl mx-auto">
-              Everything <span className="font-display italic text-shimmer text-[1.12em]">else</span> you need
+              {t("more.headingLead")} <span className="font-display italic text-shimmer text-[1.12em]">{t("more.headingAccent")}</span> {t("more.headingTail")}
             </h2>
             <p className="mt-3 text-sm md:text-base text-gray-500 max-w-2xl mx-auto">
-              Powerful tools that round out your content workflow.
+              {t("more.subhead")}
             </p>
           </motion.div>
 
@@ -2193,20 +2340,27 @@ export default function LandingPage() {
                   <div className={`w-10 h-10 rounded-lg ${f.iconBg} flex items-center justify-center mb-4`}>
                     <f.icon className={`w-5 h-5 ${f.iconColor}`} />
                   </div>
-                  <h3 className="text-base font-semibold text-gray-900 mb-2">{f.title}</h3>
-                  <p className="text-gray-500 text-sm leading-relaxed">{f.desc}</p>
+                  <h3 className="text-base font-semibold text-gray-900 mb-2">{t(f.titleKey)}</h3>
+                  <p className="text-gray-500 text-sm leading-relaxed">{t(f.descKey)}</p>
                 </div>
                 <div className="flex-1 px-4 pb-4">
-                  {f.title === "Visual Content Calendar" && (
+                  {/* Each mock illustration is picked by the card's stable `id`,
+                      never by its title. The title is now translated, so a
+                      `f.title === "Video Inspiration Scraper"` comparison would
+                      silently stop matching in Hindi/Urdu/Tagalog/Indonesian and
+                      every mock would vanish. That was a real latent bug, not a
+                      cosmetic rename. */}
+                  {f.id === "calendar" && (
                     <div className="rounded-xl border border-gray-100 bg-gray-50 p-3 text-[10px]">
                       <div className="flex items-center justify-between mb-2">
-                        <span className="font-semibold text-gray-700">April 2026</span>
+                        <span className="font-semibold text-gray-700">{t("more.calendar.monthLabel")}</span>
                         <div className="flex gap-1">
-                          <span className="px-1.5 py-0.5 rounded bg-white text-gray-400 border border-gray-200">Week</span>
-                          <span className="px-1.5 py-0.5 rounded bg-blue-600 text-white">Month</span>
+                          <span className="px-1.5 py-0.5 rounded bg-white text-gray-400 border border-gray-200">{t("more.calendar.week")}</span>
+                          <span className="px-1.5 py-0.5 rounded bg-blue-600 text-white">{t("more.calendar.month")}</span>
                         </div>
                       </div>
                       <div className="grid grid-cols-7 gap-px bg-gray-200 rounded overflow-hidden">
+                        {/* i18n-exempt: single-letter weekday initials in a decorative calendar mock. */}
                         {["M","T","W","T","F","S","S"].map((d,i) => (
                           <div key={i} className="bg-gray-50 py-1 text-center text-[8px] text-gray-400 font-medium">{d}</div>
                         ))}
@@ -2220,11 +2374,12 @@ export default function LandingPage() {
                       </div>
                     </div>
                   )}
-                  {f.title === "Video Inspiration Scraper" && (
+                  {f.id === "scraper" && (
                     <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
                       <div className="flex items-center gap-2 mb-2">
-                        <span className="text-[10px] font-semibold text-gray-700">Trending Videos</span>
-                        <span className="text-[9px] text-gray-400">@competitor</span>
+                        <span className="text-[10px] font-semibold text-gray-700">{t("more.scraper.trending")}</span>
+                        {/* i18n-exempt: social handle. */}
+                        <span className="text-[9px] text-gray-400" dir="ltr">@competitor</span>
                       </div>
                       <div className="grid grid-cols-3 gap-1.5">
                         {[
@@ -2242,20 +2397,21 @@ export default function LandingPage() {
                       </div>
                     </div>
                   )}
-                  {f.title === "Cloud Video Library" && (
+                  {f.id === "library" && (
                     <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
                       <div className="flex items-center justify-between mb-2">
-                        <span className="text-[10px] font-semibold text-gray-700">Your Videos</span>
-                        <span className="text-[9px] text-gray-400">12 files</span>
+                        <span className="text-[10px] font-semibold text-gray-700">{t("more.library.yourVideos")}</span>
+                        <span className="text-[9px] text-gray-400">{t("more.library.fileCount", { count: 12 })}</span>
                       </div>
                       <div className="space-y-1.5">
+                        {/* i18n-exempt: file names. */}
                         {["Morning_Routine.mp4", "GRWM_Skincare.mp4", "Product_Unboxing.mp4", "Day_In_My_Life.mp4"].map((name, i) => (
                           <div key={i} className="flex items-center gap-2 bg-white rounded-lg px-2.5 py-2 border border-gray-100">
                             <div className={`w-8 h-8 rounded ${["bg-blue-100", "bg-gray-100", "bg-blue-100", "bg-amber-100"][i]} flex items-center justify-center`}>
                               <svg className="w-3 h-3 text-gray-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polygon points="5 3 19 12 5 21 5 3" /></svg>
                             </div>
                             <div className="flex-1 min-w-0">
-                              <p className="text-[10px] font-medium text-gray-700 truncate">{name}</p>
+                              <p className="text-[10px] font-medium text-gray-700 truncate" dir="ltr">{name}</p>
                               <p className="text-[8px] text-gray-400">{["1:24", "0:58", "2:15", "3:02"][i]} · {["24MB", "18MB", "45MB", "62MB"][i]}</p>
                             </div>
                           </div>
@@ -2263,29 +2419,30 @@ export default function LandingPage() {
                       </div>
                     </div>
                   )}
-                  {f.title === "Batch Upload from Google Drive" && (
+                  {f.id === "batch" && (
                     <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
                       <div className="flex items-center gap-2 mb-2">
                         <div className="w-5 h-5 rounded bg-blue-50 flex items-center justify-center"><svg className="w-3 h-3 text-blue-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="3" width="20" height="18" rx="2" /><path d="M2 10h20" /></svg></div>
-                        <span className="text-[10px] font-semibold text-gray-700">Batch Upload</span>
+                        <span className="text-[10px] font-semibold text-gray-700">{t("more.batch.mockTitle")}</span>
                       </div>
                       <div className="space-y-1">
+                        {/* i18n-exempt: file names. */}
                         {["video_01.mp4", "video_02.mp4", "video_03.mp4"].map((name, i) => (
                           <div key={i} className="flex items-center justify-between bg-white rounded-lg px-2.5 py-1.5 border border-gray-100">
                             <div className="flex items-center gap-2">
                               <div className="w-5 h-5 rounded bg-blue-100 flex items-center justify-center text-[8px] font-bold text-blue-600">{i + 1}</div>
-                              <span className="text-[10px] text-gray-700">{name}</span>
+                              <span className="text-[10px] text-gray-700" dir="ltr">{name}</span>
                             </div>
                             <span className="text-[8px] text-gray-400">{["9:00 AM", "12:00 PM", "6:00 PM"][i]}</span>
                           </div>
                         ))}
                       </div>
                       <div className="mt-2 w-full py-1.5 rounded-lg bg-blue-600 text-center">
-                        <span className="text-[9px] font-semibold text-white">Upload & Schedule (3)</span>
+                        <span className="text-[9px] font-semibold text-white">{t("more.batch.uploadCta", { count: 3 })}</span>
                       </div>
                     </div>
                   )}
-                  {f.title === "Inspiration Library & Research Agent" && (
+                  {f.id === "inspiration" && (
                     <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
                       <div className="grid grid-cols-3 gap-1.5 mb-2">
                         {["2.4M", "890K", "1.1M"].map((v, i) => (
@@ -2293,17 +2450,17 @@ export default function LandingPage() {
                             key={i}
                             className="aspect-[9/16] rounded-md bg-blue-100 flex items-end p-1"
                           >
-                            <span className="text-[8px] font-semibold text-gray-600">{v} views</span>
+                            <span className="text-[8px] font-semibold text-gray-600">{t("more.inspiration.views", { count: v })}</span>
                           </div>
                         ))}
                       </div>
                       <div className="bg-white rounded-lg px-2.5 py-2 border border-gray-100">
                         <div className="flex items-center gap-1.5 mb-1">
-                          <div className="w-3 h-3 rounded-full bg-blue-100 flex items-center justify-center"><span className="text-[6px] font-semibold text-blue-600">AI</span></div>
-                          <span className="text-[10px] font-medium text-gray-700">Research agent</span>
+                          <div className="w-3 h-3 rounded-full bg-blue-100 flex items-center justify-center"><span className="text-[6px] font-semibold text-blue-600">{t("more.inspiration.aiBadge")}</span></div>
+                          <span className="text-[10px] font-medium text-gray-700">{t("more.inspiration.agent")}</span>
                         </div>
                         <p className="text-[9px] text-gray-500 leading-snug">
-                          &ldquo;A hook in the first 2s plus a question caption is driving the most saves in your niche right now.&rdquo;
+                          &ldquo;{t("more.inspiration.quote")}&rdquo;
                         </p>
                       </div>
                     </div>
@@ -2485,7 +2642,7 @@ export default function LandingPage() {
           <motion.div variants={fadeUp} className="flex flex-wrap items-center justify-center gap-2 mb-4">
             <span className="inline-flex items-center gap-2 px-3 py-1.5 border border-[var(--hairline)] bg-[var(--surface-secondary)] font-mono text-micro uppercase text-[var(--color-success)]">
               <Sparkles className="w-3 h-3" />
-              Five videos posted for you, free
+              {t("pricing.trialPill")}
             </span>
           </motion.div>
           {/* ⚠️ THE FLOW COMES FIRST AND THE PRICE COMES AFTER IT — owner,
@@ -2505,10 +2662,10 @@ export default function LandingPage() {
               it") pins it here, so an edit that hoists the cards above the
               flow goes red rather than silently undoing the instruction. */}
           <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-themed tracking-tight mb-4">
-            What are you actually <span className="font-display italic font-normal text-shimmer">making</span>?
+            {t("pricing.headingLead")} <span className="font-display italic font-normal text-shimmer">{t("pricing.headingAccent")}</span>?
           </motion.h2>
           <motion.p variants={fadeUp} className="text-base md:text-lg text-themed-muted mb-8">
-            Four questions about your videos, your pay and your hours. No sign-up, nothing to read first.
+            {t("pricing.flowSubhead")}
           </motion.p>
         </motion.div>
 
@@ -2519,7 +2676,7 @@ export default function LandingPage() {
         {/* ── …and only now, what it costs ─────────────────────────────── */}
         <div className="mt-16 text-center">
           <p className="font-mono text-micro uppercase text-themed-dim">
-            And what it costs
+            {t("pricing.costEyebrow")}
           </p>
           {/* THE TWO RAILS — the same sentence /pricing and /pricing/decide
               show, sourced from lib/plan-features.ts. The cards below list
@@ -2528,24 +2685,24 @@ export default function LandingPage() {
               plan and has no credit price at all. Its docblock requires it on
               every pricing surface, and this is one. */}
           <p className="mx-auto mt-3 max-w-2xl text-sm md:text-base text-themed-dim">
-            {PLAN_RAILS_SUMMARY}
+            {t("plan.railsSummary")}
           </p>
         </div>
 
         {/* Billing toggle */}
         <div className="flex items-center justify-center gap-3 mt-6 mb-14">
           <span className={`text-sm font-medium ${!yearly ? "text-themed" : "text-themed-muted"}`}>
-            Monthly
+            {t("pricing.monthly")}
           </span>
           <Toggle
             checked={yearly}
             onChange={setYearly}
-            ariaLabel="Toggle yearly billing"
+            ariaLabel={t("pricing.toggleAria")}
             tone="blue"
           />
           <span className={`text-sm font-medium ${yearly ? "text-themed" : "text-themed-muted"}`}>
-            Yearly
-            <span className="ml-1.5 text-xs text-[var(--color-success)] font-semibold">save up to {ANNUAL_DISCOUNT_PERCENT_MAX}%</span>
+            {t("pricing.yearly")}
+            <span className="ms-1.5 text-xs text-[var(--color-success)] font-semibold">{t("pricing.saveUpTo", { percent: ANNUAL_DISCOUNT_PERCENT_MAX })}</span>
           </span>
         </div>
 
@@ -2587,9 +2744,9 @@ export default function LandingPage() {
           <div className="flex flex-wrap items-center gap-3">
             <span className="inline-flex items-center gap-1.5 bg-[var(--accent-fill)] px-3 py-1.5 font-mono text-micro uppercase text-white">
               <Sparkles className="w-3 h-3" />
-              Start here
+              {t("pricing.startHere")}
             </span>
-            <h3 className="text-heading-2 text-themed">Your first {TRIAL_FREE_POSTS} videos, free</h3>
+            <h3 className="text-heading-2 text-themed">{t("pricing.trialHeading", { count: TRIAL_FREE_POSTS })}</h3>
           </div>
           <p className="mt-3 text-sm md:text-base text-themed-muted">
             {/* ⚠️ `{" "}` IS LOAD-BEARING. JSX trims a JSXText child's leading
@@ -2597,18 +2754,18 @@ export default function LandingPage() {
                 the sentence's closing `}`, so a literal space here is
                 silently eaten and the DOM reads "...no time limit.Posted..."
                 with no space. Caught by screenshot review, 2026-08-15. */}
-            {TRIAL_LIMIT_SENTENCE}{" "}
-            Posted and warmed up across your platforms, done for you by our partner Benson: you don&apos;t connect anything yourself.
+            {t("trial.limitSentence", TRIAL_VARS)}{" "}
+            {t("pricing.trialBody")}
           </p>
           <ol className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {[
-              "Sign up, no card.",
-              "Book a call with Benson, our partner.",
-              "He connects all your accounts on the call.",
-              `He posts ${TRIAL_FREE_POSTS} videos and auto-warms them up.`,
-            ].map((stepText, i) => (
+            {([
+              t("pricing.trialStep1"),
+              t("pricing.trialStep2"),
+              t("pricing.trialStep3"),
+              t("pricing.trialStep4", { count: TRIAL_FREE_POSTS }),
+            ]).map((stepText, i) => (
               <li key={stepText} className="border-t border-[var(--hairline)] pt-3">
-                <span className="nums font-mono text-micro uppercase text-themed-dim">
+                <span className="nums font-mono text-micro uppercase text-themed-dim" dir="ltr">
                   {String(i + 1).padStart(2, "0")}
                 </span>
                 <p className="mt-1.5 text-sm text-themed">{stepText}</p>
@@ -2620,10 +2777,10 @@ export default function LandingPage() {
               href="/register"
               className="inline-block bg-[var(--accent-fill)] px-8 py-3.5 text-sm font-semibold text-white transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)]"
             >
-              Claim your {TRIAL_FREE_POSTS} free videos
+              {t("pricing.trialCta", { count: TRIAL_FREE_POSTS })}
             </Link>
             <p className="text-xs text-themed-dim">
-              Free until the fifth video goes out. Cancel anytime.
+              {t("pricing.trialFinePrint")}
             </p>
           </div>
         </div>
@@ -2638,9 +2795,12 @@ export default function LandingPage() {
             advertised with numbers no other surface agrees with. */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-6xl mx-auto items-stretch">
           {([
-            { key: "lite", name: "Lite", Icon: Zap, badge: "", featured: false },
-            { key: "pro", name: "Pro", Icon: Sparkles, badge: "MOST POPULAR", featured: true },
-            { key: "max", name: "Max", Icon: Rocket, badge: "POWER CREATOR", featured: false },
+            // i18n-exempt: `name` is the tier's PRODUCT NAME, the same word on
+            // every surface and in every language. The badge beside it is copy,
+            // so it is a catalogue key.
+            { key: "lite", name: "Lite", Icon: Zap, badgeKey: null, featured: false },
+            { key: "pro", name: "Pro", Icon: Sparkles, badgeKey: "pricing.badgeMostPopular", featured: true },
+            { key: "max", name: "Max", Icon: Rocket, badgeKey: "pricing.badgePowerCreator", featured: false },
           ] as const).map((card) => (
             <motion.div
               key={card.key}
@@ -2650,20 +2810,20 @@ export default function LandingPage() {
               variants={fadeUp}
               className={`relative bg-[var(--surface)] p-8 flex flex-col ${card.featured ? "z-10 border-2 border-[var(--color-primary)]" : "border border-[var(--hairline)] md:mt-6"}`}
             >
-              {card.badge ? (
-                <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 bg-[var(--accent-fill)] text-white font-mono text-micro uppercase px-4 py-1.5 whitespace-nowrap inline-flex items-center gap-1.5">
+              {card.badgeKey ? (
+                <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 bg-[var(--accent-fill)] text-white font-mono text-micro uppercase px-4 py-1.5 whitespace-nowrap inline-flex items-center gap-1.5" /* rtl-physical-ok: left-1/2 + -translate-x-1/2 is horizontal centring, direction-independent */>
                   <card.Icon className="w-3 h-3" />
-                  {card.badge}
+                  {t(card.badgeKey)}
                 </div>
               ) : null}
               <h3 className="text-heading-2 text-themed">{card.name}</h3>
-              <p className="text-sm text-themed-dim mt-2 mb-6">{PLAN_CARD_TAGLINES[card.key]}</p>
+              <p className="text-sm text-themed-dim mt-2 mb-6">{planTagline(t, card.key)}</p>
               <div className="flex items-baseline">
                 <span className="nums text-5xl xl:text-6xl font-extrabold text-themed leading-none tracking-tight">
                   {vidsForPrice(yearly ? PRICING[card.key].yearlyMonthly : PRICING[card.key].monthly)}
                 </span>
-                <span className="ml-2 text-xl font-bold text-themed">
-                  UGC videos<span className="text-sm font-medium text-themed-dim"> /mo</span>
+                <span className="ms-2 text-xl font-bold text-themed">
+                  {t("pricing.ugcVideos")}<span className="text-sm font-medium text-themed-dim"> {t("pricing.perMonthUnit")}</span>
                 </span>
               </div>
               {/* ⚠️ THAT HEADLINE IS A PRICE IN VIDEO-UNITS, NOT A CAPACITY.
@@ -2676,16 +2836,18 @@ export default function LandingPage() {
                   doesn't — they are different quantities, so this line says
                   which one it is. */}
               <p className="text-sm mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                <span className="text-themed-muted">${formatPrice(yearly ? PRICING[card.key].yearlyMonthly : PRICING[card.key].monthly)}/mo</span>
+                {/* The `$` is INSIDE the catalogue value next to the token, so
+                    translate()'s bidi isolate keeps it before the figure in Urdu. */}
+                <span className="text-themed-muted">{t("pricing.perMonth", { price: formatPrice(yearly ? PRICING[card.key].yearlyMonthly : PRICING[card.key].monthly) })}</span>
                 <span className="text-themed-dim" aria-hidden="true">&middot;</span>
                 {yearly ? (
-                  <span className="text-[var(--color-success)]">${PRICING[card.key].yearlyTotal.toLocaleString("en-US")}/year billed annually &middot; {PRICING[card.key].annualDiscountPercent}% off</span>
+                  <span className="text-[var(--color-success)]">{t("pricing.yearlyBilling", { total: PRICING[card.key].yearlyTotal.toLocaleString("en-US"), percent: PRICING[card.key].annualDiscountPercent })}</span>
                 ) : (
-                  <span className="text-themed-dim">Billed monthly</span>
+                  <span className="text-themed-dim">{t("pricing.billedMonthly")}</span>
                 )}
               </p>
               <p className="mt-1 font-mono text-micro uppercase text-themed-dim">
-                what {vidsForPrice(yearly ? PRICING[card.key].yearlyMonthly : PRICING[card.key].monthly)} videos pay you, not a video limit
+                {t("pricing.priceExplainer", { count: vidsForPrice(yearly ? PRICING[card.key].yearlyMonthly : PRICING[card.key].monthly) })}
               </p>
               <PlanEarningsBadge plan={card.key} className="mt-3" />
 
@@ -2707,7 +2869,7 @@ export default function LandingPage() {
                     "Free creator portfolio website",              (portfolio generation UI disabled, pending re-enable)
               */}
               <ul className="flex flex-col gap-3 text-sm text-themed mt-8">
-                {PLAN_LANDING_INCLUDED[card.key].map((item) => (
+                {planIncluded(t, card.key).map((item) => (
                   <li key={item} className="flex items-center gap-2.5">
                     <Check className="w-4 h-4 text-[var(--color-primary)] shrink-0" />
                     {item}
@@ -2724,7 +2886,7 @@ export default function LandingPage() {
                   constant, so this card follows the ruling automatically. */}
               {card.key === "lite" ? (
                 <ul className="flex flex-col gap-2 text-sm text-themed-dim mt-5 border-t border-[var(--hairline)] pt-5">
-                  {PLAN_LANDING_NOT_INCLUDED_LITE.map((item) => (
+                  {planNotIncludedLite(t).map((item) => (
                     <li key={item} className="flex items-center gap-2.5">
                       <X className="w-4 h-4 shrink-0" />
                       {item}
@@ -2738,7 +2900,7 @@ export default function LandingPage() {
                   href={`/register?plan=${card.key}`}
                   className={`block py-3.5 text-center text-sm font-semibold transition-colors duration-state ease-state ${card.featured ? "bg-[var(--accent-fill)] text-white hover:bg-[var(--color-primary-hover)]" : "border border-[var(--border-strong)] text-themed hover:bg-[var(--surface-hover)]"}`}
                 >
-                  Choose {card.name}
+                  {t("pricing.choose", { plan: card.name })}
                 </Link>
               </div>
             </motion.div>
@@ -2760,23 +2922,23 @@ export default function LandingPage() {
           className="w-[90vw] max-w-[900px] mx-auto text-center"
         >
           <motion.h2 variants={fadeUp} className="text-fluid-heading font-bold text-gray-900 mb-4 [text-wrap:balance]">
-            Ready to stop posting{" "}
-            <span className="font-display italic text-shimmer text-[1.12em]">manually</span>?
+            {t("finalCta.headingLead")}{" "}
+            <span className="font-display italic text-shimmer text-[1.12em]">{t("finalCta.headingAccent")}</span>?
           </motion.h2>
           <motion.p variants={fadeUp} className="text-sm md:text-base text-gray-500 mx-auto mb-10 md:whitespace-nowrap">
-            Join creators automating their UGC content pipeline with&nbsp;RippleUGC.
+            {t("finalCta.subhead")}
           </motion.p>
           <motion.div variants={fadeUp}>
             <MagneticButton
               href="/register"
               className="inline-block px-10 py-4 text-lg font-semibold rounded-xl text-white bg-gray-900 hover:bg-gray-800 transition-colors"
             >
-              Get started free
+              {t("finalCta.button")}
             </MagneticButton>
           </motion.div>
           <motion.p variants={fadeIn} className="mt-4 text-sm text-gray-500">
-            {TRIAL_SHORT_LABEL}{" "}
-            &middot; No credit card required &middot; Cancel anytime
+            {t("trial.shortLabel", TRIAL_VARS)}{" "}
+            &middot; {t("finalCta.fineprint")}
           </motion.p>
         </motion.div>
       </section>
@@ -2787,19 +2949,20 @@ export default function LandingPage() {
           <div className="grid grid-cols-2 md:grid-cols-4 gap-6 md:gap-12">
             <div className="col-span-2 md:col-span-1">
               {/* eslint-disable-next-line @next/next/no-img-element */}
+              {/* i18n-exempt: brand name — the product's own name is its alt text. */}
               <img src="/logo-black.webp" alt="RippleUGC logo" className="h-8 mb-4 w-auto" width={1353} height={341} />
               <p className="text-sm text-gray-500 max-w-xs">
-                Automate your UGC content workflow.
+                {t("footer.tagline")}
               </p>
             </div>
             <div>
               <h4 className="text-micro font-semibold text-gray-900 uppercase mb-4">
-                Product
+                {t("footer.product")}
               </h4>
               <ul className="space-y-2 text-sm text-gray-500">
-                <li><a href="#features" className="hover:text-gray-900 transition-colors">Features</a></li>
-                <li><a href="#pricing" className="hover:text-gray-900 transition-colors">Pricing</a></li>
-                <li><a href="#how-it-works" className="hover:text-gray-900 transition-colors">How It Works</a></li>
+                <li><a href="#features" className="hover:text-gray-900 transition-colors">{t("footer.features")}</a></li>
+                <li><a href="#pricing" className="hover:text-gray-900 transition-colors">{t("footer.pricing")}</a></li>
+                <li><a href="#how-it-works" className="hover:text-gray-900 transition-colors">{t("footer.howItWorks")}</a></li>
                 {/* Marketplace disabled (owner directive 2026-07-17 — /marketplace route killed). Restore when re-enabled.
                 <li><Link href="/marketplace" className="hover:text-gray-900 transition-colors">Marketplace</Link></li>
                 */}
@@ -2807,7 +2970,7 @@ export default function LandingPage() {
             </div>
             <div>
               <h4 className="text-micro font-semibold text-gray-900 uppercase mb-4">
-                Company
+                {t("footer.company")}
               </h4>
               <ul className="space-y-2 text-sm text-gray-500">
                 {/* COMING SOON */}
@@ -2815,24 +2978,24 @@ export default function LandingPage() {
                 {/* <li><a href="/blog" className="hover:text-gray-900 transition-colors">Blog</a></li> */}
                 <li>
                   <button onClick={() => setShowContact(true)} className="hover:text-gray-900 transition-colors cursor-pointer">
-                    Contact
+                    {t("footer.contact")}
                   </button>
                 </li>
               </ul>
             </div>
             <div>
               <h4 className="text-micro font-semibold text-gray-900 uppercase mb-4">
-                Legal
+                {t("footer.legal")}
               </h4>
               <ul className="space-y-2 text-sm text-gray-500">
-                <li><a href="/privacy" className="hover:text-gray-900 transition-colors">Privacy Policy</a></li>
-                <li><a href="/terms" className="hover:text-gray-900 transition-colors">Terms of Service</a></li>
+                <li><a href="/privacy" className="hover:text-gray-900 transition-colors">{t("footer.privacy")}</a></li>
+                <li><a href="/terms" className="hover:text-gray-900 transition-colors">{t("footer.terms")}</a></li>
               </ul>
             </div>
           </div>
           <div className="border-t border-gray-100 mt-12 pt-8 text-center">
             <p className="text-sm text-gray-500">
-              &copy; {new Date().getFullYear()} RippleUGC. All rights reserved.
+              {t("footer.copyright", { year: new Date().getFullYear() })}
             </p>
           </div>
         </div>
@@ -2846,21 +3009,21 @@ export default function LandingPage() {
         >
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md mx-4 p-8" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-6">
-              <h3 className="text-xl font-bold text-gray-900">Talk to Sales</h3>
-              <button onClick={() => { setShowContact(false); setContactStatus("idle"); }} className="text-gray-500 hover:text-gray-600 text-2xl leading-none">&times;</button>
+              <h3 className="text-xl font-bold text-gray-900">{t("contact.title")}</h3>
+              <button onClick={() => { setShowContact(false); setContactStatus("idle"); }} aria-label={t("contact.close")} className="text-gray-500 hover:text-gray-600 text-2xl leading-none">&times;</button>
             </div>
 
             {contactStatus === "sent" ? (
               <div className="text-center py-8">
                 <div className="text-4xl mb-4">&#10003;</div>
-                <p className="text-lg font-semibold text-gray-900 mb-2">Message sent!</p>
-                <p className="text-sm text-gray-500">We&apos;ll get back to you shortly.</p>
+                <p className="text-lg font-semibold text-gray-900 mb-2">{t("contact.sent")}</p>
+                <p className="text-sm text-gray-500">{t("contact.sentBody")}</p>
                 <button
                   onClick={() => { setShowContact(false); setContactStatus("idle"); setContactForm({ name: "", email: "", company: "", message: "" }); }}
                   className="mt-6 px-6 py-2 text-sm font-semibold rounded-xl text-white"
                   style={{ backgroundColor: "#2563eb" }}
                 >
-                  Close
+                  {t("contact.close")}
                 </button>
               </div>
             ) : (
@@ -2883,26 +3046,26 @@ export default function LandingPage() {
                 className="flex flex-col gap-4"
               >
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Name *</label>
-                  <input required value={contactForm.name} onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })} className="w-full px-4 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent" placeholder="Your name" />
+                  <label className="block text-sm font-medium text-gray-700 mb-1">{t("contact.name")} *</label>
+                  <input required value={contactForm.name} onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })} className="w-full px-4 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent" placeholder={t("contact.namePlaceholder")} />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Email *</label>
-                  <input required type="email" value={contactForm.email} onChange={(e) => setContactForm({ ...contactForm, email: e.target.value })} className="w-full px-4 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent" placeholder="you@company.com" />
+                  <label className="block text-sm font-medium text-gray-700 mb-1">{t("contact.email")} *</label>
+                  <input required type="email" value={contactForm.email} onChange={(e) => setContactForm({ ...contactForm, email: e.target.value })} className="w-full px-4 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent" placeholder={t("contact.emailPlaceholder")} />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Company</label>
-                  <input value={contactForm.company} onChange={(e) => setContactForm({ ...contactForm, company: e.target.value })} className="w-full px-4 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent" placeholder="Your company name" />
+                  <label className="block text-sm font-medium text-gray-700 mb-1">{t("contact.company")}</label>
+                  <input value={contactForm.company} onChange={(e) => setContactForm({ ...contactForm, company: e.target.value })} className="w-full px-4 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent" placeholder={t("contact.companyPlaceholder")} />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Message *</label>
-                  <textarea required rows={3} value={contactForm.message} onChange={(e) => setContactForm({ ...contactForm, message: e.target.value })} className="w-full px-4 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none" placeholder="Tell us about your needs..." />
+                  <label className="block text-sm font-medium text-gray-700 mb-1">{t("contact.message")} *</label>
+                  <textarea required rows={3} value={contactForm.message} onChange={(e) => setContactForm({ ...contactForm, message: e.target.value })} className="w-full px-4 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none" placeholder={t("contact.messagePlaceholder")} />
                 </div>
                 {contactStatus === "error" && (
-                  <p className="text-sm text-red-600">Something went wrong. Please try again.</p>
+                  <p className="text-sm text-red-600">{t("contact.error")}</p>
                 )}
                 <button type="submit" disabled={contactStatus === "sending"} className="py-3 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity disabled:opacity-50" style={{ backgroundColor: "#2563eb" }}>
-                  {contactStatus === "sending" ? "Sending..." : "Send Message"}
+                  {contactStatus === "sending" ? t("contact.sending") : t("contact.send")}
                 </button>
               </form>
             )}

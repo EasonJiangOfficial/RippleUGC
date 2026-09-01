@@ -26,12 +26,14 @@ import { workspace } from "../id/workspace";
 import { marketplace } from "../id/marketplace";
 import { earnings } from "../id/earnings";
 import { jobs } from "../id/jobs";
+import { landing } from "../id/landing";
 
 const id: Record<NamespaceName, Namespace> = {
   workspace,
   marketplace,
   earnings,
   jobs,
+  landing,
 };
 
 /** Every distinct `{token}` in a string. The same regex `interpolate` uses. */
@@ -74,6 +76,13 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // sentences, both re-keyed off values the SERVER still composes.
   earnings: 135,
   jobs: 110,
+  // ⚠️ NEW NAMESPACE, 2026-08-31: the LANDING page. Owner: *"also have it on
+  // the landing page nav bar too to translate the landing page"*. 419 keys, in
+  // three English fragments (the page itself, the animated product demo in the
+  // hero, and the pricing flow / plan cards / trial copy), spread into one
+  // namespace. Same rule as every floor above: raised as work lands, never
+  // lowered.
+  landing: 419,
 };
 
 describe("the Indonesian catalogue", () => {

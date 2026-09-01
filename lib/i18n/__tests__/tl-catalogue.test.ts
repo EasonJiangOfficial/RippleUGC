@@ -31,12 +31,14 @@ import { workspace } from "../tl/workspace";
 import { marketplace } from "../tl/marketplace";
 import { earnings } from "../tl/earnings";
 import { jobs } from "../tl/jobs";
+import { landing } from "../tl/landing";
 
 const tl: Record<NamespaceName, Record<string, string>> = {
   workspace,
   marketplace,
   earnings,
   jobs,
+  landing,
 };
 
 /** Every `{token}` in a string, as a set, order and repetition discarded. */

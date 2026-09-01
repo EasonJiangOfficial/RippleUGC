@@ -28,6 +28,7 @@ import { jobs as urJobs } from "../ur/jobs";
 import { marketplace as urMarketplace } from "../ur/marketplace";
 import { earnings as urEarnings } from "../ur/earnings";
 import { workspace as urWorkspace } from "../ur/workspace";
+import { landing as urLanding } from "../ur/landing";
 import type { Namespace } from "../catalogue";
 
 const UR: Record<string, Namespace> = {
@@ -35,6 +36,7 @@ const UR: Record<string, Namespace> = {
   marketplace: urMarketplace,
   earnings: urEarnings,
   workspace: urWorkspace,
+  landing: urLanding,
 };
 
 /** Every `{token}` in a string, as a set: order is the translator's choice. */

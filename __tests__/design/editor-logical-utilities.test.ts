@@ -64,6 +64,25 @@ const SCAN_ROOTS = [
   "app/become-editor",
   "components/editor",
   "components/editing",
+  /**
+   * ═══ THE LANDING PAGE, 2026-08-31 ═════════════════════════════════════
+   *
+   * `app/page.tsx` now mounts `EditorLocaleProvider` and `EditorDirection`
+   * (owner: *"also have it on the landing page nav bar too to translate the
+   * landing page"*), so an Urdu visitor gets `dir="rtl"` on the marketing
+   * page and every physical utility on it is the same silent bug this guard
+   * was written for. The three component roots come with it because the
+   * landing page mounts them: `InteractiveDemo`, `EarningsFlow`,
+   * `PlanEarningsBadge`, and the switcher itself in `components/i18n`.
+   *
+   * ⚠️ THE SCOPE NOTE ABOVE IS NARROWER THAN IT READS NOW. "the marketing
+   * pages are never right-to-left" was true until this line. It is still true
+   * of `/pricing`, `/dashboard` and the rest — only `/` moved.
+   */
+  "app/page.tsx",
+  "components/landing",
+  "components/pricing",
+  "components/i18n",
 ];
 
 const ANNOTATION = "rtl-physical-ok";
@@ -128,7 +147,16 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-const FILES = SCAN_ROOTS.flatMap((r) => walk(path.join(process.cwd(), r)));
+/**
+ * A root may be a whole DIRECTORY or a single FILE. `app/page.tsx` is one file
+ * in a directory (`app/`) that is otherwise almost entirely not right-to-left,
+ * so pulling in the parent would put every marketing and creator route under a
+ * guard that does not apply to them.
+ */
+const FILES = SCAN_ROOTS.flatMap((r) => {
+  const abs = path.join(process.cwd(), r);
+  return statSync(abs).isDirectory() ? walk(abs) : [abs];
+});
 
 interface Violation {
   file: string;

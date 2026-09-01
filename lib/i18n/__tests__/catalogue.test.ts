@@ -188,10 +188,16 @@ describe("the fallback chain", () => {
 });
 
 describe("the catalogue skeleton phase 2 fills", () => {
-  it("has one namespace per translation group, and four of them", () => {
+  it("has one namespace per translation group, and five of them", () => {
+    // ⚠️ FIVE SINCE 2026-08-31. The first four are the editor surface. The
+    // fifth is the LANDING page — the owner asked for a language selector in
+    // the marketing nav that actually translates the marketing page, which
+    // widened the "ONE confined surface" boundary lib/i18n/locales.ts used to
+    // state. It is a namespace, not a second i18n mechanism.
     expect(NAMESPACE_NAMES.sort()).toEqual([
       "earnings",
       "jobs",
+      "landing",
       "marketplace",
       "workspace",
     ]);
@@ -270,12 +276,25 @@ describe("⚠️ RTL substitution is bidi-isolated, LTR is left alone", () => {
   const FSI = "\u2068";
   const PDI = "\u2069";
 
-  it("wraps a substituted value for an RTL locale", () => {
+  it("wraps a substituted value, AND its currency symbol, for an RTL locale", () => {
+    // ⚠️ THE FIXTURE USED TO PASS "$266.50" AND THAT WAS WRONG TWICE OVER.
+    // The catalogue string already writes the symbol ("...still ${available}"),
+    // and the real call site (components/editor/EditorEarningsView.tsx) passes
+    // `summary.availableCredits`, a BARE NUMBER. So the old fixture rendered
+    // "$$266.50" and the assertion still passed, because it only looked for
+    // the isolated half.
+    //
+    // Corrected, it now pins the thing that was actually broken: the `$` has
+    // to be INSIDE the isolate. With it outside, the symbol is a neutral in an
+    // RTL paragraph and bidi rule L1 flushes it to the right, which is how the
+    // landing page rendered "2,840$" for an Urdu reader.
     const out = translate("ur", "earnings", "withdraw.open.held" as never, {
-      available: "$266.50",
-      held: "$266.50",
+      available: "266.50",
+      held: "266.50",
     });
     expect(out).toContain(`${FSI}$266.50${PDI}`);
+    // And nothing is left stranded outside it.
+    expect(out).not.toContain(`$${FSI}`);
   });
 
   it("⛔ does NOT wrap for any LTR locale — invisible characters would break exact-text assertions", () => {

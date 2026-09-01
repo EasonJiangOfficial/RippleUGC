@@ -1,5 +1,11 @@
 /**
- * ⛔ THE EDITOR SURFACE RENDERS NO HARD-CODED ENGLISH.
+ * ⛔ EVERY TRANSLATED SURFACE RENDERS NO HARD-CODED ENGLISH.
+ *
+ * ⚠️ THE FILENAME SAYS "editor" AND IS NOW HALF RIGHT. It was written when
+ * i18n covered the editor route and nothing else. Since 2026-08-31 it also
+ * covers the LANDING page and the three components that page mounts. The name
+ * is kept so the history and every reference to it stay findable; SURFACE_ROOTS
+ * below is the real definition of what it guards.
  *
  * ═══ WHY THIS GUARD EXISTS ═════════════════════════════════════════════════
  * The editor i18n catalogue (`lib/i18n/en/**`) was written first and the
@@ -120,6 +126,40 @@ const SURFACE_ROOTS = [
   "components/editing",
   "components/workspace/dashboard",
   "components/finances/EarningsCalendar.tsx",
+  /**
+   * ═══ THE LANDING PAGE, 2026-08-31 — AND THE NAME OF THIS FILE NOW LIES ═══
+   *
+   * Owner, verbatim: *"also have it on the landing page nav bar too to
+   * translate the landing page"*. i18n used to be, by an explicit decision in
+   * `lib/i18n/locales.ts`, "ONE confined surface": the editor route. The owner
+   * moved that boundary, so the guard follows it. `app/page.tsx` mounts
+   * `EditorLocaleProvider persist={false}` (a visitor has no account and
+   * `/api/editor*` is behind the editor gate, so nothing can round-trip to the
+   * server) and every string on it resolves against the visitor's language.
+   *
+   * ⚠️ THE THREE COMPONENT ROOTS ARE THE SAME LESSON THIS FILE ALREADY
+   * LEARNED ONCE, in the note above about `components/workspace/dashboard`: a
+   * page is not translated because its own file is. `app/page.tsx` mounts
+   * `InteractiveDemo` (the animated product mock in the hero), `EarningsFlow`
+   * (the four-question pricing flow) and `PlanEarningsBadge`. Between them
+   * they are ninety-odd user-visible strings that no per-file check of
+   * `app/page.tsx` would ever see.
+   *
+   * `components/i18n` is the language CONTROL itself (`LanguagePopover`),
+   * mounted by both the editor rail and the landing nav. A switcher whose own
+   * chrome is hard-coded English is the joke this whole feature is about.
+   *
+   * ⚠️ `components/pricing` is ALSO mounted by `/pricing`, which does NOT
+   * render a locale provider. That is fine and is not a second mechanism:
+   * `useEditorT` falls back to English outside a provider, so those screens
+   * render exactly as they did. It does mean a key added for them is only
+   * reachable in a language on the landing page, which is the honest state of
+   * things until somebody asks for `/pricing` too.
+   */
+  "app/page.tsx",
+  "components/landing",
+  "components/pricing",
+  "components/i18n",
 ];
 
 /**
@@ -178,8 +218,21 @@ const COPY_PROPS = new Set([
  * A string with no run of two or more Latin letters is not a sentence in any
  * language: it is punctuation, a separator, a currency symbol, a number, or a
  * glyph. These need no annotation because there is nothing to translate.
+ *
+ * ⚠️ HTML ENTITIES ARE GLYPHS AND ARE STRIPPED FIRST, 2026-08-31. `&middot;`
+ * renders as `·` and `&times;` as `×` — they are exactly the separators and
+ * symbols the rule above already exempts. But the SOURCE spells them with
+ * Latin letters, so `&rarr;`, `&ldquo;`, `&rdquo;`, `&nbsp;`, `&copy;` and
+ * `&amp;` all read as "words" and were reported as untranslated copy. Nobody
+ * translates a right-arrow. Stripping the entity syntax before the test asks
+ * the question about the rendered GLYPH, which is what the rule was always
+ * about.
+ *
+ * ⛔ Only entities that are ENTIRELY consumed become wordless: `&amp; Facebook`
+ * still has "Facebook" in it and is still checked. This narrows nothing.
  */
-const WORDLESS = (text: string) => !/[A-Za-z]{2}/.test(text);
+const ENTITY = /&(?:[A-Za-z]+|#\d+|#[xX][0-9A-Fa-f]+);/g;
+const WORDLESS = (text: string) => !/[A-Za-z]{2}/.test(text.replace(ENTITY, " "));
 
 /** The annotation that makes a deliberate English string legal. */
 const EXEMPT = /i18n-exempt/;
@@ -266,7 +319,23 @@ function violations(rel: string): Finding[] {
       const text = (lines[i] ?? "").trim();
       // Walk up only through contiguous comment lines, so the annotation can
       // never be picked up from unrelated code further above.
-      if (!text.startsWith("//") && !text.startsWith("*") && !text.startsWith("/*")) break;
+      // ⚠️ `{/*` IS ON THIS LIST OR THE ESCAPE HATCH DOES NOT EXIST IN JSX.
+      // Between JSX children you cannot write a bare `/* … */`; the only legal
+      // form is `{/* … */}`. So every annotation placed on the line ABOVE a
+      // JSX text node started with `{`, this walk broke on the first line it
+      // looked at, and the exemption was silently ignored — including the
+      // exact `<span>W-9</span>{/* i18n-exempt: … */}` shape this file's own
+      // docblock offers as the way to do it. Found 2026-08-31 with 26
+      // correctly-annotated sites reported as violations. Same-line
+      // annotations always worked, which is why it went unnoticed.
+      if (
+        !text.startsWith("//") &&
+        !text.startsWith("*") &&
+        !text.startsWith("/*") &&
+        !text.startsWith("{/*")
+      ) {
+        break;
+      }
       if (EXEMPT.test(text)) return;
     }
 
@@ -309,7 +378,7 @@ function violations(rel: string): Finding[] {
   return found;
 }
 
-describe("the editor surface renders no hard-coded English", () => {
+describe("every translated surface renders no hard-coded English", () => {
   const files = surfaceFiles();
 
   it("finds the surface at all", () => {
@@ -331,6 +400,15 @@ describe("the editor surface renders no hard-coded English", () => {
     // And the VA screens in that same directory must stay OUT: they never
     // render under the locale provider.
     expect(files).not.toContain("components/workspace/dashboard/VaDashboardView.tsx");
+    // ── THE LANDING PAGE AND WHAT IT MOUNTS ─────────────────────────────
+    // Pinned by name for the same reason as the two above: these are the
+    // files the owner reads in Hindi, and dropping one from SURFACE_ROOTS
+    // must be a failure rather than a quietly smaller scope.
+    expect(files).toContain("app/page.tsx");
+    expect(files).toContain("components/landing/InteractiveDemo.tsx");
+    expect(files).toContain("components/pricing/EarningsFlow.tsx");
+    expect(files).toContain("components/pricing/PlanEarningsBadge.tsx");
+    expect(files).toContain("components/i18n/LanguagePopover.tsx");
   });
 
   it("⛔ routes every user-visible string through useEditorT", () => {

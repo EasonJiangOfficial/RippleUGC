@@ -1,0 +1,264 @@
+/**
+ * lib/i18n/en/landing/pricing.ts — THE PRICING FLOW'S ENGLISH STRINGS.
+ *
+ * Owner, 2026-08-31: *"also have it on the landing page nav bar too to
+ * translate the landing page"*. This fragment covers the money half of that
+ * page: `components/pricing/EarningsFlow.tsx` (`flow.*`),
+ * `components/pricing/PlanEarningsBadge.tsx` (`badge.*`), and the shared
+ * pricing prose the landing cards render (`plan.*`, `trial.*`).
+ *
+ * ═══ FOUR PREFIXES, AND ONLY FOUR ═════════════════════════════════════════
+ * `flow.` `badge.` `plan.` `trial.`. The sibling fragments (`./page`,
+ * `./demo`) own every other prefix; the spread in `./index` makes a collision
+ * a TYPE error rather than a silent last-one-wins.
+ *
+ * ═══ WHOLE SENTENCES, NEVER FRAGMENTS ═════════════════════════════════════
+ * `EarningsFlow` used to split its sentences across five or six JSX spans so
+ * it could style the numbers. A translator handed "videos over" and "base pay
+ * each." as separate strings cannot put them in Hindi word order — the
+ * sentence is unorderable. So each sentence is ONE key with `{token}`s, and
+ * the component interpolates. That also fixes Urdu money: `translate()` wraps
+ * every substituted value in FSI…PDI, so `$266.50` cannot be reordered to
+ * `266.50$` — but only if the `$` arrives INSIDE the value (it does; the
+ * formatters produce it) or inside the catalogue string beside its token.
+ * A raw `$` literal glued beside `{value}` in JSX would still flip.
+ *
+ * ═══ WHAT IS DELIBERATELY ABSENT ══════════════════════════════════════════
+ * Brand names (RippleUGC, Ripple, Instagram, TikTok, YouTube, Facebook,
+ * Google Drive) and plan tier names (Ripple Lite, Creator Pro, Ripple Max)
+ * are the same in every language. They are annotated `i18n-exempt` at the
+ * call site instead of translated here.
+ *
+ * ═══ `plan.*` AND `trial.*` ARE A COPY, AND A TEST KEEPS THEM HONEST ══════
+ * Those two prefixes MIRROR strings that `lib/pricing-display.ts`,
+ * `lib/plan-features.ts` and `app/trial-copy.ts` already export and that
+ * `/pricing` and `/pricing/decide` also render. The shared modules stay the
+ * SOURCE OF TRUTH; this file is a translation of them. Copying prose is how
+ * two surfaces drift apart silently, so
+ * `lib/i18n/__tests__/landing-pricing-copy-matches-source.test.ts` asserts
+ * every English value here is byte-identical to what the module exports once
+ * the `{token}`s are resolved against the same constants.
+ *
+ * ⚠️ `/pricing` DOES NOT MOUNT `EditorLocaleProvider`, and that is fine.
+ * `useEditorT` falls back to English outside a provider, so `/pricing` and
+ * `/pricing/decide` render exactly as they do today. Only the landing page
+ * translates.
+ */
+import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
+import { INCLUDED_BOOSTED_CAMPAIGNS } from "@/lib/plan/boosted-campaigns";
+import { PLAN_LIMITS } from "@/lib/plan-features";
+import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
+import type { SoldTier } from "@/lib/pricing-display";
+import type { Translator, Vars } from "@/lib/i18n/catalogue";
+
+export const landingPricing = {
+  // ── EarningsFlow ────────────────────────────────────────────────────────
+  "flow.step": "Step {n} of {total}",
+
+  "flow.question.volume": "How many videos do you make in a day?",
+  "flow.hint.volume": "Across every brand you work with.",
+  "flow.question.pay": "What's your base pay per video?",
+  "flow.hint.pay":
+    "The flat fee a brand pays you for one video, before any bonuses.",
+  "flow.question.time": "How long does one video actually take you?",
+  "flow.hint.time": "Minutes on each step, start to finish.",
+
+  "flow.leg.ideate": "Ideating it",
+  "flow.leg.film": "Filming it",
+  "flow.leg.edit": "Editing it",
+  "flow.leg.post": "Posting it",
+
+  "flow.field.videosPerDay": "Videos per day",
+  "flow.field.videosPerDay.suffix": "= {count} a month",
+  "flow.field.basePay": "Base pay per video",
+  "flow.field.minutes.suffix": "min",
+
+  "flow.reveal.heading": "Here's your month.",
+  "flow.reveal.summary":
+    "{videos} videos over {days} days, at {pay} base pay each.",
+
+  "flow.earn.label": "You earn today",
+  // ⬅️ WAS "hours of work &mdash; {n} min a video". No em dashes in UI copy.
+  "flow.earn.footnote": "for {hours} hours of work: {minutes} min a video",
+
+  // The four AUTOMATED_CAPABILITIES labels. They live in
+  // lib/landing/earnings-flow.ts (which this file does not own and must not
+  // edit), so they are keyed by the LEG the capability removes — `warmup` for
+  // the one whose leg is null.
+  "flow.capability.edit": "Auto-editing",
+  "flow.capability.post": "Auto-posting",
+  "flow.capability.warmup": "Auto-warm-up",
+  "flow.capability.ideate": "Ideation",
+  "flow.capability.saved": "−{minutes} min",
+  "flow.capability.included": "included",
+
+  // ⬅️ WAS "Filming stays yours &mdash; {n} minutes a video." Colon reads best.
+  "flow.filming":
+    "Filming stays yours: {minutes} minutes a video. Auto-warm-up saves you no time because nobody was doing it by hand; it's a thing you get, not a thing you stop doing.",
+
+  "flow.stat.hoursBack": "hours back / month",
+  "flow.stat.moreVideos": "more videos you could make",
+  "flow.stat.allIn": "a month, all in",
+
+  // ⬅️ WAS "at your own pace today &mdash; {n} min a video". Comma reads best.
+  "flow.reconciliation":
+    "{today} hrs → {withRipple} hrs. The reclaimed {saved} hrs are valued at your own pace today, {minutesToday} min a video, not the {minutesWithRipple} Ripple leaves you. You still need the campaigns to fill them.",
+
+  "flow.back": "Back",
+  "flow.next": "Next",
+  "flow.seeResult": "See what you'd make",
+  "flow.startOver": "Start over",
+
+  // ── PlanEarningsBadge ───────────────────────────────────────────────────
+  "badge.cta": "Make up to {amount}+/mo",
+  "badge.why": "Why {amount}+/mo?",
+  // The plan name is a TOKEN, not a prefix concatenated in JSX: a translator
+  // has to be free to put it somewhere other than the front.
+  "badge.assumption":
+    "{plan}: {videosPerDay} videos/day × {minutesSaved} min automated × {days} days = {hoursBack} hrs back, reinvested at {minutesPerVideo} min a video and {basePay} base pay.",
+  // Three whole sentences rather than one sentence with a swapped-in clause.
+  // The clause ("an 8-hour day") is not orderable inside a translated
+  // sentence, and English grammar is not a contract other languages signed.
+  "badge.bound.postingCap":
+    "Bound by this plan's posting cap. Rough estimate; you still need the campaigns.",
+  "badge.bound.workingDay":
+    "Bound by an 8-hour day. Rough estimate; you still need the campaigns.",
+  "badge.bound.brands":
+    "Bound by the brands modelled. Rough estimate; you still need the campaigns.",
+
+  // ── The shared pricing prose (mirrored — see the docblock) ──────────────
+  "plan.tagline.lite": "Every feature. No credits, no boosted campaigns.",
+  "plan.tagline.pro":
+    "Boosted campaigns, plus the credits for hands-on posting and editing.",
+  "plan.tagline.max": "The API-posting ceiling money can't buy on Pro: 100 a day.",
+
+  "plan.included.lite.0": "{posts} video uploads per day",
+  "plan.included.lite.1": "Unlimited UGC deals",
+  "plan.included.lite.2": "Auto-post to Instagram, TikTok, YouTube & Facebook",
+  "plan.included.lite.3": "{refreshes} view refresh per day",
+  "plan.included.lite.4": "Google Drive batch import",
+  "plan.included.lite.5": "Video inspiration scraper",
+  "plan.included.lite.6": "AI research agent",
+
+  "plan.included.pro.0": "{posts} API posts per day, credit-free",
+  "plan.included.pro.1": "Unlimited UGC deals",
+  "plan.included.pro.2": "{refreshes} view refreshes per day",
+  "plan.included.pro.3":
+    "{credits} credits a month for premium posting & editing",
+  "plan.included.pro.4": "{boosted} boosted campaign included",
+  "plan.included.pro.5": "Google Drive batch import",
+  "plan.included.pro.6": "Video inspiration scraper",
+  "plan.included.pro.7": "AI research agent",
+
+  "plan.included.max.0": "{posts} API posts per day, credit-free",
+  "plan.included.max.1": "Unlimited UGC deals",
+  "plan.included.max.2": "{refreshes} view refreshes per day",
+  "plan.included.max.3":
+    "{credits} credits a month for premium posting & editing",
+  "plan.included.max.4": "{boosted} boosted campaigns included",
+  "plan.included.max.5": "Google Drive batch import",
+  "plan.included.max.6": "Video inspiration scraper",
+  "plan.included.max.7": "AI research agent",
+  // No token: MAX_ONLY_BENEFIT_LABELS writes this one out as a literal, so
+  // there is no constant to interpolate. The drift test still pins it.
+  "plan.included.max.8":
+    "Four times the planner runway: 120 open slots per UGC Deal, not 30",
+
+  "plan.notIncludedLite.0": "Boosted campaigns (warmed up & posted for you)",
+  "plan.notIncludedLite.1": "Credits for editing & premium posting",
+
+  "plan.railsSummary":
+    "Auto-posting through the API is free on every plan: credits are only for hands-on posting and for editing. The Ripple team warms your accounts up and posts for you.",
+
+  "trial.limitSentence":
+    "Your trial ends after {posts} posted videos. There is no time limit.",
+  "trial.shortLabel": "{posts} free posts",
+  "trial.includesSentence":
+    "{posts} free posts with full Max access, no card required.",
+} as const;
+
+/**
+ * ═══ THE HELPERS `app/page.tsx` CALLS ═════════════════════════════════════
+ *
+ * The landing page renders `PLAN_LANDING_INCLUDED[tier]` etc. straight from
+ * `lib/pricing-display.ts`. These four helpers are the translated stand-ins:
+ * same order, same count, same English text, resolved through `t`.
+ *
+ * They take the translator as their first argument rather than calling
+ * `useEditorT` themselves, because they are not hooks and `app/page.tsx`
+ * already holds one `t` for the whole page.
+ *
+ *   const t = useEditorT("landing");
+ *   planTagline(t, "lite")        -> "Every feature. No credits, …"
+ *   planIncluded(t, "lite")       -> string[7], in card order
+ *   planNotIncludedLite(t)        -> string[2]
+ *
+ * `plan.railsSummary` needs no wrapper at all — it is one key with no token:
+ * `t("plan.railsSummary")`. The three `trial.*` keys share one variable bag,
+ * exported below: `t("trial.shortLabel", TRIAL_VARS)`.
+ */
+export type LandingT = Translator<"landing">;
+
+/** Every number the `plan.included.*` strings can interpolate, per tier. */
+const PLAN_INCLUDED_VARS: Record<SoldTier, Vars> = {
+  lite: {
+    posts: PLAN_LIMITS.lite.postsPerDay,
+    refreshes: PLAN_LIMITS.lite.refreshesPerDay,
+  },
+  pro: {
+    posts: PLAN_LIMITS.pro.postsPerDay,
+    refreshes: PLAN_LIMITS.pro.refreshesPerDay,
+    credits: MONTHLY_CREDIT_ALLOTMENT.PRO,
+    boosted: INCLUDED_BOOSTED_CAMPAIGNS.PRO,
+  },
+  max: {
+    posts: PLAN_LIMITS.max.postsPerDay,
+    refreshes: PLAN_LIMITS.max.refreshesPerDay,
+    credits: MONTHLY_CREDIT_ALLOTMENT.MAX,
+    boosted: INCLUDED_BOOSTED_CAMPAIGNS.MAX,
+  },
+};
+
+/** How many bullets each tier's card shows. Mirrors PLAN_LANDING_INCLUDED. */
+const PLAN_INCLUDED_COUNT: Record<SoldTier, number> = {
+  lite: 7,
+  pro: 8,
+  max: 9,
+};
+
+/** The tier's one-line tagline, translated. Mirrors PLAN_CARD_TAGLINES. */
+export function planTagline(t: LandingT, plan: SoldTier): string {
+  return t(`plan.tagline.${plan}`);
+}
+
+/**
+ * The tier's feature bullets, translated, in card order. Mirrors
+ * `PLAN_LANDING_INCLUDED[plan]`.
+ *
+ * The key is built from `plan` and the index, which types cannot check, so it
+ * is cast once here rather than at every call site. The drift test is what
+ * actually proves the count and the order match the source array.
+ */
+export function planIncluded(t: LandingT, plan: SoldTier): string[] {
+  return Array.from({ length: PLAN_INCLUDED_COUNT[plan] }, (_, i) =>
+    t(
+      `plan.included.${plan}.${i}` as keyof typeof landingPricing,
+      PLAN_INCLUDED_VARS[plan],
+    ),
+  );
+}
+
+/** Lite's two real absences, translated. Mirrors PLAN_LANDING_NOT_INCLUDED_LITE. */
+export function planNotIncludedLite(t: LandingT): string[] {
+  return [t("plan.notIncludedLite.0"), t("plan.notIncludedLite.1")];
+}
+
+/**
+ * The one variable every `trial.*` string interpolates.
+ *
+ * ⚠️ THE DIGIT IS NEVER WRITTEN INTO A CATALOGUE STRING. `app/trial-copy.ts`
+ * exists precisely because five surfaces had each hand-typed the trial's size
+ * and three of them were wrong; a catalogue that bakes `5` into four
+ * languages would rebuild that bug in four more places.
+ */
+export const TRIAL_VARS: Vars = { posts: TRIAL_FREE_POSTS };

@@ -50,4 +50,18 @@ export const PENDING_TRANSLATION: Record<NamespaceName, readonly string[]> = {
   // ⚠️ EMPTY AGAIN, 2026-08-29. The five editor onboarding "put the page away
   // / bring it back" keys are now translated in hi, tl, ur and id.
   workspace: [],
+  /**
+   * ⚠️ THE LANDING PAGE, ADDED 2026-08-31, AND IT MUST STAY EMPTY.
+   *
+   * Owner: *"also have it on the landing page nav bar too to translate the
+   * landing page"* — and, from the pass before it, *"I shouldn't have to go
+   * through and tell you what's not translated."* A landing page that is half
+   * English is the exact outcome that sentence was about, and parking keys
+   * HERE is how it would happen quietly: the suite goes green, the page stays
+   * English, and nobody looks again.
+   *
+   * ⛔ So this array is not a place to put landing keys. If it is red because
+   * English grew, the fix is the four translations, not an entry here.
+   */
+  landing: [],
 };

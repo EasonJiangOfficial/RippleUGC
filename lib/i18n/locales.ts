@@ -11,11 +11,42 @@
  * "pakastani" is URDU. There is no language called Pakistani; Urdu is the
  * national language of Pakistan, so that is what the option says.
  *
- * ═══ NO i18n LIBRARY, AND THAT IS A DECISION ═══════════════════════════════
+ * ═══ NO i18n LIBRARY, AND THAT IS STILL A DECISION ════════════════════════
  * next-intl / i18next would be a FRAMEWORK-WIDE commitment (a middleware
- * locale segment, a routing change, a build-time message pipeline) bought for
- * ONE confined surface. This file plus lib/i18n/catalogue.ts is the whole
- * mechanism and imports nothing.
+ * locale segment, a routing change, a build-time message pipeline). This file
+ * plus lib/i18n/catalogue.ts is the whole mechanism and imports nothing.
+ *
+ * ⚠️ THE "ONE CONFINED SURFACE" CLAUSE IS RETIRED — READ THIS BEFORE QUOTING
+ * THE OLD ONE. Until 2026-08-31 this docblock said the mechanism was bought
+ * for ONE confined surface, the editor route, mounted solely by
+ * app/editor/layout.tsx, and that no creator or marketing surface had a
+ * translator. The owner then said, verbatim: *"also have it on the landing
+ * page nav bar too to translate the landing page"*. So the boundary moved,
+ * and a docblock that keeps asserting a rule the code no longer follows is
+ * worse than no docblock.
+ *
+ * WHERE IT STANDS NOW — three mounts, ONE mechanism:
+ *
+ *   1. app/editor/layout.tsx        — the editor workspace, `persist` on
+ *                                     (`/api/editor/locale`, the database).
+ *   2. app/become-editor/page.tsx   — the applicant, `persist={false}`
+ *                                     (localStorage `ripple.editor.locale`).
+ *   3. app/page.tsx                 — the LANDING page, `persist={false}`.
+ *                                     A visitor has no account, and
+ *                                     `/api/editor*` is behind the editor
+ *                                     gate, so a PATCH would 403 and the
+ *                                     selector would snap back to English.
+ *                                     Same storage key as (2), so a visitor
+ *                                     who picks Urdu here is still in Urdu
+ *                                     when they apply and when they first
+ *                                     load the workspace.
+ *
+ * ⛔ WHAT DID *NOT* CHANGE, and must not: there is no second catalogue, no
+ * second provider, no second hook, no routing locale segment and no library.
+ * The landing page is a fifth NAMESPACE (`lib/i18n/en/landing/`) read by the
+ * same `useEditorT`. Widening the boundary again means one more namespace and
+ * one more mount, and nothing else. If a future change needs more than that,
+ * that is the moment to re-argue the library, not before.
  *
  * ═══ PURE. NO PRISMA, NO react, NO next/*. ═════════════════════════════════
  * Read by a client component, an API route and a Zod schema alike.

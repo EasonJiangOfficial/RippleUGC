@@ -38,6 +38,17 @@ import {
   computePlanEarnings,
   vidsForPrice,
 } from "@/lib/pricing-display";
+/**
+ * ⬅️ 2026-08-31, THE LANDING PAGE WAS TRANSLATED. Every user-visible sentence
+ * on app/page.tsx moved into the `landing` catalogue namespace, so a guard that
+ * greps the PAGE for an English phrase would now pass vacuously against a
+ * `t("…")` call it cannot read. The fix is the repo's own source-guard idiom
+ * used one level deeper: assert the CALL SITE in the page source AND the
+ * ENGLISH VALUE in the catalogue. Both halves are required — the call proves
+ * the card still renders the line, the value proves the line still says what
+ * the owner asked for. Nothing here was weakened; each assertion gained a leg.
+ */
+import { landing } from "@/lib/i18n/en/landing";
 
 const source = readFileSync(join(process.cwd(), "app/page.tsx"), "utf8");
 
@@ -61,7 +72,8 @@ describe("landing pricing section renders all three SOLD tiers", () => {
     // If the section markers are ever renamed, every other test here would
     // vacuously pass against an empty string. Fail loudly instead.
     expect(pricingSection.length).toBeGreaterThan(1000);
-    expect(pricingSection).toContain("Toggle yearly billing");
+    expect(pricingSection).toContain('ariaLabel={t("pricing.toggleAria")}');
+    expect(landing["pricing.toggleAria"]).toBe("Toggle yearly billing");
   });
 
   it("sells Lite, Pro and Max — the entry tier is a card again", () => {
@@ -78,7 +90,10 @@ describe("landing pricing section renders all three SOLD tiers", () => {
     // The trial card ("Claim your 5 free videos") stays a bare /register —
     // that click is not a tier choice.
     expect(pricingCode).toContain("href={`/register?plan=${card.key}`}");
-    expect(pricingCode).toContain("Choose {card.name}");
+    // The label is keyed now, and the tier arrives as the `{plan}` token — so
+    // the CTA still names the card it belongs to, in every language.
+    expect(pricingCode).toContain('t("pricing.choose", { plan: card.name })');
+    expect(landing["pricing.choose"]).toBe("Choose {plan}");
   });
 
   it("renders THREE cards from one mapped list, and the grid says so", () => {
@@ -87,7 +102,12 @@ describe("landing pricing section renders all three SOLD tiers", () => {
     expect(pricingSection).toContain("md:grid-cols-3");
     expect(pricingSection).not.toContain("md:grid-cols-2 gap-6");
     // One card body, mapped — not three hand-written ones that can drift.
-    expect(pricingCode.match(/PLAN_LANDING_INCLUDED\[card\.key\]/g)).toHaveLength(1);
+    // ⬅️ The shared record is now read through `planIncluded(t, tier)`, which
+    // still resolves ONE list per tier from ONE place. The property this pins
+    // is unchanged: a single indexed read, never a per-tier literal.
+    expect(pricingCode.match(/planIncluded\(t, card\.key\)/g)).toHaveLength(1);
+    expect(pricingCode).not.toContain('planIncluded(t, "pro")');
+    expect(pricingCode).not.toContain('planIncluded(t, "max")');
     expect(pricingCode).not.toContain("PLAN_LANDING_INCLUDED.pro");
     expect(pricingCode).not.toContain("PLAN_LANDING_INCLUDED.max");
   });
@@ -159,8 +179,9 @@ describe("landing pricing section renders all three SOLD tiers", () => {
     // boosted campaigns and credits. What this test pins is that the card keeps
     // RENDERING the list at all: listing the tier without listing what it lacks
     // is the dishonest option, whatever the list currently holds.
-    expect(source).toContain("PLAN_LANDING_NOT_INCLUDED_LITE");
-    expect(pricingSection).toContain("PLAN_LANDING_NOT_INCLUDED_LITE");
+    // Asserted on comment-STRIPPED code: the JSX note beside this list names
+    // the old constant, so matching the raw section would pass on prose.
+    expect(pricingCode).toContain("planNotIncludedLite(t).map");
   });
 });
 
@@ -170,22 +191,38 @@ describe("THE FREE TRIAL IS ITS OWN CARD, AND IT IS NOT SEVEN DAYS", () => {
     // from TRIAL_FREE_POSTS (app/trial-copy.ts, itself read from
     // lib/trial-gate.ts) so this page can't drift from the real enforced
     // limit again. See app/__tests__/trial-copy.test.ts for the drift guard.
-    expect(pricingSection).toContain("Your first {TRIAL_FREE_POSTS} videos, free");
-    expect(pricingSection).toContain("Claim your {TRIAL_FREE_POSTS} free videos");
+    // The count is STILL interpolated from TRIAL_FREE_POSTS; it is now handed
+    // to the translator as a `{count}` token instead of being spliced into
+    // JSX, so the drift guard it protects is intact.
+    expect(pricingSection).toContain(
+      't("pricing.trialHeading", { count: TRIAL_FREE_POSTS })',
+    );
+    expect(pricingSection).toContain(
+      't("pricing.trialCta", { count: TRIAL_FREE_POSTS })',
+    );
+    expect(landing["pricing.trialHeading"]).toBe("Your first {count} videos, free");
+    expect(landing["pricing.trialCta"]).toBe("Claim your {count} free videos");
     // It sits BEFORE the plan grid — the end of the flow, ahead of the price.
-    expect(pricingSection.indexOf("Your first {TRIAL_FREE_POSTS} videos, free")).toBeLessThan(
+    expect(pricingSection.indexOf('t("pricing.trialHeading"')).toBeLessThan(
       pricingSection.indexOf("md:grid-cols-3"),
     );
   });
 
   it("describes the concierge onboarding that actually exists", () => {
-    expect(pricingSection).toContain("Book a call with Benson, our partner.");
-    expect(pricingSection).toContain(
+    expect(pricingSection).toContain('t("pricing.trialStep2")');
+    expect(pricingSection).toContain('t("pricing.trialStep3")');
+    expect(landing["pricing.trialStep2"]).toBe(
+      "Book a call with Benson, our partner.",
+    );
+    expect(landing["pricing.trialStep3"]).toBe(
       "He connects all your accounts on the call.",
     );
     // Interpolated, not hand-typed — see the note above.
     expect(pricingSection).toContain(
-      "He posts ${TRIAL_FREE_POSTS} videos and auto-warms them up.",
+      't("pricing.trialStep4", { count: TRIAL_FREE_POSTS })',
+    );
+    expect(landing["pricing.trialStep4"]).toBe(
+      "He posts {count} videos and auto-warms them up.",
     );
   });
 
@@ -212,8 +249,8 @@ describe("THE FREE TRIAL IS ITS OWN CARD, AND IT IS NOT SEVEN DAYS", () => {
 describe("the flow comes first and the price comes after it", () => {
   it("orders the section: flow, then cost, then trial card, then plans", () => {
     const flow = pricingSection.indexOf("<EarningsFlow />");
-    const cost = pricingSection.indexOf("And what it costs");
-    const trial = pricingSection.indexOf("Your first {TRIAL_FREE_POSTS} videos, free");
+    const cost = pricingSection.indexOf('t("pricing.costEyebrow")');
+    const trial = pricingSection.indexOf('t("pricing.trialHeading"');
     const cards = pricingSection.indexOf("md:grid-cols-3");
     expect(flow).toBeGreaterThan(-1);
     expect(flow).toBeLessThan(cost);
@@ -265,7 +302,8 @@ describe("the numbers those cards will print", () => {
     expect(vidsForPrice(PRICING.pro.monthly)).toBe(6);
     expect(vidsForPrice(PRICING.max.monthly)).toBe(14);
     // The disambiguating line the card now prints beside it.
-    expect(pricingSection).toContain("not a video limit");
+    expect(pricingSection).toContain('t("pricing.priceExplainer"');
+    expect(landing["pricing.priceExplainer"]).toContain("not a video limit");
   });
 
   it("the Lite bullet list is non-empty, and its absences are the two real ones", () => {

@@ -22,6 +22,20 @@
  *    JSX, no magic minutes, no second month length.
  *
  * Defaults are pre-filled, so "Next, Next, Next" is a complete run.
+ *
+ * ═══ EVERY SENTENCE COMES FROM THE `landing` CATALOGUE ═════════════════════
+ * `app/page.tsx` mounts `EditorLocaleProvider persist={false}`, so this flow
+ * renders in the visitor's language. `/pricing` mounts NO provider, and that
+ * is deliberate: `useEditorT` falls back to English outside one, so that page
+ * renders exactly as it did before this extraction.
+ *
+ * ⚠️ SENTENCES ARE WHOLE KEYS, NOT SPANS. The reveal used to split each
+ * sentence across five JSX children so it could put `.nums` on the numbers;
+ * that hands a translator "videos over" as its own string, which no language
+ * but English can order. Each sentence is now one `{token}`-bearing key and
+ * the whole paragraph carries `.nums`. That also keeps money upright in Urdu:
+ * `translate()` bidi-isolates each substituted value, which a raw `$` sitting
+ * beside a `{value}` in JSX would never get.
  */
 import { useMemo, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, RotateCcw } from "lucide-react";
@@ -31,38 +45,23 @@ import {
   DAYS_PER_MONTH,
   FLOW_DEFAULTS,
   INPUT_LIMITS,
+  VIDEO_LEGS,
   computeEarningsFlow,
   formatHours,
   formatMoney,
   type EarningsFlowInput,
   type VideoLeg,
 } from "@/lib/landing/earnings-flow";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
-/** The question steps, in order. The reveal is index `STEPS.length`. */
-const STEPS = [
-  {
-    id: "volume",
-    question: "How many videos do you make in a day?",
-    hint: "Across every brand you work with.",
-  },
-  {
-    id: "pay",
-    question: "What's your base pay per video?",
-    hint: "The flat fee a brand pays you for one video, before any bonuses.",
-  },
-  {
-    id: "time",
-    question: "How long does one video actually take you?",
-    hint: "Minutes on each step, start to finish.",
-  },
-] as const;
-
-const LEG_LABELS: Record<VideoLeg, string> = {
-  ideate: "Ideating it",
-  film: "Filming it",
-  edit: "Editing it",
-  post: "Posting it",
-};
+/**
+ * The question steps, in order. The reveal is index `STEP_IDS.length`.
+ *
+ * ⬅️ THE QUESTION AND HINT TEXT LEFT THIS ARRAY. They are now
+ * `flow.question.<id>` / `flow.hint.<id>` in the landing catalogue, so the id
+ * is the only thing an English literal was ever needed for.
+ */
+const STEP_IDS = ["volume", "pay", "time"] as const;
 
 const FIELD =
   "w-full border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-3 text-mono-data nums text-themed outline-none transition-colors duration-state ease-state focus:border-[var(--color-primary)]";
@@ -124,12 +123,44 @@ function NumberField({
 }
 
 export function EarningsFlow() {
+  const t = useEditorT("landing");
   const [step, setStep] = useState(0);
   const [answers, setAnswers] = useState<EarningsFlowInput>(FLOW_DEFAULTS);
 
   const result = useMemo(() => computeEarningsFlow(answers), [answers]);
-  const isReveal = step === STEPS.length;
-  const totalSteps = STEPS.length + 1;
+  const isReveal = step === STEP_IDS.length;
+  const totalSteps = STEP_IDS.length + 1;
+
+  /**
+   * The four leg labels, by key.
+   *
+   * ⚠️ IT IS A FUNCTION, NOT `label={t(`flow.leg.${leg}`)}` INLINE. The
+   * repo's extraction scanner walks the initializer of every copy-bearing JSX
+   * attribute looking for string literals, and a TEMPLATE HEAD inside one
+   * reads to it as hard-coded English even when it is only building a key.
+   * Hoisting the call out of the attribute keeps the guard honest instead of
+   * teaching it an exception.
+   */
+  const legLabel = (leg: VideoLeg) => t(`flow.leg.${leg}`);
+
+  /**
+   * The catalogue key for one AUTOMATED_CAPABILITIES chip. Keyed by the LEG it
+   * removes, because the labels themselves live in lib/landing/earnings-flow.ts
+   * (which this component does not own) and `leg` is the stable identity.
+   *
+   * ⚠️ `film` IS IN THIS MAP ONLY BECAUSE THE TYPE SAYS IT COULD BE. Filming
+   * is the one leg Ripple never automates — that is the component's whole
+   * argument — so `AUTOMATED_CAPABILITIES` never carries it and this branch is
+   * unreachable with today's data. It points at the existing `flow.leg.film`
+   * string rather than at an invented capability key, so nothing has to be
+   * translated for a chip that does not exist.
+   */
+  const capabilityLabel = (leg: VideoLeg | null) =>
+    leg === null
+      ? t("flow.capability.warmup")
+      : leg === "film"
+        ? legLabel(leg)
+        : t(`flow.capability.${leg}`);
 
   const setLeg = (leg: VideoLeg, minutes: number) =>
     setAnswers((a) => ({
@@ -150,7 +181,7 @@ export function EarningsFlow() {
           className="nums shrink-0 font-mono text-micro uppercase text-themed-dim"
           aria-live="polite"
         >
-          Step {step + 1} of {totalSteps}
+          {t("flow.step", { n: step + 1, total: totalSteps })}
         </p>
         <div className="flex flex-1 gap-1" aria-hidden="true">
           {Array.from({ length: totalSteps }, (_, i) => (
@@ -173,18 +204,20 @@ export function EarningsFlow() {
               id="earnings-flow-heading"
               className="text-heading-2 text-themed [text-wrap:balance]"
             >
-              {STEPS[step].question}
+              {t(`flow.question.${STEP_IDS[step]}`)}
             </h3>
             <p className="mt-2 text-body-sm text-themed-dim">
-              {STEPS[step].hint}
+              {t(`flow.hint.${STEP_IDS[step]}`)}
             </p>
 
             <div className="mt-7">
-              {STEPS[step].id === "volume" && (
+              {STEP_IDS[step] === "volume" && (
                 <NumberField
                   id="flow-videos-per-day"
-                  label="Videos per day"
-                  suffix={`= ${result.videosPerMonth} a month`}
+                  label={t("flow.field.videosPerDay")}
+                  suffix={t("flow.field.videosPerDay.suffix", {
+                    count: result.videosPerMonth,
+                  })}
                   value={answers.videosPerDay}
                   min={INPUT_LIMITS.videosPerDay.min}
                   max={INPUT_LIMITS.videosPerDay.max}
@@ -194,10 +227,13 @@ export function EarningsFlow() {
                 />
               )}
 
-              {STEPS[step].id === "pay" && (
+              {/* i18n-exempt: `prefix="$"` below is a bare currency symbol —
+                  the same glyph in every language this page ships, and the
+                  field it marks holds the visitor's OWN number. */}
+              {STEP_IDS[step] === "pay" && (
                 <NumberField
                   id="flow-base-pay"
-                  label="Base pay per video"
+                  label={t("flow.field.basePay")}
                   prefix="$"
                   value={answers.basePayPerVideo}
                   min={INPUT_LIMITS.basePayPerVideo.min}
@@ -208,14 +244,14 @@ export function EarningsFlow() {
                 />
               )}
 
-              {STEPS[step].id === "time" && (
+              {STEP_IDS[step] === "time" && (
                 <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-                  {(Object.keys(LEG_LABELS) as VideoLeg[]).map((leg) => (
+                  {VIDEO_LEGS.map((leg) => (
                     <NumberField
                       key={leg}
                       id={`flow-minutes-${leg}`}
-                      label={LEG_LABELS[leg]}
-                      suffix="min"
+                      label={legLabel(leg)}
+                      suffix={t("flow.field.minutes.suffix")}
                       value={answers.minutesPerLeg[leg]}
                       min={INPUT_LIMITS.minutesPerLeg.min}
                       max={INPUT_LIMITS.minutesPerLeg.max}
@@ -234,15 +270,14 @@ export function EarningsFlow() {
               id="earnings-flow-heading"
               className="text-heading-2 text-themed [text-wrap:balance]"
             >
-              Here&apos;s your month.
+              {t("flow.reveal.heading")}
             </h3>
-            <p className="mt-2 text-body-sm text-themed-dim">
-              <span className="nums">{result.videosPerMonth}</span> videos over{" "}
-              <span className="nums">{DAYS_PER_MONTH}</span> days, at{" "}
-              <span className="nums">
-                {formatMoney(result.input.basePayPerVideo)}
-              </span>{" "}
-              base pay each.
+            <p className="nums mt-2 text-body-sm text-themed-dim">
+              {t("flow.reveal.summary", {
+                videos: result.videosPerMonth,
+                days: DAYS_PER_MONTH,
+                pay: formatMoney(result.input.basePayPerVideo),
+              })}
             </p>
 
             {/* ── The instrument panel: the number the flow was for. On
@@ -250,19 +285,16 @@ export function EarningsFlow() {
                 themes. ── */}
             <div className="mt-6 bg-[var(--loud)] px-5 py-7 text-center md:px-8">
               <p className="font-mono text-micro uppercase text-[var(--loud-muted)]">
-                You earn today
+                {t("flow.earn.label")}
               </p>
               <p className="nums mt-2 text-5xl font-extrabold leading-none tracking-tight text-[var(--loud-text)] md:text-6xl">
                 {formatMoney(result.monthlyBasePay)}
               </p>
-              <p className="mt-3 border-t border-[var(--loud-hairline)] pt-3 font-mono text-micro uppercase leading-relaxed text-[var(--loud-muted)]">
-                for{" "}
-                <span className="nums">
-                  {formatHours(result.hoursPerMonthToday)}
-                </span>{" "}
-                hours of work &mdash;{" "}
-                <span className="nums">{result.minutesPerVideoToday}</span> min
-                a video
+              <p className="nums mt-3 border-t border-[var(--loud-hairline)] pt-3 font-mono text-micro uppercase leading-relaxed text-[var(--loud-muted)]">
+                {t("flow.earn.footnote", {
+                  hours: formatHours(result.hoursPerMonthToday),
+                  minutes: result.minutesPerVideoToday,
+                })}
               </p>
             </div>
 
@@ -278,21 +310,21 @@ export function EarningsFlow() {
                     className="h-3.5 w-3.5 shrink-0 text-[var(--color-success)]"
                     aria-hidden="true"
                   />
-                  {cap.label}
+                  {capabilityLabel(cap.leg)}
                   <span className="nums text-themed-dim">
                     {cap.leg
-                      ? `−${result.input.minutesPerLeg[cap.leg]} min`
-                      : "included"}
+                      ? t("flow.capability.saved", {
+                          minutes: result.input.minutesPerLeg[cap.leg],
+                        })
+                      : t("flow.capability.included")}
                   </span>
                 </li>
               ))}
             </ul>
-            <p className="mt-3 text-body-sm text-themed-dim">
-              Filming stays yours &mdash;{" "}
-              <span className="nums">{result.minutesPerVideoWithRipple}</span>{" "}
-              minutes a video. Auto-warm-up saves you no time because nobody
-              was doing it by hand; it&apos;s a thing you get, not a thing you
-              stop doing.
+            <p className="nums mt-3 text-body-sm text-themed-dim">
+              {t("flow.filming", {
+                minutes: result.minutesPerVideoWithRipple,
+              })}
             </p>
 
             <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -301,7 +333,7 @@ export function EarningsFlow() {
                   {formatHours(result.hoursSavedPerMonth)}
                 </p>
                 <p className="mt-1.5 text-body-sm text-themed-muted">
-                  hours back / month
+                  {t("flow.stat.hoursBack")}
                 </p>
               </div>
               <div className={STAT_CELL}>
@@ -309,7 +341,7 @@ export function EarningsFlow() {
                   {result.extraVideosPerMonth}
                 </p>
                 <p className="mt-1.5 text-body-sm text-themed-muted">
-                  more videos you could make
+                  {t("flow.stat.moreVideos")}
                 </p>
               </div>
               <div className={STAT_CELL}>
@@ -317,18 +349,19 @@ export function EarningsFlow() {
                   {formatMoney(result.totalMonthlyEarnings)}
                 </p>
                 <p className="mt-1.5 text-body-sm text-themed-muted">
-                  a month, all in
+                  {t("flow.stat.allIn")}
                 </p>
               </div>
             </div>
 
-            <p className="mt-4 border-t border-[var(--hairline)] pt-4 font-mono text-micro uppercase leading-relaxed text-themed-dim">
-              {formatHours(result.hoursPerMonthToday)} hrs &rarr;{" "}
-              {formatHours(result.hoursPerMonthWithRipple)} hrs. The reclaimed{" "}
-              {formatHours(result.hoursSavedPerMonth)} hrs are valued at your
-              own pace today &mdash; {result.minutesPerVideoToday} min a video,
-              not the {result.minutesPerVideoWithRipple} Ripple leaves you. You
-              still need the campaigns to fill them.
+            <p className="nums mt-4 border-t border-[var(--hairline)] pt-4 font-mono text-micro uppercase leading-relaxed text-themed-dim">
+              {t("flow.reconciliation", {
+                today: formatHours(result.hoursPerMonthToday),
+                withRipple: formatHours(result.hoursPerMonthWithRipple),
+                saved: formatHours(result.hoursSavedPerMonth),
+                minutesToday: result.minutesPerVideoToday,
+                minutesWithRipple: result.minutesPerVideoWithRipple,
+              })}
             </p>
           </div>
         )}
@@ -343,7 +376,7 @@ export function EarningsFlow() {
           className={NAV_BUTTON}
         >
           <ArrowLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          Back
+          {t("flow.back")}
         </button>
 
         {isReveal ? (
@@ -356,15 +389,17 @@ export function EarningsFlow() {
             className={NAV_BUTTON}
           >
             <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            Start over
+            {t("flow.startOver")}
           </button>
         ) : (
           <button
             type="button"
-            onClick={() => setStep((s) => Math.min(STEPS.length, s + 1))}
+            onClick={() => setStep((s) => Math.min(STEP_IDS.length, s + 1))}
             className={PRIMARY_BUTTON}
           >
-            {step === STEPS.length - 1 ? "See what you'd make" : "Next"}
+            {step === STEP_IDS.length - 1
+              ? t("flow.seeResult")
+              : t("flow.next")}
             <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           </button>
         )}

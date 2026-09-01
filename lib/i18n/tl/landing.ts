@@ -1,0 +1,602 @@
+/**
+ * TAGALOG / FILIPINO — the `landing` namespace. A full translation of
+ * lib/i18n/en/landing/{page,demo,pricing}.ts flattened into ONE file: same
+ * keys, same `{token}`s, Filipino values.
+ *
+ * REGISTER: conversational Taglish, the way a Filipino UGC creator or video
+ * editor actually writes. English technical nouns stay English because that is
+ * what people say out loud (video, content, schedule, caption, account,
+ * dashboard, platform, upload, views, earnings, credits, deal, hook, niche).
+ * The CONNECTIVE prose around them is Tagalog: verbs, headlines, hints and
+ * CTAs. Second person is "mo/ka", never the stiff "inyo".
+ *
+ * ⛔ NEVER TRANSLATED, in every locale: RippleUGC, Ripple, Instagram, TikTok,
+ * YouTube, Facebook, Google Drive, PayPal, Discord, the plan tier names (Lite,
+ * Pro, Max), the container formats (MP4, MOV, WebM), `rippleugc.com` and the
+ * hashtag strings.
+ *
+ * DELIBERATELY LEFT IN ENGLISH BEYOND THAT LIST, because the Tagalog coinage
+ * is not a word anyone uses: the format acronyms and format names creators
+ * publish under (GRWM, Unboxing, Meal Prep, Date Night), the niche labels
+ * (Skincare, Beauty, Fashion), the unit abbreviations (7d / 30d / 90d, min),
+ * and the pure-token money string `${amount}`.
+ *
+ * ⚠️ NO EM DASHES IN ANY VALUE, same as the English files. Colon, comma or
+ * full stop.
+ */
+import type { Namespace } from "../catalogue";
+
+export const landing = {
+  // ─── Nav ────────────────────────────────────────────────────────────────
+  "nav.features": "Mga feature",
+  "nav.howItWorks": "Paano ito gumagana",
+  "nav.pricing": "Presyo",
+  "nav.signIn": "Mag-sign in",
+  "nav.getStarted": "Magsimula na",
+  "nav.toggleMenu": "Buksan o isara ang menu",
+
+  // ─── Hero ───────────────────────────────────────────────────────────────
+  // Binabasa kasama ang hero.headlineLine1 at hero.headlineLine2:
+  // "I-automate ang UGC content workflow mo."
+  "hero.morph1": "I-automate",
+  "hero.morph2": "Palakihin",
+  "hero.morph3": "Pasimplehin",
+  "hero.morph4": "Pagkakitaan",
+  "hero.pill": "Nagpo-post na sa Instagram, TikTok, YouTube at Facebook",
+  "hero.headlineLine1": "ang UGC",
+  "hero.headlineLine2": "content workflow mo.",
+  "hero.subhead":
+    "I-schedule ang mga video mo sa Instagram, TikTok, YouTube at Facebook sa lahat ng account mo. Mag-upload nang isang beses, piliin ang oras, at ang RippleUGC na ang bahala sa iba, kahit tulog ka.",
+  "hero.cta": "Simulan ang libreng trial mo",
+
+  // ─── Logo bar ───────────────────────────────────────────────────────────
+  "logos.heading": "Ginagamit ng mga creator mula sa mga brand na ito",
+
+  // ─── Workflow strip ─────────────────────────────────────────────────────
+  "workflow.eyebrow": "WORKFLOW",
+  "workflow.headingLead": "Ikaw ang gumagawa. Kami ang bahala sa",
+  "workflow.headingAccent": "iba pa.",
+  "workflow.subhead":
+    "Ina-automate ng RippleUGC ang bawat hakbang ng content workflow mo maliban sa creative na parte, para makapokus ka sa mahalaga.",
+  "workflow.ofSix": "sa 6",
+  "workflow.hrs": "oras",
+  "workflow.automatedShort": "naka-automate",
+  "workflow.savedShort": "naitipid / buwan",
+  "workflow.extraShort": "dagdag / buwan",
+  "workflow.maxNote":
+    "Max plan: {brands} brand × {perDay}/araw. Hindi pa kasama ang view bonuses.",
+  "workflow.stepsAutomated": "hakbang na naka-automate",
+  "workflow.savedPerMonth": "naitipid kada buwan",
+  "workflow.extraEarning": "posibleng dagdag kita/buwan",
+  "workflow.maxEarningsNote":
+    "Pinakamataas na kita: {brands} brand × {perBrandPerDay} video/araw = {perDay}/araw. Ang auto upload at auto posting ay nakakatipid ng humigit-kumulang {minutes} min kada video. Kung ibabalik mo iyon sa pag-film, mga {extraVideos} pang video kada buwan sa halagang ${pay} bawat isa. Hindi pa kasama ang view bonuses.",
+  "workflow.step.inspiration": "Paghahanap ng Inspirasyon",
+  "workflow.step.filming": "Pag-film",
+  "workflow.step.editing": "Pag-edit",
+  "workflow.step.warmup": "Pag-warm Up ng Account",
+  "workflow.step.posting": "Pag-post",
+  "workflow.step.payment": "Pagsubaybay sa Bayad",
+  "workflow.postingNote": "Walang epekto sa views",
+  "workflow.tagAutomated": "Naka-automate",
+  "workflow.tagYou": "Ikaw",
+
+  // ─── Solo 1: scheduling ─────────────────────────────────────────────────
+  "scheduling.eyebrow": "PAG-SCHEDULE",
+  "scheduling.headingLead": "I-schedule nang isang beses, i-publish",
+  "scheduling.headingAccent": "kahit saan",
+  "scheduling.body":
+    "Ikonekta ang lahat ng Instagram, TikTok, YouTube at Facebook account mo. Piliin ang video, isulat ang caption, piliin ang oras, at kusang ipo-post iyon ng RippleUGC sa bawat account na pipiliin mo. I-drag and drop sa calendar para agad ma-reschedule. Dumadaan ang mga post sa opisyal na API ng mga platform, kaya ang auto-posting ay",
+  "scheduling.bodyEmphasis": "walang epekto sa view count o reach mo",
+  "scheduling.bullet1":
+    "Ang auto-posting ay walang epekto sa view count o reach mo",
+  "scheduling.bullet2": "Mag-post sa maraming account nang sabay-sabay",
+  "scheduling.bullet3": "Visual na calendar na may month, week at day view",
+  "scheduling.bullet4": "I-drag and drop para i-reschedule ang mga post",
+  "scheduling.bullet5": "Kusang sinusubukan ulit kapag pansamantalang nabigo",
+  "scheduling.mock.newPost": "Bagong Post",
+  "scheduling.mock.caption": "Caption",
+  "scheduling.mock.captionHint":
+    "Ito ang ipo-post bilang caption sa Instagram, TikTok, YouTube at Facebook",
+  "scheduling.mock.captionPlaceholder": "Sumulat ng nakaka-engganyong caption...",
+  "scheduling.mock.script": "Script",
+  "scheduling.mock.scriptHint":
+    "Personal na notes lang, hindi kasama kapag nag-post",
+  "scheduling.mock.scriptPlaceholder": "Mga sasabihin mo, notes sa script...",
+  "scheduling.mock.hashtags": "# Hashtags",
+  "scheduling.mock.hashtagsHint":
+    "Idinudugtong sa description sa oras ng pag-post",
+  "scheduling.mock.video": "Video",
+  "scheduling.mock.file": "File",
+  "scheduling.mock.uploadCta": "I-click o i-drag para mag-upload",
+  "scheduling.mock.uploadFormats": "MP4, MOV, WebM hanggang 500MB",
+  "scheduling.mock.schedule": "Schedule",
+  "scheduling.mock.scheduleValue": "Abr 1, 2026 nang 9:00 AM",
+  "scheduling.mock.accounts": "Mga account",
+  "scheduling.mock.submit": "Ipasa para Aprubahan",
+  "scheduling.mock.schedulePost": "I-schedule ang Post",
+
+  // ─── Solo 2: earnings ───────────────────────────────────────────────────
+  "earningsSection.eyebrow": "KITA",
+  "earningsSection.headingLead": "I-track ang",
+  "earningsSection.headingAccent": "bawat",
+  "earningsSection.headingTail": "dolyar na kinikita mo",
+  "earningsSection.subhead":
+    "Tingnan nang eksakto kung magkano na ang kinita mo: kada video, kada UGC deal, kada buwan. Kusang kinukuwenta ng RippleUGC ang base pay at ang bonus base sa views, kaya alam mo lagi kung magkano ang dapat sa iyo.",
+  "earningsSection.mock.title": "Pinansya",
+  "earningsSection.mock.subtitle":
+    "Subaybayan ang kita mo sa lahat ng UGC deal at video.",
+  "earningsSection.mock.exportCsv": "I-export sa CSV",
+  "earningsSection.mock.totalEarned": "Kabuuang Kita",
+  "earningsSection.mock.thisMonth": "Ngayong Buwan",
+  "earningsSection.mock.avgPerVideo": "Karaniwan kada Video",
+  "earningsSection.mock.totalVideos": "Kabuuang Video",
+  "earningsSection.mock.chartTitle": "Kita sa Paglipas ng Panahon",
+  "earningsSection.mock.week": "Linggo",
+  "earningsSection.mock.month": "Buwan",
+  "earningsSection.mock.year": "Taon",
+  "earningsSection.mock.basePay": "Base Pay",
+  "earningsSection.mock.viewBonus": "Bonus sa Views",
+  "earningsSection.mock.monthOct": "Okt",
+  "earningsSection.mock.monthNov": "Nob",
+  "earningsSection.mock.monthDec": "Dis",
+  "earningsSection.mock.monthJan": "Ene",
+  "earningsSection.mock.monthFeb": "Peb",
+  "earningsSection.mock.monthMar": "Mar",
+  "earningsSection.mock.monthApr": "Abr",
+  "earningsSection.bullet1":
+    "Sinusubaybayan ang base pay at bonus sa views kada video",
+  "earningsSection.bullet2": "I-filter ayon sa UGC deal, panahon o platform",
+  "earningsSection.bullet3":
+    "I-export ang kita mo sa CSV kahit anong oras",
+
+  // ─── Solo 3: dashboard ──────────────────────────────────────────────────
+  "dashboard.eyebrow": "DASHBOARD",
+  "dashboard.headingLead": "Ang buong",
+  "dashboard.headingAccent": "command center",
+  "dashboard.headingTail": "mo sa isang sulyap",
+  "dashboard.subhead":
+    "Tingnan nang eksakto kung ilang post ang naka-schedule, ilan ang lumabas ngayong araw, at alin ang nabigo, lahat sa isang dashboard. Real-time na stats, kamakailang aktibidad at malinaw na insight nang hindi naghahalungkat sa menu.",
+  "dashboard.bullet1":
+    "Bilang ng naka-schedule, na-publish at nabigong post",
+  "dashboard.bullet2": "Kamakailang aktibidad ng post na may live na status",
+  "dashboard.bullet3":
+    "Agad na alerto kapag may nabigo para walang nalulusutan",
+  "dashboard.mock.totalPosted": "Kabuuang Na-post",
+  "dashboard.mock.scheduled": "Naka-schedule",
+  "dashboard.mock.totalViews": "Kabuuang Views",
+  "dashboard.mock.earnings": "Kita",
+  "dashboard.mock.thisWeek": "Ngayong Linggo",
+  "dashboard.mock.failed": "Nabigo",
+
+  // ─── Solo 4: Google Drive auto-schedule ─────────────────────────────────
+  "drive.eyebrow": "AUTO-SCHEDULE",
+  "drive.headingLine1": "Ilagay lang ang video sa Drive,",
+  "drive.headingLine2Lead": "kami ang bahala sa",
+  "drive.headingLine2Accent": "iba pa",
+  "drive.subhead":
+    "Ikonekta ang isang Google Drive folder sa kahit anong UGC deal. Sa tuwing magdaragdag ka ng bagong video, kusang nakikita iyon ng RippleUGC, ina-upload, at isine-schedule sa mga account mo, na may matalinong pagitan ng oras base sa dami ng target mong post kada araw.",
+  "drive.bullet1": "Kusang nakikita ang bagong video kada 2 minuto",
+  "drive.bullet2":
+    "Matalinong scheduling base sa target mong post kada araw",
+  "drive.bullet3":
+    "Ginagamit ang filename bilang caption at ang default hashtags ng UGC deal",
+  "drive.bullet4":
+    "Sinusuportahan ang personal at shared na Google Drive folder",
+  "drive.mock.connected": "Nakakonekta",
+  "drive.mock.slot": "{time} · Kusang naka-schedule",
+
+  // ─── And more (carousel) ────────────────────────────────────────────────
+  "more.eyebrow": "AT MARAMI PANG IBA",
+  "more.headingLead": "Lahat ng",
+  "more.headingAccent": "iba pang",
+  "more.headingTail": "kailangan mo",
+  "more.subhead":
+    "Malalakas na tool na bumubuo sa natitirang bahagi ng content workflow mo.",
+
+  "more.calendar.title": "Visual na Content Calendar",
+  "more.calendar.desc":
+    "Tingnan ang buong content schedule mo sa isang sulyap. Month, week o day view. I-drag and drop para i-reschedule.",
+  "more.calendar.placeholder":
+    "Visual na content calendar na naka-month view at nagpapakita ng mga naka-schedule na post sa Instagram at TikTok",
+  "more.calendar.monthLabel": "Abril 2026",
+  "more.calendar.week": "Linggo",
+  "more.calendar.month": "Buwan",
+
+  "more.scraper.title": "Scraper ng Video na Pagkukunan ng Ideya",
+  "more.scraper.desc":
+    "I-scrape ang mga account ng kakumpitensya para makita kung ano ang viral. Views, likes, engagement. Hanapin kung ano ang umuubra.",
+  "more.scraper.placeholder":
+    "Scraper ng inspirasyon na nagpapakita ng mga TikTok at Instagram video ng kakumpitensya kasama ang views at engagement",
+  "more.scraper.trending": "Mga Trending na Video",
+
+  "more.library.title": "Cloud na Library ng Video",
+  "more.library.desc":
+    "Mag-upload nang isang beses, gamitin habambuhay. Ligtas na nakaimbak ang lahat ng video mo, handang i-schedule sa kahit anong account.",
+  "more.library.placeholder":
+    "Cloud na library ng video na may mga na-upload na UGC video na handang i-schedule sa mga social account",
+  "more.library.yourVideos": "Mga Video Mo",
+  "more.library.fileCount": "{count} file",
+
+  "more.batch.title": "Batch na Upload mula sa Google Drive",
+  "more.batch.desc":
+    "I-paste ang link ng Drive folder, i-scan ang lahat ng video, at i-schedule nang maramihan na may kusang pagitan ng oras.",
+  "more.batch.placeholder":
+    "Batch na upload ng video mula sa Google Drive na may kusang pagitan ng oras ng schedule",
+  "more.batch.mockTitle": "Batch na Upload",
+  "more.batch.uploadCta": "I-upload at I-schedule ({count})",
+
+  "more.inspiration.title":
+    "Library ng Inspirasyon at Research Agent",
+  "more.inspiration.desc":
+    "I-save ang mga trending na video sa library mo at tanungin ang AI research agent kung ano ang umuubra: mga format, hook at niche na panalo, hango sa totoong mga creator.",
+  "more.inspiration.placeholder":
+    "Library ng inspirasyon na puno ng na-save na trending na video kasama ang AI research agent na sumasagot kung ano ang umuubra",
+  "more.inspiration.aiBadge": "AI",
+  "more.inspiration.agent": "Research agent",
+  "more.inspiration.views": "{count} views",
+  "more.inspiration.quote":
+    "Ang hook sa unang 2s kasama ang caption na tanong ang pinakamaraming saves sa niche mo ngayon.",
+
+  // ─── Pricing ────────────────────────────────────────────────────────────
+  "pricing.trialPill": "Limang video na ipo-post para sa iyo, libre",
+  "pricing.headingLead": "Magkano ba talaga ang",
+  "pricing.headingAccent": "kita mo",
+  "pricing.flowSubhead":
+    "Apat na tanong tungkol sa video mo, sa bayad mo at sa oras mo. Walang sign-up, walang babasahin muna.",
+  "pricing.costEyebrow": "At kung magkano ang halaga",
+  "pricing.monthly": "Buwanan",
+  "pricing.yearly": "Taunan",
+  "pricing.saveUpTo": "makatipid ng hanggang {percent}%",
+  "pricing.toggleAria": "Palitan ang taunang billing",
+  "pricing.startHere": "Dito magsimula",
+  "pricing.trialHeading": "Ang unang {count} video mo, libre",
+  "pricing.trialBody":
+    "Ipo-post at wa-warm up sa mga platform mo, gagawin para sa iyo ng partner naming si Benson: wala kang ikokonektang kahit ano.",
+  "pricing.trialStep1": "Mag-sign up, walang card.",
+  "pricing.trialStep2": "Mag-book ng call kay Benson, ang partner namin.",
+  "pricing.trialStep3":
+    "Ikokonekta niya ang lahat ng account mo habang nasa call.",
+  "pricing.trialStep4":
+    "Magpo-post siya ng {count} video at kusang wa-warm up ang mga ito.",
+  "pricing.trialCta": "Kunin ang {count} libreng video mo",
+  "pricing.trialFinePrint":
+    "Libre hanggang lumabas ang ikalimang video. Puwedeng i-cancel kahit kailan.",
+  "pricing.badgeMostPopular": "PINAKASIKAT",
+  "pricing.badgePowerCreator": "POWER CREATOR",
+  "pricing.ugcVideos": "UGC na video",
+  "pricing.perMonthUnit": "/buwan",
+  "pricing.perMonth": "${price}/buwan",
+  "pricing.yearlyBilling":
+    "${total}/taon na sinisingil taun-taon · {percent}% off",
+  "pricing.billedMonthly": "Sinisingil buwan-buwan",
+  "pricing.priceExplainer":
+    "kung magkano ang ibabayad sa iyo ng {count} video, hindi limitasyon sa video",
+  "pricing.choose": "Piliin ang {plan}",
+
+  // ─── Final CTA ──────────────────────────────────────────────────────────
+  "finalCta.headingLead": "Handa ka nang itigil ang pag-post nang",
+  "finalCta.headingAccent": "manu-mano",
+  "finalCta.subhead":
+    "Sumali sa mga creator na ina-automate ang UGC content pipeline nila gamit ang RippleUGC.",
+  "finalCta.button": "Magsimula nang libre",
+  "finalCta.fineprint":
+    "Walang kailangang credit card · Puwedeng i-cancel kahit kailan",
+
+  // ─── Footer ─────────────────────────────────────────────────────────────
+  "footer.tagline": "I-automate ang UGC content workflow mo.",
+  "footer.product": "Produkto",
+  "footer.features": "Mga feature",
+  "footer.pricing": "Presyo",
+  "footer.howItWorks": "Paano ito gumagana",
+  "footer.company": "Kumpanya",
+  "footer.contact": "Kontakin kami",
+  "footer.legal": "Legal",
+  "footer.privacy": "Patakaran sa Privacy",
+  "footer.terms": "Mga Tuntunin ng Serbisyo",
+  "footer.copyright":
+    "© {year} RippleUGC. Nakalaan ang lahat ng karapatan.",
+
+  // ─── Contact sales modal ────────────────────────────────────────────────
+  "contact.title": "Kausapin ang Sales",
+  "contact.sent": "Naipadala ang mensahe!",
+  "contact.sentBody": "Babalikan ka namin agad.",
+  "contact.close": "Isara",
+  "contact.name": "Pangalan",
+  "contact.namePlaceholder": "Pangalan mo",
+  "contact.email": "Email",
+  "contact.emailPlaceholder": "ikaw@kumpanya.com",
+  "contact.company": "Kumpanya",
+  "contact.companyPlaceholder": "Pangalan ng kumpanya mo",
+  "contact.message": "Mensahe",
+  "contact.messagePlaceholder": "Sabihin mo kung ano ang kailangan mo...",
+  "contact.error": "May nagkamali. Pakisubukan ulit.",
+  "contact.sending": "Ipinapadala...",
+  "contact.send": "Ipadala ang Mensahe",
+
+  // ════ DEMO: ang interactive na product mock sa hero ═════════════════════
+  // ── Chrome at pinagsasaluhang bokabularyo ──────────────────────────────
+  "demo.chrome.logoAlt": "Logo ng RippleUGC",
+  "demo.money": "${amount}",
+  "demo.range.7d": "7d",
+  "demo.range.30d": "30d",
+  "demo.range.90d": "90d",
+  "demo.filter.all": "Lahat",
+  "demo.scheduledCount": "{count} ang naka-schedule",
+  "demo.status.published": "na-publish",
+  "demo.status.scheduled": "naka-schedule",
+  "demo.status.failed": "nabigo",
+  "demo.status.scheduledBadge": "Naka-schedule",
+
+  // ── Sidebar tabs ───────────────────────────────────────────────────────
+  "demo.tab.dashboard": "Dashboard",
+  "demo.tab.deals": "Mga UGC Deal",
+  "demo.tab.planner": "Auto Poster",
+  "demo.tab.calendar": "Kalendaryo",
+  "demo.tab.inspiration": "Inspirasyon",
+  "demo.tab.editing": "Pag-edit",
+  "demo.tab.analytics": "Analytics",
+  "demo.tab.finances": "Pinansya",
+
+  // ── Mga araw ng linggo ─────────────────────────────────────────────────
+  "demo.day.mon": "Lun",
+  "demo.day.tue": "Mar",
+  "demo.day.wed": "Miy",
+  "demo.day.thu": "Huw",
+  "demo.day.fri": "Biy",
+  "demo.day.sat": "Sab",
+  "demo.day.sun": "Lin",
+
+  // ── Mga pangalan ng UGC deal sa demo ───────────────────────────────────
+  "demo.dealName.summerSkincare": "Skincare sa Tag-init",
+  "demo.dealName.morningRoutine": "Routine sa Umaga",
+  "demo.dealName.productReviews": "Mga Review ng Produkto",
+  "demo.dealName.dateNightLooks": "Mga Look para sa Date Night",
+  "demo.dealName.dateNight": "Date Night",
+
+  // ── Mga pamagat ng post sa demo ────────────────────────────────────────
+  "demo.post.morningRoutineGrwm": "GRWM routine sa umaga #skincare",
+  "demo.post.newSerumReview": "Review ng bagong serum ✨",
+  "demo.post.dateNightHaul": "Outfit haul para sa date night",
+  "demo.post.productComparison": "Video na paghahambing ng produkto",
+
+  // ── Dashboard ──────────────────────────────────────────────────────────
+  "demo.dashboard.greeting": "Magandang umaga, {name}",
+  "demo.dashboard.subtitle":
+    "Heto ang buod ng performance ng content mo.",
+  "demo.dashboard.action.createPost": "Gumawa ng Post",
+  "demo.dashboard.action.createPost.sub": "Mag-schedule ng bagong content",
+  "demo.dashboard.action.deals": "Mga UGC Deal",
+  "demo.dashboard.action.deals.sub": "Pamahalaan ang mga UGC deal",
+  "demo.dashboard.action.accounts": "Mga Account",
+  "demo.dashboard.action.accounts.sub": "Ikonekta ang mga social account",
+  "demo.dashboard.stat.posted": "Na-post",
+  "demo.dashboard.stat.scheduled": "Naka-schedule",
+  "demo.dashboard.stat.thisWeek": "Ngayong Linggo",
+  "demo.dashboard.stat.videos": "Mga Video",
+  "demo.dashboard.stat.earnings": "Kita",
+  "demo.dashboard.stat.failed": "Nabigo",
+  "demo.dashboard.viewsByDeal": "Views kada UGC Deal",
+  "demo.dashboard.engagement": "Engagement",
+  "demo.dashboard.engagement.views": "Views",
+  "demo.dashboard.engagement.likes": "Likes",
+  "demo.dashboard.engagement.comments": "Mga komento",
+  "demo.dashboard.engagement.earnings": "Kita",
+  "demo.dashboard.viewsByPlatform": "Views kada Platform",
+  "demo.dashboard.recentActivity": "Kamakailang Aktibidad",
+  "demo.dashboard.time.hoursAgo": "{count}h ang nakalipas",
+  "demo.dashboard.time.tomorrowAt": "Bukas nang {time}",
+
+  // ── UGC Deals ──────────────────────────────────────────────────────────
+  "demo.deals.subtitle":
+    "Subaybayan ang mga post mo at pamahalaan ang mga UGC deal mo.",
+  "demo.deals.new": "Bagong UGC Deal",
+  "demo.deals.used": "{used}/{limit} UGC deal ang nagamit",
+  "demo.deals.stat.totalVideos": "Kabuuang Video",
+  "demo.deals.stat.published": "Na-publish",
+  "demo.deals.postActivity": "Aktibidad ng Post",
+  "demo.deals.yours": "Mga UGC Deal Mo",
+
+  // ── Inspiration ────────────────────────────────────────────────────────
+  "demo.inspiration.subtitle":
+    "Mga trending na creator, format, at isang AI research agent para sa niche mo.",
+  "demo.inspiration.agent": "Research agent",
+  "demo.inspiration.agentQuery":
+    "\"Ano ang trending sa skincare ngayong linggo?\"",
+  "demo.inspiration.trendingFormats": "Mga trending na format",
+  "demo.inspiration.format.grwm": "GRWM",
+  "demo.inspiration.format.unboxing": "Unboxing",
+  "demo.inspiration.format.dayInMyLife": "Isang araw sa buhay ko",
+  "demo.inspiration.format.productReview": "Review ng produkto",
+  "demo.inspiration.popular": "Sikat sa niche mo",
+  "demo.inspiration.niche.skincare": "Skincare",
+  "demo.inspiration.niche.beauty": "Beauty",
+  "demo.inspiration.niche.fashion": "Fashion",
+
+  // ── Auto Poster ────────────────────────────────────────────────────────
+  "demo.planner.subtitle":
+    "Planuhin ang content calendar mo at i-schedule ang mga video sa iba't ibang platform.",
+  "demo.planner.videosToday": "Video ngayong araw",
+  "demo.planner.performance": "Performance",
+  "demo.planner.publishedThisWeek": "{count} ang na-publish ngayong linggo",
+  "demo.planner.dealColumn": "UGC Deal",
+  "demo.planner.done": "tapos",
+  "demo.planner.sched": "naka-sched",
+
+  // ── Calendar ───────────────────────────────────────────────────────────
+  "demo.calendar.subtitle":
+    "Tingnan at pamahalaan ang schedule mo ng pag-post.",
+  "demo.calendar.view.month": "Buwan",
+  "demo.calendar.view.week": "Linggo",
+  "demo.calendar.view.day": "Araw",
+  "demo.calendar.monthLabel": "Abril 2026",
+  "demo.calendar.upcoming": "Mga Paparating na Post",
+  "demo.calendar.upcoming.one.date": "Abr 5, 9:00 AM",
+  "demo.calendar.upcoming.one.desc": "GRWM routine sa umaga",
+  "demo.calendar.upcoming.two.date": "Abr 5, 12:00 PM",
+  "demo.calendar.upcoming.two.desc": "Reel na review ng serum",
+  "demo.calendar.upcoming.three.date": "Abr 7, 10:00 AM",
+
+  // ── Editing ────────────────────────────────────────────────────────────
+  "demo.editing.subtitle":
+    "Ipadala ang raw footage, tanggapin ang na-edit nang post.",
+  "demo.editing.newRequest": "Bagong Request",
+  "demo.editing.stat.credits": "Credits",
+  "demo.editing.stat.openRequests": "Bukas na Request",
+  "demo.editing.stat.delivered": "Naihatid",
+  "demo.editing.yourRequests": "Mga Request Mo",
+  "demo.editing.request.one": "Skincare sa Tag-init: GRWM cut",
+  "demo.editing.request.two": "Routine sa Umaga: mga hook variant",
+  "demo.editing.request.three": "Date Night: pasada sa caption",
+  "demo.editing.status.delivered": "Naihatid",
+  "demo.editing.status.inProgress": "Ginagawa pa",
+  "demo.editing.status.awaitingCredits": "Naghihintay ng credits",
+
+  // ── Finances ───────────────────────────────────────────────────────────
+  "demo.finances.subtitle":
+    "Subaybayan ang kita mo sa lahat ng UGC deal.",
+  "demo.finances.refreshViews": "I-refresh ang Views",
+  "demo.finances.exportCsv": "I-export sa CSV",
+  "demo.finances.stat.totalEarned": "Kabuuang Kita",
+  "demo.finances.stat.thisMonth": "Ngayong Buwan",
+  "demo.finances.stat.avgPerVideo": "Karaniwan kada Video",
+  "demo.finances.earningsOverTime": "Kita sa Paglipas ng Panahon",
+  "demo.finances.filter.allDeals": "Lahat ng UGC Deal",
+  "demo.finances.filter.allTime": "Lahat ng Panahon",
+  "demo.finances.filter.mostRecent": "Pinakabago",
+  "demo.finances.recentEarnings": "Kamakailang Kita",
+
+  // ── Mga reel card sa likod ng demo ─────────────────────────────────────
+  "demo.reel.views": "{count} views",
+  "demo.reel.morningRoutine": "Routine sa Umaga",
+  "demo.reel.grwmDateNight": "GRWM para sa Date Night",
+  "demo.reel.productReview": "Review ng Produkto",
+  "demo.reel.dayInMyLife": "Isang Araw sa Buhay Ko",
+  "demo.reel.skincareHaul": "Haul ng Skincare",
+  "demo.reel.studyWithMe": "Mag-aral Tayo",
+  "demo.reel.outfitInspo": "Inspo sa Outfit",
+  "demo.reel.cookingHack": "Hack sa Pagluluto",
+  "demo.reel.apartmentTour": "Tour ng Apartment",
+  "demo.reel.getReady": "Maghanda Tayo",
+  "demo.reel.workoutVlog": "Vlog ng Workout",
+  "demo.reel.unboxing": "Unboxing",
+  "demo.reel.dateNight": "Date Night",
+  "demo.reel.haulVideo": "Haul na Video",
+  "demo.reel.roomTour": "Tour ng Kwarto",
+  "demo.reel.mealPrep": "Meal Prep",
+
+  // ════ PRICING FLOW ══════════════════════════════════════════════════════
+  // ── EarningsFlow ────────────────────────────────────────────────────────
+  "flow.step": "Hakbang {n} sa {total}",
+
+  "flow.question.volume": "Ilang video ang nagagawa mo kada araw?",
+  "flow.hint.volume": "Sa lahat ng brand na katrabaho mo.",
+  "flow.question.pay": "Magkano ang base pay mo kada video?",
+  "flow.hint.pay":
+    "Ang patakang bayad ng brand para sa isang video, bago ang anumang bonus.",
+  "flow.question.time": "Gaano katagal ka talaga sa isang video?",
+  "flow.hint.time": "Minuto sa bawat hakbang, simula hanggang matapos.",
+
+  "flow.leg.ideate": "Pag-isip nito",
+  "flow.leg.film": "Pag-film nito",
+  "flow.leg.edit": "Pag-edit nito",
+  "flow.leg.post": "Pag-post nito",
+
+  "flow.field.videosPerDay": "Video kada araw",
+  "flow.field.videosPerDay.suffix": "= {count} kada buwan",
+  "flow.field.basePay": "Base pay kada video",
+  "flow.field.minutes.suffix": "min",
+
+  "flow.reveal.heading": "Heto ang buwan mo.",
+  "flow.reveal.summary":
+    "{videos} video sa loob ng {days} araw, sa {pay} base pay bawat isa.",
+
+  "flow.earn.label": "Kita mo ngayon",
+  "flow.earn.footnote": "para sa {hours} oras na trabaho: {minutes} min kada video",
+
+  "flow.capability.edit": "Auto-editing",
+  "flow.capability.post": "Auto-posting",
+  "flow.capability.warmup": "Auto-warm-up",
+  "flow.capability.ideate": "Pag-iisip ng ideya",
+  "flow.capability.saved": "−{minutes} min",
+  "flow.capability.included": "kasama na",
+
+  "flow.filming":
+    "Sa iyo pa rin ang pag-film: {minutes} minuto kada video. Walang oras na naitipid ang auto-warm-up dahil wala namang gumagawa nito nang manu-mano; isa itong nakukuha mo, hindi isang bagay na titigilan mo.",
+
+  "flow.stat.hoursBack": "oras na nabawi / buwan",
+  "flow.stat.moreVideos": "dagdag na video na kaya mong gawin",
+  "flow.stat.allIn": "kada buwan, lahat na",
+
+  "flow.reconciliation":
+    "{today} oras → {withRipple} oras. Ang nabawing {saved} oras ay pinapahalagahan sa bilis mo ngayon, {minutesToday} min kada video, hindi sa {minutesWithRipple} na iniiwan ng Ripple. Kailangan mo pa ring may campaign na pupuno sa mga ito.",
+
+  "flow.back": "Bumalik",
+  "flow.next": "Susunod",
+  "flow.seeResult": "Tingnan kung magkano ang kikitain mo",
+  "flow.startOver": "Ulitin mula sa simula",
+
+  // ── PlanEarningsBadge ───────────────────────────────────────────────────
+  "badge.cta": "Kumita ng hanggang {amount}+/buwan",
+  "badge.why": "Bakit {amount}+/buwan?",
+  "badge.assumption":
+    "{plan}: {videosPerDay} video/araw × {minutesSaved} min na naka-automate × {days} araw = {hoursBack} oras na nabawi, ibinalik sa {minutesPerVideo} min kada video at {basePay} base pay.",
+  "badge.bound.postingCap":
+    "Nakabatay sa posting cap ng plan na ito. Magaspang na tantiya; kailangan mo pa rin ng mga campaign.",
+  "badge.bound.workingDay":
+    "Nakabatay sa 8-oras na araw. Magaspang na tantiya; kailangan mo pa rin ng mga campaign.",
+  "badge.bound.brands":
+    "Nakabatay sa mga brand na ginamit sa modelo. Magaspang na tantiya; kailangan mo pa rin ng mga campaign.",
+
+  // ── Ang pinagsasaluhang pricing prose ──────────────────────────────────
+  "plan.tagline.lite":
+    "Lahat ng feature. Walang credits, walang boosted campaign.",
+  "plan.tagline.pro":
+    "Mga boosted campaign, kasama ang credits para sa hands-on na pag-post at pag-edit.",
+  "plan.tagline.max":
+    "Ang API-posting na hangganan na hindi mabibili sa Pro: 100 kada araw.",
+
+  "plan.included.lite.0": "{posts} video upload kada araw",
+  "plan.included.lite.1": "Walang limitasyong UGC deal",
+  "plan.included.lite.2":
+    "Auto-post sa Instagram, TikTok, YouTube at Facebook",
+  "plan.included.lite.3": "{refreshes} view refresh kada araw",
+  "plan.included.lite.4": "Batch import mula sa Google Drive",
+  "plan.included.lite.5": "Scraper ng video na pagkukunan ng ideya",
+  "plan.included.lite.6": "AI research agent",
+
+  "plan.included.pro.0": "{posts} API post kada araw, walang credit",
+  "plan.included.pro.1": "Walang limitasyong UGC deal",
+  "plan.included.pro.2": "{refreshes} view refresh kada araw",
+  "plan.included.pro.3":
+    "{credits} credits kada buwan para sa premium na pag-post at pag-edit",
+  "plan.included.pro.4": "{boosted} boosted campaign na kasama na",
+  "plan.included.pro.5": "Batch import mula sa Google Drive",
+  "plan.included.pro.6": "Scraper ng video na pagkukunan ng ideya",
+  "plan.included.pro.7": "AI research agent",
+
+  "plan.included.max.0": "{posts} API post kada araw, walang credit",
+  "plan.included.max.1": "Walang limitasyong UGC deal",
+  "plan.included.max.2": "{refreshes} view refresh kada araw",
+  "plan.included.max.3":
+    "{credits} credits kada buwan para sa premium na pag-post at pag-edit",
+  "plan.included.max.4": "{boosted} boosted campaign na kasama na",
+  "plan.included.max.5": "Batch import mula sa Google Drive",
+  "plan.included.max.6": "Scraper ng video na pagkukunan ng ideya",
+  "plan.included.max.7": "AI research agent",
+  "plan.included.max.8":
+    "Apat na beses ang runway ng planner: 120 bukas na slot kada UGC Deal, hindi 30",
+
+  "plan.notIncludedLite.0":
+    "Mga boosted campaign (wina-warm up at ipino-post para sa iyo)",
+  "plan.notIncludedLite.1":
+    "Credits para sa pag-edit at premium na pag-post",
+
+  "plan.railsSummary":
+    "Libre ang auto-posting sa API sa bawat plan: para lang sa hands-on na pag-post at sa pag-edit ang credits. Ang Ripple team ang nagwa-warm up ng mga account mo at nagpo-post para sa iyo.",
+
+  "trial.limitSentence":
+    "Matatapos ang trial mo pagkatapos ng {posts} na-post na video. Walang limitasyon sa oras.",
+  "trial.shortLabel": "{posts} libreng post",
+  "trial.includesSentence":
+    "{posts} libreng post na may buong Max access, walang kailangang card.",
+} satisfies Namespace;
