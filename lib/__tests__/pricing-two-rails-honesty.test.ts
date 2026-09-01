@@ -40,6 +40,7 @@ import {
   SOLD_TIERS,
 } from "@/lib/pricing-display";
 import { BOOSTED_BENEFIT_HEADLINE } from "@/lib/plan/boosted-campaigns";
+import { landingPricing } from "@/lib/i18n/en/landing/pricing";
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 import { CURRENT_BILLABLE_ACTIONS } from "@/lib/credits/rates";
 
@@ -78,11 +79,35 @@ describe("the scan is not vacuous", () => {
 });
 
 describe("every pricing surface states the two-rail rule, from ONE source", () => {
-  it.each(PRICING_SURFACES)("%s renders PLAN_RAILS_SUMMARY", (file) => {
+  // ⚠️ `app/page.tsx` NO LONGER RENDERS THE CONSTANT, and that is correct.
+  // The landing page was translated into hi/tl/ur/id on 2026-08-31, so its
+  // copy has to come from the catalogue - a hard-coded English constant in a
+  // translated page is untranslatable by construction. The other two surfaces
+  // are NOT translated and still read the constant directly.
+  //
+  // That split would ordinarily defeat this whole guard: one sentence, two
+  // hand-maintained copies, free to drift into two different promises about
+  // what customers are charged for. So the "ONE source" rule is enforced a
+  // second way below - the catalogue string must equal the constant EXACTLY -
+  // which is stricter than what this file asserted before, not looser.
+  const I18N_SOURCED = new Set(["app/page.tsx"]);
+
+  it.each(PRICING_SURFACES)("%s renders the one rails sentence", (file) => {
     const code = SURFACE_CODE.get(file)!;
+    if (I18N_SOURCED.has(file)) {
+      expect(code).toMatch(/\{t\("plan\.railsSummary"\)\}/);
+      return;
+    }
     expect(code).toContain("PLAN_RAILS_SUMMARY");
     // Rendered, not merely imported.
     expect(code).toMatch(/\{PLAN_RAILS_SUMMARY\}/);
+  });
+
+  it("the catalogue mirror is byte-identical to the constant", () => {
+    // The whole point. If someone softens one and not the other, the landing
+    // page and /pricing start telling customers different things about what
+    // credits buy - which is the exact lie this file was written to stop.
+    expect(landingPricing["plan.railsSummary"]).toBe(PLAN_RAILS_SUMMARY);
   });
 
   it("no surface re-types the sentence as a literal", () => {
