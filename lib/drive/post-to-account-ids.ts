@@ -24,7 +24,34 @@
  * #SEC-1 (cross-tenant publish) is a DIFFERENT case — an id that DOES exist
  * but belongs to somebody else. The worker would happily publish this
  * campaign's imported videos onto that foreign social account, so those are
- * still rejected. That is the only rejection this function produces.
+ * still rejected.
+ *
+ * ═══ THE RAIL (owner, 2026-08-31) ═════════════════════════════════════════
+ * *"make sure that the count selection for Boosted versus normal is correct on
+ * there too."*
+ *
+ * A boosted UGC deal holds TWO disjoint sets of accounts on the same platform
+ * slot (see `lib/connected-account/rails.ts`): the partner's token-less handles
+ * and the creator's own OAuth accounts. `postToAccountIds` was ownership-checked
+ * and NOTHING ELSE, so a folder stamping `premiumRail: true` could carry the
+ * creator's own API accounts as boosted targets. That is not a display glitch:
+ * `lib/scheduling/hooks.ts` charges `PREMIUM_POST_CREDITS * targetCount`, so the
+ * creator would be BILLED per platform for destinations the partner cannot post
+ * to. Dormant today only because an unconfigured handoff Sheet downgrades the
+ * routing to `AUTO_PUBLISH` before anything is charged — it arms itself the
+ * moment the Sheet is configured.
+ *
+ * So the rail is checked HERE, at the one chokepoint both doors (POST and PATCH)
+ * already share, rather than in each route. Wrong-rail ids are REJECTED, never
+ * pruned: a ghost id is harmless (nothing to publish to) but a wrong-rail id is
+ * a live account on the wrong side of a money boundary, and silently dropping it
+ * would leave the creator believing they picked a destination they did not.
+ *
+ * ⚠️ THE CALLER PROVES THE RAIL, IT IS NOT INFERRED HERE. `sameRailIds` is the
+ * id set a `sameRailWhere(...)` query returned. This module is pure and never
+ * sees `accessToken`; asking Postgres with the blessed `where` fragment is the
+ * only safe way to ask, and MISSING evidence therefore means "not on this rail"
+ * rather than "fine" — the guard cannot be satisfied by forgetting to pass it.
  */
 
 /** The projection the routes must select for this function to decide. */
@@ -58,11 +85,20 @@ export function resolvePostToAccountIds({
   submittedIds,
   existingRows,
   callerUserId,
+  sameRailIds,
+  rail,
 }: {
   submittedIds: readonly string[];
   /** Rows found for `submittedIds`, looked up WITHOUT a userId filter. */
   existingRows: readonly PostToAccountRow[];
   callerUserId: string;
+  /**
+   * Ids proven to sit on the folder's rail — the result of a
+   * `sameRailWhere(!boosted)` query. Omit ONLY where no rail decision exists.
+   */
+  sameRailIds?: ReadonlySet<string>;
+  /** Which rail those ids were proven against — for the refusal wording. */
+  rail?: "BOOSTED" | "NORMAL";
 }): ResolvedPostToAccountIds {
   // De-dupe while preserving the caller's ordering.
   const ids = [...new Set(submittedIds)];
@@ -75,6 +111,23 @@ export function resolvePostToAccountIds({
   });
   if (foreignIds.length > 0) {
     return { ok: false, error: accountsNotFound(foreignIds) };
+  }
+
+  // Wrong rail → a live account the folder's rail cannot deliver to, and on the
+  // boosted rail one that would be BILLED for. Reject; never prune (see header).
+  if (sameRailIds) {
+    const wrongRailIds = ids.filter(
+      (id) => byId.has(id) && !sameRailIds.has(id),
+    );
+    if (wrongRailIds.length > 0) {
+      return {
+        ok: false,
+        error:
+          rail === "BOOSTED"
+            ? `Boosted posting delivers through the partner's accounts, so these cannot be targets: ${wrongRailIds.join(", ")}. Turn boosted posting off to use your own connected accounts.`
+            : `Normal posting publishes through the API, so the partner's handles cannot be targets: ${wrongRailIds.join(", ")}. Turn boosted posting on to use them.`,
+      };
+    }
   }
 
   // No row at all → a ghost left behind by a hard delete. Harmless (nothing

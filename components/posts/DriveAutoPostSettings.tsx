@@ -49,7 +49,16 @@ import {
   Save,
   Type,
   Unlink,
+  Zap,
 } from "lucide-react";
+
+/** 0-23, for the daily posting-window pickers. Built once, not per render. */
+const HOUR_OPTIONS: readonly number[] = Array.from({ length: 24 }, (_, h) => h);
+
+/** 24-hour, matching every other time control in this panel. */
+function formatHourOption(hour: number): string {
+  return `${String(hour).padStart(2, "0")}:00`;
+}
 import { DriveUploaderInstructions } from "@/components/posts/DriveUploaderInstructions";
 import { SetDefaultHashtagsPrompt } from "@/components/posts/SetDefaultHashtagsPrompt";
 import {
@@ -66,6 +75,19 @@ import {
   type DriveCaptionMode,
 } from "@/lib/drive/auto-caption";
 import { DriveReadyFolderField } from "@/components/posts/DriveReadyFolderField";
+import {
+  PostRailChoice,
+  emptyRailNotice,
+  railSwitchNotice,
+} from "@/components/posts/PostRailChoice";
+import { accountMatchesRail } from "@/lib/connected-account/rails";
+import type { PostRail } from "@/lib/credits/premium-post-cost";
+import {
+  DRIVE_WINDOW_DEFAULT_END_HOUR,
+  DRIVE_WINDOW_DEFAULT_START_HOUR,
+  buildEvenSpreadCustomTimes,
+  driveWindowError,
+} from "@/lib/drive/post-window";
 import {
   TikTokPostSettings,
   DEFAULT_TIKTOK_SETTINGS,
@@ -149,8 +171,18 @@ interface DriveWatchConfig {
   customTimes: string | null;
   timezone: string | null;
   autoApprove: boolean;
-  /** Unused folder flag. The campaign owns the rail; the worker stamps from fulfilment. */
+  /**
+   * ⛳ THE FOLDER'S RAIL. Three states, and the third is the point:
+   * null = never chose (follow the campaign), false = normal, true = boosted.
+   * Live again since 2026-08-31 — the column and the worker's
+   * `stampPremiumRail(campaignBoosted, folder.premiumRail)` had existed since
+   * 2026-08-18, but the route's zod schemas dropped the field on every save,
+   * so it could never be anything but null.
+   */
   premiumRail: boolean | null;
+  /** Daily posting window, wall clock in `timezone`. Null = 09:00-21:00. */
+  postWindowStartHour: number | null;
+  postWindowEndHour: number | null;
   postToAccountIds: string[];
   driveConnected: boolean;
   // Folder-level TikTok defaults — applied to every TikTok post this folder
@@ -457,6 +489,14 @@ export function DriveAutoPostSettings({
   const [scheduleInterval, setScheduleInterval] = useState(3);
   const [scheduleStartTime, setScheduleStartTime] = useState("09:00");
   const [customTimes, setCustomTimes] = useState<string[]>(["09:00", "12:00", "18:00"]);
+  /** null = never chose (follow the campaign). See DriveWatchConfig.premiumRail. */
+  const [drivePremiumRail, setDrivePremiumRail] = useState<boolean | null>(null);
+  const [windowStartHour, setWindowStartHour] = useState<number>(
+    DRIVE_WINDOW_DEFAULT_START_HOUR,
+  );
+  const [windowEndHour, setWindowEndHour] = useState<number>(
+    DRIVE_WINDOW_DEFAULT_END_HOUR,
+  );
   const [driveSelectedAccounts, setDriveSelectedAccounts] = useState<Set<string>>(new Set());
   const [autoApprove, setAutoApprove] = useState(true);
   // Folder-level TikTok defaults — one config applied to every auto-scheduled
@@ -514,8 +554,35 @@ export function DriveAutoPostSettings({
   // collected as folder-level defaults below (the "YouTube settings" section),
   // so YouTube accounts ARE selectable — the worker applies the folder
   // defaults to each auto-imported video (title derived from the filename).
-  const driveCampaignAccounts = (driveCampaign?.connectedAccounts ?? []).filter(
-    (a) => !a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date()
+  /**
+   * ⛳ WHICH RAIL THIS FOLDER POSTS ON — the same derivation the server stamps
+   * with (`stampPremiumRail`): the campaign GATES, the folder CHOOSES, and null
+   * follows the campaign. A NORMAL deal is never boosted whatever is stored.
+   */
+  const driveCampaignBoosted = driveCampaign?.fulfilment === "BOOSTED";
+  const driveRail: PostRail =
+    driveCampaignBoosted && (drivePremiumRail ?? true) ? "BOOSTED" : "NORMAL";
+  const driveAccountsOnCampaign = (
+    driveCampaign?.connectedAccounts ?? []
+  ).filter((a) => !a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date());
+  /**
+   * ⛳ THE ACCOUNT LIST FOLLOWS THE TOGGLE (owner, 2026-08-31, verbatim: *"make
+   * sure that the count selection for Boosted versus normal is correct on there
+   * too"*).
+   *
+   * `/api/campaigns` returns the partner's boosted handles and the creator's own
+   * API accounts in ONE undifferentiated list, and this panel used to select all
+   * of them. On a boosted folder that meant the creator's own accounts were
+   * carried as boosted targets — billed at `PREMIUM_POST_CREDITS` per platform
+   * for destinations the partner cannot post to. The server refuses that now
+   * (`resolveRailCheckedAccountIds`); this filter is the convenience half, so
+   * the creator never picks something the save is going to reject.
+   *
+   * ⛔ `accountMatchesRail` is the DISPLAY predicate and this is a DISPLAY use.
+   * The safety answer is the token, asked in SQL, on the server.
+   */
+  const driveCampaignAccounts = driveAccountsOnCampaign.filter((a) =>
+    accountMatchesRail(a, driveRail),
   );
   // ── WYSIWYG posting targets (production bug, owner report 2026-07-29) ──────
   // The saved postToAccountIds array is loaded VERBATIM into
@@ -576,6 +643,13 @@ export function DriveAutoPostSettings({
           setShowFolderPicker(!data.folderId);
           setAutoApprove(data.autoApprove);
           setDriveSelectedAccounts(new Set(data.postToAccountIds));
+          setDrivePremiumRail(data.premiumRail);
+          setWindowStartHour(
+            data.postWindowStartHour ?? DRIVE_WINDOW_DEFAULT_START_HOUR,
+          );
+          setWindowEndHour(
+            data.postWindowEndHour ?? DRIVE_WINDOW_DEFAULT_END_HOUR,
+          );
           setDriveTiktok(tiktokSettingsFromWatch(data));
           setDriveYoutube(youtubeSettingsFromWatch(data));
           setDriveInstagram(instagramSettingsFromWatch(data));
@@ -622,6 +696,11 @@ export function DriveAutoPostSettings({
           setSelectedFolderName("");
           setReadyFolderInput("");
           setAutoApprove(true);
+          // A fresh folder has never chosen a rail — null, not a fabricated
+          // false, so a boosted deal still defaults to the rail it is paid for.
+          setDrivePremiumRail(null);
+          setWindowStartHour(DRIVE_WINDOW_DEFAULT_START_HOUR);
+          setWindowEndHour(DRIVE_WINDOW_DEFAULT_END_HOUR);
           setScheduleMode("interval");
           setScheduleInterval(3);
           setDriveTiktok(DEFAULT_TIKTOK_SETTINGS);
@@ -650,17 +729,17 @@ export function DriveAutoPostSettings({
     if (dailyTarget <= 0) return;
     setCustomTimes((prev) => {
       if (prev.length === dailyTarget) return prev; // count matches — keep times
-      const startHour = 9;
-      const endHour = 21;
-      const step = Math.max(1, Math.floor((endHour - startHour) / dailyTarget));
-      const times: string[] = [];
-      for (let i = 0; i < dailyTarget; i++) {
-        const hour = Math.min(endHour, startHour + i * step);
-        times.push(`${String(hour).padStart(2, "0")}:00`);
-      }
-      return times;
+      // ⛳ ONE SPREAD, SHARED WITH THE WORKER. This was a third copy of the
+      // 9-to-21 literals (the other two were in lib/drive/custom-times.ts).
+      // They are the posting WINDOW's defaults now, so the seed lands inside
+      // the hours the allocator will actually honour.
+      return buildEvenSpreadCustomTimes(
+        dailyTarget,
+        windowStartHour,
+        windowEndHour,
+      );
     });
-  }, [dailyTarget, driveWatch]);
+  }, [dailyTarget, driveWatch, windowStartHour, windowEndHour]);
 
   // ─── Auto-select all accounts when campaign changes (no existing config) ───
   useEffect(() => {
@@ -844,6 +923,29 @@ export function DriveAutoPostSettings({
     setDriveSelectedAccounts(next);
   };
 
+  /**
+   * ⛳ FLIPPING THE RAIL RE-POINTS THE ACCOUNTS. It always does, and that is why
+   * it is said out loud (`railSwitchNotice`): the two rails are DISJOINT
+   * (`accountMatchesRail`), so nothing can be carried across — the partner's
+   * handles are simply not targets on the API rail and vice versa. Silently
+   * keeping the old picks is the defect this whole feature exists to prevent, a
+   * folder auto-posting for months to accounts the creator can no longer see.
+   *
+   * The new rail's accounts are pre-selected, matching what this panel already
+   * does for a fresh folder — every visible target on, nothing hidden and armed.
+   */
+  const handleDriveRailChange = (next: PostRail) => {
+    setDrivePremiumRail(next === "BOOSTED");
+    setDriveSelectedAccounts(
+      new Set(
+        driveAccountsOnCampaign
+          .filter((a) => accountMatchesRail(a, next))
+          .map((a) => a.id),
+      ),
+    );
+    toast.info(railSwitchNotice(next));
+  };
+
   const handleSaveDriveSettings = async () => {
     if (!driveCampaignId) return;
     if (!selectedFolderId) {
@@ -902,6 +1004,14 @@ export function DriveAutoPostSettings({
       return;
     }
 
+    // Same rule as the route, from the same function — so the panel never sends
+    // a window the server is going to refuse.
+    const windowError = driveWindowError(windowStartHour, windowEndHour);
+    if (windowError) {
+      toast.error(windowError);
+      return;
+    }
+
     setDriveSaving(true);
     try {
       const method = driveWatch ? "PATCH" : "POST";
@@ -926,6 +1036,17 @@ export function DriveAutoPostSettings({
       } else if (readyFolderId) {
         body.readyFolderId = readyFolderId;
       }
+
+      // ⛳ THE RAIL. Sent ONLY where it is a real choice — a normal deal has no
+      // toggle on screen, so writing a value for it would be this panel
+      // inventing a decision the creator was never offered. `null` is a
+      // meaningful value here ("never chose"), so it is sent explicitly rather
+      // than omitted, which is what makes turning boosted OFF expressible at all.
+      if (driveCampaignBoosted) {
+        body.premiumRail = drivePremiumRail;
+      }
+      body.postWindowStartHour = windowStartHour;
+      body.postWindowEndHour = windowEndHour;
 
       if (scheduleMode === "interval") {
         body.scheduleInterval = scheduleInterval * 60; // convert hours to minutes
@@ -1520,11 +1641,100 @@ export function DriveAutoPostSettings({
                       </div>
                     </div>
 
+                    {/* ⛳ THE FOLDER'S RAIL (owner, 2026-08-31: *"for Boosted
+                        campaigns on the Google Drive thing, the user should be
+                        able to select if they want it normally posted or
+                        Boosted"*). The SHARED control, not a second one — it is
+                        the same switch, wording and warm-up advice the composer
+                        and the planner slide-out mount, so the three cannot
+                        drift. A NORMAL deal renders only the advice: the boosted
+                        rail is unreachable there, not merely unselected. */}
+                    <div
+                      className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4 space-y-2"
+                      data-testid="drive-premium-rail-block"
+                    >
+                      <h3 className="text-sm font-medium text-themed-muted flex items-center gap-2">
+                        <Zap className="w-4 h-4" />
+                        Posting rail
+                      </h3>
+                      <PostRailChoice
+                        boostLive={driveCampaignBoosted}
+                        rail={driveRail}
+                        onRailChange={handleDriveRailChange}
+                        testId="drive-premium-rail-toggle"
+                      />
+                      {driveCampaignBoosted && (
+                        /* The shared control's copy is written for ONE post.
+                           This is a FOLDER default charged for every import, so
+                           the scope has to be said here or the price the creator
+                           reads is the wrong one by a factor of however many
+                           videos a day they upload. */
+                        <p className="text-xs text-themed-dim">
+                          This is the default for every video this folder
+                          auto-posts, and boosted posts need 3 hours of lead time
+                          so the partner can deliver them.
+                        </p>
+                      )}
+                    </div>
+
                     <div className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4">
                       <h3 className="text-sm font-medium text-themed-muted mb-3 flex items-center gap-2">
                         <Clock className="w-4 h-4" />
                         Schedule Settings
                       </h3>
+
+                      {/* ⛳ THE DAILY POSTING WINDOW (owner, 2026-08-31: *"and
+                          also the hour time frames every day"*). 09:00-21:00
+                          used to be two literals used ONCE to lay the slots out
+                          and never enforced; it is a stored setting now and
+                          lib/drive/schedule-time.ts honours it in both modes.
+                          Wall clock in the folder's timezone, the same one the
+                          times below are already read in. */}
+                      <div className="mb-3 flex items-center gap-2 flex-wrap">
+                        <span className="text-sm text-themed">Only post between</span>
+                        <select
+                          value={windowStartHour}
+                          onChange={(e) =>
+                            setWindowStartHour(Number(e.target.value))
+                          }
+                          aria-label="First posting hour"
+                          data-testid="drive-window-start-hour"
+                          className="bg-[var(--surface-secondary)] border border-themed rounded-lg px-2 py-1 text-sm text-themed focus:outline-none"
+                        >
+                          {HOUR_OPTIONS.map((h) => (
+                            <option key={h} value={h}>
+                              {formatHourOption(h)}
+                            </option>
+                          ))}
+                        </select>
+                        <span className="text-sm text-themed">and</span>
+                        <select
+                          value={windowEndHour}
+                          onChange={(e) =>
+                            setWindowEndHour(Number(e.target.value))
+                          }
+                          aria-label="Last posting hour"
+                          data-testid="drive-window-end-hour"
+                          className="bg-[var(--surface-secondary)] border border-themed rounded-lg px-2 py-1 text-sm text-themed focus:outline-none"
+                        >
+                          {HOUR_OPTIONS.map((h) => (
+                            <option key={h} value={h}>
+                              {formatHourOption(h)}
+                            </option>
+                          ))}
+                        </select>
+                        <span className="text-xs text-themed-dim">
+                          your time{browserTz ? ` (${browserTz})` : ""}
+                        </span>
+                      </div>
+                      {windowEndHour < windowStartHour && (
+                        <p
+                          className="mb-3 text-xs text-[var(--color-danger)]"
+                          data-testid="drive-window-error"
+                        >
+                          {driveWindowError(windowStartHour, windowEndHour)}
+                        </p>
+                      )}
 
                       <div className="space-y-3">
                         {/* Even intervals */}
@@ -1606,14 +1816,28 @@ export function DriveAutoPostSettings({
                         Post to
                       </h3>
                       {driveCampaignAccounts.length === 0 ? (
-                        <div className="py-4 text-center border border-dashed border-themed rounded-xl">
-                          <p className="text-sm text-themed-dim">No connected accounts.</p>
-                          <a
-                            href={`/campaigns/${driveCampaignId}`}
-                            className="text-xs text-[var(--link)] hover:underline mt-1 inline-block"
-                          >
-                            Connect accounts
-                          </a>
+                        /* ⛳ WHICH RAIL IS EMPTY, AND WHAT TO DO ABOUT IT. The
+                           fix differs: a creator connects their own account, but
+                           only the Ripple team can add a partner handle, so
+                           "Connect accounts" on the boosted rail is a false
+                           affordance. Copy comes from the shared control. */
+                        <div
+                          className="py-4 px-3 text-center border border-dashed border-themed rounded-xl"
+                          data-testid="drive-empty-rail"
+                        >
+                          <p className="text-sm text-themed-dim">
+                            {driveCampaignBoosted
+                              ? emptyRailNotice(driveRail)
+                              : "No connected accounts."}
+                          </p>
+                          {driveRail === "NORMAL" && (
+                            <a
+                              href={`/campaigns/${driveCampaignId}`}
+                              className="text-xs text-[var(--link)] hover:underline mt-1 inline-block"
+                            >
+                              Connect accounts
+                            </a>
+                          )}
                         </div>
                       ) : (
                         <div className="space-y-2">
@@ -1658,6 +1882,39 @@ export function DriveAutoPostSettings({
                             </label>
                           ))}
                         </div>
+                      )}
+                      {driveCampaignAccounts.length > 0 && (
+                        /* ⛳ THE COUNT FOLLOWS THE RAIL (owner, 2026-08-31:
+                           *"make sure that the count selection for Boosted
+                           versus normal is correct on there too"*). ONE daily
+                           target is kept — the campaign's — and the number
+                           derived from it is computed over the SELECTED rail's
+                           accounts, which is what makes it correct without
+                           inventing a second stored target nobody asked for. */
+                        /* ⚠️ COUNTED OFF `driveAccountIdsToSave`, NOT
+                           `driveSelectedAccounts`. The selection set is loaded
+                           verbatim from the stored row and can still hold ids
+                           for the OTHER rail (or a hard-deleted ghost); the
+                           save list is what the panel will actually send. A
+                           screenshot of a NORMAL deal whose stored ids were
+                           partner handles read "2 selected connected accounts"
+                           over two unticked rows — a number describing
+                           destinations that will not be posted to, on the very
+                           control the owner asked to be made correct. */
+                        <p
+                          className="text-xs text-themed-dim mt-2"
+                          data-testid="drive-rail-post-count"
+                        >
+                          {dailyTarget} video{dailyTarget === 1 ? "" : "s"}/day
+                          to {driveAccountIdsToSave.length} selected{" "}
+                          {driveRail === "BOOSTED" ? "partner" : "connected"}{" "}
+                          account{driveAccountIdsToSave.length === 1 ? "" : "s"}{" "}
+                          — {dailyTarget * driveAccountIdsToSave.length} post
+                          {dailyTarget * driveAccountIdsToSave.length === 1
+                            ? ""
+                            : "s"}{" "}
+                          a day.
+                        </p>
                       )}
                     </div>
 

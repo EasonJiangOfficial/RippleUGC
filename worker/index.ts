@@ -234,6 +234,7 @@ import { postNeedsApproval } from "@/lib/approval/gate";
 // rail default from. Same constant `lib/scheduling/destination.ts` routes on.
 import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 import { stampPremiumRail } from "@/lib/plan/publish-routing";
+import { sameRailWhere } from "@/lib/connected-account/rails";
 import { generateHashes } from "@/lib/matching/hash";
 import { matchByHash } from "@/lib/matching/match";
 import { matchByCaption } from "@/lib/matching/caption-match";
@@ -4379,6 +4380,22 @@ type DriveWatchFolderWithRelations = Awaited<
   };
 };
 
+/**
+ * ⛳ THE FOLDER'S EFFECTIVE RAIL — DERIVED ONCE, HERE.
+ *
+ * `stampPremiumRail(campaignBoosted, folder.premiumRail)` is the campaign-gates
+ * / folder-chooses rule (lib/plan/publish-routing.ts). It was already computed
+ * inline on the new-row ingest path; it is now ALSO what decides the schedule
+ * buffer and what a slot fill stamps, so it gets one name instead of three
+ * copies that can disagree about which rail this folder is on.
+ */
+function driveFolderRail(folder: DriveWatchFolderWithRelations): boolean {
+  return stampPremiumRail(
+    folder.campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED,
+    folder.premiumRail,
+  );
+}
+
 function resolveDriveNextScheduleTime(args: {
   folder: DriveWatchFolderWithRelations;
   lastScheduledAt: Date;
@@ -4396,6 +4413,16 @@ function resolveDriveNextScheduleTime(args: {
     args.folder.timezone,
     args.now,
     args.occupiedSlotKeys,
+    {
+      // ⚠️ THE 3-HOUR BOOSTED FLOOR, REACHING DRIVE FOR THE FIRST TIME. A
+      // boosted auto-post is handed to a HUMAN through the handoff Sheet, so
+      // Drive's own 5-minute publish buffer produced imports nobody could
+      // service. The number lives in lib/scheduling/lead-time.ts and is not
+      // repeated here or in schedule-time.ts.
+      boosted: driveFolderRail(args.folder),
+      windowStartHour: args.folder.postWindowStartHour,
+      windowEndHour: args.folder.postWindowEndHour,
+    },
   );
 }
 
@@ -4819,13 +4846,42 @@ async function processDriveWatchFolder(
       // per-platform defaults from the folder config to each PostTarget.
       // Shared by BOTH the slot-fill path (planned row without its own
       // targets) and the new-row path below.
+      const folderRail = driveFolderRail(folder);
       const postToAccounts = await prisma.connectedAccount.findMany({
         // #SEC-1 (cross-tenant publish, belt-and-suspenders): owner-scoped so a
         // foreign connectedAccount id can never become a live PostTarget on
         // another org's social account. See the folderAccounts load above.
-        where: { id: { in: folder.postToAccountIds }, userId: folder.userId, disconnectedAt: null },
+        //
+        // ⛳ AND RAIL-SCOPED (2026-08-31). The drive-watch route now refuses to
+        // PERSIST a wrong-rail id, but this array long predates that guard and
+        // has no foreign key, so a legacy boosted folder can still hold the
+        // creator's own API accounts. Billing is `PREMIUM_POST_CREDITS *
+        // targetCount`, so admitting them here would charge the partner rate
+        // for destinations the partner cannot post to. `sameRailWhere` is the
+        // blessed SQL half of `hasApiRail` — the boosted rail is the token-LESS
+        // one, hence the negation.
+        where: {
+          id: { in: folder.postToAccountIds },
+          userId: folder.userId,
+          disconnectedAt: null,
+          ...sameRailWhere(!folderRail),
+        },
         select: { id: true, platform: true, username: true },
       });
+      if (
+        folder.postToAccountIds.length > 0 &&
+        postToAccounts.length === 0
+      ) {
+        // Loud, because it is the one shape this filter can produce that the
+        // creator did not ask for: every stored target is on the other rail.
+        // Nothing is charged (the charge follows targetCount), but nothing
+        // publishes either, so it must not pass silently.
+        console.warn(
+          `${label} folder ${folder.id} is on the ${folderRail ? "BOOSTED" : "NORMAL"} rail but none of its ` +
+            `${folder.postToAccountIds.length} stored posting account(s) are on that rail — no targets will be created. ` +
+            `Re-save the Drive settings for this UGC deal to pick accounts on the rail it now uses.`,
+        );
+      }
 
       // YouTube titles are capped at 100 chars by the Data API (and by the
       // normal POST /api/posts schema). The watch folder has no per-folder
@@ -4983,6 +5039,13 @@ async function processDriveWatchFolder(
             // records for the four re-resolve paths).
             const driveCampaignBoosted =
               folder.campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED;
+            // ⚠️ SPELLED OUT HERE ON PURPOSE, not routed through
+            // `driveFolderRail`. Two source sentinels
+            // (worker/__tests__/drive-fill-premium-rail.test.ts and
+            // lib/scheduling/__tests__/campaign-rail.test.ts) pin this literal
+            // pair, because the defect they guard was this site re-deriving the
+            // rail differently from the charge descriptor two lines below. Same
+            // rule as `driveFolderRail`, deliberately written where it is read.
             const driveStampedPremiumRail = stampPremiumRail(
               driveCampaignBoosted,
               folder.premiumRail,
@@ -5473,26 +5536,27 @@ async function fillPlannedSlot(args: {
             folder.campaign.defaultHashtags,
           ),
           status: rowStatus,
-          // ⛳ SLOT FILL STAMPS FROM FULFILMENT, AND STILL DOES AFTER
-          // 2026-08-29 — DELIBERATELY, this is not an oversight.
+          // ⛳ A FILL STAMPS THE FOLDER'S RAIL — CORRECTED 2026-08-31.
           //
-          // The new per-post choice is a COMPOSE-TIME choice, and a planner
-          // shell is not a compose. `ScheduledPost.premiumRail` is a
-          // NON-nullable `@default(false)` column, so on a videoless shell
-          // "the creator chose the API rail" and "no shell writer ever set
-          // this" are the SAME VALUE — there is no three-state to honour
-          // here the way `WatchFolder.premiumRail` gives the new-row path
-          // above. Reading it as a choice would silently move every
-          // Drive-filled slot on a boosted deal onto the free rail and stop
-          // charging for it, off a default nobody chose.
+          // The row's OWN `premiumRail` is still not read, for the reason this
+          // comment has always given: `ScheduledPost.premiumRail` is a
+          // NON-nullable `@default(false)` column, so on a videoless planner
+          // shell "the creator chose the API rail" and "no shell writer ever
+          // set this" are the SAME VALUE. There is no three-state to honour.
           //
-          // Freeze and delete-refund also key off this column, so a `false`
-          // here skips both. Follow-up if the owner wants the toggle on
-          // planner shells too: make the column nullable and give shells
-          // NULL, exactly like the watch folder. Not done here — it is a
-          // migration plus a backfill decision, and no ask covers it.
-          premiumRail:
-            folder.campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED,
+          // What changed is the OTHER side. This used to read `fulfilment`
+          // alone, which was right only while `WatchFolder.premiumRail` was
+          // dead. Now that the folder's toggle is live, `fulfilment` alone
+          // would stamp BOOSTED on a fill whose PostTargets were built from a
+          // folder the creator switched to NORMAL — partner-rate billing
+          // against the creator's own API accounts, which is the exact defect
+          // the rail guard in the drive-watch route exists to prevent. The
+          // targets and the rail must come from ONE answer, so both come from
+          // `driveFolderRail`.
+          //
+          // Freeze and delete-refund also key off this column, so a wrong
+          // value here skips or mis-fires both.
+          premiumRail: driveFolderRail(folder),
           ...(moved ? { scheduledAt } : {}),
         },
       });

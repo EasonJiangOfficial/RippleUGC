@@ -2,32 +2,42 @@
 /**
  * ⛳ THE DRIVE FOLDER'S RAIL CHOICE, THROUGH THE REAL PANEL.
  *
- * Owner, 2026-08-14: *"For Google Drive I should be able to choose whether post
- * should be posted normally or boosted depending on the campaign status,
- * boosted or normal"*, with boosted the default on a boosted campaign.
+ * ═══ THE RULING THIS FILE NOW ENCODES (owner, 2026-08-31) ═════════════════
+ * *"For every campaign, for Boosted campaigns on the Google Drive thing, the
+ * user should be able to select if they want it normally posted or Boosted and
+ * also the hour time frames every day. Obviously make sure that it allows for
+ * the 3-hour rule for Boosted posting and then make sure that the count
+ * selection for Boosted versus normal is correct on there too."*
+ *
+ * ⚠️ SUPERSEDES the 2026-08-15 "campaign owns the rail, that switch is dead"
+ * ruling, which these test BODIES had been rewritten to assert (control GONE on
+ * every campaign) while this docblock still described the 2026-08-14 ask. Both
+ * halves now say the same thing, and its route-side twin
+ * (app/api/campaigns/[id]/drive-watch/__tests__/route-premium-rail.test.ts)
+ * carries the same record.
  *
  * `lib/plan/__tests__/premium-rail-offer.test.ts` pins the DECISION and
  * `components/posts/composer/__tests__/premium-rail-control.test.tsx` pins the
- * rendered control. Neither can catch the failure this file exists for — the
- * same one the composer lane hit: a perfect control, mounted nowhere, or
- * mounted and never SENT. A panel that renders the toggle and drops it from the
- * PATCH body reproduces the bug with a switch on top of it, which is worse,
- * because the creator would believe they chose.
+ * rendered control. Neither can catch the failure this file exists for: a
+ * perfect control, mounted nowhere, or mounted and never SENT. A panel that
+ * renders the toggle and drops it from the PATCH body reproduces the bug with a
+ * switch on top of it, which is worse, because the creator would believe they
+ * chose.
  *
  * So this walks the real `DriveAutoPostSettings` and reads THE REQUEST BODY:
  *
  *   1. on a BOOSTED campaign the control is offered and reads ON by default —
  *      `premiumRail` is NULL on a fresh folder, and null means "follow the
  *      campaign", so showing OFF would misdescribe what the next import does;
- *   2. saving without touching it sends `premiumRail: null` — still "never
- *      chose", NOT a fabricated `false`;
- *   3. turning it OFF sends `premiumRail: false` — the actual feature, and the
- *      one state a boolean-with-default column could not have expressed;
- *   4. a NORMAL campaign gets the control GREYED with a reason, never hidden
- *      (the owner's hide-vs-disable line: boosting a campaign is fixable from
- *      here, an ineligible plan and an unconfigured Sheet are not);
- *   5. an ineligible plan renders NOTHING — no switch that appears to buy
- *      something and does not.
+ *   2. turning it OFF sends `premiumRail: false` — the actual feature, and the
+ *      one state a boolean-with-a-default column could not have expressed;
+ *   3. a NORMAL campaign gets NO toggle. The boosted rail is not merely
+ *      unselected there, it is unreachable, and *"normal campaigns can only
+ *      post normally"*;
+ *   4. THE ACCOUNT LIST FOLLOWS THE TOGGLE, because a boosted deal's two rails
+ *      hold genuinely different handles — and picking the wrong ones is a MONEY
+ *      bug, not a cosmetic one (`PREMIUM_POST_CREDITS * targetCount`);
+ *   5. the daily posting window is on screen and reaches the request body.
  *
  * HONEST LIMIT: jsdom does no layout, so this proves the MECHANISM (what is in
  * the DOM, what reaches the request body), not the pixels.
@@ -113,7 +123,9 @@ function watchConfig(overrides: Record<string, unknown> = {}) {
     autoApprove: true,
     // A fresh folder: the creator has never chosen a rail.
     premiumRail: null,
-    postToAccountIds: ["acct-tiktok"],
+    postWindowStartHour: null,
+    postWindowEndHour: null,
+    postToAccountIds: ["acct-tiktok", "acct-partner"],
     driveConnected: true,
     tiktokPrivacyLevel: null,
     tiktokAllowComment: true,
@@ -137,6 +149,10 @@ function campaigns(fulfilment: "NORMAL" | "BOOSTED") {
       color: null,
       dailyVideos: 1,
       fulfilment,
+      // ⛳ BOTH RAILS ON ONE DEAL, which is the shape the whole feature exists
+      // for: `provider: "PARTNER"` is the boosted handle (a token-less row the
+      // partner posts by hand), everything else is the creator's own API
+      // account. `/api/campaigns` returns them in ONE undifferentiated list.
       connectedAccounts: [
         {
           id: "acct-tiktok",
@@ -144,6 +160,13 @@ function campaigns(fulfilment: "NORMAL" | "BOOSTED") {
           username: "mohammedstudies",
           tokenExpiresAt: null,
           provider: null,
+        },
+        {
+          id: "acct-partner",
+          platform: "INSTAGRAM",
+          username: "ripplepartner",
+          tokenExpiresAt: null,
+          provider: "PARTNER",
         },
       ],
       brandId: null,
@@ -244,46 +267,143 @@ afterEach(() => {
 });
 
 describe("Drive auto-post — the folder's rail control", () => {
-  it("is GONE on a BOOSTED campaign — not disabled-and-still-posted", async () => {
+  it("is OFFERED on a BOOSTED campaign and reads ON by default", async () => {
     await openPanel({ fulfilment: "BOOSTED" });
+    const t = toggle();
+    expect(t).not.toBeNull();
+    // NULL means "follow the campaign", and a boosted campaign's default IS the
+    // boosted rail — showing OFF would misdescribe what the next import does.
+    expect(t!.getAttribute("aria-checked")).toBe("true");
+    // The shared control's copy is per-POST; this is a folder default charged
+    // for every import, so the scope has to be stated or the price reads wrong.
+    expect(scopeNote()).not.toBeNull();
+  });
+
+  it("sends premiumRail: false when the creator turns boosted OFF", async () => {
+    await openPanel({ fulfilment: "BOOSTED" });
+    fireEvent.click(toggle()!);
+    const body = await save();
+    expect(body.premiumRail).toBe(false);
+  });
+
+  it("sends the untouched default as null — 'never chose', not a fabricated false", async () => {
+    await openPanel({ fulfilment: "BOOSTED" });
+    const body = await save();
+    expect(Object.hasOwn(body, "premiumRail")).toBe(true);
+    expect(body.premiumRail).toBeNull();
+  });
+
+  it("is GONE on a NORMAL campaign — normal campaigns can only post normally", async () => {
+    await openPanel({ fulfilment: "NORMAL" });
     await screen.findByRole("button", { name: /Save Settings/ });
-    expect(block()).toBeNull();
     expect(toggle()).toBeNull();
     expect(scopeNote()).toBeNull();
   });
 
-  it("does not send a leftover normal-rail flag when saving a boosted campaign", async () => {
-    await openPanel({ fulfilment: "BOOSTED" });
+  it("does not invent a rail for a NORMAL campaign's request body", async () => {
+    // A normal deal is never offered the choice, so writing a value for it would
+    // be the panel deciding something the creator was never asked.
+    await openPanel({ fulfilment: "NORMAL" });
     const body = await save();
     expect(body).not.toHaveProperty("premiumRail");
   });
+});
 
-  it("is GONE on a NORMAL campaign too — no folder crossover", async () => {
+/**
+ * ⛳ THE ACCOUNT LIST FOLLOWS THE TOGGLE (owner, 2026-08-31: *"make sure that
+ * the count selection for Boosted versus normal is correct on there too"*).
+ *
+ * This is the MONEY half. `/api/campaigns` returns the partner's handles and
+ * the creator's own API accounts in one list and the panel auto-selected ALL of
+ * them, so a boosted folder carried the creator's own accounts as boosted
+ * targets — billed at `PREMIUM_POST_CREDITS` per platform for destinations the
+ * partner cannot post to. The rails are disjoint, so a flip cannot carry picks
+ * across; it replaces them.
+ */
+describe("Drive auto-post — the account list follows the rail", () => {
+  it("shows only the partner's handles while boosted is ON", async () => {
+    await openPanel({ fulfilment: "BOOSTED" });
+    expect(screen.queryByText(/ripplepartner/)).not.toBeNull();
+    expect(screen.queryByText(/mohammedstudies/)).toBeNull();
+  });
+
+  it("shows only the creator's own accounts once boosted is OFF", async () => {
+    await openPanel({ fulfilment: "BOOSTED" });
+    fireEvent.click(toggle()!);
+    await waitFor(() =>
+      expect(screen.queryByText(/mohammedstudies/)).not.toBeNull(),
+    );
+    expect(screen.queryByText(/ripplepartner/)).toBeNull();
+  });
+
+  it("never sends the other rail's accounts after a flip", async () => {
+    await openPanel({ fulfilment: "BOOSTED" });
+    fireEvent.click(toggle()!);
+    const body = await save();
+    expect(body.premiumRail).toBe(false);
+    expect(body.postToAccountIds).toEqual(["acct-tiktok"]);
+  });
+
+  it("a NORMAL campaign never shows a partner handle", async () => {
     await openPanel({ fulfilment: "NORMAL" });
     await screen.findByRole("button", { name: /Save Settings/ });
-    expect(block()).toBeNull();
-    expect(toggle()).toBeNull();
+    expect(screen.queryByText(/ripplepartner/)).toBeNull();
+    expect(screen.queryByText(/mohammedstudies/)).not.toBeNull();
+  });
+});
+
+/** ⛳ THE DAILY POSTING WINDOW — *"and also the hour time frames every day"*. */
+describe("Drive auto-post — the daily posting window", () => {
+  it("defaults to the historic 09:00-21:00 on a legacy folder and sends it", async () => {
+    await openPanel({ fulfilment: "BOOSTED" });
+    expect(
+      (screen.getByTestId("drive-window-start-hour") as HTMLSelectElement).value,
+    ).toBe("9");
+    expect(
+      (screen.getByTestId("drive-window-end-hour") as HTMLSelectElement).value,
+    ).toBe("21");
+    const body = await save();
+    expect(body.postWindowStartHour).toBe(9);
+    expect(body.postWindowEndHour).toBe(21);
   });
 
-  it("renders NOTHING on a plan that cannot reach the partner at all", async () => {
-    await openPanel({
-      fulfilment: "BOOSTED",
-      gate: { ...GATE_OK, plan: "LITE", planEligible: false },
+  it("sends the hours the creator picked", async () => {
+    await openPanel({ fulfilment: "BOOSTED" });
+    fireEvent.change(screen.getByTestId("drive-window-start-hour"), {
+      target: { value: "11" },
     });
-    await screen.findByRole("button", { name: /Save Settings/ });
-    expect(block()).toBeNull();
-    // ...and the note must go with it, or the panel advertises a rail we are
-    // deliberately not offering.
-    expect(scopeNote()).toBeNull();
+    fireEvent.change(screen.getByTestId("drive-window-end-hour"), {
+      target: { value: "17" },
+    });
+    const body = await save();
+    expect(body.postWindowStartHour).toBe(11);
+    expect(body.postWindowEndHour).toBe(17);
   });
 
-  it("renders NOTHING when this deployment's handoff Sheet is unconfigured", async () => {
+  it("pre-fills a stored window", async () => {
     await openPanel({
       fulfilment: "BOOSTED",
-      gate: { ...GATE_OK, railAvailable: false },
+      config: watchConfig({ postWindowStartHour: 8, postWindowEndHour: 12 }),
     });
-    await screen.findByRole("button", { name: /Save Settings/ });
-    expect(block()).toBeNull();
-    expect(scopeNote()).toBeNull();
+    expect(
+      (screen.getByTestId("drive-window-start-hour") as HTMLSelectElement).value,
+    ).toBe("8");
+    expect(
+      (screen.getByTestId("drive-window-end-hour") as HTMLSelectElement).value,
+    ).toBe("12");
+  });
+
+  it("refuses to send an inverted window", async () => {
+    await openPanel({ fulfilment: "BOOSTED" });
+    fireEvent.change(screen.getByTestId("drive-window-start-hour"), {
+      target: { value: "20" },
+    });
+    fireEvent.change(screen.getByTestId("drive-window-end-hour"), {
+      target: { value: "8" },
+    });
+    expect(screen.queryByTestId("drive-window-error")).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Save Settings/ }));
+    await waitFor(() => expect(screen.queryByTestId("drive-window-error")).not.toBeNull());
+    expect(patchBodies.length).toBe(0);
   });
 });

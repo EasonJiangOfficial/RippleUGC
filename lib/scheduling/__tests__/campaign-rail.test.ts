@@ -256,18 +256,27 @@ describe("create-time stamp: ONE derivation, shared by both writers", () => {
     expect(src).toMatch(/premiumRail: driveStampedPremiumRail,\s*\n\s*campaignBoosted: driveCampaignBoosted/);
   });
 
-  it("slot FILL still stamps from fulfilment — a shell carries no choice", () => {
-    // DELIBERATE, see the long comment at the fill site. `ScheduledPost.
-    // premiumRail` is non-nullable `@default(false)`, so on a videoless planner
-    // shell "chose normal" and "nobody ever set this" are the same value.
-    // Honouring it would move every Drive-filled slot on a boosted deal to the
-    // free rail off a default nobody chose.
+  /**
+   * ⚠️ SUPERSEDED 2026-08-31 — see the twin in
+   * worker/__tests__/drive-fill-premium-rail.test.ts for the full record.
+   * Owner, 2026-08-31: *"For every campaign, for Boosted campaigns on the Google
+   * Drive thing, the user should be able to select if they want it normally
+   * posted or Boosted"*. A fill stamps the FOLDER's rail now (campaign gates,
+   * folder chooses) rather than `fulfilment` alone, so the row's rail and the
+   * PostTargets built from that same folder can never name different rails.
+   *
+   * What has NOT changed: the claimed SHELL's own `premiumRail` is still not
+   * read. That column is non-nullable `@default(false)`, so a videoless shell
+   * cannot tell "chose normal" from "nobody ever set this".
+   */
+  it("slot FILL stamps the FOLDER's rail — a shell carries no choice of its own", () => {
     const src = readFileSync(
       fileURLToPath(new URL("../../../worker/index.ts", import.meta.url)),
       "utf8",
     );
+    expect(src).toMatch(/premiumRail: driveFolderRail\(folder\)/);
     expect(src).toMatch(
-      /premiumRail:\s*\n?\s*folder\.campaign\.fulfilment === CAMPAIGN_FULFILMENT\.BOOSTED/,
+      /function driveFolderRail\([\s\S]{0,400}?stampPremiumRail\(/,
     );
   });
 });

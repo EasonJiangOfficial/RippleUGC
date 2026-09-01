@@ -245,18 +245,51 @@ describe("worker/index.ts fillPlannedSlot — source sentinel", () => {
     return src.slice(start, end);
   }
 
-  it("stamps premiumRail from the campaign fulfilment on the claimed row", () => {
+  /**
+   * ⚠️ SUPERSEDED 2026-08-31. This used to assert the fill stamps from
+   * `fulfilment` ALONE, and that was correct for exactly as long as
+   * `WatchFolder.premiumRail` was dead. Owner, 2026-08-31, verbatim: *"For every
+   * campaign, for Boosted campaigns on the Google Drive thing, the user should
+   * be able to select if they want it normally posted or Boosted"* — so the
+   * folder's toggle is live, and `fulfilment` alone would stamp BOOSTED on a
+   * fill whose PostTargets were built from a folder the creator switched to
+   * NORMAL: partner-rate billing against the creator's own API accounts.
+   *
+   * The reasoning the old assertion rested on is UNCHANGED and still in the
+   * source comment: the CLAIMED ROW's own `premiumRail` is still not read,
+   * because `ScheduledPost.premiumRail` is non-nullable `@default(false)` and a
+   * videoless shell cannot express "never chose". What changed is only which
+   * FOLDER-side answer is used — `stampPremiumRail(campaignBoosted,
+   * folder.premiumRail)` instead of `fulfilment` on its own — so the targets
+   * and the rail come from one answer.
+   */
+  it("stamps premiumRail from the folder's rail on the claimed row", () => {
     const body = fillBody();
     expect(
-      /premiumRail:\s*folder\.campaign\.fulfilment === CAMPAIGN_FULFILMENT\.BOOSTED/.test(
-        body,
-      ),
-      "fill must overwrite the claimed row's leftover premiumRail from Campaign.fulfilment, " +
-        "or a leftover-false row on a boosted campaign skips the 3-hour freeze and delete refund",
+      /premiumRail: driveFolderRail\(folder\)/.test(body),
+      "fill must overwrite the claimed row's premiumRail from the FOLDER's rail " +
+        "(campaign gates, folder chooses), or a leftover-false row on a boosted " +
+        "campaign skips the 3-hour freeze and delete refund — and a boosted stamp " +
+        "on a normal-rail folder bills the partner rate for the creator's own accounts",
     ).toBe(true);
     expect(
-      /folder\.premiumRail/.test(body),
-      "fill must not honour leftover folder.premiumRail",
+      /premiumRail:\s*claimed\./.test(body),
+      "fill must NOT read the claimed shell's own premiumRail — that column is " +
+        "non-nullable @default(false), so a shell cannot express 'never chose'",
     ).toBe(false);
+  });
+
+  it("driveFolderRail is the campaign-gates/folder-chooses rule, not a new one", () => {
+    const src = stripComments(
+      fs.readFileSync(path.resolve(__dirname, "..", "index.ts"), "utf8"),
+    );
+    expect(
+      /function driveFolderRail\([\s\S]{0,300}?stampPremiumRail\(/.test(src),
+      "driveFolderRail must delegate to the shared stampPremiumRail helper",
+    ).toBe(true);
+    expect(
+      /function driveFolderRail\([\s\S]{0,300}?folder\.premiumRail/.test(src),
+      "the folder's three-state choice must be its second input",
+    ).toBe(true);
   });
 });

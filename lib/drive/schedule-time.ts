@@ -1,4 +1,10 @@
 import { buildEvenSpreadCustomTimes } from "./custom-times";
+import {
+  isWithinDriveWindow,
+  resolveDriveWindow,
+  slotIsWithinDriveWindow,
+} from "./post-window";
+import { scheduleLeadTime } from "@/lib/scheduling/lead-time";
 
 /**
  * Schedule-time computation for the Google Drive auto-poster.
@@ -144,6 +150,33 @@ export function slotKey(instant: Date): number {
   return Math.floor(instant.getTime() / 60000);
 }
 
+
+/**
+ * ⛳ THE TWO THINGS A DRIVE SLOT NEEDS THAT THE POSITIONAL LIST NEVER CARRIED.
+ *
+ * Trailing and optional, so all ~40 existing call sites keep compiling and
+ * keep their exact behaviour. Nine positional parameters is already one too
+ * many; a tenth and an eleventh would be unreadable at every call site.
+ */
+export interface DriveScheduleOptions {
+  /**
+   * Is this folder's auto-post going out on the BOOSTED (partner) rail?
+   *
+   * ⚠️ THE 3-HOUR RULE HAD NOT REACHED DRIVE. `lib/scheduling/lead-time.ts`
+   * owns the boosted minimum (owner ruling 2026-08-31, *"for boosted posting
+   * the scheduled posting time has to be 3 hours ahead of current time"*) and
+   * five files import it — none of them Drive and none of them the worker. This
+   * path had its own 5-minute literal instead, so a boosted Drive import could
+   * be handed to the partner ten minutes before it was due, which nobody can
+   * service. The number is NOT repeated here: the buffer below is whatever
+   * `scheduleLeadTime` says, so the two can never drift.
+   */
+  readonly boosted?: boolean;
+  /** Daily window, wall clock in `timeZone`. Null/absent → 09:00-21:00. */
+  readonly windowStartHour?: number | null;
+  readonly windowEndHour?: number | null;
+}
+
 const NO_OCCUPIED_SLOTS: ReadonlySet<number> = new Set();
 
 // ─── Public API ──────────────────────────────────────────────────────────
@@ -251,6 +284,7 @@ export function getNextScheduleTime(
   timeZone: string | null = null,
   now: Date = new Date(),
   occupiedSlotKeys: ReadonlySet<number> = NO_OCCUPIED_SLOTS,
+  options: DriveScheduleOptions = {},
 ): Date | null {
   const startTime = scheduleStartTime ?? "09:00";
   // Guard a malformed/legacy/out-of-RANGE start time. The server zod schema
@@ -266,12 +300,30 @@ export function getNextScheduleTime(
   const parsedStart = parseHm(startTime);
   const startH = parsedStart?.hour ?? 9;
   const startM = parsedStart?.minute ?? 0;
-  const minBufferMs = 5 * 60 * 1000;
-  const minTimeMs = now.getTime() + minBufferMs; // 5-min publish buffer
+  // The publish buffer. On the NORMAL rail this is the same short buffer Drive
+  // has always used; on the BOOSTED rail it is the shared 3-hour partner lead
+  // time, read from lib/scheduling/lead-time.ts rather than written out again.
+  const minBufferMs = options.boosted
+    ? scheduleLeadTime({ boosted: true }).ms
+    : 5 * 60 * 1000;
+  const minTimeMs = now.getTime() + minBufferMs;
+  const window = resolveDriveWindow(
+    options.windowStartHour,
+    options.windowEndHour,
+  );
   const lastMs = lastScheduledAt.getTime();
 
   // ── CUSTOM TIMES ────────────────────────────────────────────────────────
-  const slots = resolveEffectiveCustomSlots(customTimes, dailyVideos);
+  const allSlots = resolveEffectiveCustomSlots(customTimes, dailyVideos);
+  // ⚠️ THE WINDOW NEVER STRANDS A FILE. A Drive import has already written its
+  // Video row and its dedup marker by the time it asks for a slot, so returning
+  // null loses the video for good. If the window would leave NO slot at all the
+  // saved list wins — a stale out-of-window list is a scheduling annoyance; an
+  // empty candidate set is data loss.
+  const inWindow = allSlots.filter((slot) =>
+    slotIsWithinDriveWindow(slot, window),
+  );
+  const slots = inWindow.length > 0 ? inWindow : allSlots;
   if (slots.length > 0) {
     // Per-day cap follows the campaign target — slot list is already expanded
     // to match dailyVideos when the saved JSON was stale.
@@ -368,6 +420,16 @@ export function getNextScheduleTime(
     // lastScheduledAt wins. When a day's slots are all taken/past, the sequence
     // resets to the NEXT day at startTime (never wrapping overnight).
     const startMinOfDay = startH * 60 + startM;
+    // Same never-strand rule as custom mode: if the window admits NO candidate
+    // in the whole day, ignore it rather than returning null and losing the
+    // already-imported video.
+    let windowAdmitsASlot = false;
+    for (let mins = startMinOfDay; mins < 24 * 60; mins += intervalMin) {
+      if (isWithinDriveWindow(Math.floor(mins / 60), mins % 60, window)) {
+        windowAdmitsASlot = true;
+        break;
+      }
+    }
     const nowCal = calendarDate(now, timeZone);
     const lastCal = calendarDate(lastScheduledAt, timeZone);
     // Both are wall-clock dates in the SAME tz, so their (y,m,d) tuples compare
@@ -379,7 +441,17 @@ export function getNextScheduleTime(
         : nowCal;
     for (let dayOffset = 0; dayOffset < 366; dayOffset++) {
       const cal = addDays(startCal, dayOffset);
+      // The window bounds the in-day walk. `startMinOfDay` still sets the
+      // PHASE (slots stay startTime + k*interval), so a start time before the
+      // window simply skips the candidates that fall outside it rather than
+      // shifting the whole cadence.
       for (let mins = startMinOfDay; mins < 24 * 60; mins += intervalMin) {
+        if (
+          windowAdmitsASlot &&
+          !isWithinDriveWindow(Math.floor(mins / 60), mins % 60, window)
+        ) {
+          continue; // outside the creator's posting hours
+        }
         const candidate = materialize(
           cal,
           Math.floor(mins / 60),

@@ -74,6 +74,27 @@ const TINY_WEBM = Buffer.from(
 );
 
 const SURFACES: Surface[] = [
+  // ═══ Google Drive auto-post: the rail toggle + the daily posting hours ═══
+  // Owner 2026-08-31. The panel lives inside AccountsModal behind auth, Drive
+  // OAuth and a saved watch folder, so it is otherwise unseeable locally. The
+  // three states are the whole ruling: a boosted deal CHOOSES, the account list
+  // FOLLOWS that choice, and a normal deal is never offered it.
+  {
+    slug: "drive-autopost-rail-boosted",
+    path: "/review/harness/drive-autopost-rail?state=boosted",
+    settleMs: 700,
+  },
+  {
+    slug: "drive-autopost-rail-normal",
+    path: "/review/harness/drive-autopost-rail?state=normal",
+    settleMs: 700,
+  },
+  {
+    slug: "drive-autopost-rail-plain-campaign",
+    path: "/review/harness/drive-autopost-rail?state=plain",
+    settleMs: 700,
+  },
+
   // ═══ Settings → "What people see" (fix/settings-visibility-data-loss) ═══
   // The REAL AudienceVisibilityCard, loaded vs load-FAILED side by side. The
   // failed-load column is the state the data-loss bug lived in: Save must be
