@@ -27,6 +27,7 @@ import { PreviewRoleBanner } from "@/components/PreviewRoleBanner";
 import { StudentViewBanner } from "@/components/StudentViewBanner";
 import { ReconnectAccountsBanner } from "@/components/ReconnectAccountsBanner";
 import { PostingPausedBanner } from "@/components/PostingPausedBanner";
+import { PlatformDegradedBanner } from "@/components/PlatformDegradedBanner";
 import { classifyRoute, isShellLessRoute } from "@/lib/route-classification";
 import { safeInternalPath } from "@/lib/safe-redirect";
 import { useSidebarCollapse } from "@/components/layout/useSidebarCollapse";
@@ -42,11 +43,16 @@ import { CREATOR_HOME } from "@/lib/onboarding/home";
 export const AppLayout = ({
   children,
   postingPaused = false,
+  platformDegraded = false,
 }: {
   children: React.ReactNode;
   /** Server-read `POSTING_PAUSED` (app/layout.tsx). Drives the shell-wide
    * maintenance notice; see components/PostingPausedBanner.tsx. */
   postingPaused?: boolean;
+  /** Server-read `PLATFORM_DEGRADED` (app/layout.tsx). Drives the advisory
+   * TikTok/YouTube notice. NOT a kill switch and NOT the same thing as
+   * `postingPaused`; see lib/posting/platform-degraded.ts. */
+  platformDegraded?: boolean;
 }) => {
   const { data: session, status } = useSession();
   const router = useRouter();
@@ -347,6 +353,9 @@ export const AppLayout = ({
           <PostingPausedBanner paused={postingPaused} />
         )}
         {status === "authenticated" && !isPublicPage && (
+          <PlatformDegradedBanner degraded={platformDegraded} />
+        )}
+        {status === "authenticated" && !isPublicPage && (
           <ReconnectAccountsBanner />
         )}
         <main className="min-h-screen w-full relative z-10">{children}</main>
@@ -374,16 +383,20 @@ export const AppLayout = ({
             the nav, and `h-screen` on this column means the page still never
             grows a second scrollbar.
 
-            HOW MANY CAN SHOW AT ONCE: three.
+            HOW MANY CAN SHOW AT ONCE: four.
               1. ONE identity row. The four identity modes (admin act-as,
                  community view-as, org preview-role, student view) are started
                  by a POST, and middleware.ts 403s every non-GET /api/ request
                  while any read-only cookie is set, so a second mode cannot be
                  entered from inside the first.
               2. Posting paused.
-              3. Reconnect accounts.
-            Nothing beyond three is reachable, so nothing is truncated or
-            queued: at 1440px three rows cost about 100px of an 900px viewport.
+              3. TikTok/YouTube degraded (advisory; a different env var and a
+                 different message from row 2, and in practice the two are not
+                 turned on together — one says posting is OFF, the other says
+                 posting is on but two platforms are unreliable).
+              4. Reconnect accounts.
+            Nothing beyond four is reachable, so nothing is truncated or
+            queued: at 1440px four rows cost about 130px of an 900px viewport.
             Below `sm` the two long system notices clamp to two lines with a
             Show more toggle (the full text stays in the DOM), which is what
             keeps three rows off a 390px screen's knees.
@@ -397,6 +410,9 @@ export const AppLayout = ({
         <StudentViewBanner />
         {/* OUTSIDE TrialGate — a notice must never sit behind a plan gate. */}
         <PostingPausedBanner paused={postingPaused} />
+        {/* Advisory, and also OUTSIDE TrialGate: a lapsed-trial creator still
+            needs to know why their TikTok/YouTube posts are failing. */}
+        <PlatformDegradedBanner degraded={platformDegraded} />
         {/* States a different thing from the maintenance notice, never that
             posting is down. Renders nothing unless this creator actually has a
             dead connection. */}

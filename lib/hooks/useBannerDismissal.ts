@@ -60,7 +60,10 @@ import { useCallback, useEffect, useState } from "react";
  * gates the network only; it is not a dismissal state and it never touches the
  * health predicate that produced it.
  */
-type BannerField = "postingPausedBannerDismissed" | "reconnectBannerDismissed";
+type BannerField =
+  | "postingPausedBannerDismissed"
+  | "reconnectBannerDismissed"
+  | "platformDegradedBannerDismissed";
 
 export function useBannerDismissal(
   storageKey: string,

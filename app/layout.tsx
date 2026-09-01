@@ -4,6 +4,7 @@ import { Inter, JetBrains_Mono, Libre_Caslon_Display } from "next/font/google";
 import { AuthProvider } from "@/components/providers/AuthProvider";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { isPostingPaused } from "@/lib/posting/maintenance";
+import { isPlatformDegraded } from "@/lib/posting/platform-degraded";
 import { PostingPausedProvider } from "@/components/PostingPausedGate";
 import { ThemeProvider } from "@/lib/theme-context";
 import { MotionProvider } from "@/components/providers/MotionProvider";
@@ -123,7 +124,10 @@ export default async function RootLayout({
                   `<Button requiresPosting>` instead of round-tripping to an API.
                   See components/PostingPausedGate.tsx. */}
               <PostingPausedProvider paused={isPostingPaused()}>
-                <AppLayout postingPaused={isPostingPaused()}>
+                <AppLayout
+                  postingPaused={isPostingPaused()}
+                  platformDegraded={isPlatformDegraded()}
+                >
                   {children}
                 </AppLayout>
               </PostingPausedProvider>

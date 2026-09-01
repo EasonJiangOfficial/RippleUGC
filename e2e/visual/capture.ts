@@ -73,6 +73,22 @@ const TINY_WEBM = Buffer.from(
 );
 
 const SURFACES: Surface[] = [
+  // ═══ Advisory TikTok/YouTube notice (PLATFORM_DEGRADED) ═══════════════
+  // The REAL banner inside the REAL shell chrome. Two things are being
+  // judged: that it reads as "two platforms are unreliable" and never as the
+  // posting-paused kill switch, and that it sits IN FLOW above the sidebar
+  // header and the 390px mobile menu button rather than covering them.
+  {
+    slug: "platform-degraded-banner",
+    path: "/review/harness/app-chrome?banners=degraded",
+    settleMs: 400,
+  },
+  {
+    // The same shell with the flag unset: the row must be absent entirely.
+    slug: "platform-degraded-banner-off",
+    path: "/review/harness/app-chrome?banners=none",
+    settleMs: 400,
+  },
   // ═══ Settings → "What people see" (fix/settings-visibility-data-loss) ═══
   // The REAL AudienceVisibilityCard, loaded vs load-FAILED side by side. The
   // failed-load column is the state the data-loss bug lived in: Save must be
