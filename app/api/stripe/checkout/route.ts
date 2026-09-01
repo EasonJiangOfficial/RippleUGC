@@ -276,6 +276,29 @@ export async function POST(req: NextRequest) {
             // subscription alongside the old one would double-bill the
             // overlap instead.
             cancel_at_period_end: false,
+            // ⛔ AND `cancel_at` TOO — THEY ARE TWO SEPARATE FIELDS AND ONE
+            // DOES NOT CLEAR THE OTHER. `cancel_at_period_end: false` above
+            // only clears the "end at the period boundary" flag; an EXPLICIT
+            // `cancel_at` timestamp survives it untouched
+            // (node_modules/stripe/types/SubscriptionsResource.d.ts — the two
+            // are independent `SubscriptionUpdateParams` keys, and `cancel_at`
+            // is `Emptyable`, i.e. it has to be emptied on purpose).
+            //
+            // ⚠️ THAT IS NOT A HYPOTHETICAL. `scripts/creator-catalyst-
+            // winddown.mts` sets `cancel_at` — never `cancel_at_period_end` —
+            // on 24 live Creator Catalyst subscriptions, dated
+            // COMMUNITY_FUNDING_ENDS_AT (2026-09-15, lib/plan-expiry.ts).
+            // Without this line a member who BUYS A V2 PLAN on 1 September
+            // swaps onto the new price here, gets `planExpiresAt` written back
+            // as 2026-09-15 from the response below, is walled by
+            // `needsExpiredPlanDecision` on the 15th, AND has Stripe delete the
+            // subscription they just paid for on the same day. Owner ruling,
+            // 2026-08-31: *"For September 15th only cancel the plan if they
+            // have not already chosen one of the new plans"*.
+            //
+            // Pinned by app/api/stripe/__tests__/checkout-clears-pending-
+            // cancellation.test.ts.
+            cancel_at: null,
             metadata: { userId: user.id },
           },
           { idempotencyKey },

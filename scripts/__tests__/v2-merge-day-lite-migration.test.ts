@@ -24,9 +24,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  isMergeDayOrphan,
   isRealStripeSubscriptionId,
   planMergeDaySweep,
   runMergeDaySweep,
+  type MergeDaySweepDb,
   type MergeDaySweepStripe,
   type MergeDaySweepUser,
 } from "@/scripts/v2-merge-day-lite-migration.mjs";
@@ -43,6 +45,11 @@ function user(over: Partial<MergeDaySweepUser> = {}): MergeDaySweepUser {
     isCoachingAccount: false,
     stripeSubscriptionId: null,
     planExpiresAt: null,
+    // The TRIAL MARKER. Defaulted SET so every pre-existing "no subscription"
+    // case in this file keeps meaning what it always meant — the trial cohort.
+    // An orphan is the same shape with this NULL, and that is the whole
+    // difference between 113 people left alone and 9 people routed to decide.
+    trialEndsAt: new Date("2026-09-01T00:00:00.000Z"),
     stripePriceAmountCents: null,
     ...over,
   };
@@ -85,6 +92,30 @@ function fakeStripe(scheduled: Set<string> = new Set()) {
   });
 }
 
+/**
+ * The one database write the sweep performs, recorded rather than applied. A
+ * dry run must never reach it, which is why the default THROWS rather than
+ * quietly recording nothing.
+ */
+function fakeDb() {
+  const writes: Array<{ userId: string; at: Date }> = [];
+  const db: MergeDaySweepDb & { readonly writes: typeof writes } = {
+    get writes() {
+      return writes;
+    },
+    async expirePlanNow(userId, at) {
+      writes.push({ userId, at });
+    },
+  };
+  return db;
+}
+
+const refusingDb: MergeDaySweepDb = {
+  expirePlanNow: () => {
+    throw new Error("the sweep must not write to the database here");
+  },
+};
+
 describe("isRealStripeSubscriptionId", () => {
   it("accepts a real Stripe id and rejects every sentinel the column also holds", () => {
     expect(isRealStripeSubscriptionId("sub_1LiveMaxPayer")).toBe(true);
@@ -109,7 +140,7 @@ describe("a still-subscribed user is cancelled at period end and sent to decide"
   it("⛔ NEVER moves anybody to LITE — the superseded ruling is really gone", async () => {
     const rows = [user({ id: "payer", plan: "MAX", stripeSubscriptionId: "sub_a" })];
     const stripe = fakeStripe().link("payer", "sub_a");
-    await runMergeDaySweep({ users: rows, stripe, cancel: true, now: NOW });
+    await runMergeDaySweep({ users: rows, stripe, db: refusingDb, cancel: true, now: NOW });
     // The sweep has no database write at all any more. The row it read is
     // untouched, and the only mutation was in Stripe.
     expect(rows[0].plan).toBe("MAX");
@@ -199,6 +230,7 @@ describe("a dry run calls Stripe zero times", () => {
     const report = await runMergeDaySweep({
       users: rows,
       stripe,
+      db: refusingDb,
       cancel: false,
       now: NOW,
     });
@@ -218,6 +250,7 @@ describe("⚠️ an unverified cancellation is reported, never assumed", () => {
     const report = await runMergeDaySweep({
       users: rows,
       stripe,
+      db: refusingDb,
       cancel: true,
       now: NOW,
     });
@@ -237,7 +270,7 @@ describe("⚠️ RUNNING IT TWICE CHANGES NOTHING THE SECOND TIME", () => {
     ];
     const stripe = fakeStripe().link("payer", "sub_a");
 
-    const first = await runMergeDaySweep({ users: rows, stripe, cancel: true, now: NOW });
+    const first = await runMergeDaySweep({ users: rows, stripe, db: refusingDb, cancel: true, now: NOW });
     expect(first.cancelAtPeriodEnd).toEqual(["payer"]);
     expect(stripe.calls).toEqual(["payer"]);
     // Nobody else was called, on either run.
@@ -255,6 +288,7 @@ describe("⚠️ RUNNING IT TWICE CHANGES NOTHING THE SECOND TIME", () => {
     const second = await runMergeDaySweep({
       users: afterWebhook,
       stripe,
+      db: refusingDb,
       cancel: true,
       now: NOW,
     });
@@ -272,9 +306,131 @@ describe("⚠️ RUNNING IT TWICE CHANGES NOTHING THE SECOND TIME", () => {
     const rows = [user({ id: "payer", stripeSubscriptionId: "sub_a" })];
     const stripe = fakeStripe().link("payer", "sub_a");
 
-    const first = await runMergeDaySweep({ users: rows, stripe, cancel: true, now: NOW });
-    const second = await runMergeDaySweep({ users: rows, stripe, cancel: true, now: NOW });
+    const first = await runMergeDaySweep({ users: rows, stripe, db: refusingDb, cancel: true, now: NOW });
+    const second = await runMergeDaySweep({ users: rows, stripe, db: refusingDb, cancel: true, now: NOW });
     expect(second).toEqual(first);
     expect(stripe.scheduled).toEqual(new Set(["sub_a"]));
+  });
+});
+
+/**
+ * ═══ THE 9 ORPHANS ═════════════════════════════════════════════════════════
+ *
+ * Owner, 2026-08-31: *"For the non-accounts holding the free plan, just put
+ * them on the decide screen. I've already told you this"*.
+ *
+ * These pin the PREDICATE, not the count, because the count is a production
+ * fact and this file has no database. The predicate is what has to be exactly
+ * right: it sits between 16 comped accounts and 113 trial accounts, and both
+ * neighbours are the same coarse shape ("PRO/MAX, not obviously subscribed").
+ * Measured on the local V2 database, 2026-08-31: 178 PRO/MAX non-coaching rows
+ * = 16 sentinel + 122 with no subscription, and that 122 splits 113 trial + 9
+ * orphan on exactly this predicate.
+ */
+describe("orphan paid plans — nothing bills them and no rule reaches them", () => {
+  const orphan = (over: Partial<MergeDaySweepUser> = {}) =>
+    user({ trialEndsAt: null, stripeSubscriptionId: null, planExpiresAt: null, ...over });
+
+  it("is an orphan only with NO subscription, NO trial marker and NO expiry", () => {
+    expect(isMergeDayOrphan(orphan({ plan: "MAX" }))).toBe(true);
+    expect(isMergeDayOrphan(orphan({ plan: "PRO" }))).toBe(true);
+  });
+
+  it("⛔ a comped sentinel is NEVER an orphan — 16 accounts depend on this", () => {
+    for (const sentinel of ["admin-override", "dual-account-max"]) {
+      const comped = orphan({ stripeSubscriptionId: sentinel });
+      expect(isMergeDayOrphan(comped)).toBe(false);
+      expect(outcome(comped)).toBe("skipCompedSentinel");
+    }
+  });
+
+  it("⛔ the trial cohort is NEVER an orphan — the marker is the separator", () => {
+    const trial = orphan({ trialEndsAt: new Date("2026-09-01T00:00:00.000Z") });
+    expect(isMergeDayOrphan(trial)).toBe(false);
+    expect(outcome(trial)).toBe("skipNoSubscription");
+  });
+
+  it("a row that already has an expiry is not an orphan — it is already routed", () => {
+    expect(isMergeDayOrphan(orphan({ planExpiresAt: PAST }))).toBe(false);
+    expect(isMergeDayOrphan(orphan({ planExpiresAt: FUTURE }))).toBe(false);
+    expect(outcome(orphan({ planExpiresAt: PAST }))).toBe("routedExpiredToDecide");
+  });
+
+  it("a real subscription is not an orphan, live or dead", () => {
+    expect(isMergeDayOrphan(orphan({ stripeSubscriptionId: "sub_1" }))).toBe(false);
+  });
+
+  it("ADMIN, coaching, LITE and FREE are resolved before the orphan test", () => {
+    expect(outcome(orphan({ plan: "ADMIN" }))).toBe("skipAdmin");
+    expect(outcome(orphan({ isCoachingAccount: true }))).toBe("skipCoaching");
+    expect(outcome(orphan({ plan: "LITE" }))).toBe("alreadyLite");
+    expect(outcome(orphan({ plan: "FREE" }))).toBe("routedFreeToDecide");
+  });
+
+  it("routes them to decide by expiring NOW — and never touches `plan`", async () => {
+    const rows = [
+      orphan({ id: "orphanMax", plan: "MAX" }),
+      orphan({ id: "orphanPro", plan: "PRO" }),
+      user({ id: "trial" }),
+      orphan({ id: "comped", stripeSubscriptionId: "admin-override" }),
+    ];
+    const db = fakeDb();
+    const report = await runMergeDaySweep({
+      users: rows,
+      stripe: fakeStripe(),
+      db,
+      cancel: true,
+      now: NOW,
+    });
+
+    expect(report.routedOrphanToDecide).toEqual(["orphanMax", "orphanPro"]);
+    expect(report.skipNoSubscription).toEqual(["trial"]);
+    expect(report.skipCompedSentinel).toEqual(["comped"]);
+    expect(db.writes).toEqual([
+      { userId: "orphanMax", at: NOW },
+      { userId: "orphanPro", at: NOW },
+    ]);
+    // ⛔ NOT DELETED, NOT DOWNGRADED. They keep the plan they hold and choose.
+    expect(rows.map((r) => r.plan)).toEqual(["MAX", "PRO", "MAX", "MAX"]);
+  });
+
+  it("a DRY RUN reports them and writes nothing", async () => {
+    const report = await runMergeDaySweep({
+      users: [orphan({ id: "orphanMax" })],
+      stripe: fakeStripe(),
+      // Throws if touched — a dry run reaching the database is the failure.
+      db: refusingDb,
+      cancel: false,
+      now: NOW,
+    });
+    expect(report.routedOrphanToDecide).toEqual(["orphanMax"]);
+  });
+
+  it("⚠️ A SECOND RUN IS A NO-OP — the write makes them stop being orphans", async () => {
+    const before = [orphan({ id: "orphanMax" })];
+    const db = fakeDb();
+    const first = await runMergeDaySweep({
+      users: before,
+      stripe: fakeStripe(),
+      db,
+      cancel: true,
+      now: NOW,
+    });
+    expect(first.routedOrphanToDecide).toEqual(["orphanMax"]);
+
+    // The state the first run left behind: `planExpiresAt` set to that run's
+    // `now`, which is in the past by the time anybody runs it again.
+    const after = [orphan({ id: "orphanMax", planExpiresAt: NOW })];
+    const second = await runMergeDaySweep({
+      users: after,
+      stripe: fakeStripe(),
+      db,
+      cancel: true,
+      now: new Date(NOW.getTime() + 60_000),
+    });
+    expect(second.routedOrphanToDecide).toEqual([]);
+    expect(second.routedExpiredToDecide).toEqual(["orphanMax"]);
+    // One write, total, across both runs.
+    expect(db.writes).toHaveLength(1);
   });
 });

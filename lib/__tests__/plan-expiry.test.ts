@@ -101,3 +101,66 @@ describe("the wind-down constants", () => {
     expect(COMMUNITY_FUNDED_BRAND_ID).toBe("cmq2rfc8i0002la04nfghbk8v");
   });
 });
+
+/**
+ * ═══ 15 SEPTEMBER: ONLY CANCEL THEM IF THEY HAVE NOT ALREADY CHOSEN ════════
+ *
+ * Owner, 2026-08-31, verbatim: *"For September 15th only cancel the plan if
+ * they have not already chosen one of the new plans"*.
+ *
+ * `planExpiresAt` is a SECOND, INDEPENDENT expiry mechanism next to Stripe's
+ * own `cancel_at`, so "the Stripe side was fixed" does not answer this. The
+ * question this file has to settle is narrow and mechanical: on the cutoff, is
+ * a member who bought a V2 plan beforehand walled?
+ *
+ * The answer is decided ENTIRELY by whether the purchase nulled the column, and
+ * both purchase roads do null it:
+ *   · NO live subscription (23 with no id, 4 `admin-override`, 1 dead `sub_`)
+ *     → a fresh Stripe Checkout → `activatePro` writes
+ *       `planExpiresAt = subscription.cancel_at ?? null` = null
+ *       (app/api/stripe/webhook/route.ts:236, :254).
+ *   · A LIVE `sub_` (24 of them) → the in-place price swap at
+ *     app/api/stripe/checkout/route.ts, which sends BOTH
+ *     `cancel_at_period_end: false` AND `cancel_at: null` and writes
+ *     `planExpiresAt` back from the response.
+ *
+ * ⚠️ THAT SECOND ROAD WAS BROKEN UNTIL 2026-08-31 and this is the shape of the
+ * damage: the wind-down sets an explicit `cancel_at` timestamp, which
+ * `cancel_at_period_end: false` does not clear, so the member's row came back
+ * still holding the cutoff and the assertion below was FALSE for them. Pinned
+ * at the route in app/api/stripe/__tests__/checkout-route.test.ts; pinned as a
+ * consequence here.
+ */
+describe("15 September only walls a Catalyst member who has NOT already chosen", () => {
+  const CUTOFF = COMMUNITY_FUNDING_ENDS_AT;
+
+  it("does NOT wall a member who bought a V2 plan on 1 September", () => {
+    // The purchase nulls the column — that is the whole mechanism.
+    const bought = user({ planExpiresAt: null });
+    expect(needsExpiredPlanDecision(bought, CUTOFF)).toBe(false);
+    // And still not walled a month later, because nothing re-dates the column.
+    expect(
+      needsExpiredPlanDecision(bought, new Date("2026-10-15T00:00:00.000Z")),
+    ).toBe(false);
+  });
+
+  it("DOES wall a member who never chose — the wind-down date still fires", () => {
+    const neverChose = user({ planExpiresAt: CUTOFF });
+    // Not before the cutoff...
+    expect(
+      needsExpiredPlanDecision(neverChose, new Date("2026-09-14T23:59:59.000Z")),
+    ).toBe(false);
+    // ...and exactly at it. `<= now`, so the first instant of the 15th counts.
+    expect(needsExpiredPlanDecision(neverChose, CUTOFF)).toBe(true);
+  });
+
+  it("⛔ a member who bought and was left holding the cutoff WOULD be walled — the bug, stated", () => {
+    // This is the state the pre-fix checkout path produced: paid on 1 Sept,
+    // row still carrying 2026-09-15. Asserted so the mechanism is not mistaken
+    // for something the date itself decides — it is decided by the purchase
+    // nulling the column, and nothing else.
+    expect(needsExpiredPlanDecision(user({ planExpiresAt: CUTOFF }), CUTOFF)).toBe(
+      true,
+    );
+  });
+});

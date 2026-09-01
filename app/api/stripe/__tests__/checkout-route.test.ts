@@ -140,6 +140,13 @@ describe("POST /api/stripe/checkout", () => {
         // (scripts/v2-merge-day-lite-migration.mts) would buy a V2 plan here
         // and STILL lose it at their old period end.
         cancel_at_period_end: false,
+        // ⛔ AND `cancel_at`, WHICH THE FLAG ABOVE DOES NOT CLEAR. They are two
+        // independent Stripe fields. scripts/creator-catalyst-winddown.mts sets
+        // an explicit `cancel_at` (never the flag) on 24 live subscriptions, so
+        // without this a Creator Catalyst member who bought a V2 plan kept the
+        // 2026-09-15 cancellation and lost the plan they had just paid for. See
+        // the dedicated test below.
+        cancel_at: null,
         metadata: { userId: "u1" },
       },
       // Idempotency key is derived from the subscription/item/target-price
@@ -164,6 +171,79 @@ describe("POST /api/stripe/checkout", () => {
     // The upgrade lands the creator on /dashboard immediately, so the credits
     // must be there immediately too — not one webhook (or one night) later.
     expect(mockGrantCredits).toHaveBeenCalledWith("u1");
+  });
+
+  /**
+   * ═══ THE 15 SEPTEMBER BUG, PINNED ══════════════════════════════════════════
+   *
+   * Owner, 2026-08-31: *"For September 15th only cancel the plan if they have
+   * not already chosen one of the new plans"*.
+   *
+   * `scripts/creator-catalyst-winddown.mts` sets `cancel_at` — an explicit
+   * timestamp, NOT `cancel_at_period_end` — on 24 live Creator Catalyst
+   * subscriptions, dated COMMUNITY_FUNDING_ENDS_AT (2026-09-15). A subscription
+   * carrying a future `cancel_at` is still `status: "active"`, so buying a V2
+   * plan lands on THIS in-place-update path.
+   *
+   * ⚠️ THE TWO FIELDS ARE INDEPENDENT. `cancel_at_period_end: false` clears the
+   * flag and leaves `cancel_at` exactly where it was. Before the fix this
+   * sequence ended with `planExpiresAt` written straight back as 2026-09-15
+   * from the response, `needsExpiredPlanDecision` walling the member on the
+   * 15th, and Stripe deleting the subscription they had paid for on 1 September.
+   *
+   * The fake below models Stripe honestly: it echoes `cancel_at` back UNLESS
+   * the request explicitly empties it. That is what makes this a test of the
+   * behaviour rather than of a mock that always returns null.
+   */
+  it("⛔ clears an explicit cancel_at, so a Catalyst member who buys before the 15th keeps their plan", async () => {
+    const WINDDOWN_CANCEL_AT = Math.floor(
+      new Date("2026-09-15T00:00:00.000Z").getTime() / 1000,
+    );
+
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "catalyst@example.com",
+      name: "Catalyst Member",
+      // A step UP, deliberately: a live subscriber stepping DOWN a tier is
+      // refused in place by `moneyDownRefusal` long before the update call, so
+      // a downgrade would never exercise the `cancel_at` line at all.
+      plan: "PRO",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_1",
+    });
+    mockSubscriptionRetrieve.mockResolvedValue({
+      id: "sub_1",
+      status: "active",
+      cancel_at: WINDDOWN_CANCEL_AT,
+      cancel_at_period_end: false,
+      items: { data: [{ id: "si_1", price: { id: "price_pro_month" } }] },
+    });
+    mockSubscriptionUpdate.mockImplementation(
+      async (_id: string, params: { cancel_at?: number | null | "" }) => ({
+        id: "sub_1",
+        // Stripe only empties `cancel_at` when the request says so.
+        cancel_at:
+          params.cancel_at === null || params.cancel_at === ""
+            ? null
+            : WINDDOWN_CANCEL_AT,
+        items: { data: [{ id: "si_1", price: { id: "price_max_month" } }] },
+      }),
+    );
+
+    const res = await POST(req({ tier: "MAX", interval: "monthly" }));
+
+    expect(res.status).toBe(200);
+    expect(mockSubscriptionUpdate).toHaveBeenCalledWith(
+      "sub_1",
+      expect.objectContaining({ cancel_at: null, cancel_at_period_end: false }),
+      expect.anything(),
+    );
+    // THE POINT OF THE WHOLE TEST: the row no longer carries the wind-down date,
+    // so needsExpiredPlanDecision (lib/plan-expiry.ts) cannot fire on the 15th.
+    expect(mockUserUpdate).toHaveBeenCalledWith({
+      where: { id: "u1" },
+      data: expect.objectContaining({ plan: "MAX", planExpiresAt: null }),
+    });
   });
 
   it("still 200s the upgrade when the credit grant throws (the plan write already committed)", async () => {

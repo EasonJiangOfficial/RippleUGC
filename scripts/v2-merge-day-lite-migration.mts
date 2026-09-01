@@ -89,10 +89,27 @@
  * would buy a V2 plan and STILL lose it at their old period end. That one line
  * was added at app/api/stripe/checkout/route.ts alongside the price swap.
  *
- * ═══ THIS SCRIPT WRITES TO STRIPE AND NOT TO THE DATABASE ══════════════════
- * Its ONLY mutation is `cancel_at_period_end` on a Stripe subscription. Every
- * database consequence is written by machinery that already exists and is
- * already tested:
+ * ⛔ AND `cancel_at_period_end=false` IS ONLY HALF OF IT — `cancel_at` IS A
+ * SEPARATE FIELD AND CLEARING ONE DOES NOT CLEAR THE OTHER. This sweep sets
+ * `cancel_at_period_end`, so the half above covers ITS 40. But
+ * `scripts/creator-catalyst-winddown.mts` sets an EXPLICIT `cancel_at`
+ * timestamp on 24 live Creator Catalyst subscriptions, and those survived the
+ * flag reset untouched: the member bought a V2 plan, `planExpiresAt` was
+ * written straight back from the response as 2026-09-15, and they lost the
+ * plan they had just paid for on the cutoff. Owner: *"For September 15th only
+ * cancel the plan if they have not already chosen one of the new plans"*. The
+ * route now sends `cancel_at: null` alongside the flag; pinned by
+ * app/api/stripe/__tests__/checkout-clears-pending-cancellation.test.ts.
+ *
+ * ═══ WHAT THIS SCRIPT MUTATES ══════════════════════════════════════════════
+ * Almost everything: `cancel_at_period_end` on a Stripe subscription. The one
+ * exception is the ORPHAN cohort (see `isMergeDayOrphan`) — 9 rows that no
+ * Stripe object and no product rule reaches at all, whose `planExpiresAt` is
+ * written directly so the wall that already exists picks them up. `plan` is
+ * never written by this script, for anybody.
+ *
+ * Every other database consequence is written by machinery that already exists
+ * and is already tested:
  *
  *   scheduled  → `customer.subscription.updated` → `activatePro` writes
  *                `planExpiresAt` from `cancel_at`
@@ -179,8 +196,59 @@ export interface MergeDaySweepUser {
   isCoachingAccount: boolean;
   stripeSubscriptionId: string | null;
   planExpiresAt: Date | null;
+  /**
+   * THE TRIAL MARKER, and the only thing separating the 113 trial accounts from
+   * the 9 orphans. Both shapes are PRO/MAX with a NULL `stripeSubscriptionId`;
+   * `trialEndsAt` set is what makes one of them a trial. `needsTrialDecision`
+   * and `isTrialFunded` (lib/trial-gate.ts:377, :400) both short-circuit FALSE
+   * on a null value — which is exactly why nothing reaches the orphans.
+   */
+  trialEndsAt: Date | null;
   /** What Stripe ACTUALLY bills — the amount that stops. Never a decision input. */
   stripePriceAmountCents: number | null;
+}
+
+/**
+ * ═══ THE ORPHANS: A PAID PLAN NOBODY BILLS AND NO RULE REACHES ═════════════
+ *
+ * Owner, 2026-08-31: *"For the non-accounts holding the free plan, just put
+ * them on the decide screen. I've already told you this"*.
+ *
+ * 9 production rows (2 MAX, 7 PRO) hold a paid plan with NOTHING behind it —
+ * no Stripe subscription, no comp, no trial, no recorded end. Every wall in the
+ * product misses them, and each miss is correct on its own terms:
+ *   · `needsFreePlanUpgrade`      — they are not FREE.
+ *   · `needsTrialDecision`        — no `trialEndsAt`, so it returns FALSE at
+ *                                   lib/trial-gate.ts:377 before any counting.
+ *   · `needsExpiredPlanDecision`  — no `planExpiresAt`, so lib/plan-expiry.ts
+ *                                   returns FALSE.
+ * So they hold PRO/MAX free, forever, and this sweep used to file them under
+ * `skipNoSubscription` alongside the trial cohort and leave them there.
+ *
+ * ⚠️ "ORPHAN" IS NARROWER THAN "NO SUBSCRIPTION", AND THE MARGIN IS TWO
+ * COHORTS THAT MUST NOT MOVE:
+ *   · 16 COMPED accounts hold the `admin-override` / `dual-account-max`
+ *     sentinels. A sentinel is a truthy `stripeSubscriptionId`, so the null
+ *     test below excludes them before the sentinel branch is even reached.
+ *   · 113 TRIAL accounts hold `trialEndsAt` and are deliberately left to the
+ *     trial gate. Ripple is still paying for their five videos.
+ * Measured on the local V2 database, 2026-08-31: 178 PRO/MAX non-coaching rows
+ * = 16 sentinel + 122 with no subscription, and that 122 splits 113 trial + 9
+ * orphan on this predicate exactly.
+ *
+ * ⛔ THEY ARE NOT DELETED AND NOT DOWNGRADED. `plan` is left exactly as it is;
+ * the only write is `planExpiresAt`, which routes them to /pricing/decide
+ * through the reader that already exists. They choose, like everybody else.
+ *
+ * Caller contract: ADMIN, coaching, LITE and FREE are already resolved by
+ * `decide()` before this is consulted, so it does not re-test them.
+ */
+export function isMergeDayOrphan(user: MergeDaySweepUser): boolean {
+  if (!(MERGE_DAY_PAID_PLANS as readonly string[]).includes(user.plan)) return false;
+  // Null, not merely "not a sub_ id" — a sentinel is a comp, never an orphan.
+  if (user.stripeSubscriptionId !== null) return false;
+  if (user.trialEndsAt) return false;
+  return user.planExpiresAt === null;
 }
 
 /** Why a row landed where it did. One of these per user, always. */
@@ -203,6 +271,8 @@ export type MergeDaySweepOutcome =
   | "routedExpiredToDecide"
   /** Comped via a sentinel id. Nothing is billed, so nothing is cancelled. */
   | "skipCompedSentinel"
+  /** {@link isMergeDayOrphan} — expire now so /pricing/decide picks them up. */
+  | "routedOrphanToDecide"
   /** PRO/MAX with no subscription at all — the trial cohort. */
   | "skipNoSubscription";
 
@@ -261,7 +331,11 @@ function decide(user: MergeDaySweepUser, now: Date): MergeDaySweepOutcome {
   // ⚠️ THE SENTINEL TEST COMES BEFORE THE EXPIRY-PENDING TEST so a comped
   // account can never be reported as anything but comped, whatever date an
   // operator has put on it. 16 accounts depend on this.
-  if (!user.stripeSubscriptionId) return "skipNoSubscription";
+  if (!user.stripeSubscriptionId) {
+    // A paid plan with nothing at all behind it — see `isMergeDayOrphan`. The
+    // trial cohort falls past this to `skipNoSubscription`, unchanged.
+    return isMergeDayOrphan(user) ? "routedOrphanToDecide" : "skipNoSubscription";
+  }
   if (!isRealStripeSubscriptionId(user.stripeSubscriptionId)) {
     return "skipCompedSentinel";
   }
@@ -312,6 +386,28 @@ export interface MergeDaySweepStripe {
 }
 
 /**
+ * The ONE database mutation this sweep performs, injected for the same reason
+ * the Stripe ops are: so the tests exercise the run without a database, and so
+ * the production wiring reads in one place in `main()`.
+ *
+ * ⚠️ YES, THIS FILE NOW WRITES TO THE DATABASE. The header says Stripe was its
+ * only mutation; that was true until the orphan cohort. It is deliberately the
+ * NARROWEST possible write — `planExpiresAt` on 9 rows, `plan` untouched —
+ * because the routing machinery already exists and the lazy correct move is to
+ * arm it rather than to add a tenth wall. This is the same lever
+ * `scripts/creator-catalyst-winddown.mts` pulls for ITS no-subscription
+ * members, for the same reason.
+ */
+export interface MergeDaySweepDb {
+  /**
+   * Set `planExpiresAt` so `needsExpiredPlanDecision` (lib/plan-expiry.ts)
+   * routes this row to /pricing/decide. MUST NOT touch `plan` — the owner said
+   * decide screen, not downgrade.
+   */
+  expirePlanNow(userId: string, at: Date): Promise<void>;
+}
+
+/**
  * Classify and (only when `cancel`) act.
  *
  * ⚠️ `cancel: false` IS THE READ-ONLY CONTRACT AND IT IS ENFORCED HERE, not by
@@ -321,10 +417,11 @@ export interface MergeDaySweepStripe {
 export async function runMergeDaySweep(opts: {
   users: readonly MergeDaySweepUser[];
   stripe: MergeDaySweepStripe;
+  db: MergeDaySweepDb;
   cancel: boolean;
   now?: Date;
 }): Promise<MergeDaySweepReport> {
-  const { users, stripe, cancel, now = new Date() } = opts;
+  const { users, stripe, db, cancel, now = new Date() } = opts;
 
   const out: MergeDaySweepReport = {
     cancelAtPeriodEnd: [],
@@ -336,10 +433,22 @@ export async function runMergeDaySweep(opts: {
     routedFreeToDecide: [],
     routedExpiredToDecide: [],
     skipCompedSentinel: [],
+    routedOrphanToDecide: [],
     skipNoSubscription: [],
   };
 
   for (const { user, outcome } of planMergeDaySweep(users, now)) {
+    // The orphans. `now` is the expiry, so the wall is live on their very next
+    // request — `needsExpiredPlanDecision` is `<= now`. IDEMPOTENT for free:
+    // once written, `planExpiresAt` is non-null, `isMergeDayOrphan` is false,
+    // and a second run classifies them `routedExpiredToDecide` instead and
+    // never writes again.
+    if (outcome === "routedOrphanToDecide") {
+      if (cancel) await db.expirePlanNow(user.id, now);
+      out[outcome].push(user.id);
+      continue;
+    }
+
     if (outcome !== "cancelAtPeriodEnd" || !cancel) {
       out[outcome].push(user.id);
       continue;
@@ -431,6 +540,25 @@ async function main(): Promise<void> {
   const prisma = new PrismaClient();
   const now = new Date();
 
+  // ⚠️ GATED ON `CANCEL` LIKE EVERY OTHER MUTATION HERE. One switch, both
+  // side effects — a dry run writes nothing, anywhere. `update`, not
+  // `updateMany`: the row is selected by primary key, so the NULL-predicate
+  // trap that cost creator-catalyst-winddown.mts 28 rows cannot arise.
+  const dbOps: MergeDaySweepDb = CANCEL
+    ? {
+        expirePlanNow: async (userId, at) => {
+          await prisma.user.update({
+            where: { id: userId },
+            data: { planExpiresAt: at },
+          });
+        },
+      }
+    : {
+        expirePlanNow: () => {
+          throw new Error("unreachable: dry run never writes");
+        },
+      };
+
   console.log("");
   console.log("V2 merge day — stop billing the old price, send them to decide");
   console.log(`  mode      : ${CANCEL ? "CANCEL (writes to Stripe)" : "DRY RUN (no Stripe calls)"}`);
@@ -446,12 +574,19 @@ async function main(): Promise<void> {
       isCoachingAccount: true,
       stripeSubscriptionId: true,
       planExpiresAt: true,
+      trialEndsAt: true,
       stripePriceAmountCents: true,
     },
   });
 
   const byId = new Map(users.map((u) => [u.id, u]));
-  const report = await runMergeDaySweep({ users, stripe: stripeOps, cancel: CANCEL, now });
+  const report = await runMergeDaySweep({
+    users,
+    stripe: stripeOps,
+    db: dbOps,
+    cancel: CANCEL,
+    now,
+  });
 
   const HEADINGS: Array<[MergeDaySweepOutcome, string]> = [
     [
@@ -465,6 +600,12 @@ async function main(): Promise<void> {
     ["alreadyLite", "already LITE — a native V2 signup, nothing to do"],
     ["routedExpiredToDecide", "expired access -> /pricing/decide (needsExpiredPlanDecision)"],
     ["routedFreeToDecide", "FREE -> /pricing/decide (needsFreePlanUpgrade)"],
+    [
+      "routedOrphanToDecide",
+      CANCEL
+        ? "orphan paid plan EXPIRED NOW -> /pricing/decide"
+        : "orphan paid plan WOULD BE EXPIRED NOW -> /pricing/decide",
+    ],
     ["skipNoSubscription", "PRO/MAX, no subscription — the TRIAL cohort, left alone"],
     ["skipCompedSentinel", "comped via a sentinel id — pays nothing, never cancelled"],
     ["skipCoaching", "coaching seat — a role, never a subscription"],
@@ -484,6 +625,21 @@ async function main(): Promise<void> {
       const u = byId.get(id)!;
       console.log(`  ${id}  ${u.plan}  ${u.stripeSubscriptionId}  ${u.email ?? "-"}`);
     }
+    console.log("");
+  }
+
+  if (report.routedOrphanToDecide.length > 0) {
+    console.log(
+      CANCEL
+        ? "ORPHAN PAID PLANS — planExpiresAt set to now, plan UNCHANGED:"
+        : "ORPHAN PAID PLANS — would set planExpiresAt to now, plan UNCHANGED:",
+    );
+    for (const id of report.routedOrphanToDecide) {
+      const u = byId.get(id)!;
+      console.log(`  ${id}  ${u.plan}  no subscription, no trial, no expiry  ${u.email ?? "-"}`);
+    }
+    console.log("  Nothing bills them and no wall reaches them today. They keep");
+    console.log("  their plan value until they choose at /pricing/decide.");
     console.log("");
   }
 
