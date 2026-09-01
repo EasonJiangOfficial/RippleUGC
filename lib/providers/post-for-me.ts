@@ -346,21 +346,28 @@ export function pfmFailureDetail(result: PfmSocialPostResult): string {
 }
 
 /**
- * True when a publish error is TikTok's rolling 24-hour active-creator cap
- * (`reached_active_user_cap`). This is a TRANSIENT TikTok platform limit on the
- * publishing API client (it applies to audited + unaudited clients and resets
- * within ~24h) — NOT a content, auth, or RippleUGC error. Retrying before the
- * window resets cannot succeed; the permanent lift is a TikTok quota-increase
- * request on the API client. Callers use this to surface an actionable message
- * + a rate-limit (429) instead of a generic hard failure.
+ * True when a publish error is TikTok's active-creator cap
+ * (`reached_active_user_cap`). This caps how many DISTINCT CREATORS may post
+ * through ONE API client in a rolling 24-hour window, and it is SHARED by every
+ * creator publishing through our provider's TikTok client — NOT a per-creator
+ * daily posting cap, and NOT a content, auth, or RippleUGC error. It does not
+ * clear on a clock: it is lifted by getting the client audited or its quota
+ * raised (TikTok only accepts a quota-increase request AFTER the cap is hit).
+ * Callers use this to surface a truthful message + a rate-limit (429) instead
+ * of a generic hard failure.
  */
 export function isTikTokRateCapError(message: string): boolean {
   return /reached_active_user_cap|active[_ ]user[_ ]cap/i.test(message);
 }
 
-/** User-facing copy for the TikTok daily-cap case. */
+/**
+ * User-facing copy for the shared active-creator cap. It must NOT call this a
+ * daily posting cap, promise a clock reset, or tell the creator there is
+ * nothing to do — none of that is true, and Ripple (not the creator) is the
+ * one who has to act. Pinned by lib/providers/__tests__/tiktok-rate-cap.test.ts.
+ */
 export const TIKTOK_RATE_CAP_MESSAGE =
-  "TikTok's daily posting cap was reached — this is a TikTok limit on the publishing app (not RippleUGC) that resets within ~24 hours. We'll automatically retry this post once the cap resets, so you don't need to do anything.";
+  "TikTok caps how many creators can post through Ripple's TikTok app in a 24-hour window, and that cap is full right now. Nothing is wrong with your account or your video. Ripple keeps retrying this post in the background. If it still can't get through, Ripple has to raise the cap with TikTok, which isn't something you can fix.";
 
 interface PfmSocialPostResponse {
   id: string;
