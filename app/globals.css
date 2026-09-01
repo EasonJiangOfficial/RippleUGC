@@ -76,6 +76,14 @@
     --duration-state: 200ms;
     --ease-state: ease;
 
+    /* The fixed landing nav's height. ⚠️ ONE CONSTANT, THREE PLACES, AND A
+       TEST PINS ALL THREE: this token, `h-14` on the nav in app/page.tsx, and
+       `NAV_HEIGHT_PX` in components/pricing/EarningsFlow.tsx. The typeform
+       stage is `100svh` MINUS this, because a full-viewport stage whose own
+       bar is also 56px puts its step counter and its exit underneath a
+       `fixed top-0 z-50` nav at the exact moment a scroll-snap succeeds. */
+    --nav-height: 56px;
+
     /* Alias: components/workspace/dashboard/WorkspaceTrendChart.tsx and
        WorkspaceDistributionChart.tsx set `fontFamily: "var(--font-geist-mono),
        ui-monospace, monospace"` inline against a name nothing ever defined,
@@ -1492,6 +1500,68 @@
        specificity, but a plain class rule does not). */
     box-shadow: 0 0 0 2px var(--color-primary) !important;
     border-radius: inherit;
+  }
+
+  /* ── The typeform stage ──────────────────────────────────
+     ⚠️ `scroll-snap-type` MUST SIT ON THE SCROLL CONTAINER. A <section> in
+     normal flow is not one, so putting it there does nothing at all. It goes
+     on `html, body` — BOTH, because `html` alone is dead in Firefox and on any
+     page whose `body` has `overflow-x: hidden`, where the root scroller is
+     `body`.
+
+     ⛔ `proximity`, NEVER `mandatory`. Proximity settles the stage flush when
+     the visitor stops near it and does nothing at all when they scroll
+     straight past; mandatory is a trap. `scroll-snap-stop` stays at its
+     default `normal` — `always` would force a stop at the stage, which is a
+     scroll-jack by another name.
+
+     ⚠️ NOTHING MAY DEPEND ON THE SNAP FIRING. `proximity` is discretionary in
+     the spec and Chromium, Firefox AND WebKit may all decline depending on
+     distance, velocity and input device. Safari is not the special case. The
+     GUARANTEE is `min-height`; the alignment is a nicety, and no copy and no
+     test rests on it.
+
+     THE SNAP IS SCOPED BY ALIGNMENT, NOT BY CONTAINER — only the stage and
+     the #plans block carry `scroll-snap-align`, so nothing else on the page
+     snaps. The consequence a builder must know: `html` is now a snap container
+     for the whole document, so anything that later gains a `scroll-snap-align`
+     here will start snapping too. That trade is accepted; the alternative
+     (giving the section its own `overflow-y: auto`) creates a nested scroll
+     region, which is worse for keyboards, screen readers and iOS momentum.
+
+     Off below `md`, and off on any short viewport, so phone momentum
+     scrolling is never fought. */
+  @media (min-width: 768px) and (min-height: 640px) {
+    html,
+    body {
+      scroll-snap-type: y proximity;
+      scroll-padding-top: var(--nav-height);
+    }
+  }
+
+  /* The screen-to-screen transition. The OUTGOING screen is simply gone
+     (`hidden` + `inert`); only the incoming one animates, and only opacity
+     plus a small rise. Never both sliding — that reads as a carousel and
+     doubles the perceived latency.
+
+     It restarts by itself: an inactive screen is `display: none`, so showing
+     one re-runs its animation with no JS and no key churn. And it is written
+     against `--duration-state`, which `prefers-reduced-motion` already zeroes
+     at the bottom of this file — a 0ms animation with `both` lands straight on
+     the final frame, so the rise never happens for a visitor who asked for no
+     motion. That is why the duration is a token and not a literal here. */
+  [data-flow-screen][data-active="true"] {
+    animation: flow-screen-in var(--duration-state) var(--ease-state) both;
+  }
+  @keyframes flow-screen-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
   }
 
   /* ── Reduced motion ─────────────────────────────────────

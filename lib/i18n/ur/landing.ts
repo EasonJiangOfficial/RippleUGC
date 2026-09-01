@@ -485,6 +485,36 @@ export const landing = {
 
   "flow.reconciliation":
     "{today} گھنٹے → {withRipple} گھنٹے۔ بچے ہوئے {saved} گھنٹے آپ کی آج والی رفتار پر گنے گئے ہیں، یعنی {minutesToday} منٹ فی ویڈیو، نہ کہ {minutesWithRipple} جو Ripple کے بعد بچتے ہیں۔ انہیں بھرنے کے لیے کمپینز پھر بھی آپ کو چاہییں۔",
+  "flow.stage.label": "حساب لگائیں کہ آپ کتنا کما سکتے ہیں",
+  "flow.progress": "سوال {n} از {total}: {question}",
+  "flow.progressResult": "آپ کا نتیجہ",
+  "flow.skip": "سیدھا پرائسنگ پر جائیں",
+  "flow.skipAria": "سوالات چھوڑ کر سیدھا پرائسنگ پر جائیں",
+  "flow.other": "دیگر",
+  "flow.otherLabel": "منٹ",
+
+  "flow.question.ideate": "آئیڈیا سوچنا۔",
+  "flow.hint.ideate": "تصور، ہک اور اسکرپٹ تیار کرنا۔",
+  "flow.question.film": "فلمنگ کرنا۔",
+  "flow.hint.film": "کیمرہ آن، کیمرہ آف۔",
+  "flow.question.edit": "ایڈیٹنگ کرنا۔",
+  "flow.hint.edit": "کٹس، کیپشنز، آواز، ایکسپورٹ۔",
+  "flow.question.post": "پوسٹ کرنا۔",
+  "flow.hint.post": "ہر پلیٹ فارم پر اپ لوڈ، کیپشن اور شیڈول کرنا۔",
+
+  "flow.graphic.filmStays": "آپ کی رہتی ہے",
+
+  "flow.reveal.eyebrow": "آپ کا مہینہ، جیسا ابھی ہے",
+  "flow.reveal.hoursLine": "{hours} گھنٹے کے کام کے بدلے۔",
+  "flow.reveal.videosLine":
+    "{days} دنوں میں {videos} ویڈیوز، ہر ایک {minutes} منٹ کی۔",
+  "flow.reveal.impossibleDay":
+    "یہ ایک دن میں ایک پورے دن کے کام سے بھی زیادہ بنتا ہے۔ اپنے منٹ ایک بار دیکھ لیں؟",
+  "flow.reveal.takes": "ان {total} منٹوں میں سے {saved} منٹ Ripple لے لیتا ہے۔",
+  "flow.reveal.push":
+    "{plan} پر یہ ہر ماہ {amount} ہیں جو آپ چھوڑ رہے ہیں۔",
+  "flow.reveal.seePlans": "دیکھیں ہر پلان سے آپ کو کیا ملتا ہے",
+
 
   "flow.back": "واپس",
   "flow.next": "آگے",
@@ -501,6 +531,42 @@ export const landing = {
     "8 گھنٹے کے دن کے اندر۔ یہ ایک اندازہ ہے؛ کمپینز پھر بھی آپ کو چاہییں۔",
   "badge.bound.brands":
     "ماڈل کیے گئے برانڈز کے اندر۔ یہ ایک اندازہ ہے؛ کمپینز پھر بھی آپ کو چاہییں۔",
+  "badge.personal.cta": "{plan} پر آپ {amount}/ماہ کمائیں گے",
+  "badge.personal.why": "{plan} پر {amount} مزید تک ہم کیسے پہنچے",
+  "badge.personal.today":
+    "آپ روزانہ {videosPerDay} ویڈیوز بناتے ہیں، یعنی جن {days} دنوں کا ہم حساب لگاتے ہیں ان میں مہینے کی {videosPerMonth}۔ ہر ایک {basePay} کے حساب سے یہ وہی {monthlyBasePay} ہیں جو آپ پہلے ہی کماتے ہیں، {hours} گھنٹے کے کام کے بدلے، فی ویڈیو {minutes} منٹ پر۔",
+  "badge.personal.automates":
+    "{plan} ان {minutes} منٹوں میں سے {saved} لے لیتا ہے۔ فلمنگ آپ کی رہتی ہے۔ یعنی ہر ماہ {hoursBack} گھنٹے واپس۔",
+  "badge.personal.reinvest":
+    "ان گھنٹوں کی قدر ہم آپ کی آج والی رفتار پر لگاتے ہیں، فی ویڈیو {minutes} منٹ، نہ کہ {withRipple} جو Ripple کے بعد بچتے ہیں۔ یعنی {extraVideos} مزید ویڈیوز، یا {extraEarnings}۔",
+  "badge.personal.noUplift":
+    "اس پلان پر بچنے والے گھنٹوں کو لگانے کی کوئی جگہ نہیں، اس لیے ہم نہ کوئی اضافی ویڈیو گنتے ہیں نہ اضافی آمدنی۔",
+  "badge.cap.none":
+    "{plan} پر روزانہ {postsPerDay} تک اور مہینے میں {postsPerMonth} تک پوسٹس ہوتی ہیں، اور آپ {used} استعمال کر رہے ہوں گے، اس لیے یہاں پلان کی وجہ سے کچھ بھی محدود نہیں ہوتا۔",
+  "badge.cap.headroom":
+    "{plan} پر روزانہ {postsPerDay} تک پوسٹس ہوتی ہیں۔ ان میں سے {used} آپ پہلے ہی استعمال کر رہے ہوں گے، اس لیے واپس ملے گھنٹوں سے صرف {allowed} مزید ویڈیوز بن سکتی ہیں، نہ کہ {wanted} جن کے لیے آپ کے پاس وقت ہوتا۔",
+  "badge.cap.clipped":
+    "{plan} روزانہ {postsPerDay} پوسٹ کرتا ہے اور آپ {videosPerDay} بناتے ہیں۔ ہم نے صرف وہی گنی ہیں جو یہ واقعی شائع کرتا، اور بچے ہوئے وقت سے بننے والی کسی چیز کو پوسٹ کرنے کی گنجائش اس میں نہیں بچتی۔",
+  "badge.cap.missingLeg":
+    "{plan} آپ کے {minutes} منٹوں میں سے {saved} آٹومیٹ کرتا ہے۔ باقی آپ ہی کے پاس رہتا ہے، اور اس سے اوپر کے پلانز ایڈیٹنگ اور آئیڈیا سازی بھی لے لیتے ہیں۔",
+  "badge.personal.caveat":
+    "آٹو وارم اپ شامل ہے اور یہاں اس سے آپ کا وقت نہیں بچتا، کیونکہ یہ کام تقریباً کوئی ہاتھ سے کر ہی نہیں رہا تھا۔ یہ ایک اندازہ ہے: ان گھنٹوں کو بھرنے کے لیے کمپینز پھر بھی آپ کو چاہییں۔",
+
+  "plan.clip.postingCap":
+    "{plan} روزانہ {postsPerDay} پوسٹ کرتا ہے۔ آپ نے {videosPerDay} بتایا، اس لیے روزانہ {manual} ہاتھ سے ہی کرنی ہوں گی۔",
+  "plan.clip.headroom":
+    "{plan} کی روزانہ {postsPerDay} والی گنجائش {used} پر ہی بھر جاتی ہے۔ {allowed} مزید کی جگہ ہے، نہ کہ {wanted} جن کے لیے آپ کے پاس وقت ہوتا۔",
+  "plan.clip.missingLeg":
+    "{plan} آپ کے {minutes} منٹوں میں سے {saved} آٹومیٹ کرتا ہے۔ ایڈیٹنگ اور آئیڈیا سازی آپ ہی کے پاس رہتی ہیں۔",
+  "plan.clip.full":
+    "روزانہ {videosPerDay} پر {plan} پہلے ہی بھر جاتا ہے۔ اس سے بچنے والے وقت کو لگانے کی کوئی جگہ نہیں بچتی۔",
+  "plan.clip.upgrade": "{plan} روزانہ {postsPerDay} پوسٹ کرتا ہے۔",
+  "plan.clip.ceiling": "Max ہماری آخری حد ہے، روزانہ {postsPerDay}۔",
+  "plan.sameAsPro": "اس حجم پر Pro جتنا ہی۔",
+
+  "plan.bridge":
+    "آپ روزانہ {count} پوسٹ کریں گے۔ دیکھیں ہر پلان سے آپ کو اصل میں کیا ملتا ہے۔",
+
 
   "plan.tagline.lite": "ہر فیچر۔ نہ کریڈٹس، نہ بوسٹڈ کمپینز۔",
   "plan.tagline.pro":

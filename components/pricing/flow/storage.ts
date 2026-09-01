@@ -1,0 +1,185 @@
+/**
+ * WHERE THE TYPEFORM'S ANSWERS LIVE — `localStorage`, and nowhere else.
+ *
+ * ═══ THIS WAS AN OWNER DECISION, NOT AN OVERSIGHT ══════════════════════════
+ * The plan for this feature recommended a `CreatorEarningsProfile` Prisma
+ * model so a visitor who answered on a laptop and signed up on a phone would
+ * still have their answers. The owner declined it, verbatim: *"If you haven't
+ * implemented the system, I want to store it locally, like the answers, and
+ * then the answer is stored locally. Also if the user has filled it out, that
+ * should be on local storage."*
+ *
+ * ⚠️ SO THE COST IS ACCEPTED AND STATED, so nobody "fixes" it later:
+ * `localStorage` is per-browser, per-profile and per-device. A creator who
+ * fills the form on a laptop and signs up on their phone WILL be asked again,
+ * and clearing site data loses their answers. That is the agreed price of not
+ * storing this server-side.
+ *
+ * ⛔ DO NOT ADD A SERVER FALLBACK. A `CreatorEarningsProfile` model, an
+ * `/api/creator/earnings-profile` route, or a column on `User` all reintroduce
+ * exactly the thing that was declined. If the tradeoff ever needs revisiting,
+ * that is an owner call and not a refactor.
+ *
+ * ═══ ONE KEY, ONE SHAPE, ONE READER ════════════════════════════════════════
+ * The landing typeform and `/pricing/decide` write and read THE SAME THING.
+ * That is the whole mechanism behind the owner's rule: *"this decide screen
+ * should now lead with the type form. The only exception to this is if, in
+ * local storage, it's marked as if a creator has already filled it out on the
+ * landing page or somewhere else."* One check, not a hierarchy:
+ *
+ *     answers present  →  show the loaded result and the price cards
+ *     no answers       →  run the form
+ *
+ * The key name follows the existing precedent in this codebase,
+ * `ripple.editor.locale`.
+ *
+ * ═══ TWO WAYS THIS CAN HURT SOMEBODY, AND THE GUARDS FOR BOTH ══════════════
+ * 1. **`localStorage` THROWS.** Not "returns null" — throws outright, on
+ *    property access, in a private window, with site data blocked, and during
+ *    thumbnail capture. Every read and write below is in a `try`/`catch` and
+ *    every failure resolves to "no answers", i.e. RUN THE FORM. It never
+ *    resolves to a blank screen and never to a half-loaded projection.
+ * 2. **THE VALUE IS USER-WRITABLE TEXT.** Anyone can hand-edit it, and a
+ *    half-written value survives a crashed tab. It is validated field by field
+ *    BEFORE anything money-shaped is computed from it; a bad shape resolves to
+ *    "no answers" and re-runs the form rather than putting `$NaN` on screen.
+ *    ⚠️ `INPUT_LIMITS` clamping is arithmetic protection and is NOT schema
+ *    validation. Using it as such turns `{videosPerDay: "banana"}` into a
+ *    confident `1` instead of a fresh start.
+ *
+ * ═══ WHAT IS DELIBERATELY NOT STORED ═══════════════════════════════════════
+ * The in-progress step. Only a COMPLETED answer set is written, so a refresh
+ * halfway through the questions starts the questions again. One key holding
+ * one finished statement is the whole contract; a second key tracking a
+ * cursor would be a second shape for the one reader to disagree with.
+ */
+import {
+  VIDEO_LEGS,
+  type EarningsFlowInput,
+  type VideoLeg,
+} from "@/lib/landing/earnings-flow";
+
+/** The one key. Precedent: `ripple.editor.locale`. */
+export const ANSWERS_KEY = "ripple.earnings.answers";
+
+export interface SavedAnswers {
+  /** Schema version. A value that is not `1` is discarded, never migrated. */
+  v: 1;
+  answers: EarningsFlowInput;
+  /** ISO 8601 — the moment the visitor last stated these numbers. */
+  answeredAt: string;
+}
+
+/**
+ * Answers age. Somebody who answered six months ago charges different rates
+ * now, and showing that as current is the dishonest failure this whole feature
+ * keeps guarding against.
+ *
+ * 90 days is a judgement — nothing in the code implies it. Under it, the
+ * result is shown with a quiet "update them" link. Over it, the page leads
+ * with the form PRE-FILLED from the stale answers and asks the visitor to
+ * confirm. That is a re-consent, not a re-interrogation.
+ *
+ * ⛔ An old projection is never presented as current with today's date on it.
+ */
+export const STALE_AFTER_DAYS = 90;
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+/**
+ * Shape check for one answer set, field by field. Returns a NEW object built
+ * from validated fields only, so nothing extra survives out of a parsed
+ * payload into the arithmetic.
+ */
+export function parseAnswers(raw: unknown): EarningsFlowInput | null {
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  if (!isFiniteNumber(o.videosPerDay) || !isFiniteNumber(o.basePayPerVideo)) {
+    return null;
+  }
+  const legs = o.minutesPerLeg;
+  if (!legs || typeof legs !== "object") return null;
+  const minutesPerLeg = {} as Record<VideoLeg, number>;
+  for (const leg of VIDEO_LEGS) {
+    const value = (legs as Record<string, unknown>)[leg];
+    // A RENAMED OR MISSING LEG IS CORRUPTION, not a default. Discard.
+    if (!isFiniteNumber(value)) return null;
+    minutesPerLeg[leg] = value;
+  }
+  return {
+    videosPerDay: o.videosPerDay,
+    basePayPerVideo: o.basePayPerVideo,
+    minutesPerLeg,
+  };
+}
+
+/**
+ * The stored answers, or `null` for "run the form".
+ *
+ * `null` covers every failure identically and on purpose: no key, blocked
+ * storage, unparseable JSON, wrong version, bad shape. There is exactly one
+ * fallback behaviour and it is the safe one.
+ */
+export function readAnswers(): SavedAnswers | null {
+  let raw: string | null = null;
+  try {
+    // ⚠️ The property access itself throws in some contexts, so it is INSIDE
+    // the try — `typeof window` alone is not the guard people think it is.
+    raw = window.localStorage.getItem(ANSWERS_KEY);
+  } catch {
+    return null;
+  }
+  if (!raw) return null;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object") return null;
+  const o = parsed as Record<string, unknown>;
+  if (o.v !== 1) return null;
+  if (typeof o.answeredAt !== "string" || Number.isNaN(Date.parse(o.answeredAt))) {
+    return null;
+  }
+  const answers = parseAnswers(o.answers);
+  if (!answers) return null;
+  return { v: 1, answers, answeredAt: o.answeredAt };
+}
+
+/** Write a COMPLETED answer set, stamped now. Silent on failure by design. */
+export function writeAnswers(
+  answers: EarningsFlowInput,
+  answeredAt: string = new Date().toISOString(),
+): void {
+  try {
+    window.localStorage.setItem(
+      ANSWERS_KEY,
+      JSON.stringify({ v: 1, answers, answeredAt } satisfies SavedAnswers),
+    );
+  } catch {
+    // Quota, a blocked store, a private window. The flow still works; the
+    // visitor is simply asked again next time, which is the documented cost.
+  }
+}
+
+/** Start over. Removes the key so the next read is honestly "no answers". */
+export function clearAnswers(): void {
+  try {
+    window.localStorage.removeItem(ANSWERS_KEY);
+  } catch {
+    /* see writeAnswers */
+  }
+}
+
+/** Older than {@link STALE_AFTER_DAYS} — the re-consent branch. */
+export function isStale(answeredAt: string, now: number = Date.now()): boolean {
+  const at = Date.parse(answeredAt);
+  // An unparseable date cannot be shown as "from 12 Mar", so treat it as stale
+  // and ask again rather than printing an invalid date beside real money.
+  if (Number.isNaN(at)) return true;
+  return now - at > STALE_AFTER_DAYS * 24 * 60 * 60 * 1000;
+}

@@ -522,6 +522,38 @@ export const landing = {
 
   "flow.reconciliation":
     "{today} घंटे → {withRipple} घंटे. वापस मिले {saved} घंटों की कीमत आपकी आज की रफ़्तार से लगाई गई है, हर वीडियो {minutesToday} मिनट, न कि {minutesWithRipple} जो Ripple के बाद बचते हैं. उन्हें भरने के लिए कैंपेन तो चाहिए ही होंगे.",
+  // ── The typeform stage ──────────────────────────────────────────────────
+  "flow.stage.label": "हिसाब लगाइए कि आप कितना कमा सकते हैं",
+  "flow.progress": "सवाल {n} / {total}: {question}",
+  "flow.progressResult": "आपका नतीजा",
+  "flow.skip": "सीधे प्राइसिंग पर जाएँ",
+  "flow.skipAria": "सवाल छोड़कर सीधे प्राइसिंग पर जाएँ",
+  "flow.other": "अन्य",
+  "flow.otherLabel": "मिनट",
+
+  "flow.question.ideate": "आइडिया सोचना.",
+  "flow.hint.ideate": "कॉन्सेप्ट, हुक और स्क्रिप्ट तैयार करना.",
+  "flow.question.film": "शूट करना.",
+  "flow.hint.film": "कैमरा चालू, कैमरा बंद.",
+  "flow.question.edit": "एडिट करना.",
+  "flow.hint.edit": "कट, कैप्शन, साउंड, एक्सपोर्ट.",
+  "flow.question.post": "पोस्ट करना.",
+  "flow.hint.post": "हर प्लेटफ़ॉर्म पर अपलोड, कैप्शन और शेड्यूल करना.",
+
+  "flow.graphic.filmStays": "आपकी ही रहती है",
+
+  // ── The reveal ──────────────────────────────────────────────────────────
+  "flow.reveal.eyebrow": "आपका महीना, जैसा अभी है",
+  "flow.reveal.hoursLine": "{hours} घंटे के काम के लिए.",
+  "flow.reveal.videosLine":
+    "{days} दिनों में {videos} वीडियो, हर एक {minutes} मिनट का.",
+  "flow.reveal.impossibleDay":
+    "यह एक दिन में एक दिन से ज़्यादा के काम जितना है. अपने मिनट एक बार देख लें?",
+  "flow.reveal.takes": "उन {total} मिनटों में से {saved} मिनट Ripple ले लेता है.",
+  "flow.reveal.push":
+    "{plan} पर यह हर महीने {amount} है जो आप छोड़ रहे हैं.",
+  "flow.reveal.seePlans": "देखें कि हर प्लान से आपको क्या मिलता है",
+
 
   "flow.back": "पीछे",
   "flow.next": "आगे",
@@ -539,6 +571,44 @@ export const landing = {
     "8 घंटे के दिन तक सीमित. मोटा अंदाज़ा; कैंपेन तो आपको चाहिए ही होंगे.",
   "badge.bound.brands":
     "जितने ब्रांड मानकर चला गया, उतने तक सीमित. मोटा अंदाज़ा; कैंपेन तो आपको चाहिए ही होंगे.",
+  // ── The personalised badge, once the typeform is done ───────────────────
+  "badge.personal.cta": "{plan} पर आप {amount}/माह कमाते",
+  "badge.personal.why": "{plan} पर {amount} ज़्यादा तक हम कैसे पहुँचे",
+  "badge.personal.today":
+    "आप हर दिन {videosPerDay} वीडियो बनाते हैं, यानी जिन {days} दिनों का हम हिसाब लगाते हैं उनमें महीने के {videosPerMonth}. हर एक की {basePay} के हिसाब से यह वही {monthlyBasePay} है जो आप पहले से कमाते हैं, {hours} घंटे के काम के लिए, हर वीडियो {minutes} मिनट का.",
+  "badge.personal.automates":
+    "{plan} उन {minutes} मिनटों में से {saved} ले लेता है. शूटिंग आपकी ही रहती है. यानी हर महीने {hoursBack} घंटे वापस.",
+  "badge.personal.reinvest":
+    "उन घंटों की कीमत हम आपकी आज की रफ़्तार से लगाते हैं, हर वीडियो {minutes} मिनट, न कि {withRipple} जो Ripple के बाद बचते हैं. यानी {extraVideos} और वीडियो, या {extraEarnings}.",
+  "badge.personal.noUplift":
+    "इस प्लान पर बचे हुए घंटों को लगाने की कोई जगह नहीं है, इसलिए हम न कोई अतिरिक्त वीडियो गिनते हैं, न अतिरिक्त कमाई.",
+  "badge.cap.none":
+    "{plan} पर हर दिन {postsPerDay} तक और महीने में {postsPerMonth} तक पोस्ट होती हैं, और आप {used} इस्तेमाल कर रहे होते, इसलिए यहाँ प्लान की वजह से कुछ भी सीमित नहीं होता.",
+  "badge.cap.headroom":
+    "{plan} पर हर दिन {postsPerDay} तक पोस्ट होती हैं. उनमें से {used} आप पहले ही इस्तेमाल कर रहे होते, इसलिए वापस मिले घंटों से सिर्फ़ {allowed} और वीडियो बन पाते, न कि {wanted} जिनके लिए आपके पास समय होता.",
+  "badge.cap.clipped":
+    "{plan} हर दिन {postsPerDay} पोस्ट करता है और आप {videosPerDay} बनाते हैं. हमने सिर्फ़ उन्हीं को गिना जो यह सचमुच पब्लिश करता, और बचे हुए समय से बनने वाली किसी भी चीज़ को पोस्ट करने की जगह इसमें नहीं बचती.",
+  "badge.cap.missingLeg":
+    "{plan} आपके {minutes} मिनटों में से {saved} ऑटोमेट करता है. बाकी आपके ही पास रहता है, और इससे ऊपर के प्लान एडिटिंग और आइडिया सोचना भी ले लेते हैं.",
+  "badge.personal.caveat":
+    "ऑटो वॉर्म अप शामिल है और यहाँ इससे आपका समय नहीं बचता, क्योंकि यह काम कोई हाथ से करता ही नहीं था. यह मोटा अंदाज़ा है: उन घंटों को भरने के लिए कैंपेन तो आपको चाहिए ही होंगे.",
+
+  // ── The clip lines on a card whose ceiling binds ────────────────────────
+  "plan.clip.postingCap":
+    "{plan} हर दिन {postsPerDay} पोस्ट करता है. आपने {videosPerDay} बताया, इसलिए हर दिन {manual} हाथ से ही करने होंगे.",
+  "plan.clip.headroom":
+    "{plan} की हर दिन {postsPerDay} वाली सीमा {used} पर ही भर जाती है. {allowed} और की जगह बचती है, न कि {wanted} जिनके लिए आपके पास समय होता.",
+  "plan.clip.missingLeg":
+    "{plan} आपके {minutes} मिनटों में से {saved} ऑटोमेट करता है. एडिटिंग और आइडिया सोचना आपके ही पास रहते हैं.",
+  "plan.clip.full":
+    "हर दिन {videosPerDay} पर {plan} पहले ही भर जाता है. इससे बचने वाले समय को लगाने की कोई जगह नहीं बचती.",
+  "plan.clip.upgrade": "{plan} हर दिन {postsPerDay} पोस्ट करता है.",
+  "plan.clip.ceiling": "Max हमारी छत है, हर दिन {postsPerDay}.",
+  "plan.sameAsPro": "इस वॉल्यूम पर Pro जितना ही.",
+
+  "plan.bridge":
+    "आप हर दिन {count} पोस्ट करते. देखिए हर प्लान से आपको असल में क्या मिलता है.",
+
 
   // ── The shared pricing prose ────────────────────────────────────────────
   "plan.tagline.lite": "हर फ़ीचर. न क्रेडिट, न बूस्टेड कैंपेन.",

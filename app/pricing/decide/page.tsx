@@ -14,6 +14,16 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Toggle } from "@/components/ui/Toggle";
 import { Table, type TableColumn } from "@/components/ui/Table";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
+import { EarningsFlow } from "@/components/pricing/EarningsFlow";
+import {
+  isStale,
+  readAnswers,
+  type SavedAnswers,
+} from "@/components/pricing/flow/storage";
+import {
+  computePersonalizedPlanProjection,
+  type EarningsFlowInput,
+} from "@/lib/landing/earnings-flow";
 import {
   PLAN_FEATURES,
   PLAN_RAILS_SUMMARY,
@@ -166,6 +176,61 @@ export default function PricingDecidePage() {
    */
   const [walled, setWalled] = useState(true);
 
+  /**
+   * ═══ THE TYPEFORM GATE — OWNER RULING ═══════════════════════════════════
+   *
+   * *"this decide screen should now lead with the type form. The only
+   * exception to this is if, in local storage, it's marked as if a creator has
+   * already filled it out on the landing page or somewhere else. That's the
+   * only exception and then obviously that data should be loaded on the decide
+   * screen based on their data, like how much they would be projected to make
+   * using ripple."*
+   *
+   * So it is ONE CHECK, not a hierarchy:
+   *
+   *     answers in localStorage  →  the cards, with THEIR projection on them
+   *     no answers               →  run the form first
+   *
+   * It is the SAME `<EarningsFlow />` the landing page mounts and the same
+   * `localStorage` key — one form, two surfaces. A visitor who answered on the
+   * landing page is not asked again here, which is the whole requirement.
+   *
+   * ⚠️ `null` MEANS "NOT READ YET", NOT "NO ANSWERS". Reading storage during
+   * render is a hydration mismatch, so the read is an effect and the gate
+   * holds until it has run. Without that distinction the page would flash the
+   * form at every visitor who has already answered.
+   */
+  const [answers, setAnswers] = useState<SavedAnswers | null>(null);
+  const [gate, setGate] = useState<"reading" | "form" | "cards">("reading");
+  /** Their stale answers, pre-filled into the form for a re-consent. */
+  const [prefill, setPrefill] = useState<EarningsFlowInput | undefined>();
+
+  useEffect(() => {
+    // Every failure mode of localStorage — blocked, private window, corrupt,
+    // hand-edited, wrong version — comes back as `null` from readAnswers, and
+    // they all resolve the same way: RUN THE FORM. Never a blank screen and
+    // never a projection built on a shape we did not validate.
+    const saved = readAnswers();
+    if (!saved) return setGate("form");
+    if (isStale(saved.answeredAt)) {
+      // ⛔ An old projection is never presented as current. The form leads,
+      // PRE-FILLED, and one pass of Next confirms it. A re-consent, not a
+      // re-interrogation.
+      setPrefill(saved.answers);
+      return setGate("form");
+    }
+    setAnswers(saved);
+    setGate("cards");
+  }, []);
+
+  /** "12 Mar" — the date they last stated these numbers. */
+  const answeredOn = answers
+    ? new Date(answers.answeredAt).toLocaleDateString(undefined, {
+        day: "numeric",
+        month: "short",
+      })
+    : "";
+
   useEffect(() => {
     // The ?status=success path renders its own full-page loader and then
     // navigates away — it never shows this copy, so don't make it wait.
@@ -249,7 +314,7 @@ export default function PricingDecidePage() {
     return <RippleLoader variant="drop" label="Confirming your subscription" />;
   }
 
-  if (cohort === null) {
+  if (cohort === null || gate === "reading") {
     return <RippleLoader variant="drop" label="Loading your plan" />;
   }
 
@@ -346,6 +411,69 @@ export default function PricingDecidePage() {
         </div>
       )}
 
+      {/*
+        ═══ THE TYPEFORM COMES BEFORE THE PAYMENT ═══════════════════════════
+        Owner: *"If they haven't filled out the type form yet, then make them
+        do that first before they see the payment."*
+
+        ⚠️ IT GATES THE PAYMENT, NOT THE PAGE. The block above is the WALL'S
+        OWN EXPLANATION — which of the three cohorts this visitor is, and why
+        they are here. Putting six questions in front of that would show a
+        walled creator a questionnaire with no statement of why they cannot
+        post, which is the one sentence they actually came for. Everything
+        below this line is the payment: the billing toggle, the three
+        checkouts and the comparison table.
+
+        ⚠️ THE X IS STILL AN EXIT. The rule is that the form comes first, not
+        that a paywall gets no way out — a gated page whose only controls are
+        three checkouts and six questions is a support ticket. Skipping lands
+        on the cards with the GENERIC ceilings, because a visitor who answered
+        nothing has no personal number to show. That is the honest result of
+        skipping, not a punishment for it.
+      */}
+      {gate === "form" ? (
+        <div className="mt-8">
+          <EarningsFlow
+            initialAnswers={prefill}
+            prefilledNote={
+              prefill
+                ? "Still about right? Update anything that has changed."
+                : null
+            }
+            onExit={() => setGate("cards")}
+            onComplete={(completed) => {
+              // `<EarningsFlow />` has already written them to localStorage.
+              // ONE WRITER, so the two surfaces cannot disagree about shape.
+              setAnswers({
+                v: 1,
+                answers: completed,
+                answeredAt: new Date().toISOString(),
+              });
+              setGate("cards");
+            }}
+          />
+        </div>
+      ) : (
+        <>
+      {/* Where these numbers came from, and how to correct them. Quiet, but
+          never absent: a projection with no date beside it reads as current
+          however old it is. */}
+      {answers ? (
+        <p className="mt-6 text-[13px] text-[var(--text-faint)]">
+          Based on the numbers you gave us on {answeredOn}.{" "}
+          <button
+            type="button"
+            onClick={() => {
+              setPrefill(answers.answers);
+              setGate("form");
+            }}
+            className="text-[var(--link)] underline underline-offset-2"
+          >
+            Update them
+          </button>
+        </p>
+      ) : null}
+
       {/* ── Billing interval ────────────────────────────────────────── */}
       <div className="mt-8 flex items-center gap-3">
         <span
@@ -434,7 +562,18 @@ export default function PricingDecidePage() {
                       ? `$${c.price.yearlyTotal}/year billed annually`
                       : "Billed monthly. Cancel anytime."}
                   </p>
-                  <PlanEarningsBadge plan={c.key} className="mt-4" />
+                  <PlanEarningsBadge
+                    plan={c.key}
+                    className="mt-4"
+                    projection={
+                      answers
+                        ? computePersonalizedPlanProjection(
+                            answers.answers,
+                            c.key,
+                          )
+                        : undefined
+                    }
+                  />
                 </>
               ) : null}
 
@@ -515,6 +654,8 @@ export default function PricingDecidePage() {
       <p className="mt-4 text-[13px] text-[var(--text-faint)]">
         You can upgrade or downgrade anytime from Settings.
       </p>
+        </>
+      )}
     </div>
   );
 }

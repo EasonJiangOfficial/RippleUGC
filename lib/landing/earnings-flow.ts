@@ -395,3 +395,213 @@ export function formatMoney(amount: number): string {
 export function formatHours(hours: number): string {
   return (Math.round(hours * 10) / 10).toLocaleString("en-US");
 }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   THE PERSONALISED PER-PLAN PROJECTION — the visitor's own answers, bounded
+   by what the plan they are looking at can actually do.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/**
+ * ⚠️ THIS IS NOT {@link computePlanCeiling} WITH DIFFERENT NUMBERS, AND THE
+ * DIFFERENCE IS THE WHOLE POINT.
+ *
+ * `computePlanCeiling` answers "what could a MODELLED creator make on this
+ * plan" and its volume comes from {@link MODELLED_BRANDS} — a marketing
+ * judgement about how many brands a tier's customer serves. Feeding a real
+ * visitor's answers through it would silently substitute that modelled brand
+ * count for the volume they just told us, which is the one number on the
+ * screen that is theirs.
+ *
+ * So this function reuses the SHAPE and none of the demand model: the
+ * visitor's stated `videosPerDay` is the volume, full stop.
+ *
+ * ═══ THE CAP IS ON THE UPLIFT. IT IS NEVER ON THE BASE PAY. ════════════════
+ * Owner ruling: *"cap projections per plan based on plan posting"*. Read
+ * literally against `basePay` that produces a projection BELOW the visitor's
+ * current income — at 50 videos a day it showed LITE at $30,000 against a
+ * stated $37,500 — because it implies a creator already posting 50 a day stops
+ * posting 10 of them the moment they buy LITE. They don't; those videos stay
+ * MANUAL. They still earn, they just get no uplift.
+ *
+ * `basePay` is therefore a statement of fact about today and is never capped.
+ * Two posting-derived caps sit on the uplift instead:
+ *   1. only the videos the plan will actually publish save any time, and
+ *   2. the reclaimed hours cannot buy more videos than the plan has posting
+ *      headroom left to publish.
+ *
+ * The invariant `total >= basePay`, and `Number.isFinite(total)`, hold for
+ * EVERY input inside {@link INPUT_LIMITS}. Both are pinned by test.
+ *
+ * ⚠️ `minutesPerVideoToday === 0` IS A LEGAL ANSWER — every leg's
+ * `INPUT_LIMITS.minutesPerLeg.min` is `0` — and `floor(0 / 0)` is `NaN`, which
+ * would render `$NaN` on every card. It short-circuits to zero uplift, exactly
+ * as {@link computeEarningsFlow} already does. That is NOT the same as
+ * `film: 0` with the automated legs non-zero, which is a sensible answer and
+ * keeps working.
+ */
+export interface PlanProjection {
+  plan: "free" | SoldTier;
+  /** The clamped answers this projection was computed from. */
+  input: EarningsFlowInput;
+  /** Human minutes in one video today, all four legs. Plan-free. */
+  minutesPerVideoToday: number;
+  /** Minutes THIS plan takes off one video — `PLAN_AUTOMATED_LEGS`. */
+  minutesSavedPerVideo: number;
+  /** What the plan will publish, per day: `min(stated, postsPerDay)`. */
+  videosAutomatedPerDay: number;
+  /** The remainder, per day. Still earns; simply gets no uplift. */
+  videosManualPerDay: number;
+  postsPerDay: number;
+  hoursSavedPerMonth: number;
+  /** Videos the reclaimed hours would buy if posting were unlimited. */
+  uncappedExtraVideos: number;
+  /** Videos a month the plan has left to publish after their own volume. */
+  postingHeadroom: number;
+  extraVideosPerMonth: number;
+  /** ⛔ NEVER capped. What they already earn. */
+  monthlyBasePay: number;
+  extraMonthlyEarnings: number;
+  /** `monthlyBasePay + extraMonthlyEarnings`. Always `>= monthlyBasePay`. */
+  totalMonthlyEarnings: number;
+  /**
+   * Which constraint actually held the uplift down, with a STATED precedence
+   * so the card's explanation is not decided by whichever `if` a builder wrote
+   * first. The posting cap wins over headroom because it is the one the
+   * visitor can act on, and both are true at once whenever the cap binds.
+   */
+  boundBy: "none" | "posting-cap" | "posting-headroom" | "missing-leg";
+}
+
+/** The most minutes any sold plan can take off one video, for these answers. */
+function bestMinutesSaved(input: EarningsFlowInput): number {
+  return Math.max(
+    ...(Object.keys(PLAN_AUTOMATED_LEGS) as ("free" | SoldTier)[]).map((p) =>
+      PLAN_AUTOMATED_LEGS[p].reduce((sum, leg) => sum + input.minutesPerLeg[leg], 0),
+    ),
+  );
+}
+
+export function computePersonalizedPlanProjection(
+  raw: EarningsFlowInput,
+  plan: "free" | SoldTier,
+): PlanProjection {
+  // Clamping, the month length and `minutesPerVideoToday` all come from the
+  // one model. Nothing here re-derives an input.
+  const flow = computeEarningsFlow(raw);
+  const input = flow.input;
+  const postsPerDay = PLAN_LIMITS[plan].postsPerDay;
+
+  const minutesSavedPerVideo = PLAN_AUTOMATED_LEGS[plan].reduce(
+    (sum, leg) => sum + input.minutesPerLeg[leg],
+    0,
+  );
+
+  const videosAutomatedPerDay = Math.min(input.videosPerDay, postsPerDay);
+  const videosManualPerDay = input.videosPerDay - videosAutomatedPerDay;
+
+  const savedMinutesPerMonth =
+    videosAutomatedPerDay * DAYS_PER_MONTH * minutesSavedPerVideo;
+
+  // Same conservative valuation as the flow: reclaimed time buys videos at
+  // TODAY's cost per video, never at the automated one. Guarded against the
+  // all-zero-minutes answer, which is legal and divides by zero.
+  const uncappedExtraVideos =
+    flow.minutesPerVideoToday > 0
+      ? Math.floor(savedMinutesPerMonth / flow.minutesPerVideoToday)
+      : 0;
+
+  const postingHeadroom = Math.max(
+    0,
+    (postsPerDay - videosAutomatedPerDay) * DAYS_PER_MONTH,
+  );
+  const extraVideosPerMonth = Math.min(uncappedExtraVideos, postingHeadroom);
+  const extraMonthlyEarnings = extraVideosPerMonth * input.basePayPerVideo;
+
+  const boundBy: PlanProjection["boundBy"] =
+    videosManualPerDay > 0
+      ? "posting-cap"
+      : uncappedExtraVideos > postingHeadroom
+        ? "posting-headroom"
+        : // ⚠️ Generated from the MINUTES, never from the plan's name: when
+          // `edit` and `ideate` are answered `0`, every plan saves the same
+          // minutes and "this plan automates less" is simply false.
+          minutesSavedPerVideo < bestMinutesSaved(input)
+          ? "missing-leg"
+          : "none";
+
+  return {
+    plan,
+    input,
+    minutesPerVideoToday: flow.minutesPerVideoToday,
+    minutesSavedPerVideo,
+    videosAutomatedPerDay,
+    videosManualPerDay,
+    postsPerDay,
+    hoursSavedPerMonth: toHours(savedMinutesPerMonth),
+    uncappedExtraVideos,
+    postingHeadroom,
+    extraVideosPerMonth,
+    monthlyBasePay: flow.monthlyBasePay,
+    extraMonthlyEarnings,
+    totalMonthlyEarnings: flow.monthlyBasePay + extraMonthlyEarnings,
+    boundBy,
+  };
+}
+
+/**
+ * Which plan is the better BUY at these answers — decided NET of the
+ * subscription price, never gross.
+ *
+ * PRO and MAX automate the identical legs (`PLAN_AUTOMATED_LEGS`); MAX buys
+ * `postsPerDay` 100 against PRO's 60 and costs $200/month more. On a GROSS
+ * comparison a low `basePayPerVideo` hands the visitor MAX for a $13/month
+ * gain against a $200/month price rise, which is not a recommendation, it is a
+ * mis-sale. The headline figure stays gross — it is what they would earn — but
+ * the recommendation is net, because that is the decision being made.
+ *
+ * ⚠️ PRICES ARRIVE AS AN ARGUMENT AND ARE NOT IMPORTED. `lib/pricing-display`
+ * imports this module's arithmetic as a VALUE; importing its prices back would
+ * close a runtime cycle. The module header says so and this is the function
+ * most likely to break it.
+ *
+ * Ties resolve to the plan listed first in `plans`, i.e. the cheaper one —
+ * which is the correct default when two tiers earn the same money.
+ */
+export function pickBestPlanNetOfPrice<P extends string>(
+  raw: EarningsFlowInput,
+  plans: readonly P[],
+  monthlyPrice: Readonly<Record<P, number>>,
+): { plan: P; tiedWith: P[] } {
+  const net = new Map<P, number>();
+  for (const plan of plans) {
+    const projection = computePersonalizedPlanProjection(
+      raw,
+      plan as unknown as "free" | SoldTier,
+    );
+    net.set(plan, projection.totalMonthlyEarnings - monthlyPrice[plan]);
+  }
+  let leader = plans[0];
+  for (const plan of plans) {
+    if (net.get(plan)! > net.get(leader)!) leader = plan;
+  }
+  return {
+    plan: leader,
+    tiedWith: plans.filter((p) => p !== leader && net.get(p) === net.get(leader)),
+  };
+}
+
+/**
+ * Do these answers describe a day that does not exist?
+ *
+ * `INPUT_LIMITS` deliberately permits 50 videos a day at 45 minutes each — a
+ * 37.5-HOUR day — because the owner ruled the cap is POSTING, not an 8-hour
+ * day, and the model reflects the visitor's own statement back rather than
+ * overruling it. The arithmetic therefore stands. What must not happen is the
+ * PAGE asserting that day as a fact about them: above 1,440 minutes the reveal
+ * withholds the hours CLAIM and asks them to check their minutes. Nothing is
+ * silently rewritten, and the money figures are still computed and shown.
+ */
+export function exceedsPhysicalDay(input: EarningsFlowInput): boolean {
+  const flow = computeEarningsFlow(input);
+  return flow.input.videosPerDay * flow.minutesPerVideoToday > 24 * 60;
+}

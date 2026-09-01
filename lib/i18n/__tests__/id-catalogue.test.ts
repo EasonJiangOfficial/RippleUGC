@@ -82,7 +82,11 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // hero, and the pricing flow / plan cards / trial copy), spread into one
   // namespace. Same rule as every floor above: raised as work lands, never
   // lowered.
-  landing: 419,
+  // 419 -> 461 (2026-08-31): the 42 keys the pricing flow's typeform stage,
+  // its four leg questions, the reveal, the personalised earnings badge and
+  // the plan clip lines added, translated in hi, tl, ur and id. Nothing was
+  // parked as pending.
+  landing: 461,
 };
 
 describe("the Indonesian catalogue", () => {

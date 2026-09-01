@@ -506,6 +506,37 @@ export const landing = {
 
   "flow.reconciliation":
     "{today} jam → {withRipple} jam. {saved} jam yang kembali dihitung dengan ritme kamu hari ini, {minutesToday} menit per video, bukan {minutesWithRipple} menit yang disisakan Ripple. Kamu tetap butuh kampanye untuk mengisinya.",
+  "flow.stage.label": "Hitung berapa yang bisa kamu dapat",
+  "flow.progress": "Pertanyaan {n} dari {total}: {question}",
+  "flow.progressResult": "Hasil kamu",
+  "flow.skip": "Langsung ke harga",
+  "flow.skipAria": "Lewati pertanyaannya dan langsung ke harga",
+  "flow.other": "Lainnya",
+  "flow.otherLabel": "Menit",
+
+  "flow.question.ideate": "Cari idenya.",
+  "flow.hint.ideate": "Menyusun konsep, hook, dan naskahnya.",
+  "flow.question.film": "Syuting videonya.",
+  "flow.hint.film": "Kamera menyala, kamera mati.",
+  "flow.question.edit": "Edit videonya.",
+  "flow.hint.edit": "Potongan, teks, suara, ekspor.",
+  "flow.question.post": "Posting videonya.",
+  "flow.hint.post":
+    "Mengunggah, menulis caption, dan menjadwalkan di setiap platform.",
+
+  "flow.graphic.filmStays": "tetap urusan kamu",
+
+  "flow.reveal.eyebrow": "Sebulan kamu, apa adanya",
+  "flow.reveal.hoursLine": "untuk {hours} jam kerja.",
+  "flow.reveal.videosLine":
+    "{videos} video dalam {days} hari, {minutes} menit per video.",
+  "flow.reveal.impossibleDay":
+    "Itu lebih dari satu hari kerja penuh dalam sehari. Coba cek lagi menitnya?",
+  "flow.reveal.takes": "Ripple mengambil {saved} dari {total} menit itu.",
+  "flow.reveal.push":
+    "Di {plan}, ada {amount} per bulan yang kamu lewatkan.",
+  "flow.reveal.seePlans": "Lihat apa yang kamu dapat di tiap paket",
+
 
   "flow.back": "Kembali",
   "flow.next": "Lanjut",
@@ -522,6 +553,42 @@ export const landing = {
     "Dibatasi hari kerja 8 jam. Perkiraan kasar; kamu tetap butuh kampanyenya.",
   "badge.bound.brands":
     "Dibatasi jumlah brand yang dihitung. Perkiraan kasar; kamu tetap butuh kampanyenya.",
+  "badge.personal.cta": "Kamu bisa dapat {amount}/bln di {plan}",
+  "badge.personal.why": "Bagaimana kami sampai ke {amount} tambahan di {plan}",
+  "badge.personal.today":
+    "Kamu membuat {videosPerDay} video sehari, jadi {videosPerMonth} sebulan dalam {days} hari yang kami hitung. Dengan {basePay} per video, itu {monthlyBasePay} yang sudah kamu dapat sekarang, untuk {hours} jam kerja dengan {minutes} menit per video.",
+  "badge.personal.automates":
+    "{plan} mengambil {saved} dari {minutes} menit itu. Syuting tetap urusan kamu. Itu {hoursBack} jam per bulan yang kembali.",
+  "badge.personal.reinvest":
+    "Jam-jam itu kami hitung dengan ritme kamu hari ini, {minutes} menit per video, bukan {withRipple} menit yang disisakan Ripple. Itu {extraVideos} video tambahan, atau {extraEarnings}.",
+  "badge.personal.noUplift":
+    "Jam yang dihemat tidak punya tempat untuk dipakai di paket ini, jadi kami tidak menghitung video tambahan maupun penghasilan tambahan.",
+  "badge.cap.none":
+    "{plan} bisa memposting sampai {postsPerDay} per hari, {postsPerMonth} per bulan, dan kamu akan memakai {used}, jadi tidak ada yang dibatasi paket di sini.",
+  "badge.cap.headroom":
+    "{plan} bisa memposting sampai {postsPerDay} per hari. Kamu sudah memakai {used} di antaranya, jadi jam yang kembali hanya cukup untuk {allowed} video lagi, bukan {wanted} yang sebenarnya sempat kamu kerjakan.",
+  "badge.cap.clipped":
+    "{plan} memposting {postsPerDay} per hari dan kamu membuat {videosPerDay}. Kami hanya menghitung yang benar-benar akan tayang, dan tidak tersisa ruang untuk memposting apa pun dari waktu yang dihemat.",
+  "badge.cap.missingLeg":
+    "{plan} mengotomatiskan {saved} dari {minutes} menit kamu. Sisanya tetap kamu kerjakan, dan paket di atasnya juga mengambil editing dan pencarian ide.",
+  "badge.personal.caveat":
+    "Pemanasan akun otomatis sudah termasuk dan tidak menghemat waktu kamu di sini, karena hampir tidak ada yang mengerjakannya manual. Ini perkiraan kasar: kamu tetap butuh kampanye untuk mengisi jam-jam itu.",
+
+  "plan.clip.postingCap":
+    "{plan} memposting {postsPerDay} per hari. Kamu bilang {videosPerDay}, jadi {manual} per hari tetap manual.",
+  "plan.clip.headroom":
+    "{postsPerDay} per hari milik {plan} sudah penuh di {used}. Masih ada ruang untuk {allowed} lagi, bukan {wanted} yang sebenarnya sempat kamu kerjakan.",
+  "plan.clip.missingLeg":
+    "{plan} mengotomatiskan {saved} dari {minutes} menit kamu. Editing dan pencarian ide tetap kamu kerjakan.",
+  "plan.clip.full":
+    "Dengan {videosPerDay} per hari, {plan} sudah penuh. Waktu yang dihemat tidak punya tempat untuk dipakai.",
+  "plan.clip.upgrade": "{plan} memposting {postsPerDay} per hari.",
+  "plan.clip.ceiling": "Max adalah batas tertinggi kami, {postsPerDay} per hari.",
+  "plan.sameAsPro": "Sama seperti Pro di volume ini.",
+
+  "plan.bridge":
+    "Kamu akan memposting {count} per hari. Ini yang sebenarnya kamu dapat di tiap paket.",
+
 
   "plan.tagline.lite": "Semua fitur. Tanpa kredit, tanpa kampanye boosted.",
   "plan.tagline.pro":

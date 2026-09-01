@@ -45,12 +45,44 @@ function planResponse(trialEndsAt: string | null, communityFunded = false) {
   };
 }
 
+/**
+ * ⚠️ A PRECONDITION THIS FILE GAINED, NOT AN ASSERTION IT LOST.
+ *
+ * `/pricing/decide` now puts the earnings typeform in front of the PAYMENT
+ * (owner: *"If they haven't filled out the type form yet, then make them do
+ * that first before they see the payment"*), and the exception is answers
+ * already in `localStorage`. The cohort COPY this file is about is above that
+ * gate and is never hidden — but the CARDS ("Your trial plan", "Keep Max") are
+ * below it, so a fixture with empty storage renders the form instead.
+ *
+ * Seeding a completed answer set is therefore describing a real, common user
+ * — somebody who answered on the landing page — rather than relaxing anything.
+ * The gate's own behaviour is asserted separately, at the bottom of this file.
+ */
+function seedAnswers() {
+  window.localStorage.setItem(
+    "ripple.earnings.answers",
+    JSON.stringify({
+      v: 1,
+      answers: {
+        videosPerDay: 5,
+        basePayPerVideo: 25,
+        minutesPerLeg: { ideate: 10, film: 10, edit: 15, post: 10 },
+      },
+      answeredAt: new Date().toISOString(),
+    }),
+  );
+}
+
 beforeEach(() => {
   mockReplace.mockReset();
   searchParamsRef.current = new URLSearchParams("");
+  window.localStorage.clear();
+  seedAnswers();
 });
 afterEach(() => {
   vi.unstubAllGlobals();
+  window.localStorage.clear();
 });
 
 describe("/pricing/decide names the wall the creator actually hit", () => {
@@ -213,5 +245,84 @@ describe("a community-funded plan that has ended says so", () => {
 
     expect(await screen.findByText(TRIAL_ENDED_HEADLINE)).toBeTruthy();
     expect(screen.queryByText(COMMUNITY_FUNDING_ENDED_HEADLINE)).toBeNull();
+  });
+});
+
+/**
+ * THE GATE ITSELF. One check, not a hierarchy — and both halves of it are
+ * asserted, because a gate that never opens and a gate that never closes fail
+ * in opposite directions and only one of them looks broken.
+ */
+describe("the typeform comes before the payment", () => {
+  it("with NO answers stored, the questions are shown and the checkouts are not", async () => {
+    window.localStorage.clear();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => planResponse("2026-08-01T00:00:00.000Z")),
+    );
+    render(<PricingDecidePage />);
+
+    // The wall's own explanation is NEVER hidden behind the questions: a
+    // walled creator who cannot post needs to read why before anything else.
+    expect(await screen.findByText(TRIAL_ENDED_HEADLINE)).toBeTruthy();
+    expect(
+      await screen.findByText("How many videos do you make in a day?"),
+    ).toBeTruthy();
+    expect(screen.queryByText("Keep Max")).toBeNull();
+  });
+
+  it("with answers stored, it goes straight to the cards and never re-asks", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => planResponse("2026-08-01T00:00:00.000Z")),
+    );
+    render(<PricingDecidePage />);
+
+    expect(await screen.findByText("Keep Max")).toBeTruthy();
+    expect(
+      screen.queryByText("How many videos do you make in a day?"),
+    ).toBeNull();
+  });
+
+  it("a corrupt or hand-edited value falls back to the FORM, never to a wrong number", async () => {
+    // It is user-writable text. A bad shape must resolve to "no answers" and
+    // re-run the form, not to `$NaN` on a card beside a real price.
+    window.localStorage.setItem("ripple.earnings.answers", "{not json");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => planResponse("2026-08-01T00:00:00.000Z")),
+    );
+    render(<PricingDecidePage />);
+    expect(
+      await screen.findByText("How many videos do you make in a day?"),
+    ).toBeTruthy();
+  });
+
+  it("answers older than 90 days lead with the form again, pre-filled", async () => {
+    // ⛔ An old projection is never presented as current. This is a
+    // re-consent, not a re-interrogation: the numbers are already in place.
+    window.localStorage.setItem(
+      "ripple.earnings.answers",
+      JSON.stringify({
+        v: 1,
+        answers: {
+          videosPerDay: 9,
+          basePayPerVideo: 25,
+          minutesPerLeg: { ideate: 10, film: 10, edit: 15, post: 10 },
+        },
+        answeredAt: new Date(Date.now() - 200 * 864e5).toISOString(),
+      }),
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => planResponse("2026-08-01T00:00:00.000Z")),
+    );
+    render(<PricingDecidePage />);
+    expect(
+      await screen.findByText("How many videos do you make in a day?"),
+    ).toBeTruthy();
+    expect(
+      await screen.findByText("Still about right? Update anything that has changed."),
+    ).toBeTruthy();
   });
 });

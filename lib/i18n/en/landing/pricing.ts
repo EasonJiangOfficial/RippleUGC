@@ -104,6 +104,54 @@ export const landingPricing = {
   "flow.reconciliation":
     "{today} hrs → {withRipple} hrs. The reclaimed {saved} hrs are valued at your own pace today, {minutesToday} min a video, not the {minutesWithRipple} Ripple leaves you. You still need the campaigns to fill them.",
 
+  // ── The typeform stage ─────────────────────────────────────────────────
+  // ⚠️ THE COUNT IS IN THE FIELDSET'S ACCESSIBLE NAME. A live region and a
+  // focus move race each other and the loser is silence, so the count rides in
+  // the name the focus move already announces. `{question}` is the whole
+  // question sentence, substituted, not concatenated: a translator has to be
+  // free to put the count after it.
+  "flow.stage.label": "Work out what you'd make",
+  "flow.progress": "Question {n} of {total}: {question}",
+  "flow.progressResult": "Your result",
+  "flow.skip": "Skip to pricing",
+  "flow.skipAria": "Skip the questions and go to pricing",
+  "flow.other": "Other",
+  "flow.otherLabel": "Minutes",
+
+  // The four legs as four QUESTION screens. ⚠️ These four sentences and the
+  // four hints below are DERIVED copy, not the owner's verbatim words: what he
+  // approved is the three question sentences, the two hints above and the four
+  // leg LABELS. The chapter eyebrow above these four screens is
+  // `flow.question.time`, which is his sentence, so it survives on screen.
+  "flow.question.ideate": "Ideating it.",
+  "flow.hint.ideate": "Coming up with the concept, the hook, the script.",
+  "flow.question.film": "Filming it.",
+  "flow.hint.film": "Camera on, camera off.",
+  "flow.question.edit": "Editing it.",
+  "flow.hint.edit": "Cuts, captions, sound, export.",
+  "flow.question.post": "Posting it.",
+  "flow.hint.post": "Uploading, captioning and scheduling on every platform.",
+
+  // The label on the filming graphic: it is the one leg Ripple never takes.
+  "flow.graphic.filmStays": "stays yours",
+
+  // ── The reveal ─────────────────────────────────────────────────────────
+  "flow.reveal.eyebrow": "Your month, as it stands",
+  "flow.reveal.hoursLine": "for {hours} hours of work.",
+  "flow.reveal.videosLine": "{videos} videos over {days} days, {minutes} minutes each.",
+  // ⚠️ Shown INSTEAD of the hours line when the answers describe a day that
+  // does not exist (50 videos a day at 45 minutes each is 37.5 hours). The
+  // money is still shown; only the hours CLAIM is withheld, and nothing the
+  // visitor typed is rewritten.
+  "flow.reveal.impossibleDay":
+    "That is more than a day's worth of work per day. Check your minutes?",
+  "flow.reveal.takes": "Ripple takes {saved} of those {total} minutes.",
+  // The one plan-shaped number on the reveal, and the plan is a TOKEN because
+  // it is computed at the visitor's own volume, net of the subscription price.
+  "flow.reveal.push":
+    "On {plan}, that's {amount} a month you're leaving on the table.",
+  "flow.reveal.seePlans": "See what each plan gets you",
+
   "flow.back": "Back",
   "flow.next": "Next",
   "flow.seeResult": "See what you'd make",
@@ -125,6 +173,56 @@ export const landingPricing = {
     "Bound by an 8-hour day. Rough estimate; you still need the campaigns.",
   "badge.bound.brands":
     "Bound by the brands modelled. Rough estimate; you still need the campaigns.",
+
+  // ── The PERSONALISED badge, once the visitor has run the typeform ──────
+  // ⚠️ A DIFFERENT SENTENCE FROM `badge.cta`, ON PURPOSE. The generic figure
+  // is "up to, for a modelled creator"; this one is "for you, at the volume
+  // you just told us". Two different claims may not share one set of words.
+  "badge.personal.cta": "You'd make {amount}/mo on {plan}",
+  "badge.personal.why": "How we got to {amount} more on {plan}",
+  "badge.personal.today":
+    "You make {videosPerDay} videos a day, so {videosPerMonth} a month over the {days} days we model. At {basePay} each, that is the {monthlyBasePay} you already earn, for {hours} hours of work at {minutes} minutes a video.",
+  "badge.personal.automates":
+    "{plan} takes {saved} of those {minutes} minutes. Filming stays yours. That is {hoursBack} hours a month back.",
+  "badge.personal.reinvest":
+    "We value those hours at your own pace today, {minutes} minutes a video, not the {withRipple} Ripple leaves you. That is {extraVideos} more videos, or {extraEarnings}.",
+  // Shown INSTEAD of the reinvestment sentence when the uplift is zero. Saying
+  // "200 hours back, so 0 more videos" is the panel insulting its own number.
+  "badge.personal.noUplift":
+    "The hours it saves you have nowhere to go on this plan, so we count no extra videos and no extra income.",
+  // ⚠️ THE CAP DISCLOSURE IS MANDATORY AND HAS NO "OMIT" BRANCH. It has four
+  // forms and the component picks by which constraint actually bound.
+  "badge.cap.none":
+    "{plan} posts up to {postsPerDay} a day, {postsPerMonth} a month, and you'd be using {used}, so nothing here is capped by the plan.",
+  "badge.cap.headroom":
+    "{plan} posts up to {postsPerDay} a day. You'd already be using {used} of them, so the reclaimed hours can only buy {allowed} more videos, not the {wanted} you'd have time for.",
+  "badge.cap.clipped":
+    "{plan} posts {postsPerDay} a day and you make {videosPerDay}. We only counted the ones it would actually publish, and it leaves no room to post anything the saved time buys.",
+  "badge.cap.missingLeg":
+    "{plan} automates {saved} of your {minutes} minutes. The rest stays with you, and the plans above take editing and ideating too.",
+  "badge.personal.caveat":
+    "Auto-warm-up is included and saves you no time here, because almost nobody was doing it by hand. A rough estimate: you still need the campaigns to fill the hours.",
+
+  // ── The clip lines on a card whose ceiling binds ────────────────────────
+  // A silently shrunken number reads as the product being weak, so the ceiling
+  // is stated in the card's own words and the plan that clears it is named.
+  // This is a FACT in --color-warning, not an error: the visitor has not done
+  // anything wrong.
+  "plan.clip.postingCap":
+    "{plan} posts {postsPerDay} a day. You said {videosPerDay}, so {manual} a day would stay manual.",
+  "plan.clip.headroom":
+    "{plan}'s {postsPerDay} a day is full at {used}. There is room for {allowed} more, not the {wanted} you'd have time for.",
+  "plan.clip.missingLeg":
+    "{plan} automates {saved} of your {minutes} minutes. Editing and ideating stay with you.",
+  "plan.clip.full":
+    "At {videosPerDay} a day, {plan} is already full. The time it saves you has nowhere to go.",
+  "plan.clip.upgrade": "{plan} posts {postsPerDay} a day.",
+  "plan.clip.ceiling": "Max is our ceiling, {postsPerDay} a day.",
+  "plan.sameAsPro": "Same as Pro at this volume.",
+
+  // Above the cards, once the flow is complete.
+  "plan.bridge":
+    "You'd post {count} a day. Here's what each plan actually gets you.",
 
   // ── The shared pricing prose (mirrored — see the docblock) ──────────────
   "plan.tagline.lite": "Every feature. No credits, no boosted campaigns.",

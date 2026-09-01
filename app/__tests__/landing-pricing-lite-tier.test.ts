@@ -114,7 +114,18 @@ describe("landing pricing section renders all three SOLD tiers", () => {
 
   it("gives every card an earnings figure from the module, not a literal", () => {
     // `plan={card.key}` over the mapped list = all three, no exceptions.
-    expect(pricingSection).toContain("<PlanEarningsBadge plan={card.key}");
+    // ⬅️ The element gained a `projection` prop and wrapped onto several
+    // lines, so this matches the two attributes rather than one source line.
+    expect(pricingCode).toContain("<PlanEarningsBadge");
+    expect(pricingCode).toContain("plan={card.key}");
+    // THE PERSONALISED FIGURE IS OPTIONAL AND THE GENERIC ONE IS NOT BEHIND
+    // IT. `projection` is `undefined` until the visitor completes the
+    // typeform, so every card still shows an earnings figure to somebody who
+    // never answers a question.
+    expect(pricingCode).toContain(
+      "computePersonalizedPlanProjection(flowAnswers, card.key)",
+    );
+    expect(pricingCode).toContain(": undefined");
     // The stale headlines must not be anywhere on the page as literals.
     expect(source).not.toContain("$1,500");
     expect(source).not.toContain("$5,000+");
@@ -248,7 +259,10 @@ describe("THE FREE TRIAL IS ITS OWN CARD, AND IT IS NOT SEVEN DAYS", () => {
 
 describe("the flow comes first and the price comes after it", () => {
   it("orders the section: flow, then cost, then trial card, then plans", () => {
-    const flow = pricingSection.indexOf("<EarningsFlow />");
+    // ⬅️ `<EarningsFlow />` gained the `onComplete` / `onReset` state contract
+    // with this page, so the anchor is the opening tag. The ORDER it pins is
+    // unchanged, and that order is the owner's instruction.
+    const flow = pricingSection.indexOf("<EarningsFlow");
     const cost = pricingSection.indexOf('t("pricing.costEyebrow")');
     const trial = pricingSection.indexOf('t("pricing.trialHeading"');
     const cards = pricingSection.indexOf("md:grid-cols-3");
@@ -260,9 +274,8 @@ describe("the flow comes first and the price comes after it", () => {
 
   it("puts no price, plan name or plan cost between the heading and the flow", () => {
     const heading = pricingSection.indexOf('<section id="pricing"');
-    const preFlow = pricingSection.slice(
-      heading,
-      pricingSection.indexOf("<EarningsFlow />"),
+    const preFlow = stripComments(
+      pricingSection.slice(heading, pricingSection.indexOf("<EarningsFlow")),
     );
     expect(preFlow).not.toContain("PRICING");
     expect(preFlow).not.toContain("PlanEarningsBadge");

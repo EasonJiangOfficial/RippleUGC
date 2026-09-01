@@ -529,6 +529,39 @@ export const landing = {
 
   "flow.reconciliation":
     "{today} oras → {withRipple} oras. Ang nabawing {saved} oras ay pinapahalagahan sa bilis mo ngayon, {minutesToday} min kada video, hindi sa {minutesWithRipple} na iniiwan ng Ripple. Kailangan mo pa ring may campaign na pupuno sa mga ito.",
+  // ── Ang typeform stage ─────────────────────────────────────────────────
+  "flow.stage.label": "Alamin kung magkano ang kikitain mo",
+  "flow.progress": "Tanong {n} sa {total}: {question}",
+  "flow.progressResult": "Ang resulta mo",
+  "flow.skip": "Dumiretso sa pricing",
+  "flow.skipAria": "Laktawan ang mga tanong at dumiretso sa pricing",
+  "flow.other": "Iba pa",
+  "flow.otherLabel": "Minuto",
+
+  "flow.question.ideate": "Pag-isip nito.",
+  "flow.hint.ideate": "Paggawa ng konsepto, ng hook, ng script.",
+  "flow.question.film": "Pag-film nito.",
+  "flow.hint.film": "Bukas ang camera, sara ang camera.",
+  "flow.question.edit": "Pag-edit nito.",
+  "flow.hint.edit": "Mga cut, caption, tunog, export.",
+  "flow.question.post": "Pag-post nito.",
+  "flow.hint.post":
+    "Pag-upload, paglagay ng caption at pag-schedule sa bawat platform.",
+
+  "flow.graphic.filmStays": "sa iyo pa rin",
+
+  // ── Ang reveal ─────────────────────────────────────────────────────────
+  "flow.reveal.eyebrow": "Ang buwan mo, sa ngayon",
+  "flow.reveal.hoursLine": "para sa {hours} oras na trabaho.",
+  "flow.reveal.videosLine":
+    "{videos} video sa loob ng {days} araw, {minutes} minuto bawat isa.",
+  "flow.reveal.impossibleDay":
+    "Mas marami pa iyon kaysa sa isang buong araw na trabaho kada araw. Pakisuri ang mga minuto mo?",
+  "flow.reveal.takes": "Kinukuha ng Ripple ang {saved} sa {total} minutong iyon.",
+  "flow.reveal.push":
+    "Sa {plan}, {amount} kada buwan iyon ang hindi mo nakukuha.",
+  "flow.reveal.seePlans": "Tingnan kung ano ang makukuha mo sa bawat plan",
+
 
   "flow.back": "Bumalik",
   "flow.next": "Susunod",
@@ -546,6 +579,44 @@ export const landing = {
     "Nakabatay sa 8-oras na araw. Magaspang na tantiya; kailangan mo pa rin ng mga campaign.",
   "badge.bound.brands":
     "Nakabatay sa mga brand na ginamit sa modelo. Magaspang na tantiya; kailangan mo pa rin ng mga campaign.",
+  // ── Ang personalisadong badge, matapos ang typeform ────────────────────
+  "badge.personal.cta": "Kikita ka ng {amount}/buwan sa {plan}",
+  "badge.personal.why": "Paano namin narating ang {amount} na dagdag sa {plan}",
+  "badge.personal.today":
+    "{videosPerDay} video ang ginagawa mo kada araw, kaya {videosPerMonth} kada buwan sa loob ng {days} araw na ginagamit namin sa modelo. Sa {basePay} bawat isa, iyon ang {monthlyBasePay} na kinikita mo na, para sa {hours} oras na trabaho sa {minutes} minuto kada video.",
+  "badge.personal.automates":
+    "Kinukuha ng {plan} ang {saved} sa {minutes} minutong iyon. Sa iyo pa rin ang pag-film. Iyon ay {hoursBack} oras kada buwan na nabawi.",
+  "badge.personal.reinvest":
+    "Pinapahalagahan namin ang mga oras na iyon sa bilis mo ngayon, {minutes} minuto kada video, hindi sa {withRipple} na iniiwan ng Ripple. Iyon ay {extraVideos} pang video, o {extraEarnings}.",
+  "badge.personal.noUplift":
+    "Walang mapaglalagyan ang mga oras na naitipid sa plan na ito, kaya wala kaming binibilang na dagdag na video ni dagdag na kita.",
+  "badge.cap.none":
+    "Nagpo-post ang {plan} ng hanggang {postsPerDay} kada araw, {postsPerMonth} kada buwan, at {used} ang gagamitin mo, kaya walang nililimitahan ang plan dito.",
+  "badge.cap.headroom":
+    "Nagpo-post ang {plan} ng hanggang {postsPerDay} kada araw. {used} na roon ang gagamitin mo, kaya {allowed} pang video lang ang kayang bilhin ng nabawing oras, hindi ang {wanted} na may oras ka sana.",
+  "badge.cap.clipped":
+    "Nagpo-post ang {plan} ng {postsPerDay} kada araw at {videosPerDay} ang ginagawa mo. Ang mga talagang mailalathala lang ang binilang namin, at wala nang puwang para i-post ang anumang mabibili ng naitipid na oras.",
+  "badge.cap.missingLeg":
+    "Ina-automate ng {plan} ang {saved} sa {minutes} minuto mo. Sa iyo pa rin ang natitira, at kinukuha rin ng mga plan sa itaas ang pag-edit at pag-isip ng ideya.",
+  "badge.personal.caveat":
+    "Kasama na ang auto-warm-up at walang oras na naitipid dito, dahil halos walang gumagawa nito nang manu-mano. Magaspang na tantiya: kailangan mo pa rin ng mga campaign na pupuno sa mga oras.",
+
+  // ── Ang clip lines sa card na umabot na sa hangganan nito ──────────────
+  "plan.clip.postingCap":
+    "Nagpo-post ang {plan} ng {postsPerDay} kada araw. {videosPerDay} ang sabi mo, kaya {manual} kada araw ang mananatiling manu-mano.",
+  "plan.clip.headroom":
+    "Puno na sa {used} ang {postsPerDay} kada araw ng {plan}. May puwang pa para sa {allowed}, hindi para sa {wanted} na may oras ka sana.",
+  "plan.clip.missingLeg":
+    "Ina-automate ng {plan} ang {saved} sa {minutes} minuto mo. Sa iyo pa rin ang pag-edit at pag-isip ng ideya.",
+  "plan.clip.full":
+    "Sa {videosPerDay} kada araw, puno na ang {plan}. Walang mapaglalagyan ang oras na naitipid nito.",
+  "plan.clip.upgrade": "Nagpo-post ang {plan} ng {postsPerDay} kada araw.",
+  "plan.clip.ceiling": "Ang Max ang hangganan namin, {postsPerDay} kada araw.",
+  "plan.sameAsPro": "Pareho lang sa Pro sa dami na ito.",
+
+  "plan.bridge":
+    "{count} ang ipo-post mo kada araw. Heto ang talagang makukuha mo sa bawat plan.",
+
 
   // ── Ang pinagsasaluhang pricing prose ──────────────────────────────────
   "plan.tagline.lite":

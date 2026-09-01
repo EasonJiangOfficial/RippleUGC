@@ -52,8 +52,13 @@ import { PRICING, EARNINGS_ASSUMPTIONS, computePlanEarnings, vidsForPrice, forma
 // fragment). These helpers read it through the SAME `t`, so there is still one
 // shared source per tier and no per-card literal can come back.
 import { planTagline, planIncluded, planNotIncludedLite, TRIAL_VARS } from "@/lib/i18n/en/landing/pricing";
-import { EarningsFlow } from "@/components/pricing/EarningsFlow";
+import { EarningsFlow, NAV_HEIGHT_PX } from "@/components/pricing/EarningsFlow";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
+import {
+  computePersonalizedPlanProjection,
+  type EarningsFlowInput,
+} from "@/lib/landing/earnings-flow";
+import { isStale, readAnswers } from "@/components/pricing/flow/storage";
 import {
   EditorDirection,
   EditorLocaleProvider,
@@ -1422,6 +1427,29 @@ function LandingPageBody() {
     setIsMobile(window.innerWidth < 768);
   }, []);
   const [yearly, setYearly] = useState(true);
+  /**
+   * THE VISITOR'S OWN ANSWERS, once they finish the typeform — `null` until
+   * then, and `null` again after Start over.
+   *
+   * ⚠️ THE STATE LIVES HERE, NOT INSIDE `<EarningsFlow />`. The cards are in
+   * this file and the flow is a component; without a contract between them the
+   * cards would have to reach into the flow's internals. The flow exposes
+   * `onComplete(answers)` / `onReset()` and this holds the result, which is the
+   * whole of the coupling.
+   *
+   * Restored from `localStorage` after mount, never during the first client
+   * render — reading storage during render is a hydration mismatch. The
+   * visible consequence is one frame of the generic badges before the
+   * personalised ones appear, which is accepted.
+   */
+  const [flowAnswers, setFlowAnswers] = useState<EarningsFlowInput | null>(null);
+  useEffect(() => {
+    const saved = readAnswers();
+    // ⚠️ STALE ANSWERS ARE NOT SHOWN AS CURRENT. Over 90 days old and the
+    // badges stay generic until the visitor re-runs the flow, rather than
+    // presenting a projection from a job they may no longer have.
+    if (saved && !isStale(saved.answeredAt)) setFlowAnswers(saved.answers);
+  }, []);
   const [showContact, setShowContact] = useState(false);
   // Earning-potential headline uses the Max plan (highest capacity).
   const maxEarnings = computePlanEarnings("max");
@@ -2631,13 +2659,21 @@ function LandingPageBody() {
       */}
 
       {/* ── Pricing ────────────────────────────────────────────────── */}
-      <section id="pricing" className="w-[90vw] max-w-[1200px] mx-auto py-[6vh] md:py-[10vh]">
+      {/* ⚠️ THE SECTION NO LONGER CARRIES THE 1200px COLUMN, AND THAT IS THE
+          POINT. The typeform stage is FULL BLEED (owner: the question stage
+          goes out of the column), and "full viewport" was already false
+          HORIZONTALLY while the stage sat inside `w-[90vw] max-w-[1200px]`.
+          The clamp moved DOWN onto the two children that still want it — the
+          heading and the plans block — rather than being defeated with a
+          `100vw` breakout, which would have added a horizontal scrollbar's
+          width of overflow on every desktop that shows one. */}
+      <section id="pricing" className="py-[6vh] md:py-[10vh]">
         <motion.div
           initial={mounted && !isMobile ? "hidden" : false}
           whileInView="visible"
           viewport={{ once: true, amount: 0.2 }}
           variants={stagger}
-          className="text-center"
+          className="mx-auto w-[90vw] max-w-[1200px] text-center"
         >
           <motion.div variants={fadeUp} className="flex flex-wrap items-center justify-center gap-2 mb-4">
             <span className="inline-flex items-center gap-2 px-3 py-1.5 border border-[var(--hairline)] bg-[var(--surface-secondary)] font-mono text-micro uppercase text-[var(--color-success)]">
@@ -2669,11 +2705,26 @@ function LandingPageBody() {
           </motion.p>
         </motion.div>
 
-        {/* ── THE FLOW. Everything about what RippleUGC costs is BELOW it.
-            See components/pricing/EarningsFlow.tsx. ─────────────────────── */}
-        <EarningsFlow />
+        {/* ── THE TYPEFORM STAGE. Everything about what RippleUGC costs is
+            BELOW it, in #plans. Full bleed, one question per screen, a
+            viewport tall — and NOTHING here touches the scroll position; see
+            components/pricing/EarningsFlow.tsx. ────────────────────────── */}
+        <div className="mt-10">
+          <EarningsFlow
+            onComplete={setFlowAnswers}
+            onReset={() => setFlowAnswers(null)}
+          />
+        </div>
 
-        {/* ── …and only now, what it costs ─────────────────────────────── */}
+        {/* ── …and only now, what it costs. ONE DOM, TWO ENTRY PATHS: this is
+            where the flow ends for somebody who completed it, and simply the
+            lower half of the section for somebody who never started it. No
+            price and no earnings claim is hidden behind the flow. ───────── */}
+        <div
+          id="plans"
+          className="mx-auto w-[90vw] max-w-[1200px]"
+          style={{ scrollMarginTop: `${NAV_HEIGHT_PX}px`, scrollSnapAlign: "start" }}
+        >
         <div className="mt-16 text-center">
           <p className="font-mono text-micro uppercase text-themed-dim">
             {t("pricing.costEyebrow")}
@@ -2687,6 +2738,11 @@ function LandingPageBody() {
           <p className="mx-auto mt-3 max-w-2xl text-sm md:text-base text-themed-dim">
             {t("plan.railsSummary")}
           </p>
+          {flowAnswers ? (
+            <p className="nums mx-auto mt-3 max-w-2xl text-sm md:text-base text-themed">
+              {t("plan.bridge", { count: flowAnswers.videosPerDay })}
+            </p>
+          ) : null}
         </div>
 
         {/* Billing toggle */}
@@ -2808,6 +2864,8 @@ function LandingPageBody() {
               whileInView="visible"
               viewport={{ once: true, amount: 0.2 }}
               variants={fadeUp}
+              id={`plan-${card.key}`}
+              style={{ scrollMarginTop: `${NAV_HEIGHT_PX}px` }}
               className={`relative bg-[var(--surface)] p-8 flex flex-col ${card.featured ? "z-10 border-2 border-[var(--color-primary)]" : "border border-[var(--hairline)] md:mt-6"}`}
             >
               {card.badgeKey ? (
@@ -2849,7 +2907,18 @@ function LandingPageBody() {
               <p className="mt-1 font-mono text-micro uppercase text-themed-dim">
                 {t("pricing.priceExplainer", { count: vidsForPrice(yearly ? PRICING[card.key].yearlyMonthly : PRICING[card.key].monthly) })}
               </p>
-              <PlanEarningsBadge plan={card.key} className="mt-3" />
+              {/* Generic ceiling before the flow, THIS visitor's capped
+                  projection after it — under a different label, so one number
+                  is never silently swapped for another under the same words. */}
+              <PlanEarningsBadge
+                plan={card.key}
+                className="mt-3"
+                projection={
+                  flowAnswers
+                    ? computePersonalizedPlanProjection(flowAnswers, card.key)
+                    : undefined
+                }
+              />
 
               {/* Both lists come from lib/pricing-display.ts. The Max card used
                   to carry a HAND-WRITTEN array beside a Pro card reading from
@@ -2905,6 +2974,7 @@ function LandingPageBody() {
               </div>
             </motion.div>
           ))}
+        </div>
         </div>
       </section>
 
