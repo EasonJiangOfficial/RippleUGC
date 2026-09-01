@@ -57,6 +57,7 @@ import {
   ArrowUpDown,
   Instagram,
   RefreshCw,
+  Info,
   Youtube,
   Pencil,
   CheckSquare,
@@ -64,6 +65,13 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
+// Aliased: `Tooltip` is already taken in this file by recharts' chart tooltip.
+import {
+  Tooltip as HoverTip,
+  TooltipContent as HoverTipContent,
+  TooltipProvider as HoverTipProvider,
+  TooltipTrigger as HoverTipTrigger,
+} from "@/components/shadcn/tooltip";
 import { useToast } from "@/lib/toast-context";
 import {
   endOfDay,
@@ -908,19 +916,48 @@ export default function FinancesPage() {
         </div>
       </div>
 
-      {/* Projection-lens caption — clear labeling that these are estimates */}
+      {/* ── Projection lens ───────────────────────────────────────────────
+          Owner, 2026-08-31, on the old full-width caption: *"put this in an
+          i icon hover effect"*.
+
+          ⚠️ ONLY THE DEFINITION MOVED. The two conditional lines below are
+          NOT explanation, they are the answer to "why is my chart empty" —
+          `projectionUnavailableHint` names a missing input, and the All Time
+          line says the lens needs a bounded period. Hiding either behind a
+          hover leaves a blank chart with no visible reason, which is the
+          support ticket this caption existed to prevent. They stay on screen;
+          only the "what a projection is" sentence went into the tooltip. */}
       {incomeView === "projected" && (
-        <div className="rounded-xl glass-panel border-l-2 border-l-[var(--color-primary)] px-4 py-2.5 text-xs text-themed-muted">
-          <span className="font-semibold text-[var(--color-primary)]">Projection</span>
-          {": max posts × base pay for the selected period (bonuses/CPM excluded). "}
-          Display only. Payouts always come from real posts.
+        <div className="flex flex-col gap-1 text-xs text-themed-muted">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="font-semibold text-[var(--color-primary)]">Projection</span>
+            <HoverTipProvider delayDuration={0}>
+              <HoverTip>
+                <HoverTipTrigger asChild>
+                  {/* A real button, not a bare icon: Radix opens on focus as
+                      well as hover, so this is reachable by keyboard. */}
+                  <button
+                    type="button"
+                    aria-label="What a projection is"
+                    data-testid="projection-info"
+                    className="inline-flex items-center justify-center rounded-sm text-themed-dim transition-colors hover:text-themed-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-primary)]"
+                  >
+                    <Info className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </HoverTipTrigger>
+                <HoverTipContent side="bottom" className="max-w-xs">
+                  Max posts times base pay for the selected period, with bonuses
+                  and CPM excluded. Display only. Payouts always come from real
+                  posts.
+                </HoverTipContent>
+              </HoverTip>
+            </HoverTipProvider>
+          </span>
           {projectionUnavailableHint && (
-            <span className="block mt-1 text-[var(--color-warning)]">{projectionUnavailableHint}</span>
+            <span className="text-[var(--color-warning)]">{projectionUnavailableHint}</span>
           )}
-          {/* "All Time" has no period bound, so there is nothing to prorate
-              the projected line over — point users at the bounded ranges. */}
           {timePeriod === "all" && projection && (
-            <span className="block mt-1">
+            <span>
               The projected line needs a bounded period. Pick a week, month,
               year, or custom range to see it on the chart.
             </span>
