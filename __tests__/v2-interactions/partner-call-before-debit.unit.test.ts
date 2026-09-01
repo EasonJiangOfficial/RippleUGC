@@ -1,11 +1,22 @@
 /**
- * Partner-call gate before the 50-credit debit.
+ * ⛳⛳ THE PARTNER CALL NO LONGER GATES THE 50-CREDIT DEBIT — REVERSED
+ * 2026-08-31.
  *
- * Owner: a booked partner call is required for EVERY new boosted campaign,
- * and the gate must sit BEFORE the 50-credit charge.
+ * WAS: a booked partner call is required for EVERY new boosted campaign, and
+ * the gate sits BEFORE the 50-credit charge (owner, 2026-08-15).
  *
- * Calls real `boostCampaign` / `previewCampaignBoost`. An unsatisfied gate
- * writes no BOOSTED_CAMPAIGN ledger row.
+ * NOW (owner, verbatim): *"what is pending boost"*, *"that shoudlnt be a
+ * thing"*, *"and it doesnt depend on jumping on a call"* — narrowed by *"yeah
+ * require a booked meeting to get social media accounts set up for boosted
+ * campaigns but dont make it make the boosted account pending"*. The call
+ * gates ACCOUNT SETUP; it never gates the money.
+ *
+ * ⛳ WHAT THIS FILE NOW PROVES, and why it was worth inverting rather than
+ * deleting: INCLUDED-VS-PAID ACCOUNTING WITH NO GATE IN BETWEEN. Under the old
+ * rule an unbooked campaign never reached the debit, so the ordering was never
+ * exercised at full speed. Now the first boost takes the free slot the instant
+ * it commits and the second one pays 50 — asserted on the BALANCE and the
+ * ledger, against the real `boostCampaign` / `previewCampaignBoost`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -72,11 +83,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("unsatisfied partner call outranks a payable 50-credit quote", () => {
-  it("an unbooked second campaign cannot debit 50 after the included slot is taken", async () => {
+describe("an unbooked campaign debits 50 exactly like a booked one", () => {
+  it("the second campaign pays 50 after the included slot is taken — call or no call", async () => {
+    // ⚠️ NEITHER CAMPAIGN HAS A BOOKED CALL. That used to make both refuse;
+    // the point now is that the money ladder behaves identically without it.
     await fundCreator("u1");
-    const booked = new Date("2026-07-19T12:00:00.000Z");
-    fp.seedCampaign({ id: "included", userId: "u1", partnerCallBookedAt: booked });
+    fp.seedCampaign({ id: "included", userId: "u1" });
     fp.seedCampaign({ id: "paid", userId: "u1" });
 
     const first = await boostCampaign({
@@ -97,7 +109,9 @@ describe("unsatisfied partner call outranks a payable 50-credit quote", () => {
       now: MID_CYCLE,
     });
     expect(preview.chargeCredits).toBe(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH);
-    expect(preview.blockedReason).toBe("PARTNER_CALL_REQUIRED");
+    // ⛔ REPORTED, NOT BLOCKING. This was `"PARTNER_CALL_REQUIRED"`.
+    expect(preview.blockedReason).toBeNull();
+    expect(preview.partnerCallRequired).toBe(true);
 
     const second = await boostCampaign({
       userId: "u1",
@@ -106,27 +120,27 @@ describe("unsatisfied partner call outranks a payable 50-credit quote", () => {
       now: MID_CYCLE,
     });
 
-    expect(second).toMatchObject({ ok: false, reason: "PARTNER_CALL_REQUIRED" });
-    expect(fp.campaigns.get("paid")!.fulfilment).toBe("NORMAL");
-    expect(await balanceOf("u1")).toBe(afterIncluded);
-    expect(boostLedger()).toHaveLength(0);
+    expect(second).toMatchObject({
+      ok: true,
+      chargedCredits: BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+      withinInclusion: false,
+    });
+    expect(fp.campaigns.get("paid")!.fulfilment).toBe("BOOSTED");
+    expect(await balanceOf("u1")).toBe(
+      afterIncluded! - BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+    );
+    expect(boostLedger()).toHaveLength(1);
   });
 
-  it("self-attestation unlocks the debit; the quote is unchanged", async () => {
+  it("attesting the call changes NOTHING about the money", async () => {
+    // ⛳ THE CLEANEST STATEMENT OF THE RULING: the same two boosts, with the
+    // call marked, produce the same quote, the same charge and the same
+    // ledger. If a call gate ever creeps back in, these two tests disagree.
     await fundCreator("u1");
-    fp.seedCampaign({ id: "blocked", userId: "u1" });
-    const blocked = await boostCampaign({
-      userId: "u1",
-      plan: "PRO",
-      campaignId: "blocked",
-      now: MID_CYCLE,
-    });
-    expect(blocked).toMatchObject({ ok: false, reason: "PARTNER_CALL_REQUIRED" });
-    expect(boostLedger()).toHaveLength(0);
-
     const booked = new Date("2026-07-19T12:00:00.000Z");
     fp.seedCampaign({ id: "included", userId: "u1", partnerCallBookedAt: booked });
     fp.seedCampaign({ id: "paid", userId: "u1", partnerCallBookedAt: booked });
+
     const included = await boostCampaign({
       userId: "u1",
       plan: "PRO",
@@ -139,12 +153,18 @@ describe("unsatisfied partner call outranks a payable 50-credit quote", () => {
       campaignId: "paid",
       now: MID_CYCLE,
     });
-    expect(included.ok).toBe(true);
-    expect(paid).toMatchObject({ ok: true, chargedCredits: BOOSTED_CAMPAIGN_CREDITS_PER_MONTH });
+
+    expect(included).toMatchObject({ ok: true, chargedCredits: 0, withinInclusion: true });
+    expect(paid).toMatchObject({
+      ok: true,
+      chargedCredits: BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+    });
     expect(boostLedger()).toHaveLength(1);
+    // The only difference a booked call makes is this flag.
+    expect(paid).toMatchObject({ partnerCallRequired: false });
   });
 
-  it("preview names PARTNER_CALL_REQUIRED before the creator confirms", async () => {
+  it("preview REPORTS the outstanding call without blocking the quote", async () => {
     await fundCreator("u1");
     fp.seedCampaign({ id: "c1", userId: "u1" });
     const preview = await previewCampaignBoost({
@@ -154,7 +174,7 @@ describe("unsatisfied partner call outranks a payable 50-credit quote", () => {
       now: MID_CYCLE,
     });
     expect(preview.partnerCallRequired).toBe(true);
-    expect(preview.blockedReason).toBe("PARTNER_CALL_REQUIRED");
+    expect(preview.blockedReason).toBeNull();
     expect(boostLedger()).toHaveLength(0);
   });
 });
@@ -190,51 +210,31 @@ describe("the gate is absent when it cannot be completed", () => {
   });
 });
 
-describe("included vs paid slots — the call sits in front of BOTH", () => {
-  it("an unsatisfied call blocks a FREE included boost as well as a paid extra", async () => {
+describe("⛔ a BOOSTED campaign with no booked call is a normal, reachable state", () => {
+  it("it is boosted, billed, counted — and still told to book the setup call", async () => {
+    // This state did not exist before 2026-08-31, because boosting implied
+    // the call. It is the exact case the owner hit on "Voice Cursor".
     await fundCreator("u1");
-    const booked = new Date("2026-07-19T12:00:00.000Z");
     fp.seedCampaign({ id: "free", userId: "u1" });
-    fp.seedCampaign({ id: "paid", userId: "u1" });
 
-    const blockedFree = await boostCampaign({
+    const res = await boostCampaign({
       userId: "u1",
       plan: "PRO",
       campaignId: "free",
       now: MID_CYCLE,
     });
-    expect(blockedFree).toMatchObject({ ok: false, reason: "PARTNER_CALL_REQUIRED" });
-    expect(fp.campaigns.get("free")!.fulfilment).toBe("NORMAL");
-    expect(boostLedger()).toHaveLength(0);
 
-    fp.seedCampaign({ id: "free", userId: "u1", partnerCallBookedAt: booked });
-    const included = await boostCampaign({
-      userId: "u1",
-      plan: "PRO",
-      campaignId: "free",
-      now: MID_CYCLE,
+    expect(res).toMatchObject({
+      ok: true,
+      withinInclusion: true,
+      chargedCredits: 0,
+      // ⛳ THE SURVIVING HALF OF THE 2026-08-15 DIRECTIVE. Boosted, and the
+      // accounts still cannot be connected until the call happens.
+      partnerCallRequired: true,
     });
-    expect(included).toMatchObject({ ok: true, chargedCredits: 0, withinInclusion: true });
-    const afterIncluded = await balanceOf("u1");
-
-    const paidPreview = await previewCampaignBoost({
-      userId: "u1",
-      plan: "PRO",
-      campaignId: "paid",
-      now: MID_CYCLE,
-    });
-    expect(paidPreview.chargeCredits).toBe(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH);
-    expect(paidPreview.blockedReason).toBe("PARTNER_CALL_REQUIRED");
-
-    const blockedPaid = await boostCampaign({
-      userId: "u1",
-      plan: "PRO",
-      campaignId: "paid",
-      now: MID_CYCLE,
-    });
-    expect(blockedPaid).toMatchObject({ ok: false, reason: "PARTNER_CALL_REQUIRED" });
-    expect(fp.campaigns.get("paid")!.fulfilment).toBe("NORMAL");
-    expect(await balanceOf("u1")).toBe(afterIncluded);
-    expect(boostLedger()).toHaveLength(0);
+    const row = fp.campaigns.get("free")!;
+    expect(row.fulfilment).toBe("BOOSTED");
+    expect(row.partnerCallBookedAt).toBeNull();
+    expect(row.boostRequestedAt).toBeNull();
   });
 });

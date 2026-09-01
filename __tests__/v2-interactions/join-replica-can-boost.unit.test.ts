@@ -101,9 +101,11 @@ describe("a joined UGC Deal boosts like any other", () => {
       boosted?: boolean;
       eligible?: boolean;
     };
-    // The only thing standing between this replica and a boost is the partner
-    // call, exactly as for a deal the creator created themselves.
-    expect(body.blockedReason).toBe("PARTNER_CALL_REQUIRED");
+    // ⛳ NOTHING stands between this replica and a boost, exactly as for a deal
+    // the creator created themselves. This asserted "PARTNER_CALL_REQUIRED"
+    // until 2026-08-31, when the call stopped gating boosted status (owner:
+    // *"it doesnt depend on jumping on a call"*).
+    expect(body.blockedReason).toBeNull();
     expect(body.eligible).toBe(true);
     expect(body.boosted).toBe(false);
     expect(boostLedger()).toHaveLength(0);
@@ -159,14 +161,15 @@ describe("a joined UGC Deal boosts like any other", () => {
     expect(secondBody.chargedCredits ?? secondBody.shortfallCredits ?? 0).toBeGreaterThan(0);
   });
 
-  it("an owned campaign still reaches the call gate", async () => {
+  it("an owned campaign boosts the same way a replica does", async () => {
+    // The control case: the replica path must not be special. It asserted a
+    // 403 PARTNER_CALL_REQUIRED until 2026-08-31; now both boost on press,
+    // which keeps the two paths identical for the reason this file exists.
     await fund("u1");
     fp.seedCampaign({ id: "owned", userId: "u1", masterCampaignId: null });
 
     const res = await POST(new Request("http://localhost/x"), params("owned"));
-    expect(res.status).toBe(403);
-    const body = (await res.json()) as { reason?: string };
-    expect(body.reason).toBe("PARTNER_CALL_REQUIRED");
-    expect(fp.campaigns.get("owned")!.fulfilment).toBe("NORMAL");
+    expect(res.status).toBe(200);
+    expect(fp.campaigns.get("owned")!.fulfilment).toBe("BOOSTED");
   });
 });

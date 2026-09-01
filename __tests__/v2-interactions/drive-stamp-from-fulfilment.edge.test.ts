@@ -17,7 +17,26 @@ import {
 } from "@/lib/scheduling/destination";
 import { HANDOFF_SHEET_ENV_VARS } from "@/lib/sheets/handoff-config";
 
-const STAMP =
+/**
+ * ⚠️ SUPERSEDED 2026-08-31. This used to demand the bare comparison
+ * `premiumRail: folder.campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED`,
+ * AND that the fill never read `folder.premiumRail` at all.
+ *
+ * That was right only while the folder toggle was DEAD - `premiumRail` was
+ * missing from both drive-watch zod schemas, so it was permanently null and
+ * reading it could only produce noise. The owner asked for the toggle to work
+ * ("the user should be able to select if they want it normally posted or
+ * Boosted"), so the folder now carries a real opt-out and a fill that ignored
+ * it would bill the PARTNER rate on a folder switched to normal.
+ *
+ * `driveFolderRail(folder)` is `stampPremiumRail(campaignBoosted,
+ * folder.premiumRail)`: the campaign still GATES boosting, the folder opts out
+ * within it. One named helper instead of three copies that can disagree.
+ */
+const STAMP = /premiumRail:\s*driveFolderRail\(folder\)/;
+
+/** Inlining the bare comparison again is the regression this file now guards. */
+const BARE_FULFILMENT =
   /premiumRail:\s*(?:folder\.campaign|campaign)\.fulfilment === CAMPAIGN_FULFILMENT\.BOOSTED/;
 
 function workerSrc(): string {
@@ -103,14 +122,16 @@ describe("Drive new-row and fill stamp from campaign fulfilment", () => {
     expect(src).toMatch(/stampPremiumRail\(\s*driveCampaignBoosted,\s*folder\.premiumRail/);
   });
 
-  it("fillPlannedSlot overwrites a leftover-false planned row from fulfilment", () => {
+  it("fillPlannedSlot stamps the FOLDER rail, not campaign fulfilment alone", () => {
     const src = workerSrc();
     const start = src.indexOf("async function fillPlannedSlot(");
     expect(start).toBeGreaterThan(-1);
     const end = src.indexOf("\n}\n", start);
     const body = src.slice(start, end);
     expect(body).toMatch(STAMP);
-    expect(body).not.toMatch(/folder\.premiumRail/);
+    // A fill that re-derives the rail itself is how the folder opt-out gets
+    // silently dropped on the one path that spends credits.
+    expect(body).not.toMatch(BARE_FULFILMENT);
   });
 });
 

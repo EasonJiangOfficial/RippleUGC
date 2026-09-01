@@ -1,9 +1,17 @@
 /**
- * Partner-call gate on the HTTP boost route, before the 50-credit debit.
+ * ⛳⛳ THE HTTP BOOST ROUTE NO LONGER GATES ON THE PARTNER CALL — REVERSED
+ * 2026-08-31 (owner: *"what is pending boost"*, *"that shoudlnt be a thing"*,
+ * *"and it doesnt depend on jumping on a call"*).
  *
- * GET preview names PARTNER_CALL_REQUIRED. POST returns 403 with that
- * reason and writes no BOOSTED_CAMPAIGN ledger row. The first suite covers
- * boostCampaign itself; this file covers the route skin that creators hit.
+ * WAS: GET preview named PARTNER_CALL_REQUIRED; POST returned 403 with that
+ * reason and wrote no ledger row.
+ *
+ * NOW: GET REPORTS `partnerCallRequired` and blocks nothing; POST boosts. The
+ * call still gates ACCOUNT SETUP on a boosted deal — *"yeah require a booked
+ * meeting to get social media accounts set up for boosted campaigns but dont
+ * make it make the boosted account pending"* — which is a different route.
+ * This file covers the route skin that creators hit; `boostCampaign` itself is
+ * covered by lib/plan/__tests__/boosted-partner-call-before-charge.test.ts.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -86,8 +94,8 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe("GET /boost names the call gate before the creator confirms", () => {
-  it("preview is PARTNER_CALL_REQUIRED and quotes 50 without debiting", async () => {
+describe("GET /boost reports the outstanding call and blocks nothing", () => {
+  it("preview names the call but leaves blockedReason null and debits nothing", async () => {
     await fund("u1");
     fp.seedCampaign({ id: "c1", userId: "u1" });
 
@@ -99,29 +107,35 @@ describe("GET /boost names the call gate before the creator confirms", () => {
       chargeCredits?: number;
     };
     expect(body.partnerCallRequired).toBe(true);
-    expect(body.blockedReason).toBe("PARTNER_CALL_REQUIRED");
+    // ⛔ WAS "PARTNER_CALL_REQUIRED". A missing call is information, not a wall.
+    expect(body.blockedReason).toBeNull();
     expect(body.chargeCredits).toBe(0);
     expect(boostLedger()).toHaveLength(0);
     expect(fp.campaigns.get("c1")!.fulfilment).toBe("NORMAL");
   });
 });
 
-describe("POST /boost refuses the debit when the call is missing", () => {
-  it("403 PARTNER_CALL_REQUIRED and the 50-credit ledger stays empty", async () => {
+describe("POST /boost boosts when the call is missing", () => {
+  it("200, fulfilment BOOSTED, and the included slot is taken on the spot", async () => {
+    // ⛳ THIS ASSERTED `403` + `reason: "PARTNER_CALL_REQUIRED"` +
+    // `fulfilment: "NORMAL"` until 2026-08-31. Pressing Boost now boosts.
     await fund("u1");
     fp.seedCampaign({ id: "c1", userId: "u1" });
     const before = (await fp.client.creditAccount.findUnique({ where: { userId: "u1" } }))!
       .balanceCredits.toNumber();
 
     const res = await POST(new Request("http://localhost/x"), params("c1"));
-    expect(res.status).toBe(403);
-    const body = (await res.json()) as { reason?: string };
-    expect(body.reason).toBe("PARTNER_CALL_REQUIRED");
-    expect(fp.campaigns.get("c1")!.fulfilment).toBe("NORMAL");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { partnerCallRequired?: boolean };
+    expect(fp.campaigns.get("c1")!.fulfilment).toBe("BOOSTED");
+    // The FIRST boost is inside the PRO inclusion, so no ledger row and no
+    // balance movement — the call never had anything to do with that.
     expect(boostLedger()).toHaveLength(0);
     const after = (await fp.client.creditAccount.findUnique({ where: { userId: "u1" } }))!
       .balanceCredits.toNumber();
     expect(after).toBe(before);
+    // ⛳ And the response still carries the setup step that survives.
+    expect(body.partnerCallRequired).toBe(true);
   });
 
   it("self-attestation then POST debits the paid extra, not the included slot", async () => {
