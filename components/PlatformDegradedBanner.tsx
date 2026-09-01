@@ -18,6 +18,15 @@
  * Dismissal is PERMANENT and per user (owner 2026-08-23: "if I exit from an
  * announcment it should not come back"). See lib/hooks/useBannerDismissal.ts.
  *
+ * TONE: `accent` (--color-primary, #0a66ed), not `warning`, on the `tint`
+ * plate. Owner 2026-09-01: "it should be blue as a background" — and a plain
+ * `notice` row has no coloured background at all, only a 2px inset edge, so
+ * the tone swap alone would not have been visible. Blue also keeps this row visually
+ * distinct from `PostingPausedBanner`, which stays amber because it means
+ * posting is actually STOPPED. Icon stays `WifiOff`: it names the situation
+ * (the publishing connection to two platforms is down) and is not tied to a
+ * warning colour, so the tone alone carries the severity change.
+ *
  * The copy states what is true and stops: the limit is at our publishing
  * provider, it is not the creator's account, the other platforms work, and
  * failures retry themselves. Never imply an account restriction.
@@ -37,7 +46,8 @@ export function PlatformDegradedBanner({ degraded }: { degraded: boolean }) {
 
   return (
     <BannerRow
-      tone="warning"
+      tone="accent"
+      emphasis="tint"
       icon={WifiOff}
       testId="platform-degraded-banner"
       collapsible

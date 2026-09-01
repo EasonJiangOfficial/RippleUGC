@@ -23,6 +23,13 @@
  *   `notice`   — "something needs your attention" (posting paused, reconnect).
  *     The plain card surface, with only the 2px inset edge and the icon
  *     carrying the colour, so a notice never out-shouts an identity row.
+ *   `tint`     — the SAME tinted plate as `identity`, for the rare notice that
+ *     is meant to be seen at a glance rather than read (the platform-degraded
+ *     advisory: owner 2026-09-01 asked for a coloured background there, and on
+ *     a `notice` row the only colour is a 2px edge no one notices). It is a
+ *     separate name from `identity` because the row is NOT an identity row —
+ *     nobody is acting as anybody — and a future reader must not conclude that
+ *     it is.
  *
  * Tone is the SEMANTIC trio plus the accent (spec §2) and nothing else:
  * danger for a session that can write as someone else, warning for read-only
@@ -94,7 +101,7 @@ export function BannerRow({
   children,
 }: {
   tone: BannerTone;
-  emphasis?: "identity" | "notice";
+  emphasis?: "identity" | "notice" | "tint";
   icon: LucideIcon;
   testId?: string;
   /** Clamp the message to two lines below `sm`, with a Show more toggle. */
@@ -118,9 +125,9 @@ export function BannerRow({
         // Tailwind 3.4 compiles `bg-[var(--x)]/NN` to ZERO CSS, so alpha on a
         // token can only come from color-mix (spec §7).
         background:
-          emphasis === "identity"
-            ? `color-mix(in srgb, ${token} 13%, var(--surface))`
-            : "var(--surface)",
+          emphasis === "notice"
+            ? "var(--surface)"
+            : `color-mix(in srgb, ${token} 13%, var(--surface))`,
         boxShadow: `inset 2px 0 0 ${token}`,
       }}
     >
