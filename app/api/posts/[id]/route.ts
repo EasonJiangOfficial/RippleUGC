@@ -52,9 +52,11 @@ import {
 import {
   canCreatePost,
   effectivePlan,
+  trialEndedReason,
   EFFECTIVE_PLAN_SELECT,
   type EffectivePlanUser,
 } from "@/lib/plan";
+import { needsTrialDecision } from "@/lib/trial-gate";
 import { postNeedsApproval } from "@/lib/approval/gate";
 import {
   isPostingPaused,
@@ -1520,16 +1522,29 @@ async function patchHandler(
    * the row. They are the same here (the `findFirst` above matches on
    * `userId`), and naming the row owner keeps it true if that ever changes.
    */
-  let memoisedEffectivePlan: PlanTier | null | undefined;
-  const requestEffectivePlan = async (): Promise<PlanTier | null> => {
-    if (memoisedEffectivePlan === undefined) {
-      const owner = await prisma.user.findUnique({
-        where: { id: post.userId },
-        select: EFFECTIVE_PLAN_SELECT,
-      });
-      memoisedEffectivePlan = owner ? effectivePlan(owner) : null;
+  // ⛳ THE MEMO HOLDS THE ROW, NOT JUST THE TIER (2026-08-31). The promotion
+  // trial gate below needs `trialEndsAt` / `trialDecisionMade` /
+  // `stripeSubscriptionId`, which `EFFECTIVE_PLAN_SELECT` already carries and
+  // `effectivePlan` then collapses away. Memoising the row instead of the tier
+  // keeps this ONE query for both readers rather than adding a second `User`
+  // read on the promotion path.
+  let memoisedOwner: EffectivePlanUser | null | undefined;
+  const requestOwner = async (): Promise<EffectivePlanUser | null> => {
+    if (memoisedOwner === undefined) {
+      // `?? null` so a mock (or a deleted row) that answers `undefined` still
+      // STICKS in the memo — `undefined` is this memo's "not yet read" sentinel
+      // and would otherwise re-query on every reader.
+      memoisedOwner =
+        (await prisma.user.findUnique({
+          where: { id: post.userId },
+          select: EFFECTIVE_PLAN_SELECT,
+        })) ?? null;
     }
-    return memoisedEffectivePlan;
+    return memoisedOwner;
+  };
+  const requestEffectivePlan = async (): Promise<PlanTier | null> => {
+    const owner = await requestOwner();
+    return owner ? effectivePlan(owner) : null;
   };
 
   // Tutorial posts (description starts with "[Tutorial] ") are demo-only and
@@ -2718,6 +2733,39 @@ async function patchHandler(
     post.publishJobId == null &&
     effectiveVideoId != null &&
     (isDraftFinalize || (gainsVideo && gainsVideoTargetCount > 0));
+
+  // ═══ ⛳ A LAPSED TRIAL MAY NOT PROMOTE. FILED 2026-08-31, CLOSED HERE. ═════
+  //
+  // The last trial leak. Every OTHER door a row can become publishable through
+  // already asks: `POST /api/posts` and the `videoId && !post.videoId` branch
+  // ~400 lines above both call `canCreatePost`; `POST /api/posts/batch-plan`
+  // was gated the same day. But a BATCH-PLANNED row arrives WITH its video, so
+  // that branch never fires for it — and this seam, which writes the targets,
+  // charges the credits and enqueues the publish, asked NOTHING. "Plan the rows
+  // during the trial, publish them forever after it lapses" was the hole.
+  //
+  // ⛔ IT SITS HERE, ABOVE THE RAIL STAMP AND FAR ABOVE THE DEBIT. Everything
+  // below this line is a side effect: the premium-rail stamp, the
+  // `PREMIUM_POST` charge, the enqueue. A refused creator must never be charged
+  // first — the same ordering the rail-mismatch refusal directly below was
+  // placed for.
+  //
+  // ⛔ WHY `needsTrialDecision`, NOT `canCreatePost`. Same predicate, same
+  // single authority (lib/trial-gate.ts), so no second trial rule is spelled
+  // here. What is deliberately NOT reused is `canCreatePost`'s BOOLEAN, which
+  // folds the trial rule together with the FREE DAY CAP: a paying creator who
+  // has merely hit today's quota gets that cap's own answer from the gate ~400
+  // lines above, and must not be told to pick a plan by this one.
+  //
+  // A LIVE trial promotes and publishes freely — that is the whole trial.
+  const promotionOwner = promotesToPublishable ? await requestOwner() : null;
+  if (promotionOwner && needsTrialDecision(promotionOwner)) {
+    return NextResponse.json(
+      { error: trialEndedReason(), upgradeRequired: true },
+      { status: 403 },
+    );
+  }
+
   // The platform count this promotion is priced at. There are exactly TWO
   // admissible sources, and `premiumPostUnitCount` (lib/scheduling/hooks.ts
   // ~564) names both: the caller's OWN validated set, or a count read INSIDE
