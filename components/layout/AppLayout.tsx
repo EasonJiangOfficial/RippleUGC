@@ -26,6 +26,7 @@ import { AdminImpersonationBanner } from "@/components/AdminImpersonationBanner"
 import { PreviewRoleBanner } from "@/components/PreviewRoleBanner";
 import { StudentViewBanner } from "@/components/StudentViewBanner";
 import { ReconnectAccountsBanner } from "@/components/ReconnectAccountsBanner";
+import { TikTokBusinessReconnectBanner } from "@/components/TikTokBusinessReconnectBanner";
 import { PostingPausedBanner } from "@/components/PostingPausedBanner";
 import { PlatformDegradedBanner } from "@/components/PlatformDegradedBanner";
 import { classifyRoute, isShellLessRoute } from "@/lib/route-classification";
@@ -358,6 +359,9 @@ export const AppLayout = ({
         {status === "authenticated" && !isPublicPage && (
           <ReconnectAccountsBanner />
         )}
+        {status === "authenticated" && !isPublicPage && (
+          <TikTokBusinessReconnectBanner />
+        )}
         <main className="min-h-screen w-full relative z-10">{children}</main>
       </ToastProvider>
     );
@@ -417,6 +421,11 @@ export const AppLayout = ({
             posting is down. Renders nothing unless this creator actually has a
             dead connection. */}
         <ReconnectAccountsBanner />
+        {/* The TikTok Business migration announcement. Its own row and its own
+            permanent dismissal — see TikTokBusinessReconnectBanner.tsx.
+            Renders nothing unless this creator actually has a TikTok account
+            still on the old connection. */}
+        <TikTokBusinessReconnectBanner />
         {/* Global notification bell — see GlobalNotificationBell.tsx for the
             visibility gate (org showNotificationBell preference). */}
         <GlobalNotificationBell />

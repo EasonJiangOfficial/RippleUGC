@@ -6,6 +6,7 @@ import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { Card } from "@/components/shadcn/card";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
+import { DashboardTikTokBusinessNotice } from "@/components/accounts/TikTokBusinessReconnectNotice";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Confetti } from "@/components/ui/Confetti";
@@ -719,6 +720,10 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-5">
+      {/* Renders nothing unless this creator actually has a TikTok account
+          still on the old connection (owner: "Tell people to reconnect their
+          TikTok if they have one on the dashboard"). */}
+      <DashboardTikTokBusinessNotice />
       {/* Greeting + Actions */}
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div className="min-w-0">

@@ -1,6 +1,17 @@
 import type { MediaCover } from "./types";
 
-type PfmPlatform = "instagram" | "tiktok" | "youtube" | "facebook";
+// `tiktok_business` is PFM's SECOND TikTok connection type, not a second
+// platform — see lib/providers/pfm-tiktok-business.ts. Its posting payload is
+// identical: PFM's PostConfigurationsDto points BOTH the `tiktok` key and the
+// `tiktok_business` key at the same TiktokConfigurationDto (verified against
+// api.postforme.dev/docs, 2026-09-01), so there is one config builder below,
+// only the KEY differs.
+type PfmPlatform =
+  | "instagram"
+  | "tiktok"
+  | "tiktok_business"
+  | "youtube"
+  | "facebook";
 
 /**
  * The ONE place a PFM `media[]` item is built, for both the single and the
@@ -92,6 +103,7 @@ function platformSlug(platform: PlatformInput): PfmPlatform {
   if (
     normalized === "instagram" ||
     normalized === "tiktok" ||
+    normalized === "tiktok_business" ||
     normalized === "youtube" ||
     normalized === "facebook"
   ) {
@@ -122,7 +134,7 @@ function platformConfiguration(
     };
   }
 
-  if (platform === "tiktok") {
+  if (platform === "tiktok" || platform === "tiktok_business") {
     if (!options.tiktok) {
       throw new Error("TikTok batch publish requires options.tiktok");
     }

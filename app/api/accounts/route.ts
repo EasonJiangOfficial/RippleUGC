@@ -10,6 +10,7 @@ import { prisma } from "@/lib/prisma";
 import { differenceInDays, isBefore } from "date-fns";
 import { isAccountTokenExpired } from "@/lib/accounts/token-expired";
 import { groupLiveAccountCards } from "@/lib/accounts/collapse-live-cards";
+import { needsTikTokBusinessReconnect } from "@/lib/providers/pfm-tiktok-business";
 
 export async function GET(req: NextRequest) {
   const { userId: sessionUserId, error } = await requireSession();
@@ -48,6 +49,10 @@ export async function GET(req: NextRequest) {
       // underlying tokens, so OUR tokenExpiresAt is meaningless for those
       // rows) and use needsReauthAt instead (health-sweep #40).
       provider: true,
+      // Which PFM connection type this account holds. Drives the
+      // needsTikTokBusinessReconnect flag below — see
+      // lib/providers/pfm-tiktok-business.ts.
+      providerPlatformSlug: true,
       tokenExpiresAt: true,
       // Health-sweep #40: PFM's transparent refresh covers routine token
       // refresh but NOT a dead refresh token / revoked permission /
@@ -124,6 +129,13 @@ export async function GET(req: NextRequest) {
         // expire every 24h, so we give a 24h grace window past expiry (one
         // refresh cycle).
         tokenExpired: isAccountTokenExpired({ ...a, needsReauthAt }),
+        // TRUE only for a TikTok account still on Post for Me's legacy
+        // `tiktok` connection. This is NOT a health signal: the credential is
+        // fine and nothing about the row is wrong — the shared TikTok app it
+        // sits behind has hit its cap, so the account has to be connected
+        // again on the Business rail. Never set for Instagram/YouTube/Facebook,
+        // never for a direct (TIKTOK_DIRECT) row, never once already migrated.
+        needsTikTokBusinessReconnect: needsTikTokBusinessReconnect(a),
         tokenExpiresInDays:
           a.provider === "POST_FOR_ME"
             ? null

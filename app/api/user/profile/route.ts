@@ -59,6 +59,7 @@ const updateSchema = z
     postingPausedBannerDismissed: z.boolean().optional(),
     reconnectBannerDismissed: z.boolean().optional(),
     platformDegradedBannerDismissed: z.boolean().optional(),
+    tiktokBusinessBannerDismissed: z.boolean().optional(),
   })
   .refine(
     (v) =>
@@ -77,7 +78,8 @@ const updateSchema = z
       v.joinDiscordDismissed !== undefined ||
       v.postingPausedBannerDismissed !== undefined ||
       v.reconnectBannerDismissed !== undefined ||
-      v.platformDegradedBannerDismissed !== undefined,
+      v.platformDegradedBannerDismissed !== undefined ||
+      v.tiktokBusinessBannerDismissed !== undefined,
     { message: "No fields to update" },
   );
 
@@ -120,6 +122,7 @@ export async function PATCH(req: NextRequest) {
     postingPausedBannerDismissed?: boolean;
     reconnectBannerDismissed?: boolean;
     platformDegradedBannerDismissed?: boolean;
+    tiktokBusinessBannerDismissed?: boolean;
   } = {};
   if (parsed.data.name !== undefined) data.name = parsed.data.name;
   // Persist the creator About with real blank→null normalization (never "").
@@ -154,6 +157,9 @@ export async function PATCH(req: NextRequest) {
   if (parsed.data.platformDegradedBannerDismissed !== undefined)
     data.platformDegradedBannerDismissed =
       parsed.data.platformDegradedBannerDismissed;
+  if (parsed.data.tiktokBusinessBannerDismissed !== undefined)
+    data.tiktokBusinessBannerDismissed =
+      parsed.data.tiktokBusinessBannerDismissed;
 
   const user = await prisma.user.update({
     where: { id: userId! },
@@ -178,6 +184,7 @@ export async function PATCH(req: NextRequest) {
       postingPausedBannerDismissed: true,
       reconnectBannerDismissed: true,
       platformDegradedBannerDismissed: true,
+      tiktokBusinessBannerDismissed: true,
     },
   });
 
@@ -225,6 +232,7 @@ export async function GET() {
       postingPausedBannerDismissed: true,
       reconnectBannerDismissed: true,
       platformDegradedBannerDismissed: true,
+      tiktokBusinessBannerDismissed: true,
       _count: {
         select: {
           connectedAccounts: true,
