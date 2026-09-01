@@ -70,11 +70,13 @@ export const TRIAL_FREE_POSTS = 5;
  * lib/connected-account/trial-restore.ts) and what {@link isTrialOver} compares
  * against.
  *
- * ⚠️ IT LIVES HERE, NOT IN `lib/stripe.ts`, SINCE 2026-08-31. It was defined
+ * ⚠️ DEFINED IN `lib/trial-duration.ts` AND RE-EXPORTED HERE. It used to sit
  * beside the Stripe client, and `lib/stripe.ts` constructs the Stripe SDK — so
  * any CLIENT component that wanted to render "3 days left" had to pull the
- * whole SDK into the browser bundle to learn the number 7. `lib/stripe.ts`
- * re-exports it, so every existing importer is unchanged.
+ * whole SDK into the browser bundle to learn the number 7. Moving it into THIS
+ * module then created an import cycle on lib/stripe.ts, so it lives in a leaf
+ * that imports nothing; read that file for the full reason. `lib/stripe.ts`
+ * re-exports it too, so every existing importer is unchanged.
  *
  * ⚠️ AND IT IS A DEADLINE AGAIN. Owner, 2026-08-31, overriding his own
  * 2026-08-15 ruling: *"When I said there was no clock, I didn't think about
@@ -82,7 +84,7 @@ export const TRIAL_FREE_POSTS = 5;
  * thing again"*. Between those two dates this value was inert — a marker's
  * arbitrary offset. Changing it now changes when trials end.
  */
-export const TRIAL_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
+export { TRIAL_DURATION_MS } from "@/lib/trial-duration";
 
 /**
  * The `ScheduledPost.status` values that mean "this video GENUINELY WENT OUT".
