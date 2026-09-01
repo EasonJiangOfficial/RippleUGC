@@ -195,6 +195,10 @@ describe("no editor — the whole surface is gone", () => {
     await waitFor(() => {
       expect(screen.queryByTestId("send-clips-to-editor")).toBeNull();
     });
+    // 2026-08-31: this testid now marks a VISUALLY HIDDEN node (the owner had
+    // the grey sentence removed from the layout; `aria-describedby` keeps it
+    // for screen readers). So `null` here still means what it always meant —
+    // the whole surface is absent, not merely unstyled.
     expect(screen.queryByTestId("send-clips-refusal-reason")).toBeNull();
     expect(screen.queryByTestId("send-clips-editor-picker")).toBeNull();
     expect(screen.queryByText(SEND_CLIPS_NO_EDITOR_REASON)).toBeNull();

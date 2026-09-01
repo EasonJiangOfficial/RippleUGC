@@ -22,8 +22,16 @@ export function sendClipsToEditorLabel(
  * Why the hand-off control is not usable right now, in the creator's words.
  *
  * `null` means "no refusal — the control is live". Every other value is a
- * sentence the creator can ACT on, rendered as visible text next to the
- * disabled control, not only as a `title` tooltip.
+ * sentence the creator can ACT on.
+ *
+ * ⚠️ WHERE IT IS RENDERED CHANGED ON 2026-08-31, THE VALUES DID NOT. The
+ * owner asked for the grey sentence under the send button to go, so
+ * `SendClipsToEditorButton` now renders it VISUALLY HIDDEN (`sr-only`) and
+ * points the button at it with `aria-describedby`, plus `title` for the
+ * pointer. Screen readers and touch still get the explanation; the layout
+ * does not. ⛔ This function must NEVER be made to return `null` to achieve
+ * that — the button's `disabled` is `reason !== null`, so a null reason
+ * enables a send the server refuses. Change the rendering, never the value.
  *
  * ⚠️ THE no-editor BRANCH IS NOW UNREACHABLE FROM THE UI (2026-08-21). Every
  * caller returns `null` before reaching here when there is no assigned editor
