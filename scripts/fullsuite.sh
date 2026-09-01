@@ -59,6 +59,21 @@ fullsuite_lock_acquire() {
       echo "$$ $(date -u +%FT%TZ) ${FULLSUITE_LOCK_OWNER:-unknown}" > "$FULLSUITE_LOCK.owner" 2>/dev/null
       return 0
     fi
+    # ⚠️ A PLAIN FILE HERE IS NEVER A VALID LOCK, AND IT WEDGES EVERY TAKER
+    # FOREVER. The protocol is mkdir/rmdir, so only a DIRECTORY can be held:
+    # `mkdir` can never succeed against a regular file, and no release path
+    # (`rmdir`) ever removes one. So the wait always runs to its full ceiling
+    # and then the caller runs unlocked, which is the opposite of the point.
+    # This happens when a taker hand-rolls the lock with `touch` instead of
+    # `mkdir` — HANDOFF.md tells agents to take it by hand, and one used the
+    # wrong primitive on 2026-09-01, blocking several agents for 1500s each.
+    # Self-heal instead of waiting out a lock that nobody holds. Only skip the
+    # wait if the file is genuinely gone, so a failed `rm` still backs off.
+    if [ -e "$FULLSUITE_LOCK" ] && [ ! -d "$FULLSUITE_LOCK" ]; then
+      if rm -f "$FULLSUITE_LOCK" 2>/dev/null && [ ! -e "$FULLSUITE_LOCK" ]; then
+        continue
+      fi
+    fi
     [ "$waited" -ge "$max_wait" ] && { FULLSUITE_LOCK_WAITED=$waited; return 1; }
     sleep 5
     waited=$((waited + 5))
