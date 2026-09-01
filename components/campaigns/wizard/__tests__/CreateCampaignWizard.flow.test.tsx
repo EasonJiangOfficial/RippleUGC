@@ -207,7 +207,8 @@ function installFetch(
             available: true,
             eligible: true,
             boosted: false,
-            blockedReason: partnerCallAttested ? null : "PARTNER_CALL_REQUIRED",
+            // ⛳ 2026-08-31: an outstanding call is REPORTED, never blocking.
+            blockedReason: null,
             partnerCallRequired: !partnerCallAttested,
             partnerCallBookingUrl: "https://calendar.app.google/qxYquvptmbEYugkJA",
           }),
@@ -592,16 +593,10 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
   // is the only state a creator can ever be in, since only a partner marks it.
   // The BOOST is what waits, not the deal.
   it("a boosted deal is created end to end with the call UNMARKED", async () => {
-    installFetch("PRO", async () =>
-      ({
-        ok: false,
-        status: 403,
-        json: async () => ({
-          error: "Book a partner call first",
-          reason: "PARTNER_CALL_REQUIRED",
-        }),
-      }) as Response,
-    );
+    // ⛳ 2026-08-31: the boost no longer 403s on an unmarked call — it just
+    // boosts. The property this case guards ("creatable end to end with the
+    // call unmarked") is unchanged; only the server's answer changed.
+    installFetch("PRO");
     const user = userEvent.setup();
     render(<CreateCampaignWizardPage />);
 
@@ -614,14 +609,11 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
 
     await user.click(screen.getByRole("button", { name: /go to UGC deal/i }));
 
-    // ⚠️ RE-EXPRESSED 2026-08-27. This used to click a "Finish without
-    // boosting" button that the PARTNER_CALL_REQUIRED refusal put on screen,
-    // and the property it proved was "the deal is creatable end to end with
-    // the call unmarked". That property SURVIVES and is now stronger: the
-    // wizard needs no downgrade click at all, because a pending boost is not
-    // a failure (owner: *"the finish wihtout boosting shouldnt show up"*,
-    // *"it should continue as boosted"*). So the assertion is that no such
-    // button is ever offered, and the creator lands on the deal anyway.
+    // ⚠️ RE-EXPRESSED TWICE. 2026-08-27 dropped the "Finish without boosting"
+    // click that the PARTNER_CALL_REQUIRED refusal used to put on screen;
+    // 2026-08-31 removed the refusal itself. Either way the property is the
+    // same and is now trivially true: the wizard offers no downgrade, because
+    // the boost simply succeeds.
     await waitFor(() => expect(pushSpy).toHaveBeenCalledWith("/campaigns/new1"));
     expect(
       screen.queryByRole("button", { name: /finish without boosting/i }),
@@ -633,25 +625,15 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
     ).not.toHaveLength(0);
   });
 
-  it("a PARTNER_CALL_REQUIRED finish shows NO error and continues as boosted", async () => {
-    // ⚠️ RE-EXPRESSED 2026-08-27. It previously asserted that the refusal was
-    // rendered as the partner-call SENTENCE rather than as a generic
-    // "Couldn't boost" — i.e. that the red box said the right thing. Owner,
-    // verbatim: *"the red text shouldnt show up at all"*. The property that
-    // mattered (a pending boost must never read as a generic boost failure)
-    // survives and hardens: there is now no error text of ANY kind, and the
-    // wizard navigates instead of stalling. The BOOST was still attempted, so
-    // the server has recorded `Campaign.boostRequestedAt`.
-    installFetch("PRO", async () =>
-      ({
-        ok: false,
-        status: 403,
-        json: async () => ({
-          error: "Book a partner call first",
-          reason: "PARTNER_CALL_REQUIRED",
-        }),
-      }) as Response,
-    );
+  it("finishing as boosted shows NO error and lands on a genuinely boosted deal", async () => {
+    // ⚠️ RE-EXPRESSED TWICE. 2026-08-27 asserted that a PARTNER_CALL_REQUIRED
+    // refusal rendered no red text and continued "as boosted" — which meant
+    // pending, and only pending, because nothing had been charged. Owner,
+    // 2026-08-31: *"that shoudlnt be a thing"*. The property survives at full
+    // strength for the first time: no error text of any kind, the wizard
+    // navigates, and the deal the creator lands on is ACTUALLY boosted because
+    // the POST succeeded and charged.
+    installFetch("PRO");
     const user = userEvent.setup();
     render(<CreateCampaignWizardPage />);
     await walkToReview(user, "boosted");

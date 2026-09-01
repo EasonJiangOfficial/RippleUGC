@@ -1,22 +1,31 @@
 /**
- * MARKING THE PARTNER CALL IS WHAT ACTIVATES A PENDING BOOST (owner
- * 2026-08-27).
+ * ⛔⛔ MARKING THE PARTNER CALL MUST NEVER CHARGE ANYBODY — 2026-08-31.
  *
- * ═══ THE GAP THIS CLOSES ═══════════════════════════════════════════════════
- * These two halves never met. `POST /api/admin/partner-calls` set
- * `Campaign.partnerCallBookedAt` and charged nothing; `boostCampaign` refused
- * every boost until that column was set. A creator who chose Boosted, had the
- * call, and had their handles attached by the partner was left on a deal that
- * was still `fulfilment: NORMAL` — a partner-run rail the owner pays for and
- * never billed.
+ * ═══ THIS FILE IS `marking-activates-boost.test.ts`, INVERTED ══════════════
+ * It asserted the exact opposite until today, and is renamed rather than
+ * deleted so the reversal reads as a diff.
  *
- * Properties pinned here:
- *   1. Marking `booked: true` routes into `activatePendingBoost`, which is a
- *      thin call into the ONE charge path — never a second copy of it.
- *   2. UN-marking (`booked: false`) never charges anybody.
- *   3. A refused activation is RETURNED to the partner, not swallowed: the tick
- *      landed but the deal is not on the paid rail, and a silent green row
- *      would say the opposite.
+ * WAS (2026-08-27): marking `booked: true` routed into `activatePendingBoost`,
+ * which charged the boost `boostCampaign` had refused. That existed only
+ * because a boost could be PENDING.
+ *
+ * NOW (owner, verbatim): *"what is pending boost"*, *"that shoudlnt be a
+ * thing"*, *"boosted status doesnt depend on social media account connection
+ * if thats the issue"*, *"and it doesnt depend on jumping on a call"*.
+ * Boosting charges the moment the creator presses Boost, so a marked call has
+ * nothing left to activate. `activatePendingBoost` is deleted.
+ *
+ * ⛳ THE PARTNER CALL IS NOT DELETED, IT IS RE-POINTED (owner, same day):
+ * *"yeah require a booked meeting to get social media accounts set up for
+ * boosted campaigns but dont make it make the boosted account pending"*. This
+ * route still records `Campaign.partnerCallBookedAt`, which is what lets a
+ * partner attach accounts on a BOOSTED deal
+ * (`isAdminControlledConnect`). Marking is bookkeeping now, never billing.
+ *
+ * ⛔ THE PROPERTY THIS FILE EXISTS FOR: an admin ticking a box CANNOT move
+ * money. Production still holds `boostRequestedAt` rows from the old flow
+ * whose creators never completed a purchase; charging them from this route
+ * would take real money for something never confirmed.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -37,9 +46,10 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
-const activate = vi.hoisted(() => vi.fn());
+// ⛔ THE MODULE IS MOCKED WHOLE, AND `activatePendingBoost` IS NOT IN IT.
+// If the route ever imports a charge path again, this mock is what makes it
+// fail loudly rather than silently debiting a creator in a test.
 vi.mock("@/lib/plan/boosted-campaign-billing", () => ({
-  activatePendingBoost: (...a: unknown[]) => activate(...a),
   isBoostedBillingUnavailable: () => false,
 }));
 
@@ -53,73 +63,60 @@ beforeEach(() => {
   requireAdminMock.mockResolvedValue({ userId: "admin_1", error: null });
   updateMany.mockResolvedValue({ count: 1 });
   campaignCount.mockResolvedValue(1);
-  activate.mockResolvedValue({ status: "ACTIVATED", chargedCredits: 0, withinInclusion: true });
 });
 
-describe("marking the call closes the loop", () => {
-  it("booked: true activates the pending boost through the existing charge path", async () => {
+describe("marking the call records the booking and nothing else", () => {
+  it("booked: true records the mark and charges nothing", async () => {
+    // ⛳ THIS ASSERTED `activate` WAS CALLED AND THE BODY SAID "ACTIVATED".
     const res = await post({ campaignId: "c1", booked: true });
 
     expect(res.status).toBe(200);
-    expect(activate).toHaveBeenCalledWith({ campaignId: "c1" });
     await expect(res.json()).resolves.toMatchObject({
       ok: true,
       booked: true,
-      boostActivation: { status: "ACTIVATED" },
+      boostActivation: { status: "NOT_PENDING" },
     });
+    // The ONE write is the marker itself.
+    expect(updateMany).toHaveBeenCalledTimes(1);
+    expect(
+      (updateMany.mock.calls[0]![0] as { data: Record<string, unknown> }).data,
+    ).toHaveProperty("partnerCallBookedAt");
   });
 
-  it("⛔ un-marking never charges anybody", async () => {
+  it("⛔ un-marking never charges anybody either", async () => {
     const res = await post({ campaignId: "c1", booked: false });
 
     expect(res.status).toBe(200);
-    expect(activate).not.toHaveBeenCalled();
     await expect(res.json()).resolves.toMatchObject({
       boostActivation: { status: "NOT_PENDING" },
     });
   });
 
-  it("a refused activation is reported to the partner, not swallowed", async () => {
-    activate.mockResolvedValue({
-      status: "FAILED",
-      reason: "INSUFFICIENT_CREDITS",
-      message: "You need 50 credits to boost this UGC Deal.",
-    });
+  it("⛔ a stranded pending row is NOT boosted by marking its call", async () => {
+    // The real leftover case: a creator who chose Boosted on 2026-08-27, was
+    // refused, and was never charged. A partner marking their call must leave
+    // the deal exactly as NORMAL as it was. Proven structurally — the route
+    // issues ONE update, and it touches only the booking marker.
+    await post({ campaignId: "voice-cursor", booked: true });
 
-    const res = await post({ campaignId: "c1", booked: true });
-
-    // The MARK still landed — that statement is true and independent of money.
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { ok: boolean; boostActivation: { status: string } };
-    expect(body.ok).toBe(true);
-    expect(body.boostActivation).toMatchObject({
-      status: "FAILED",
-      reason: "INSUFFICIENT_CREDITS",
-    });
+    expect(updateMany).toHaveBeenCalledTimes(1);
+    const data = (updateMany.mock.calls[0]![0] as { data: Record<string, unknown> }).data;
+    expect(Object.keys(data)).toEqual(["partnerCallBookedAt"]);
+    expect(data).not.toHaveProperty("fulfilment");
+    expect(data).not.toHaveProperty("boostedAt");
   });
 
-  it("a throwing activation degrades to a reported FAILED, never a 500", async () => {
-    activate.mockRejectedValue(new Error("boom"));
-
-    const res = await post({ campaignId: "c1", booked: true });
-
-    expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toMatchObject({
-      ok: true,
-      boostActivation: { status: "FAILED" },
-    });
-  });
-
-  it("a JOINED UGC Deal can have its call marked, so its pending boost can activate", async () => {
+  it("a JOINED UGC Deal can have its call marked, so its accounts can be attached", async () => {
     // ⛳ THE DEAD END THIS CLOSES. Both queries here filtered
     // `masterCampaignId: null`, so a joined brand/community replica could never
     // have its partner call marked.
     //
     // That was harmless while joined deals could not be boosted at all. They
     // became boostable on 2026-08-26 (owner: *"you should be able to choose
-    // normal vs boosted how else would it become boosted"*), and on 2026-08-27
-    // marking the call became what ACTIVATES a pending boost — at which point
-    // the filter stranded them: pick Boosted, sit pending forever, no way out.
+    // normal vs boosted how else would it become boosted"*), at which point
+    // the filter stranded them: a joined deal could be boosted, and boosted
+    // deals need a partner to attach their accounts, and this is the route
+    // that records that call happening.
     //
     // The GET queue never filtered on it, so the tab LISTED a joined deal and
     // then refused to mark it. Asserting the WHERE directly, because a passing

@@ -377,9 +377,10 @@ export function BoostCampaignPanel({
             Next: book your account setup call
           </p>
           <p className="text-body-sm text-themed-muted">
-            This UGC Deal is boosted and live. A Ripple partner logs into your
-            social accounts and connects them on that call — it is the one step
-            that cannot be done self-serve on a boosted deal.
+            This UGC Deal is boosted and live. One step left: a Ripple partner
+            logs into your social accounts and connects them on that call. It is
+            the one part of setup that cannot be done self-serve on a boosted
+            deal.
           </p>
           <div className="flex flex-wrap items-center gap-2">
             {preview.partnerCallBookingUrl && (

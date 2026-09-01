@@ -163,7 +163,11 @@ interface Campaign {
    * Forwarded to both child surfaces below; read only through
    * `isPartnerRailCampaign`.
    */
-  boostRequestedAt?: string | null;
+  // ⛔ `boostRequestedAt` WAS DECLARED HERE AND WAS REMOVED 2026-08-31.
+  // Nothing displays a pending boost any more (owner: *"what is pending
+  // boost ... that shoudlnt be a thing"*); `isPartnerRailCampaign` reads
+  // `fulfilment` alone. Re-declaring it here is how the false "Boosted"
+  // badge comes back. Guarded by __tests__/boosted-label-reads-fulfilment.test.ts.
 }
 
 /**
@@ -883,7 +887,6 @@ function AutoPosterPageInner() {
                 // boosted mark covers a deal whose partner call has not landed
                 // yet. Display only — the premium-rail flag still reads
                 // `fulfilment`.
-                boostRequestedAt: c.boostRequestedAt ?? null,
                 // `?? []` — the same guard the slide-out branch below has
                 // always had. `/api/campaigns` includes the relation today, so
                 // this is belt-and-braces; the two branches reading the SAME
@@ -1020,7 +1023,6 @@ function AutoPosterPageInner() {
               // the field was always `undefined` there and the converted
               // predicate collapsed straight back to the old raw check. That is
               // the silent-no-op class the sweep is meant to close.
-              boostRequestedAt: c.boostRequestedAt ?? null,
             }))}
             prefillDate={slideoutDate}
             existingPostId={slideoutPostId}

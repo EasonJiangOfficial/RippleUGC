@@ -146,3 +146,40 @@ describe("the source-level separation", () => {
     expect(call).toBeGreaterThan(-1);
   });
 });
+
+/**
+ * ⛳ BOOSTING MUST NOT EJECT A CREATOR FROM THE DEAL THEY JUST PAID FOR.
+ *
+ * Owner, 2026-08-31: boosting no longer waits on a partner call (*"boosted
+ * status ... doesnt depend on jumping on a call"*), so a fully onboarded
+ * creator who presses Boost re-arms the `partner-call` step and, before this
+ * exemption, was redirected straight out of their own UGC Deal into
+ * onboarding. See `isUgcDealDetailPathname`.
+ */
+describe("a UGC Deal page is never bounced", () => {
+  const outstanding = {
+    nextStep: {
+      id: "partner-call" as const,
+      title: "Book your partner call",
+      description: "",
+      href: "/settings?tab=account",
+      completed: false,
+      skipped: false,
+    },
+  };
+
+  it("leaves the creator on their deal", () => {
+    expect(creatorOnboardingBounce("/campaigns/cmtbwredi0031s5s4n01orle6", outstanding)).toBeNull();
+  });
+
+  it("still bounces every other page, including the deals list", () => {
+    // ⛔ THE EXEMPTION IS ONE PAGE WIDE ON PURPOSE. Everything else keeps its
+    // gate; only the deal a creator is standing on is spared, because that is
+    // where the booking prompt lives. (`/campaigns` itself was already exempt
+    // for its own, older reason — see CREATOR_ONBOARDING_BOUNCE_EXEMPT.)
+    expect(creatorOnboardingBounce("/campaigns/abc/settings", outstanding)).toBe(
+      CREATOR_ROADMAP_PATH,
+    );
+    expect(creatorOnboardingBounce("/dashboard", outstanding)).toBe(CREATOR_ROADMAP_PATH);
+  });
+});

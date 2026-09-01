@@ -61,9 +61,10 @@ const EXTRA_BOOSTED_ACCOUNTS = [
 function slideoutCampaign(boosted: boolean, state = "") {
   const c = boosted ? BOOSTED : NORMAL;
   const multi = boosted && state.includes("multi");
-  // PENDING: `isPartnerRailCampaign` is true (boost requested) but the server
-  // stamps the premium rail from `fulfilment === BOOSTED`, so nothing is
-  // charged yet. That is the state the owner screenshotted.
+  // ⛳ THE "pending" HARNESS STATE IS RETIRED (2026-08-31). It rendered a
+  // NORMAL deal that claimed to be Boosted — the defect, not a state. It now
+  // renders a plain NORMAL deal so any stored screenshot re-baselines honestly
+  // rather than the flag silently doing nothing.
   const pending = boosted && state.includes("pending");
   return {
     id: c.id,
@@ -77,7 +78,6 @@ function slideoutCampaign(boosted: boolean, state = "") {
     brand: null,
     requiredPlatforms: [],
     fulfilment: pending ? "NORMAL" : c.fulfilment,
-    ...(pending ? { boostRequestedAt: "2026-08-24T00:00:00.000Z" } : {}),
   };
 }
 

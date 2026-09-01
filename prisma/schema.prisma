@@ -4341,6 +4341,20 @@ model DriveWatchFolder {
   /// choice beats a folder default.
   premiumRail       Boolean?
 
+  /// ⛳ THE DAILY HOURS THIS FOLDER MAY POST IN (owner, 2026-08-31: *"and also
+  /// the hour time frames every day"*).
+  ///
+  /// Two wall-clock HOURS (0-23, both ends inclusive), interpreted in this
+  /// folder's `timezone` — the SAME zone `customTimes` and `scheduleStartTime`
+  /// already use, so the window and the times displayed beside it can never
+  /// mean two different clocks. See lib/drive/post-window.ts.
+  ///
+  /// NULL on both = the historic 09:00-21:00 behaviour, which was two literals
+  /// in `buildEvenSpreadCustomTimes` used once as a SEED and never enforced.
+  /// So every existing folder keeps scheduling exactly what it schedules today.
+  postWindowStartHour Int?
+  postWindowEndHour   Int?
+
   // ─── Per-platform posting defaults ──────────────────────────────────────
   // YouTube: required by the publish worker's COPPA guard. Stored once per
   // watch folder so every auto-imported video gets valid PostTarget settings

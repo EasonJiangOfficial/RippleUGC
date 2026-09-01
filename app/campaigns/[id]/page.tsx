@@ -287,7 +287,11 @@ interface Campaign {
    * never re-derived, and NEVER treated as "billed": `BOOSTED_CAMPAIGN_WHERE`
    * does not see it.
    */
-  boostRequestedAt?: string | null;
+  // ⛔ `boostRequestedAt` WAS DECLARED HERE AND WAS REMOVED 2026-08-31.
+  // Nothing displays a pending boost any more (owner: *"what is pending
+  // boost ... that shoudlnt be a thing"*); `isPartnerRailCampaign` reads
+  // `fulfilment` alone. Re-declaring it here is how the false "Boosted"
+  // badge comes back. Guarded by __tests__/boosted-label-reads-fulfilment.test.ts.
   paymentPerVideo: number | null;
   basePayMinViews: number;
   viewBonuses: ViewBonusTier[] | null;

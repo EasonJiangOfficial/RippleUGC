@@ -196,7 +196,11 @@ interface CampaignOption {
    * own. Read through `isPartnerRailCampaign`, never re-spelled locally; this
    * is the fourth surface to have needed it.
    */
-  boostRequestedAt?: string | null;
+  // ⛔ `boostRequestedAt` WAS DECLARED HERE AND WAS REMOVED 2026-08-31.
+  // Nothing displays a pending boost any more (owner: *"what is pending
+  // boost ... that shoudlnt be a thing"*); `isPartnerRailCampaign` reads
+  // `fulfilment` alone. Re-declaring it here is how the false "Boosted"
+  // badge comes back. Guarded by __tests__/boosted-label-reads-fulfilment.test.ts.
 }
 
 /**
@@ -704,9 +708,9 @@ export function PlannerSlideout({
    * `false` and NO mark — which is right. Claiming "Normal" on a campaign we
    * cannot read would be worse than saying nothing.
    */
-  // Pending counts: the deal IS on the partner rail from the moment it is
-  // picked, it is simply not charged yet. `isPartnerRailCampaign` is the one
-  // definition of that; see `CampaignOption.boostRequestedAt`.
+  // `isPartnerRailCampaign` is the ONE definition of "on the partner rail",
+  // and since 2026-08-31 it is `fulfilment === "BOOSTED"` and nothing else
+  // (owner: *"what is pending boost ... that shoudlnt be a thing"*).
   const campaignBoosted = activeCampaign
     ? isPartnerRailCampaign(activeCampaign)
     : false;

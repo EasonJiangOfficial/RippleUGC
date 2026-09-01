@@ -256,12 +256,17 @@ describe("CampaignDetailPage — connect-accounts grid layout", () => {
   });
 
   /**
-   * ⛳ THE PENDING BOOST GETS THE SAME RAIL. A deal the creator chose Boosted
-   * on is still `fulfilment: NORMAL` until a partner marks the call and the
-   * charge lands — offering it the self-serve Connect grid in the meantime is
-   * the exact "the deal silently is not boosted" defect this change closes.
+   * ⛳⛳ INVERTED 2026-08-31. This asserted that a NORMAL deal with
+   * `boostRequestedAt` set got the PARTNER-RAIL cards instead of the connect
+   * grid. Owner: *"what is pending boost"*, *"that shoudlnt be a thing"*.
+   *
+   * ⛔ AND THE INVERSION IS THE SAFE DIRECTION, not merely the consistent one.
+   * A NORMAL deal that was shown partner cards had its self-serve Connect grid
+   * taken away over a stale column: nothing had been charged, no partner was
+   * assigned, so the creator could neither connect their own accounts nor have
+   * anyone connect them. The grid follows `fulfilment`.
    */
-  it("a boost-REQUESTED deal gets the partner-rail cards, not the connect grid", async () => {
+  it("a stale boostRequestedAt still gets the self-serve connect grid", async () => {
     mockFetchWithCampaign(
       campaignFixture({
         fulfilment: "NORMAL",
@@ -270,7 +275,9 @@ describe("CampaignDetailPage — connect-accounts grid layout", () => {
     );
     await renderPage();
 
-    expect(await screen.findByTestId("boosted-accounts-cards")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /^Connect$/ })).toBeNull();
+    // One Connect button per platform, which is the grid this deal must keep.
+    expect((await screen.findAllByRole("button", { name: /^Connect$/ })).length)
+      .toBeGreaterThan(0);
+    expect(screen.queryByTestId("boosted-accounts-cards")).toBeNull();
   });
 });

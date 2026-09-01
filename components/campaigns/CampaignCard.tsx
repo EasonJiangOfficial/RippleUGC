@@ -78,14 +78,11 @@ export interface Campaign {
    * right, rather than crashing or claiming "Normal".
    */
   fulfilment?: "NORMAL" | "BOOSTED" | null;
-  /**
-   * Picked as Boosted, awaiting the partner call: `fulfilment` is still NORMAL
-   * and nothing has been charged. Read through `isPartnerRailCampaign`, never
-   * compared here — owner, 2026-08-27: *"this is a boosted campaign yet it says
-   * normal posting"*. `/api/campaigns` uses `include:`, so this scalar is on
-   * the wire already; optional for the same reason `fulfilment` is.
-   */
-  boostRequestedAt?: string | null;
+  // ⛔ `boostRequestedAt` WAS DECLARED HERE AND WAS REMOVED 2026-08-31.
+  // Nothing displays a pending boost any more (owner: *"what is pending
+  // boost ... that shoudlnt be a thing"*); `isPartnerRailCampaign` reads
+  // `fulfilment` alone. Re-declaring it here is how the false "Boosted"
+  // badge comes back. Guarded by __tests__/boosted-label-reads-fulfilment.test.ts.
   connectedAccounts: ConnectedAccount[];
   _count: {
     scheduledPosts: number;
@@ -202,12 +199,11 @@ export function CampaignCard({
                   visual languages for one concept, which is how
                   "differentiated" quietly stops being true. There is one mark
                   now: components/posts/BoostedMark.tsx. Do not re-fork it.
-                  ⛳ AND THROUGH `isPartnerRailCampaign`, NEVER `fulfilment`
-                  RAW (owner, 2026-08-27: *"this is a boosted campaign yet it
-                  says normal posting"*). A deal picked as Boosted is PENDING
-                  until the partner call is marked — `boostRequestedAt` set,
-                  `fulfilment` still NORMAL — and it is on the partner rail
-                  from the moment it is picked. Purely presentational: nothing
+                  ⛳ AND THROUGH `isPartnerRailCampaign`, which since
+                  2026-08-31 IS `fulfilment === "BOOSTED"` and nothing else
+                  (owner: *"what is pending boost ... that shoudlnt be a
+                  thing"*). It is read rather than re-spelled so this card and
+                  the deal page cannot drift. Purely presentational: nothing
                   here is billed or counted. */}
               {isPartnerRailCampaign(campaign) && (
                 <BoostedMark className="shrink-0" />

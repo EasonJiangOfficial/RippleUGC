@@ -1462,5 +1462,38 @@ export function creatorOnboardingBounce(
   const nextStepPathname = (roadmap.nextStep?.href ?? "").split(/[?#]/)[0];
   if (pathname === nextStepPathname) return null;
   if (CREATOR_ONBOARDING_BOUNCE_EXEMPT.includes(pathname)) return null;
+  if (isUgcDealDetailPathname(pathname)) return null;
   return CREATOR_ROADMAP_PATH;
+}
+
+/**
+ * ⛳ A CREATOR IS NEVER BOUNCED OFF ONE OF THEIR OWN UGC DEALS — added
+ * 2026-08-31, and it exists because of that day's boosting ruling.
+ *
+ * ⚠️ THE DEAD END THIS CLOSES, WHICH WAS UNREACHABLE UNTIL THAT DAY. Boosting
+ * used to REQUIRE a booked partner call, so `fulfilment: BOOSTED` implied
+ * `partnerCallBookedAt` and the `partner-call` step was satisfied the moment it
+ * became applicable. The owner reversed that (*"boosted status ... doesnt
+ * depend on jumping on a call"*): pressing Boost now charges and flips
+ * `fulfilment` immediately, so BOOSTED-with-no-call is an ordinary state.
+ *
+ * The consequence, seen on the dev server: a FULLY ONBOARDED creator pressed
+ * Boost and was thrown out of the deal they had just paid for, back into
+ * onboarding — because `partner-call` re-armed and re-opened `nextStep`. That
+ * is precisely the "your purchase is stuck" reading the ruling set out to
+ * delete, delivered by a redirect instead of a badge.
+ *
+ * ⛔ IT DOES NOT WEAKEN THE ACCOUNT GATE, AND MUST NOT BE WIDENED UNTIL IT
+ * DOES. The call still gates ACCOUNT SETUP, in the two places that decide it:
+ * `NAV_RULES[ACCOUNTS_SURFACE_PATH]` still names "partner-call", and
+ * `isAdminControlledConnect` (lib/connected-account/admin-connect-policy.ts)
+ * still refuses the creator's own OAuth bind on a BOOSTED deal. This changes
+ * ONE thing: the creator can stay on the deal page and read the booking prompt
+ * that tells them what happens next. Exempting the ACCOUNTS surface here would
+ * hand them the connect grid instead, which is the defect, not the fix.
+ */
+export function isUgcDealDetailPathname(pathname: string): boolean {
+  // `/campaigns/<id>` only — not `/campaigns`, and not a deeper sub-route.
+  const rest = pathname.startsWith("/campaigns/") ? pathname.slice("/campaigns/".length) : null;
+  return rest !== null && rest.length > 0 && !rest.includes("/");
 }

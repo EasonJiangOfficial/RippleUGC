@@ -103,8 +103,11 @@ const PENDING_CAMPAIGN: ComposerCampaign = {
   connectedAccounts: [
     { id: "acc-3", platform: "YOUTUBE", username: "creator", tokenExpiresAt: null },
   ],
+  // ⛳ The fixture keeps its stale marker, passed through a cast: the prop
+  // type no longer declares it (2026-08-31), and this test asserts that a
+  // payload still carrying it draws nothing.
   fulfilment: "NORMAL",
-  boostRequestedAt: "2026-08-26T10:00:00.000Z",
+  ...({ boostRequestedAt: "2026-08-26T10:00:00.000Z" } as object),
 };
 
 const NORMAL_CAMPAIGN: ComposerCampaign = {
@@ -174,29 +177,24 @@ describe.each([["Post" as const], ["Plan" as const]])(
     });
 
     /**
-     * ⛳ THE PENDING CASE — the reason this file changed at all.
+     * ⛳⛳ INVERTED 2026-08-31, AND THE INVERSION RESOLVES A CONTRADICTION THIS
+     * FILE USED TO CARRY.
      *
-     * Owner, 2026-08-27, on a deal picked as Boosted whose partner call had
-     * not landed: *"this is a boosted campaign yet it says normal posting"*.
-     * `fulfilment` stays NORMAL until the charge lands, so every surface that
-     * re-spelled the question as `fulfilment === "BOOSTED"` told the creator
-     * their boosted deal was an ordinary one. The picker now reads
-     * `isPartnerRailCampaign`, which is true from the moment it is picked.
+     * It asserted that a NORMAL deal with `boostRequestedAt` set wore the
+     * BOOSTED mark, while its own warning below said the `premiumRail` flag
+     * must keep reading `fulfilment` raw or the post would be billed for a
+     * rail that did not exist. One question, two answers, in one picker.
      *
-     * ⚠️ THIS IS THE MARK ONLY. The `premiumRail` flag the submit path posts
-     * still reads `fulfilment` raw and must keep doing so — a pending deal has
-     * been charged nothing, so pricing its posts as premium would bill for a
-     * partner rail that does not exist yet. If you are here widening that
-     * flag to match this test, you are about to ship a money defect.
+     * Owner, 2026-08-31: *"what is pending boost"*, *"that shoudlnt be a
+     * thing"*. Both halves now read `fulfilment`, so the mark and the price
+     * cannot disagree and the money warning is no longer needed.
      */
-    it("marks a PENDING boost — picked as Boosted, partner call not yet marked", async () => {
+    it("does NOT mark a deal with only a stale boostRequestedAt", async () => {
       const user = userEvent.setup();
       await openCampaignStep(user, fork);
 
       const pendingOption = screen.getByRole("radio", { name: /Pending Deal/ });
-      const mark = pendingOption.querySelector('[data-testid="boosted-mark"]');
-      expect(mark).not.toBeNull();
-      expect(mark!.textContent).toMatch(/boosted/i);
+      expect(pendingOption.querySelector('[data-testid="boosted-mark"]')).toBeNull();
     });
   },
 );

@@ -339,19 +339,11 @@ export interface ComposerCampaign {
    * direction (never stamp a partner rail the server would refuse).
    */
   readonly fulfilment?: "NORMAL" | "BOOSTED" | null;
-  /**
-   * ⛳ PICKED AS BOOSTED, AWAITING THE PARTNER CALL. `fulfilment` is still
-   * NORMAL and nothing has been charged, so this field alone separates
-   * "pending" from "never picked".
-   *
-   * ⚠️ IT FEEDS THE MARK, NOT THE RAIL. `isPartnerRailCampaign` reads it to
-   * decide what the campaign picker SAYS (owner, 2026-08-27: *"this is a
-   * boosted campaign yet it says normal posting"*). The `premiumRail` flag
-   * this component posts is deliberately still `fulfilment === "BOOSTED"`:
-   * stamping a pending deal's post as premium would arm a charge on a rail
-   * no partner has set up. Two meanings, two reads — do not re-merge them.
-   */
-  readonly boostRequestedAt?: string | null;
+  // ⛔ `boostRequestedAt` WAS DECLARED HERE AND WAS REMOVED 2026-08-31.
+  // Nothing displays a pending boost any more (owner: *"what is pending
+  // boost ... that shoudlnt be a thing"*); `isPartnerRailCampaign` reads
+  // `fulfilment` alone. Re-declaring it here is how the false "Boosted"
+  // badge comes back. Guarded by __tests__/boosted-label-reads-fulfilment.test.ts.
 }
 
 export interface NewVideoComposerProps {
@@ -877,13 +869,15 @@ export function NewVideoComposer({
 
   // The rail belongs to the campaign. No per-post switch.
   //
-  // ⛔ `fulfilment` RAW, AND IT MUST STAY THAT WAY. This is the ONLY thing
-  // this value feeds: `body.premiumRail`, which the finalize PATCH prices. A
-  // deal picked as Boosted but still PENDING (`boostRequestedAt` set,
-  // `fulfilment` NORMAL) has been charged nothing and has no partner rail
-  // behind it, so stamping its posts premium would bill for a service that
-  // does not exist yet. The DISPLAY sites in this file read
-  // `isPartnerRailCampaign` instead — the mark and the charge are two
+  // ⛔ `fulfilment` RAW. This is the ONLY thing this value feeds:
+  // `body.premiumRail`, which the finalize PATCH prices.
+  //
+  // ⛳ SINCE 2026-08-31 THE DISPLAY PREDICATE READS THE SAME COLUMN, so the
+  // mark and the price finally agree by construction. It used to also read
+  // `boostRequestedAt`, which meant a deal could LOOK boosted while its posts
+  // priced as normal. Keeping this read raw is still correct and still cheap;
+  // the DISPLAY sites read `isPartnerRailCampaign` — the mark and the charge
+  // are two
   // different questions.
   const composerCampaignBoosted = campaign?.fulfilment === "BOOSTED";
   /**

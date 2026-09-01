@@ -359,19 +359,19 @@ describe("⛔ the silences", () => {
     expect((button as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("a NORMAL deal says nothing about boosting until it is asked to", async () => {
-    // ⛳ THE GATE ITSELF (owner, 2026-08-26: "why is booking showing up on
-    // normal campaigns, it should only be on boosted campaigns").
+  it("a NORMAL deal says nothing about boosting, even after the offer is opened", async () => {
+    // ⛳ THE 2026-08-26 RULE, NOW ABSOLUTE (owner: "why is booking showing up
+    // on normal campaigns, it should only be on boosted campaigns").
     //
-    // Deliberately does NOT use `mountWith`, because that helper opens the
-    // offer — this is the one case that must see the card as the creator first
-    // meets it. Every sentence asserted absent here is a claim about the
-    // PARTNER rail, and every one of them is false of a deal posting through
-    // the API: it is not warmed up, and nobody books a call to keep it running.
+    // ⚠️ HARDENED 2026-08-31. The old version allowed the booking block to
+    // appear once the creator opened the offer, because back then the call was
+    // a precondition of buying. It is not: the call is ACCOUNT SETUP on a deal
+    // that is ALREADY boosted, so on a NORMAL deal it must never appear at
+    // all. Every sentence asserted absent here is a claim about the PARTNER
+    // rail, and every one of them is false of a deal posting through the API.
     fetchMock.mockImplementation(async () => ({
       ok: true,
       json: async () => preview({
-        blockedReason: "PARTNER_CALL_REQUIRED",
         partnerCallRequired: true,
         partnerCallBookingUrl: "https://calendar.app.google/qxYquvptmbEYugkJA",
       }),
@@ -384,19 +384,26 @@ describe("⛔ the silences", () => {
 
     // …and nothing borrowed from the boosted product.
     expect(screen.queryByTestId("boost-partner-call")).toBeNull();
-    expect(screen.queryByTestId("boost-benefits")).toBeNull();
     expect(screen.queryByTestId("boost-partner-call-book")).toBeNull();
 
-    // The way in is present, so this is a fold, never a dead end: a creator
-    // blocked on PARTNER_CALL_REQUIRED can still reach the reason.
+    // Opening the offer shows the BENEFITS and the price, and still no call.
     fireEvent.click(screen.getByTestId("boost-offer-open"));
-    expect(await screen.findByTestId("boost-partner-call")).toBeTruthy();
+    expect(await screen.findByTestId("boost-benefits")).toBeTruthy();
+    expect(screen.queryByTestId("boost-partner-call")).toBeNull();
+    // ⛳ AND THE BOOST IS AVAILABLE RIGHT THERE. Under the old gate this
+    // button was replaced by the booking CTA.
+    expect(screen.getByRole("button", { name: /Boost this campaign/i })).toBeTruthy();
   });
 
-  it("PARTNER_CALL_REQUIRED hides the charge button and shows the booking CTA", async () => {
+  it("a BOOSTED deal shows the booking CTA and no second boost button", async () => {
+    // ⛳⛳ THE INVERSION. This case asserted that PARTNER_CALL_REQUIRED hid the
+    // charge button — the call standing in front of the purchase. Owner,
+    // 2026-08-31: *"that shoudlnt be a thing"*. The booking CTA now belongs to
+    // a deal that is already boosted and paid for, where the call is what gets
+    // the creator's accounts connected.
     await mountWith(
       preview({
-        blockedReason: "PARTNER_CALL_REQUIRED",
+        boosted: true,
         partnerCallRequired: true,
         partnerCallBookingUrl: "https://calendar.app.google/qxYquvptmbEYugkJA",
       }),
@@ -410,18 +417,19 @@ describe("⛔ the silences", () => {
     // copy names the partner as the one who marks it.
     expect(screen.queryByTestId("boost-partner-call-attest")).toBeNull();
     expect(screen.getByTestId("boost-partner-call-partner-marks")).toBeTruthy();
+    // Already boosted, so nothing here offers to buy it again.
     expect(screen.queryByRole("button", { name: /Boost this campaign/i })).toBeNull();
-    expect(screen.queryByTestId("boost-quote")).toBeNull();
+    expect(screen.queryByTestId("boost-offer-open")).toBeNull();
   });
 
-  // ⛔ RE-EXPRESSED 2026-08-26. This used to click the attest button and prove
-  // it POSTed the campaign id without charging. There is no attest button, so
-  // the property that survives (and matters more) is: from the call-gated
-  // state, this panel writes NOTHING at all.
-  it("the call-gated state issues no writes from a creator surface", async () => {
+  // ⛔ RE-EXPRESSED 2026-08-26, and again 2026-08-31 for the boosted case.
+  // It used to click the attest button and prove it POSTed the campaign id
+  // without charging. There is no attest button, so the property that survives
+  // (and matters more) is: from the booking state, this panel writes NOTHING.
+  it("the booking state issues no writes from a creator surface", async () => {
     await mountWith(
       preview({
-        blockedReason: "PARTNER_CALL_REQUIRED",
+        boosted: true,
         partnerCallRequired: true,
         partnerCallBookingUrl: "https://calendar.app.google/qxYquvptmbEYugkJA",
       }),

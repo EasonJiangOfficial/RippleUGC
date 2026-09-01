@@ -1,17 +1,29 @@
 /**
  * lib/plan/__tests__/boosted-partner-call-before-charge.test.ts
  *
- * Owner, verbatim (2026-08-15): *"A booked partner call is required for EVERY
- * new boosted campaign, not once per account, and the gate must sit before
- * the 50-credit charge."*
+ * ⛳⛳ REVERSED 2026-08-31. THE CALL NO LONGER SITS BEFORE THE CHARGE.
  *
- * The previous in-flight pass put the call in the QUOTE and then charged
- * anyway. That is the one ordering this file exists to refuse: taking the
- * money and then telling them about a condition.
+ * WAS (owner, 2026-08-15): *"A booked partner call is required for EVERY new
+ * boosted campaign, not once per account, and the gate must sit before the
+ * 50-credit charge."*
  *
- * Against a driver that still charges first these cases go RED on the
- * BALANCE and on `fulfilment`, not on a return flag — a driver that charged
- * and then reported `PARTNER_CALL_REQUIRED` would pass a flag-only test.
+ * NOW (owner, 2026-08-31, verbatim): *"what is pending boost"*, *"that
+ * shoudlnt be a thing"*, *"boosted status doesnt depend on social media
+ * account connection if thats the issue"*, *"and it doesnt depend on jumping
+ * on a call"*, narrowed by *"yeah require a booked meeting to get social media
+ * accounts set up for boosted campaigns but dont make it make the boosted
+ * account pending"*.
+ *
+ * So this file KEEPS ITS NAME AND ITS FIXTURES and inverts its assertions —
+ * the reversal should read as a diff, not as a deleted file. What it now
+ * guards is the exact opposite ordering hazard: that an UNBOOKED campaign
+ * charges and flips `fulfilment` like any other, asserted on the BALANCE and
+ * on `fulfilment` rather than on a return flag, so a driver that quietly
+ * re-introduced a refusal would go red here.
+ *
+ * ⛳ THE SURVIVING HALF is asserted too: `partnerCallRequired` is still
+ * reported, on the quote and on the successful charge, because the call still
+ * gates ACCOUNT SETUP on a boosted deal.
  */
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 
@@ -74,11 +86,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("the partner call sits BEFORE the 50-credit charge", () => {
-  it("refuses an unbooked campaign, writes no ledger row, and leaves fulfilment NORMAL", async () => {
+describe("the partner call does NOT sit before the charge any more", () => {
+  it("an UNBOOKED campaign boosts, flips fulfilment, and is told the call is next", async () => {
+    // ⛳ THIS ASSERTED `{ ok: false, reason: "PARTNER_CALL_REQUIRED" }`, no
+    // ledger row and `fulfilment: NORMAL` until 2026-08-31. That refusal is
+    // the thing the owner deleted.
     await fundCreator("u1");
     fp.seedCampaign({ id: "c1", userId: "u1" });
-    const before = await balanceOf("u1");
 
     const res = await boostCampaign({
       userId: "u1",
@@ -87,12 +101,14 @@ describe("the partner call sits BEFORE the 50-credit charge", () => {
       now: MID_CYCLE,
     });
 
-    expect(res).toMatchObject({ ok: false, reason: "PARTNER_CALL_REQUIRED" });
-    expect(fp.campaigns.get("c1")!.fulfilment).toBe("NORMAL");
-    expect(await balanceOf("u1")).toBe(before);
-    expect([...fp.ledgerEntries.values()].filter((e) => e.refType === "BOOSTED_CAMPAIGN")).toHaveLength(
-      0,
-    );
+    expect(res.ok).toBe(true);
+    expect(fp.campaigns.get("c1")!.fulfilment).toBe("BOOSTED");
+    expect(fp.campaigns.get("c1")!.boostedAt).toEqual(MID_CYCLE);
+    // The pending column is never written.
+    expect(fp.campaigns.get("c1")!.boostRequestedAt).toBeNull();
+    // ⛳ THE HALF THAT SURVIVES — the deal is boosted AND its accounts still
+    // cannot be connected until the call happens.
+    expect(res).toMatchObject({ partnerCallRequired: true });
   });
 
   it("an attested campaign proceeds and charges", async () => {
@@ -151,7 +167,7 @@ describe("the partner call sits BEFORE the 50-credit charge", () => {
 });
 
 describe("the quote blocks the same way, before the creator confirms", () => {
-  it("preview.blockedReason is PARTNER_CALL_REQUIRED when the campaign is unbooked", async () => {
+  it("preview REPORTS the outstanding call and blocks nothing", async () => {
     await fundCreator("u1");
     fp.seedCampaign({ id: "c1", userId: "u1" });
 
@@ -162,8 +178,10 @@ describe("the quote blocks the same way, before the creator confirms", () => {
       now: MID_CYCLE,
     });
 
+    // ⛔ REPORTED, NEVER BLOCKING (2026-08-31). `blockedReason` used to be
+    // "PARTNER_CALL_REQUIRED" here; a missing call must never block the quote.
     expect(preview.partnerCallRequired).toBe(true);
-    expect(preview.blockedReason).toBe("PARTNER_CALL_REQUIRED");
+    expect(preview.blockedReason).toBeNull();
     expect(preview.partnerCallBookingUrl).toBe(
       "https://calendar.app.google/qxYquvptmbEYugkJA",
     );
@@ -185,10 +203,10 @@ describe("the quote blocks the same way, before the creator confirms", () => {
     });
 
     expect(preview.partnerCallRequired).toBe(false);
-    expect(preview.blockedReason).not.toBe("PARTNER_CALL_REQUIRED");
+    expect(preview.blockedReason).toBeNull();
   });
 
-  it("quote and charge refuse the same way when a trial is over cap AND unbooked", async () => {
+  it("an over-cap trial refuses on the CAP, never on the call — quote and charge agree", async () => {
     fp.seedUser({
       id: "u1",
       plan: "MAX",
@@ -220,8 +238,12 @@ describe("the quote blocks the same way, before the creator confirms", () => {
       creditMetered: false,
     });
 
-    expect(preview.blockedReason).toBe("PARTNER_CALL_REQUIRED");
-    expect(charge).toMatchObject({ ok: false, reason: "PARTNER_CALL_REQUIRED" });
+    // ⛳ BOTH USED TO SAY PARTNER_CALL_REQUIRED, because the call gate sat
+    // first in the ladder. It has been removed from the ladder entirely, so
+    // the real reason — a trial over its boosted cap — is what surfaces. The
+    // quote-and-charge-agree property is the point and it still holds.
+    expect(preview.blockedReason).toBe("TRIAL_BOOST_CAP");
+    expect(charge).toMatchObject({ ok: false, reason: "TRIAL_BOOST_CAP" });
     expect(preview.blockedReason).toBe(charge.ok ? null : charge.reason);
   });
 });

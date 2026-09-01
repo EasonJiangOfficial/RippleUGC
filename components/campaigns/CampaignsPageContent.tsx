@@ -92,17 +92,16 @@ interface Campaign {
    * `CampaignSection.tsx`, has no importers either) — so converting THAT file
    * alone would have left the live grid mark-less. Both are kept in step.
    *
-   * Both fields are optional: `fulfilment` and `boostRequestedAt` are WRITTEN,
-   * UNAPPLIED migrations, so on a database where they are not deployed the
-   * list payload carries no such key and the card shows no tag, which is right.
+   * Optional: `fulfilment` is a WRITTEN, UNAPPLIED migration, so on a database
+   * where it is not deployed the list payload carries no such key and the card
+   * shows no tag, which is right.
    */
   fulfilment?: "NORMAL" | "BOOSTED" | null;
-  /**
-   * Picked as Boosted, awaiting the partner call: `fulfilment` is still NORMAL
-   * and nothing has been charged. Read through `isPartnerRailCampaign`, never
-   * compared here.
-   */
-  boostRequestedAt?: string | null;
+  // ⛔ `boostRequestedAt` WAS DECLARED HERE AND WAS REMOVED 2026-08-31.
+  // Nothing displays a pending boost any more (owner: *"what is pending
+  // boost ... that shoudlnt be a thing"*); `isPartnerRailCampaign` reads
+  // `fulfilment` alone. Re-declaring it here is how the false "Boosted"
+  // badge comes back. Guarded by __tests__/boosted-label-reads-fulfilment.test.ts.
   connectedAccounts: ConnectedAccount[];
   _count: {
     scheduledPosts: number;

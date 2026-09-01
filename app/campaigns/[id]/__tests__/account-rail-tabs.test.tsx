@@ -214,7 +214,12 @@ describe("the toggle only exists where there are two rails", () => {
     expect(document.querySelector('[data-testid="normal-rail-note"]')).toBeNull();
   });
 
-  it("a boost-REQUESTED deal counts as boosted — the creator's next move is the call", async () => {
+  // ⛳⛳ INVERTED 2026-08-31 (owner: *"what is pending boost ... that shoudlnt
+  // be a thing"*). This asserted that a NORMAL deal with `boostRequestedAt`
+  // set got the BOOSTED rail. The rails follow `fulfilment` and nothing else:
+  // a NORMAL deal connects its own accounts through OAuth, which is precisely
+  // what the partner rail would have taken away from it.
+  it("a stale boostRequestedAt does NOT put a NORMAL deal on the partner rail", async () => {
     mockFetchWithCampaign(
       campaignFixture({
         fulfilment: "NORMAL",
@@ -222,8 +227,8 @@ describe("the toggle only exists where there are two rails", () => {
       }),
     );
     await renderPage();
-    expect(document.querySelector('[data-testid="account-rail-tabs"]')).toBeTruthy();
-    expect(document.querySelector('[data-testid="boosted-accounts-cards"]')).toBeTruthy();
+    expect(document.querySelector('[data-testid="account-rail-tabs"]')).toBeNull();
+    expect(document.querySelector('[data-testid="boosted-accounts-cards"]')).toBeNull();
   });
 });
 

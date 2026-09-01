@@ -21,21 +21,13 @@
  * already drifted once — a shared row is also what makes the boosted rule
  * below a single place to be right.
  *
- * ═══ ⛳ BOOSTED IS `isPartnerRailCampaign`, NEVER `fulfilment === "BOOSTED"` ══
- * A deal the creator picked as Boosted is PENDING until the partner call is
- * marked: `boostRequestedAt` is set and `fulfilment` is still NORMAL. It is on
- * the partner rail from the moment it is picked and must wear the mark from
- * then. Five surfaces got this wrong and were fixed in `725768c43`; the
- * predicate lives in `lib/plan/boosted-campaigns.ts` and is read, never
- * re-spelled.
- *
- * ⚠️ AND THE FIELD HAS TO ACTUALLY ARRIVE. `isPartnerRailCampaign` reads
- * `boostRequestedAt`, so a caller that silently drops it makes the correct
- * predicate behave exactly like the old broken one, with no error anywhere.
- * That has already happened once in `PlannerSlideout`. Both call sites here
- * pass `ComposerCampaign`, which carries the field
- * (`NewVideoComposer.tsx`), and `app/posts/create/page.tsx` forwards it from
- * `/api/campaigns`.
+ * ═══ ⛳ BOOSTED IS `isPartnerRailCampaign`, READ AND NEVER RE-SPELLED ═══════
+ * The predicate lives in `lib/plan/boosted-campaigns.ts`. Since 2026-08-31 it
+ * is `fulfilment === "BOOSTED"` and nothing else (owner: *"what is pending
+ * boost ... that shoudlnt be a thing"*) — it used to also return true for
+ * `boostRequestedAt`, which made this row claim "Boosted" for a deal the
+ * database recorded as NORMAL. Five surfaces read it; re-spelling the question
+ * locally is how they drift.
  *
  * ⚠️ THIS ROW DECIDES WHAT IS *SAID*, NOT WHAT IS *CHARGED*. The premium rail
  * flag the submit path stamps still reads `fulfilment` raw, on purpose, and
@@ -64,7 +56,11 @@ export interface DealOptionCampaign {
   readonly color?: string | null;
   readonly logoUrl?: string | null;
   readonly fulfilment?: "NORMAL" | "BOOSTED" | null;
-  readonly boostRequestedAt?: string | null;
+  // ⛔ `boostRequestedAt` WAS DECLARED HERE AND WAS REMOVED 2026-08-31.
+  // Nothing displays a pending boost any more (owner: *"what is pending
+  // boost ... that shoudlnt be a thing"*); `isPartnerRailCampaign` reads
+  // `fulfilment` alone. Re-declaring it here is how the false "Boosted"
+  // badge comes back. Guarded by __tests__/boosted-label-reads-fulfilment.test.ts.
 }
 
 /** The label for the real, selectable "no deal" answer. Never a blank. */

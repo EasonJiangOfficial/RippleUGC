@@ -222,17 +222,25 @@ describe("the shared boosted mark reaches every surface it must", () => {
    * one. `isPartnerRailCampaign` is true from the moment the deal is picked.
    * Display only: nothing on this card is billed or counted.
    */
-  it("CampaignCard — a PENDING boost wears the shared mark too", () => {
+  // ⛳⛳ INVERTED 2026-08-31. This asserted the OPPOSITE: that a NORMAL
+  // campaign with `boostRequestedAt` set wore the BOOSTED mark. That was the
+  // defect the owner reported — *"voice cursor is a boosted campaign what do
+  // you mean pending"*, *"what is pending boost ... that shoudlnt be a
+  // thing"*. A card must not claim a fact the database denies.
+  it("CampaignCard — a stale boostRequestedAt wears NOTHING", () => {
     render(
       <CampaignCard
+        // Cast: the prop type no longer declares the field, which is the
+        // compile-time half of the fix. This asserts the RUNTIME half — a
+        // payload that still carries it changes nothing on screen.
         campaign={{
           ...campaign("NORMAL"),
           boostRequestedAt: "2026-08-26T10:00:00.000Z",
-        }}
+        } as unknown as Parameters<typeof CampaignCard>[0]["campaign"]}
         onDeleteRequest={vi.fn()}
       />,
     );
-    expect(screen.getByTestId("boosted-mark").textContent).toMatch(/boosted/i);
+    expect(screen.queryByTestId("boosted-mark")).toBeNull();
   });
 
   it("CampaignCard — a NORMAL campaign wears nothing", () => {

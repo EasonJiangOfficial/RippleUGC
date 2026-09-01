@@ -147,7 +147,6 @@ const CAMPAIGNS: ReadonlyArray<ComposerCampaign> = [
     defaultHashtags: "#grwm #fyp",
     color: "#6366f1",
     fulfilment: "NORMAL",
-    boostRequestedAt: null,
     connectedAccounts: [
       {
         id: "acc-1",
@@ -162,10 +161,8 @@ const CAMPAIGNS: ReadonlyArray<ComposerCampaign> = [
     name: "Autumn capsule",
     defaultHashtags: "#autumn",
     color: "#0f9d58",
-    // LIVE boost: the partner call is done, so posts here are premium and are
-    // charged per platform.
+    // BOOSTED, so posts here are premium and are charged per platform.
     fulfilment: "BOOSTED",
-    boostRequestedAt: "2026-08-01T00:00:00.000Z",
     connectedAccounts: [
       {
         id: "acc-2",
@@ -185,10 +182,11 @@ const CAMPAIGNS: ReadonlyArray<ComposerCampaign> = [
     id: "camp-3",
     name: "Winter teaser",
     color: "#d93025",
-    // PENDING: picked as Boosted, partner call not marked. Wears the mark,
-    // charges nothing.
+    // ⛳ WAS THE "PENDING BOOST" FIXTURE, retired 2026-08-31 with the state
+    // itself (owner: *"what is pending boost ... that shoudlnt be a thing"*).
+    // Kept as a plain NORMAL deal: the harness still needs a third deal with
+    // no mark, which is now the only thing a NORMAL deal can look like.
     fulfilment: "NORMAL",
-    boostRequestedAt: "2026-08-26T00:00:00.000Z",
     connectedAccounts: [
       {
         id: "acc-4",

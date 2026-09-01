@@ -152,17 +152,28 @@ describe("POST — turning boosting on", () => {
     });
   });
 
-  it("PARTNER_CALL_REQUIRED is 403, NOT 402 — money cannot substitute for the call", async () => {
+  // ⛳⛳ REVERSED 2026-08-31. This case asserted that PARTNER_CALL_REQUIRED
+  // mapped to 403 — "money cannot substitute for the call". The refusal itself
+  // was deleted (owner: *"that shoudlnt be a thing"*, *"it doesnt depend on
+  // jumping on a call"*), so what is guarded now is that an unbooked boost
+  // SUCCEEDS and still carries the account-setup step in its body.
+  it("an unbooked boost is 200, and reports the outstanding setup call", async () => {
     boostCampaignMock.mockResolvedValue({
-      ok: false,
-      reason: "PARTNER_CALL_REQUIRED",
-      message: "Book a partner call for this campaign before boosting.",
+      ok: true,
+      campaignId: "c1",
+      alreadyBoosted: false,
+      chargedCredits: 0,
+      withinInclusion: true,
+      balanceCredits: 100,
+      cycleKey: "2026-07",
+      quote: {},
+      partnerCallRequired: true,
     });
 
     const res = await POST(req, params);
 
-    expect(res.status).toBe(403);
-    expect(await res.json()).not.toHaveProperty("shortfallCredits");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ partnerCallRequired: true });
   });
 
   it("⛔ PLAN_NOT_ELIGIBLE is 403, NOT 402 — money cannot fix it", async () => {

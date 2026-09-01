@@ -1,42 +1,32 @@
 /**
- * ⛳ A PENDING BOOST MUST REACH THE SURFACES THAT DRAW THE MARK.
+ * ⛳⛳ THE BOOSTED LABEL READS `fulfilment` AND NOTHING ELSE.
  *
- * Owner, 2026-08-27, reported one screenshot at a time: *"this is a boosted
- * campaign yet it says normal posting"*, *"on the right of the row of boosted
- * deals it should have the boosted tab"*, *"rows with boosted campaigns on the
- * post planner need the boosted tag too"*.
+ * ═══ THIS FILE IS `boosted-pending-display-wiring.test.ts`, INVERTED ═══════
+ * Renamed rather than deleted, so the reversal reads as a diff.
  *
- * ═══ WHY A SOURCE GUARD AND NOT ONLY RENDER TESTS ═════════════════════════
- * A deal picked as Boosted is PENDING until the partner call is marked:
- * `Campaign.boostRequestedAt` is set and `fulfilment` stays NORMAL. The
- * predicate that spans both states is `isPartnerRailCampaign`
- * (lib/plan/boosted-campaigns.ts). Converting a component to call it is only
- * HALF the fix, and the other half fails SILENTLY:
+ * WAS (2026-08-27): a pending boost must REACH the surfaces that draw the
+ * mark, so every one of them had to be handed `Campaign.boostRequestedAt` and
+ * a surface that forgot to forward it was a silent no-op.
  *
- *   if the page that renders the component never forwards `boostRequestedAt`,
- *   the field is `undefined`, `isBoostPending` is false, and the converted
- *   predicate collapses back to exactly the `fulfilment === "BOOSTED"` check
- *   it replaced — green tests, unchanged screen.
+ * NOW (owner, 2026-08-31, verbatim): *"voice cursor is a boosted campaign what
+ * do you mean pending"*, *"what is pending boost"*, *"that shoudlnt be a
+ * thing"*, *"boosted status doesnt depend on social media account connection
+ * if thats the issue"*, *"and it doesnt depend on jumping on a call"*.
  *
- * That had already happened: `PlannerSlideout.CampaignOption` declared
- * `boostRequestedAt` when it was converted, but `app/posts/create/page.tsx`
- * built its `campaigns` array without it, so the conversion was inert on the
- * only page that mounts it. A render test on the component cannot see that —
- * it passes its own props. This guard reads the WIRING.
+ * The defect that ruling names is exactly what the old guard PROTECTED: the
+ * UGC Deal page rendered "FULFILMENT: Boosted" with a BOOSTED badge for a deal
+ * whose `fulfilment` was NORMAL. A screen must not assert a fact the database
+ * contradicts, so the wiring this file used to demand is now forbidden.
  *
- * `GET /api/campaigns` uses `include:` with no `select`, so every Campaign
- * scalar (this one included) is already on the wire. Nothing here needs a new
- * query; the field only has to be named on the way down.
+ * ⛳ THE HALF THAT SURVIVES UNCHANGED, and the reason a source guard is still
+ * the right shape: ONE predicate, `isPartnerRailCampaign`
+ * (lib/plan/boosted-campaigns.ts), read by every surface that draws the mark.
+ * Five surfaces once re-spelled the question locally and drifted. A render
+ * test cannot see a surface re-spelling it; this reads the source.
  *
- * ⚠️ IF YOU ARE HERE BECAUSE THIS IS RED: forward the field. Do NOT relax the
- * assertion, and do NOT "fix" it by reverting a surface to `fulfilment` raw —
- * that is the defect the owner reported three times.
- *
- * ⛔ AND DO NOT ADD THE GATES TO THIS LIST. `premiumRail` in the composer and
- * both batch panels, the connect-gate in AccountsContent, and the
- * boosted-picker route's `boosted` flag all read `fulfilment` raw ON PURPOSE:
- * they decide what is charged, counted, or allowed, and a pending deal has
- * been charged nothing. Those are tracked in their own docblocks.
+ * ⚠️ IF YOU ARE HERE BECAUSE THIS IS RED: do not add `boostRequestedAt` back
+ * to a display path, and do not re-spell `fulfilment === "BOOSTED"` inline.
+ * Read the predicate.
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
@@ -49,23 +39,24 @@ const PREDICATE_READERS: ReadonlyArray<readonly [string, string]> = [
   ["components/campaigns/CampaignsPageContent.tsx", "the live UGC deals grid"],
   ["components/campaigns/CampaignCard.tsx", "the standalone deal card"],
   ["components/posts/composer/NewVideoComposer.tsx", "the composer deal picker"],
-  /**
-   * ⛳ ADDED 2026-08-27, NOT SUBSTITUTED. Owner: *"the dropdown needs to be
-   * custom with the deal name, logo, and boosted status with the deal color
-   * aswell, match it to similar to the single video plan flow"* — so the row
-   * the single flow drew was EXTRACTED here and the batch step's dropdown now
-   * mounts the same one. `NewVideoComposer.tsx` stays on this list (it still
-   * reads the predicate for the premium-cost note beside "Schedule it"); this
-   * is the file that now paints the mark, so it has to be pinned too. Removing
-   * either entry is how the pending case silently stops showing.
-   */
   ["components/posts/composer/DealOptionRow.tsx", "the shared deal row, both flows"],
   ["components/posts/PostPlannerTable.tsx", "the planner rows"],
   ["components/posts/PlannerSlideout.tsx", "the planner slideout"],
   ["app/campaigns/[id]/page.tsx", "the deal detail page"],
 ];
 
-describe("a pending boost reaches every surface that draws the mark", () => {
+/**
+ * Every surface above, plus the pages that BUILD their payloads. A display
+ * path that reads or forwards the retired column is the false-label defect
+ * coming back.
+ */
+const MUST_NOT_READ_PENDING: ReadonlyArray<string> = [
+  ...PREDICATE_READERS.map(([file]) => file),
+  "app/posts/create/page.tsx",
+  "components/campaigns/BoostCampaignPanel.tsx",
+];
+
+describe("one predicate draws the mark, everywhere", () => {
   it.each(PREDICATE_READERS)(
     "%s reads isPartnerRailCampaign (%s)",
     (file) => {
@@ -73,33 +64,36 @@ describe("a pending boost reaches every surface that draws the mark", () => {
     },
   );
 
-  /**
-   * The two `campaigns.map(...)` payloads this page builds — one for
-   * `NewVideoComposer`, one for `PlannerSlideout`. Both name `fulfilment`, so
-   * both must name its pending half; a map with one and not the other is the
-   * exact silent no-op described above.
-   */
-  it("app/posts/create/page.tsx forwards boostRequestedAt wherever it forwards fulfilment", () => {
-    const src = read("app/posts/create/page.tsx");
-    const fulfilmentForwards = src.match(/fulfilment:\s*c\.fulfilment/g) ?? [];
-    const pendingForwards = src.match(/boostRequestedAt:\s*c\.boostRequestedAt/g) ?? [];
-    expect(fulfilmentForwards.length).toBeGreaterThan(0);
-    expect(pendingForwards.length).toBe(fulfilmentForwards.length);
+  it("the predicate itself reads fulfilment and nothing else", () => {
+    // ⛳ THE ROOT CAUSE, PINNED AT ITS SOURCE. Every surface above is only as
+    // truthful as this one function. A second input here re-breaks all seven
+    // at once, which is precisely what happened on 2026-08-27.
+    const src = read("lib/plan/boosted-campaigns.ts");
+    const body = src.slice(src.indexOf("export function isPartnerRailCampaign"));
+    // `\n}\n` and not `\n}` — the parameter's inline object type closes with
+    // `\n})`, which would cut the slice before the return statement.
+    const fn = body.slice(0, body.indexOf("\n}\n"));
+    expect(fn).toContain("CAMPAIGN_FULFILMENT.BOOSTED");
+    expect(fn).not.toContain("boostRequestedAt");
+  });
+});
+
+describe("⛔ no display path reads the retired pending column", () => {
+  it.each(MUST_NOT_READ_PENDING)("%s does not read boostRequestedAt", (file) => {
+    // Comments may still NAME it — the supersession notes are the point of
+    // this repo's convention. Only real reads are forbidden, so strip
+    // comment lines before looking.
+    const code = read(file)
+      .split("\n")
+      .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l))
+      .join("\n");
+    expect(code).not.toContain("boostRequestedAt");
   });
 
-  /**
-   * A component cannot read a field its own prop type does not declare, and
-   * TypeScript would strip it silently from an object literal. Pin the
-   * declaration on each surface that owns a campaign wire type.
-   */
-  it.each([
-    "components/campaigns/CampaignsPageContent.tsx",
-    "components/campaigns/CampaignCard.tsx",
-    "components/posts/composer/NewVideoComposer.tsx",
-    "components/posts/PostPlannerTable.tsx",
-    "components/posts/PlannerSlideout.tsx",
-    "app/posts/create/page.tsx",
-  ])("%s declares boostRequestedAt on its campaign type", (file) => {
-    expect(read(file)).toMatch(/boostRequestedAt\?:\s*string\s*\|\s*null/);
+  it("the schema KEEPS the column, even though nothing reads it", () => {
+    // ⛔ STOP READING IT, KEEP THE DATA. Dropping the column in the same
+    // change as the behaviour is how this becomes unrecoverable, and the rows
+    // in it are real creators' real intent. See its schema doc.
+    expect(read("prisma/schema.prisma")).toContain("boostRequestedAt DateTime?");
   });
 });
