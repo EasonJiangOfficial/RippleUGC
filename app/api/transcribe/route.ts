@@ -23,12 +23,25 @@
  *                                     distinguishable from the rate limit
  *                                     above AND from the 502 below — a budget
  *                                     denial is NOT a transcription failure.
- *   502 { error: string }          — the worker job FAILED terminally (its
- *                                     failedReason), or the inline Groq call
- *                                     itself failed. The dead job is cleared so
- *                                     a later POST can retry. Stop polling.
+ *   502 { error, reference }       — the worker job FAILED terminally, or the
+ *                                     inline Groq call itself failed. The dead
+ *                                     job is cleared so a later POST can retry.
+ *                                     Stop polling. `error` is CREATOR-FACING
+ *                                     copy derived from the internal reason
+ *                                     (lib/inspiration/transcribe-failure-copy),
+ *                                     never the reason itself — that is logged
+ *                                     server-side. `reference` is the row id,
+ *                                     the diagnostic handle for support.
  *   4xx/5xx { error: string }      — hard failure (auth, bad body, missing
- *                                     video, missing key) — stop polling.
+ *                                     video, missing key) — stop polling. The
+ *                                     404 also carries `reference`.
+ *
+ * ⚠️ No response body on this route may contain a raw internal error string.
+ * The 502 used to return BullMQ's `failedReason` verbatim, which is how a
+ * creator pasting an Instagram link was shown "Video not found: cmti7epk…" —
+ * a cuid as the entire message. Vendor lines (`tiktok-api23 download-endpoint
+ * quota exhausted for tier=…`) and yt-dlp stderr reach the same branch. Guarded
+ * by lib/inspiration/__tests__/transcribe-failure-copy.test.ts.
  *
  * The heavy path — resolving a pasted-link's direct URL via the yt-dlp BINARY
  * (absent on Vercel serverless), downloading, and running Whisper — is done on
@@ -75,6 +88,10 @@ import {
   NOMINAL_ASR_SEC,
   nextAsrBudgetResetAt,
 } from "@/lib/inspiration/asr-budget";
+import {
+  transcribeFailureCopy,
+  TRANSCRIBE_FAILURE_NOT_FOUND,
+} from "@/lib/inspiration/transcribe-failure-copy";
 
 const bodySchema = z.object({
   videoId: z.string().min(1, "videoId is required"),
@@ -109,7 +126,17 @@ export async function POST(req: NextRequest) {
   const video = await loadReferenceVideoMedia(videoId, referenceType);
 
   if (!video) {
-    return NextResponse.json({ error: "Video not found" }, { status: 404 });
+    // The client holds a row id we can no longer load. `videoId` rides the
+    // response as `reference` (and the log line below) so support can trace
+    // it, but a bare cuid is never the creator's whole error message — see
+    // lib/inspiration/transcribe-failure-copy.ts.
+    console.error(
+      `[transcribe] reference row not found videoId=${videoId} referenceType=${referenceType}`,
+    );
+    return NextResponse.json(
+      { error: TRANSCRIBE_FAILURE_NOT_FOUND, reference: videoId },
+      { status: 404 },
+    );
   }
 
   // (1) Cached transcript — cheapest path; also catches a transcript the worker
@@ -171,8 +198,20 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      // Genuine terminal failure — unchanged 502 contract.
-      return NextResponse.json({ error: reason }, { status: 502 });
+      // Genuine terminal failure — the 502 "stop polling" contract is
+      // unchanged, but `reason` is an INTERNAL string (yt-dlp stderr, a
+      // vendor's quota line, `Video not found: <cuid>`) and is no longer the
+      // creator's error message. The raw text is logged here and the row id
+      // rides the body as `reference`, so the failure stays diagnosable while
+      // the user reads plain words. See
+      // lib/inspiration/transcribe-failure-copy.ts.
+      console.error(
+        `[transcribe] job failed videoId=${videoId} referenceType=${referenceType}: ${reason}`,
+      );
+      return NextResponse.json(
+        { error: transcribeFailureCopy(reason), reference: videoId },
+        { status: 502 },
+      );
     }
     if (state !== "completed") {
       // active / waiting / delayed / prioritized / paused — still in flight.
@@ -284,8 +323,13 @@ export async function POST(req: NextRequest) {
         await reservation.release();
         const message =
           err instanceof Error ? err.message : "Unknown transcription error";
+        // Same rule as the dead-job branch above: a Groq/vendor error string
+        // is a log line, not user copy.
+        console.error(
+          `[transcribe] inline transcription failed videoId=${videoId} referenceType=${referenceType}: ${message}`,
+        );
         return NextResponse.json(
-          { error: `Transcription failed: ${message}` },
+          { error: transcribeFailureCopy(message), reference: videoId },
           { status: 502 },
         );
       }

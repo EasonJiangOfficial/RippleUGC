@@ -90,6 +90,12 @@ vi.mock("@/lib/transcribe-budget", async () => {
 
 import { POST } from "@/app/api/transcribe/route";
 import { AsrBudgetExhaustedError } from "@/lib/transcribe-budget";
+import {
+  TRANSCRIBE_FAILURE_UNREACHABLE,
+  TRANSCRIBE_FAILURE_NOT_FOUND,
+  TRANSCRIBE_FAILURE_QUOTA,
+  TRANSCRIBE_FAILURE_GENERIC,
+} from "@/lib/inspiration/transcribe-failure-copy";
 
 function makeReq(body: unknown): NextRequest {
   return new NextRequest("http://localhost/api/transcribe", {
@@ -248,13 +254,17 @@ describe("POST /api/transcribe — inline success reconciles + caches", () => {
     expect(reconcileMock).toHaveBeenCalledWith(60);
   });
 
-  it("a genuine inline ASR failure releases the reservation and keeps the 502 shape UNCHANGED", async () => {
+  it("a genuine inline ASR failure releases the reservation and keeps the 502 STATUS, without leaking the vendor error", async () => {
     transcribeBufferWithGroqDetailedMock.mockRejectedValue(new Error("groq blew up"));
     const res = await POST(makeReq({ videoId: "v1" }));
     expect(res.status).toBe(502);
     const json = await res.json();
-    expect(json.error).toBe("Transcription failed: groq blew up");
+    // Terminal "stop polling", still not the budget 429 — unchanged.
     expect(json.code).toBeUndefined();
+    // The vendor's words are a log line, not the creator's error message.
+    expect(json.error).toBe(TRANSCRIBE_FAILURE_GENERIC);
+    expect(json.error).not.toContain("groq blew up");
+    expect(json.reference).toBe("v1");
     expect(releaseMock).toHaveBeenCalledTimes(1);
     expect(reconcileMock).not.toHaveBeenCalled();
     expect(saveCachedTranscriptMock).not.toHaveBeenCalled();
@@ -328,7 +338,7 @@ describe("POST /api/transcribe — a worker job that died on BUDGET is not a ter
     expect(transcribeBufferWithGroqDetailedMock).not.toHaveBeenCalled();
   });
 
-  it("still reports a GENUINE terminal failure as 502 with its reason", async () => {
+  it("still reports a GENUINE terminal failure as 502, in creator-facing words", async () => {
     const job = deadJob("yt-dlp could not download the video");
     transcribeQueueGetJobMock.mockResolvedValue(job);
 
@@ -336,7 +346,61 @@ describe("POST /api/transcribe — a worker job that died on BUDGET is not a ter
 
     expect(res.status).toBe(502);
     const json = await res.json();
-    expect(json.error).toBe("yt-dlp could not download the video");
+    // Still the terminal "stop polling" shape — never the budget 429.
     expect(json.code).toBeUndefined();
+    // The internal reason is no longer the message; the mapped copy is.
+    expect(json.error).toBe(TRANSCRIBE_FAILURE_UNREACHABLE);
+    expect(json.error).not.toContain("yt-dlp");
+    // …but the failure stays diagnosable: the row id rides the body.
+    expect(json.reference).toBe("v1");
+  });
+
+  /**
+   * THE OWNER'S BUG, 2026-08-31. Pasting a real Instagram link into the
+   * "Get the script from any link" panel rendered, as the entire error:
+   *
+   *     Video not found: cmti7epkg01bks5qait9jyghh
+   *
+   * The cuid is one of OUR row ids. It reached the screen because this branch
+   * returned BullMQ's `failedReason` verbatim and the panel prints `error`
+   * unchanged. The underlying job really did fail (a worker that could not see
+   * that row), but a creator cannot act on a cuid and support cannot look up a
+   * string that is only a message. Both halves are asserted here: the message
+   * is words, and the id survives as a field.
+   */
+  it("never renders a raw `Video not found: <cuid>` as the user's message", async () => {
+    const videoId = "cmti7epkg01bks5qait9jyghh";
+    transcribeQueueGetJobMock.mockResolvedValue(
+      deadJob(`Video not found: ${videoId}`),
+    );
+
+    const res = await POST(makeReq({ videoId }));
+
+    expect(res.status).toBe(502);
+    const json = await res.json();
+    expect(json.error).toBe(TRANSCRIBE_FAILURE_NOT_FOUND);
+    expect(json.error).not.toContain(videoId);
+    expect(json.error).not.toMatch(/\bcm[a-z0-9]{20,}\b/); // no cuid, ever
+    expect(json.reference).toBe(videoId);
+  });
+
+  /**
+   * The same leak on a different reason. `checkTikTokDownloadBudget` throws
+   * "tiktok-api23 download-endpoint quota exhausted for tier=…" — our vendor's
+   * name and OUR billing tier, which no creator should ever be shown.
+   */
+  it("never leaks a vendor quota line to the user", async () => {
+    transcribeQueueGetJobMock.mockResolvedValue(
+      deadJob(
+        "tiktok-api23 download-endpoint quota exhausted for tier=basic (resets 2026-09-01)",
+      ),
+    );
+
+    const res = await POST(makeReq({ videoId: "v1" }));
+
+    const json = await res.json();
+    expect(res.status).toBe(502);
+    expect(json.error).toBe(TRANSCRIBE_FAILURE_QUOTA);
+    expect(json.error).not.toMatch(/tiktok-api23|tier=|rapidapi/i);
   });
 });

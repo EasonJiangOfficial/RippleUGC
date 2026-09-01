@@ -16,16 +16,14 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { TranscribeUrlPanel } from "@/components/inspiration/TranscribeUrlPanel";
-
-/**
- * Copied literal, NOT an import: `lib/transcription.ts` pulls ioredis in
- * through the ASR budget module, which cannot be bundled into a client
- * component. The real constant lives at lib/transcription.ts's
- * TIKTOK_DOWNLOAD_QUOTA_MESSAGE and is pinned against drift by
- * lib/__tests__/transcription.test.ts; this copy only feeds a screenshot.
- */
-const TIKTOK_DOWNLOAD_QUOTA_MESSAGE =
-  "TikTok download quota is used up for now, so transcripts are paused to keep video playback working. Try this link again later.";
+// Safe to import for real (unlike lib/transcription): this module is
+// pure string constants with no imports of its own, so it bundles into a
+// client component without dragging ioredis or prisma in behind it.
+import {
+  TRANSCRIBE_FAILURE_NO_AUDIO,
+  TRANSCRIBE_FAILURE_NOT_FOUND,
+  TRANSCRIBE_FAILURE_QUOTA,
+} from "@/lib/inspiration/transcribe-failure-copy";
 
 interface StubReply {
   status: number;
@@ -97,13 +95,63 @@ const CASES: ReadonlyArray<{
   },
   {
     key: "quota",
-    label: "TikTok download quota — the message verbatim, retry kept",
+    label: "Download quota spent — try this link later, retry kept",
     url: "https://www.tiktok.com/@creatorx/video/7000000000000000004",
     resolve: {
       status: 200,
       body: { referenceVideoId: "tv-quota", referenceType: "TREND_VIDEO" },
     },
-    transcribe: { status: 502, body: { error: TIKTOK_DOWNLOAD_QUOTA_MESSAGE } },
+    // What the ROUTE now sends. lib/transcription.ts's
+    // TIKTOK_DOWNLOAD_QUOTA_MESSAGE is the internal reason behind it;
+    // app/api/transcribe maps it to this creator-facing line, which keeps the
+    // original's meaning without the vendor plumbing. The raw constant still
+    // reaches the Ask surface verbatim (lib/inspiration/ask-links.ts), which is
+    // a different surface and is unchanged.
+    transcribe: {
+      status: 502,
+      body: {
+        error: TRANSCRIBE_FAILURE_QUOTA,
+        reference: "cmq2rqntc0029xpqkfrzhsc5c",
+      },
+    },
+  },
+  {
+    key: "no-audio",
+    label: "Silent post — nothing to transcribe, and retrying will not help",
+    url: "https://www.instagram.com/p/C0000000006/",
+    resolve: {
+      status: 200,
+      body: {
+        referenceVideoId: "pcv-no-audio",
+        referenceType: "PUBLIC_CREATOR_VIDEO",
+      },
+    },
+    transcribe: {
+      status: 502,
+      body: {
+        error: TRANSCRIBE_FAILURE_NO_AUDIO,
+        reference: "cmti7epkg01bks5qait9jyghh",
+      },
+    },
+  },
+  {
+    key: "worker-died",
+    label: "Worker job died — words, not the internal reason",
+    url: "https://www.instagram.com/reel/C0000000007/",
+    resolve: {
+      status: 200,
+      body: {
+        referenceVideoId: "pcv-dead",
+        referenceType: "PUBLIC_CREATOR_VIDEO",
+      },
+    },
+    transcribe: {
+      status: 502,
+      body: {
+        error: TRANSCRIBE_FAILURE_NOT_FOUND,
+        reference: "cmti7epkg01bks5qait9jyghh",
+      },
+    },
   },
   {
     key: "bad-link",
