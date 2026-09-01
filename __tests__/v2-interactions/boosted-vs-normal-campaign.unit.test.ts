@@ -17,7 +17,10 @@ import {
   BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   BOOSTED_CAMPAIGN_REFUND_ON_UNBOOST,
   CAMPAIGN_FULFILMENT,
+  formatIncludedCount,
   INCLUDED_BOOSTED_CAMPAIGNS,
+  includedCountForWire,
+  isUnlimitedIncluded,
   quoteCampaignBoost,
   splitBoostedCampaignRoster,
 } from "@/lib/plan/boosted-campaigns";
@@ -151,20 +154,47 @@ describe("boosted vs normal — money", () => {
     expect(quoteCampaignBoost(plan, 0).eligible).toBe(isExternalHandoffPlan(plan));
   });
 
-  it("PRO's first boost is free; the next one costs the recurring extra", () => {
-    const first = quoteCampaignBoost("PRO", 0);
-    const second = quoteCampaignBoost("PRO", 1);
-    expect(first.withinInclusion).toBe(true);
-    expect(first.chargeCredits).toBe(0);
-    expect(second.withinInclusion).toBe(false);
-    expect(second.chargeCredits).toBe(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH);
-    expect(second.recurringCredits).toBe(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH);
+  it("PRO's first THREE are free, and the fourth is an upgrade — never a price", () => {
+    // ⬅️ INVERTED 2026-08-31. Owner, verbatim: *"For Pro Yeah limited to three
+    // boosted campaigns. Once they meet the three, then obviously make them
+    // upgrade to max, which is unlimited boosted campaigns."*
+    //
+    // USED TO ASSERT: PRO included exactly ONE, and the SECOND boost was a
+    // SALE — `withinInclusion: false` with `chargeCredits` and
+    // `recurringCredits` both BOOSTED_CAMPAIGN_CREDITS_PER_MONTH. There is no
+    // paid extra any more: past the inclusion the quote says `upgradeRequired`
+    // and prices NOTHING, because a credit top-up cannot unblock this creator.
+    expect(INCLUDED_BOOSTED_CAMPAIGNS.PRO).toBe(3);
+    for (const taken of [0, 1, 2]) {
+      const q = quoteCampaignBoost("PRO", taken);
+      expect(q.withinInclusion, `taken=${taken}`).toBe(true);
+      expect(q.upgradeRequired, `taken=${taken}`).toBe(false);
+      expect(q.chargeCredits, `taken=${taken}`).toBe(0);
+    }
+
+    const fourth = quoteCampaignBoost("PRO", 3);
+    expect(fourth.withinInclusion).toBe(false);
+    expect(fourth.upgradeRequired).toBe(true);
+    expect(fourth.chargeCredits).toBe(0);
+    expect(fourth.recurringCredits).toBe(0);
   });
 
-  it("MAX includes 3; the 4th is the first paid slot", () => {
-    expect(INCLUDED_BOOSTED_CAMPAIGNS.MAX).toBe(3);
-    expect(quoteCampaignBoost("MAX", 2).chargeCredits).toBe(0);
-    expect(quoteCampaignBoost("MAX", 3).chargeCredits).toBe(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH);
+  it("MAX is UNLIMITED — no slot is ever the paid one, and the wire says `null`", () => {
+    // ⬅️ INVERTED 2026-08-31 (same ruling: *"upgrade to max, which is
+    // unlimited boosted campaigns"*). USED TO ASSERT: `INCLUDED.MAX === 3`
+    // and that the 4th MAX boost cost BOOSTED_CAMPAIGN_CREDITS_PER_MONTH.
+    // `Infinity` does not survive JSON, so the three wire helpers are asserted
+    // here too — a client doing `?? 0` would show a MAX subscriber zero.
+    expect(INCLUDED_BOOSTED_CAMPAIGNS.MAX).toBe(Infinity);
+    expect(isUnlimitedIncluded(INCLUDED_BOOSTED_CAMPAIGNS.MAX)).toBe(true);
+    expect(includedCountForWire(INCLUDED_BOOSTED_CAMPAIGNS.MAX)).toBeNull();
+    expect(formatIncludedCount(INCLUDED_BOOSTED_CAMPAIGNS.MAX)).toBe("Unlimited");
+    for (const taken of [2, 3, 50]) {
+      const q = quoteCampaignBoost("MAX", taken);
+      expect(q.withinInclusion, `taken=${taken}`).toBe(true);
+      expect(q.upgradeRequired, `taken=${taken}`).toBe(false);
+      expect(q.chargeCredits, `taken=${taken}`).toBe(0);
+    }
   });
 
   it("LITE / FREE / ADMIN are quoted 0 and ineligible — they cannot buy a boost", () => {

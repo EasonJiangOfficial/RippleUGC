@@ -50,7 +50,8 @@ vi.mock("@/lib/admin-auth", () => ({
 }));
 
 import { createBoostedFakePrisma } from "@/lib/plan/__tests__/fake-boosted-prisma";
-import { DELETE, POST } from "@/app/api/campaigns/[id]/boost/route";
+import { DELETE } from "@/app/api/campaigns/[id]/boost/route";
+import { runBoostedCampaignCharges } from "@/lib/plan/boosted-campaign-billing";
 import {
   BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   BOOSTED_CAMPAIGN_REF_TYPE,
@@ -113,14 +114,33 @@ afterEach(() => {
 });
 
 describe("DELETE /boost — second request, no refund, handles stay, rail drops", () => {
-  it("first DELETE flips the paid extra; second is alreadyNormal; ledger has no REFUND", async () => {
+  it("first DELETE flips the CHARGED campaign; second is alreadyNormal; ledger has no REFUND", async () => {
+    // ⬅️ RE-POINTED 2026-08-31 (owner: *"For Pro Yeah limited to three boosted
+    // campaigns. Once they meet the three, then obviously make them upgrade to
+    // max, which is unlimited boosted campaigns."*).
+    //
+    // USED TO ASSERT the same DELETE behaviour against a PAID EXTRA bought
+    // through POST /boost: two POSTs on PRO, the second of which debited 30
+    // credits. Pressing Boost never charges now, and PRO cannot reach a fourth
+    // campaign at all — so the roster below is GRANDFATHERED and the DEBIT
+    // comes from the MONTHLY driver, which still bills rows beyond an
+    // inclusion. Every claim of this case is unchanged: one flip, no refund,
+    // the admin handles stay attached, the second press is a no-op.
     await fund("u1");
-    fp.seedCampaign({ id: "included", userId: "u1" });
-    fp.seedCampaign({ id: "paid", userId: "u1" });
-    expect((await POST(new Request("http://localhost/x"), params("included"))).status).toBe(
-      200,
-    );
-    expect((await POST(new Request("http://localhost/x"), params("paid"))).status).toBe(200);
+    for (const [i, id] of ["fill1", "fill2", "included", "paid"].entries()) {
+      fp.seedCampaign({
+        id,
+        userId: "u1",
+        fulfilment: "BOOSTED",
+        boostedAt: new Date(`2026-05-0${i + 1}T00:00:00.000Z`),
+      });
+    }
+    // PRO includes three; `paid` boosted last, so `paid` is the billed one.
+    expect(await runBoostedCampaignCharges({ now: NOW })).toMatchObject({
+      charged: 1,
+      chargedCredits: BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+      included: 3,
+    });
 
     fp.connectedAccounts.push({
       id: "h-ig",

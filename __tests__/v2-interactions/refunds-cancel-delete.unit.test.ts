@@ -35,7 +35,10 @@ import { createBoostedFakePrisma } from "@/lib/plan/__tests__/fake-boosted-prism
 const fp = createBoostedFakePrisma();
 holder.current = fp.client;
 
-import { boostCampaign, unboostCampaign } from "@/lib/plan/boosted-campaign-billing";
+import {
+  runBoostedCampaignCharges,
+  unboostCampaign,
+} from "@/lib/plan/boosted-campaign-billing";
 import {
   BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   BOOSTED_CAMPAIGN_REF_TYPE,
@@ -86,12 +89,36 @@ describe("un-boost does not give the period back", () => {
     expect(BOOSTED_CAMPAIGN_REFUND_ON_UNBOOST).toBe(false);
   });
 
-  it("unboostCampaign writes no REFUND and leaves the paid extra spent", async () => {
+  it("unboostCampaign writes no REFUND and leaves a CHARGED period spent", async () => {
+    // ⬅️ RE-POINTED 2026-08-31 (owner: *"For Pro Yeah limited to three boosted
+    // campaigns. Once they meet the three, then obviously make them upgrade to
+    // max, which is unlimited boosted campaigns."*).
+    //
+    // USED TO ASSERT the same thing about a PAID EXTRA created by
+    // `boostCampaign`: two boosts on PRO, the second of which was charged 30
+    // credits on the spot. `boostCampaign` cannot charge anything any more, and
+    // it cannot even create a fourth boosted campaign — so the DEBIT this case
+    // needs comes from where it still legitimately comes from: the MONTHLY
+    // driver, billing a GRANDFATHERED roster that is already over the
+    // inclusion. The claim is untouched — UN-BOOSTING REFUNDS NOTHING — and it
+    // stays non-vacuous because a real DEBIT is asserted before the un-boost.
     await fundCreator("u1");
-    fp.seedCampaign({ id: "c1", userId: "u1" });
-    fp.seedCampaign({ id: "c2", userId: "u1" });
-    await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "c1", now: MID_CYCLE });
-    await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "c2", now: MID_CYCLE });
+    for (const [i, id] of ["fill1", "fill2", "c1", "c2"].entries()) {
+      fp.seedCampaign({
+        id,
+        userId: "u1",
+        fulfilment: "BOOSTED",
+        boostedAt: new Date(`2026-05-0${i + 1}T00:00:00.000Z`),
+      });
+    }
+
+    // PRO includes three; `c2` boosted last, so `c2` is the one that bills.
+    const sweep = await runBoostedCampaignCharges({ now: MID_CYCLE });
+    expect(sweep).toMatchObject({
+      charged: 1,
+      chargedCredits: BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+      included: 3,
+    });
     const afterCharge = await balanceOf("u1");
     expect(entriesOf(BOOSTED_CAMPAIGN_REF_TYPE).some((e) => e.type === "DEBIT")).toBe(true);
 
