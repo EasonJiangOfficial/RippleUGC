@@ -1,37 +1,50 @@
 /**
- * THE TRIAL RULE — ONE AUTHORITY, TWO BOUNDS, WHICHEVER LANDS FIRST.
+ * THE TRIAL RULE — ONE AUTHORITY, ONE BOUND: THE CLOCK.
  *
- * ═══ THE CURRENT RULING (owner, 2026-08-31) ════════════════════════════════
- * Verbatim: *"combine the current trial, the 7-day thing on production, with
- * the v2 version. It should still be a 7-day free trial and it should be a
- * 7-day free trial with the Max plan."*
+ * ═══ THE CURRENT RULING (owner, 2026-08-31, third revision that day) ═══════
+ * Verbatim: *"shorten this to trial ends in 7 days, also what do you mean
+ * whichever one comes first, it should be 7 days, theres no 5 posts and the
+ * trial is over, the person can use normal api posting, they have enough
+ * credits for 5 boosted posts"*.
  *
- * And, overriding his own 2026-08-15 ruling by name, verbatim: *"When I said
- * there was no clock, I didn't think about the system enough back then.
- * Override that and implement the seven-day trial thing again"*.
- *
- * So the trial has BOTH bounds and it ends at whichever arrives first:
+ * So the trial ends on the clock ALONE:
  *   · SEVEN DAYS — `trialEndsAt <= now` (stamped `now + TRIAL_DURATION_MS`
  *     by lib/stripe.ts at registration and by lib/plan/creator-trial-grant.ts).
- *   · FIVE POSTED VIDEOS — {@link TRIAL_FREE_POSTS}, counted from settled rows.
  * ONE predicate says so, {@link isTrialOver}, and every other function in this
- * module and every caller outside it derives from that one — so the two bounds
- * can never be combined differently in two places.
+ * module and every caller outside it derives from that one — so the rule can
+ * never be spelled two ways in two places. That property is why narrowing the
+ * rule for the third time was a one-line change here instead of an audit of
+ * thirty call sites; keep it.
  *
- * ═══ THE SUPERSEDED RULING (owner, 2026-08-15) ═════════════════════════════
+ * ⛔ FIVE POSTS ENDS NOTHING. {@link TRIAL_FREE_POSTS} survives, and it is a
+ * DESCRIPTION, not a bound: 27.5 credits (`TRIAL_CREDIT_GRANT`,
+ * lib/credits/plans.ts) is what five videos edited and posted on the boosted
+ * rail costs. Posting through the API is free on every plan, so publishing can
+ * never end a trial and nothing may refuse a post because five have gone out.
+ * A creator who publishes fifty inside the week is still trialing on day six.
+ *
+ * ═══ SUPERSEDED RULING #1 (owner, 2026-08-15) ══════════════════════════════
  * Verbatim: *"for trial contradctions fix them it should be 5 free psots"*.
- * That ruling DELETED the clock, and this module was written around its
- * absence ("THERE IS NO CLOCK. DO NOT ADD ONE BACK."). It is superseded BY THE
- * SAME PERSON WHO WROTE IT, on 2026-08-31, who said plainly that it was made
- * without enough thought about the system (quoted above). The clock is back,
- * deliberately, and the tests that pinned its absence were rewritten rather
- * than deleted. The reason the clock
- * was deleted in the first place is still worth knowing: the copy and the code
- * disagreed about the bound. That is fixed here by stating BOTH bounds
- * everywhere (`app/trial-copy.ts`, `lib/support/faqs.ts`), not by dropping one.
+ * That ruling DELETED the clock and made five posts the only bound; this
+ * module was written around the clock's absence ("THERE IS NO CLOCK. DO NOT
+ * ADD ONE BACK."). Superseded by the same person, below.
  *
- * When the five are spent the plan is NOT auto-downgraded and the user is NOT
- * charged. The app blocks them until they choose on /pricing/decide:
+ * ═══ SUPERSEDED RULING #2 (owner, 2026-08-31, earlier the same day) ════════
+ * Verbatim: *"When I said there was no clock, I didn't think about the system
+ * enough back then. Override that and implement the seven-day trial thing
+ * again"*. That put the clock back and left the post budget standing, so
+ * `isTrialOver` was a DISJUNCTION — "seven days or five videos, whichever
+ * comes first" — for a few hours (commit 73c65aee8, ~55 assertions across ~17
+ * files rewritten to pin it). The owner then read that sentence on the pricing
+ * page and rejected the post half outright (quoted at the top).
+ *
+ * ⚠️ READ BOTH SUPERSESSIONS BEFORE CHANGING THIS AGAIN. The rule moved twice
+ * on 2026-08-31. What survived every revision is the reason the module exists:
+ * the copy and the code must name the SAME ending. The 08-15 damage was that
+ * they did not.
+ *
+ * When the seven days are up the plan is NOT auto-downgraded and the user is
+ * NOT charged. The app blocks them until they choose on /pricing/decide:
  *   - Downgrade to Free  → plan = FREE,  trialDecisionMade = true
  *   - Continue with paid → Stripe checkout → plan = PRO/MAX, trialDecisionMade = true
  *
@@ -43,10 +56,10 @@
  *     `!trialEndsAt` short-circuit in this file is that reading, and it still
  *     has to come FIRST: an account with no trial has no clock to expire.
  *   · once the marker is present, `trialEndsAt <= now` ends the trial — the
- *     seven days the owner promised. `lib/stripe.ts`'s `TRIAL_DURATION_MS`
- *     (7 days) is what stamps it.
- * ⚠️ Read it through {@link isTrialOver}. A bare `<= now` at a call site is how
- * the two bounds drift apart again.
+ *     seven days the owner promised, and since 2026-08-31 the ONLY thing that
+ *     ends it. `lib/stripe.ts`'s `TRIAL_DURATION_MS` (7 days) stamps it.
+ * ⚠️ Read it through {@link isTrialOver}. A bare `<= now` at a call site is a
+ * second copy of the rule, and the rule has already moved three times.
  *
  * Pure module — no Prisma, no next/*, no next-auth — so the Railway worker and
  * the Next app can both import it.
@@ -54,11 +67,26 @@
 import type { PostStatus } from "@prisma/client";
 
 /**
- * The trial's ONE number: posted videos included before the decision is forced.
+ * ═══ ⛔ NOT A BOUND. WHAT THE TRIAL'S CREDIT GRANT BUYS. ═══════════════════
  *
- * Every surface that states the trial's bound imports this (via
- * `app/trial-copy.ts` for user-facing text). `app/__tests__/trial-copy.test.ts`
- * fails if a page hardcodes a number or reintroduces a day count.
+ * Owner, 2026-08-31: *"theres no 5 posts and the trial is over, the person can
+ * use normal api posting, they have enough credits for 5 boosted posts"*.
+ *
+ * So five is a SIZE, not a LIMIT. `TRIAL_CREDIT_GRANT` (27.5 credits,
+ * lib/credits/plans.ts) is sized to exactly five videos edited and posted
+ * across three platforms each on the BOOSTED rail. Normal API posting is free
+ * on every plan, so a trialing creator can publish as many videos as they like
+ * and the trial still runs for its seven days.
+ *
+ * WHAT MAY STILL READ IT:
+ *   · copy that describes the grant ("enough for 5 videos edited and posted"),
+ *   · the informational counters — the admin roster's "N posts left"
+ *     (app/api/admin/route.ts), `trial.postsUsed` on GET /api/user/plan, and
+ *     the worker's trial nudge — all of which merely REPORT,
+ *   · {@link TRIAL_POSTS_SELECT}'s `take`, an O(5) read cap for those counters.
+ *
+ * ⛔ WHAT MAY NOT: {@link isTrialOver}, or any gate that refuses a post. The
+ * trial ends on the clock and on nothing else.
  */
 export const TRIAL_FREE_POSTS = 5;
 
@@ -292,62 +320,54 @@ export interface TrialGateUser {
   /** The at-most-five settled posts from {@link TRIAL_POSTS_SELECT}. */
   scheduledPosts?: readonly TrialCountedPost[] | null;
   /**
-   * The budget, PRE-COMPUTED. Only for callers that genuinely cannot supply the
-   * rows (a hand-built shape, a test). When absent the predicates derive it
-   * from `scheduledPosts` themselves, so a caller that passes a row selected
-   * with `EFFECTIVE_PLAN_SELECT` is correct with no extra work — the field it
-   * needs is already in the row and the derivation is not a step anyone can
-   * forget.
+   * ⛔ INFORMATIONAL SINCE 2026-08-31. NO PREDICATE IN THIS MODULE READS IT.
    *
-   * ⚠️ WITH NEITHER PRESENT THIS READS AS 0, i.e. "trial still has budget", and
-   * that PERMISSIVE default is deliberate: this gate WALLS the whole app, and
-   * walling a creator because a call site omitted a field is the worse failure.
-   * `effectivePlan` then resolves the account to MAX, and `canCreatePost` still
-   * re-reads a real row at the one place a sixth post is attempted.
+   * It was the pre-computed post budget while five posts could end a trial.
+   * The owner deleted that ending (*"theres no 5 posts and the trial is
+   * over"*), so nothing here consults it — it is kept on the interface because
+   * a dozen call sites pass `{ ...user, trialPostsPublished }` object literals
+   * built from `EFFECTIVE_PLAN_SELECT`, and because `lib/plan.ts` still reports
+   * the number on GET /api/user/plan as a COUNTER the creator reads.
    */
   trialPostsPublished?: number | null;
 }
 
-/** The budget, from whichever of the two forms the caller supplied. */
-function budgetSpent(user: TrialFundedUser): number {
-  return user.trialPostsPublished ?? countTrialPostsPublished(user);
-}
-
 /**
- * ═══ THE ONE PLACE THE TWO BOUNDS ARE COMBINED ═════════════════════════════
+ * ═══ THE ONE PLACE THE TRIAL ENDS ══════════════════════════════════════════
  *
- * Is this trial FINISHED? True when EITHER bound has landed — seven days, or
- * five posted videos — i.e. WHICHEVER COMES FIRST.
+ * Is this trial FINISHED? True when the seven days are up. That is the whole
+ * rule.
  *
- * Owner, 2026-08-31: *"It should still be a 7-day free trial and it should be
- * a 7-day free trial with the Max plan."* The credit grant (27.5 credits,
- * `lib/credits/plans.ts`) is sized to exactly the five videos, so the two
- * bounds describe the same promise from two directions: the grant is spendable
- * for as long as the trial runs, and neither bound can strand it — a creator
- * who posts all five inside the week has spent the grant on the thing it was
- * sized for, and a creator who posts none still had the full seven days to.
+ * Owner, 2026-08-31, narrowing his own ruling from earlier the same day:
+ * *"what do you mean whichever one comes first, it should be 7 days, theres no
+ * 5 posts and the trial is over, the person can use normal api posting, they
+ * have enough credits for 5 boosted posts"*.
+ *
+ * ⛔ DO NOT ADD A SECOND CONDITION. Posting is free on every plan, so
+ * publications cost Ripple nothing and cannot end a subsidy. The five in
+ * {@link TRIAL_FREE_POSTS} describes the credit grant's SIZE and is not a
+ * budget anything is allowed to run out of. A creator with five published
+ * videos and days left is STILL TRIALING.
  *
  * ⚠️ CALLERS MUST NOT RE-DERIVE THIS. `needsTrialDecision`, `isTrialFunded`,
- * `lib/plan.ts#getPlanStatus` and the decide page all route through here. Two
- * bounds written out twice is how the app ends up refusing a post the sidebar
- * says is free.
+ * `lib/plan.ts#getPlanStatus` and the decide page all route through here. The
+ * rule has been rewritten three times; each time it was a one-line change
+ * ONLY because there is exactly one line to change.
  *
- * ⚠️ ASSUMES A TRIAL EXISTS. It does NOT check `trialEndsAt !== null` for the
- * marker reading — an absent marker means "no trial", not "expired trial", and
- * every caller below short-circuits on it before reaching here. Called with a
- * null marker this returns the BUDGET answer alone, which is the permissive
- * direction and matches the pre-existing default (see `TrialGateUser`).
+ * ⚠️ ASSUMES A TRIAL EXISTS. It does NOT treat a null `trialEndsAt` as an
+ * ending — an absent marker means "no trial", not "expired trial", and every
+ * caller below short-circuits on it before reaching here. Called with a null
+ * marker this answers FALSE, the permissive direction, matching the
+ * pre-existing default (see `TrialGateUser`).
  */
 export function isTrialOver(
   user: TrialFundedUser,
   now: Date = new Date(),
 ): boolean {
-  // CLOCK — the seven days are up.
-  if (user.trialEndsAt && user.trialEndsAt.getTime() <= now.getTime()) {
-    return true;
-  }
-  // USAGE — the five free videos are spent.
-  return budgetSpent(user) >= TRIAL_FREE_POSTS;
+  // THE CLOCK, AND NOTHING ELSE.
+  return Boolean(
+    user.trialEndsAt && user.trialEndsAt.getTime() <= now.getTime(),
+  );
 }
 
 /**
@@ -356,20 +376,19 @@ export function isTrialOver(
  *
  * The account must HAVE a trial (`trialEndsAt` set), must not have decided yet,
  * and must have no real paid subscription. Given that, the gate fires on
- * {@link isTrialOver} — EITHER bound, whichever comes first:
- *   - CLOCK: `trialEndsAt <= now`.
- *   - USAGE: `trialPostsPublished >= TRIAL_FREE_POSTS`.
+ * {@link isTrialOver} — the CLOCK: `trialEndsAt <= now`.
  *
- * ═══ THE CLOCK IS BACK (owner, 2026-08-31) — SUPERSEDES 2026-08-15 ═════════
- * Between 2026-08-15 and 2026-08-31 this fired on USAGE only, and the docblock
- * here read "THERE IS NO CLOCK. DO NOT ADD ONE BACK." The owner has since
- * asked for both: *"It should still be a 7-day free trial"*, and overridden
- * this very paragraph: *"When I said there was no clock, I didn't think about
- * the system enough back then. Override that and implement the seven-day trial
- * thing again"*. The 08-15 concern
- * was real and is handled the other way now — the product lied because the
- * COPY named one bound while the CODE enforced another, so the copy states
- * both (`app/trial-copy.ts`, `lib/support/faqs.ts`) and both are enforced here.
+ * ═══ THE CLOCK, AND ONLY THE CLOCK — TWO SUPERSESSIONS, ONE DAY ════════════
+ * Between 2026-08-15 and 2026-08-31 this fired on POST USAGE only, and the
+ * docblock here read "THERE IS NO CLOCK. DO NOT ADD ONE BACK." The owner
+ * overrode that paragraph on 2026-08-31 (*"When I said there was no clock, I
+ * didn't think about the system enough back then. Override that and implement
+ * the seven-day trial thing again"*), which briefly made it fire on EITHER
+ * bound. Hours later he struck the post half too: *"theres no 5 posts and the
+ * trial is over, the person can use normal api posting"*. The 08-15 concern was
+ * real and is handled the other way now — the product lied because the COPY
+ * named one ending while the CODE enforced another, so the copy names the days
+ * (`app/trial-copy.ts`, `lib/support/faqs.ts`) and the days are what fire here.
  *
  * `now` is a real parameter again. Callers that omit it get `new Date()`;
  * `lib/plan.ts` and the tests inject it.
@@ -394,26 +413,24 @@ export function needsTrialDecision(
   // ADMIN plan is granted manually and never trial-gated.
   if (user.plan === "ADMIN") return false;
 
-  // No trial marker at all → nothing to spend, nothing to decide. Checked
-  // BEFORE the post count on purpose: a coaching / team-provisioned account
-  // never had a trial, so however many posts it makes there is no trial for it
-  // to have used up.
+  // No trial marker at all → nothing to expire, nothing to decide. A coaching
+  // / team-provisioned account never had a trial, so it can never owe the
+  // decision that ends one.
   if (!user.trialEndsAt) return false;
 
-  // CLOCK or USAGE, whichever landed first. One predicate, one place.
+  // THE CLOCK. One predicate, one place.
   return isTrialOver(user, now);
 }
 
 /**
  * Is this account's paid-tier access being funded by Ripple's free trial right
  * now? TRUE iff it has the trial marker, no subscription, is not ADMIN, and
- * {@link isTrialOver} is false — i.e. neither the seven days nor the five posts
- * have run out.
+ * {@link isTrialOver} is false — i.e. the seven days have not run out.
  *
  * Deliberately NOT the same question as `needsTrialDecision`, which asks
  * whether the trial is OVER — `trialDecisionMade` is not read here, because a
- * creator who picks Free on video two is still spending Ripple's money for
- * videos three to five.
+ * creator who picks Free on day two is still spending Ripple's money for the
+ * rest of the week.
  */
 export function isTrialFunded(
   user: TrialFundedUser,
@@ -442,42 +459,29 @@ export function isTrialFunded(
  *   2. `trialEndsAt` is SET — the marker that this account HAS a trial at all.
  *      An ABSENT field reads as "no trial" and short-circuits FALSE before any
  *      date is compared, exactly like the gate above.
- *   3. {@link isTrialOver} is FALSE — neither the seven days nor the five posts
- *      have run out. `trialPostsPublished` absent reads as 0.
+ *   3. {@link isTrialOver} is FALSE — the seven days have not run out.
  *
- * ═══ THE CLOCK IS BACK HERE TOO (owner, 2026-08-31) ════════════════════════
- * Owner, overriding his own 2026-08-15 ruling: *"When I said there was no
- * clock, I didn't think about the system enough back then. Override that and
- * implement the seven-day trial thing again"*.
+ * ═══ THE CLOCK IS THE WHOLE ANSWER HERE TOO (owner, 2026-08-31) ════════════
+ * This predicate has now been all three things in seventeen days: DATE-based
+ * until 2026-08-15, BUDGET-based until 2026-08-31, briefly BOTH, and
+ * date-based again since — *"it should be 7 days, theres no 5 posts and the
+ * trial is over"*. It asks {@link isTrialOver}, the same predicate that ends
+ * the trial for `needsTrialDecision`, because trial-funded and trial-over are
+ * the same fact seen from two sides: Ripple pays for the seven days it
+ * promised and not an hour more.
  *
- * Between 08-15 and 08-31 this asked ONLY "is the budget spent?". It now asks
- * {@link isTrialOver}, the same predicate that ends the trial for
- * `needsTrialDecision` — because trial-funded and trial-over are the same fact
- * seen from two sides: Ripple pays for the five videos it promised, for the
- * seven days it promised, and not one more of either.
- *
- * ⚠️ `trialPostsPublished` IS OPTIONAL, AND WITH IT ABSENT THIS STAYS TRUE
- * UNTIL THE SEVEN DAYS RUN OUT (before 2026-08-31, indefinitely — the clock is
- * now a hard backstop on exactly this case). That is deliberate and it is
- * BOUNDED, not a leak. Every current
- * caller builds this shape from a Prisma `select` of two columns and cannot
- * supply a COUNT QUERY (the same constraint documented on `TrialGateUser`), so
- * they all read the count as 0. What that costs, per consumer:
- *   · `lib/editor/trial-subsidy.ts` — the ONLY money one. `assertTrialEditBudget`
- *     caps a trial-funded account at `TRIAL_FREE_EDITS` (5) NON-CANCELLED
- *     `EditRequest` rows, LIFETIME-per-account, under a per-creator advisory
- *     lock, with no date filter anywhere. So the ceiling is still 5 x $3.50 =
- *     $17.50 per account, forever — the same number a date-based predicate gave.
- *   · `isCreditMeteredUser` / `debitCreditsInTx` / `rollUserCycle` — the account
- *     stays unmetered and is GRANTED NOTHING. Strictly less money, not more.
- *   · `isProTierFeatureEligible`, `requirePlanAccess`, `redirectIfMissingAccess`,
- *     `evaluateDriveWatchPlan` — all DENY when true. Staying true is strictly
- *     more restrictive.
- *   · `lib/plan.ts#canCreatePost` — the count is gated behind `isTrialFunded`,
- *     so an EXPIRED trial skips it and reads 0 spent. That is not the hole it
- *     was before the clock returned: `needsTrialDecision` on the very next line
- *     evaluates `isTrialOver` itself, and the expired clock fires it regardless
- *     of the count. Expired ⇒ refused, spent ⇒ refused.
+ * ⚠️ THE DOLLAR EXPOSURE IS BOUNDED BY EDITS, NOT BY POSTS, and always was.
+ * Posting is free on every plan (the posting partnership covers it), so the
+ * post count never bounded any spend. The one consumer that touches money is
+ * `lib/editor/trial-subsidy.ts`: `assertTrialEditBudget` caps a trial-funded
+ * account at `TRIAL_FREE_EDITS` (5) NON-CANCELLED `EditRequest` rows,
+ * LIFETIME-per-account, under a per-creator advisory lock, with no date filter
+ * anywhere. The ceiling is 5 x $3.50 = $17.50 per account, and dropping the
+ * post bound did not move it by a cent. Every other consumer gets STRICTLY
+ * LESS from a `true`: `isCreditMeteredUser` / `debitCreditsInTx` /
+ * `rollUserCycle` leave the account unmetered and GRANT NOTHING;
+ * `isProTierFeatureEligible`, `requirePlanAccess`, `redirectIfMissingAccess`
+ * and `evaluateDriveWatchPlan` all DENY when true.
  *
  * ⚠️ `trialDecisionMade` IS DELIBERATELY NOT READ, and that is not an omission.
  * `POST /api/pricing/decision/free` sets `trialDecisionMade = true` and leaves
@@ -518,11 +522,9 @@ export interface TrialFundedUser {
    */
   plan?: string | null;
   /**
-   * Settled posts this trial has spent — `countTrialPostsPublished`
-   * (lib/trial-posts.ts). OPTIONAL, absent reads as 0, exactly as on
-   * {@link TrialGateUser} and for the same reason: a dozen callers build this
-   * from a Prisma `select` and cannot supply a COUNT QUERY. See the docblock
-   * above for what "absent" costs, consumer by consumer.
+   * ⛔ INFORMATIONAL SINCE 2026-08-31 — see {@link TrialGateUser}. Settled
+   * posts this trial has published (`countTrialPostsPublished`). No predicate
+   * in this module reads it; it ends nothing.
    */
   trialPostsPublished?: number | null;
   /** Trial window start — see `countTrialPostsPublished`. */

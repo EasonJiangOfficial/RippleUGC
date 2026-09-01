@@ -543,7 +543,7 @@ export type AddToPlannerResult =
         | "CAMPAIGN_REQUIRED"
         | "CAMPAIGN_NOT_FOUND"
         | "NO_LINKED_ACCOUNT_CAMPAIGN"
-        | "TRIAL_POST_CAP";
+        | "TRIAL_ENDED";
       message: string;
     };
 
@@ -826,7 +826,7 @@ export async function addDeliveredEditToPlanner(args: {
       return {
         ok: false,
         status: 403,
-        reason: "TRIAL_POST_CAP",
+        reason: "TRIAL_ENDED",
         message: planCheck.reason,
       };
     }

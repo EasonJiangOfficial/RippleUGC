@@ -11,11 +11,6 @@
 import "dotenv/config";
 import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
-import {
-  countTrialPostsPublished,
-  TRIAL_FREE_POSTS,
-  TRIAL_POSTS_SELECT,
-} from "@/lib/trial-gate";
 import { getStripeConnectEnabled } from "@/lib/site-settings";
 import { createSignedDownloadUrl, uploadBuffer, getPublicUrl, deleteStorageObject, ensureVideoStoragePathInBucket, storagePathHasFileExtension } from "@/lib/storage";
 import { buildDriveImportStoragePath } from "@/lib/drive/import-storage-path";
@@ -138,7 +133,7 @@ import {
   sendFailureEmail,
   sendWarmupReminderEmail,
   sendTokenExpiryEmail,
-  sendTrialBudgetEmail,
+  sendTrialEndingEmail,
 } from "@/lib/notifications";
 import type {
   PublishJobData,
@@ -2510,29 +2505,28 @@ if (roles.has("housekeeping")) cron.schedule("0 9 * * *", () => {
 // (see app/api/pricing/decision/*). This cron's ONLY job is to send notification
 // emails — it never mutates a plan.
 //
-// ⚠️ RESTORED AT THE v2/catchup <- main MERGE (2026-08-31), AND THE REVERT IT
-// UNDID WAS SILENT. `main`'s 7-day-clock revert rewrote this block to select on
-// `trialEndsAt` within ±24h and mail `sendTrialExpiryEmail(daysLeft)`. Because
-// this branch's version and `main`'s touched overlapping lines, git resolved
-// worker/index.ts WITHOUT A CONFLICT and simply took `main`'s — which would have
-// deleted the post-budget email (and `sendTrialBudgetEmail` with it) from a
-// branch that still has a post budget, with nothing in the merge to review.
-// Pinned by lib/__tests__/trial-gate.test.ts, which is what caught it.
+// ⚠️ IT NUDGES ON THE CLOCK, WHICH IS THE ONLY THING THAT ENDS A TRIAL (owner,
+// 2026-08-31: *"it should be 7 days, theres no 5 posts and the trial is over,
+// the person can use normal api posting, they have enough credits for 5
+// boosted posts"*). Until then it nudged on a POST BUDGET, at one free video
+// left and at zero — and it carried a filed note admitting the clock arm was
+// missing, so an account whose week ran out with videos to spare was walled
+// and never told why. That gap is closed here: there is one bound now and this
+// watches it.
 //
-// It nudges on the trial's USAGE bound: at one free video left, and at zero.
-// Anything earlier is noise, and `sendTrialBudgetEmail` keys its messageKey on
-// the REMAINING COUNT, so a re-run cannot double-send the same nudge.
+// It fires at one day left and at zero. Anything earlier is noise, and
+// `sendTrialEndingEmail` keys its messageKey on the CLAMPED day count, so the
+// standing "ended" state collapses to one key and a re-run cannot double-send.
 //
-// ⚠️ KNOWN UNDER-COVERAGE, DELIBERATE AND FILED: the trial now ALSO ends on the
-// SEVEN-DAY CLOCK (`isTrialOver`, lib/trial-gate.ts), and this cron does not
-// watch it — an account whose week runs out with videos to spare is gated by
-// `needsTrialDecision` but gets no email. Adding that arm is a behaviour change
-// to a second email variant, not a merge resolution, so it is left as a
-// follow-up rather than widened here. It under-notifies; it never lies.
+// ⚠️ `trialEndsAt` IS READ AS A DATE HERE, WHICH IS SAFE ONLY BECAUSE THE ROW
+// IS ALREADY NARROWED. The `where` below has the marker test (`not: null`), so
+// every row reaching the loop HAS a trial; the arithmetic is then the same
+// question `isTrialOver` asks. It is not a second copy of the rule — the rule
+// is "is it over", and this asks "how close is it", which no predicate exports.
 if (roles.has("housekeeping")) cron.schedule("30 9 * * *", () => {
   // 10 min TTL — one email per affected user; bounded by email throughput.
   void safeWithCronLock("trial-end-alerts", 10 * 60 * 1000, async () => {
-    console.log("[cron] Checking trial post budgets...");
+    console.log("[cron] Checking trial end dates...");
     try {
       const users = await prisma.user.findMany({
         where: {
@@ -2547,26 +2541,32 @@ if (roles.has("housekeeping")) cron.schedule("30 9 * * *", () => {
         },
         select: {
           email: true,
-          creatorTrialGrantedAt: true,
-          scheduledPosts: TRIAL_POSTS_SELECT,
+          trialEndsAt: true,
         },
       });
 
+      const now = Date.now();
       let sent = 0;
       for (const user of users) {
-        if (!user.email) continue;
-        const left = TRIAL_FREE_POSTS - countTrialPostsPublished(user);
-        // Only nudge at the last video and at zero. Anything earlier is noise.
+        if (!user.email || !user.trialEndsAt) continue;
+        // Rounded UP so the last partial day still reads as a day, and clamped
+        // at 0 — the same arithmetic `trialDaysLeft` (app/trial-copy.ts) shows
+        // the creator in the sidebar, so the email and the widget agree.
+        const left = Math.max(
+          0,
+          Math.ceil((user.trialEndsAt.getTime() - now) / (24 * 60 * 60 * 1000)),
+        );
+        // Only nudge on the last day and once it is over.
         if (left > 1) continue;
 
-        await sendTrialBudgetEmail(user.email, left).catch((e) =>
-          console.error(`[cron] Failed to send trial-budget email to ${user.email}:`, e)
+        await sendTrialEndingEmail(user.email, left).catch((e) =>
+          console.error(`[cron] Failed to send trial-ending email to ${user.email}:`, e)
         );
         sent++;
-        console.log(`[cron] Sent trial-budget email to ${user.email} (${left} free video(s) left)`);
+        console.log(`[cron] Sent trial-ending email to ${user.email} (${left} day(s) left)`);
       }
 
-      if (sent === 0) console.log("[cron] No trial budgets near their limit");
+      if (sent === 0) console.log("[cron] No trials near their end date");
     } catch (err) {
       console.error("[cron] Trial-budget alert error:", err);
       await recordAlert({

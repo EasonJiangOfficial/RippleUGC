@@ -53,15 +53,15 @@
  *     rows land and three are reported deferred; refusing all twenty because
  *     the eighteenth did not fit is the failure this whole design is against.
  *
- *   TRIAL BUDGET SPENT → 403 when ZERO slots remain (only items carrying video).
- *     `remainingTrialPosts` is the QUANTITY behind `canCreatePost`'s trial
- *     half, which `remainingPostsToday` cannot see: a trialing creator
- *     resolves to MAX, so the day cap answers 100 to someone who has already
- *     posted all five free videos. At 0 remaining the whole batch is refused
- *     because nothing they wait for makes it pass. At 1–5 remaining the batch
- *     is TRUNCATED like the day cap — plan what fits, refuse extras per item —
- *     so 4/5 used cannot mint 50 rows. Already-planned replays do not consume
- *     a slot.
+ *   ⛔ THERE IS NO TRIAL POST CAP HERE ANY MORE (owner, 2026-08-31: *"theres
+ *     no 5 posts and the trial is over, the person can use normal api posting,
+ *     they have enough credits for 5 boosted posts"*). This route carried a
+ *     403-at-zero / truncate-at-1-to-5 ceiling built on `remainingTrialPosts`,
+ *     for the hours the trial ended at "seven days or five videos". Posting on
+ *     the API rail is free on every plan, so a trialing creator's fiftieth
+ *     batch row costs Ripple nothing. A LAPSED trial is still refused, by
+ *     `canCreatePost`'s `needsTrialDecision` on the single-post path and by
+ *     the plan wall — on the clock, not on a count.
  *
  *   EDITOR ASSIGNMENT NOT ALLOWED / NOT AFFORDABLE → 403 / 402, NOTHING CREATED.
  *     Added 2026-08 for the owner's third leg (*"assigning vids for auto
@@ -137,9 +137,6 @@ import {
   EFFECTIVE_PLAN_SELECT,
   effectivePlan,
   remainingPostsToday,
-  remainingTrialPosts,
-  trialPostBudgetExtraReason,
-  trialPostBudgetSpentReason,
   type EffectivePlanUser,
 } from "@/lib/plan";
 import { resolvePremiumRailGate } from "@/lib/plan/premium-rail-gate";
@@ -1515,96 +1512,6 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     });
     const deniedByCap = new Set(capped.denied.map((i) => videoedIndices[i]));
 
-    // ── The TRIAL's 5-post budget — the refusal the day cap cannot make ────
-    // `remainingPostsToday` reads `PLAN_LIMITS[effectivePlan].postsPerDay` and
-    // nothing else, and a trialing creator resolves to MAX — so it answers 100
-    // to someone who has already posted all five of their free videos. This is
-    // the SHARED meter `canCreatePost` reads, as a QUANTITY: a yes/no at 4/5
-    // used would admit a 50-item batch and overshoot the five.
-    //
-    // ⚠️ ZERO REMAINING IS A WHOLE-BATCH REFUSAL. Nothing the creator waits
-    // for makes it pass, so trimming to "as many as fit" would silently plan
-    // zero new rows. ONE-TO-FIVE REMAINING TRUNCATES, like the day cap: plan
-    // what fits, refuse extras per item. Already-planned replays do not take
-    // a slot — they are skipped before the decrement in the loop below.
-    //
-    // The two conditions narrow the trial half:
-    //   • video only — a videoless planner shell has never metered on ANY path
-    //     (`POST /api/posts/draft` does not call this gate at all), and the
-    //     PATCH that later attaches its video runs the gate itself.
-    //   • day-cap room only — the OTHER refusal inside `canCreatePost` is the
-    //     day cap, already applied per item above, and losing the whole batch
-    //     to it is the failure this route is designed against.
-    const trialAllowance = await remainingTrialPosts(userId!);
-    let trialRoom = trialAllowance.remaining;
-    if (
-      videoedIndices.length > 0 &&
-      allowance.remaining > 0 &&
-      Number.isFinite(trialAllowance.limit) &&
-      trialAllowance.remaining === 0
-    ) {
-      return NextResponse.json(
-        { error: trialPostBudgetSpentReason(), upgradeRequired: true },
-        { status: 403 },
-      );
-    }
-
-    // ── AN OVERSIZED BATCH IS REFUSED WHOLE, NOT TRUNCATED ─────────────────
-    //
-    // ⛳ OWNER RULING, 2026-08-26 — asked truncate-vs-refuse, the answer was
-    // "Do A": refuse the whole batch. The restored V2 route truncated instead
-    // ("plan what fits, refuse extras per item"), which reads reasonable and is
-    // NOT safe here.
-    //
-    // Why truncating is the unsafe half, and it is not a style question: the
-    // rows this route mints ALREADY CARRY their `videoId`, and the PATCH that
-    // later promotes such a row to publishable gates on `if (videoId &&
-    // !post.videoId)` — structurally skipped by a row that arrived with its
-    // video attached. So every row admitted past the trial's five is a free
-    // post on Ripple's posting partnership that no later gate can catch.
-    //
-    // The QUANTITY is the point. A yes/no gate at 4/5 used would admit all
-    // fifty; `shortfallPosts` tells the creator exactly how far over they are.
-    //
-    // ⚠️ REPLAYS ARE EXCLUDED BEFORE MEASURING. A retry of a partly-committed
-    // batch must not be re-counted against the budget, or each attempt would
-    // get poorer than the last and a retry could never converge. This repeats
-    // the loop's own idempotency read for videoed items only; the duplicate
-    // read is deliberate, because the refusal has to happen BEFORE any write
-    // and the loop's copy happens after.
-    if (
-      videoedIndices.length > 0 &&
-      allowance.remaining > 0 &&
-      Number.isFinite(trialAllowance.limit) &&
-      trialAllowance.remaining > 0
-    ) {
-      let newVideoed = 0;
-      for (const index of videoedIndices) {
-        const item = items[index]!;
-        const prior =
-          (await readBatchOperation(
-            batchOperationKey("batch-plan", userId!, batchRunId, item.ref),
-          )) ??
-          (await findBatchOperation({
-            flow: "batch-plan",
-            userId: userId!,
-            batchRunId,
-            ref: item.ref,
-          }));
-        if (!prior) newVideoed += 1;
-      }
-      if (newVideoed > trialAllowance.remaining) {
-        return NextResponse.json(
-          {
-            error: trialPostBudgetExtraReason(trialAllowance.remaining),
-            shortfallPosts: newVideoed - trialAllowance.remaining,
-            upgradeRequired: true,
-          },
-          { status: 409 },
-        );
-      }
-    }
-
     // ── Create, one row at a time, each failure its own ────────────────────
     const outcomes: BatchOutcome[] = [];
     // Unique-per-row sortOrder offset, same convention as the draft route and
@@ -1686,27 +1593,6 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
           message: dayCapMessage(allowance.limit),
         });
         continue;
-      }
-
-      // Trial slots are consumed only by NEW videoed rows. Replays above
-      // already continued. Videoless shells never meter. A paying account
-      // has remaining Infinity and skips this.
-      if (
-        item.videoId &&
-        ownedVideoIds.has(item.videoId) &&
-        Number.isFinite(trialRoom)
-      ) {
-        if (trialRoom <= 0) {
-          outcomes.push({
-            ref: item.ref,
-            status: "failed",
-            phase: "plan",
-            code: "REFUSED",
-            message: trialPostBudgetExtraReason(trialAllowance.remaining),
-          });
-          continue;
-        }
-        trialRoom -= 1;
       }
 
       // This row's deal: its own if it overrode, else the batch's. Resolved

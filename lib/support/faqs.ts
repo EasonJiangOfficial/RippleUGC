@@ -12,7 +12,8 @@
  * for themselves, and for the same reason: a price in a string does not
  * participate in arithmetic, so a stale one cannot fail — it just lies to a
  * customer. `priceCredits` is the SAME versioned table the ledger charges
- * against, `TRIAL_FREE_POSTS` is the one the trial gate counts against, and
+ * against, `TRIAL_FREE_POSTS` is the SIZE of the trial's credit grant (it
+ * ends nothing — see lib/trial-gate.ts), and
  * `CREDIT_METERED_PLANS` is the list the credit system itself checks.
  *
  * ═══ WORDING IS REUSED, NOT REDRAFTED ══════════════════════════════════════
@@ -190,17 +191,17 @@ export function buildSupportFaqs(): readonly SupportFaqSection[] {
             //
             // A support page is the one surface a creator reads BECAUSE they are
             // confused, so it must state exactly what `needsTrialDecision`
-            // enforces — which is now `isTrialOver`: seven days, or five posted
-            // videos, whichever lands first. The 08-15 wording ("There is no
-            // time limit") is the single most misleading sentence the product
-            // could carry today, because a creator who believes it will idle
-            // through the whole window.
+            // enforces — which is `isTrialOver`, and since 2026-08-31 that is
+            // the CLOCK ALONE. Owner: *"it should be 7 days, theres no 5 posts
+            // and the trial is over, the person can use normal api posting,
+            // they have enough credits for 5 boosted posts"*. Two earlier
+            // wordings are retired: "There is no time limit" (2026-08-15) and
+            // "whichever comes first" (2026-08-31, earlier the same day).
             //
             // ⚠️ THE DAY COUNT IS DERIVED FROM `TRIAL_DURATION_MS`, NEVER TYPED.
-            // The digit is the source of truth's, exactly like TRIAL_FREE_POSTS.
-            `Your trial ends at whichever comes first: ${plural(TRIAL_FREE_POSTS, "published video")}, or ${plural(TRIAL_TOTAL_DAYS, "day")} from when it started.`,
-            "Only videos that actually published count against the five. A post that failed does not use one up, and one video sent to several platforms is still one of the five.",
-            "When either limit is reached you pick a plan before you carry on posting. Nothing is charged automatically.",
+            `Your trial ends ${plural(TRIAL_TOTAL_DAYS, "day")} after it starts. That is the only thing that ends it.`,
+            `Posting through the API is free on every plan, so publishing does not use the trial up. However many videos you send out, the trial runs its ${plural(TRIAL_TOTAL_DAYS, "day")}.`,
+            `The trial's credits cover about ${TRIAL_FREE_POSTS} videos edited and posted on the boosted rail. When the ${plural(TRIAL_TOTAL_DAYS, "day")} are up you pick a plan before you carry on. Nothing is charged automatically.`,
           ],
           link: { href: "/pricing", label: "See the plans" },
         },

@@ -8,13 +8,10 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { SidebarCredits } from "@/components/credits/SidebarCredits";
 import {
-  TRIAL_FREE_POSTS,
   TRIAL_TOTAL_DAYS,
-  trialClosestBound,
   trialDaysLeft,
   trialDaysSentence,
-  trialPostsRemaining,
-  trialRemainingSentence,
+  trialProgressFraction,
 } from "@/app/trial-copy";
 import {
   LayoutDashboard,
@@ -1191,14 +1188,14 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   const userPlan = planData.plan;
   const isTrialUser = planData.trialUser ?? false;
   const trialExpired = planData.trial?.trialExpired ?? false;
-  // ⚠️ POSTS **AND** DAYS (owner, 2026-08-31, reversing the 08-15 ruling this
-  // block used to carry: *"When I said there was no clock, I didn't think about
-  // the system enough back then. Override that and implement the seven-day
-  // trial thing again"*, and on this very widget: *"It should be a credits bar
-  // not like a videos left bar. Also it should show the bar counting down seven
-  // days as well"*). Both bounds are real, so both are on screen.
-  const trialPostsUsed = planData.trial?.trialPostsUsed ?? 0;
-  const trialPostsLeft = trialPostsRemaining(trialPostsUsed);
+  // ⚠️ DAYS ONLY (owner, 2026-08-31, narrowing the ruling this block carried a
+  // few hours earlier). It read POSTS **AND** DAYS while the trial ended at
+  // "whichever comes first"; the owner then struck the post half: *"it should
+  // be 7 days, theres no 5 posts and the trial is over, the person can use
+  // normal api posting, they have enough credits for 5 boosted posts"*. The
+  // widget's own instruction still stands — *"It should be a credits bar not
+  // like a videos left bar. Also it should show the bar counting down seven
+  // days as well"* — and with one bound left it is simply the day countdown.
   const trialCredits = planData.trial?.creditsRemaining ?? null;
 
   // Pro expiry countdown — bar fills up as expiry approaches (more filled = less time left)
@@ -1211,12 +1208,11 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // Bar shows time remaining: full = lots of time, drains toward empty as expiry nears
   const expiryProgress = isExpiring ? Math.max(0, Math.min(1, daysLeft / totalDays)) : 0;
 
-  // ═══ THE TRIAL BAR SHOWS WHICHEVER BOUND WILL END IT FIRST ═══════════════
-  // `isTrialOver` (lib/trial-gate.ts) ends the trial at seven days OR five
-  // posted videos, whichever lands first. A bar plotted against ONE of those
-  // tells a creator with six days and no videos left that they have six days.
-  // `trialClosestBound` takes the min of the two, and names which one it drew,
-  // so the label under the bar can say what is actually running out.
+  // ═══ THE TRIAL BAR COUNTS DOWN THE DAYS ══════════════════════════════════
+  // `isTrialOver` (lib/trial-gate.ts) ends the trial on the clock and on
+  // nothing else, so the bar plots the clock. It used to plot
+  // `trialClosestBound` — the min of days-left and posts-left — which is now a
+  // min over one number.
   //
   // ⚠️ THE DAY COUNT IS RE-EVALUATED ON A TIMER, NOT COMPUTED ONCE. A count
   // taken at mount is wrong within the hour and stays wrong for as long as the
@@ -1232,11 +1228,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     return () => clearInterval(id);
   }, [isTrialUser]);
   const trialDays = trialDaysLeft(planData.trial?.trialEndsAt, new Date(clockTick));
-  const trialBar = trialClosestBound({
-    daysLeft: trialDays,
-    postsUsed: trialPostsUsed,
-  });
-  const trialProgress = isTrialUser ? trialBar.fraction : 0;
+  const trialProgress = isTrialUser ? trialProgressFraction(trialDays) : 0;
 
   return (
     <TooltipProvider delayDuration={0}>
@@ -1567,27 +1559,29 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
         </div>
       )}
 
-      {/* ═══ THE TRIAL RAIL — CREDITS, DAYS, AND VIDEOS ═══════════════════════
+      {/* ═══ THE TRIAL RAIL — CREDITS, AND THE DAYS ══════════════════════════
           Owner, 2026-08-31: *"It should be a credits bar not like a videos left
           bar. Also it should show the bar counting down seven days as well"*.
 
-          THREE FACTS, IN THE ORDER THEY MATTER:
+          TWO FACTS, IN THE ORDER THEY MATTER:
             1. CREDITS — what the trial actually gives them to spend. Read from
                `trial.creditsRemaining`, which lib/plan.ts resolves from the
                real CreditAccount. ⛔ Never a literal 27.5: that figure is
                DERIVED from the rate table and moves with a rate version.
-            2. THE BAR — whichever bound is closer (`trialClosestBound`), with
-               a label naming the one it drew. One bar, because two bars invite
-               the reader to believe the fuller one.
-            3. THE OTHER BOUND, in words, underneath. ⛔ The post budget is NOT
-               dropped: it is still a real limit and dropping it would be the
-               same mistake in reverse.
+            2. THE BAR — the days, which are the whole of what ends the trial.
+
+          ⚠️ THE "N OF 5 FREE VIDEOS LEFT" LINE WAS DELETED (2026-08-31, later
+          the same day). It existed to show the OTHER bound while there were
+          two. The owner struck that bound — *"theres no 5 posts and the trial
+          is over, the person can use normal api posting"* — so the line named
+          a limit that no longer exists, on the most-seen surface in the
+          product. A counter nobody is gated by is worse than no counter.
 
           ⛔ NO RATIO ON THE CREDIT FIGURE. `SidebarCredits` and
           `CreditBalanceCard` both had their `/ N` removed today — purchased
           credits stack above the allotment, so a fraction whose numerator can
-          exceed its denominator measures nothing. The bar here is the TRIAL's
-          two bounds, which are genuinely bounded, and never the balance. */}
+          exceed its denominator measures nothing. The bar is the DAYS, which
+          are genuinely bounded, and never the balance. */}
       {!isBrand && !coachOnlyNav && planLoaded && isTrialUser && (
         <div className="mx-3 mb-3 rounded-xl border border-themed bg-[var(--surface-secondary)] p-3">
           {/* The balance, when the server sent one. Nothing is invented when it
@@ -1621,13 +1615,6 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               style={{ width: `${trialProgress * 100}%` }}
             />
           </div>
-          {/* The bound the bar is NOT drawing, so neither is hidden. */}
-          <p
-            className="mt-1.5 text-label text-themed-dim"
-            data-testid="sidebar-trial-posts"
-          >
-            {trialRemainingSentence(trialPostsUsed)}
-          </p>
           <Link
             href="/pricing"
             className="mt-2 flex items-center gap-1 text-label font-medium text-[var(--color-primary)] transition-colors duration-state ease-state hover:opacity-80"

@@ -177,12 +177,20 @@ describe("the trial rail shows credits, days and videos", () => {
     expect(el.textContent).toContain("Trial ended");
   });
 
-  // The post budget is NOT silently dropped — it is still a real bound.
-  it("still shows the video budget alongside the days", async () => {
+  // ⚠️ INVERTED 2026-08-31 (later), NOT DELETED. It read "still shows the
+  // video budget alongside the days", with the note "the post budget is NOT
+  // silently dropped — it is still a real bound". It is no longer a bound:
+  // owner, *"theres no 5 posts and the trial is over, the person can use
+  // normal api posting, they have enough credits for 5 boosted posts"*. A
+  // counter nobody is gated by, on the most-seen surface in the product, reads
+  // as a limit — so the row is gone and this fails if it comes back.
+  it("⛔ shows NO video budget — the days are the whole rail", async () => {
     renderTrial({ postsUsed: 2 });
-    expect((await screen.findByTestId("sidebar-trial-posts")).textContent).toContain(
-      "3 of your 5 free videos left",
-    );
+    // The days row is still there…
+    expect(await screen.findByTestId("sidebar-trial-days")).toBeTruthy();
+    // …and the post row is not.
+    expect(screen.queryByTestId("sidebar-trial-posts")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/free videos left/i);
   });
 
   // ⛔ NO `/ N` ANYWHERE NEAR THE BALANCE. Purchased credits stack above the

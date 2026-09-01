@@ -3,9 +3,16 @@
  *
  * 1. `canCreatePost` gated the trial's 5-post budget on posts that had already
  *    PUBLISHED, so 100 posts could be SCHEDULED before the first one settled.
+ *    ⚠️ MOOT SINCE 2026-08-31 — see the DEFECT 1 block below. The owner
+ *    deleted the post budget outright (*"theres no 5 posts and the trial is
+ *    over, the person can use normal api posting, they have enough credits
+ *    for 5 boosted posts"*), so there is no budget for a queued row to fill.
+ *    The cases are inverted rather than dropped.
  * 2. That refusal sat inside `if (isTrialFunded(user))`, which is FALSE once
  *    the 7 days lapse — i.e. skipped for exactly the population that owes a
- *    decision. The client `TrialGate` redirected; the server did not.
+ *    decision. The client `TrialGate` redirected; the server did not. ⛳ THIS
+ *    ONE IS THE LIVE DEFECT AND ITS FIX IS UNCHANGED: the wall is evaluated
+ *    unconditionally, and since 2026-08-31 the clock is what fires it.
  * 3. `needsFreePlanUpgrade` keyed its coaching carve-out on `trialEndsAt !==
  *    null`, but BOTH live writers of a FREE row NULL that column — so a
  *    cancelled ex-customer and a caught trial-recycler were the only cohorts
@@ -83,11 +90,15 @@ beforeEach(() => {
 // ═══════════════════════════════════════════════════════════════════════════
 // DEFECT 1 — the publish-side cap: queued posts must fill the trial budget
 // ═══════════════════════════════════════════════════════════════════════════
-describe("canCreatePost — the trial budget counts the IN-FLIGHT commitment", () => {
-  it("refuses the 6th post when 5 are SCHEDULED and none has published yet", async () => {
-    // Day 1 of the trial. Nothing has settled, so `countTrialPostsPublished`
-    // reads 0 — and the creator has already committed every one of their five
-    // videos to the queue. Admitting a sixth is how one trial delivers 100.
+// ⚠️ INVERTED 2026-08-31, NOT DELETED. Every case here pinned the IN-FLIGHT
+// half of a five-post budget. The owner deleted the budget itself, so the
+// question "does a queued row fill a slot?" has no slot to fill — and the
+// machinery that answered it (`countTrialPostBudgetUsed`, its advisory lock,
+// its two `count` calls) is deleted with it. The cases stay, asserting that
+// none of it refuses a post, because "a queued trial post blocks the next one"
+// is the exact thing this file's own history would teach a reader to re-add.
+describe("canCreatePost — the trial budget no longer refuses anything", () => {
+  it("admits the 6th post when 5 are SCHEDULED and none has published", async () => {
     prismaMock.user.findUnique.mockResolvedValue({
       plan: "MAX",
       trialEndsAt: IN_SIX_DAYS,
@@ -96,15 +107,10 @@ describe("canCreatePost — the trial budget counts the IN-FLIGHT commitment", (
     });
     mockPostCounts({ published: 0, inFlight: TRIAL_FREE_POSTS, today: 5 });
 
-    const result = await canCreatePost("u1");
-
-    expect(result.allowed).toBe(false);
-    expect(result.allowed === false && result.reason).toMatch(
-      /posted all 5 videos in your free trial/i,
-    );
+    expect((await canCreatePost("u1")).allowed).toBe(true);
   });
 
-  it("still admits the 5th when 4 are queued and none has published", async () => {
+  it("admits the 5th when 4 are queued and none has published", async () => {
     prismaMock.user.findUnique.mockResolvedValue({
       plan: "MAX",
       trialEndsAt: IN_SIX_DAYS,
@@ -116,62 +122,51 @@ describe("canCreatePost — the trial budget counts the IN-FLIGHT commitment", (
     expect((await canCreatePost("u1")).allowed).toBe(true);
   });
 
-  it("asks Postgres for the queued statuses, and never counts a FAILED row", async () => {
-    // A FAILED / CANCELLED row frees its slot again — never charge a creator
-    // for our failure.
+  it("⛔ asks Postgres for NO trial post count at all", async () => {
+    // INVERTED from "asks Postgres for the queued statuses, and never counts a
+    // FAILED row". The status sets it pinned live on in `getPlanStatus`'s
+    // counter (see lib/__tests__/plan-trial-inflight-window.test.ts, which
+    // took that coverage over). What must be true HERE is stronger and
+    // cheaper: the admission path issues no trial meter read whatsoever, so
+    // there is nothing left that could refuse on one.
     prismaMock.user.findUnique.mockResolvedValue({
       plan: "MAX",
       trialEndsAt: IN_SIX_DAYS,
       stripeSubscriptionId: null,
       trialDecisionMade: false,
     });
-    mockPostCounts({ published: 0, inFlight: 0 });
+    mockPostCounts({ published: TRIAL_FREE_POSTS, inFlight: TRIAL_FREE_POSTS });
 
     await canCreatePost("u1");
 
-    const inFlightCall = prismaMock.scheduledPost.count.mock.calls
+    const trialCounts = prismaMock.scheduledPost.count.mock.calls
       .map((c) => c[0])
-      .find(
-        (a) =>
-          a?.where?.status?.in &&
-          !a.where.status.in.includes("PUBLISHED"),
-      );
-    expect(inFlightCall).toBeDefined();
-    expect([...inFlightCall.where.status.in].sort()).toEqual([
-      "PENDING_APPROVAL",
-      "PUBLISHING",
-      "SCHEDULED",
+      .filter((a) => a?.where?.status?.in);
+    expect(trialCounts, "canCreatePost still meters the trial post budget").toHaveLength(0);
+    // The status set itself is still exported and still correct — it is the
+    // COUNTER's set now, not a gate's.
+    expect([...TRIAL_COUNTED_POST_STATUSES]).toEqual([
+      "PUBLISHED",
+      "PARTIALLY_PUBLISHED",
     ]);
-    for (const freed of ["FAILED", "CANCELLED", "REJECTED"]) {
-      expect(inFlightCall.where.status.in).not.toContain(freed);
-    }
-    // And the settled half is still the shared helper's status set.
-    const settledCall = prismaMock.scheduledPost.count.mock.calls
-      .map((c) => c[0])
-      .find((a) => a?.where?.status?.in?.includes("PUBLISHED"));
-    expect(settledCall.where.status).toEqual({
-      in: [...TRIAL_COUNTED_POST_STATUSES],
-    });
   });
 
-  it("serialises the read under a per-creator advisory lock", async () => {
-    // Two concurrent creates at 4 used both read 4 and both pass. The edit cap
-    // one file over (lib/editor/trial-subsidy.ts) already takes this lock for
-    // exactly the analogous budget.
+  it("⛔ takes NO advisory lock — the read it serialised is gone", async () => {
+    // INVERTED from "serialises the read under a per-creator advisory lock".
+    // The lock existed so two concurrent creates at 4 used could not both read
+    // 4 and both pass. With no ceiling there is no race to lose, and holding a
+    // transaction-scoped lock on every single-post create for a number nobody
+    // acts on is pure contention. `trialPostBudgetLockKey` is deleted.
     const executeRaw = vi.fn().mockResolvedValue(1);
-    const tx = {
-      $executeRaw: executeRaw,
-      scheduledPost: { count: vi.fn().mockResolvedValue(0) },
-      // The trial WINDOW (`User.creatorTrialGrantedAt`, lib/trial-posts.ts) is
-      // read on the SAME client as the count, so the two see one snapshot —
-      // which is the whole point of taking the lock. The double has to provide
-      // it or the locked read cannot run at all.
-      user: {
-        findUnique: vi.fn().mockResolvedValue({ creatorTrialGrantedAt: null }),
-      },
-    };
     (prismaMock as Record<string, unknown>).$transaction = vi.fn(
-      async (fn: (t: unknown) => Promise<unknown>) => fn(tx),
+      async (fn: (t: unknown) => Promise<unknown>) =>
+        fn({
+          $executeRaw: executeRaw,
+          scheduledPost: { count: vi.fn().mockResolvedValue(0) },
+          user: {
+            findUnique: vi.fn().mockResolvedValue({ creatorTrialGrantedAt: null }),
+          },
+        }),
     );
     prismaMock.user.findUnique.mockResolvedValue({
       plan: "MAX",
@@ -182,10 +177,7 @@ describe("canCreatePost — the trial budget counts the IN-FLIGHT commitment", (
 
     await canCreatePost("u1");
 
-    expect(executeRaw).toHaveBeenCalled();
-    const sql = JSON.stringify(executeRaw.mock.calls[0][0]);
-    expect(sql).toContain("pg_advisory_xact_lock");
-    expect(sql).toContain("trial-post-budget:u1");
+    expect(executeRaw).not.toHaveBeenCalled();
     delete (prismaMock as Record<string, unknown>).$transaction;
   });
 });
@@ -194,16 +186,13 @@ describe("canCreatePost — the trial budget counts the IN-FLIGHT commitment", (
 // DEFECT 2 — the server-side decision wall for a LAPSED trial
 // ═══════════════════════════════════════════════════════════════════════════
 describe("canCreatePost — a lapsed, undecided trial is refused by the SERVER", () => {
-  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was gated purely by a past
-  // `trialEndsAt` making `isTrialFunded` false, which is what let the old
-  // guard fall through to `PLAN_LIMITS.free.postsPerDay = 3` for the
-  // lapsed-trial cohort. Owner ruling: the trial ends on 5 posted videos, not
-  // a date, so `isTrialFunded`/`needsTrialDecision` no longer read `now` at
-  // all. The fact this test protects — the server refuses with the trial
-  // reason instead of quietly handing out 3 free posts a day — still holds;
-  // the fixture now finishes the trial the way it actually ends: all 5
-  // videos published, which `canCreatePost` genuinely observes via
-  // `countTrialPostBudgetUsed`.
+  // ⚠️ THE FIXTURE HAS NOW BEEN WRITTEN THREE WAYS, AND THE FACT IT PROTECTS
+  // HAS NEVER MOVED: the server refuses a lapsed, undecided trial with the
+  // TRIAL reason, instead of quietly handing it 3 FREE posts a day.
+  //   · originally: a past `trialEndsAt`.
+  //   · 2026-08-15: five published videos, because the clock was deleted.
+  //   · 2026-08-31: a past `trialEndsAt` again, and NOTHING published — which
+  //     is the stronger fixture, because it can only pass on the clock.
   it("refuses with the trial reason instead of handing out 3 FREE posts a day", async () => {
     prismaMock.user.findUnique.mockResolvedValue({
       plan: "MAX",
@@ -211,14 +200,16 @@ describe("canCreatePost — a lapsed, undecided trial is refused by the SERVER",
       stripeSubscriptionId: null,
       trialDecisionMade: false,
     });
-    mockPostCounts({ published: TRIAL_FREE_POSTS, inFlight: 0, today: 0 });
+    mockPostCounts({ published: 0, inFlight: 0, today: 0 });
 
     const result = await canCreatePost("u1");
 
     expect(result.allowed).toBe(false);
     expect(result.allowed === false && result.reason).toMatch(
-      /posted all 5 videos in your free trial\. Choose a plan/i,
+      /free trial has ended\. Choose a plan/i,
     );
+    // …and it names the DAYS, never a post budget the product no longer has.
+    expect(result.allowed === false && result.reason).not.toMatch(/posted all/i);
     // NOT the daily-quota refusal — that one would come back the next morning.
     expect(result.allowed === false && result.reason).not.toMatch(
       /Daily post limit/i,

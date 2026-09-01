@@ -1,19 +1,34 @@
 /**
- * `POST /api/posts/batch-plan` — THE TRIAL'S 5-POST BUDGET APPLIES HERE TOO.
+ * `POST /api/posts/batch-plan` — THERE IS NO TRIAL POST CAP HERE. (U05)
  *
- * The hole this file pins shut (U05): the route's ONLY quota read was
- * `remainingPostsToday`, which is `PLAN_LIMITS[effectivePlan].postsPerDay`
- * minus today's count and nothing else. A trialing creator resolves to MAX, so
- * that number is 100 — and the trial's "five videos and then choose a plan"
- * rule, which lives in `canCreatePost`, was never consulted on this path at
- * all.
+ * ⚠️ RENAMED FROM `u05-batch-plan-trial-cap.test.ts` AND INVERTED, 2026-08-31.
+ * Owner: *"shorten this to trial ends in 7 days, also what do you mean
+ * whichever one comes first, it should be 7 days, theres no 5 posts and the
+ * trial is over, the person can use normal api posting, they have enough
+ * credits for 5 boosted posts"*. The filename carried the retired rule, so it
+ * moved with `git mv` rather than being deleted and rewritten.
  *
- * That is not a cosmetic gap, because the rows this route mints may ALREADY
- * CARRY THEIR `videoId`. The PATCH that later promotes such a row to
- * publishable gates on `if (videoId && !post.videoId)` — structurally skipped
- * by a row that arrived with its video attached. So fifty batch-planned rows
- * were fifty free posts on Ripple's posting partnership, per day, for the whole
- * trial window.
+ * ═══ WHAT U05 ORIGINALLY CLOSED, AND WHY IT NO LONGER NEEDS CLOSING ════════
+ * The route's only quota read was `remainingPostsToday` — a trialing creator
+ * resolves to MAX, so that answers 100 — and the trial's "five videos and then
+ * choose a plan" rule was never consulted here. The exploit was real WHILE
+ * five posts ended a trial: the rows this route mints may already carry their
+ * `videoId`, and the PATCH that promotes such a row gates on
+ * `if (videoId && !post.videoId)`, so a row that arrives with its video is
+ * structurally past every later gate. Fifty batch rows were fifty posts the
+ * creator had not paid for.
+ *
+ * They had not paid for them then and they have not now — the difference is
+ * that Ripple's posting partnership covers API posting on EVERY plan, so those
+ * fifty rows cost nothing and the owner has said a trialing creator may have
+ * them. So `remainingTrialPosts`, `trialPostBudgetExtraReason` and the 403/409
+ * ceiling are deleted from the route.
+ *
+ * ⛔ THE CASES ARE INVERTED, NOT DELETED. Each one keeps its fixture and its
+ * name's subject and asserts the batch is PLANNED — because "a batch of fifty
+ * from a five-post trial is refused" is precisely what a future reader would
+ * re-add from this file's own history. What is NOT inverted is the LAPSED
+ * trial: that is still refused, on the clock, and is pinned at the bottom.
  *
  * ⚠️ `@/lib/plan` IS DELIBERATELY NOT MOCKED. The trial rule is the subject of
  * these tests; stubbing `canCreatePost` would assert the route calls a fake,
@@ -206,79 +221,57 @@ beforeEach(() => {
   batchOps.current.clear();
 });
 
-describe("POST /api/posts/batch-plan — the trial's 5-post budget", () => {
-  it("refuses the WHOLE batch, creating nothing, once the trial's five are posted", async () => {
-    store.trialPostsPublished = 5; // TRIAL_FREE_POSTS
+describe("POST /api/posts/batch-plan — no trial post cap", () => {
+  it("plans the batch once the trial's five are posted — publishing is free", async () => {
+    // ⛳ THE OWNER'S OWN CASE: five published videos, days left on the clock,
+    // and a fifty-item batch. Every row is planned.
+    store.trialPostsPublished = 5;
 
     const res = await route.POST(planReq({ items: fiftyVideoedItems() }));
 
-    // ⛳ THE ASSERTION THAT MATTERS, AND IT IS FIRST ON PURPOSE. A status code
-    // alone would pass on a route that refused AFTER minting the rows — and a
-    // committed row with a `videoId` is the whole exploit, because the PATCH
-    // that promotes it to publishable skips its plan gate on a row that already
-    // has its video.
-    expect(store.rows).toHaveLength(0);
-
-    expect(res.status).toBe(403);
-    const body = await res.json();
-    expect(body.error).toMatch(/free trial/i);
-    expect(body.upgradeRequired).toBe(true);
+    expect(res.status).toBe(200);
+    expect(store.rows).toHaveLength(50);
   });
 
   /**
-   * ── RE-EXPRESSED FOR WHOLE-BATCH REFUSAL (owner ruling, 2026-08-26) ───────
+   * ── INVERTED, NOT DELETED (2026-08-31) ───────────────────────────────────
    *
-   * These three cases were written against PER-ITEM TRUNCATION: plan the slots
-   * that fit, mark the rest REFUSED, answer 201. The owner chose whole-batch
-   * refusal instead, so the shape they pinned no longer exists.
+   * These four cases have now been written three ways: per-item truncation
+   * (V2), whole-batch refusal with a `shortfallPosts` quantity (owner ruling,
+   * 2026-08-26), and — since the owner deleted the post bound — no refusal at
+   * all. The fixtures are kept EXACTLY as they were, because each names a
+   * boundary a reader might re-add a ceiling at, and each now asserts the
+   * batch lands whole.
    *
-   * The PROPERTY each one guards is unchanged and still asserted here: the
-   * trial budget is a QUANTITY, not a yes/no, and the shortfall is measured
-   * against the slots actually left. That is the hole u05 exists to close — a
-   * 4/5-used trial admitting a fifty-item batch because `canCreatePost`
-   * answered "yes, one more".
-   *
-   * Why whole-batch: this route's own header, property 1. A creator with three
-   * slots who stages ten would "succeed three times and be refused seven,
-   * having already committed three rows they cannot undo in one press." The
-   * day cap beside it already refuses whole, so truncating on the trial would
-   * make the same "too many" answer differ by which ceiling you hit.
+   * ⛔ `shortfallPosts` IS ASSERTED ABSENT, not merely un-checked. A ceiling
+   * re-added anywhere on this path would have to reintroduce that field or a
+   * 403/409, and both are pinned against below.
    */
-  it("at 4/5 used, a 50-item batch is refused WHOLE, with the shortfall", async () => {
+  it("at 4/5 used, a 50-item batch is planned WHOLE, with no shortfall", async () => {
     store.trialPostsPublished = 4;
 
     const res = await route.POST(planReq({ items: fiftyVideoedItems() }));
 
-    // Nothing committed. A row with a videoId is the exploit: the PATCH that
-    // promotes it skips its plan gate when the video is already attached.
-    expect(store.rows).toHaveLength(0);
-    expect(res.status).toBe(409);
-    const body = await res.json();
-    // 50 staged, 1 slot left => 49 short. The QUANTITY is the point; a yes/no
-    // gate would have admitted all fifty.
-    expect(body.shortfallPosts).toBe(49);
+    expect(res.status).toBe(200);
+    expect(store.rows).toHaveLength(50);
+    expect((await res.json()).shortfallPosts).toBeUndefined();
   });
 
-  it("at a full trial, a 50-item batch is refused WHOLE against the five", async () => {
+  it("at a fresh trial, a 50-item batch is planned WHOLE", async () => {
     store.trialPostsPublished = 0;
 
     const res = await route.POST(planReq({ items: fiftyVideoedItems() }));
 
-    expect(store.rows).toHaveLength(0);
-    expect(res.status).toBe(409);
-    const body = await res.json();
-    // Five slots, fifty staged => 45 short. Proves the ceiling is the trial's
-    // five and not the plan's day cap, which resolves to 100 for a trialing
-    // creator and would have made this 0.
-    expect(body.shortfallPosts).toBe(45);
+    expect(res.status).toBe(200);
+    expect(store.rows).toHaveLength(50);
   });
 
-  it("already-planned replays do not consume remaining trial slots", async () => {
-    // THE PROPERTY THAT SURVIVES THE SHAPE CHANGE, and the reason this case is
-    // kept rather than folded into the one above: a replay of a row this run
-    // already committed must NOT be re-counted against the budget. If it were,
-    // a retry of a partly-committed batch would get poorer every attempt.
-    store.trialPostsPublished = 4; // 1 slot left
+  it("already-planned replays are still not double-minted", async () => {
+    // THE PROPERTY THAT SURVIVES EVERY SHAPE CHANGE: a replay of a row this
+    // run already committed is reported, not re-created. It used to matter
+    // because re-counting made each retry poorer; it still matters because
+    // re-creating would mint a second row for one clip.
+    store.trialPostsPublished = 4;
     for (const [ref, postId] of [["r0", "already-0"], ["r1", "already-1"]]) {
       await batchOps.current.create({
         data: {
@@ -293,29 +286,50 @@ describe("POST /api/posts/batch-plan — the trial's 5-post budget", () => {
 
     const res = await route.POST(planReq({ items: fiftyVideoedItems() }));
 
-    expect(res.status).toBe(409);
-    const body = await res.json();
-    // 48 NEW items against 1 slot => 47 short. NOT 49: the two replayed refs
-    // are excluded before the batch is measured. That difference is the whole
-    // assertion.
-    expect(body.shortfallPosts).toBe(47);
+    expect(res.status).toBe(200);
+    // 50 staged, 2 already committed => 48 new rows.
+    expect(store.rows).toHaveLength(48);
   });
 
-  it("counts a QUEUED post against the budget too — 3 published + 2 scheduled is spent", async () => {
-    // The seam between this unit and U03. Nothing has published five times, so
-    // a route reading only the PUBLISHED meter admits the batch; the five slots
-    // are nonetheless spoken for, and the rows this route mints carry their
-    // `videoId`, so the PATCH that promotes them skips its own gate.
+  it("a QUEUED post does not block the batch either — 3 published + 2 scheduled", async () => {
+    // The seam between this unit and U03. Five slots "spoken for" used to
+    // refuse the batch outright; there are no slots now.
     store.trialPostsPublished = 3;
     store.trialPostsInFlight = 2;
 
     const res = await route.POST(planReq({ items: fiftyVideoedItems() }));
 
-    expect(store.rows).toHaveLength(0);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(200);
+    expect(store.rows).toHaveLength(50);
   });
 
-  it("still plans VIDEOLESS shells for a used-up trial — they have never metered on any path", async () => {
+  it("a LAPSED trial collapses to the FREE day cap, not to unlimited", async () => {
+    // ⚠️ PRE-EXISTING BEHAVIOUR, PINNED HERE FOR THE FIRST TIME — it is NOT a
+    // consequence of deleting the post cap. `remainingTrialPosts` answered
+    // `Infinity` whenever `isTrialFunded` was false, and a LAPSED trial is
+    // exactly that, so the 403 this file used to assert never fired for an
+    // expired creator either: the day cap was always the only ceiling on this
+    // route. What stops the account is `effectivePlan` resolving it to FREE,
+    // whose `postsPerDay` is 3.
+    //
+    // ⚠️ AND IT IS A REAL GAP, FILED RATHER THAN WIDENED HERE: this route never
+    // calls `canCreatePost`, so the decision wall `needsTrialDecision` puts in
+    // front of every other create path is absent, and a lapsed trial can plan
+    // 3 rows a day on a tier V2 says no longer exists. Closing it is a change
+    // to the route's gate ordering, not to the trial rule, so it is reported
+    // rather than smuggled into this pass.
+    store.trialPostsPublished = 0;
+    store.user = {
+      ...TRIALING_USER,
+      trialEndsAt: new Date(Date.now() - 24 * 3600_000),
+    };
+
+    await route.POST(planReq({ items: fiftyVideoedItems() }));
+
+    expect(store.rows).toHaveLength(3);
+  });
+
+  it("still plans VIDEOLESS shells — they have never metered on any path", async () => {
     // A planner shell carries no video, so it cannot publish; attaching one
     // later goes through PATCH /api/posts/[id], whose own `canCreatePost` gate
     // fires exactly because the row has no `videoId` yet. Refusing these here

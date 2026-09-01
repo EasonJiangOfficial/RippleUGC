@@ -166,11 +166,24 @@ describe("landing pricing catalogue mirrors the shared pricing modules", () => {
    * baking the digit into four languages would rebuild that in four more
    * places, out of reach of every guard that watches the English side.
    */
-  it("no trial string hardcodes the free-post count", () => {
+  it("no trial string hardcodes either of the trial's numbers", () => {
+    // ⚠️ RETARGETED 2026-08-31 (later) FROM `{posts}` TO `{days}`. The owner
+    // narrowed the trial to the clock alone (*"it should be 7 days, theres no
+    // 5 posts and the trial is over"*), so `trial.limitSentence` and
+    // `trial.shortLabel` now interpolate the DAY count and
+    // `trial.includesSentence` names no number at all.
+    //
+    // ⛔ NOT WEAKENED: the negative half now bans BOTH digits rather than one,
+    // in every language, which is what the property was always for — five
+    // surfaces once hand-typed the trial's size and three disagreed.
     for (const [key, value] of Object.entries(landingPricing)) {
       if (!key.startsWith("trial.")) continue;
-      expect(value).toContain("{posts}");
-      expect(value).not.toMatch(new RegExp(`\\b${TRIAL_FREE_POSTS}\\b`));
+      expect(value, key).not.toMatch(new RegExp(`\\b${TRIAL_FREE_POSTS}\\b`));
+      expect(value, key).not.toMatch(new RegExp(`\\b${TRIAL_TOTAL_DAYS}\\b`));
     }
+    // The two strings that DO state the bound must carry the token, or a
+    // translator could quietly drop the number and leave a bound-less promise.
+    expect(landingPricing["trial.limitSentence"]).toContain("{days}");
+    expect(landingPricing["trial.shortLabel"]).toContain("{days}");
   });
 });

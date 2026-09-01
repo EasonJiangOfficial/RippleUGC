@@ -17,11 +17,9 @@ import {
   TRIAL_LIMIT_SENTENCE,
   TRIAL_SHORT_LABEL,
   TRIAL_TOTAL_DAYS,
-  trialClosestBound,
   trialDaysLeft,
   trialDaysSentence,
-  trialPostsRemaining,
-  trialRemainingSentence,
+  trialProgressFraction,
 } from "@/app/trial-copy";
 import { TRIAL_DURATION_MS } from "@/lib/trial-gate";
 
@@ -39,28 +37,30 @@ const COPY_SURFACES = [
   "lib/notifications.ts",
 ];
 
-// ⚠️ REWRITTEN 2026-08-31 — THE COPY MOVED, SO THE ASSERTIONS MOVED WITH IT.
+// ⚠️ REWRITTEN TWICE ON 2026-08-31 — THE COPY MOVED, SO THE ASSERTIONS DID.
 //
-// The previous pass left a note here saying `TRIAL_LIMIT_SENTENCE` was known
-// stale ("There is no time limit") and could not be fixed because another
-// agent owned lib/i18n. It is fixed now: the owner put the seven-day bound
-// back on 2026-08-31, `isTrialOver` (lib/trial-gate.ts) enforces BOTH bounds,
-// and the sentence says so — in English and in all four translations, which
-// moved in the same commit.
+// 1. SUPERSEDED (2026-08-15): the pair asserted "says there is no clock" and
+//    "no user-facing string promises days", because the owner had deleted the
+//    clock (*"for trial contradctions fix them it should be 5 free psots"*).
+// 2. SUPERSEDED (2026-08-31, earlier): inverted to "the sentence must name
+//    BOTH bounds", when the clock came back beside the post budget.
+// 3. CURRENT (2026-08-31, later): *"shorten this to trial ends in 7 days, also
+//    what do you mean whichever one comes first, it should be 7 days, theres
+//    no 5 posts and the trial is over, the person can use normal api posting,
+//    they have enough credits for 5 boosted posts"*.
 //
-// ⛔ THESE ARE NOT WEAKENED CHECKS. The old pair asserted "says there is no
-// clock" and "no user-facing string promises days". Both are inverted rather
-// than deleted: the sentence must now name BOTH bounds, and every OTHER
-// user-facing trial string must still promise no days, because only this one
-// sentence carries the day bound.
-describe("the trial's copy states both bounds and which one wins", () => {
-  it("the sentence names the post budget AND the day bound", () => {
-    expect(TRIAL_LIMIT_SENTENCE).toContain(String(TRIAL_FREE_POSTS));
+// ⛔ NOT A WEAKENED CHECK. The sentence is now pinned to name the DAYS and to
+// name NO post budget — which is a strictly harder thing to satisfy by
+// accident than "contains both numbers" was, and it fails loudly if either of
+// the two retired wordings is pasted back.
+describe("the trial's copy states the ONE bound: the days", () => {
+  it("the sentence names the day bound and NOT a post budget", () => {
     expect(TRIAL_LIMIT_SENTENCE).toContain(String(TRIAL_TOTAL_DAYS));
-    // "whichever comes first" is the load-bearing half: five videos OR seven
-    // days on its own reads as a promise of the other one.
-    expect(TRIAL_LIMIT_SENTENCE.toLowerCase()).toContain("whichever comes first");
+    expect(TRIAL_LIMIT_SENTENCE).not.toContain(String(TRIAL_FREE_POSTS));
+    // Both retired wordings, banned by name.
+    expect(TRIAL_LIMIT_SENTENCE.toLowerCase()).not.toContain("whichever comes first");
     expect(TRIAL_LIMIT_SENTENCE.toLowerCase()).not.toContain("no time limit");
+    expect(TRIAL_LIMIT_SENTENCE.toLowerCase()).not.toMatch(/published video/);
   });
 
   it("the day bound is derived, never typed", () => {
@@ -69,25 +69,25 @@ describe("the trial's copy states both bounds and which one wins", () => {
     expect(TRIAL_TOTAL_DAYS).toBe(Math.round(TRIAL_DURATION_MS / 86_400_000));
   });
 
-  it("no OTHER user-facing string promises days", () => {
+  it("no user-facing string still sells a five-post allowance", () => {
+    // INVERTED, NOT DELETED: this case used to ban DAYS from these strings.
+    // The days are the honest bound now, so what must not appear is the
+    // retired one — a post budget the code no longer enforces.
     for (const s of [
       TRIAL_SHORT_LABEL,
       TRIAL_INCLUDES_SENTENCE,
       TRIAL_ENDED_HEADLINE,
-      trialRemainingSentence(0),
-      trialRemainingSentence(TRIAL_FREE_POSTS),
     ]) {
-      expect(s.toLowerCase()).not.toMatch(/\bdays?\b/);
+      expect(s.toLowerCase()).not.toMatch(
+        new RegExp(`${TRIAL_FREE_POSTS}\\s*(free\\s*)?(posts?|videos?)`),
+      );
+      expect(s.toLowerCase()).not.toContain("posted all");
     }
   });
 
-  it("the remaining counter is clamped, so a racing double-post never renders a negative", () => {
-    expect(trialPostsRemaining(0)).toBe(TRIAL_FREE_POSTS);
-    expect(trialPostsRemaining(TRIAL_FREE_POSTS)).toBe(0);
-    expect(trialPostsRemaining(TRIAL_FREE_POSTS + 3)).toBe(0);
-    expect(trialRemainingSentence(TRIAL_FREE_POSTS - 2)).toBe(
-      `2 of your ${TRIAL_FREE_POSTS} free videos left`,
-    );
+  it("the ended headline names the days, so a lapsed creator is told the truth", () => {
+    expect(TRIAL_ENDED_HEADLINE).toContain(String(TRIAL_TOTAL_DAYS));
+    expect(TRIAL_ENDED_HEADLINE.toLowerCase()).toContain("ended");
   });
 });
 
@@ -137,6 +137,12 @@ describe("no trial surface has retyped the trial's numbers as literals", () => {
     // Ripple's own post budget, typed out.
     expect(src).not.toMatch(new RegExp(`\\b${P} free (posts?|videos?)\\b`, "i"));
     expect(src).not.toMatch(new RegExp(`trial ends after ${P} posted`, "i"));
+    // ⛔ ADDED 2026-08-31 (later). The post budget ends nothing now, so a
+    // surface that still SAYS it does is the live regression — and unlike the
+    // literal-number checks above, this catches it even when the sentence is
+    // correctly built from `TRIAL_FREE_POSTS`.
+    expect(src).not.toMatch(/whichever comes first/i);
+    expect(src).not.toMatch(/you have posted all/i);
   });
 });
 
@@ -209,34 +215,35 @@ describe("the trial's day bound", () => {
 });
 
 /**
- * The copy side of `isTrialOver` — the bar must plot the bound that will end
- * the trial, or it promises runway the gate will not honour.
+ * The copy side of `isTrialOver` — the bar plots the bound that ends the trial.
+ *
+ * ⚠️ REPLACED `trialClosestBound` (2026-08-31, later), which took the `min` of
+ * days-left and posts-left and named which one it drew. The post bound is gone
+ * (*"theres no 5 posts and the trial is over"*), so that `min` was over one
+ * number and its `bound` field had one possible value. The cases that pinned
+ * the days half survive verbatim; the two that pinned the posts half are
+ * replaced by the assertion that the post count cannot move the bar at all.
  */
-describe("trialClosestBound — the bar shows whichever comes first", () => {
-  it("draws DAYS when the clock is nearer", () => {
-    const r = trialClosestBound({ daysLeft: 1, postsUsed: 0 });
-    expect(r.bound).toBe("days");
-    expect(r.fraction).toBeCloseTo(1 / TRIAL_TOTAL_DAYS);
+describe("trialProgressFraction — the bar counts down the days", () => {
+  it("draws the days as a fraction of the total", () => {
+    expect(trialProgressFraction(1)).toBeCloseTo(1 / TRIAL_TOTAL_DAYS);
+    expect(trialProgressFraction(TRIAL_TOTAL_DAYS)).toBe(1);
   });
 
-  it("draws POSTS when the budget is nearer", () => {
-    const r = trialClosestBound({ daysLeft: TRIAL_TOTAL_DAYS, postsUsed: 4 });
-    expect(r.bound).toBe("posts");
-    expect(r.fraction).toBeCloseTo(1 / TRIAL_FREE_POSTS);
+  it("a fresh trial is full and an expired one is empty", () => {
+    expect(trialProgressFraction(TRIAL_TOTAL_DAYS)).toBe(1);
+    expect(trialProgressFraction(0)).toBe(0);
   });
 
-  it("a fresh trial is full, and either bound landing empties it", () => {
-    expect(trialClosestBound({ daysLeft: TRIAL_TOTAL_DAYS, postsUsed: 0 }).fraction).toBe(1);
-    expect(trialClosestBound({ daysLeft: 0, postsUsed: 0 }).fraction).toBe(0);
-    expect(
-      trialClosestBound({ daysLeft: TRIAL_TOTAL_DAYS, postsUsed: TRIAL_FREE_POSTS })
-        .fraction,
-    ).toBe(0);
+  it("clamps — a stale clock cannot go past either end", () => {
+    expect(trialProgressFraction(99)).toBe(1);
+    expect(trialProgressFraction(-4)).toBe(0);
   });
 
-  it("clamps — an over-spent budget or a stale clock cannot go past the ends", () => {
-    expect(trialClosestBound({ daysLeft: 99, postsUsed: 0 }).fraction).toBe(1);
-    expect(trialClosestBound({ daysLeft: 3, postsUsed: 99 }).fraction).toBe(0);
+  it("takes ONLY the days — there is no post argument left to pass", () => {
+    // ⛔ THE REGRESSION GUARD. If a post budget is wired back into the bar it
+    // has to change this signature, and this fails.
+    expect(trialProgressFraction.length).toBe(1);
   });
 });
 

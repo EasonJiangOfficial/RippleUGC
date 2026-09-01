@@ -1,20 +1,29 @@
 /**
- * The trial is SEVEN DAYS **or** FIVE VIDEOS, whichever comes first.
+ * The trial is SEVEN DAYS. That is the whole rule.
  *
- * ⚠️ THIS FILE WAS `trial-five-videos-not-date.unit.test.ts`, AND IT WAS
- * RENAMED RATHER THAN DELETED (2026-08-31). Its old name encoded the
- * 2026-08-15 ruling in the filename, and the owner has overridden that ruling
- * himself, in his own words: *"When I said there was no clock, I didn't think
- * about the system enough back then. Override that and implement the seven-day
- * trial thing again"*, plus *"It should still be a 7-day free trial and it
- * should be a 7-day free trial with the Max plan."*
+ * ═══ ⚠️ THIS FILE HAS BEEN RENAMED TWICE, NEVER DELETED ════════════════════
+ *   1. `trial-five-videos-not-date.unit.test.ts` — the 2026-08-15 ruling
+ *      (*"for trial contradctions fix them it should be 5 free psots"*), which
+ *      deleted the clock.
+ *   2. `trial-seven-days-or-five-videos.unit.test.ts` — 2026-08-31, earlier:
+ *      *"When I said there was no clock, I didn't think about the system
+ *      enough back then. Override that and implement the seven-day trial thing
+ *      again"*. The clock came back beside the post budget.
+ *   3. `trial-seven-days.unit.test.ts` — 2026-08-31, later: *"shorten this to
+ *      trial ends in 7 days, also what do you mean whichever one comes first,
+ *      it should be 7 days, theres no 5 posts and the trial is over, the
+ *      person can use normal api posting, they have enough credits for 5
+ *      boosted posts"*.
  *
- * So a past `trialEndsAt` opens the decide page again, and so do five posted
- * videos, and neither waits for the other. Both bounds are combined in exactly
- * one predicate, `isTrialOver` (lib/trial-gate.ts) — this file pins that every
- * consumer answers through it and that no consumer re-derives its own version.
- * POST /api/pricing/decision/free uses that same gate: a clock that ran out IS
- * a pending decision.
+ * Each rename was a `git mv`, because a filename that states a retired rule is
+ * how the retired rule gets re-implemented. Every case that pinned the post
+ * bound is INVERTED here rather than dropped.
+ *
+ * So a past `trialEndsAt` opens the decide page, and NOTHING else does. The
+ * rule lives in exactly one predicate, `isTrialOver` (lib/trial-gate.ts) —
+ * this file pins that every consumer answers through it and that no consumer
+ * re-derives its own version. POST /api/pricing/decision/free uses that same
+ * gate: a clock that ran out IS a pending decision.
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -83,11 +92,12 @@ beforeEach(() => {
   mockUserUpdate.mockResolvedValue({});
 });
 
-describe("the trial is 7 days or 5 videos, whichever comes first", () => {
-  // ⚠️ INVERTED, NOT DELETED. Was "a past date with 4 videos does not gate".
-  it("TRIAL_FREE_POSTS is five, and EITHER bound gates on its own", () => {
+describe("the trial is 7 days, and nothing else ends it", () => {
+  // ⚠️ INVERTED TWICE, NEVER DELETED: "a past date with 4 videos does not
+  // gate" (08-15) → "EITHER bound gates on its own" (08-31, earlier) → this.
+  it("TRIAL_FREE_POSTS is five, and the CLOCK is the only bound", () => {
     expect(TRIAL_FREE_POSTS).toBe(5);
-    // CLOCK alone: four videos left, seven days gone.
+    // CLOCK: four videos left, seven days gone → over.
     expect(
       needsTrialDecision(
         trialUser({ trialEndsAt: PAST, trialPostsPublished: 4 }),
@@ -97,14 +107,24 @@ describe("the trial is 7 days or 5 videos, whichever comes first", () => {
     expect(
       isTrialFunded(trialUser({ trialEndsAt: PAST, trialPostsPublished: 4 }), NOW),
     ).toBe(false);
-    // COUNT alone: days left, videos gone.
+    // ⛳ THE OWNER'S CASE: days left, five videos published → STILL LIVE.
     expect(
       needsTrialDecision(
         trialUser({ trialEndsAt: FUTURE, trialPostsPublished: 5 }),
         NOW,
       ),
+    ).toBe(false);
+    expect(
+      isTrialFunded(trialUser({ trialEndsAt: FUTURE, trialPostsPublished: 5 }), NOW),
     ).toBe(true);
-    // NEITHER: days left and videos left.
+    // …and fifty published videos change nothing.
+    expect(
+      needsTrialDecision(
+        trialUser({ trialEndsAt: FUTURE, trialPostsPublished: 50 }),
+        NOW,
+      ),
+    ).toBe(false);
+    // Days left and videos left.
     expect(
       needsTrialDecision(
         trialUser({ trialEndsAt: FUTURE, trialPostsPublished: 4 }),
@@ -113,9 +133,10 @@ describe("the trial is 7 days or 5 videos, whichever comes first", () => {
     ).toBe(false);
   });
 
-  // ⚠️ INVERTED, NOT DELETED. The two "past date … stays MAX" halves are now
-  // "past date … resolves FREE": the seven days end the trial on their own.
-  it("effectivePlan: declined FREE stays FREE; a past date ends it; 5 videos end it", () => {
+  // ⚠️ INVERTED TWICE, NEVER DELETED. "past date … stays MAX" (08-15) →
+  // "past date … resolves FREE, and so do 5 videos" (08-31, earlier) → the
+  // date resolves FREE and the videos do NOT.
+  it("effectivePlan: declined FREE stays FREE; a past date ends it; 5 videos do not", () => {
     expect(
       effectivePlan({
         plan: "FREE",
@@ -140,6 +161,7 @@ describe("the trial is 7 days or 5 videos, whichever comes first", () => {
         trialDecisionMade: false,
       }),
     ).toBe("FREE");
+    // ⛳ THE OWNER'S CASE at the plan resolver: five published, days left.
     expect(
       effectivePlan({
         plan: "MAX",
@@ -148,7 +170,7 @@ describe("the trial is 7 days or 5 videos, whichever comes first", () => {
         trialDecisionMade: false,
         trialPostsPublished: 5,
       }),
-    ).toBe("FREE");
+    ).toBe("MAX");
     // Four videos left, but the seven days are gone → over.
     expect(
       effectivePlan({
@@ -190,38 +212,40 @@ describe("the trial is 7 days or 5 videos, whichever comes first", () => {
     }
   });
 
-  it("five posted videos gate even when trialEndsAt is still in the future", () => {
+  // ⚠️ INVERTED, NOT DELETED. Its whole point was that the count gated on its
+  // own; the count gates nothing now, so it pins the inverse — which is the
+  // regression this rename is guarding against.
+  it("five posted videos do NOT gate while trialEndsAt is in the future", () => {
     expect(
       needsTrialDecision(
         trialUser({ trialEndsAt: FUTURE, trialPostsPublished: 5 }),
         NOW,
       ),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       isTrialFunded(trialUser({ trialEndsAt: FUTURE, trialPostsPublished: 5 }), NOW),
-    ).toBe(false);
+    ).toBe(true);
   });
 
-  // ⚠️ INVERTED, NOT DELETED. Was "gates on the 5-video count, not a date
-  // compare", and it asserted `THERE IS NO CLOCK` appeared in the source. Both
-  // halves are now asserted the other way round: the count is still there, and
-  // so is the clock, and the superseded slogan must be GONE from the live
-  // ruling (it survives only inside the paragraph that records the override).
-  it("lib/trial-gate.ts gates on the count AND the clock, in one predicate", () => {
+  // ⚠️ INVERTED TWICE, NEVER DELETED. It asserted `THERE IS NO CLOCK` in the
+  // source (08-15), then that BOTH bounds were wired (08-31, earlier). It now
+  // asserts the clock is there and the count is NOT — and that BOTH
+  // supersessions are recorded verbatim in the module, so the next person to
+  // read it sees that the rule moved twice in one day, who moved it, and why.
+  it("lib/trial-gate.ts gates on the clock alone, in one predicate", () => {
     const src = readFileSync(
       fileURLToPath(new URL("../../lib/trial-gate.ts", import.meta.url)),
       "utf8",
     );
     const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+    // The constant SURVIVES — it is the size of the credit grant.
     expect(src).toMatch(/TRIAL_FREE_POSTS = 5/);
-    // The owner's override is recorded verbatim in the module, so the next
-    // person to read it sees WHO reversed the rule and WHY.
+    // Both owner overrides, verbatim, in the module's own prose.
     expect(src).toMatch(/didn't think about the system enough back then/);
-    // The COUNT bound.
-    expect(code).toMatch(/budgetSpent\(user\) >= TRIAL_FREE_POSTS/);
-    expect(code).toMatch(
-      /return user\.trialPostsPublished \?\? countTrialPostsPublished\(user\)/,
-    );
+    expect(src).toMatch(/theres no 5 posts and the trial is over/);
+    // ⛔ THE COUNT BOUND IS GONE FROM THE LIVE CODE.
+    expect(code).not.toMatch(/>=\s*TRIAL_FREE_POSTS/);
+    expect(code).not.toMatch(/budgetSpent/);
     // The CLOCK bound, and both predicates delegating to it rather than
     // re-deriving it.
     expect(code).toMatch(/export function isTrialOver/);
@@ -260,13 +284,15 @@ describe("POST /api/pricing/decision/free — clocking out IS a decision", () =>
     expect(mockUserUpdate).not.toHaveBeenCalled();
   });
 
-  it("five posted videos open the decline path even if the date is still future", async () => {
+  // ⚠️ INVERTED, NOT DELETED. It opened the decline path on five videos; that
+  // is no longer a pending decision, so the route must refuse to write FREE —
+  // the same 409 a creator with days left gets, because that is what they are.
+  it("five posted videos with days left are 409 — there is no decision pending", async () => {
     mockUserFindUnique.mockResolvedValue(
       trialUser({ trialEndsAt: FUTURE, trialPostsPublished: 5 }),
     );
     const res = await POST(new Request("http://localhost/api/pricing/decision/free"));
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, plan: "FREE" });
-    expect(mockUserUpdate).toHaveBeenCalled();
+    expect(res.status).toBe(409);
+    expect(mockUserUpdate).not.toHaveBeenCalled();
   });
 });

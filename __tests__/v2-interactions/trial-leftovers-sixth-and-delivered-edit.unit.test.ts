@@ -85,16 +85,18 @@ beforeEach(() => {
 });
 
 describe("6th video — canCreatePost is the server backstop", () => {
-  it("refuses the 6th posted video while trialEndsAt is still in the future", async () => {
+  // ⚠️ INVERTED 2026-08-31 (later), NOT DELETED. Owner: *"theres no 5 posts
+  // and the trial is over, the person can use normal api posting, they have
+  // enough credits for 5 boosted posts"*. The case that PAIRS with it — the
+  // lapsed trial IS refused — is directly below, so this file still proves the
+  // server backstop exists rather than merely that it stopped firing.
+  it("ALLOWS the 6th posted video while trialEndsAt is still in the future", async () => {
     prismaMock.user.findUnique.mockResolvedValue(trialRow({ trialEndsAt: FUTURE }));
     mockPublishedAndInflight(TRIAL_FREE_POSTS);
 
     const result = await canCreatePost("u_trial");
 
-    expect(result.allowed).toBe(false);
-    if (result.allowed) throw new Error("unreachable");
-    expect(result.reason).toMatch(/posted all 5 videos in your free trial/i);
-    expect(result.reason).not.toMatch(/ended|expired|days?/i);
+    expect(result.allowed).toBe(true);
   });
 
   // ⚠️ INVERTED, NOT DELETED (2026-08-31). Was "still allows the 5th video when
@@ -122,17 +124,16 @@ describe("6th video — canCreatePost is the server backstop", () => {
     expect(result.allowed).toBe(true);
   });
 
-  it("a 6th in-flight slot also spends the budget — 4 posted + 1 scheduled blocks the next", async () => {
-    // ⚠️ DATE MOVED PAST → FUTURE (2026-08-31): with a lapsed date the clock
-    // would refuse first and this case would stop testing in-flight rows.
+  // ⚠️ INVERTED 2026-08-31 (later), NOT DELETED. An in-flight row cannot spend
+  // a budget that no longer exists — and the admission path takes no post
+  // count at all now, so 4 posted + 1 scheduled blocks nothing.
+  it("a 6th in-flight slot blocks nothing — 4 posted + 1 scheduled still allows", async () => {
     prismaMock.user.findUnique.mockResolvedValue(trialRow({ trialEndsAt: FUTURE }));
     mockPublishedAndInflight(TRIAL_FREE_POSTS - 1, 1);
 
     const result = await canCreatePost("u_trial");
 
-    expect(result.allowed).toBe(false);
-    if (result.allowed) throw new Error("unreachable");
-    expect(result.reason).toMatch(/posted all 5 videos/i);
+    expect(result.allowed).toBe(true);
   });
 });
 
@@ -207,7 +208,10 @@ describe("delivered-edit cap — five subsidised edits, not a clock", () => {
 
 describe("isTrialFunded answers BOTH bounds", () => {
   // ⚠️ INVERTED, NOT DELETED. Was "past date + 4 videos is still funded".
-  it("past date + 4 videos ends it; 5 videos ends it on either side of the date", () => {
+  // ⚠️ INVERTED 2026-08-31 (later), NOT DELETED. Its second half asserted that
+  // five videos end it on EITHER side of the date; five videos end it on
+  // NEITHER side now — only the date does.
+  it("the date ends it at every video count, and the count ends it at none", () => {
     expect(
       isTrialFunded(
         { stripeSubscriptionId: null, trialEndsAt: PAST, trialPostsPublished: 4 },
@@ -234,13 +238,16 @@ describe("isTrialFunded answers BOTH bounds", () => {
       ),
     ).toBe(true);
 
-    for (const trialEndsAt of [PAST, FUTURE]) {
+    for (const [trialEndsAt, over] of [
+      [PAST, true],
+      [FUTURE, false],
+    ] as const) {
       expect(
         isTrialFunded(
           { stripeSubscriptionId: null, trialEndsAt, trialPostsPublished: 5 },
           NOW,
         ),
-      ).toBe(false);
+      ).toBe(!over);
       expect(
         needsTrialDecision(
           {
@@ -252,7 +259,7 @@ describe("isTrialFunded answers BOTH bounds", () => {
           },
           NOW,
         ),
-      ).toBe(true);
+      ).toBe(over);
     }
   });
 

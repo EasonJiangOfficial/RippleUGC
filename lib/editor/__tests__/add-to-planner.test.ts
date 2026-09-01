@@ -702,16 +702,30 @@ describe("Q12.6 — the accounts gate (owner, 2026-08-14)", () => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
-// THE TRIAL'S 5-POST BUDGET — this origin never called `canCreatePost`.
+// THE TRIAL GATE — this origin never called `canCreatePost`.
 // `assertSchedulingAllowed` is inert (worker boundary), and TrialGate only
-// walls pages. A 6th delivered-edit mint after 5 posted videos must 403,
-// creating nothing. `@/lib/plan` is NOT mocked: stubbing `canCreatePost`
-// would assert we called a fake, not that a used-up trial is refused.
+// walls pages, so a delivered-edit mint for a LAPSED trial must 403 here or
+// nowhere. `@/lib/plan` is NOT mocked: stubbing `canCreatePost` would assert
+// we called a fake, not that a lapsed trial is refused.
+//
+// ⚠️ THE TRIGGER MOVED 2026-08-31 (owner: *"theres no 5 posts and the trial is
+// over, the person can use normal api posting, they have enough credits for 5
+// boosted posts"*), and the reason code moved with it: `TRIAL_POST_CAP` →
+// `TRIAL_ENDED`. Five published videos no longer refuse a delivered edit —
+// which is the RIGHT answer for this origin specifically, because the edit has
+// ALREADY been done by a human editor and paid for out of the trial subsidy
+// (`TRIAL_FREE_EDITS`, capped separately in lib/editor/trial-subsidy.ts).
+// Refusing to plan work Ripple has already bought is the one outcome nobody
+// wants. A LAPSED trial is still refused, and that case is asserted first.
 // ═══════════════════════════════════════════════════════════════════════════
-describe("Q12.6 — the trial post cap (canCreatePost)", () => {
-  it("the 6th delivered-edit mint 403s once 5 trial videos have posted", async () => {
+describe("Q12.6 — the trial gate (canCreatePost)", () => {
+  it("a delivered-edit mint 403s once the trial's DAYS have run out", async () => {
     seedTrialUser();
-    seedPublishedPosts(TRIAL_FREE_POSTS);
+    // Nothing published — the clock alone is what refuses.
+    userRows.set(CREATOR, {
+      ...userRows.get(CREATOR)!,
+      trialEndsAt: new Date(Date.now() - 86_400_000),
+    });
     seedDelivered();
     seedCampaign();
 
@@ -724,13 +738,31 @@ describe("Q12.6 — the trial post cap (canCreatePost)", () => {
     expect(res).toMatchObject({
       ok: false,
       status: 403,
-      reason: "TRIAL_POST_CAP",
+      reason: "TRIAL_ENDED",
     });
     if (res.ok) throw new Error("unreachable");
-    expect(res.message).toMatch(/posted all 5 videos in your free trial/i);
-    // The five already-posted rows stay; no 6th planner row is minted.
-    expect(postRows.size).toBe(TRIAL_FREE_POSTS);
+    expect(res.message).toMatch(/free trial has ended/i);
     expect(createRowSpy).not.toHaveBeenCalled();
+  });
+
+  // ⚠️ INVERTED, NOT DELETED. It read "the 6th delivered-edit mint 403s once 5
+  // trial videos have posted".
+  it("a delivered edit IS planned once 5 trial videos have posted", async () => {
+    seedTrialUser();
+    seedPublishedPosts(TRIAL_FREE_POSTS);
+    seedDelivered();
+    seedCampaign();
+
+    const res = await addDeliveredEditToPlanner({
+      creatorUserId: CREATOR,
+      editRequestId: REQUEST,
+      campaignId: CAMPAIGN,
+    });
+
+    expect(res).toMatchObject({ ok: true, created: true });
+    // The five already-posted rows, plus the 6th this minted.
+    expect(postRows.size).toBe(TRIAL_FREE_POSTS + 1);
+    expect(createRowSpy).toHaveBeenCalledTimes(1);
   });
 
   it("ANTI-VACUITY — the 5th mint still succeeds when 4 trial videos have posted", async () => {

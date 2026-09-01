@@ -80,17 +80,29 @@ describe("support FAQs — every number is read, never typed", () => {
   // carry the 08-15 sentence "there is no time limit", which is now the most
   // expensive wrong sentence in the product: a creator who believes it idles
   // through the whole window and loses the trial without posting anything.
-  it("states BOTH trial bounds, and that whichever lands first ends it", () => {
+  // ⚠️ NARROWED 2026-08-31 (later), NOT WEAKENED. Owner: *"shorten this to
+  // trial ends in 7 days, also what do you mean whichever one comes first, it
+  // should be 7 days, theres no 5 posts and the trial is over, the person can
+  // use normal api posting, they have enough credits for 5 boosted posts"*.
+  // TWO retired sentences are now banned by name instead of one, and the day
+  // number is still required to be derived rather than typed — so this is a
+  // strictly harder assertion than the version it replaces.
+  it("states the ONE trial bound: the days", () => {
     const text = answerText("trial-length");
-    expect(text).toContain(`${TRIAL_FREE_POSTS} published videos`);
-    expect(text).toMatch(/whichever comes first/i);
     // The day number must be the REAL one, derived from the constant that
     // stamps `trialEndsAt` — not a digit somebody typed here.
     const days = Math.round(TRIAL_DURATION_MS / (24 * 60 * 60 * 1000));
     expect(text).toContain(`${days} days`);
-    // ⛔ The superseded promise must be gone.
+    // ⛔ Both superseded promises must be gone.
     expect(text).not.toMatch(/no time limit/i);
     expect(text).not.toMatch(/not a countdown/i);
+    expect(text).not.toMatch(/whichever comes first/i);
+    expect(text).not.toContain(`${TRIAL_FREE_POSTS} published videos`);
+    // …and the page must SAY that posting does not use the trial up, because
+    // that is the thing a creator reading this page most needs to know.
+    expect(text).toMatch(/free on every plan/i);
+    // The five survives ONLY as a description of what the credits buy.
+    expect(text).toMatch(new RegExp(`${TRIAL_FREE_POSTS} videos edited and posted`));
   });
 
   it("says credits roll over and do not expire", () => {

@@ -135,8 +135,14 @@ describe("the gate fires on posts that WENT OUT, and only those", () => {
     expect(needsTrialDecision(trialing(0))).toBe(false);
   });
 
-  it("five published posts DO end the trial", () => {
-    expect(needsTrialDecision(trialing(TRIAL_FREE_POSTS))).toBe(true);
+  // ⚠️ INVERTED 2026-08-31 (later), NOT DELETED. Owner: *"theres no 5 posts
+  // and the trial is over, the person can use normal api posting, they have
+  // enough credits for 5 boosted posts"*. The COUNTING contract this whole
+  // describe protects — only posts that actually WENT OUT are counted — is
+  // untouched; what the count feeds is a counter, not a gate.
+  it("five published posts do NOT end the trial", () => {
+    expect(needsTrialDecision(trialing(TRIAL_FREE_POSTS))).toBe(false);
+    expect(needsTrialDecision(trialing(50))).toBe(false);
   });
 
   it("four published posts do not", () => {
@@ -164,7 +170,9 @@ describe("the gate fires on posts that WENT OUT, and only those", () => {
     // single-platform publishes for free and still hold five untouched slots.
     // Same definition lib/pay-cycle-service.ts uses wherever money is at stake.
     expect([...TRIAL_COUNTED_POST_STATUSES]).toContain("PARTIALLY_PUBLISHED");
-    expect(needsTrialDecision(trialing(TRIAL_FREE_POSTS))).toBe(true);
+    // ⬅️ The VERDICT half moved 2026-08-31: the status set is what this case
+    // is about, and it still counts a partial publish. Nothing gates on it.
+    expect(needsTrialDecision(trialing(TRIAL_FREE_POSTS))).toBe(false);
   });
 
   it("is idempotent under a repaired partial publish", () => {
@@ -238,7 +246,11 @@ describe("BLOCKER 1 REGRESSION — the legacy migration must not hand out a dead
     expect(await countTrialPostsPublished("migrated-user")).toBe(2);
   });
 
-  it("a migrated user gets a REAL five posts: four in-window publishes do not gate, the fifth does", async () => {
+  // ⚠️ THE WINDOW IS THE INVARIANT AND IT DID NOT MOVE — pre-cutover history
+  // is not this trial's. The trailing verdict is inverted (2026-08-31): the
+  // fifth in-window publish no longer gates either, so what this case now
+  // proves is that the COUNT itself is windowed correctly.
+  it("a migrated user's counter ignores pre-cutover history", async () => {
     prismaMock.user.findUnique.mockResolvedValue({
       creatorTrialGrantedAt: GRANTED_AT,
     });
@@ -251,10 +263,14 @@ describe("BLOCKER 1 REGRESSION — the legacy migration must not hand out a dead
     prismaMock.scheduledPost.count.mockImplementation(
       countingOver([...inWindow(4), { status: "PUBLISHED", createdAt: dayBefore(90) }]),
     );
-    expect(needsTrialDecision(trialing(await countTrialPostsPublished("m")))).toBe(false);
+    // The 90-day-old row is outside the window: 4, not 5.
+    expect(await countTrialPostsPublished("m")).toBe(4);
+    expect(needsTrialDecision(trialing(4))).toBe(false);
 
     prismaMock.scheduledPost.count.mockImplementation(countingOver(inWindow(5)));
-    expect(needsTrialDecision(trialing(await countTrialPostsPublished("m")))).toBe(true);
+    expect(await countTrialPostsPublished("m")).toBe(5);
+    // …and five in-window publishes still do not gate a live trial.
+    expect(needsTrialDecision(trialing(5))).toBe(false);
   });
 
   it("the query is scoped by an IMMUTABLE column — createdAt, never updatedAt", async () => {
@@ -329,13 +345,17 @@ describe("null creatorTrialGrantedAt — counts the lifetime, and that is the co
  *   · originally "the TIME bound survives the window change" — 5 posts OR time.
  *   · 2026-08-15 "a date bounds nothing — only USAGE ends the trial", after
  *     *"for trial contradctions fix them it should be 5 free psots"*.
- *   · 2026-08-31, back to two bounds, because the owner overrode his own
- *     ruling: *"When I said there was no clock, I didn't think about the system
- *     enough back then. Override that and implement the seven-day trial thing
- *     again"*.
- * The combining rule lives in exactly one predicate, `isTrialOver`.
+ *   · 2026-08-31 (earlier), back to two bounds, because the owner overrode
+ *     his own ruling: *"When I said there was no clock, I didn't think about
+ *     the system enough back then. Override that and implement the seven-day
+ *     trial thing again"*.
+ *   · 2026-08-31 (later), ONE bound — the clock: *"what do you mean whichever
+ *     one comes first, it should be 7 days, theres no 5 posts and the trial is
+ *     over, the person can use normal api posting, they have enough credits
+ *     for 5 boosted posts"*.
+ * The rule lives in exactly one predicate, `isTrialOver`.
  */
-describe("TWO bounds — seven days or five videos, whichever comes first", () => {
+describe("ONE bound — the seven days", () => {
   const expiredTrial = (trialPostsPublished: number) => ({
     plan: "MAX",
     stripeSubscriptionId: null,
@@ -358,8 +378,14 @@ describe("TWO bounds — seven days or five videos, whichever comes first", () =
     expect(needsTrialDecision(expiredTrial(TRIAL_FREE_POSTS - 1))).toBe(true);
   });
 
-  it("a live trial with the posts spent gates on USAGE alone — neither bound depends on the other", () => {
-    expect(needsTrialDecision(trialing(TRIAL_FREE_POSTS))).toBe(true);
+  // ⚠️ INVERTED 2026-08-31 (later), NOT DELETED. It asserted a live trial with
+  // the posts spent gates on USAGE alone. There is no usage bound; the same
+  // fixtures now prove the date is the whole rule, at both counts.
+  it("a live trial does NOT gate at any post count — only the date decides", () => {
+    expect(needsTrialDecision(trialing(TRIAL_FREE_POSTS))).toBe(false);
     expect(needsTrialDecision(trialing(TRIAL_FREE_POSTS - 1))).toBe(false);
+    // …and the expired fixture gates at both of those same counts.
+    expect(needsTrialDecision(expiredTrial(TRIAL_FREE_POSTS))).toBe(true);
+    expect(needsTrialDecision(expiredTrial(TRIAL_FREE_POSTS - 1))).toBe(true);
   });
 });

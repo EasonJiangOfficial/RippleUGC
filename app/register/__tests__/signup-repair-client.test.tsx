@@ -107,7 +107,9 @@ describe("S3 — the chosen tier is carried through registration", () => {
     window.history.replaceState({}, "", "/register?plan=lite");
     render(<RegisterPage />);
     expect(screen.getByText(/Lite it is/i)).toBeInTheDocument();
-    expect(screen.getByText(/first 5 videos/i)).toBeInTheDocument();
+    // ⬅️ DAYS, NOT VIDEOS (2026-08-31). The line read "Your first 5 videos are
+    // free on full Max", which named a bound the trial no longer has.
+    expect(screen.getByText(/first 7 days/i)).toBeInTheDocument();
   });
 
   it("lands on that tier after verification", async () => {

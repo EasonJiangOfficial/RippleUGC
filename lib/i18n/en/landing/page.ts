@@ -281,7 +281,7 @@ export const landingPage = {
   "pricing.trialStep3": "He connects all your accounts on the call.",
   "pricing.trialStep4": "He posts {count} videos and auto-warms them up.",
   "pricing.trialCta": "Claim your {count} free videos",
-  "pricing.trialFinePrint": "Free until the fifth video goes out. Cancel anytime.",
+  "pricing.trialFinePrint": "Free for {days} days. Cancel anytime.",
   "pricing.badgeMostPopular": "MOST POPULAR",
   "pricing.badgePowerCreator": "POWER CREATOR",
   "pricing.ugcVideos": "UGC videos",

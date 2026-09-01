@@ -161,11 +161,14 @@ describe("requireSoftwareFeatureUser", () => {
     expect(result.error).toBeNull();
   });
 
-  it("still BLOCKS a SPENT trial — the five-video budget is not what changed", async () => {
-    // `needsTrialDecision` resolves a trial that has published its five to
-    // FREE inside `effectivePlan`, and FREE is in no allowed set. The
-    // 2026-08-31 supersession widened what a LIVE trial gets; the budget that
-    // ends it is untouched.
+  it("ALLOWS a trial that published five videos, and BLOCKS a LAPSED one", async () => {
+    // ⚠️ INVERTED 2026-08-31 (later), NOT DELETED. It read "a SPENT trial is
+    // refused — the five-video budget is what ends it". The owner struck that
+    // bound: *"it should be 7 days, theres no 5 posts and the trial is over,
+    // the person can use normal api posting, they have enough credits for 5
+    // boosted posts"*. So five published videos keep the MAX feature set, and
+    // what still collapses the row to FREE is the CLOCK — asserted below, so
+    // this file still proves the trial ENDS as well as that it was widened.
     mockUserFindUnique.mockResolvedValue({
       plan: "MAX",
       trialEndsAt: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000),
@@ -178,11 +181,18 @@ describe("requireSoftwareFeatureUser", () => {
         scheduledFor: new Date(),
       })),
     });
+    expect((await requireSoftwareFeatureUser()).userId).toBe("u1");
 
-    const result = await requireSoftwareFeatureUser();
-
-    expect(result.userId).toBeNull();
-    expect(result.error?.status).toBe(403);
+    // The CLOCK, with nothing published, is what still returns 403.
+    mockUserFindUnique.mockResolvedValue({
+      plan: "MAX",
+      trialEndsAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
+      stripeSubscriptionId: null,
+      trialDecisionMade: false,
+    });
+    const lapsed = await requireSoftwareFeatureUser();
+    expect(lapsed.userId).toBeNull();
+    expect(lapsed.error?.status).toBe(403);
   });
 
   it("allows an ADMIN user", async () => {

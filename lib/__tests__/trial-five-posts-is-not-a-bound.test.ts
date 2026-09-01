@@ -1,20 +1,28 @@
 /**
- * THE OWNER'S TRIAL RULING, PINNED.
+ * THE OWNER'S TRIAL RULING, PINNED: FIVE POSTS IS NOT A BOUND.
  *
- * ⚠️ REWRITTEN 2026-08-31, NOTHING DELETED. Owner, overriding his own
- * 2026-08-15 ruling in his own words: *"When I said there was no clock, I
- * didn't think about the system enough back then. Override that and implement
- * the seven-day trial thing again"*, and *"It should still be a 7-day free
- * trial and it should be a 7-day free trial with the Max plan."*
+ * ⚠️ RENAMED FROM `trial-is-five-posts.test.ts` (2026-08-31, `git mv`). The
+ * filename stated a rule the owner has retired, and a filename is the first
+ * thing that teaches the next reader what to re-implement.
  *
- * So the trial is FIVE POSTED VIDEOS **or** SEVEN DAYS, whichever comes first.
- * This file still pins the FIVE-VIDEO half — that half is unchanged and is
- * still the half most of the product reads — and the fixtures now carry a LIVE
- * clock so each case proves the count, not the date. The clock half is pinned
- * next door in lib/__tests__/trial-gate.test.ts.
+ * ═══ THE RULE MOVED TWICE IN ONE DAY. BOTH SUPERSESSIONS RECORDED. ════════
+ * 1. SUPERSEDED (2026-08-15): *"for trial contradctions fix them it should be
+ *    5 free psots"* — five posts, no clock. This file was written under it.
+ * 2. SUPERSEDED (2026-08-31, earlier): *"When I said there was no clock, I
+ *    didn't think about the system enough back then. Override that and
+ *    implement the seven-day trial thing again"* — both bounds, whichever
+ *    comes first.
+ * 3. CURRENT (2026-08-31, later): *"shorten this to trial ends in 7 days, also
+ *    what do you mean whichever one comes first, it should be 7 days, theres
+ *    no 5 posts and the trial is over, the person can use normal api posting,
+ *    they have enough credits for 5 boosted posts"*.
  *
- * SUPERSEDED, kept for the history: *"for trial contradctions fix them it
- * should be 5 free psots"* (2026-08-15), under which there was no clock at all.
+ * So the trial is SEVEN DAYS, and this file's job is now the inverse of what
+ * it started as: it pins that the post COUNT ends nothing. The counting
+ * helpers it exercises (`countTrialPostsPublished`, `TRIAL_POSTS_SELECT` and
+ * the trial WINDOW) all survive — five is the size of the credit grant and the
+ * number the creator is SHOWN — so their cases are untouched. Only the cases
+ * that turned a count into a verdict are inverted.
  *
  * Every test below is named so its intent is readable cold. If one of them
  * fails, the product has started contradicting the ruling again.
@@ -58,8 +66,8 @@ function trialUser(over: Partial<EffectivePlanUser> = {}): EffectivePlanUser {
   };
 }
 
-describe("the trial is five posted videos", () => {
-  it("the trial's one number is 5", () => {
+describe("five posted videos is a grant size, not a bound", () => {
+  it("the credit grant's number is 5", () => {
     expect(TRIAL_FREE_POSTS).toBe(5);
   });
 
@@ -77,12 +85,15 @@ describe("the trial is five posted videos", () => {
     expect(effectivePlan(u)).toBe("MAX");
   });
 
-  it("a user with 5 published posts is NO LONGER ON TRIAL and is walled at the decision page", () => {
+  // ⚠️ INVERTED, NOT DELETED. The counting half is unchanged — the helper
+  // still says 5 — and only the VERDICT flipped. That split is the point: the
+  // number is still computed and still shown, it just ends nothing.
+  it("a user with 5 published posts is STILL ON TRIAL — the count is a counter", () => {
     const u = trialUser({ scheduledPosts: posts(5) });
     expect(countTrialPostsPublished(u)).toBe(5);
-    expect(needsTrialDecision(u, NOW)).toBe(true);
-    expect(isTrialFunded({ ...u, trialPostsPublished: 5 })).toBe(false);
-    expect(effectivePlan(u)).toBe("FREE");
+    expect(needsTrialDecision(u, NOW)).toBe(false);
+    expect(isTrialFunded({ ...u, trialPostsPublished: 5 })).toBe(true);
+    expect(effectivePlan(u)).toBe("MAX");
   });
 
   it("an account with NO trial marker is never gated, however many posts it makes", () => {
@@ -150,24 +161,21 @@ describe("the trial window — a fresh grant is genuinely fresh", () => {
     expect(needsTrialDecision(u, NOW)).toBe(false);
   });
 
-  it("posts created AFTER the grant do spend it", () => {
+  it("posts created AFTER the grant are the ones the counter reports", () => {
+    // The WINDOW is the invariant here and it did not move: pre-grant history
+    // is not this trial's. Only the trailing verdict changed.
     const u = trialUser({
       creatorTrialGrantedAt: new Date("2026-07-01T00:00:00Z"),
       scheduledPosts: posts(5, new Date("2026-07-02T00:00:00Z")),
     });
     expect(countTrialPostsPublished(u)).toBe(5);
-    expect(needsTrialDecision(u, NOW)).toBe(true);
+    expect(needsTrialDecision(u, NOW)).toBe(false);
   });
 });
 
-// ⚠️ INVERTED, NOT DELETED (2026-08-31). This block was "THERE IS NO CLOCK —
-// do not add one back", and its first case asserted that a lapsed date left the
-// five videos owed. The owner reversed that himself: *"When I said there was no
-// clock, I didn't think about the system enough back then. Override that and
-// implement the seven-day trial thing again"*. Both bounds are live, so the
-// block now pins that EACH ONE ends the trial ON ITS OWN — which is the whole
-// content of "whichever comes first" and the thing a combined fixture hides.
-describe("EITHER bound ends it — seven days, or five videos", () => {
+// ⚠️ INVERTED TWICE, NEVER DELETED. "THERE IS NO CLOCK — do not add one back"
+// (08-15) → "EITHER bound ends it" (08-31, earlier) → the clock alone.
+describe("ONE bound ends it — the seven days", () => {
   it("a trialEndsAt far in the PAST ends the trial even with all five videos left", () => {
     // The case this reverses: someone whose seven days lapsed having published
     // NOTHING. Under the 08-15 ruling they kept five videos indefinitely. Under
@@ -178,30 +186,35 @@ describe("EITHER bound ends it — seven days, or five videos", () => {
     expect(effectivePlan(u)).toBe("FREE");
   });
 
-  it("a trialEndsAt far in the FUTURE does not keep a trial alive once five are posted", () => {
-    // Migration case: someone on day 2 who already published six. Their trial
-    // was live under the clock; under the ruling it is over. They received
-    // exactly what the trial promises.
-    const u = trialUser({
-      trialEndsAt: new Date("2027-01-01T00:00:00Z"),
-      scheduledPosts: posts(5),
-    });
-    expect(needsTrialDecision(u, NOW)).toBe(true);
-    expect(effectivePlan(u)).toBe("FREE");
+  it("a trialEndsAt far in the FUTURE keeps a trial alive however many are posted", () => {
+    // ⛳ THE OWNER'S OWN CASE. Someone on day 2 who has already published five
+    // (or fifty): posting on the API rail is free on every plan, so it costs
+    // Ripple nothing and cannot end the subsidy.
+    for (const n of [5, 6, 50]) {
+      const u = trialUser({
+        trialEndsAt: new Date("2027-01-01T00:00:00Z"),
+        scheduledPosts: posts(n),
+      });
+      expect(needsTrialDecision(u, NOW)).toBe(false);
+      expect(effectivePlan(u)).toBe("MAX");
+    }
   });
 
-  // ⚠️ INVERTED, NOT DELETED. Was "the verdict does not change when `now` moves
-  // by a decade" — the guard that a clock had not crept back in. It now guards
-  // the opposite failure, the clock being taken back OUT: with two videos
-  // posted, only the date can decide, so the verdict MUST move with `now`.
-  it("the verdict DOES move with `now` once only the clock can decide", () => {
-    const u = trialUser({ scheduledPosts: posts(2) });
-    // Inside the window: two videos spent, three left, trial alive.
-    expect(needsTrialDecision(u, NOW)).toBe(false);
-    // Past it: the seven days ended it, unspent videos and all.
-    expect(needsTrialDecision(u, new Date("2036-01-01T00:00:00Z"))).toBe(true);
-    // …and the count still ends it on its own, inside the window.
-    expect(needsTrialDecision(trialUser({ scheduledPosts: posts(5) }), NOW)).toBe(true);
+  // ⚠️ INVERTED TWICE, NEVER DELETED. "the verdict does not change when `now`
+  // moves by a decade" (08-15, guarding against a clock creeping in) → "it
+  // DOES move" (08-31, earlier) → it moves at EVERY count, which is the
+  // strongest of the three and fails if any second condition returns.
+  it("the verdict moves with `now`, and with nothing else", () => {
+    for (const n of [0, 2, 5, 50]) {
+      const u = trialUser({ scheduledPosts: posts(n) });
+      // Inside the window: alive, whatever has been published.
+      expect(needsTrialDecision(u, NOW), `${n} posts, inside`).toBe(false);
+      // Past it: over, at the same count.
+      expect(
+        needsTrialDecision(u, new Date("2036-01-01T00:00:00Z")),
+        `${n} posts, past`,
+      ).toBe(true);
+    }
   });
 });
 

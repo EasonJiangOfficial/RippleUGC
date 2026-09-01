@@ -320,7 +320,7 @@ export default function AdminManageTab({
                 <button
                   onClick={() => {
                     const input = prompt(
-                      `Grant or revoke the free trial for ${u.name || u.email}\nCurrent: ${u.trialUser ? u.trialPostsLeft + " free posts left" : u.trialEndsAt ? "used up" : "no trial"}\n\nThe trial ends at whichever comes first: ${TRIAL_FREE_POSTS} posted videos, or ${TRIAL_TOTAL_DAYS} days. Enter any non-zero number to GRANT a fresh trial, or 0 to REVOKE it:`,
+                      `Grant or revoke the free trial for ${u.name || u.email}\nCurrent: ${u.trialUser ? u.trialPostsLeft + " free posts left" : u.trialEndsAt ? "used up" : "no trial"}\n\nThe trial ends ${TRIAL_TOTAL_DAYS} days after it is granted, and nothing else ends it — the post count beside each name is informational (it is what the ${TRIAL_FREE_POSTS}-video credit grant buys). Enter any non-zero number to GRANT a fresh trial, or 0 to REVOKE it:`,
                       String(u.trialPostsLeft ?? 1)
                     );
                     if (input === null) return;

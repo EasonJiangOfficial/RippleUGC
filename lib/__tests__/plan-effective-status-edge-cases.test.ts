@@ -132,12 +132,13 @@ describe("effectivePlan", () => {
     ).toBe("FREE");
   });
 
-  it("gates the exact boundary — the FIFTH posted video, not the sixth", () => {
-    // ⚠️ THE FIXTURE'S DATE MOVED TO A LIVE ONE (2026-08-31). It was
-    // `2026-06-06T12:00` — the frozen `now` exactly — which was a harmless
-    // marker while a date ended nothing and is now the trial's LAST INSTANT.
-    // Left alone, both halves would have resolved FREE on the clock and this
-    // case would have stopped testing the count at all.
+  // ⚠️ INVERTED 2026-08-31 (later), NOT DELETED. It read "gates the exact
+  // boundary — the FIFTH posted video, not the sixth". The owner deleted that
+  // boundary: *"theres no 5 posts and the trial is over, the person can use
+  // normal api posting, they have enough credits for 5 boosted posts"*. There
+  // is no post boundary left, so the case pins that there is none — at 4, at
+  // 5 and past it — and the boundary that DOES exist gets the case below.
+  it("no post count is a boundary — 4, 5 and 50 all keep MAX", () => {
     const withPosts = (n: number) =>
       mk({
         plan: "MAX",
@@ -147,7 +148,15 @@ describe("effectivePlan", () => {
         })),
       });
     expect(effectivePlan(withPosts(4))).toBe("MAX");
-    expect(effectivePlan(withPosts(5))).toBe("FREE");
+    expect(effectivePlan(withPosts(5))).toBe("MAX");
+    expect(effectivePlan(withPosts(50))).toBe("MAX");
+    // …and a past date collapses every one of them.
+    expect(
+      effectivePlan({
+        ...withPosts(0),
+        trialEndsAt: new Date("2026-06-01T12:00:00.000Z"),
+      }),
+    ).toBe("FREE");
   });
 
   // ⚠️ RESTORED, NOT NEW (2026-08-31). The case above used to be titled
@@ -244,18 +253,21 @@ describe("effectivePlan", () => {
     ).toBe("FREE");
   });
 
-  it("five posted videos resolve to FREE on either side of the date", () => {
-    for (const trialEndsAt of [
-      new Date("2020-01-01T00:00:00.000Z"),
-      new Date("2026-06-13T12:00:00.000Z"),
-    ]) {
-      expect(
-        effectivePlan({
-          ...mk({ plan: "MAX", trialEndsAt }),
-          trialPostsPublished: 5,
-        }),
-      ).toBe("FREE");
-    }
+  // ⚠️ INVERTED 2026-08-31 (later), NOT DELETED. Same two fixtures, opposite
+  // claim: the DATE is what decides, at five published videos as at zero.
+  it("five posted videos follow the date — FREE past it, MAX before it", () => {
+    expect(
+      effectivePlan({
+        ...mk({ plan: "MAX", trialEndsAt: new Date("2020-01-01T00:00:00.000Z") }),
+        trialPostsPublished: 5,
+      }),
+    ).toBe("FREE");
+    expect(
+      effectivePlan({
+        ...mk({ plan: "MAX", trialEndsAt: new Date("2026-06-13T12:00:00.000Z") }),
+        trialPostsPublished: 5,
+      }),
+    ).toBe("MAX");
   });
 
   it("four posted videos keep MAX — the 5th video is the one that ends it", () => {
@@ -389,12 +401,13 @@ describe("getPlanStatus", () => {
     expect(status!.needsDecision).toBe(true);
   });
 
-  // The replacement for what the case above used to prove: the trial DOES end,
-  // and this is the only thing that ends it.
-  it("reports trialExpired once the 5 videos are posted, on EITHER side of the date", async () => {
+  // ⚠️ INVERTED 2026-08-31 (later), NOT DELETED. It asserted `trialExpired`
+  // once five videos were posted, on EITHER side of the date. Publishing ends
+  // nothing now, so `trialExpired` must track the DATE at that same count —
+  // both fixtures kept, the verdict split by which side of the clock they are.
+  it("reports trialExpired by the DATE, whatever the video count", async () => {
     for (const trialEndsAt of [
-      new Date("2026-06-05T12:00:00.000Z"), // yesterday
-      new Date("2026-06-09T12:00:00.000Z"), // three days out
+      new Date("2026-06-05T12:00:00.000Z"), // yesterday — expired
     ]) {
       // ⬅️ The budget rides on the ROW now (EFFECTIVE_PLAN_SELECT carries the
       // at-most-five settled posts), which is how every neighbouring case
@@ -417,6 +430,23 @@ describe("getPlanStatus", () => {
       expect(status!.trialUser).toBe(false);
       expect(status!.needsDecision).toBe(true);
     }
+
+    // …and the OTHER fixture, three days out, at the SAME five videos: still
+    // trialing. That is the half the owner corrected.
+    mockUserFindUnique.mockResolvedValue(
+      userRow({
+        trialEndsAt: new Date("2026-06-09T12:00:00.000Z"),
+        scheduledPosts: Array.from({ length: 5 }, (_, i) => ({
+          createdAt: new Date(`2026-06-0${i + 1}T00:00:00.000Z`),
+        })),
+      }),
+    );
+    const live = await getPlanStatus("u1");
+    expect(live!.trial.isTrialing).toBe(true);
+    expect(live!.trial.trialExpired).toBe(false);
+    expect(live!.needsDecision).toBe(false);
+    // The COUNTER still reads 0 remaining — it reports, it does not gate.
+    expect(live!.trial.postsRemaining).toBe(0);
   });
 
   it("does NOT flag trialExpired for a PAID user whose trial date is in the past", async () => {

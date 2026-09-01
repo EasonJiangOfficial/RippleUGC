@@ -155,12 +155,19 @@ describe("getPlanStatus().needsDecision — the usage trigger reaches the client
     expect((await getPlanStatus("u1"))?.needsDecision).toBe(false);
   });
 
-  it("is TRUE once the 5 videos are posted, even with six days left", async () => {
+  // ⚠️ INVERTED 2026-08-31 (later), NOT DELETED. It read "is TRUE once the 5
+  // videos are posted, even with six days left". The owner struck that:
+  // *"theres no 5 posts and the trial is over, the person can use normal api
+  // posting, they have enough credits for 5 boosted posts"*. The COUNTER half
+  // of the assertion is untouched, which is the point of keeping the case: the
+  // payload still reports 0 remaining, and the client is still not gated.
+  it("is FALSE once the 5 videos are posted, with six days left", async () => {
     mockTrialingUser();
     mockPublishedPosts(TRIAL_FREE_POSTS);
 
     const status = await getPlanStatus("u1");
-    expect(status?.needsDecision).toBe(true);
+    expect(status?.needsDecision).toBe(false);
+    // The counter reports; it does not gate.
     expect(status?.trial.postsRemaining).toBe(0);
   });
 

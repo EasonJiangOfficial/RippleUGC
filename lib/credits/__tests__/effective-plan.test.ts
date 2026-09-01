@@ -180,12 +180,28 @@ describe("the specific cases that make this rule load-bearing for billing", () =
     ).toBe("MAX");
   });
 
-  it("five posted videos resolve to FREE even when trialEndsAt is still future", () => {
+  // ⚠️ INVERTED 2026-08-31 (later), NOT DELETED. Owner: *"it should be 7 days,
+  // theres no 5 posts and the trial is over, the person can use normal api
+  // posting, they have enough credits for 5 boosted posts"*.
+  it("five posted videos stay MAX while trialEndsAt is still future", () => {
     expect(
       resolveEffectivePlan(
         {
           plan: "MAX",
           trialEndsAt: FUTURE,
+          stripeSubscriptionId: null,
+          trialDecisionMade: false,
+          trialPostsPublished: 5,
+        },
+        NOW,
+      ),
+    ).toBe("MAX");
+    // …and the PAST date resolves FREE at the same count.
+    expect(
+      resolveEffectivePlan(
+        {
+          plan: "MAX",
+          trialEndsAt: PAST,
           stripeSubscriptionId: null,
           trialDecisionMade: false,
           trialPostsPublished: 5,

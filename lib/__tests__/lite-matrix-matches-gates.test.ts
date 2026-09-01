@@ -348,21 +348,30 @@ describe("the trial now gets the MAX feature set, and a spent trial still gets n
     expect(isSoftwareFeatureEligible(TRIAL_FUNDED)).toBe(true);
   });
 
-  it("but a SPENT trial is refused — the five-video budget is what ends it", () => {
-    // `needsTrialDecision` resolves a trial that has published its five to
-    // FREE inside `effectivePlan`, and FREE is in no set here. This is the
-    // boundary the 2026-08-31 supersession left alone, and the reason widening
-    // the trial is not the same as giving MAX away.
+  it("a trial that has published five videos KEEPS it — but a LAPSED one loses it", () => {
+    // ⚠️ INVERTED 2026-08-31 (later), NOT DELETED. It read "a SPENT trial is
+    // refused — the five-video budget is what ends it". The owner struck that
+    // bound: *"it should be 7 days, theres no 5 posts and the trial is over,
+    // the person can use normal api posting, they have enough credits for 5
+    // boosted posts"*. So five published videos keep the MAX feature set, and
+    // what still collapses the row to FREE is the CLOCK — asserted below, so
+    // this file still proves the trial ENDS as well as that it was widened.
+    const fivePublished = Array.from({ length: 5 }, (_, i) => ({
+      id: `p${i}`,
+      status: "POSTED" as const,
+      postedAt: new Date(),
+      scheduledFor: new Date(),
+      createdAt: new Date(),
+    }));
+    // ⛳ THE OWNER'S CASE: five out, days left, still MAX.
+    expect(
+      isSoftwareFeatureEligible({ ...TRIAL_FUNDED, scheduledPosts: fivePublished }),
+    ).toBe(true);
+    // …and the CLOCK is what refuses, with nothing published at all.
     expect(
       isSoftwareFeatureEligible({
         ...TRIAL_FUNDED,
-        scheduledPosts: Array.from({ length: 5 }, (_, i) => ({
-          id: `p${i}`,
-          status: "POSTED" as const,
-          postedAt: new Date(),
-          scheduledFor: new Date(),
-          createdAt: new Date(),
-        })),
+        trialEndsAt: new Date(Date.now() - 86_400_000),
       }),
     ).toBe(false);
   });

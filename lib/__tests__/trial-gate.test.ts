@@ -1,25 +1,29 @@
 /**
  * Tests for the trial-end forced pricing decision gate (lib/trial-gate.ts).
  *
- * The rule: a user who has POSTED ALL FIVE of their free videos and has not yet
- * made a pricing decision must be gated to /pricing/decide. The trial is never
- * auto-downgraded — gating keys off the post budget + decision flag, not the
- * `plan` value (a spent trial keeps plan: "MAX").
+ * The rule: a user whose SEVEN DAYS have run out and who has not yet made a
+ * pricing decision must be gated to /pricing/decide. The trial is never
+ * auto-downgraded — gating keys off `trialEndsAt` + the decision flag, not the
+ * `plan` value (a lapsed trial keeps plan: "MAX").
  *
- * ⚠️ REWRITTEN 2026-08-31 — THE CLOCK IS BACK, AND NOTHING WAS DELETED. Owner,
- * overriding his own 2026-08-15 ruling in his own words: *"When I said there
- * was no clock, I didn't think about the system enough back then. Override that
- * and implement the seven-day trial thing again"*. The trial now ends at SEVEN
- * DAYS **or** FIVE POSTED VIDEOS, whichever comes first — one predicate,
- * `isTrialOver` (lib/trial-gate.ts). Every case the 2026-08-15 pass INVERTED to
- * "a date ends nothing" is inverted BACK here, and the reintroduction guard at
- * the bottom of this file is likewise flipped: it now fails if the clock is
- * REMOVED again.
+ * === THE RULE MOVED TWICE ON 2026-08-31. BOTH ARE RECORDED. ===============
+ * 1. SUPERSEDED (2026-08-15): *"for trial contradctions fix them it should be
+ *    5 free psots"*. The clock was DELETED; `trialEndsAt` was only a marker.
+ * 2. SUPERSEDED (2026-08-31, earlier): *"When I said there was no clock, I
+ *    didn't think about the system enough back then. Override that and
+ *    implement the seven-day trial thing again"*. The clock came back BESIDE
+ *    the post budget, so `isTrialOver` was a disjunction and this file was
+ *    rewritten to pin "whichever comes first" (~55 assertions, 73c65aee8).
+ * 3. CURRENT (2026-08-31, later): *"shorten this to trial ends in 7 days, also
+ *    what do you mean whichever one comes first, it should be 7 days, theres
+ *    no 5 posts and the trial is over, the person can use normal api posting,
+ *    they have enough credits for 5 boosted posts"*.
  *
- * ⚠️ SUPERSEDED NOTE, KEPT FOR THE HISTORY (2026-08-15): *"for trial
- * contradctions fix them it should be 5 free psots"*. Under that ruling
- * `trialEndsAt` was only the MARKER that an account HAS a trial and never an
- * expiry. It is BOTH again.
+ * So the clock is the ONLY bound. Every case revision 2 wrote to prove the
+ * count gates is INVERTED here to prove it does not — none is deleted, because
+ * "five published videos do NOT end a live trial" is exactly the regression a
+ * future reader is most likely to reintroduce. The sweep at the bottom is the
+ * real guard: it fails if any second condition is added back.
  */
 import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
@@ -162,32 +166,50 @@ describe("needsTrialDecision — gate does NOT fire", () => {
   });
 });
 
-describe("needsTrialDecision — the POST-COUNT trigger (5 free videos)", () => {
-  it("the trial budget is 5 posts", () => {
-    // Pinned: the credit grant is derived from this number, and the decide page
-    // tells the creator they used "5". Changing it is a product decision.
+// INVERTED 2026-08-31 (later), NOT DELETED. This block was "the POST-COUNT
+// trigger (5 free videos)" and every case in it asserted that publishing five
+// videos ends a live trial. The owner struck that ending: *"theres no 5 posts
+// and the trial is over, the person can use normal api posting, they have
+// enough credits for 5 boosted posts"*. Posting on the API rail is free on
+// every plan, so it costs Ripple nothing and cannot end a subsidy.
+//
+// The cases stay, asserting the OPPOSITE, because this is the exact case the
+// owner described and the exact regression a reader who finds the 08-15 or the
+// early-08-31 patch in history would reintroduce.
+describe("needsTrialDecision — the post count ends NOTHING", () => {
+  it("TRIAL_FREE_POSTS is 5 — the SIZE of the credit grant, not a bound", () => {
+    // Still pinned: 27.5 trial credits are derived from this number and the
+    // copy describes it. Changing it is a product decision. Nothing may GATE
+    // on it — the cases below are what enforce that.
     expect(TRIAL_FREE_POSTS).toBe(5);
   });
 
-  it("does NOT gate at 4 posts — one video still free", () => {
+  it("does NOT gate at 4 posts", () => {
     expect(needsTrialDecision(trialing({ trialPostsPublished: 4 }), NOW)).toBe(false);
   });
 
-  it("GATES at exactly 5 posts — the budget is spent", () => {
-    expect(needsTrialDecision(trialing({ trialPostsPublished: 5 }), NOW)).toBe(true);
+  it("does NOT gate at exactly 5 posts — this is the owner's own case", () => {
+    expect(needsTrialDecision(trialing({ trialPostsPublished: 5 }), NOW)).toBe(false);
   });
 
-  it("GATES at 6 posts — the boundary is >=, not ===", () => {
-    // A racing double-post can land the counter past the cap; `> 5` would let
-    // such an account post free forever.
-    expect(needsTrialDecision(trialing({ trialPostsPublished: 6 }), NOW)).toBe(true);
+  it("does NOT gate at 6, or at 500 — publication is not a budget", () => {
+    expect(needsTrialDecision(trialing({ trialPostsPublished: 6 }), NOW)).toBe(false);
+    expect(needsTrialDecision(trialing({ trialPostsPublished: 500 }), NOW)).toBe(false);
   });
 
-  it("gates a trial whose trialEndsAt is still ahead once the 5 videos are used", () => {
-    // The whole point of the usage trigger: the date is irrelevant.
+  it("a trial with 5+ published videos and days left is STILL LIVE", () => {
+    // THE CASE THE OWNER DESCRIBED, PINNED. The date decides, and it is ahead.
     const u = trialing({ trialPostsPublished: TRIAL_FREE_POSTS });
     expect(u.trialEndsAt!.getTime()).toBeGreaterThan(NOW.getTime());
-    expect(needsTrialDecision(u, NOW)).toBe(true);
+    expect(needsTrialDecision(u, NOW)).toBe(false);
+    expect(isTrialFunded(u, NOW)).toBe(true);
+  });
+
+  it("…and the SAME account IS gated once its seven days run out", () => {
+    // The count did not change; only the clock did. That is the whole rule.
+    expect(
+      needsTrialDecision(expired({ trialPostsPublished: TRIAL_FREE_POSTS }), NOW),
+    ).toBe(true);
   });
 
   it("treats an ABSENT trialPostsPublished as 0 (caller did not select the column)", () => {
@@ -237,34 +259,28 @@ describe("needsTrialDecision — the POST-COUNT trigger (5 free videos)", () => 
   });
 });
 
-// ⚠️ INVERTED TWICE, NEVER DELETED.
+// INVERTED THREE TIMES, NEVER DELETED.
 //   · originally: "the two triggers are INDEPENDENT" (clock OR count).
-//   · 2026-08-15: rewritten to "the COUNT is the only trigger".
-//   · 2026-08-31: back to two triggers, by the owner's own override — *"When I
-//     said there was no clock, I didn't think about the system enough back
-//     then. Override that and implement the seven-day trial thing again"*.
-// The two bounds are combined in exactly one place, `isTrialOver`, and these
-// cases pin each one firing ALONE — which is what "whichever comes first"
-// means and what a single combined fixture could never prove.
-describe("needsTrialDecision — TWO triggers, whichever comes first", () => {
-  it("the CLOCK alone gates an idle account that posted nothing", () => {
+//   · 2026-08-15: "the COUNT is the only trigger".
+//   · 2026-08-31 (earlier): back to two triggers, by the owner's own override.
+//   · 2026-08-31 (later): *"it should be 7 days, theres no 5 posts and the
+//     trial is over"* — the CLOCK is the only trigger.
+// One bound, in exactly one place, `isTrialOver`. These cases pin that the
+// count cannot gate on its own and cannot suppress the clock either.
+describe("needsTrialDecision — ONE trigger: the clock", () => {
+  it("the CLOCK gates an idle account that posted nothing", () => {
     expect(needsTrialDecision(expired({ trialPostsPublished: 0 }), NOW)).toBe(true);
   });
 
-  it("the COUNT alone gates an account still inside its seven days", () => {
-    expect(needsTrialDecision(trialing({ trialPostsPublished: 5 }), NOW)).toBe(true);
+  it("the COUNT never gates an account still inside its seven days", () => {
+    expect(needsTrialDecision(trialing({ trialPostsPublished: 5 }), NOW)).toBe(false);
   });
 
-  it("the count gates regardless of which side of trialEndsAt `now` is on", () => {
-    expect(needsTrialDecision(expired({ trialPostsPublished: 5 }), NOW)).toBe(true);
-    expect(needsTrialDecision(trialing({ trialPostsPublished: 5 }), NOW)).toBe(true);
-  });
-
-  it("NEITHER bound reached → no gate; either bound reached → gate", () => {
-    expect(needsTrialDecision(trialing({ trialPostsPublished: 0 }), NOW)).toBe(false);
-    expect(needsTrialDecision(trialing({ trialPostsPublished: 4 }), NOW)).toBe(false);
-    expect(needsTrialDecision(expired({ trialPostsPublished: 0 }), NOW)).toBe(true);
-    expect(needsTrialDecision(trialing({ trialPostsPublished: 5 }), NOW)).toBe(true);
+  it("the verdict tracks the DATE alone, at every count", () => {
+    for (const spent of [0, 4, 5, 6, 500]) {
+      expect(needsTrialDecision(trialing({ trialPostsPublished: spent }), NOW)).toBe(false);
+      expect(needsTrialDecision(expired({ trialPostsPublished: spent }), NOW)).toBe(true);
+    }
   });
 });
 
@@ -330,7 +346,12 @@ describe("isTrialFunded — TRUE only while Ripple is paying", () => {
     ).toBe(true);
   });
 
-  it("a SPENT post budget ends it — the same condition that ends the trial", () => {
+  // INVERTED 2026-08-31 (later), NOT DELETED. It read "a SPENT post budget
+  // ends it". The owner struck that: posting is free on every plan, so a
+  // published video costs Ripple nothing and cannot end the subsidy. The
+  // subsidy's real dollar bound is `TRIAL_FREE_EDITS`, enforced in
+  // lib/editor/trial-subsidy.ts, and it did not move by a cent.
+  it("a SPENT post budget does NOT end it — publication costs Ripple nothing", () => {
     expect(
       isTrialFunded(
         {
@@ -340,14 +361,24 @@ describe("isTrialFunded — TRUE only while Ripple is paying", () => {
         },
         NOW,
       ),
-    ).toBe(false);
-    // …and `>=`, not `===`, so a racing double-post cannot re-open the subsidy.
+    ).toBe(true);
     expect(
       isTrialFunded(
         {
           stripeSubscriptionId: null,
           trialEndsAt: FUTURE,
           trialPostsPublished: TRIAL_FREE_POSTS + 1,
+        },
+        NOW,
+      ),
+    ).toBe(true);
+    // …and the CLOCK still ends it, at the same counts.
+    expect(
+      isTrialFunded(
+        {
+          stripeSubscriptionId: null,
+          trialEndsAt: PAST,
+          trialPostsPublished: TRIAL_FREE_POSTS,
         },
         NOW,
       ),
@@ -564,22 +595,22 @@ describe("TRIAL_FREE_EDITS — the SUBSIDISED quantity", () => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
-// ⛔ BOTH BOUNDS MUST STAY WIRED — THE CLOCK **AND** THE COUNT
+// ⛔ THE CLOCK IS THE ONLY BOUND — NO SECOND CONDITION MAY RETURN
 // ═══════════════════════════════════════════════════════════════════════════
 //
-// ⚠️ THIS BLOCK WAS "⛔ THE CLOCK MUST NOT COME BACK". IT IS INVERTED, NOT
-// DELETED (2026-08-31). Owner, overriding his own 2026-08-15 ruling in his own
-// words: *"When I said there was no clock, I didn't think about the system
-// enough back then. Override that and implement the seven-day trial thing
-// again"*. Same concern, asserted the other way round: the block that used to
-// fail if a clock was ADDED now fails if the clock is REMOVED — including by
-// somebody re-applying the 08-15 patch from history without reading this.
+// THIS BLOCK HAS NOW BEEN ALL THREE THINGS, AND WAS NEVER DELETED:
+//   · "⛔ THE CLOCK MUST NOT COME BACK" (2026-08-15).
+//   · "⛔ both trial bounds must stay wired" (2026-08-31, earlier).
+//   · this (2026-08-31, later) — the clock, and nothing beside it. Owner:
+//     *"what do you mean whichever one comes first, it should be 7 days,
+//     theres no 5 posts and the trial is over"*.
 //
-// The inverted cases above catch each bound firing alone. These sweep every
-// shape against a century of clocks, which catches the reintroduction the
-// fixed-date cases cannot: a bound quietly dropped inside `isTrialOver`, or one
-// short-circuited behind a condition no single fixture happens to hit.
-describe("⛔ both trial bounds must stay wired", () => {
+// The sweep is what makes it real: it evaluates EVERY post-count shape against
+// a century of clocks and demands the answer depend on the clock ALONE. A
+// second condition re-added inside `isTrialOver` — a count, a credit balance,
+// anything — fails this immediately, at whichever shape trips it, which no
+// fixed fixture could promise.
+describe("⛔ the clock must stay the only trial bound", () => {
   // Every shape the two predicates accept, minus the date, which is swept.
   const shapes: ReadonlyArray<{ trialPostsPublished?: number | null }> = [
     { trialPostsPublished: 0 },
@@ -602,11 +633,11 @@ describe("⛔ both trial bounds must stay wired", () => {
     new Date(ANCHOR.getTime() + 100 * YEAR),
   ];
 
-  /** The rule, written out once: EITHER bound, whichever comes first. */
-  const over = (spent: number | null | undefined, now: Date) =>
-    now.getTime() >= ANCHOR.getTime() || (spent ?? 0) >= TRIAL_FREE_POSTS;
+  /** The rule, written out once: the clock, and nothing else. */
+  const over = (_spent: number | null | undefined, now: Date) =>
+    now.getTime() >= ANCHOR.getTime();
 
-  it("needsTrialDecision answers the COMBINED rule at every `now`", () => {
+  it("needsTrialDecision answers the CLOCK alone at every `now`", () => {
     for (const shape of shapes) {
       const u = user({ trialEndsAt: ANCHOR, ...shape }) as TrialGateUser;
       for (const now of clocks) {
@@ -615,17 +646,16 @@ describe("⛔ both trial bounds must stay wired", () => {
           `${JSON.stringify(shape)} @ ${now.toISOString()}`,
         ).toBe(over(shape.trialPostsPublished, now));
       }
-      // ⛔ ANTI-VACUITY. If the clock were dropped again the sweep above would
-      // still pass for the already-spent shapes, so pin that the answer really
-      // does MOVE with `now` for a shape whose count alone never gates.
-      if ((shape.trialPostsPublished ?? 0) < TRIAL_FREE_POSTS) {
-        const answers = clocks.map((now) => needsTrialDecision(u, now));
-        expect(new Set(answers).size, "the clock stopped mattering").toBe(2);
-      }
+      // ⛔ ANTI-VACUITY, IN BOTH DIRECTIONS NOW. Every shape — including the
+      // ones that used to be "spent" — must still flip with `now`. A count
+      // re-added to `isTrialOver` would pin the spent shapes to `true` and
+      // collapse this set to one.
+      const answers = clocks.map((now) => needsTrialDecision(u, now));
+      expect(new Set(answers).size, "the clock stopped being the rule").toBe(2);
     }
   });
 
-  it("isTrialFunded answers the COMBINED rule at every `now`", () => {
+  it("isTrialFunded answers the CLOCK alone at every `now`", () => {
     for (const shape of shapes) {
       const u = { stripeSubscriptionId: null, trialEndsAt: ANCHOR, ...shape };
       for (const now of clocks) {
@@ -634,10 +664,8 @@ describe("⛔ both trial bounds must stay wired", () => {
           `${JSON.stringify(shape)} @ ${now.toISOString()}`,
         ).toBe(!over(shape.trialPostsPublished, now));
       }
-      if ((shape.trialPostsPublished ?? 0) < TRIAL_FREE_POSTS) {
-        const answers = clocks.map((now) => isTrialFunded(u, now));
-        expect(new Set(answers).size, "the clock stopped mattering").toBe(2);
-      }
+      const answers = clocks.map((now) => isTrialFunded(u, now));
+      expect(new Set(answers).size, "the clock stopped being the rule").toBe(2);
     }
   });
 
@@ -656,33 +684,29 @@ describe("⛔ both trial bounds must stay wired", () => {
     expect(needsTrialDecision(user({ trialEndsAt: LONG_FUTURE, trialPostsPublished: 0 }))).toBe(false);
     expect(isTrialFunded({ stripeSubscriptionId: null, trialEndsAt: LONG_FUTURE })).toBe(true);
 
-    // Clock running, budget spent → the OTHER bound still ends it.
+    // Clock running, five videos published → STILL RUNNING. There is no
+    // second bound left to end it, which is the owner's own case.
     expect(
       needsTrialDecision(
         user({ trialEndsAt: LONG_FUTURE, trialPostsPublished: TRIAL_FREE_POSTS }),
       ),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       isTrialFunded({
         stripeSubscriptionId: null,
         trialEndsAt: LONG_FUTURE,
         trialPostsPublished: TRIAL_FREE_POSTS,
       }),
-    ).toBe(false);
+    ).toBe(true);
   });
 
-  it("the trial-end email cron selects on the COUNT, never on a date", () => {
-    // ⚠️ THE ONE SURFACE THAT REACHES A REAL INBOX. The daily cron in
-    // worker/index.ts mails "your trial has ended" off the same count the gate
-    // enforces on, so it can never tell a creator with five unused videos that
-    // their trial is over.
-    //
-    // ⚠️ KEPT AS-IS ON 2026-08-31, AND IT IS NOW AN UNDER-COVERAGE, NOT A LIE:
-    // an account whose SEVEN DAYS run out with videos to spare is gated by
-    // `needsTrialDecision` but receives no email, because this cron still only
-    // watches the count. Adding the clock arm touches worker/index.ts, which
-    // another agent holds — filed as a follow-up rather than silently widened
-    // here. Nothing this asserts becomes wrong in the meantime.
+  it("the trial-end email cron selects on the CLOCK, never on a post count", () => {
+    // ⚠️ THE ONE SURFACE THAT REACHES A REAL INBOX. INVERTED 2026-08-31
+    // (later), NOT DELETED — it asserted the opposite, and its own comment
+    // admitted the resulting under-coverage: an account whose seven days ran
+    // out with videos to spare was walled and never emailed. With the count
+    // gone the cron watches the only bound there is, so that gap is closed and
+    // the guard now fails if a post count is wired back into a real inbox.
     const src = readFileSync(new URL("../../worker/index.ts", import.meta.url), "utf8");
     const start = src.indexOf('safeWithCronLock("trial-end-alerts"');
     expect(start, "the trial-end cron block moved or was renamed").toBeGreaterThan(-1);
@@ -690,9 +714,10 @@ describe("⛔ both trial bounds must stay wired", () => {
       .slice(start, start + 3000)
       .replace(/\/\*[\s\S]*?\*\//g, "")
       .replace(/^\s*\/\/.*$/gm, "");
-    expect(block).toMatch(/countTrialPostsPublished/);
-    expect(block).toMatch(/TRIAL_FREE_POSTS/);
-    expect(block).not.toMatch(/daysLeft/);
+    expect(block).toMatch(/trialEndsAt/);
+    expect(block).toMatch(/sendTrialEndingEmail/);
+    expect(block).not.toMatch(/countTrialPostsPublished/);
+    expect(block).not.toMatch(/TRIAL_FREE_POSTS/);
     expect(block).not.toMatch(/sendTrialExpiryEmail/);
   });
 

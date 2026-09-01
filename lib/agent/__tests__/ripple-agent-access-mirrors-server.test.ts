@@ -214,11 +214,23 @@ describe("the client resolver mirrors the server predicates, field for field", (
     ).toBe("full");
   });
 
-  it("a SPENT trial still loses everything — the five-video budget is untouched", () => {
-    // `needsTrialDecision` flips this row to FREE inside `effectivePlan`, and
-    // FREE is in none of the sets. The supersession widened what a LIVE trial
-    // gets; it did not remove the budget.
-    const spent: EffectivePlanUser = { ...TRIAL, trialPostsPublished: 5 };
+  it("a LAPSED trial loses everything — the CLOCK is what takes it", () => {
+    // ⚠️ INVERTED 2026-08-31 (later), NOT DELETED. It read "a SPENT trial is
+    // refused — the five-video budget is what ends it". The owner struck that
+    // bound: *"it should be 7 days, theres no 5 posts and the trial is over,
+    // the person can use normal api posting, they have enough credits for 5
+    // boosted posts"*. So five published videos keep the MAX feature set, and
+    // what still collapses the row to FREE is the CLOCK — asserted below, so
+    // this file still proves the trial ENDS as well as that it was widened.
+    // ⛳ THE OWNER'S CASE first: five published, days left, full access.
+    const fiveOut: EffectivePlanUser = { ...TRIAL, trialPostsPublished: 5 };
+    expect(isSoftwareFeatureEligible(fiveOut)).toBe(true);
+    expect(isResearchAgentEligible(fiveOut)).toBe(true);
+
+    const spent: EffectivePlanUser = {
+      ...TRIAL,
+      trialEndsAt: new Date(Date.now() - 86_400_000),
+    };
     expect(isSoftwareFeatureEligible(spent)).toBe(false);
     expect(isResearchAgentEligible(spent)).toBe(false);
     expect(

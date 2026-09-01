@@ -145,12 +145,17 @@ describe("canCreatePost", () => {
     await expect(canCreatePost("u1")).resolves.toEqual({ allowed: true });
   });
 
-  it("refuses a trialing creator who has already POSTED their five", async () => {
-    // The server-side backstop that replaces the one the credit system used to
-    // provide for free: before 2026-08-13 the sixth post was refused because
-    // the trial ran out of credits. With credits gone, this guard is the only
-    // thing between a trialing account and unlimited free posting — the client
-    // `TrialGate` is presentation, not enforcement.
+  // ⚠️ INVERTED 2026-08-31 (later), NOT DELETED. It read "refuses a trialing
+  // creator who has already POSTED their five", and its comment called that
+  // guard "the only thing between a trialing account and unlimited free
+  // posting". The owner's answer is that unlimited API posting is what a
+  // trialing account gets: *"theres no 5 posts and the trial is over, the
+  // person can use normal api posting, they have enough credits for 5 boosted
+  // posts"*. Posting on the API rail is covered by the posting partnership on
+  // every plan, so it costs Ripple nothing to leave open. What still refuses —
+  // the LAPSED trial — is asserted in the same case, so the backstop is proven
+  // rather than assumed.
+  it("admits a trialing creator who has POSTED their five; refuses a LAPSED one", async () => {
     prismaMock.user.findUnique.mockResolvedValue({
       plan: "MAX",
       trialEndsAt: new Date(Date.now() + 60_000),
@@ -162,10 +167,21 @@ describe("canCreatePost", () => {
         args?.where?.status ? 5 : 0,
     );
 
-    const result = await canCreatePost("u1");
-    expect(result.allowed).toBe(false);
+    expect((await canCreatePost("u1")).allowed).toBe(true);
+
+    // Nothing published, but the seven days are gone.
+    prismaMock.user.findUnique.mockResolvedValue({
+      plan: "MAX",
+      trialEndsAt: new Date(Date.now() - 60_000),
+      stripeSubscriptionId: null,
+      trialDecisionMade: false,
+    });
+    prismaMock.scheduledPost.count.mockImplementation(async () => 0);
+
+    const lapsed = await canCreatePost("u1");
+    expect(lapsed.allowed).toBe(false);
     // Narrowed by the assertion above — `reason` only exists on the refusal arm.
-    expect(result.allowed === false && result.reason).toMatch(/free trial/i);
+    expect(lapsed.allowed === false && lapsed.reason).toMatch(/free trial/i);
   });
 
   it("still allows a trialing creator at FOUR published posts", async () => {

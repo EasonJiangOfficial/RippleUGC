@@ -23,7 +23,7 @@ import { ShieldCheck } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { stashPendingInviteToken } from "@/lib/invites/pending-invite-storage";
 import { safeInternalPath } from "@/lib/safe-redirect";
-import { TRIAL_FREE_POSTS, TRIAL_INCLUDES_SENTENCE } from "@/app/trial-copy";
+import { TRIAL_INCLUDES_SENTENCE, TRIAL_TOTAL_DAYS } from "@/app/trial-copy";
 import { SOLD_TIERS } from "@/lib/pricing-display";
 
 /** Mirrors the server's `min(8)` so the ordinary case never round-trips. */
@@ -287,7 +287,7 @@ export default function RegisterPage() {
                 isEditorArrival
                   ? "One account, then apply for editor access on the next step"
                   : requestedTierLabel
-                    ? `${requestedTierLabel} it is. Your first ${TRIAL_FREE_POSTS} videos are free on full Max, then you pick ${requestedTierLabel}`
+                    ? `${requestedTierLabel} it is. Your first ${TRIAL_TOTAL_DAYS} days are free on full Max, then you pick ${requestedTierLabel}`
                     : TRIAL_INCLUDES_SENTENCE
               }
             />

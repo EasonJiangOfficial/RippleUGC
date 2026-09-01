@@ -2779,15 +2779,18 @@ function LandingPageBody() {
             `lib/auth.ts` still stamps `trialEndsAt`, but only as the marker
             that this account HAS a trial — nothing compares it to `now`.
 
-            This card used to claim "not a countdown" while a 7-day bound was
-            live, which was simply false for any creator sitting on 4 posts past
-            day 7. The fix was to delete the clock, not reword the promise. The
-            one bound is stated here, sourced from `app/trial-copy.ts`, so this
-            card and lib/trial-gate.ts cannot drift again.
+            ⚠️ THE BOUND IS THE CLOCK, AND ONLY THE CLOCK (owner, 2026-08-31,
+            narrowing his own ruling from earlier the same day): *"what do you
+            mean whichever one comes first, it should be 7 days, theres no 5
+            posts and the trial is over, the person can use normal api posting,
+            they have enough credits for 5 boosted posts"*. `trial.limitSentence`
+            below is sourced from `app/trial-copy.ts`, so this card and
+            lib/trial-gate.ts cannot drift again.
 
-            `lib/trial-posts.ts` counts posts that ACTUALLY PUBLISHED and
-            `TRIAL_FREE_POSTS` ends the trial; platform fan-out is free, so
-            one video to four platforms is one of the five.
+            The `{count}` on the heading, step 4 and the CTA is still
+            `TRIAL_FREE_POSTS`, and that is deliberate: five is what the trial's
+            credit grant BUYS on the boosted rail, not a budget anything runs
+            out of. ⛔ No sentence here may present it as an ending.
             lib/creator/partner-call.ts still forces the booking gate before a
             PRO/MAX creator can publish.
 
@@ -2836,7 +2839,7 @@ function LandingPageBody() {
               {t("pricing.trialCta", { count: TRIAL_FREE_POSTS })}
             </Link>
             <p className="text-xs text-themed-dim">
-              {t("pricing.trialFinePrint")}
+              {t("pricing.trialFinePrint", TRIAL_VARS)}
             </p>
           </div>
         </div>

@@ -10,18 +10,27 @@
  * off on day 7. Five hand-typed claims, and the code enforced a sixth thing.
  *
  * Owner, verbatim: *"for trial contradctions fix them it should be 5 free
- * psots"*. The fix was to DELETE the clock, not to reword the promise — so
- * "Not a countdown" is now simply true.
+ * psots"*. The fix then was to DELETE the clock, not to reword the promise.
  *
  * The property that stops this drifting again: every trial-copy surface IMPORTS
  * from here instead of retyping the number, and `app/__tests__/trial-copy.test.ts`
- * fails if a page hardcodes one or reintroduces a day count.
+ * fails if a page hardcodes one.
  *
- * ⚠️ `lib/stripe.ts`'s `TRIAL_DURATION_MS` still exists and still sets
- * `trialEndsAt` at registration. That column is now only the MARKER that an
- * account HAS a trial — it is not an expiry and nothing compares it to `now`.
- * So there is deliberately nothing here to keep in sync with it, and no day
- * number for any page to render.
+ * ═══ ⚠️ THE RULE MOVED TWICE ON 2026-08-31. READ BOTH. ════════════════════
+ * 1. SUPERSEDED (2026-08-15): *"for trial contradctions fix them it should be
+ *    5 free psots"* — five posts, no clock.
+ * 2. SUPERSEDED (2026-08-31, earlier): *"When I said there was no clock, I
+ *    didn't think about the system enough back then. Override that and
+ *    implement the seven-day trial thing again"* — the clock returned and both
+ *    bounds stood, so this file said "whichever comes first".
+ * 3. CURRENT (2026-08-31, later): *"shorten this to trial ends in 7 days, also
+ *    what do you mean whichever one comes first, it should be 7 days, theres
+ *    no 5 posts and the trial is over, the person can use normal api posting,
+ *    they have enough credits for 5 boosted posts"*.
+ *
+ * So the sentences below name DAYS and nothing else. `TRIAL_FREE_POSTS` is
+ * still imported, because five is still the SIZE of the credit grant — but no
+ * sentence here may present it as an ending. See lib/trial-gate.ts.
  */
 import { TRIAL_DURATION_MS, TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 
@@ -70,31 +79,39 @@ export const TRIAL_TOTAL_DAYS = Math.round(TRIAL_DURATION_MS / DAY_MS);
  */
 export const TRIAL_UPGRADE_HREF = "/pricing/decide";
 
-/** The short label, e.g. "5 free posts". For buttons, badges and bullet rows. */
-export const TRIAL_SHORT_LABEL = `${TRIAL_FREE_POSTS} free posts`;
+/** The short label, e.g. "7-day free trial". For buttons, badges, bullet rows.
+ *  ⚠️ DAYS, NOT POSTS, SINCE 2026-08-31 — it used to read "5 free posts", which
+ *  named a bound the trial no longer has. */
+export const TRIAL_SHORT_LABEL = `${TRIAL_TOTAL_DAYS}-day free trial`;
 
 /**
- * The one honest sentence. It names BOTH bounds and which one wins.
+ * The one honest sentence. It names the ONE ending the code performs.
  *
- * ⚠️ REWRITTEN 2026-08-31. It read *"Your trial ends after 5 posted videos.
- * There is no time limit."* — written on 2026-08-15, when the owner had just
- * deleted the clock. He put the clock back on 2026-08-31 (*"Override that and
- * implement the seven-day trial thing again"*) and `isTrialOver`
- * (lib/trial-gate.ts) has enforced BOTH bounds ever since, so the second
- * half of that sentence became a promise the code was already breaking — on
- * the landing page and on /pricing, the two surfaces a creator reads BEFORE
- * they sign up.
+ * ⚠️ REWRITTEN TWICE ON 2026-08-31. It read *"Your trial ends after 5 posted
+ * videos. There is no time limit."* (written 2026-08-15, clock deleted), then
+ * *"Your trial ends at whichever comes first: 5 published videos, or 7 days."*
+ * (written hours ago, when the clock came back beside the post budget). The
+ * owner read that second version on /pricing and struck the post half:
+ * *"shorten this to trial ends in 7 days ... theres no 5 posts and the trial
+ * is over, the person can use normal api posting"*.
  *
- * Both numbers are interpolated, never typed: this module exists because five
- * surfaces each hand-typed the trial's size and three of them were wrong.
+ * ⛔ THE NUMBER IS INTERPOLATED, NEVER TYPED. It comes from `TRIAL_DURATION_MS`
+ * via {@link TRIAL_TOTAL_DAYS}: this module exists because five surfaces each
+ * hand-typed the trial's size and three of them were wrong.
  */
-export const TRIAL_LIMIT_SENTENCE = `Your trial ends at whichever comes first: ${TRIAL_FREE_POSTS} published videos, or ${TRIAL_TOTAL_DAYS} days.`;
+export const TRIAL_LIMIT_SENTENCE = `Your trial ends after ${TRIAL_TOTAL_DAYS} days.`;
 
-/** What the trial includes, for a pricing bullet. */
-export const TRIAL_INCLUDES_SENTENCE = `${TRIAL_FREE_POSTS} free posts with full Max access, no card required.`;
+/** What the trial includes, for a pricing bullet.
+ *  ⚠️ It used to open with "5 free posts", which read as a posting allowance.
+ *  Posting through the API is free on every plan, so there is no allowance to
+ *  name — the trial gives full Max access for the week and nothing is capped. */
+export const TRIAL_INCLUDES_SENTENCE = `Full Max access, no card required.`;
 
-/** Shown once the budget is spent — the /pricing/decide headline. */
-export const TRIAL_ENDED_HEADLINE = `You have posted all ${TRIAL_FREE_POSTS} of your free videos`;
+/** Shown once the clock runs out — the /pricing/decide headline.
+ *  ⚠️ It read "You have posted all 5 of your free videos" until 2026-08-31.
+ *  Publishing ends nothing now, so that headline was untrue for every cohort
+ *  that reached this screen. */
+export const TRIAL_ENDED_HEADLINE = `Your ${TRIAL_TOTAL_DAYS} day free trial has ended`;
 
 /**
  * The OTHER reason a creator lands on /pricing/decide, and the reason this
@@ -114,12 +131,6 @@ export const TRIAL_ENDED_HEADLINE = `You have posted all ${TRIAL_FREE_POSTS} of 
  * headline is the honest one; null means the free plan is all they ever had.
  */
 export const FREE_PLAN_RETIRED_HEADLINE = "Ripple no longer has a free plan";
-
-/** How many of the free videos are left. Clamped, so a racing double-post
- *  can never render a negative. */
-export function trialPostsRemaining(used: number): number {
-  return Math.max(0, TRIAL_FREE_POSTS - used);
-}
 
 /**
  * Whole days left in the trial, rounded UP so the last partial day still reads
@@ -150,34 +161,22 @@ export function trialDaysSentence(daysLeft: number): string {
 }
 
 /**
- * ═══ WHICH BOUND IS CLOSER — THE COPY SIDE OF `isTrialOver` ═══════════════
+ * ═══ HOW FULL THE TRIAL BAR IS — THE COPY SIDE OF `isTrialOver` ═══════════
  *
- * The trial ends at seven days OR five posted videos, whichever comes first
- * ({@link isTrialOver}, lib/trial-gate.ts). A widget that draws one bar has to
- * draw the bound that will actually end it, or it tells the creator they have
- * more runway than they do.
+ * The trial ends on the clock and on nothing else ({@link isTrialOver},
+ * lib/trial-gate.ts), so the bar draws the days and only the days.
  *
- * Returns the FRACTION REMAINING (1 = untouched, 0 = over) of whichever bound
- * is nearer, plus which one it is, so the caller can label the bar honestly.
- * ⛔ This does NOT re-derive the rule — it is the same `min` of the same two
- * bounds, kept next to the copy that renders it, and the enforcement is
- * `isTrialOver`'s alone.
+ * Returns the FRACTION REMAINING: 1 = untouched, 0 = over. Clamped at both
+ * ends, so an expired trial reads empty rather than negative.
+ *
+ * ⚠️ IT REPLACED `trialClosestBound`, which took the `min` of the days
+ * remaining and the posts remaining and named which one it drew. With the post
+ * bound gone that `min` could only ever pick the days, and its `bound` field
+ * had one possible value — a two-bound widget with one bound left.
  */
-export function trialClosestBound(input: {
-  daysLeft: number;
-  postsUsed: number;
-}): { fraction: number; bound: "days" | "posts" } {
-  const days = TRIAL_TOTAL_DAYS > 0 ? input.daysLeft / TRIAL_TOTAL_DAYS : 0;
-  const posts = trialPostsRemaining(input.postsUsed) / TRIAL_FREE_POSTS;
-  const fraction = Math.max(0, Math.min(1, Math.min(days, posts)));
-  return { fraction, bound: days <= posts ? "days" : "posts" };
-}
-
-/** The counter every in-app surface renders INSTEAD of a countdown. */
-export function trialRemainingSentence(used: number): string {
-  const left = trialPostsRemaining(used);
-  if (left === 0) return `You have posted all ${TRIAL_FREE_POSTS} of your free videos.`;
-  return `${left} of your ${TRIAL_FREE_POSTS} free videos left`;
+export function trialProgressFraction(daysLeft: number): number {
+  if (TRIAL_TOTAL_DAYS <= 0) return 0;
+  return Math.max(0, Math.min(1, daysLeft / TRIAL_TOTAL_DAYS));
 }
 
 /**

@@ -79,10 +79,15 @@ describe("isProTierFeatureEligible", () => {
     ).toBe(false);
   });
 
-  it("DENIES a SPENT trial — five videos published collapses it to FREE", () => {
-    // The boundary the supersession did NOT move. Without this case the file
-    // would prove only that the trial was widened, not that it still ends.
-    const spent: EffectivePlanUser = {
+  it("KEEPS a trial that published five videos, DENIES one whose days ran out", () => {
+    // ⚠️ INVERTED 2026-08-31 (later), NOT DELETED. It read "a SPENT trial is
+    // refused — the five-video budget is what ends it". The owner struck that
+    // bound: *"it should be 7 days, theres no 5 posts and the trial is over,
+    // the person can use normal api posting, they have enough credits for 5
+    // boosted posts"*. So five published videos keep the MAX feature set, and
+    // what still collapses the row to FREE is the CLOCK — asserted below, so
+    // this file still proves the trial ENDS as well as that it was widened.
+    const fiveOut: EffectivePlanUser = {
       ...activeTrial(),
       scheduledPosts: Array.from({ length: 5 }, (_, i) => ({
         id: `p${i}`,
@@ -92,9 +97,19 @@ describe("isProTierFeatureEligible", () => {
         createdAt: new Date(),
       })),
     };
-    expect(isProTierFeatureEligible(spent)).toBe(false);
-    expect(isSoftwareFeatureEligible(spent)).toBe(false);
-    expect(isResearchAgentEligible(spent)).toBe(false);
+    expect(isProTierFeatureEligible(fiveOut)).toBe(true);
+    expect(isSoftwareFeatureEligible(fiveOut)).toBe(true);
+    expect(isResearchAgentEligible(fiveOut)).toBe(true);
+
+    // Without this half the file would prove only that the trial was widened,
+    // not that it still ends.
+    const lapsed: EffectivePlanUser = {
+      ...activeTrial(),
+      trialEndsAt: new Date(Date.now() - 86_400_000),
+    };
+    expect(isProTierFeatureEligible(lapsed)).toBe(false);
+    expect(isSoftwareFeatureEligible(lapsed)).toBe(false);
+    expect(isResearchAgentEligible(lapsed)).toBe(false);
   });
 
   it("⛔ the trial's BOOSTED cap is not one of these predicates, and stays at 1", () => {

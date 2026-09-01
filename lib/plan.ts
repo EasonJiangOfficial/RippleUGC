@@ -60,6 +60,7 @@ import {
   TRIAL_FREE_POSTS,
 } from "@/lib/trial-gate";
 import { countTrialPostsPublished } from "@/lib/trial-posts";
+import { TRIAL_TOTAL_DAYS } from "@/app/trial-copy";
 import { countTrialPostsPublished as countTrialPostsPublishedFromRow } from "@/lib/trial-gate";
 import type { PrismaTx } from "@/lib/credits/tx";
 // `isCreditMeteredPlan` is still used by `impersonationViewPlanStatus`, which
@@ -273,11 +274,6 @@ const TRIAL_IN_FLIGHT_POST_STATUSES = [
   "PUBLISHING",
 ] as const satisfies readonly PostStatus[];
 
-/** Own namespace — shares `hashtextextended` keyspace with the credit/editor locks. */
-function trialPostBudgetLockKey(userId: string): string {
-  return `trial-post-budget:${userId}`;
-}
-
 /**
  * The IN-FLIGHT half of the trial meter: SCHEDULED / PENDING_APPROVAL /
  * PUBLISHING rows inside the trial window — "a slot is spoken for".
@@ -308,67 +304,6 @@ function countTrialPostsInFlight(
   });
 }
 
-/**
- * How much of the trial's 5-post budget is SPENT OR SPOKEN FOR.
- *
- * Settled posts alone cannot cap admissions: on day 1 nothing has published, so
- * a creator could POST /api/posts a hundred times, every call reading 0, and the
- * worker would then publish all hundred. Nothing downstream re-checks the trial
- * (`assertSchedulingAllowed` is inert by design), so this is the only place the
- * commitment can be seen.
- *
- * Both halves are read in ONE transaction under a per-creator advisory lock, the
- * same shape `assertTrialEditBudget` uses for the analogous edit cap. The
- * transaction is not decoration: without it a post that flips SCHEDULED →
- * PUBLISHED between the two counts is missed by BOTH.
- *
- * ponytail: the lock serialises the READ, not the read-and-insert — the caller
- * creates the post row outside this transaction, so two simultaneous creates can
- * still both observe 4. Closing that last window means calling this INSIDE the
- * creation transaction (app/api/posts/*), which is a caller change, not one here.
- */
-async function countTrialPostBudgetUsed(userId: string): Promise<number> {
-  const read = async (client: PrismaTx) => {
-    // ⚠️ THE SAME WINDOW THE SETTLED HALF USES — one meter may not have two.
-    // Scoping only `countTrialPostsPublished` left the migration lockout alive
-    // behind this second door: at V2 cutover every pre-V2 creator is granted a
-    // fresh trial, so a LIFETIME in-flight count read their stale pre-cutover
-    // queue as trial commitments and refused their first post with the false
-    // line "you have posted all 5". Same anchor, same reason as
-    // lib/trial-posts.ts: `ScheduledPost` has no `publishedAt`, `updatedAt` is
-    // bumped by any write (one touch on a legacy row would re-enter the window
-    // and burn a slot), `scheduledAt` is user-settable — `createdAt` is
-    // `@default(now())` and never rewritten.
-    //
-    // NULL ⇒ NO FILTER ⇒ the whole lifetime, identical to the settled half. It
-    // is the fresh-signup shape, whose entire history IS its trial window, so
-    // this can never make the meter read HIGHER than it did before — the fix
-    // cannot itself lock anybody out.
-    const since = (
-      await client.user.findUnique({
-        where: { id: userId },
-        select: { creatorTrialGrantedAt: true },
-      })
-    )?.creatorTrialGrantedAt;
-
-    return (
-      (await countTrialPostsPublished(userId, client)) +
-      (await countTrialPostsInFlight(userId, since, client))
-    );
-  };
-
-  // A client without `$transaction` / `$executeRaw` is a light unit-test double,
-  // matching the precedent in lib/editor/trial-subsidy.ts. Not a prod fallback.
-  if (typeof prisma.$transaction !== "function") return read(prisma);
-  return prisma.$transaction(async (tx) => {
-    if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === "function") {
-      await tx.$executeRaw(
-        Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${trialPostBudgetLockKey(userId)}, 0))`,
-      );
-    }
-    return read(tx);
-  });
-}
 
 export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   const user = await prisma.user.findUnique({
@@ -380,55 +315,37 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   const plan = effectivePlan(user as EffectivePlanUser);
 
   // ══════════════════════════════════════════════════════════════════════════
-  // THE TRIAL'S 5-POST BUDGET — the SERVER-SIDE backstop (owner, 2026-08-13).
-  //
-  // ⚠️ THIS GUARD REPLACES ONE THE CREDIT SYSTEM USED TO PROVIDE FOR FREE, and
-  // that is why it is not optional. A trialing creator was previously stopped
-  // at five posts by running out of credits — `debitCredits` refused the sixth.
-  // Removing the trial grant removes that backstop, and the only thing left
-  // enforcing "5 posts and then the decision screen" would have been the CLIENT
-  // `TrialGate` component, which is presentation, not enforcement.
+  // THE LAPSED TRIAL — the SERVER-SIDE backstop for the decision wall.
   //
   // Placed in `canCreatePost` rather than at the two post-creation routes for
   // the usual reason: this is the shared gate BOTH of them already call (it is
   // where `incrementPostUsage` used to be called from too), so one guard here
   // cannot be forgotten by a third creation path added later.
   //
-  // ⚠️ IT IS `needsTrialDecision`, NOT A SECOND COPY OF THE RULE. Same
-  // predicate, same constant, same "posts actually posted" count the decide
-  // page reads — so the server refuses exactly when the client would redirect,
-  // and the two can never drift into a state where the app says "choose a plan"
-  // and the API says "sure, post another one".
+  // ⚠️ IT IS `needsTrialDecision`, NOT A SECOND COPY OF THE RULE — so the
+  // server refuses exactly when the client `TrialGate` would redirect, and the
+  // two can never drift into a state where the app says "choose a plan" and
+  // the API says "sure, post another one".
   //
-  // ⚠️ EVALUATED UNCONDITIONALLY — `needsTrialDecision` MUST NOT BE WRAPPED in
-  // a second predicate. When `isTrialFunded` was DATE-based it went false the
-  // moment `trialEndsAt` passed, i.e. for exactly the population that owes a
-  // decision, so wrapping the refusal in it skipped the lapsed-trial cohort
-  // entirely: they fell through to `PLAN_LIMITS.free.postsPerDay` and scripted 3
-  // posts a day forever, on a tier V2 says no longer exists, while the client
-  // `TrialGate` was redirecting them to /pricing/decide. That is precisely the
-  // client/server drift the note above forbids.
+  // ⚠️ EVALUATED UNCONDITIONALLY. It must NOT be wrapped in `isTrialFunded`:
+  // that predicate goes false the moment `trialEndsAt` passes, i.e. for exactly
+  // the population that owes a decision, so wrapping the refusal in it would
+  // skip the lapsed-trial cohort entirely — they would fall through to
+  // `PLAN_LIMITS.free.postsPerDay` and script 3 posts a day forever, on a tier
+  // V2 says no longer exists, while the client was redirecting them.
   //
-  // `isTrialFunded` still gates the COUNT, and since 2026-08-15 it is BUDGET-
-  // based like the gate itself, so it no longer goes false on a date. `user`
-  // here comes from `EFFECTIVE_PLAN_SELECT` and carries no count, so this reads
-  // "has a trial and has not committed to a plan" — precisely the population
-  // whose posts are worth counting. A trial-funded account that has spent its
-  // five is caught by `needsTrialDecision` on the very count this line takes.
+  // ⛔ NO POST COUNT IS TAKEN HERE ANY MORE (owner, 2026-08-31: *"it should be
+  // 7 days, theres no 5 posts and the trial is over, the person can use normal
+  // api posting, they have enough credits for 5 boosted posts"*). This used to
+  // read `countTrialPostBudgetUsed(userId)` under an advisory lock and hand it
+  // to `needsTrialDecision`, because five settled posts ended the trial. They
+  // no longer end anything, posting on the API rail costs Ripple nothing, and
+  // a query whose answer cannot change the verdict is pure latency.
   // ══════════════════════════════════════════════════════════════════════════
-  const trialBudgetUsed = isTrialFunded(user)
-    ? await countTrialPostBudgetUsed(userId)
-    : 0;
-  if (needsTrialDecision({ ...user, trialPostsPublished: trialBudgetUsed })) {
-    // ⚠️ ONE REASON, NOT A TERNARY. The other branch read "Your free trial has
-    // ended" and existed for the TIME trigger. With the clock gone the only way
-    // into this `if` is the count (`>= TRIAL_FREE_POSTS`), so that branch was
-    // unreachable — and it was the one sentence here naming an ending the code
-    // no longer performs. A dead string in a refusal path is a lie waiting for
-    // the next person to re-enable a branch for it.
+  if (needsTrialDecision(user)) {
     return {
       allowed: false,
-      reason: trialPostBudgetSpentReason(),
+      reason: trialEndedReason(),
     };
   }
 
@@ -446,58 +363,29 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   return { allowed: true };
 }
 
-/** How much of the trial's 5-post budget is left. */
-export interface TrialPostAllowance {
-  /** `TRIAL_FREE_POSTS` while trial-funded. `Infinity` when there is no trial cap. */
-  readonly limit: number;
-  /** Settled + in-flight — the same meter `canCreatePost` reads. */
-  readonly used: number;
-  /** `limit - used`, floored at 0. `Infinity` when uncapped. */
-  readonly remaining: number;
-}
-
-/** The sentence `canCreatePost` returns once the five are spent. */
-export function trialPostBudgetSpentReason(): string {
-  return `You have posted all ${TRIAL_FREE_POSTS} videos in your free trial. Choose a plan to keep posting.`;
-}
-
-/** Per-item sentence when a batch overshoots the remaining trial slots. */
-export function trialPostBudgetExtraReason(remaining: number): string {
-  if (remaining <= 0) return trialPostBudgetSpentReason();
-  return (
-    `Your free trial has ${remaining} video${remaining === 1 ? "" : "s"} left. ` +
-    `This one wasn't planned. Choose a plan to keep posting.`
-  );
-}
-
 /**
- * HOW MANY MORE TRIAL POSTS FIT — the QUANTITY behind `canCreatePost`.
+ * The sentence `canCreatePost` returns once the trial's days are up.
  *
- * `canCreatePost` answers a yes/no, which is all a single-post create needs.
- * A BATCH needs the number: at 4/5 used, one more post is allowed, so a
- * yes/no gate admits a 50-item `POST /api/posts/batch-plan` and overshoots
- * the five. Same meter (`countTrialPostBudgetUsed` + `isTrialFunded`), same
- * fail-closed missing user, same "not on a trial => Infinity" shape as
- * remainingPostsToday uses for the day cap.
+ * ⚠️ RENAMED FROM `trialPostBudgetSpentReason` AND REWRITTEN, 2026-08-31. It
+ * read *"You have posted all 5 videos in your free trial"*, which was the
+ * ending the owner deleted: *"theres no 5 posts and the trial is over, the
+ * person can use normal api posting"*. A refusal that names the wrong reason
+ * sends the creator looking for a post budget that does not exist.
+ *
+ * ⛔ The day count is interpolated from `TRIAL_DURATION_MS`, never typed.
+ *
+ * ═══ WHAT WAS DELETED WITH IT ═════════════════════════════════════════════
+ * `remainingTrialPosts` / `TrialPostAllowance` / `trialPostBudgetExtraReason`
+ * / `countTrialPostBudgetUsed` / `trialPostBudgetLockKey`. They existed for
+ * ONE job: `POST /api/posts/batch-plan` needed the QUANTITY of trial slots
+ * left, because a yes/no gate at 4/5 used would admit a 50-item batch and
+ * overshoot the five. With no five to overshoot, a batch of fifty from a
+ * trialing creator is fifty free API posts, which is what the owner said they
+ * may have. The advisory lock went with them — it serialised a read whose
+ * answer no longer decides anything.
  */
-export async function remainingTrialPosts(
-  userId: string,
-): Promise<TrialPostAllowance> {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: EFFECTIVE_PLAN_SELECT,
-  });
-  if (!user) return { limit: 0, used: 0, remaining: 0 };
-  if (!isTrialFunded(user)) {
-    return { limit: Infinity, used: 0, remaining: Infinity };
-  }
-
-  const used = await countTrialPostBudgetUsed(userId);
-  return {
-    limit: TRIAL_FREE_POSTS,
-    used,
-    remaining: Math.max(0, TRIAL_FREE_POSTS - used),
-  };
+export function trialEndedReason(): string {
+  return `Your ${TRIAL_TOTAL_DAYS} day free trial has ended. Choose a plan to keep posting.`;
 }
 
 
@@ -1279,7 +1167,6 @@ export async function getPlanStatus(userId: string) {
   // round trip AND a second source of truth for the same number.
   const trialPostsPublished = countTrialPostsPublishedFromRow(user);
   const hasTrial = user.trialEndsAt !== null;
-  const trialBudgetSpent = hasTrial && trialPostsPublished >= TRIAL_FREE_POSTS;
   // ⛳ `isTrialFunded`, NOT A BARE MARKER TEST. Is RIPPLE paying for this
   // account's access right now? A PAYING subscriber holding a stale marker (or
   // a STRIPE-NATIVE trial, which is a different thing) must never light up the
