@@ -37,7 +37,7 @@ import {
 } from "@/lib/inspiration/enrichment-batch-run";
 import { hasOpenAIKey } from "@/lib/inspiration/openai";
 import { openAsrMeter, type AsrMeter } from "@/lib/inspiration/asr-budget";
-import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
 import {
   withWorkerAlerts,
   attachWorkerEventAlerts,
@@ -703,6 +703,7 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
   ),
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     concurrency: 1, // serial — keeps OpenAI rate-limit pressure low
     stalledInterval: STALLED_INTERVAL_MS,
     maxStalledCount: 2,

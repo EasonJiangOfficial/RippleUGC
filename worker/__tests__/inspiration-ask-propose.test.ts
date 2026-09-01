@@ -60,6 +60,7 @@ vi.mock("node-cron", () => {
 });
 vi.mock("@/lib/cron-lock", () => ({ withCronLock: vi.fn() }));
 vi.mock("@/lib/redis-connection", () => ({
+  getQueuePrefix: () => "bull-test",
   getWorkerConnection: () => ({}),
   getRedisConnection: () => ({}),
 }));

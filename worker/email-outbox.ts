@@ -13,7 +13,7 @@
 import { Worker, type Job } from "bullmq";
 import { drainOutbox } from "@/lib/email/outbox";
 import { emailOutboxQueue, type EmailOutboxJobData } from "@/lib/queue";
-import { getWorkerConnection } from "@/lib/redis-connection";
+import { getWorkerConnection, getQueuePrefix } from "@/lib/redis-connection";
 import {
   withWorkerAlerts,
   attachWorkerEventAlerts,
@@ -44,6 +44,7 @@ const emailOutboxWorker = new Worker<EmailOutboxJobData>(
   ),
   {
     connection: getWorkerConnection(),
+    prefix: getQueuePrefix(),
     // One drain at a time keeps the provider call rate sane and prevents
     // two replicas from racing on the same PENDING rows. (BullMQ uses
     // Redis BRPOPLPUSH semantics so a job is only handed to one worker,

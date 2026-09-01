@@ -56,7 +56,7 @@ vi.mock("@/lib/queue", () => ({
   popularCreatorDailySyncQueue: dailySyncQueueMock,
   popularCreatorEnrichQueue: enrichQueueMock,
 }));
-vi.mock("@/lib/redis-connection", () => ({ getWorkerConnection: () => ({}) }));
+vi.mock("@/lib/redis-connection", () => ({ getQueuePrefix: () => "bull-test", getWorkerConnection: () => ({}) }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/scrape/instagram-inspiration", () => ({
   scrapeInstagramViaRapidApi: vi.fn(async () => []),

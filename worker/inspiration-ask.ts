@@ -102,7 +102,7 @@ import {
   type UserVideoResolution,
   type UserVideoItem,
 } from "@/lib/inspiration/ask-links";
-import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
 import {
   withWorkerAlerts,
   attachWorkerEventAlerts,
@@ -1809,6 +1809,7 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
   ),
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     concurrency: 1, // serial — one Ask at a time keeps quota pressure low
     // F6 fix (cost-control): was a bare `5 * 60 * 1000` — bit-for-bit equal
     // to LLM_TIMEOUT_WEB_MS, i.e. zero slack for the link-resolution phase

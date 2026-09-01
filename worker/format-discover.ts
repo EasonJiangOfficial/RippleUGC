@@ -26,7 +26,7 @@ import {
   nameFormatViaLLM,
   publishFormatCandidate,
 } from "@/lib/inspiration/format-discovery";
-import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 
@@ -234,6 +234,7 @@ const formatDiscoveryWorker = new Worker<FormatDiscoveryJobData>(
   },
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     concurrency: 1, // serial — only one discovery run at a time
     stalledInterval: 15 * 60 * 1000,
     maxStalledCount: 2,

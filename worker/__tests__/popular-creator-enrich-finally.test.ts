@@ -33,7 +33,7 @@ vi.mock("bullmq", () => ({
   },
   Job: class {},
 }));
-vi.mock("@/lib/redis-connection", () => ({ getWorkerConnection: () => ({}) }));
+vi.mock("@/lib/redis-connection", () => ({ getQueuePrefix: () => "bull-test", getWorkerConnection: () => ({}) }));
 vi.mock("@/lib/alerts/wrappers", () => ({
   withWorkerAlerts: (_cfg: unknown, fn: unknown) => fn,
   attachWorkerEventAlerts: vi.fn(),

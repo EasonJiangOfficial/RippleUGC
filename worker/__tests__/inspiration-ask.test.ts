@@ -82,6 +82,7 @@ const withCronLockMock = vi.hoisted(() =>
 vi.mock("@/lib/cron-lock", () => ({ withCronLock: withCronLockMock }));
 
 vi.mock("@/lib/redis-connection", () => ({
+  getQueuePrefix: () => "bull-test",
   getWorkerConnection: () => ({}),
   getRedisConnection: () => ({}),
 }));

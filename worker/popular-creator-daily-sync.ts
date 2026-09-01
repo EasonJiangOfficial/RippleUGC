@@ -63,7 +63,7 @@ import { reconcileAutoPopularity } from "@/lib/inspiration/auto-popularity-recon
 import { Looter2BudgetExhaustedError } from "@/lib/scrape/looter2-budget";
 import { upsertEnrichmentBatch } from "@/lib/inspiration/enrichment-batch-run";
 import { utcDateKey } from "@/lib/date-utc";
-import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
 
 /**
  * How often the repeatable sync job ticks. Default every 24h (owner decision,
@@ -428,6 +428,7 @@ const popularCreatorDailySyncWorker = new Worker<PopularCreatorDailySyncJobData>
   },
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     // Serial — the per-creator 2-second pacing already gates how fast we
     // hit the scrape APIs; running two of these in parallel would burn
     // through rate limits.

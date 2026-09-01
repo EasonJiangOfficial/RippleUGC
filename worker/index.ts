@@ -224,7 +224,7 @@ import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 // Shared Redis connection (architecture P2-1). getWorkerConnection() sets
 // `maxRetriesPerRequest: null`, which BullMQ Workers require — it was missing
 // from this file's old local copy.
-import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import { canUploadVideo } from "@/lib/plan";
 import { precondition } from "@/lib/guards";
@@ -1675,6 +1675,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
   // backoff keeps us under the ceiling. Env-overridable for ops tuning.
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     concurrency: Number(process.env.PUBLISH_WORKER_CONCURRENCY) || 2,
     stalledInterval: 10 * 60 * 1000,
     maxStalledCount: 2,
@@ -2153,7 +2154,7 @@ const matchWorker = roles.has("publish") ? new Worker<MatchJobData>(
     );
   },
   ),
-  { connection: getRedisConnection(), concurrency: 3, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
+  { connection: getRedisConnection(), prefix: getQueuePrefix(), concurrency: 3, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
 ) : null;
 
 if (matchWorker) attachWorkerEventAlerts(matchWorker, ALERT_SOURCES.MATCH_VIDEOS);
@@ -2205,6 +2206,7 @@ const stripeConnectPayoutWorker = roles.has("housekeeping") ? new Worker<StripeC
   ),
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     concurrency: 3,
     stalledInterval: 5 * 60 * 1000,
     maxStalledCount: 2,
@@ -2284,6 +2286,7 @@ const wiseBatchPayoutWorker = roles.has("housekeeping") ? new Worker<WiseBatchJo
   ),
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     // Codex F4/F5(a) + G3(F3): PER-PROCESS serialization (was 3). This bounds the
     // all-or-nothing balance pre-flight to one batch AT A TIME WITHIN THIS worker
     // PROCESS — it is NOT a global/cross-process guarantee: up to 3 full-worker
@@ -2359,6 +2362,7 @@ const discordTrendDropWorker = roles.has("housekeeping") ? new Worker<DiscordTre
   ),
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     concurrency: 1,
     stalledInterval: 5 * 60 * 1000,
     maxStalledCount: 2,
@@ -4344,7 +4348,7 @@ const driveWatchWorker = roles.has("scrape") ? new Worker(
     }
   },
   ),
-  { connection: getRedisConnection(), concurrency: 1, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
+  { connection: getRedisConnection(), prefix: getQueuePrefix(), concurrency: 1, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
 ) : null;
 
 if (driveWatchWorker) attachWorkerEventAlerts(driveWatchWorker, ALERT_SOURCES.DRIVE_WATCH);
@@ -4435,7 +4439,7 @@ const postReminderWorker = roles.has("publish") ? new Worker<PostReminderJobData
       }
     },
   ),
-  { connection: getRedisConnection(), concurrency: 5 },
+  { connection: getRedisConnection(), prefix: getQueuePrefix(), concurrency: 5 },
 ) : null;
 
 if (postReminderWorker) attachWorkerEventAlerts(postReminderWorker, ALERT_SOURCES.POST_REMINDER);

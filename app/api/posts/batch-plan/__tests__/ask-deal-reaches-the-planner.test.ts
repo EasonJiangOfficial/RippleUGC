@@ -64,6 +64,7 @@ vi.mock("@/lib/cron-lock", () => ({
   withCronLock: vi.fn(async () => ({ ran: false })),
 }));
 vi.mock("@/lib/redis-connection", () => ({
+  getQueuePrefix: () => "bull-test",
   getWorkerConnection: () => ({}),
   getRedisConnection: () => ({}),
 }));

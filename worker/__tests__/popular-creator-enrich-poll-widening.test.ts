@@ -47,6 +47,7 @@ vi.mock("bullmq", () => ({
   Job: class {},
 }));
 vi.mock("@/lib/redis-connection", () => ({
+  getQueuePrefix: () => "bull-test",
   getWorkerConnection: () => ({}),
 }));
 vi.mock("@/lib/alerts/wrappers", () => ({

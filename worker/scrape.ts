@@ -20,7 +20,7 @@ import {
 import { classifyScrapeError } from "@/lib/scrape/scrape-alert-severity";
 import { transcribeFromMedia } from "@/lib/transcription";
 import type { ScrapeJobData, TranscribeJobData } from "@/lib/queue";
-import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
 import {
   withWorkerAlerts,
   attachWorkerEventAlerts,
@@ -270,6 +270,7 @@ scrapeWorker = new Worker<ScrapeJobData>(
   },
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     concurrency: 3,
     stalledInterval: 5 * 60 * 1000,
     maxStalledCount: 2,
@@ -335,6 +336,7 @@ const transcribeWorker = new Worker<TranscribeJobData>(
   ),
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     concurrency: 2,
     stalledInterval: 5 * 60 * 1000,
     maxStalledCount: 2,

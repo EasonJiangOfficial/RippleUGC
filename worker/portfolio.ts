@@ -124,7 +124,7 @@ import {
 } from "@/lib/portfolio/email";
 import { createMagicLink, buildStatusUrl } from "@/lib/portfolio/magic-link";
 import { deleteStorageObject } from "@/lib/storage";
-import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
 import { createJobLogger, type JobLogger } from "@/lib/portfolio/job-log";
 import {
   GenerationError,
@@ -2006,6 +2006,7 @@ const portfolioWorker = new Worker<PortfolioJobData>(
   },
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     concurrency: 1, // generation is heavy — never run two at once
     // Lock must outlast the WORST-CASE single attempt: the CLI can run up to
     // MAX_CLI_TIMEOUT_MS (60min) before its own hard timeout fires, then build

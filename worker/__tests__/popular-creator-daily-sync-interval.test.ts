@@ -70,6 +70,7 @@ vi.mock("@/lib/queue", () => ({
   popularCreatorEnrichQueue: enrichQueueMock,
 }));
 vi.mock("@/lib/redis-connection", () => ({
+  getQueuePrefix: () => "bull-test",
   getWorkerConnection: () => ({}),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));

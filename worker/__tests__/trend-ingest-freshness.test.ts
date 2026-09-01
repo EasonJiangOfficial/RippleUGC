@@ -53,6 +53,7 @@ vi.mock("@/lib/queue", () => ({
   },
 }));
 vi.mock("@/lib/redis-connection", () => ({
+  getQueuePrefix: () => "bull-test",
   getWorkerConnection: () => ({}),
 }));
 vi.mock("@/lib/inspiration/ingest", () => ({ ingestNiche: vi.fn() }));

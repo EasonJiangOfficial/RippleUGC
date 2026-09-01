@@ -27,7 +27,7 @@ import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import { trendIngestQueue, type TrendIngestJobData } from "@/lib/queue";
 import { ingestNiche } from "@/lib/inspiration/ingest";
-import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
 import {
   withWorkerAlerts,
   attachWorkerEventAlerts,
@@ -359,6 +359,7 @@ const trendIngestWorker = new Worker<TrendIngestJobData>(
   ),
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     concurrency: 2,
     stalledInterval: 5 * 60 * 1000,
     maxStalledCount: 2,

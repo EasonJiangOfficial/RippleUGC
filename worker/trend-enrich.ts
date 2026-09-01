@@ -20,7 +20,7 @@ import { enrichTrendVideo } from "@/lib/inspiration/enrich";
 import { transcribeFromUrlWithOutcome } from "@/lib/inspiration/transcribe";
 import { openAsrMeter } from "@/lib/inspiration/asr-budget";
 import { hasOpenAIKey } from "@/lib/inspiration/openai";
-import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
 import {
   withWorkerAlerts,
   attachWorkerEventAlerts,
@@ -184,6 +184,7 @@ const trendEnrichWorker = new Worker<TrendEnrichJobData>(
   ),
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     concurrency: 1, // serial — keeps OpenAI rate-limit pressure low
     stalledInterval: 10 * 60 * 1000,
     maxStalledCount: 2,

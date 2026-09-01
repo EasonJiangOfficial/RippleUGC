@@ -3,10 +3,11 @@ import { createHash } from "crypto";
 import { MIRROR_FAILURE_COOLDOWN_MS } from "@/lib/inspiration/video-mirror";
 import type { AskRetrievalContext } from "@/lib/inspiration/ask";
 import type { ReferenceVideoType } from "@prisma/client";
-import { getRedisConnection } from "@/lib/redis-connection";
+import { getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
 
 export const postQueue = new Queue("publish-post", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 3,
     backoff: {
@@ -70,6 +71,7 @@ export async function enqueueRetryTarget(
 
 export const matchQueue = new Queue("match-videos", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 2,
     backoff: { type: "exponential", delay: 30_000 },
@@ -133,6 +135,7 @@ export const POST_REMINDER_LEAD_MS = 7 * 60 * 1000;
 
 export const postReminderQueue = new Queue("post-reminder", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 2,
     backoff: { type: "fixed", delay: 30_000 },
@@ -199,6 +202,7 @@ export type StripeConnectPayoutJobData =
 
 export const stripeConnectPayoutQueue = new Queue("stripe-connect-payouts", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 5,
     backoff: {
@@ -218,6 +222,7 @@ export const stripeConnectPayoutQueue = new Queue("stripe-connect-payouts", {
 // stripe-connect-payouts queue shape.
 export const wiseBatchPayoutQueue = new Queue("wise-batch-payouts", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 5,
     backoff: {
@@ -233,6 +238,7 @@ export const wiseBatchPayoutQueue = new Queue("wise-batch-payouts", {
 
 export const scrapeQueue = new Queue("scrape-creator", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 2,
     backoff: { type: "fixed", delay: 5000 },
@@ -261,6 +267,7 @@ export interface ScrapeJobData {
 
 export const transcribeQueue = new Queue("transcribe-video", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 2,
     backoff: { type: "fixed", delay: 5000 },
@@ -329,6 +336,7 @@ export async function enqueueTranscription(
 
 export const exampleVideoQueue = new Queue("fetch-example-video", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 2,
     backoff: { type: "fixed", delay: 5000 },
@@ -349,6 +357,7 @@ export interface ExampleVideoJobData {
 
 export const trendIngestQueue = new Queue("trend-ingest", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 2,
     backoff: { type: "fixed", delay: 30_000 },
@@ -371,6 +380,7 @@ export interface TrendIngestJobData {
 
 export const trendEnrichQueue = new Queue("trend-enrich", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 1, // enrichment is best-effort — no retry storms on missing media
     removeOnComplete: { count: 200 },
@@ -393,6 +403,7 @@ export interface TrendEnrichJobData {
 
 export const popularCreatorEnrichQueue = new Queue("popular-creator-enrich", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 1, // enrichment is best-effort — no retry storms on missing media
     removeOnComplete: { count: 200 },
@@ -423,6 +434,7 @@ export const popularCreatorDailySyncQueue = new Queue(
   "popular-creator-daily-sync",
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     defaultJobOptions: {
       // Best-effort daily run — retries would amplify cost without helping
       // (the next day's tick already re-syncs everyone via the overlap
@@ -459,6 +471,7 @@ export const popularCreatorMetricRefreshQueue = new Queue(
   "popular-creator-metric-refresh",
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     defaultJobOptions: {
       // Best-effort daily run — retries amplify cost without helping (the
       // next tier tick re-picks any missed videos by lastMetricSyncAt ASC).
@@ -483,6 +496,7 @@ export interface PopularCreatorMetricRefreshJobData {
 
 export const formatDiscoveryQueue = new Queue("format-discover", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 1, // best-effort — daily cadence means a missed tick is fine
     removeOnComplete: { count: 100 },
@@ -510,6 +524,7 @@ export interface FormatDiscoveryJobData {
 
 export const inspirationAskQueue = new Queue("inspiration-ask", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 2,
     backoff: { type: "exponential", delay: 15_000 },
@@ -626,6 +641,7 @@ export interface InspirationAskJobData {
 
 export const mediaUrlBackfillQueue = new Queue("media-url-backfill", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     // Best-effort, idempotent — the next run picks up anything we missed.
     attempts: 1,
@@ -656,6 +672,7 @@ export interface MediaUrlBackfillJobData {
 
 export const videoMirrorQueue = new Queue("inspiration-video-mirror", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     // Two attempts, for two different reasons depending on `strategy`:
     //
@@ -1092,6 +1109,7 @@ export const VIDEO_MIRROR_WARM_PRIORITY = 1;
 
 export const videoMirrorWarmQueue = new Queue(VIDEO_MIRROR_WARM_QUEUE_NAME, {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     // ONE attempt, unlike the live queue's two. A warm job has no user waiting
     // on it and no expiring URL to race, so the reason the live queue retries
@@ -1170,6 +1188,7 @@ export async function enqueueVideoMirrorWarm(
 
 export const emailOutboxQueue = new Queue("email-outbox", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     // Best-effort scheduler tick — the next tick will pick up anything we
     // missed, so retries would amplify cost without helping. The drain
@@ -1200,6 +1219,7 @@ export interface EmailOutboxJobData {
 
 export const lessonTranscodeQueue = new Queue("lesson-transcode", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     // TWO attempts, and the second one is for infrastructure only. The job
     // itself classifies its failures: a media verdict (undecodable source, no
@@ -1340,6 +1360,7 @@ export async function enqueueLessonTranscode(
 
 export const driveWatchQueue = new Queue("drive-watch", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 1, // polling job — no retries needed
     removeOnComplete: { count: 50 },
@@ -1412,6 +1433,7 @@ export type DiscordTrendDropJobData =
 
 export const discordTrendDropQueue = new Queue<DiscordTrendDropJobData>("discord-trend-drop", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     // Persist-and-end handles RETRYABLE outcomes at the delivery-state level
     // (deliver.ts sets nextAttemptAt + the resume cron re-enqueues) — BullMQ's
