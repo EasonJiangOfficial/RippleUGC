@@ -3413,14 +3413,34 @@ function Row({
         )}
       </div>
 
-      <div role="cell" className="col-span-2 sm:col-span-1 min-w-0">
-        {/* ⛳ THE BOOSTED MARK SITS ON THE TITLE LINE (owner, 2026-08-14: "the
-            boosted ones should look different"). It used to hang off the end
-            of the campaign tag below — an 11px dim caption whose campaign name
-            truncates first, so on a long board the one fact that changes what a
-            post COSTS and WHO publishes it was the quietest thing in the row.
-            `shrink-0` so a long title can never squeeze it out. One shared mark
-            — see components/posts/BoostedMark.tsx. */}
+      {/* ⛳ THE BOOSTED MARK IS A CELL-LEVEL CHILD, NOT A TITLE-LINE ONE
+          (owner, 2026-08-31: "these are not centered vertically").
+
+          THE REAL CAUSE, because it is not what it looks like: the mark and
+          the phase pill are NOT in one container at all. The mark sat at the
+          end of the TITLE LINE inside this cell, and the phase pill lives in
+          the NEXT grid column. This cell is two lines tall (title + the
+          campaign tag under it) while the phase cell is one, and the row grid
+          is `items-center` — so each cell is centred on the row independently:
+          the pill landed on the row's centre line, the mark on the title's,
+          exactly half the campaign-tag line apart (measured: 336.5 vs 344.5).
+          Nothing was the wrong SIZE; they simply had two different centres.
+
+          So the mark becomes a direct flex child of the cell, and the cell
+          centres its children. Its centre is now the cell's centre, which IS
+          the phase pill's centre — and it stays that way if either badge
+          changes height, or if the campaign tag / Drive marker lines below
+          appear or disappear.
+
+          Horizontal position is unchanged: the title button was already
+          `flex-1`, so the mark was already pinned to this cell's right edge.
+          `shrink-0` so a long title can never squeeze it out. One shared mark
+          — see components/posts/BoostedMark.tsx. */}
+      <div
+        role="cell"
+        className="col-span-2 sm:col-span-1 flex min-w-0 items-center gap-1.5"
+      >
+        <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1.5">
           <button
             type="button"
@@ -3434,9 +3454,6 @@ function Row({
           >
             {isPlaceholder ? "Click to fill slot" : rowTitle(post)}
           </button>
-          {campaignBoosted && !isPlaceholder && (
-            <BoostedMark className="shrink-0" />
-          )}
         </div>
         {/* Campaign tag — owner, 2026-08-12: "put back the tag of what
             campaign the vid belongs to". A colour stripe alone isn't
@@ -3514,6 +3531,10 @@ function Row({
             postId={post.id}
             className="mt-0.5 max-w-full"
           />
+        )}
+        </div>
+        {campaignBoosted && !isPlaceholder && (
+          <BoostedMark className="shrink-0" />
         )}
       </div>
 

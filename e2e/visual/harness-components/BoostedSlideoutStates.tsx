@@ -20,6 +20,13 @@
  *   ?state=create-boosted-pending       boost requested, not yet activated
  *   ?state=existing-boosted-held        held boosted row: Approve & schedule,
  *                                       which is the CHARGE moment
+ *   ?state=create-boosted-solo          the boosted deal is the ONLY postable
+ *                                       one, so there is nothing to switch to
+ *                                       and the deal pill rides the boosted
+ *                                       strip's line (owner, 2026-08-31:
+ *                                       "combine these")
+ *   ?state=create-normal-solo           the same fixed-deal case on a NORMAL
+ *                                       deal: pill on its own row, no strip
  *
  * Real component, stubbed transport (fidelity level 3 — e2e/visual/README.md).
  * Nothing here reaches a database, and the route 404s in production.
@@ -210,10 +217,16 @@ export function BoostedSlideoutStates({ state }: { state: string }) {
             campaignName={campaign.name}
             campaignColor={campaign.color}
             campaignAccounts={campaign.connectedAccounts}
-            campaigns={[
-              slideoutCampaign(true, state) as never,
-              slideoutCampaign(false, state) as never,
-            ]}
+            campaigns={
+              // "solo" = exactly ONE postable deal, so `PlannerSlideout` takes
+              // its fixed-deal branch instead of rendering the switcher.
+              state.includes("solo")
+                ? [slideoutCampaign(boosted, state) as never]
+                : [
+                    slideoutCampaign(true, state) as never,
+                    slideoutCampaign(false, state) as never,
+                  ]
+            }
             prefillDate="2026-08-20T15:00:00.000Z"
             {...(state.startsWith("existing") ? { existingPostId: POST_ID } : {})}
             onPostCreated={() => {}}

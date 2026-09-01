@@ -36,6 +36,7 @@
  */
 "use client";
 
+import type { ReactNode } from "react";
 import { Rocket } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -59,7 +60,28 @@ import { BOOSTED_BENEFIT_HEADLINE } from "@/lib/plan/boosted-campaigns";
  * last. Radius 0 and a structural edge rather than a shadow — the spec's
  * treatment for a callout, not a new one.
  */
-export function BoostedRailNote({ className }: { readonly className?: string }) {
+export function BoostedRailNote({
+  className,
+  pill,
+}: {
+  readonly className?: string;
+  /**
+   * ⛳ THE DEAL PILL RIDES THIS LINE (owner, 2026-08-31, on a screenshot of
+   * the strip with the campaign-pill row stacked under it: *"combine these"*,
+   * and of the reason line below it: *"remove this"*).
+   *
+   * The stacked version showed the boosted mark TWICE — once here and once
+   * beside the pill — plus a line explaining that a switcher with one option
+   * cannot switch. Merging the two rows deletes the duplicate mark by
+   * construction rather than by a second rule to keep in sync, which is the
+   * same reasoning that took the inline mark out of the existing-post header.
+   *
+   * `flex-wrap` is what makes three items on one line safe: at 390px the mark
+   * and the pill hold the first line and the sentence wraps under them, which
+   * is the intended fallback rather than an overflow.
+   */
+  readonly pill?: ReactNode;
+}) {
   return (
     <div
       data-testid="boosted-rail-note"
@@ -69,6 +91,7 @@ export function BoostedRailNote({ className }: { readonly className?: string }) 
       )}
     >
       <BoostedMark className="shrink-0" />
+      {pill}
       <p className="min-w-0 text-body-sm text-themed">
         {BOOSTED_BENEFIT_HEADLINE}
       </p>
