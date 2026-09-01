@@ -63,16 +63,12 @@ import {
 } from "@/lib/planner/drive-fill";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
 import { RawClipsArea } from "@/components/posts/RawClipsArea";
-import { BatchSendToEditorEntry } from "@/components/posts/composer/BatchSendToEditorPanel";
 import {
   PostingPausedNote,
   usePostingPaused,
 } from "@/components/PostingPausedGate";
 import { EditorDeliveryCard } from "@/components/posts/EditorDeliveryCard";
-import {
-  FINAL_VIDEO_AREA_TITLE,
-  FINAL_VIDEO_AREA_HINT,
-} from "@/lib/editor/send-clips-copy";
+import { FINAL_VIDEO_AREA_TITLE } from "@/lib/editor/send-clips-copy";
 import { formatContextFor } from "@/lib/planner/format-context";
 import { normalizeScriptSentences } from "@/lib/planner/script-sentences";
 import { useRouter } from "next/navigation";
@@ -4068,14 +4064,46 @@ export function PlannerSlideout({
     // nothing) for a genuinely new post (no existingPost at all) or any row
     // with no trendingFormatId.
     const formatContext = existingPost ? formatContextFor(existingPost) : null;
+    // The deal's identity pill. ONE definition, rendered in one of two places:
+    // on the boosted strip's line when this deal cannot be switched away from,
+    // otherwise on its own below. `max-w-full truncate` so a long deal name
+    // wraps the sentence rather than overflowing the strip at 390px.
+    const dealPill = (
+      <Badge
+        className="max-w-full truncate text-xs"
+        style={{
+          backgroundColor: `${campaignColor}20`,
+          borderColor: `${campaignColor}40`,
+          color: campaignColor,
+        }}
+      >
+        {campaignName}
+      </Badge>
+    );
+    // True when the deal is fixed (assigned, and no second postable deal to
+    // switch to) — the case whose pill row the owner asked to merge into the
+    // boosted strip. The `<Select>` case keeps its own row and its label.
+    const dealIsFixed =
+      !!campaignId &&
+      !(
+        postableCampaigns &&
+        postableCampaigns.length > 0 &&
+        (!campaignId || postableCampaigns.length > 1)
+      );
     return (
       <form onSubmit={handleSubmit} className="space-y-4">
         {/* ⛳ THE BOOSTED RAIL, ANNOUNCED (owner, 2026-08-14). First thing in
             the form, above the deal picker, because it is the fact that
             changes what everything below MEANS: who publishes this post, what
             it costs, and why the rail control near the Schedule button is
-            live at all. Re-picking a deal below swaps it live. */}
-        {campaignBoosted && <BoostedRailNote />}
+            live at all. Re-picking a deal below swaps it live.
+
+            Owner, 2026-08-31: *"combine these"* — when the deal is fixed, its
+            pill rides this line instead of stacking a near-identical row under
+            it that carried a SECOND boosted mark. */}
+        {campaignBoosted && (
+          <BoostedRailNote pill={dealIsFixed ? dealPill : undefined} />
+        )}
         {/* ─── Review outcome on a TARGET-LESS row ──────────────────────────
             THIS BRANCH IS THE OWNER'S BUG, and it is why the same panel is
             rendered twice rather than once.
@@ -4187,13 +4215,30 @@ export function PlannerSlideout({
             live/published target. Once a campaign IS assigned, a second
             postable campaign has to actually exist to switch to — one
             postable campaign total means it's already the one selected, so
-            it falls back to static text with a reason instead of a dropdown
-            offering no real alternative. */}
-        <div>
-          {postableCampaigns &&
-          postableCampaigns.length > 0 &&
-          (!campaignId || postableCampaigns.length > 1) ? (
-            <div>
+            it falls back to a static pill instead of a dropdown offering no
+            real alternative.
+
+            ⛳ THE STATIC PILL IS NOT ALWAYS RENDERED HERE (owner, 2026-08-31:
+            *"combine these"* over a screenshot of the boosted strip with this
+            pill row stacked under it, and *"remove this"* over the reason
+            line). On a BOOSTED deal with nothing to switch to, the pill is
+            handed to `BoostedRailNote` above and rides ITS line — which is
+            also what deletes the second boosted mark, since the two rows that
+            each carried one are now a single row.
+
+            ⚠️ THE SWITCHER ITSELF IS UNTOUCHED. The `<Select>` branch below is
+            what does real work (two or more postable deals, or none assigned
+            yet) and renders exactly as it did, in place, with its label — a
+            dropdown does not belong inside a one-line callout. Only the
+            can't-switch fallback moved.
+
+            "No other UGC deals available to switch to" is DELETED, not moved:
+            it explained an absence on a control that no longer looks like a
+            control. */}
+        {postableCampaigns &&
+        postableCampaigns.length > 0 &&
+        (!campaignId || postableCampaigns.length > 1) ? (
+          <div>
               <label className="block text-sm font-medium text-themed-muted mb-2">
                 UGC Deal
               </label>
@@ -4253,27 +4298,9 @@ export function PlannerSlideout({
                 <p className="text-xs text-[var(--color-warning)] mt-2">Select a UGC deal to continue</p>
               )}
             </div>
-          ) : campaignId ? (
-            <div>
-              <span className="flex flex-wrap items-center gap-2">
-                <Badge
-                  className="text-xs"
-                  style={{
-                    backgroundColor: `${campaignColor}20`,
-                    borderColor: `${campaignColor}40`,
-                    color: campaignColor,
-                  }}
-                >
-                  {campaignName}
-                </Badge>
-                {campaignBoosted && <BoostedMark className="shrink-0" />}
-              </span>
-              <p className="text-xs text-themed-dim mt-2">
-                No other UGC deals available to switch to
-              </p>
-            </div>
-          ) : null}
-        </div>
+        ) : campaignId && !campaignBoosted ? (
+          <div className="flex flex-wrap items-center gap-2">{dealPill}</div>
+        ) : null}
 
         {/* Reference video — the SAME chooser as the planner row's "Add
             reference" cell, attached to THIS post. The planner pre-creates a
@@ -4424,9 +4451,8 @@ export function PlannerSlideout({
             Caption
             <CaptionDriveHint />
           </label>
-          <p className="text-[11px] text-themed-dim mb-2">
-            This will be posted as the caption on Instagram, TikTok &amp; YouTube
-          </p>
+          {/* ⛔ No "This will be posted as the caption on ..." line. Owner,
+              2026-08-31: *"remove the subtext"*. The label says Caption. */}
           <input
             type="text"
             className="w-full glass-input px-4 py-2.5 text-sm"
@@ -4473,10 +4499,10 @@ export function PlannerSlideout({
             }}
             maxLength={2200}
           />
-          <div className="flex justify-between text-xs mt-1">
-            <span className="text-themed-dim">
-              Appended to description at posting time
-            </span>
+          {/* ⛔ No "Appended to description at posting time" line. Owner,
+              2026-08-31: *"remove the subtext"*. Only the counter is left, so
+              the row is justify-end and not justify-between. */}
+          <div className="flex justify-end text-xs mt-1">
             <span
               className={
                 (hashtags.match(/#\S+/g) ?? []).length >= MAX_HASHTAGS
@@ -4581,19 +4607,20 @@ export function PlannerSlideout({
           />
         </RawClipsArea>
 
-        {/* ── "Many at once", the third surface of the batch send ───────────
-            Owner, 2026-08-20: the single-vs-batch choice must reach the
-            planner slide-out too, not only the editing page. This form fills
-            in ONE row, so the batch is offered as a way OUT of it rather than
-            a mode inside it: the panel mints its own rows and hands each one
-            over, and this row is left exactly as the creator left it.
-            It renders nothing for a creator with no assigned editor — the
-            guard lives inside the entry, beside every other one. */}
-        <BatchSendToEditorEntry
-          brandId={existingPost?.campaign?.brandId ?? null}
-          onSent={onPostCreated}
-        />
+        {/* ⛔ NO BATCH ENTRY IN A PLANNING ROW. Owner, 2026-08-31, on the
+            "Sending several? Send many at once" prompt that used to sit here:
+            *"remove this, you cant do mulitple in one planning row"*.
 
+            It was not a broken link. `BatchSendToEditorEntry` expanded
+            `BatchSendToEditorPanel` INLINE, inside this one row's form, and
+            that panel mints its own posts and hands each one off — so pressing
+            it opened a many-video board inside a surface that describes one
+            video, and finishing there silently left this row unsent. The batch
+            board is still reachable, on the surface that is actually about a
+            set of videos: the editing queue page mounts
+            `BatchSendToEditorPanel` directly
+            (`components/creator-editing/EditingQueueView.tsx`). Nothing was
+            made unreachable by this removal. */}
         {/* Video upload */}
         <div>
           {/* Named, not just "Video" — this box and the Raw clips area below
@@ -4602,9 +4629,6 @@ export function PlannerSlideout({
             <VideoIcon className="w-4 h-4" />
             {FINAL_VIDEO_AREA_TITLE}
           </label>
-          <p className="mb-2 mt-0.5 text-xs text-themed-dim">
-            {FINAL_VIDEO_AREA_HINT}
-          </p>
 
           {/* Upload mode toggle */}
           <div className="flex gap-2 mb-3">
@@ -4778,10 +4802,9 @@ export function PlannerSlideout({
                 className="w-full"
                 disabled={isUploading}
               />
-              <p className="text-xs text-themed-dim">
-                Paste a Google Drive share link. File must be publicly
-                accessible.
-              </p>
+              {/* ⛔ No "Paste a Google Drive share link ..." line. Owner,
+                  2026-08-31: *"remove the subtext"*. The input's own
+                  placeholder already shows a Drive URL. */}
               {/* Blank-draft: attach now (same as file pick) so the review
                   URL mints under the upload before Schedule. Brand-new
                   composer still waits for Schedule submit. */}

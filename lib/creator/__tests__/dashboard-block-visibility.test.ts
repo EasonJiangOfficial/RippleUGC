@@ -20,15 +20,24 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
+/**
+ * ⛳ TO-DOS NEED AN ORG (owner, 2026-08-31, verbatim: *"For this have it hidden
+ * by default"* … *"Unless they're in an org"* … *"once they join turn it on"*).
+ *
+ * The two no-membership cases below used to expect `todos: true`. They are
+ * UPDATED to the owner's rule, not relaxed: each still pins an exact pair, and
+ * a new case pins that a membership is what turns it on. `roadmap` is
+ * untouched — a Ripple-wide roadmap is not org-issued.
+ */
 describe("getDashboardBlockVisibility — defaults (no org, no self-hide)", () => {
-  it("both visible for a solo creator with no org membership (byte-identical default)", async () => {
+  it("a solo creator with no org membership gets the roadmap but NOT to-dos", async () => {
     mocks.prisma.user.findUnique.mockResolvedValue({
       hideDashboardRoadmap: false,
       hideDashboardTodos: false,
     });
     mocks.prisma.brandMembership.findMany.mockResolvedValue([]);
     const result = await getDashboardBlockVisibility("creator-1");
-    expect(result).toEqual({ roadmap: true, todos: true });
+    expect(result).toEqual({ roadmap: true, todos: false });
   });
 
   it("both visible for a creator whose single org has not touched the toggles (defaults true)", async () => {
@@ -48,11 +57,58 @@ describe("getDashboardBlockVisibility — defaults (no org, no self-hide)", () =
     expect(result).toEqual({ roadmap: true, todos: true });
   });
 
-  it("fails open (visible) when the user row is missing (defensive — should never happen for a real session)", async () => {
+  it("a missing user row is not read as a self-hide (defensive — should never happen for a real session)", async () => {
     mocks.prisma.user.findUnique.mockResolvedValue(null);
     mocks.prisma.brandMembership.findMany.mockResolvedValue([]);
+    // `todos: false` here is the NO-ORG rule, not the missing row: there are no
+    // memberships either. The row's absence is what must not add a second
+    // reason to hide, which the membership case below proves.
     const result = await getDashboardBlockVisibility("ghost-1");
+    expect(result).toEqual({ roadmap: true, todos: false });
+  });
+
+  it("joining an org is what turns to-dos on, with no field written anywhere", async () => {
+    // The SAME creator row as the solo case above — only a membership row is
+    // different. That is the whole of "once they join turn it on": it is read
+    // live from BrandMembership, never stamped at the join.
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      hideDashboardRoadmap: false,
+      hideDashboardTodos: false,
+    });
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      {
+        brand: {
+          showMemberDashboardRoadmap: true,
+          showMemberDashboardTodos: true,
+        },
+      },
+    ]);
+    const result = await getDashboardBlockVisibility("creator-1");
     expect(result).toEqual({ roadmap: true, todos: true });
+  });
+
+  it("a deliberate self-hide survives joining an org — the join never overrides it", async () => {
+    // ⛳ "NEVER CHOSE" vs "CHOSE TO HIDE". The stored field is a plain boolean,
+    // so it cannot express a third state — and it does not have to: the only
+    // combination it cannot express ("chose to SHOW while in no org") is hidden
+    // by the owner's rule anyway. What it MUST get right is this row: an
+    // explicit hide is ANDed in AFTER the org rule, so joining an org turns the
+    // panel on for someone who never chose and leaves it off for someone who
+    // chose to hide it.
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      hideDashboardRoadmap: false,
+      hideDashboardTodos: true,
+    });
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      {
+        brand: {
+          showMemberDashboardRoadmap: true,
+          showMemberDashboardTodos: true,
+        },
+      },
+    ]);
+    const result = await getDashboardBlockVisibility("creator-1");
+    expect(result).toEqual({ roadmap: true, todos: false });
   });
 });
 

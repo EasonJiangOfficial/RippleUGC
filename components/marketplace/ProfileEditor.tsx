@@ -357,7 +357,6 @@ export function ProfileEditor() {
           <SettingsCardHeader
             icon={User}
             title="Basics"
-            description="Name, headline, bio, and public contact."
           />
           <div className="space-y-4">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -371,7 +370,6 @@ export function ProfileEditor() {
               </Field>
               <Field
                 label="Headline"
-                hint="One line shown on your card and portfolio hero."
               >
                 <Input
                   value={headline}
@@ -394,7 +392,6 @@ export function ProfileEditor() {
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field
                 label="Public contact email"
-                hint="Add a public contact email to show Connect with me. Not your login email."
               >
                 <Input
                   type="email"
@@ -405,7 +402,7 @@ export function ProfileEditor() {
                 />
               </Field>
               {data.hasPortfolio ? (
-                <Field label="Search tags" hint="Comma-separated. Helps brands find you.">
+                <Field label="Search tags">
                   <Input
                     value={tags}
                     onChange={(e) => setTags(e.target.value)}
@@ -423,7 +420,6 @@ export function ProfileEditor() {
           <SettingsCardHeader
             icon={Tag}
             title="Niches"
-            description="Add the niches you work in. These show on your public portfolio."
           />
           {niches.length > 0 && (
             <ul className="mb-4 flex flex-wrap gap-2">
@@ -487,7 +483,6 @@ export function ProfileEditor() {
             <SettingsCardHeader
               icon={Link2}
               title="Share link"
-              description="Copy this link to share your portfolio with brands."
             />
             <div className="flex items-center gap-3">
               <a
@@ -510,7 +505,6 @@ export function ProfileEditor() {
             <SettingsCardHeader
               icon={BarChart3}
               title="Live preview"
-              description="Your stats and work are pulled live from your connected accounts. This is what brands see."
             />
             <div className="flex flex-wrap gap-6">
               {display.stats.totalViews && (
@@ -571,7 +565,6 @@ export function ProfileEditor() {
             icon={Building2}
             meaning="brand"
             title="UGC Deal(s)"
-            description="Deals you join or create show here automatically. Uncheck to hide one from your public portfolio. Open UGC Deal(s) start unchecked until you pick them."
           />
           {pickerRows.length === 0 && openCatalog === null ? (
             <p className="text-sm text-themed-muted">Loading open UGC Deal(s)…</p>
@@ -679,7 +672,6 @@ export function ProfileEditor() {
           <SettingsCardHeader
             icon={EyeOff}
             title="Visibility"
-            description="Your public portfolio page is live by default, and brands you work with see a link to it. Turn this on to take it down."
           />
           {/* ⛔ THE DESCRIPTION DOES NOT SAY "for anyone but you". There is no
               owner bypass anywhere in this path: `getPublicCreatorProfile` →
@@ -692,7 +684,6 @@ export function ProfileEditor() {
             checked={hidden}
             onChange={setHidden}
             label="Hide my public portfolio"
-            description="When on, your portfolio page stops loading for anyone, and rosters stop linking to it."
           />
           {hidden && (
             <div className="mt-4 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] p-4">
@@ -709,7 +700,6 @@ export function ProfileEditor() {
           <SettingsCardHeader
             icon={SlidersHorizontal}
             title="What brands see"
-            description="Turn stats and charts on or off. Defaults are all on."
           />
           <div className="space-y-4">
             <div>

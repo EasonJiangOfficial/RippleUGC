@@ -29,6 +29,11 @@ import { prisma } from "@/lib/prisma";
 import { stripe, PLANS } from "@/lib/stripe";
 import { getOrCreateStripeCustomer } from "@/lib/stripe-customer";
 import { applyReferralDiscountToCheckoutSessionParams } from "@/lib/referral/checkout-discount";
+import {
+  applyLivePlanChange,
+  isYearlyCommitment,
+  moneyDownRefusal,
+} from "@/lib/stripe/live-plan-change";
 
 const schema = z.object({
   interval: z.enum(["monthly", "yearly"]),
@@ -64,39 +69,64 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
 
-  // Already a paying subscriber — nothing to check out. Clear any lingering
-  // gate flag so the client can route them back into the app. Same shape as the
-  // pro route: keyed on a REAL `sub_` id, so an admin-override or dual-account
-  // sentinel subscription id does not block a genuine checkout.
-  // ONE authority for "already holds a real Stripe subscription" —
-  // `isRealStripeSubscriptionId` (lib/plan.ts), shared with the max/free
-  // routes. It was three hand-rolled `sub_` prefix checks, and the max copy
-  // had drifted into also AND-ing a raw plan name, which double-billed a
-  // paying PRO subscriber. One call site each, no room to drift again.
-  if (isRealStripeSubscriptionId(user.stripeSubscriptionId)) {
-    if (!user.trialDecisionMade) {
-      await prisma.user.update({
-        where: { id: userId! },
-        data: { trialDecisionMade: true },
-      });
-    }
-    return NextResponse.json({ error: "Already subscribed" }, { status: 409 });
-  }
-
   const priceId =
     parsed.data.interval === "yearly"
       ? PLANS.LITE.yearlyPriceId
       : PLANS.LITE.monthlyPriceId;
 
-  // Price ids come from env. An unset LITE price would otherwise reach Stripe as
-  // an empty string and 400 with an opaque message — fail with a clear 503
-  // instead. (The pro/max routes predate this check; the checkout route at
-  // app/api/stripe/checkout has the same guard.)
+  // Price ids come from env. An unset id would otherwise reach Stripe as an
+  // empty string and 400 with an opaque message — fail with a clear 503.
   if (!priceId?.trim()) {
     return NextResponse.json(
       { error: "Billing isn't configured yet. Please contact support." },
       { status: 503 },
     );
+  }
+
+  // ═══ AN EXISTING SUBSCRIBER IS NOT A REFUSAL — FIXED 2026-08-31 ══════════
+  //
+  // This read `if (isRealStripeSubscriptionId(...)) return 409 "Already
+  // subscribed"`, and app/pricing/decide/page.tsx turned that 409 into
+  // `router.replace("/dashboard")`. So every live subscriber sent to the
+  // decide screen — the 38 still-subscribed users the V2 merge-day sweep
+  // routes there, and the 24 Creator Catalyst members on live MAX
+  // subscriptions who reach it at their 2026-09-15 cutoff — clicked a plan,
+  // was bounced back to the dashboard with no message, and stayed on their
+  // old plan. The screen could not do the one thing it exists for.
+  //
+  // ⛔ THIS IS NOT A SECOND UPDATE PATH. It is the SAME
+  // `applyLivePlanChange` /api/stripe/checkout calls
+  // (lib/stripe/live-plan-change.ts), so `create_prorations`,
+  // `cancel_at_period_end: false` and `cancel_at: null` cannot drift between
+  // the two surfaces. The guard it replaces is still doing its real job in
+  // there: a live sub is changed IN PLACE and never gets a second Checkout.
+  //
+  // ⚠️ A SHORTENED COMMITMENT IS STILL REFUSED. Only the TIER step down was
+  // unblocked; yearly → monthly still belongs to the Stripe portal, which is
+  // the only screen that shows the new price and the effective date first.
+  if (isRealStripeSubscriptionId(user.stripeSubscriptionId)) {
+    if (isYearlyCommitment(user) && parsed.data.interval === "monthly") {
+      return moneyDownRefusal();
+    }
+    try {
+      const changed = await applyLivePlanChange({
+        user,
+        priceId,
+        interval: parsed.data.interval,
+        fallbackTier: "LITE",
+        successUrl: `${process.env.NEXTAUTH_URL}/dashboard?upgraded=true`,
+        logLabel: "pricing/decision/lite",
+      });
+      if (changed) return changed;
+      // Subscription is dead on Stripe (cancelled / expired / deleted) — the
+      // only case that legitimately needs a fresh Checkout below.
+    } catch (err) {
+      console.error("[pricing/decision/lite] plan change failed:", err);
+      return NextResponse.json(
+        { error: "Could not change your plan. Please try again." },
+        { status: 502 },
+      );
+    }
   }
 
   // Everything below talks to Stripe — a failure here is an infra/dependency

@@ -265,6 +265,33 @@ describe("the shared boosted mark reaches every surface it must", () => {
     expect(note.textContent).toContain(BOOSTED_BENEFIT_HEADLINE);
   });
 
+  /**
+   * ⛳ ONE MARK, ONE ROW (owner, 2026-08-31, on a screenshot of the strip with
+   * the deal-pill row stacked beneath it: *"combine these"*, and of the line
+   * under that: *"remove this"*).
+   *
+   * The stacked layout put a boosted mark in BOTH rows. Merging them is what
+   * removes the duplicate — so this pins the merge, not a second de-dupe rule:
+   * on a fixed deal (nothing to switch to) the pill lives INSIDE the strip and
+   * the compose form carries exactly one mark.
+   *
+   * ⚠️ This is the fixed-deal case only. `slideoutProps` passes a single
+   * postable campaign; with two or more the switcher renders instead and keeps
+   * its own mark on the trigger, which is the deliberate "the rail travels
+   * with the choice" behaviour and is NOT what the owner was looking at.
+   */
+  it("PlannerSlideout — a fixed BOOSTED deal shows ONE mark, with the deal pill on the strip's line", async () => {
+    render(<PlannerSlideout {...slideoutProps("BOOSTED")} />);
+    const note = await screen.findByTestId("boosted-rail-note");
+    // The deal's name rides the strip rather than a second row below it.
+    expect(note.textContent).toContain("Sleep Gummies");
+    expect(screen.getAllByTestId("boosted-mark")).toHaveLength(1);
+    // The line that explained a switcher with nowhere to go is gone.
+    expect(
+      screen.queryByText("No other UGC deals available to switch to"),
+    ).toBeNull();
+  });
+
   it("PlannerSlideout — a NORMAL campaign gets no strip", async () => {
     render(<PlannerSlideout {...slideoutProps("NORMAL")} />);
     await waitFor(() => expect(screen.getByText("New Post")).toBeTruthy());

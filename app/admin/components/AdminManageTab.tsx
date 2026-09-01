@@ -1,4 +1,5 @@
 "use client";
+import { TRIAL_FREE_POSTS, TRIAL_TOTAL_DAYS } from "@/app/trial-copy";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { motion } from "framer-motion";
@@ -319,8 +320,8 @@ export default function AdminManageTab({
                 <button
                   onClick={() => {
                     const input = prompt(
-                      `Set trial days for ${u.name || u.email}\nCurrent: ${u.trialUser ? u.trialDaysLeft + " days left" : u.trialEndsAt ? "expired" : "no trial"}\n\nEnter number of days (0 to expire):`,
-                      String(u.trialDaysLeft ?? 7)
+                      `Grant or revoke the free trial for ${u.name || u.email}\nCurrent: ${u.trialUser ? u.trialPostsLeft + " free posts left" : u.trialEndsAt ? "used up" : "no trial"}\n\nThe trial ends at whichever comes first: ${TRIAL_FREE_POSTS} posted videos, or ${TRIAL_TOTAL_DAYS} days. Enter any non-zero number to GRANT a fresh trial, or 0 to REVOKE it:`,
+                      String(u.trialPostsLeft ?? 1)
                     );
                     if (input === null) return;
                     const days = parseInt(input, 10);
@@ -332,7 +333,7 @@ export default function AdminManageTab({
                   }`}
                   title="Click to set trial days"
                 >
-                  {u.trialUser ? <><span className="font-mono tabular-nums">{u.trialDaysLeft}</span>d trial</> : "Set trial"}
+                  {u.trialUser ? <><span className="font-mono tabular-nums">{u.trialPostsLeft}</span> posts left</> : "Set trial"}
                 </button>
                 <button
                   onClick={() => onToggleOnboarding(u.id, u.onboardingCompleted)}

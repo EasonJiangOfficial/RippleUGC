@@ -32,16 +32,38 @@ vi.mock("@/lib/prisma", () => ({
 // ── Mock stripe ────────────────────────────────────────────────────────────
 const mockCustomersCreate = vi.fn();
 const mockCheckoutCreate = vi.fn();
+// ── The IN-PLACE plan change a LIVE subscriber now gets (2026-08-31) ───────
+// This route used to answer a live subscriber with `409 "Already subscribed"`
+// and /pricing/decide turned that into a silent `router.replace("/dashboard")`.
+// It now runs the SAME `applyLivePlanChange` /api/stripe/checkout runs
+// (lib/stripe/live-plan-change.ts), so these are the collaborators that path
+// needs. The module itself is NOT mocked — the point of the test below is that
+// the real update call is made, with the real proration/cancel_at arguments.
+const mockSubRetrieve = vi.fn();
+const mockSubUpdate = vi.fn();
+vi.mock("@/lib/stripe-billed-amount", () => ({
+  subscriptionBilledAmount: () => ({ amountCents: 4900, interval: "month" }),
+}));
+vi.mock("@/lib/credits/activation", () => ({
+  grantCreditsOnPlanActivation: vi.fn(async () => {}),
+}));
+vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn(async () => {}) }));
+
 vi.mock("@/lib/stripe", () => ({
   stripe: {
     customers: { create: (...a: unknown[]) => mockCustomersCreate(...a) },
     checkout: {
       sessions: { create: (...a: unknown[]) => mockCheckoutCreate(...a) },
     },
+    subscriptions: {
+      retrieve: (...a: unknown[]) => mockSubRetrieve(...a),
+      update: (...a: unknown[]) => mockSubUpdate(...a),
+    },
   },
   PLANS: {
     PRO: { monthlyPriceId: "price_monthly", yearlyPriceId: "price_yearly" },
   },
+  planForPriceId: (id: string) => (id === "price_yearly" ? "PRO" : null),
 }));
 
 // ── Mock the customer resolver (its own self-heal logic is unit-tested in
@@ -64,6 +86,8 @@ function makeReq(body: unknown): NextRequest {
 describe("POST /api/pricing/decision/pro", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockSubRetrieve.mockResolvedValue(null);
+    mockSubUpdate.mockResolvedValue(null);
     process.env.NEXTAUTH_URL = "https://app.test";
     mockRequireSession.mockResolvedValue({ userId: "u1", error: null });
     mockUserUpdate.mockResolvedValue({});
@@ -169,27 +193,82 @@ describe("POST /api/pricing/decision/pro", () => {
     expect(mockCheckoutCreate).not.toHaveBeenCalled();
   });
 
-  it("rejects an already-subscribed user with 409", async () => {
+  /**
+   * ⚠️ ASSERTED A 409 UNTIL 2026-08-31 — see the sibling note in lite.test.ts.
+   * A live subscriber picking Pro on /pricing/decide is moved IN PLACE now;
+   * the only thing the old refusal really guarded (no SECOND subscription) is
+   * still asserted, and `trialDecisionMade` is still cleared, by the same
+   * write that records the new plan.
+   */
+  it("moves a live subscriber onto Pro IN PLACE — no second subscription", async () => {
     mockUserFindUnique.mockResolvedValue({
       id: "u1",
       email: "creator@test.com",
       name: "Creator",
+      plan: "MAX",
       stripeCustomerId: "cus_x",
       stripeSubscriptionId: "sub_active",
+      stripePriceId: "price_max_year",
+      stripePriceInterval: "year",
+      trialDecisionMade: false,
+    });
+    mockSubRetrieve.mockResolvedValue({
+      id: "sub_active",
+      status: "active",
+      items: {
+        data: [
+          {
+            id: "si_1",
+            price: { id: "price_max_year", recurring: { interval: "year" } },
+          },
+        ],
+      },
+      cancel_at: 1_800_000_000,
+    });
+    mockSubUpdate.mockResolvedValue({
+      id: "sub_active",
+      items: { data: [{ price: { id: "price_yearly" } }] },
+      cancel_at: null,
+    });
+
+    // Yearly → yearly: a TIER step down, not a shortened commitment.
+    const res = await POST(makeReq({ interval: "yearly" }));
+
+    expect(res.status).toBe(200);
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+    expect(mockSubUpdate).toHaveBeenCalledTimes(1);
+    const params = mockSubUpdate.mock.calls[0][1];
+    expect(params.proration_behavior).toBe("create_prorations");
+    expect(params.cancel_at_period_end).toBe(false);
+    expect(params.cancel_at).toBeNull();
+    // The decide-screen wall is done with them.
+    expect(mockUserUpdate.mock.calls[0][0].data.trialDecisionMade).toBe(true);
+    // ⛔ And the pending 2026-09-15 cancellation is cleared in the DB too —
+    // the response's null `cancel_at` is what gets written back.
+    expect(mockUserUpdate.mock.calls[0][0].data.planExpiresAt).toBeNull();
+  });
+
+  /** ⚠️ THE COMMITMENT GUARD SURVIVES. Only the TIER step down was unblocked. */
+  it("still refuses a yearly → monthly commitment shrink, and says where to go", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "creator@test.com",
+      name: "Creator",
+      plan: "MAX",
+      stripeCustomerId: "cus_x",
+      stripeSubscriptionId: "sub_active",
+      stripePriceId: "price_max_year",
+      stripePriceInterval: "year",
       trialDecisionMade: false,
     });
 
-    const res = await POST(makeReq({ interval: "yearly" }));
+    const res = await POST(makeReq({ interval: "monthly" }));
 
     expect(res.status).toBe(409);
     const json = await res.json();
-    expect(json.error).toBe("Already subscribed");
+    expect(json.nextHref).toBe("/billing");
+    expect(mockSubUpdate).not.toHaveBeenCalled();
     expect(mockCheckoutCreate).not.toHaveBeenCalled();
-    // The lingering gate flag is cleared for the already-subscribed user.
-    expect(mockUserUpdate).toHaveBeenCalledWith({
-      where: { id: "u1" },
-      data: { trialDecisionMade: true },
-    });
   });
 
   it("returns 404 when the user row is missing", async () => {

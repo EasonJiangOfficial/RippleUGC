@@ -666,7 +666,7 @@ export const landing = {
     "Libre ang auto-posting sa API sa bawat plan: para lang sa hands-on na pag-post at sa pag-edit ang credits. Ang Ripple team ang nagwa-warm up ng mga account mo at nagpo-post para sa iyo.",
 
   "trial.limitSentence":
-    "Matatapos ang trial mo pagkatapos ng {posts} na-post na video. Walang limitasyon sa oras.",
+    "Matatapos ang trial mo sa alinman ang mauna: {posts} na-publish na video, o {days} araw.",
   "trial.shortLabel": "{posts} libreng post",
   "trial.includesSentence":
     "{posts} libreng post na may buong Max access, walang kailangang card.",

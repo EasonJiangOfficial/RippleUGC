@@ -5,7 +5,7 @@
  * post slideout to PATCH /api/posts/[id] { footageAction: "HAND_OFF" }.
  * Owner: copy names the editor; Lite/FREE with no assignment is disabled.
  */
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import { Send } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
@@ -110,6 +110,9 @@ export function SendClipsToEditorButton({
    * components/posts/use-awaiting-editor.ts.
    */
   const refreshAwaiting = useAwaitingEditorRefresh();
+  // Ties the visually-hidden refusal text to the button it refuses. Up here
+  // with the other hooks: several `return null` guards sit below.
+  const reasonId = useId();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /**
@@ -450,6 +453,7 @@ export function SendClipsToEditorButton({
           variant="secondary"
           disabled={disabled}
           title={reason ?? undefined}
+          aria-describedby={reason ? reasonId : undefined}
           onClick={() => void run()}
           data-testid="send-clips-to-editor"
         >
@@ -466,13 +470,26 @@ export function SendClipsToEditorButton({
             "Costs 4 credits, taken when it is sent" is false on a NAMED
             editor, who is free. See the `cost` docblock above. */}
         {toPool ? <EditCostNote testId="send-clips-cost" /> : null}
-        {/* The reason is VISIBLE text, not only a `title`. A greyed control
-            with a tooltip is invisible on touch and to a screen reader that
-            never focuses a disabled button. */}
+        {/* ── THE REFUSAL: OFF SCREEN, STILL ANNOUNCED ──────────────────────
+            Owner, 2026-08-31, from a screenshot: the grey sentence under this
+            button ("Attach your clips to this post first…") is gone.
+
+            It was there for a reason that has NOT gone away — a greyed control
+            with only a `title` is invisible on touch and to a screen reader
+            that never focuses a disabled button — so the sentence is kept in
+            the DOM as VISUALLY HIDDEN text and wired to the button with
+            `aria-describedby`. Assistive tech still reads it; nothing renders.
+            `title` stays on top of that for the pointer, because `title`
+            ALONE is exactly the failure this note used to name.
+
+            ⛔ Do not delete the span, and do not make `sendClipsRefusalReason`
+            return null: `disabled` above is `reason !== null`, so a null
+            reason ENABLES a button the server refuses. Only the pixels went. */}
         {reason ? (
           <span
+            id={reasonId}
             data-testid="send-clips-refusal-reason"
-            className="text-xs text-themed-dim"
+            className="sr-only"
           >
             {reason}
           </span>

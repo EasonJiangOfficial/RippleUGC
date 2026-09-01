@@ -279,16 +279,24 @@ function attachAndSubmit() {
   fireEvent.click(screen.getByRole("button", { name: /schedule post/i }));
 }
 
-/** Flip the rail control to NORMAL. */
+/**
+ * Move the rail control to NORMAL.
+ *
+ * ⛳ A SEGMENTED RADIO GROUP SINCE 2026-08-31. Owner, verbatim: *"This is not
+ * the type of toggle I want... It should just be like both of them are there
+ * and then you switch between them"*. So the move is "click the NORMAL
+ * segment", not "click the switch", and the armed rail is the native `checked`
+ * of a radio rather than `aria-checked` on a `role="switch"`. Same assertion,
+ * different control.
+ */
+const railRadio = (rail: "BOOSTED" | "NORMAL") =>
+  screen.getByTestId(`${TOGGLE}-${rail}`) as HTMLInputElement;
+
 async function chooseNormalRail() {
-  const toggle = await screen.findByTestId(TOGGLE);
-  expect(toggle.getAttribute("aria-checked")).toBe("true");
-  fireEvent.click(toggle);
-  await waitFor(() =>
-    expect(screen.getByTestId(TOGGLE).getAttribute("aria-checked")).toBe(
-      "false",
-    ),
-  );
+  await screen.findByTestId(TOGGLE);
+  expect(railRadio("BOOSTED").checked).toBe(true);
+  fireEvent.click(railRadio("NORMAL"));
+  await waitFor(() => expect(railRadio("NORMAL").checked).toBe(true));
 }
 
 describe("the per-post rail toggle", () => {

@@ -123,6 +123,27 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+
+/**
+ * ── THE REFUSAL AFTER 2026-08-31: OFF SCREEN, STILL ANNOUNCED ─────────────
+ *
+ * These used to assert the sentence was VISIBLE under the button. The owner
+ * screenshotted that grey line and asked for it gone, so the assertion moved
+ * rather than went away: the sentence must still be in the DOM, visually
+ * hidden (`sr-only`), and wired to the disabled control with
+ * `aria-describedby` so a screen reader still reads it — plus `title` for the
+ * pointer. A test that merely stopped checking would be a guard switched off,
+ * and the button staying DISABLED is still the load-bearing half.
+ */
+async function expectRefusalHiddenButAnnounced(button: HTMLElement) {
+  const node = await screen.findByTestId("send-clips-refusal-reason");
+  expect(node.textContent).toBe(SEND_CLIPS_NO_VIDEO_REASON);
+  expect(node.className).toContain("sr-only");
+  expect(node.id).toBeTruthy();
+  expect(button.getAttribute("aria-describedby")).toBe(node.id);
+  expect(button.getAttribute("title")).toBe(SEND_CLIPS_NO_VIDEO_REASON);
+}
+
 describe("Lite creator WITH an assigned editor — unlocked regardless of plan", () => {
   it("batch: the planner row control is visible and enabled, named for the editor", async () => {
     stubServer(LITE_WITH_EDITOR);
@@ -174,6 +195,10 @@ async function expectNoControl() {
   await waitFor(() => {
     expect(screen.queryByTestId("send-clips-to-editor")).toBeNull();
   });
+  // 2026-08-31: this testid now marks a VISUALLY HIDDEN node (the owner had
+  // the grey sentence removed from the layout; `aria-describedby` keeps it for
+  // screen readers). So `null` here still means what it always meant — the
+  // whole surface is absent, not merely unstyled.
   expect(screen.queryByTestId("send-clips-refusal-reason")).toBeNull();
   expect(screen.queryByText(SEND_CLIPS_NO_EDITOR_REASON)).toBeNull();
 }
@@ -236,9 +261,7 @@ describe("no video yet — the plan-flow case that used to render NOTHING", () =
     );
     const button = await control();
     expect(button.disabled).toBe(true);
-    expect(
-      (await screen.findByTestId("send-clips-refusal-reason")).textContent,
-    ).toBe(SEND_CLIPS_NO_VIDEO_REASON);
+    await expectRefusalHiddenButAnnounced(button);
   });
 
   it("the label keeps its spaces — never \"clips toSam\"", async () => {

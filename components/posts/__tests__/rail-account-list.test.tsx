@@ -74,6 +74,16 @@ class FakeEventSource {
 
 const TOGGLE = "post-rail-toggle";
 
+/**
+ * ⛳ A SEGMENTED RADIO GROUP SINCE 2026-08-31. Owner, verbatim: *"This is not
+ * the type of toggle I want... It should just be like both of them are there
+ * and then you switch between them"*. `TOGGLE` is the GROUP; each rail is its
+ * own radio under it, so a flip is "pick the other segment".
+ */
+const chooseRail = (rail: "BOOSTED" | "NORMAL") =>
+  fireEvent.click(screen.getByTestId(`${TOGGLE}-${rail}`));
+
+
 /** The creator's own OAuth account. Non-partner provider ⇒ the NORMAL rail. */
 const OWN = {
   id: "acc-own-1",
@@ -188,7 +198,7 @@ describe("the planner slide-out's account list", () => {
 
   it("shows only the creator's own accounts once boosted is switched off", async () => {
     await open([OWN, PARTNER]);
-    fireEvent.click(await screen.findByTestId(TOGGLE));
+    chooseRail("NORMAL");
     await waitFor(() => expect(listedIds()).toEqual([OWN.id]));
   });
 
@@ -197,7 +207,7 @@ describe("the planner slide-out's account list", () => {
     // Arrived on the boosted rail with the partner handle ticked.
     expect(checkedIds()).toEqual([PARTNER.id]);
 
-    fireEvent.click(await screen.findByTestId(TOGGLE));
+    chooseRail("NORMAL");
 
     // ⛳ THE WHOLE POINT: the partner handle is not merely hidden, it is
     // DESELECTED. A ticked-but-invisible target is the bug.
@@ -253,7 +263,7 @@ describe("the planner slide-out's account list", () => {
   it("names the OTHER empty rail, and there the connect link IS the fix", async () => {
     // The reverse: partner handles set up, none of the creator's own.
     await open([PARTNER]);
-    fireEvent.click(await screen.findByTestId(TOGGLE));
+    chooseRail("NORMAL");
     const empty = await screen.findByTestId("accounts-empty-rail");
     await waitFor(() =>
       expect(empty.textContent).toContain(emptyRailNotice("NORMAL")),

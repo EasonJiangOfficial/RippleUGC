@@ -53,9 +53,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { CalendarClock, Zap } from "lucide-react";
+import { CalendarClock } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
+import { InfoTip } from "@/components/ui/InfoTip";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { BoostedMark } from "@/components/posts/BoostedMark";
 import { PARTNER_CALL_PARTNER_MARKS_COPY } from "@/lib/creator/partner-call";
@@ -213,37 +214,89 @@ export function BoostCampaignPanel({
   if (preview.blockedReason === "NOT_FOUND") return null;
 
   const nextCharge = formatDay(preview.nextChargeAt);
+  /**
+   * ⛳ ONE BOOKING ACTION, NOT TWO (owner, 2026-08-31: *"this is too much
+   * text"*). "Open the booking calendar" was printed TWICE on a boosted deal
+   * with no booked call: once as the setup-step CTA and once as the quiet
+   * always-on footnote below. Deriving both from one flag means the footnote
+   * cannot re-double the CTA. The footnote still stands alone in every state
+   * where the CTA is absent, which is the owner's 2026-08-27 rule (*"have the
+   * booking button always availble on the page"*) intact.
+   */
+  const showPartnerCall =
+    preview.eligible && preview.boosted && Boolean(preview.partnerCallRequired);
   const boostedSince = formatDay(preview.boostedAt);
 
   return (
     <div className="surface-card space-y-4 p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="font-mono text-micro uppercase text-themed-muted">
-            Fulfilment
-          </p>
-          <div className="mt-1 flex flex-wrap items-center gap-2">
-            <Zap className="h-4 w-4 shrink-0 text-themed-dim" aria-hidden="true" />
-            <h2 className="text-heading-3 text-themed">
-              {/* ⛳⛳ `boosted` AND NOTHING ELSE — this is `fulfilment`, over
-                  the wire. Owner, 2026-08-31: *"voice cursor is a boosted
-                  campaign what do you mean pending"*. This line used to also
-                  read `boostPending`, so it said "Boosted" with a BOOSTED
-                  badge for a deal the database recorded as NORMAL. A screen
-                  must not assert what the database denies. */}
-              {preview.boosted ? "Boosted" : "Normal posting"}
-            </h2>
-            {preview.boosted && <BoostedMark />}
-          </div>
-          <p className="mt-1.5 text-body-sm text-themed-muted">
-            {preview.boosted
-              ? // ⛳ THE SHARED BENEFIT HEADLINE, not a local restatement. The
-                // sentence that used to sit here said "warmed up and posted by
-                // hand on the partner rail" — "partner rail" is OUR word for
-                // our supplier, not the customer's word for what they bought.
-                `${BOOSTED_BENEFIT_HEADLINE}${boostedSince ? ` Boosted since ${boostedSince}.` : ""}`
-              : "Posts go out through the API, automatically. Free on every plan, and unlimited."}
-          </p>
+      <div className="min-w-0 space-y-1.5">
+        <p className="font-mono text-micro uppercase text-themed-muted">
+          Fulfilment
+        </p>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          {/* ⛳⛳ ONE "BOOSTED", NOT THREE (owner, 2026-08-31, on a screenshot
+              of this panel: *"this is too much text, redesign this to express
+              it in i icons or ui somewhere or simplify it into a few words"*).
+
+              The header printed the word THREE times in four lines: a
+              Zap-prefixed <h2>, the BoostedMark badge beside it, and again in
+              "Boosted since ...". The badge IS the heading now, so the
+              duplicate cannot come back by drift, and the Zap went with it
+              (the mark carries its own rocket, which is the product's glyph
+              for boosted).
+
+              ⛳⛳ `boosted` AND NOTHING ELSE — this is `fulfilment`, over the
+              wire. Owner, 2026-08-31: *"voice cursor is a boosted campaign
+              what do you mean pending"*. This line used to also read
+              `boostPending`, so it said "Boosted" with a BOOSTED badge for a
+              deal the database recorded as NORMAL. A screen must not assert
+              what the database denies. */}
+          <h2
+            className={
+              preview.boosted
+                ? "flex min-w-0 items-center"
+                : "text-heading-3 text-themed"
+            }
+          >
+            {preview.boosted ? <BoostedMark /> : "Normal posting"}
+          </h2>
+          {preview.boosted && boostedSince && (
+            <span className="font-mono text-micro tabular-nums text-themed-muted">
+              Since {boostedSince}
+            </span>
+          )}
+          {/* ⛳⛳ WHERE THE IRREVERSIBILITY LINE WENT, AND WHY HERE.
+              *"Boosting stays on ... cannot be switched back to normal from
+              here"* used to be a standalone paragraph at the foot of the card.
+              It is now in TWO places, each chosen for when the creator needs
+              it:
+
+                · BEFORE the act, VISIBLY, in `boost-confirm-copy` below —
+                  the one screen where the consequence is still avoidable.
+                · AFTER the act, HERE, on the status badge's own `i` — the
+                  thing a creator looks at to ask "what is this deal?". It is
+                  informational by then: the irreversible step is behind them.
+
+              ⛔ It is deliberately NOT parked on an icon nobody visits. This
+              tip sits on the line that answers "is this deal boosted", which
+              is the line they are already reading. */}
+          <InfoTip
+            side="bottom"
+            label={preview.boosted ? "About boosting" : "About normal posting"}
+            testId={
+              preview.boosted ? "boost-one-way-copy" : "normal-posting-info"
+            }
+          >
+            {preview.boosted ? (
+              <>
+                {BOOSTED_BENEFIT_HEADLINE} Boosting stays on for this UGC Deal.
+                It cannot be switched back to normal from here. If you need it
+                changed, contact the team.
+              </>
+            ) : (
+              "Posts go out through the API, automatically. Free on every plan, and unlimited."
+            )}
+          </InfoTip>
         </div>
       </div>
 
@@ -367,46 +420,52 @@ export function BoostCampaignPanel({
           ⛔ THE COPY CARRIES THAT DIFFERENCE AND MUST KEEP CARRYING IT. Not
           "book before boosting" (their purchase is done), not "waiting" or
           "pending" (nothing is). It names the ONE thing the call unlocks:
-          getting their handles connected. */}
-      {preview.eligible && preview.boosted && preview.partnerCallRequired && (
+          getting their handles connected.
+
+          ⛳⛳ FOUR SENTENCES BECAME FIVE WORDS AND A BUTTON (owner,
+          2026-08-31: *"this is too much text ... simplify it into a few
+          words"*). Three separate paragraphs explained the same call: a
+          heading, a 41-word "why", and a 26-word "who ticks it off". The
+          ACTION is what has to be unmissable, so the action leads and the
+          three paragraphs collapsed into the one `i` beside it. The
+          "there is nothing to tick off here" half is still the SHARED
+          `PARTNER_CALL_PARTNER_MARKS_COPY`, not a local restatement, so this
+          panel, the wizard step and the creator card cannot drift apart. */}
+      {showPartnerCall && (
         <div
           data-testid="boost-partner-call"
-          className="space-y-3 border-t border-[var(--hairline)] pt-4"
+          className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-[var(--hairline)] pt-4"
         >
-          <p className="text-body-sm font-medium text-themed">
-            Next: book your account setup call
+          {preview.partnerCallBookingUrl && (
+            <a
+              href={preview.partnerCallBookingUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="boost-partner-call-book"
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 border border-[var(--border-strong)] px-3.5 text-control font-medium text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
+            >
+              <CalendarClock className="h-4 w-4" aria-hidden="true" />
+              Book the setup call
+            </a>
+          )}
+          <p className="min-w-0 text-body-sm text-themed-muted">
+            Last step: connect your accounts.
           </p>
-          <p className="text-body-sm text-themed-muted">
-            This UGC Deal is boosted and live. One step left: a Ripple partner
-            logs into your social accounts and connects them on that call. It is
-            the one part of setup that cannot be done self-serve on a boosted
-            deal.
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            {preview.partnerCallBookingUrl && (
-              <a
-                href={preview.partnerCallBookingUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-testid="boost-partner-call-book"
-                className="inline-flex h-9 items-center gap-1.5 border border-[var(--border-strong)] px-3.5 text-control font-medium text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
-              >
-                <CalendarClock className="h-4 w-4" aria-hidden="true" />
-                Open the booking calendar
-              </a>
-            )}
-          </div>
           {/* ⛔ NO ATTEST BUTTON (owner 2026-08-26): "on the creator side you
               cant mark the call as booked from creator side, the admin partner
               can only do that". The booking link stays; the tick moved to
               POST /api/admin/partner-calls behind the PARTNER_CALLS
               capability. */}
-          <p
-            data-testid="boost-partner-call-partner-marks"
-            className="text-control text-themed-dim"
+          <InfoTip
+            side="top"
+            label="About the setup call"
+            testId="boost-partner-call-partner-marks"
           >
+            This UGC Deal is boosted and live. On the call a Ripple partner logs
+            into your social accounts and connects them on that call, the one
+            part of setup that cannot be done self serve on a boosted deal.{" "}
             {PARTNER_CALL_PARTNER_MARKS_COPY}
-          </p>
+          </InfoTip>
         </div>
       )}
 
@@ -486,7 +545,10 @@ export function BoostCampaignPanel({
                 {preview.chargeCredits} credits will be charged now, and{" "}
                 {preview.recurringCredits} credits again every month until you turn
                 boosting off. Turning it off later does not refund the month you
-                are in.
+                are in. {/* ⛳ THE ONE PLACE THE ONE-WAY RULE IS A DECISION AND
+                    NOT A FACT: after this button there is no creator-side way
+                    back, so it is printed here rather than hidden. */}
+                Boosting cannot be switched back to normal from here.
               </p>
               <div className="flex flex-wrap gap-2">
                 <Button
@@ -519,23 +581,6 @@ export function BoostCampaignPanel({
         </div>
       )}
 
-      {/* ── ON, AND IT STAYS ON ──────────────────────────────────────────
-          Owner 2026-08-26, verbatim: *"and for the boosted campaigns you
-          shouldnt be able to revert it to normal"*. The creator's turn-off
-          button lived here and is gone. DELETE /api/campaigns/[id]/boost now
-          answers only to a full admin or one holding BOOSTED_CAMPAIGNS
-          (lib/admin/capabilities.ts), so there is still an operational way
-          back when a partner engagement ends. What there is not is a
-          self-serve one. */}
-      {preview.eligible && preview.boosted && (
-        <div className="space-y-3 border-t border-[var(--hairline)] pt-4">
-          <p data-testid="boost-one-way-copy" className="text-body-sm text-themed-muted">
-            Boosting stays on for this UGC Deal. It cannot be switched back to
-            normal from here. If you need it changed, contact the team.
-          </p>
-        </div>
-      )}
-
       {/* ── THE BOOKING LINK, ALWAYS ────────────────────────────────────────
           Owner 2026-08-27: *"have the booking button always availble on the
           page"* (of the UGC Deal page).
@@ -555,7 +600,7 @@ export function BoostCampaignPanel({
           offer is opened. Two ids keep both properties assertable.
 
           No URL configured ⇒ nothing rendered, never a dead link. */}
-      {preview.partnerCallBookingUrl && (
+      {preview.partnerCallBookingUrl && !showPartnerCall && (
         <div className="border-t border-[var(--hairline)] pt-3">
           <a
             href={preview.partnerCallBookingUrl}

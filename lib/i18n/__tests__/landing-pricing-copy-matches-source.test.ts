@@ -55,6 +55,7 @@ import {
   TRIAL_INCLUDES_SENTENCE,
   TRIAL_LIMIT_SENTENCE,
   TRIAL_SHORT_LABEL,
+  TRIAL_TOTAL_DAYS,
 } from "@/app/trial-copy";
 
 /**
@@ -81,7 +82,10 @@ const PLAN_VARS: Record<SoldTier, Record<string, string | number>> = {
   },
 };
 
-const TRIAL_VARS = { posts: TRIAL_FREE_POSTS };
+// `{days}` joined `{posts}` on 2026-08-31, when `trial.limitSentence` started
+// naming BOTH bounds. Read from the constants, never hand-typed — a second
+// literal here would defeat the whole test.
+const TRIAL_VARS = { posts: TRIAL_FREE_POSTS, days: TRIAL_TOTAL_DAYS };
 
 /** Resolve a catalogue key's English value the way `translate()` would. */
 function english(

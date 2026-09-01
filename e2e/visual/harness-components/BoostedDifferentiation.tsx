@@ -30,6 +30,7 @@ import {
   BOOST_INELIGIBLE_CAMPAIGN_ID,
   BOOST_LOCKED_CAMPAIGN_ID,
   BOOST_SHORT_CAMPAIGN_ID,
+  BOOST_CALL_PENDING_CAMPAIGN_ID,
   HARNESS_CAMPAIGNS,
   HARNESS_POSTS,
   boostPreviewFor,
@@ -59,6 +60,8 @@ function installStubFetch() {
         return json(boostPreviewFor("unavailable"));
       if (url.includes(BOOST_SHORT_CAMPAIGN_ID))
         return json(boostPreviewFor("creditShort"));
+      if (url.includes(BOOST_CALL_PENDING_CAMPAIGN_ID))
+        return json(boostPreviewFor("callPending"));
       return json(boostPreviewFor("off"));
     }
     if (url.includes("/api/credits/balance")) {
@@ -197,9 +200,16 @@ export function BoostedDifferentiation() {
             <BoostCampaignPanel campaignId={BOOSTED_CAMPAIGN_ID} />
           </RailSlot>
           <RailSlot
+            testId="harness-boost-call-pending"
+            label="Boosted, setup call not booked"
+            note="Status, the numbers, and ONE action. The why is on the i."
+          >
+            <BoostCampaignPanel campaignId={BOOST_CALL_PENDING_CAMPAIGN_ID} />
+          </RailSlot>
+          <RailSlot
             testId="harness-boost-on"
             label="Already boosted"
-            note="Turn-off path."
+            note="Setup call already booked. One quiet booking link, no setup step."
           >
             <BoostCampaignPanel campaignId={BOOST_ON_CAMPAIGN_ID} />
           </RailSlot>

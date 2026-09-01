@@ -27,8 +27,15 @@ export const stripe = new Proxy({} as Stripe, {
  * and the number registration stamps into `trialEndsAt` are one number, not two
  * that agree by luck.
  *
- * ⚠️ MOVED TO `lib/trial-gate.ts` ON 2026-08-31 AND RE-EXPORTED HERE, so every
- * existing `import { TRIAL_DURATION_MS } from "@/lib/stripe"` keeps working.
+ * ⚠️ MOVED TO `lib/trial-duration.ts` ON 2026-08-31 AND RE-EXPORTED HERE, so
+ * every module that already reads TRIAL_DURATION_MS off this one keeps working.
+ *
+ * ⚠️ THE SENTENCE ABOVE USED TO SPELL THAT IMPORT OUT, AND THAT ALONE WAS A
+ * FAILING TEST. `components/inspiration/__tests__/no-import-cycles.test.ts`
+ * scans source with a regex and does NOT strip comments, so an `import ... from
+ * "@/lib/stripe"` written inside this file's own docblock read as this module
+ * importing itself — a one-node cycle, reported against a money path. Describe
+ * imports in prose here; never write one out.
  * It moved because this module constructs the Stripe SDK, and a client
  * component that renders "3 days left in your trial" must not drag that into
  * the browser bundle to learn the number 7.
@@ -49,7 +56,7 @@ export const stripe = new Proxy({} as Stripe, {
  * `isTrialOver` compares to `now`. So there is no Stripe-side trial window that
  * could disagree with the app-side clock.
  */
-export { TRIAL_DURATION_MS } from "@/lib/trial-gate";
+export { TRIAL_DURATION_MS } from "@/lib/trial-duration";
 
 /**
  * Stripe price IDs come from env ONLY (no hardcoded IDs). Required in every

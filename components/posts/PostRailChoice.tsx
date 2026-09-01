@@ -15,17 +15,15 @@
  * still hard-coding `premiumRail = campaignBoosted`, so nobody was ever asked.
  * This is the asking.
  *
- * ═══ THE TABLE, AND WHY THE NORMAL DEAL RENDERS NO SWITCH ══════════════════
- *   BOOSTED deal, boost LIVE   toggle, defaulting to BOOSTED. Both rails work.
- *   BOOSTED deal, boost PENDING  no toggle. `POST /api/posts` stamps the rail
- *                              from `fulfilment === BOOSTED`, so a pending deal
- *                              posts on the free API rail whatever is sent — a
- *                              switch there would be a control with no effect.
- *   NORMAL deal                no toggle. The boosted rail is not merely
- *                              unselected, it is unreachable
- *                              (`PREMIUM_REQUIRES_BOOSTED_CAMPAIGN`), and a
- *                              disabled switch advertises a product the person
- *                              cannot buy from this screen.
+ * ═══ THE TABLE, AND WHY THE NORMAL DEAL RENDERS NO CONTROL ═════════════════
+ * There are TWO states, not three: the pending-boost state was deleted on
+ * 2026-08-31, so this reads `fulfilment` and nothing else.
+ *   BOOSTED deal   the segmented control, defaulting to BOOSTED. Both rails
+ *                  work, and both are on screen.
+ *   NORMAL deal    no control. The boosted rail is not merely unselected, it
+ *                  is unreachable (`PREMIUM_REQUIRES_BOOSTED_CAMPAIGN`), and a
+ *                  dead segment advertises a product the person cannot buy
+ *                  from this screen.
  *
  * ═══ THE SECOND OWNER REQUEST IS THE SAME STORY, NOT A SECOND NOTICE ═══════
  * *"add in the ui somewhere for normal campaigns auto posting only should be
@@ -39,7 +37,10 @@
  * free, ordinary case — so this is a muted line of advice next to the control,
  * never a warning colour, a border, an icon or a wash.
  */
-import { Toggle } from "@/components/ui/Toggle";
+import {
+  SegmentedTabs,
+  type SegmentedTabOption,
+} from "@/components/dashboard/RangeControls";
 import { postRailCost, type PostRail } from "@/lib/credits/premium-post-cost";
 import { cn } from "@/lib/utils";
 
@@ -76,11 +77,40 @@ export function NormalRailWarmupNote({
       Normal posting publishes through the API. It is free, and auto-warm-up is
       not included, so it works best on accounts that already post regularly.{" "}
       {canSwitchToBoosted
-        ? "For a newer account, turn boosted posting on, and it is warmed up before each post."
+        ? "For a newer account, pick Boosted, and it is warmed up before each post."
         : "For a newer account, use a boosted UGC deal instead, because those warm the account up with each post."}
     </p>
   );
 }
+
+/**
+ * ⛳ BOTH RAILS ON SCREEN, ONE OF THEM PICKED — not a switch.
+ *
+ * Owner, 2026-08-31, verbatim: *"This is not the type of toggle I want. I want
+ * a toggle between boosted and normal posting. It should not be like a switch
+ * toggle. It should just be like both of them are there and then you switch
+ * between them"*.
+ *
+ * This shipped first as a `ui/Toggle` labelled "Boosted posting", which says
+ * *boosted: on or off* and so makes normal posting the ABSENCE of a thing
+ * rather than a choice. They are two rails a creator picks between, and the
+ * control has to show both.
+ *
+ * ⚠️ THE PATTERN IS NOT NEW HERE. The UGC deal page (app/campaigns/[id],
+ * `ACCOUNT_RAIL_OPTIONS`) already renders exactly this strip over exactly these
+ * two rails, on the SHARED `SegmentedTabs`. Same component, same labels, same
+ * order, so the two cannot drift into two vocabularies for one decision. The
+ * one difference is `radio`: the deal page's strip is a `role="group"` of
+ * `aria-pressed` buttons with no arrow-key movement, which is a filter's
+ * shape, not a one-of-N choice's. See the `radio` prop's own note.
+ *
+ * The VALUES are `PostRail`, so the control is the rail, with no mapping layer
+ * between what is on screen and what is stamped.
+ */
+const RAIL_OPTIONS: ReadonlyArray<SegmentedTabOption<PostRail>> = [
+  { value: "BOOSTED", label: "Boosted" },
+  { value: "NORMAL", label: "Normal posting" },
+];
 
 /**
  * The rail control plus its explanation. Renders the note ALONE wherever there
@@ -107,23 +137,32 @@ export function PostRailChoice({
     );
   }
 
-  // ⚠️ NO PRICE ON THIS LABEL, ON PURPOSE. `PremiumPostCostNote` mounts
+  // ⚠️ NO PRICE ON THESE LABELS, ON PURPOSE. `PremiumPostCostNote` mounts
   // directly BELOW this control on both compose surfaces and states the rate,
   // the total AND when it is taken — strictly more than a suffix here could —
   // and `PremiumPostCostSuffix` puts the figure on the button that spends it.
   // A third copy would be the same number three times on one screen. MOUNT
-  // THIS WITH THAT NOTE: a surface showing the switch and no price is not
+  // THIS WITH THAT NOTE: a surface showing the control and no price is not
   // finished.
   return (
-    <div className={cn("space-y-1.5", className)}>
-      <Toggle
-        checked={rail === "BOOSTED"}
-        onChange={(next) => onRailChange(next ? "BOOSTED" : "NORMAL")}
-        label="Boosted posting"
-        description="The partner warms the account up and posts by hand."
-        testId={testId}
+    <div className={cn("space-y-1.5", className)} data-testid={testId}>
+      <SegmentedTabs
+        radio
+        // ⛳ `w-fit`. `SegmentedTabs`' track is a block-level `flex`, so left
+        // alone it stretches to the whole compose column and the two segments
+        // sit in a wide empty trough. It has to be the width of the choice.
+        className="w-fit"
+        ariaLabel="Posting rail"
+        options={RAIL_OPTIONS}
+        value={rail}
+        onChange={onRailChange}
+        testIdPrefix={testId}
       />
-      {rail === "NORMAL" && (
+      {rail === "BOOSTED" ? (
+        <p className={cn(NOTE, "ps-2")}>
+          The partner warms the account up and posts by hand.
+        </p>
+      ) : (
         <NormalRailWarmupNote canSwitchToBoosted className="ps-2" />
       )}
     </div>
@@ -167,8 +206,8 @@ export function railSwitchNotice(rail: PostRail): string {
  */
 export function emptyRailNotice(rail: PostRail): string {
   return rail === "BOOSTED"
-    ? "No boosted accounts on this UGC deal yet. The Ripple team sets the partner handles up, so ask them to add one, or switch boosted posting off to use your own accounts."
-    : "No accounts of your own on this UGC deal yet. Normal posting publishes through the API, so connect one, or turn boosted posting back on to use the partner's accounts.";
+    ? "No boosted accounts on this UGC deal yet. The Ripple team sets the partner handles up, so ask them to add one, or pick Normal posting to use your own accounts."
+    : "No accounts of your own on this UGC deal yet. Normal posting publishes through the API, so connect one, or pick Boosted to use the partner's accounts.";
 }
 
 /**

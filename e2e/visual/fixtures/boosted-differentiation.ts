@@ -29,6 +29,14 @@ export const BOOST_ON_CAMPAIGN_ID = "camp-boosted-on";
 export const BOOST_INELIGIBLE_CAMPAIGN_ID = "camp-boost-ineligible";
 export const BOOST_LOCKED_CAMPAIGN_ID = "camp-boost-locked";
 export const BOOST_SHORT_CAMPAIGN_ID = "camp-boost-short";
+/**
+ * ⛳ BOOSTED, PAID, AND THE SETUP CALL NOT BOOKED YET (owner, 2026-08-31:
+ * *"yeah require a booked meeting to get social media accounts set up for
+ * boosted campaigns but dont make it make the boosted account pending"*).
+ * Boosting is instant now, so this state is reachable and is the one the
+ * 2026-08-31 copy rewrite was aimed at. It had no harness slot at all.
+ */
+export const BOOST_CALL_PENDING_CAMPAIGN_ID = "camp-boost-call-pending";
 
 /** Worlds the premium-rail gate can actually be in. */
 export type PremiumRailGateWorld =
@@ -212,6 +220,9 @@ export const HARNESS_POSTS = [
   }),
 ];
 
+/** The real production calendar, so the CTA is not a dead link in the harness. */
+export const HARNESS_BOOKING_URL = "https://calendar.app.google/qxYquvptmbEYugkJA";
+
 /** `GET /api/campaigns/:id/boost` — the BoostCampaignPanel preview wire. */
 export function boostPreview(over: Record<string, unknown> = {}) {
   return {
@@ -236,7 +247,13 @@ export function boostPreview(over: Record<string, unknown> = {}) {
 
 /** Named boost-panel worlds. Not always available+eligible. */
 export function boostPreviewFor(
-  world: "off" | "on" | "ineligible" | "unavailable" | "creditShort",
+  world:
+    | "off"
+    | "on"
+    | "ineligible"
+    | "unavailable"
+    | "creditShort"
+    | "callPending",
 ) {
   switch (world) {
     case "off":
@@ -248,6 +265,21 @@ export function boostPreviewFor(
         boostedAt: "2026-07-01T00:00:00.000Z",
         activeCount: 1,
         remainingIncluded: 0,
+        // Call already booked: no setup step, and the quiet footnote link is
+        // the only booking affordance on the card.
+        partnerCallRequired: false,
+        partnerCallBookingUrl: HARNESS_BOOKING_URL,
+      });
+    case "callPending":
+      return boostPreview({
+        campaignId: BOOST_CALL_PENDING_CAMPAIGN_ID,
+        boosted: true,
+        boostedAt: "2026-09-01T00:00:00.000Z",
+        activeCount: 1,
+        remainingIncluded: 0,
+        balanceCredits: 0,
+        partnerCallRequired: true,
+        partnerCallBookingUrl: HARNESS_BOOKING_URL,
       });
     case "ineligible":
       return boostPreview({

@@ -78,6 +78,16 @@ class FakeEventSource {
 
 const TOGGLE = "post-rail-toggle";
 
+/**
+ * ⛳ A SEGMENTED RADIO GROUP SINCE 2026-08-31. Owner, verbatim: *"This is not
+ * the type of toggle I want... It should just be like both of them are there
+ * and then you switch between them"*. `TOGGLE` is the GROUP; each rail is its
+ * own radio under it, so a flip is "pick the other segment".
+ */
+const chooseRail = (rail: "BOOSTED" | "NORMAL") =>
+  fireEvent.click(screen.getByTestId(`${TOGGLE}-${rail}`));
+
+
 /** The creator's own OAuth account. Non-partner provider ⇒ the NORMAL rail. */
 const OWN = {
   id: "acc-own-1",
@@ -203,7 +213,7 @@ describe("the toggle sits directly above the account list", () => {
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
 
-    fireEvent.click(toggle);
+    chooseRail("NORMAL");
     await waitFor(() => expect(listedIds()).toEqual([OWN.id]));
     const normalRow = screen.getByTestId(`account-checkbox-${OWN.id}`);
     expect(
