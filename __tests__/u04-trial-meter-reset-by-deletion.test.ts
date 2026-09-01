@@ -202,6 +202,10 @@ const deleteStorageObjects = vi.hoisted(() =>
 );
 vi.mock("@/lib/storage", () => ({
   deleteStorageObject,
+  // The Video's own object now goes through `deleteVideoObject` (the original
+  // PLUS the derived Instagram-compat sibling that no column stores). Routed
+  // to the SAME spy, so every assertion below still sees the original's key.
+  deleteVideoObject: deleteStorageObject,
   listStorageObjects,
   deleteStorageObjects,
 }));

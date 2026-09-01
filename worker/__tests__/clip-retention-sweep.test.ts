@@ -29,9 +29,28 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
-vi.mock("@/lib/storage", () => ({
-  deleteStorageObject: (...a: unknown[]) => mockDelete(...a),
-}));
+/**
+ * NOTHING in @/lib/storage is stubbed here: the S3 CLIENT is, and that is the
+ * point. The finished-cut half deletes through `deleteVideoObject`, whose whole
+ * job is to name a SECOND key — the Instagram-compat encode cached beside the
+ * original at a path no column stores. Stubbing the storage module would make
+ * that second delete invisible, and these tests would pass whether or not the
+ * sibling is ever named. `mockDelete` receives every key S3 is asked to delete,
+ * in call order, so the sibling has to be real to be seen.
+ */
+vi.mock("@aws-sdk/client-s3", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@aws-sdk/client-s3")>();
+  return {
+    ...actual,
+    S3Client: class {
+      async send(command: unknown) {
+        return mockDelete(
+          (command as { input?: { Key?: string } })?.input?.Key,
+        );
+      }
+    },
+  };
+});
 
 import {
   runClipRetentionSweep,
@@ -40,11 +59,14 @@ import {
   editRequestBlocksAssetDeletion,
   CLIP_RETENTION_GRACE_DAYS,
 } from "@/worker/clip-retention-sweep";
+import { instagramCompatPath } from "@/lib/storage";
 
 const NOW = new Date("2026-08-31T12:00:00.000Z");
 const DAY = 24 * 60 * 60 * 1000;
 /** Comfortably outside the grace window. */
-const LONG_AGO = new Date(NOW.getTime() - (CLIP_RETENTION_GRACE_DAYS + 1) * DAY);
+const LONG_AGO = new Date(
+  NOW.getTime() - (CLIP_RETENTION_GRACE_DAYS + 1) * DAY,
+);
 
 function post(overrides: Record<string, unknown> = {}) {
   return {
@@ -69,6 +91,14 @@ function video(posts: unknown[], delivered: unknown[] = []) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // lib/storage builds a real S3Client (whose `send` is the mock above) and
+  // reads the bucket from the env, so these have to be present. The bucket
+  // name is fake on purpose: no test may ever address the production bucket.
+  process.env.AWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE";
+  process.env.AWS_SECRET_ACCESS_KEY =
+    "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
+  process.env.AWS_REGION = "us-east-1";
+  process.env.S3_BUCKET_NAME = "ripple-test-bucket";
   mockVideoUpdateMany.mockResolvedValue({ count: 1 });
   mockAssetUpdateMany.mockResolvedValue({ count: 1 });
   mockVideoFindMany.mockResolvedValue([]);
@@ -129,7 +159,9 @@ describe("postBlocksClipDeletion — what counts as posted", () => {
   });
 
   it("a post with no targets is never deletable", () => {
-    expect(postBlocksClipDeletion(post({ targets: [] }), NOW)).toBe("no-targets");
+    expect(postBlocksClipDeletion(post({ targets: [] }), NOW)).toBe(
+      "no-targets",
+    );
   });
 
   it("a live edit request → KEPT", () => {
@@ -142,9 +174,9 @@ describe("postBlocksClipDeletion — what counts as posted", () => {
   });
 
   it("a revision round back at the editor (creativePhase EDITING) → KEPT", () => {
-    expect(postBlocksClipDeletion(post({ creativePhase: "EDITING" }), NOW)).toBe(
-      "out-at-editor",
-    );
+    expect(
+      postBlocksClipDeletion(post({ creativePhase: "EDITING" }), NOW),
+    ).toBe("out-at-editor");
   });
 
   it("a DELIVERED edit request no longer blocks", () => {
@@ -187,7 +219,9 @@ describe("runClipRetentionSweep", () => {
     mockVideoFindMany.mockResolvedValue([video([post()])]);
     // The row was stamped by a racing tick: updateMany matches 0.
     mockVideoUpdateMany.mockResolvedValue({ count: 0 });
-    const missing = Object.assign(new Error("not found"), { name: "NoSuchKey" });
+    const missing = Object.assign(new Error("not found"), {
+      name: "NoSuchKey",
+    });
     mockDelete.mockRejectedValue(missing);
 
     const r = await runClipRetentionSweep(NOW);
@@ -205,11 +239,123 @@ describe("runClipRetentionSweep", () => {
 
   it("a video still sitting as an UNACCEPTED editor delivery is kept", async () => {
     mockVideoFindMany.mockResolvedValue([
-      video([post()], [post({ status: "SCHEDULED", creativePhase: "FEEDBACK" })]),
+      video(
+        [post()],
+        [post({ status: "SCHEDULED", creativePhase: "FEEDBACK" })],
+      ),
     ]);
     const r = await runClipRetentionSweep(NOW);
     expect(mockDelete).not.toHaveBeenCalled();
     expect(r).toMatchObject({ kept: 1 });
+  });
+
+  /* ────────────────────────────────────────────────────────────────────────
+   * THE INSTAGRAM-COMPAT SIBLING.
+   *
+   * Publishing to Instagram caches a compatible re-encode BESIDE the original,
+   * at `instagramCompatPath(storagePath)`. No column stores that key, so a
+   * sweep that deleted only `storagePath` would leave it in the bucket with
+   * nothing left able to name it — an orphan billed forever. The audit found
+   * 1,077 live originals with a sibling and 10 already orphaned.
+   * ──────────────────────────────────────────────────────────────────────── */
+  it("deletes the Instagram-compat sibling alongside the original", async () => {
+    mockVideoFindMany.mockResolvedValue([video([post()])]);
+    const r = await runClipRetentionSweep(NOW);
+    expect(mockDelete.mock.calls.map((c) => c[0])).toEqual([
+      "videos/u1/clip.mp4",
+      "videos/u1/clip.compat.mp4",
+    ]);
+    expect(r).toMatchObject({ deleted: 1, failed: 0 });
+  });
+
+  it("names the sibling for an EXTENSIONLESS key (3 of the 10 real orphans)", async () => {
+    const v = video([post()]);
+    v.storagePath = "videos/u1/abcdef";
+    mockVideoFindMany.mockResolvedValue([v]);
+    await runClipRetentionSweep(NOW);
+    expect(mockDelete.mock.calls.map((c) => c[0])).toEqual([
+      "videos/u1/abcdef",
+      "videos/u1/abcdef.compat.mp4",
+    ]);
+  });
+
+  it("names the sibling off the LAST dot when the filename has dots of its own", async () => {
+    const v = video([post()]);
+    v.storagePath = "videos/u1/2026.08.31 final cut.mov";
+    mockVideoFindMany.mockResolvedValue([v]);
+    await runClipRetentionSweep(NOW);
+    expect(mockDelete.mock.calls.map((c) => c[0])).toEqual([
+      "videos/u1/2026.08.31 final cut.mov",
+      "videos/u1/2026.08.31 final cut.compat.mp4",
+    ]);
+    // Pinned against the shared helper so the sweep can never grow its own
+    // second copy of the naming rule.
+    expect(mockDelete.mock.calls[1][0]).toBe(
+      instagramCompatPath("videos/u1/2026.08.31 final cut.mov"),
+    );
+  });
+
+  it("an ABSENT sibling is the normal case: no failure, no noise, original still gone", async () => {
+    // Most videos were never published to Instagram, so most have no sibling.
+    // S3 answers DeleteObject on an absent key with a 204, which is what this
+    // reproduces: it is not an error and must not be logged as one.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockVideoFindMany.mockResolvedValue([video([post()])]);
+
+    const r = await runClipRetentionSweep(NOW);
+
+    expect(r).toMatchObject({ deleted: 1, failed: 0 });
+    expect(mockVideoUpdateMany).toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+    warn.mockRestore();
+    error.mockRestore();
+  });
+
+  it("a 404 on the sibling never aborts the original's deletion or its stamp", async () => {
+    // Belt and braces for a client that surfaces the missing key as a 404
+    // rather than S3's 204: the original is already gone and the row must
+    // still be stamped, or every tick forever re-attempts a done video.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockVideoFindMany.mockResolvedValue([video([post()])]);
+    mockDelete.mockImplementation(async (key: string) => {
+      if (key.endsWith(".compat.mp4")) {
+        throw Object.assign(new Error("NoSuchKey"), {
+          name: "NoSuchKey",
+          $metadata: { httpStatusCode: 404 },
+        });
+      }
+      return undefined;
+    });
+
+    const r = await runClipRetentionSweep(NOW);
+
+    expect(r).toMatchObject({ deleted: 1, failed: 0 });
+    expect(mockVideoUpdateMany).toHaveBeenCalledWith({
+      where: { id: "vid_1", clipsDeletedAt: null },
+      data: { clipsDeletedAt: NOW },
+    });
+    warn.mockRestore();
+  });
+
+  it("dryRun deletes NOTHING — not the original and not the sibling", async () => {
+    mockVideoFindMany.mockResolvedValue([video([post()])]);
+    const r = await runClipRetentionSweep(NOW, { dryRun: true });
+    expect(mockDelete).not.toHaveBeenCalled();
+    expect(mockVideoUpdateMany).not.toHaveBeenCalled();
+    expect(r).toMatchObject({ deleted: 1, bytes: 5000, failed: 0 });
+  });
+
+  it("`bytes` is ORIGINALS ONLY — the sibling is deleted but never counted", async () => {
+    // Documented scope, not an oversight: the sibling's size is in no column,
+    // so counting it would cost a HeadObject per swept video on every tick to
+    // improve a reporting number. `sizeBytes` is 5000 and stays 5000 even
+    // though TWO objects left the bucket.
+    mockVideoFindMany.mockResolvedValue([video([post()])]);
+    const r = await runClipRetentionSweep(NOW);
+    expect(mockDelete).toHaveBeenCalledTimes(2);
+    expect(r.bytes).toBe(5000);
   });
 
   it("a real S3 failure leaves the row UNSTAMPED so the next tick retries", async () => {
@@ -250,7 +396,11 @@ function editRequest(overrides: Record<string, unknown> = {}) {
 
 /** The delivered cut's Video row, carrying the posts it ended up on. */
 function deliveredVideo(posts: unknown[], delivered: unknown[] = []) {
-  return { storagePath: CUT, scheduledPosts: posts, deliveredForPosts: delivered };
+  return {
+    storagePath: CUT,
+    scheduledPosts: posts,
+    deliveredForPosts: delivered,
+  };
 }
 
 function assetRow(overrides: Record<string, unknown> = {}) {
@@ -286,15 +436,15 @@ describe("editRequestBlocksAssetDeletion — when the raw clips may go", () => {
   });
 
   it("⛔ AVAILABLE → KEPT (still in the pool, nothing has been edited)", () => {
-    expect(editRequestBlocksAssetDeletion(assetRow({ status: "AVAILABLE" }), NOW)).toBe(
-      "request=AVAILABLE",
-    );
+    expect(
+      editRequestBlocksAssetDeletion(assetRow({ status: "AVAILABLE" }), NOW),
+    ).toBe("request=AVAILABLE");
   });
 
   it("⛔ CLAIMED → KEPT (an editor is working from these bytes right now)", () => {
-    expect(editRequestBlocksAssetDeletion(assetRow({ status: "CLAIMED" }), NOW)).toBe(
-      "request=CLAIMED",
-    );
+    expect(
+      editRequestBlocksAssetDeletion(assetRow({ status: "CLAIMED" }), NOW),
+    ).toBe("request=CLAIMED");
   });
 
   it("⛔ a revision round in flight → KEPT — `requestEditRevision` flips the request back to CLAIMED and NULLs the cut, and a remake needs the ORIGINAL clips", () => {
@@ -307,9 +457,9 @@ describe("editRequestBlocksAssetDeletion — when the raw clips may go", () => {
   });
 
   it("⛔ CANCELLED → KEPT (refunded; nothing was ever posted from it)", () => {
-    expect(editRequestBlocksAssetDeletion(assetRow({ status: "CANCELLED" }), NOW)).toBe(
-      "request=CANCELLED",
-    );
+    expect(
+      editRequestBlocksAssetDeletion(assetRow({ status: "CANCELLED" }), NOW),
+    ).toBe("request=CANCELLED");
   });
 
   it("⛔ no traceable link to any post → KEPT, never guessed", () => {
@@ -320,7 +470,10 @@ describe("editRequestBlocksAssetDeletion — when the raw clips may go", () => {
 
   it("⛔ delivered but no stored cut → KEPT (nothing to trace through)", () => {
     expect(
-      editRequestBlocksAssetDeletion(assetRow({ deliveredAssetPath: null }), NOW),
+      editRequestBlocksAssetDeletion(
+        assetRow({ deliveredAssetPath: null }),
+        NOW,
+      ),
     ).toBe("no-delivered-cut");
   });
 
@@ -329,7 +482,11 @@ describe("editRequestBlocksAssetDeletion — when the raw clips may go", () => {
     expect(
       editRequestBlocksAssetDeletion(
         assetRow({
-          posts: [post({ targets: [{ status: "PUBLISHED", publishedAt: justPosted }] })],
+          posts: [
+            post({
+              targets: [{ status: "PUBLISHED", publishedAt: justPosted }],
+            }),
+          ],
         }),
         NOW,
       ),
@@ -357,7 +514,9 @@ describe("editRequestBlocksAssetDeletion — when the raw clips may go", () => {
   it("⛔ one blocking post among several keeps the whole bundle", () => {
     expect(
       editRequestBlocksAssetDeletion(
-        assetRow({ posts: [post(), post({ publishHandoff: "SHEET_WRITTEN" })] }),
+        assetRow({
+          posts: [post(), post({ publishHandoff: "SHEET_WRITTEN" })],
+        }),
         NOW,
       ),
     ).toBe("handoff=SHEET_WRITTEN");
@@ -431,6 +590,115 @@ describe("runEditAssetRetentionSweep", () => {
 
     const r = await runEditAssetRetentionSweep(NOW);
     expect(r).toMatchObject({ failed: 0, deleted: 0, bytes: 0 });
+  });
+
+  /* ────────────────────────────────────────────────────────────────────────
+   * THE INSTAGRAM-COMPAT SIBLING.
+   *
+   * Publishing to Instagram caches a compatible re-encode BESIDE the original,
+   * at `instagramCompatPath(storagePath)`. No column stores that key, so a
+   * sweep that deleted only `storagePath` would leave it in the bucket with
+   * nothing left able to name it — an orphan billed forever. The audit found
+   * 1,077 live originals with a sibling and 10 already orphaned.
+   * ──────────────────────────────────────────────────────────────────────── */
+  it("deletes the Instagram-compat sibling alongside the original", async () => {
+    mockVideoFindMany.mockResolvedValue([video([post()])]);
+    const r = await runClipRetentionSweep(NOW);
+    expect(mockDelete.mock.calls.map((c) => c[0])).toEqual([
+      "videos/u1/clip.mp4",
+      "videos/u1/clip.compat.mp4",
+    ]);
+    expect(r).toMatchObject({ deleted: 1, failed: 0 });
+  });
+
+  it("names the sibling for an EXTENSIONLESS key (3 of the 10 real orphans)", async () => {
+    const v = video([post()]);
+    v.storagePath = "videos/u1/abcdef";
+    mockVideoFindMany.mockResolvedValue([v]);
+    await runClipRetentionSweep(NOW);
+    expect(mockDelete.mock.calls.map((c) => c[0])).toEqual([
+      "videos/u1/abcdef",
+      "videos/u1/abcdef.compat.mp4",
+    ]);
+  });
+
+  it("names the sibling off the LAST dot when the filename has dots of its own", async () => {
+    const v = video([post()]);
+    v.storagePath = "videos/u1/2026.08.31 final cut.mov";
+    mockVideoFindMany.mockResolvedValue([v]);
+    await runClipRetentionSweep(NOW);
+    expect(mockDelete.mock.calls.map((c) => c[0])).toEqual([
+      "videos/u1/2026.08.31 final cut.mov",
+      "videos/u1/2026.08.31 final cut.compat.mp4",
+    ]);
+    // Pinned against the shared helper so the sweep can never grow its own
+    // second copy of the naming rule.
+    expect(mockDelete.mock.calls[1][0]).toBe(
+      instagramCompatPath("videos/u1/2026.08.31 final cut.mov"),
+    );
+  });
+
+  it("an ABSENT sibling is the normal case: no failure, no noise, original still gone", async () => {
+    // Most videos were never published to Instagram, so most have no sibling.
+    // S3 answers DeleteObject on an absent key with a 204, which is what this
+    // reproduces: it is not an error and must not be logged as one.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockVideoFindMany.mockResolvedValue([video([post()])]);
+
+    const r = await runClipRetentionSweep(NOW);
+
+    expect(r).toMatchObject({ deleted: 1, failed: 0 });
+    expect(mockVideoUpdateMany).toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+    warn.mockRestore();
+    error.mockRestore();
+  });
+
+  it("a 404 on the sibling never aborts the original's deletion or its stamp", async () => {
+    // Belt and braces for a client that surfaces the missing key as a 404
+    // rather than S3's 204: the original is already gone and the row must
+    // still be stamped, or every tick forever re-attempts a done video.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockVideoFindMany.mockResolvedValue([video([post()])]);
+    mockDelete.mockImplementation(async (key: string) => {
+      if (key.endsWith(".compat.mp4")) {
+        throw Object.assign(new Error("NoSuchKey"), {
+          name: "NoSuchKey",
+          $metadata: { httpStatusCode: 404 },
+        });
+      }
+      return undefined;
+    });
+
+    const r = await runClipRetentionSweep(NOW);
+
+    expect(r).toMatchObject({ deleted: 1, failed: 0 });
+    expect(mockVideoUpdateMany).toHaveBeenCalledWith({
+      where: { id: "vid_1", clipsDeletedAt: null },
+      data: { clipsDeletedAt: NOW },
+    });
+    warn.mockRestore();
+  });
+
+  it("dryRun deletes NOTHING — not the original and not the sibling", async () => {
+    mockVideoFindMany.mockResolvedValue([video([post()])]);
+    const r = await runClipRetentionSweep(NOW, { dryRun: true });
+    expect(mockDelete).not.toHaveBeenCalled();
+    expect(mockVideoUpdateMany).not.toHaveBeenCalled();
+    expect(r).toMatchObject({ deleted: 1, bytes: 5000, failed: 0 });
+  });
+
+  it("`bytes` is ORIGINALS ONLY — the sibling is deleted but never counted", async () => {
+    // Documented scope, not an oversight: the sibling's size is in no column,
+    // so counting it would cost a HeadObject per swept video on every tick to
+    // improve a reporting number. `sizeBytes` is 5000 and stays 5000 even
+    // though TWO objects left the bucket.
+    mockVideoFindMany.mockResolvedValue([video([post()])]);
+    const r = await runClipRetentionSweep(NOW);
+    expect(mockDelete).toHaveBeenCalledTimes(2);
+    expect(r.bytes).toBe(5000);
   });
 
   it("a real S3 failure leaves the row UNSTAMPED so the next tick retries", async () => {

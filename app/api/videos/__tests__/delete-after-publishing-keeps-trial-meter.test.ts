@@ -54,6 +54,10 @@ vi.mock("@/lib/prisma", () => ({
 const mockDeleteStorageObject = vi.fn();
 vi.mock("@/lib/storage", () => ({
   deleteStorageObject: (...a: unknown[]) => mockDeleteStorageObject(...a),
+  // The Video's own object now goes through `deleteVideoObject` (the original
+  // PLUS the derived Instagram-compat sibling that no column stores). Routed
+  // to the SAME spy, so every assertion below still sees the original's key.
+  deleteVideoObject: (...a: unknown[]) => mockDeleteStorageObject(...a),
   // The DELETE handler sweeps the whole `covers/<user>/<video>` PREFIX, not
   // one key — an uploaded cover now has an uncropped `.src` original and one
   // rendered object per framing beside it. Empty by default so every case in

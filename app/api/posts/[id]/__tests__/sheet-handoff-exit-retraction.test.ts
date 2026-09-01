@@ -103,6 +103,10 @@ vi.mock("@/lib/review-link/token", () => ({
 vi.mock("@/lib/storage", () => ({
   createSignedDownloadUrl: vi.fn(),
   deleteStorageObject: deleteStorageObjectMock,
+  // The Video's own object now goes through `deleteVideoObject` (the original
+  // PLUS the derived Instagram-compat sibling that no column stores). Routed
+  // to the SAME spy, so every assertion below still sees the original's key.
+  deleteVideoObject: deleteStorageObjectMock,
   getPublicUrl: vi.fn(),
 }));
 vi.mock("@/lib/plan", () => ({

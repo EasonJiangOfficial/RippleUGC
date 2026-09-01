@@ -214,7 +214,17 @@ const RUNBOOK_PATH = fileURLToPath(
 // BACKFILL: NULL ("no crop") is correct for every existing row and is exactly
 // the framing those covers already publish with, so it cannot fail on apply and
 // no live scheduled post changes behaviour.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 135;
+// 135 -> 136 on 2026-09-01: 20260901120000_platform_degraded_banner_dismissal,
+// arriving with the v2/catchup <- main forward-merge (main #1586's branch). It
+// adds ONE column, "User"."platformDegradedBannerDismissed" BOOLEAN NOT NULL
+// DEFAULT false — the per-user dismissal of the advisory "TikTok and YouTube
+// posts may fail" notice, additive and defaulted exactly like the two banner
+// columns beside it, so no existing row changes behaviour.
+//
+// ⚠️ ALSO DELIBERATELY *NOT* IN `EXPECTED_PENDING` — same reason as
+// 20260831120000_video_cover_image above: it came FROM main and ships to
+// production on main's own deploy, not at the V2 cutover.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 136;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [

@@ -31,6 +31,10 @@ vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
 const storage = vi.hoisted(() => ({
   deleteStorageObject: vi.fn(async () => {}),
+  // The Video's own object now goes through `deleteVideoObject` (the original
+  // PLUS the derived Instagram-compat sibling that no column stores). Routed
+  // to the SAME spy, so every assertion below still sees the original's key.
+  deleteVideoObject: vi.fn(async () => {}),
   deleteStorageObjects: vi.fn(async (_keys: string[]) => ({ deleted: 0, errors: [] })),
   listStorageObjects: vi.fn(async (_prefix: string, _max?: number) => [] as { key: string }[]),
 }));
@@ -130,8 +134,11 @@ describe("deleting a video takes every cover object with it", () => {
       coverImagePath: null,
     });
     await del();
-    // Only the source video object.
-    expect(storage.deleteStorageObject).toHaveBeenCalledTimes(1);
-    expect(storage.deleteStorageObject).toHaveBeenCalledWith("videos/u1/clip.mp4");
+    // Only the source video object — and it goes through `deleteVideoObject`,
+    // which also takes the derived Instagram-compat sibling with it. Nothing
+    // else is asked for: no cover key, no prefix sweep.
+    expect(storage.deleteVideoObject).toHaveBeenCalledTimes(1);
+    expect(storage.deleteVideoObject).toHaveBeenCalledWith("videos/u1/clip.mp4");
+    expect(storage.deleteStorageObject).not.toHaveBeenCalled();
   });
 });

@@ -13,7 +13,13 @@
  * Nothing was age- or lifecycle-driven, so posted footage accumulated forever.
  *
  * ── WHAT IS DELETED, AND WHAT IS KEPT ──────────────────────────────────────
- * DELETED: `Video.storagePath` — the object the publish path actually posted.
+ * DELETED: `Video.storagePath` — the object the publish path actually posted —
+ *   AND the Instagram-compat encode cached beside it at
+ *   `instagramCompatPath(storagePath)`. That sibling is derived, never stored
+ *   in a column, so a sweep that deleted only `storagePath` would strand it in
+ *   the bucket with nothing left able to name it. `deleteVideoObject` in
+ *   lib/storage.ts owns both halves; there is exactly one copy of the naming
+ *   rule and this file must not grow a second.
  * KEPT:
  *   • the `Video` ROW (PlatformPost links, duration, filename, analytics);
  *   • `Video.thumbnailPath` — kilobytes, and it is what the planner and the
@@ -51,7 +57,7 @@
  * Worker-only (Railway). Never import this from the Next.js app.
  */
 import { prisma } from "@/lib/prisma";
-import { deleteStorageObject } from "@/lib/storage";
+import { deleteStorageObject, deleteVideoObject } from "@/lib/storage";
 
 /**
  * How long after the LAST target published before the bytes may go.
@@ -105,7 +111,10 @@ export function postBlocksClipDeletion(
     return `handoff=${post.publishHandoff}`;
   }
   // NULL = normal rail (we published it); SHEET_PUBLISHED = a human did.
-  if (post.publishHandoff !== null && post.publishHandoff !== "SHEET_PUBLISHED") {
+  if (
+    post.publishHandoff !== null &&
+    post.publishHandoff !== "SHEET_PUBLISHED"
+  ) {
     return `handoff=${post.publishHandoff}`;
   }
 
@@ -142,7 +151,17 @@ export interface ClipRetentionSweepResult {
   kept: number;
   /** Deletions that threw (the row is NOT stamped; the next tick retries). */
   failed: number;
-  /** Bytes freed (or, in a dry run, that WOULD be freed). */
+  /**
+   * Bytes freed (or, in a dry run, that WOULD be freed) — **ORIGINALS ONLY**.
+   *
+   * This is the sum of `Video.sizeBytes` / `EditRequestAsset.sizeBytes`, the
+   * sizes we already hold in the DB. The Instagram-compat sibling IS deleted
+   * (see the file docblock) but its size is stored nowhere, so counting it
+   * truthfully would cost a `HeadObject` per swept video on every cron tick,
+   * forever, to make a REPORTING number prettier. The deletion is exactly as
+   * complete either way, so the number is scoped instead of approximated: real
+   * bytes reclaimed are this figure or a little more, never less.
+   */
   bytes: number;
   /** `postBlocksClipDeletion` reason -> how many candidates it kept. */
   keptReasons: Record<string, number>;
@@ -235,10 +254,18 @@ export async function runClipRetentionSweep(
     }
 
     try {
+      // `deleteVideoObject`, not `deleteStorageObject`: an Instagram publish
+      // caches a compatible encode beside the original and nothing else ever
+      // names that key. The helper deletes the original STRICTLY (a real
+      // failure throws into the catch below and the row stays un-stamped for
+      // the next tick) and the sibling BEST-EFFORT — most videos never went to
+      // Instagram and so have no sibling, which is the normal case, not a
+      // failure, and never stops the original from going.
+      //
       // S3 `DeleteObject` is a no-op 204 for a key that is already gone, so a
       // second run over an already-deleted object succeeds and deletes nothing
       // twice. The stamp below is what actually stops the re-read.
-      await deleteStorageObject(video.storagePath);
+      await deleteVideoObject(video.storagePath);
     } catch (err) {
       if (!isMissingObject(err)) {
         result.failed += 1;
@@ -378,8 +405,9 @@ export function editRequestBlocksAssetDeletion(
   // Every post carrying the cut must be genuinely published, on either rail,
   // past the same grace. One blocker keeps the whole bundle.
   return (
-    request.posts.map((p) => postBlocksClipDeletion(p, now)).find((r) => r !== null) ??
-    null
+    request.posts
+      .map((p) => postBlocksClipDeletion(p, now))
+      .find((r) => r !== null) ?? null
   );
 }
 
@@ -476,13 +504,20 @@ export async function runEditAssetRetentionSweep(
         continue;
       }
       try {
+        // Plain `deleteStorageObject`, unlike the finished-cut half above: a
+        // raw ingredient clip is never handed to Instagram, so no compat
+        // encode is ever cached beside it and there is no sibling to name.
+        //
         // A DeleteObject on a key that is already gone is a 204, and a 404 from
         // any other shape is treated as success too — a re-run must not fail.
         await deleteStorageObject(asset.storagePath);
       } catch (err) {
         if (!isMissingObject(err)) {
           result.failed += 1;
-          console.error(`[clip-retention] asset ${asset.id} delete failed:`, err);
+          console.error(
+            `[clip-retention] asset ${asset.id} delete failed:`,
+            err,
+          );
           continue;
         }
       }

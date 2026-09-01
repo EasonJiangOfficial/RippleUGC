@@ -3606,7 +3606,11 @@ if (roles.has("housekeeping")) cron.schedule("0 * * * *", () => {
       await heartbeat(
         "clip-retention-sweep",
         failed > 0 ? "error" : "ok",
-        `Deleted ${deleted} object${deleted === 1 ? "" : "s"}, freed ${formatFreedBytes(freed)}` +
+        // `freed` is ORIGINALS ONLY. The Instagram-compat sibling of a finished
+        // cut is deleted with it, but its size lives in no column, so counting
+        // it would cost a HeadObject per swept video every tick. Real bytes
+        // reclaimed are this figure or a little more, never less.
+        `Deleted ${deleted} object${deleted === 1 ? "" : "s"}, freed ${formatFreedBytes(freed)} (originals only)` +
           ` (scanned ${r.scanned + a.scanned}, kept ${r.kept + a.kept}, failed ${failed})`,
         Date.now() - sweepStart,
       );

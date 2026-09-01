@@ -68,7 +68,10 @@ async function main(): Promise<void> {
   console.log(`  kept:       ${assets.kept}`);
   printReasons(assets.keptReasons);
 
-  console.log(`\ntotal freed: ${mib(videos.bytes + assets.bytes)}`);
+  console.log(
+    `\ntotal freed: ${mib(videos.bytes + assets.bytes)} (originals only; the` +
+      ` Instagram-compat siblings are deleted too but their sizes are not stored)`,
+  );
 }
 
 main()
