@@ -65,6 +65,7 @@ import {
   viewOnLabel,
 } from "@/lib/planner/reference-video";
 import { useReferenceTranscript } from "@/components/posts/useReferenceTranscript";
+import { TranscriptStatusLine } from "@/components/posts/TranscriptStatusLine";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import { VideoDetailBody } from "@/components/inspiration/VideoDetailBody";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
@@ -209,6 +210,7 @@ function ReferenceVideoBody({
     transcriptError,
     transcriptStatus,
     budgetExhausted,
+    pollExpired,
     requestTranscript,
   } = useReferenceTranscript({ referenceType, referenceVideoId });
 
@@ -431,15 +433,14 @@ function ReferenceVideoBody({
       }
       transcriptExtra={
         <>
-          {transcriptStatus && (
-            <span
-              className="block text-[10px] text-themed-dim"
-              role="status"
-              aria-live="polite"
-            >
-              {transcriptStatus}
-            </span>
-          )}
+          <TranscriptStatusLine
+            status={transcriptStatus}
+            onResume={
+              pollExpired && !budgetExhausted
+                ? () => void requestTranscript()
+                : null
+            }
+          />
           {transcriptError && (
             <div className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] p-3 text-xs text-[var(--color-danger)]">
               {transcriptError}

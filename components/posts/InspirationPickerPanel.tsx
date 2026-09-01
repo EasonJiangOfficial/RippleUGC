@@ -96,6 +96,7 @@ import { ReferenceFromUrlInput } from "@/components/posts/ReferenceFromUrlInput"
 import { EmbedFrame } from "@/components/posts/ReferenceVideoViewer";
 import { VideoDetailBody } from "@/components/inspiration/VideoDetailBody";
 import { useReferenceTranscript } from "@/components/posts/useReferenceTranscript";
+import { TranscriptStatusLine } from "@/components/posts/TranscriptStatusLine";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import { PLAN_BILLING_HREF } from "@/lib/plan/refusal-action";
 import {
@@ -1508,6 +1509,7 @@ function PickerPreview({ card, attaching, onBack, onAttach }: PickerPreviewProps
     transcriptError,
     transcriptStatus,
     budgetExhausted,
+    pollExpired,
     requestTranscript,
   } = useReferenceTranscript({
     referenceType: card.type,
@@ -1601,15 +1603,15 @@ function PickerPreview({ card, attaching, onBack, onAttach }: PickerPreviewProps
                 </span>
               )}
             </Button>
-            {transcriptStatus && (
-              <span
-                className="text-[10px] text-themed-dim"
-                role="status"
-                aria-live="polite"
-              >
-                {transcriptStatus}
-              </span>
-            )}
+            <TranscriptStatusLine
+              status={transcriptStatus}
+              className="text-[10px] text-themed-dim"
+              onResume={
+                pollExpired && !budgetExhausted
+                  ? () => void requestTranscript()
+                  : null
+              }
+            />
           </div>
 
           {/* Copy IG/TikTok source link */}

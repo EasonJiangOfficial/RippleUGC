@@ -367,6 +367,14 @@ export async function transcribeFromMedia(
     return cacheHit.transcript;
   }
 
+  // Stage timing. Nothing recorded a transcription duration anywhere in this
+  // codebase before 2026-09-01, so "how long does transcription take?" — the
+  // question that sizes the client's poll window — could only be answered by
+  // hand-timing runs. One log line per job makes the real distribution
+  // readable from the worker logs. Cheap: two Date.now() calls per stage.
+  const startedAt = Date.now();
+  let downloadRung = "none";
+
   let videoBuffer: ArrayBuffer | null = null;
 
   // 1) Try the stored mediaUrl directly — only accept real media bytes. Works
@@ -374,6 +382,7 @@ export async function transcribeFromMedia(
   //    Instagram's CDN). Often null/expired, so it's just a fast-path attempt.
   if (video.mediaUrl) {
     videoBuffer = await downloadMediaBytes(video.mediaUrl);
+    if (videoBuffer) downloadRung = "mediaUrl";
   }
 
   // 1b) TikTok ONLY — resolve directly-fetchable bytes via RapidAPI. Sits
@@ -383,6 +392,7 @@ export async function transcribeFromMedia(
   if (!videoBuffer && video.postUrl && isMirrorableTikTokPageUrl(video.postUrl)) {
     const attempt = await downloadTikTokViaRapidApi(video.postUrl);
     videoBuffer = attempt.bytes;
+    if (videoBuffer) downloadRung = "rapidapi";
     downloadQuotaRefusal = attempt.quotaRefusal;
   }
 
@@ -402,7 +412,10 @@ export async function transcribeFromMedia(
   //    succeeded and it still covers local/dev runs on a residential network.
   if (!videoBuffer && video.postUrl) {
     videoBuffer = await downloadViaYtDlp(video.postUrl);
+    if (videoBuffer) downloadRung = "yt-dlp";
   }
+
+  const downloadMs = Date.now() - startedAt;
 
   if (!videoBuffer) {
     // A download-quota refusal is reported as ITSELF rather than as a generic
@@ -428,6 +441,7 @@ export async function transcribeFromMedia(
   // special-cased "permanently failed" handling.
   const reservation = await reserveTranscriptionBudget();
 
+  const asrStartedAt = Date.now();
   let transcript: string;
   let durationSec: number | null;
   try {
@@ -442,6 +456,7 @@ export async function transcribeFromMedia(
     await reservation.release();
     throw err;
   }
+  const asrMs = Date.now() - asrStartedAt;
 
   // Reconcile to Groq's REAL reported duration (F5) — the whole point of the
   // reserve→reconcile lifecycle is metering ACTUAL minutes, not a flat
@@ -467,6 +482,16 @@ export async function transcribeFromMedia(
   // underlying media (any table, any row) is a free hit. Best-effort
   // internally — never throws.
   await saveCachedTranscript(video.postUrl, transcript, referenceType, videoId);
+
+  // The measurement that sizes TRANSCRIBE_POLL_SCHEDULE_MS in
+  // components/posts/useReferenceTranscript.ts. Keep the shape stable — it is
+  // grep-able as `[transcribe] timing`.
+  console.log(
+    `[transcribe] timing videoId=${videoId} rung=${downloadRung} ` +
+      `bytes=${videoBuffer.byteLength} downloadMs=${downloadMs} ` +
+      `asrMs=${asrMs} totalMs=${Date.now() - startedAt} ` +
+      `mediaSec=${durationSec ?? "?"}`,
+  );
 
   return transcript;
 }

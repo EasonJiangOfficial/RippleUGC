@@ -9,14 +9,16 @@
  *   4xx/5xx { error }             → hard failure; stop.
  *
  * This file covers the 202 → 200 happy path: the button must enter the
- * "Transcribing…" state, show the "up to a minute" helper line, re-POST the
- * same endpoint every 5s, and render the transcript once a 200 lands. We
- * drive the 5s poll with vitest fake timers.
+ * "Transcribing…" state, show the honest progress line, re-POST the
+ * same endpoint on the BACKING-OFF cadence in components/posts/
+ * transcript-poll.ts, and render the transcript once a 200 lands. We drive
+ * the poll with vitest fake timers.
  *
  * NB: a fresh fetch mock + a unique videoId per test keeps each case isolated
  * from the module-level transcriptCache (which persists across renders).
  */
 
+import { transcribePollDelayMs } from '@/components/posts/transcript-poll';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import { ReferenceVideoViewer } from '@/components/posts/ReferenceVideoViewer';
@@ -206,15 +208,18 @@ describe('<ReferenceVideoViewer /> — async transcript polling', () => {
       fireEvent.click(btn);
     });
 
-    // Spinner state + the "up to a minute" helper line are visible, and the
+    // Spinner state + the honest progress line are visible, and the
     // endpoint was hit exactly once so far. (The disabled button's accessible
     // name flips to "Transcribing…" while the worker job is in flight.)
     expect(
       screen.getByRole('button', { name: /transcribing…/i }),
     ).toBeDisabled();
+    // No fixed-duration promise: the old copy said "up to a minute" while
+    // the window was two minutes and jobs routinely ran longer.
     expect(screen.getByRole('status')).toHaveTextContent(
-      /this can take up to a minute/i,
+      /transcribing your video/i,
     );
+    expect(screen.getByRole('status')).not.toHaveTextContent(/minute/i);
 
     const transcribeCalls = fetchSpy.mock.calls.filter(
       (c) => c[0] === '/api/transcribe',
@@ -228,9 +233,11 @@ describe('<ReferenceVideoViewer /> — async transcript polling', () => {
     // No transcript yet.
     expect(screen.queryByText('hello')).not.toBeInTheDocument();
 
-    // Advance past the 5s poll interval → second POST fires and returns 200.
+    // Advance past the FIRST backoff step (3s — tighter than the old flat 5s,
+    // which made a ~3s job invisible for five seconds) → second POST fires
+    // and returns 200.
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(transcribePollDelayMs(0));
     });
 
     expect(screen.getByText('hello')).toBeInTheDocument();

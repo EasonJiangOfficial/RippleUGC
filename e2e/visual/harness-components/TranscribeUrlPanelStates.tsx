@@ -38,6 +38,15 @@ const CASES: ReadonlyArray<{
   readonly url: string | null;
   readonly resolve?: StubReply;
   readonly transcribe?: StubReply;
+  /**
+   * Elapsed-time switch for the polling cases: `transcribe` is served until
+   * this many ms after the FIRST /api/transcribe call for the case, then
+   * `transcribeLate` takes over. This is what makes the poll window itself
+   * observable in a browser — a job that finishes past the OLD 120s ceiling
+   * cannot be staged with a single static reply.
+   */
+  readonly transcribeAfterMs?: number;
+  readonly transcribeLate?: StubReply;
 }> = [
   { key: "empty", label: "Empty — nothing pasted yet", url: null },
   {
@@ -49,6 +58,26 @@ const CASES: ReadonlyArray<{
       body: { referenceVideoId: "tv-polling", referenceType: "TREND_VIDEO" },
     },
     transcribe: { status: 202, body: { status: "processing" } },
+  },
+  {
+    key: "slow-delivery",
+    label: "Slow job — delivered LONG after the old 120s ceiling",
+    url: "https://www.tiktok.com/@creatorx/video/7000000000000000009",
+    resolve: {
+      status: 200,
+      body: { referenceVideoId: "tv-slow", referenceType: "TREND_VIDEO" },
+    },
+    transcribe: { status: 202, body: { status: "processing" } },
+    transcribeAfterMs: 150_000,
+    transcribeLate: {
+      status: 200,
+      body: {
+        transcript:
+          "This one took two and a half minutes on the worker. Under the old " +
+          "flat 5s / 24 attempt loop the client had already stopped watching, " +
+          "so the only way to see these words was a full page reload.",
+      },
+    },
   },
   {
     key: "success",
@@ -172,6 +201,8 @@ function installStubFetch() {
   // The transcribe call carries only a row id, so remember which case each
   // resolved id belongs to.
   const byVideoId = new Map<string, (typeof CASES)[number]>();
+  /** When each case was first polled — drives `transcribeAfterMs`. */
+  const firstPollAt = new Map<string, number>();
   window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(
       typeof input === "string" ? input : ((input as Request).url ?? input),
@@ -188,7 +219,16 @@ function installStubFetch() {
       }
     } else if (url === "/api/transcribe") {
       const c = byVideoId.get(String(body.videoId));
-      if (c?.transcribe) reply = c.transcribe;
+      if (c?.transcribe) {
+        const first = firstPollAt.get(c.key) ?? Date.now();
+        firstPollAt.set(c.key, first);
+        reply =
+          c.transcribeAfterMs !== undefined &&
+          c.transcribeLate &&
+          Date.now() - first >= c.transcribeAfterMs
+            ? c.transcribeLate
+            : c.transcribe;
+      }
     }
     return {
       ok: reply.status >= 200 && reply.status < 300,

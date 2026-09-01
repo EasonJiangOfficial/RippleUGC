@@ -1,7 +1,7 @@
 "use client";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Instagram,
@@ -26,6 +26,8 @@ import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
 import { formatCompactCount } from "@/lib/format-views";
 import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
+import { useReferenceTranscript } from "@/components/posts/useReferenceTranscript";
+import { TranscriptStatusLine } from "@/components/posts/TranscriptStatusLine";
 
 
 interface InspirationCardProps {
@@ -70,18 +72,47 @@ export function InspirationCard({
   // add-to-planner slide-out the Trending grid uses (owner 2026-07-02).
   const [plannerItem, setPlannerItem] = useState<TrendingItem | null>(null);
 
-  // Transcript state
-  const [transcript, setTranscript] = useState<string | null>(
-    cachedTranscript ?? null,
-  );
-  const [transcribing, setTranscribing] = useState(false);
-  // True only for the shared daily ASR budget denial (429
-  // code: "asr_budget_exhausted") — NEVER for a genuine transcription
-  // failure. A budget denial is not the video's fault and a re-click can't
-  // help until the daily counter resets, so — same reasoning as
-  // InlineVideoPlayer's isPermanentlyUnsupported — the button must stop
-  // inviting a retry that is guaranteed to fail identically.
-  const [budgetExhausted, setBudgetExhausted] = useState(false);
+  // Transcript state — driven by the SHARED hook, not a private copy.
+  //
+  // ⚠️ This card used to POST /api/transcribe once and treat ANY ok response
+  // as done. A 202 ("worker job queued, poll me") is `res.ok`, so an enqueued
+  // job showed "Transcript retrieved successfully" and then rendered nothing
+  // — the card had no poll loop at all. The shared hook owns the 200/202/429/
+  // 502 contract, the backing-off poll window and the resume affordance, so
+  // there is exactly one implementation of it (components/posts/
+  // transcript-poll.ts).
+  //
+  // `budgetExhausted` keeps its old meaning: true ONLY for the shared daily
+  // ASR budget denial (429 code: "asr_budget_exhausted"), never for a genuine
+  // failure, so the button stops inviting a retry that is guaranteed to fail
+  // identically until the daily counter resets.
+  const {
+    transcript,
+    transcribing,
+    transcriptError,
+    transcriptStatus,
+    budgetExhausted,
+    pollExpired,
+    requestTranscript,
+  } = useReferenceTranscript({
+    referenceType: "PUBLIC_CREATOR_VIDEO",
+    referenceVideoId: id,
+    initialTranscript: cachedTranscript,
+  });
+
+  // Errors keep reaching the user as toasts (this card has no inline error
+  // slot). The wording is unchanged: a budget denial is rendered VERBATIM,
+  // everything else keeps the "Failed to get transcript: …" framing.
+  const reportedErrorRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!transcriptError || reportedErrorRef.current === transcriptError) return;
+    reportedErrorRef.current = transcriptError;
+    toast.error(
+      budgetExhausted
+        ? transcriptError
+        : `Failed to get transcript: ${transcriptError}`,
+    );
+  }, [transcriptError, budgetExhausted, toast]);
   const [copied, setCopied] = useState(false);
   // Separate from the transcript `copied` flag — this is the "copy IG/TikTok
   // source link" affordance so the user doesn't have to open the thumbnail,
@@ -102,49 +133,9 @@ export function InspirationCard({
     }
   };
 
-  const handleGetTranscript = async (e: React.MouseEvent) => {
+  const handleGetTranscript = (e: React.MouseEvent) => {
     e.stopPropagation();
-
-    if (transcript) return; // already have it
-
-    setTranscribing(true);
-
-    try {
-      const res = await fetch("/api/transcribe", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ videoId: id }),
-      });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        // The shared daily ASR budget being spent is NOT a transcription
-        // failure — it's a quota, honest about being retryable tomorrow, and
-        // must never be framed as "Failed to get transcript" (that told a
-        // capacity-limited user their video was broken, prompting a pointless
-        // retry that reports a bug that isn't one). Distinguish on the
-        // route's `code` discriminant, never on message text.
-        if (res.status === 429 && data.code === "asr_budget_exhausted") {
-          setBudgetExhausted(true);
-          toast.error(
-            data.error ?? "Transcription is temporarily at capacity. Please try again later.",
-          );
-          return;
-        }
-        toast.error(
-          `Failed to get transcript: ${data.error ?? "Unknown error"}`,
-        );
-        return;
-      }
-
-      setTranscript(data.transcript);
-      toast.success("Transcript retrieved successfully");
-    } catch {
-      toast.error("Failed to get transcript: Network error");
-    } finally {
-      setTranscribing(false);
-    }
+    void requestTranscript();
   };
 
   const handleCopy = async (e: React.MouseEvent) => {
@@ -511,15 +502,32 @@ export function InspirationCard({
                     </button>
                   )}
 
+                  {/* Window expired — the job is still running on the
+                      worker, so offer to resume watching in place rather than
+                      leaving a dead end that only a page reload clears. Never
+                      offered for a budget denial (guaranteed no-op). */}
+                  {!transcribing && !transcript && (
+                    <TranscriptStatusLine
+                      status={transcriptStatus}
+                      className="block text-[10px] text-themed-dim mt-2"
+                      onResume={
+                        pollExpired && !budgetExhausted
+                          ? () => void requestTranscript()
+                          : null
+                      }
+                    />
+                  )}
+
                   {/* Transcribing progress */}
                   {transcribing && (
                     <div className="mt-3">
                       <div className="w-full h-1.5 bg-[var(--surface-hover)] rounded-full overflow-hidden">
                         <div className="h-full bg-[var(--color-primary)] rounded-full animate-[transcribe-progress_2s_ease-in-out_infinite]" />
                       </div>
-                      <p className="text-[10px] text-themed-dim mt-1.5">
-                        Transcribing audio... This may take a moment.
-                      </p>
+                      <TranscriptStatusLine
+                        status={transcriptStatus}
+                        className="block text-[10px] text-themed-dim mt-1.5"
+                      />
                       <style jsx>{`
                         @keyframes transcribe-progress {
                           0% {
