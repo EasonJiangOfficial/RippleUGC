@@ -93,13 +93,24 @@ function req(body: unknown): NextRequest {
   });
 }
 
+// ⏰ FIXTURE TIME IS RELATIVE, AND MUST STAY THAT WAY.
+// A boosted row needs BOOSTED_MIN_LEAD_MS of lead time (3 hours,
+// lib/scheduling/lead-time.ts). This helper used to hard-code
+// `Date.UTC(2026, 8, 1, ...)`, which was comfortably future when it was
+// written and became TODAY on 2026-09-01 — at which point the lead-time
+// refusal fired FIRST and these tests started asserting
+// `BOOSTED_MIN_LEAD_TIME` where they meant to assert
+// `PREMIUM_REQUIRES_BOOSTED_CAMPAIGN`. The gate never regressed; the fixture
+// rotted. Anchoring to `Date.now()` makes that impossible to repeat.
+const FIXTURE_BASE_MS = Date.now() + 7 * 24 * 3_600_000;
+
 let rowSeq = 0;
 function item(n: number, over: Record<string, unknown> = {}) {
   return {
     ref: `r${n}`,
     videoId: `vid-${n}`,
     description: "",
-    scheduledAt: new Date(Date.UTC(2026, 8, 1, 9 + (n % 12))).toISOString(),
+    scheduledAt: new Date(FIXTURE_BASE_MS + (n % 12) * 3_600_000).toISOString(),
     ...over,
   };
 }
