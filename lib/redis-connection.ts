@@ -15,6 +15,8 @@
  *                                 required `maxRetriesPerRequest: null`.
  */
 
+import { isProductionRedisEnv } from "@/lib/redis-namespace";
+
 interface RedisConnectionOptions {
   host: string;
   port: number;
@@ -63,14 +65,17 @@ export function getWorkerConnection(): RedisConnectionOptions & {
  * consumers. The default is the SAFE one: production is opt-in via a marker
  * only the real platforms set, never a hand-maintained flag.
  *
+ * The environment check itself lives in `lib/redis-namespace.ts` and is
+ * shared with `getKeyPrefix()`, which namespaces every NON-BullMQ key (cron
+ * locks, rate limits, dedup markers, vendor budget counters). One function
+ * decides what environment this is; the two namespaces cannot disagree.
+ *
  * Producers (`lib/queue.ts`, `lib/portfolio/queue.ts`) and consumers
  * (`worker/*`) both call THIS function, so the two sides cannot disagree — a
  * disagreement would be a job that vanishes silently, strictly worse than the
  * loud failure it replaced.
  */
 export function getQueuePrefix(): string {
-  const isProduction =
-    process.env.VERCEL_ENV === "production" ||
-    process.env.RAILWAY_ENVIRONMENT_NAME === "production";
+  const isProduction = isProductionRedisEnv();
   return isProduction ? "bull" : "bull-dev";
 }

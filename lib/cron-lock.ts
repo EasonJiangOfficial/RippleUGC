@@ -34,6 +34,7 @@
  */
 import IORedis from "ioredis";
 import { randomUUID } from "crypto";
+import { getKeyPrefix } from "@/lib/redis-namespace";
 
 /**
  * Stable prefix identifying THIS worker process — handy in logs/diagnostics.
@@ -108,6 +109,10 @@ function getLockClient(): IORedis {
       // hanging the cron tick indefinitely.
       maxRetriesPerRequest: 2,
       lazyConnect: true,
+      // Namespaced per environment (lib/redis-namespace.ts): a laptop must
+      // never read or write PRODUCTION's keys. Production keeps `""` — the key
+      // names it has today — so nothing live is renamed or orphaned.
+      keyPrefix: getKeyPrefix(),
     });
     // Swallow connection-level errors — ioredis emits 'error' on every blip
     // and an unhandled 'error' event would crash the process.

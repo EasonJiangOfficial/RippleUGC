@@ -5,6 +5,7 @@
  * cannot execute other commands.
  */
 import IORedis from "ioredis";
+import { getKeyPrefix, postEventsChannel } from "@/lib/redis-namespace";
 
 let pubClient: IORedis | null = null;
 
@@ -33,6 +34,10 @@ export function getPublisher(): IORedis {
       ...parseRedisOpts(),
       maxRetriesPerRequest: null,
       lazyConnect: true,
+      // Namespaced per environment (lib/redis-namespace.ts): a laptop must
+      // never read or write PRODUCTION's keys. Production keeps `""` — the key
+      // names it has today — so nothing live is renamed or orphaned.
+      keyPrefix: getKeyPrefix(),
     });
     // Attach a listener so 'error' events don't crash the process (Node's
     // default for an unhandled 'error' event is to throw). This client is
@@ -74,6 +79,7 @@ export function createSubscriber(): IORedis {
     ...parseRedisOpts(),
     maxRetriesPerRequest: null,
     lazyConnect: true,
+    keyPrefix: getKeyPrefix(),
   });
   // See getPublisher() above for the full rationale — silent, not a
   // log-the-first-one compromise. Each call here creates a fresh,
@@ -100,7 +106,7 @@ export function publishPostEvent(
 ): void {
   try {
     const pub = getPublisher();
-    pub.publish(`post-events:${postId}`, JSON.stringify(data)).catch((err) => {
+    pub.publish(postEventsChannel(postId), JSON.stringify(data)).catch((err) => {
       console.error("[redis-pubsub] Publish failed:", err);
     });
   } catch (err) {

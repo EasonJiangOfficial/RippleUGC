@@ -14,6 +14,7 @@ import "dotenv/config";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import IORedis from "ioredis";
 import { withCronLock, closeCronLock, getRetryDeadline, setRetryDeadline } from "@/lib/cron-lock";
+import { getKeyPrefix } from "@/lib/redis-namespace";
 
 /** Probe Redis once so we can skip cleanly when it is not available. */
 async function redisReachable(): Promise<boolean> {
@@ -63,6 +64,11 @@ beforeAll(async () => {
     tls: parsed.protocol === "rediss:" ? {} : undefined,
     maxRetriesPerRequest: 2,
     lazyConnect: true,
+    // The lock client namespaces its keys per environment
+    // (lib/redis-namespace.ts). The inspector reads and writes the SAME keys
+    // by their bare names below, so it MUST carry the same prefix — reader and
+    // writer disagreeing is exactly the bug the namespace exists to prevent.
+    keyPrefix: getKeyPrefix(),
   });
   await inspector.connect();
 });

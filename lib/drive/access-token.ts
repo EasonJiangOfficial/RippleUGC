@@ -19,6 +19,7 @@ import { randomUUID } from "crypto";
 import IORedis from "ioredis";
 import { prisma } from "@/lib/prisma";
 import { encrypt, decrypt } from "@/lib/encrypt";
+import { getKeyPrefix } from "@/lib/redis-namespace";
 import {
   missingOAuthEnvVars,
   OAUTH_CONFIG_FAULT_ERRORS,
@@ -49,7 +50,11 @@ function getRedis(): IORedis | null {
   if (redis) return redis;
   try {
     const url = process.env.REDIS_URL ?? "redis://localhost:6379";
-    redis = new IORedis(url, { maxRetriesPerRequest: 2, lazyConnect: true });
+    redis = new IORedis(url, {
+      maxRetriesPerRequest: 2,
+      lazyConnect: true,
+      keyPrefix: getKeyPrefix(),
+    });
     // Swallow connection-level errors — an unhandled 'error' would crash the
     // process; callers fail open on a rejected command instead.
     redis.on("error", (err: Error) => {

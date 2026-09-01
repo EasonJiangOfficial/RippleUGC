@@ -7,6 +7,7 @@
  * the worker is down for an extended period.
  */
 import IORedis from "ioredis";
+import { getKeyPrefix } from "@/lib/redis-namespace";
 
 const HEARTBEAT_KEY = "worker:heartbeats";
 const HEARTBEAT_TTL_SECONDS = 48 * 60 * 60; // 48 hours
@@ -212,6 +213,10 @@ function getRedis(): IORedis {
       tls: parsed.protocol === "rediss:" ? {} : undefined,
       maxRetriesPerRequest: 3,
       lazyConnect: true,
+      // Namespaced per environment (lib/redis-namespace.ts): a laptop must
+      // never read or write PRODUCTION's keys. Production keeps `""` — the key
+      // names it has today — so nothing live is renamed or orphaned.
+      keyPrefix: getKeyPrefix(),
     });
   }
   return redisClient;
