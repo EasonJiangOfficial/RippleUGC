@@ -180,7 +180,7 @@ const RUNBOOK_PATH = fileURLToPath(
 // that job and the roadmap's three steps stay live predicates; this column is
 // read in ONE place (GET /api/editor/onboarding), after the build, and decides
 // only whether the page and its nav row are shown.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 130;
+const EXPECTED_TOTAL_MIGRATION_DIRS = 131;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
@@ -227,6 +227,7 @@ const EXPECTED_PENDING = [
   "20260828120000_creator_roadmap_display_stamps",
   "20260829120000_editor_onboarding_dismissed",
   "20260831120000_drive_watch_folder_post_window",
+  "20260831130000_video_clips_deleted_at",
 ];
 
 function migrationDirs(): string[] {

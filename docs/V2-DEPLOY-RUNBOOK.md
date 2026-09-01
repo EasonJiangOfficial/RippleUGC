@@ -383,7 +383,7 @@ those objects and will fail with "already exists". This MUST be resolved (idempo
 or a squash/baseline) before this branch is deployed. Pinned by
 `prisma/__tests__/migration-apply-order.adversarial.test.ts`.
 
-`prisma/migrations/` on this branch has **130** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **131** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
@@ -438,6 +438,17 @@ exists today, which is why there is no backfill. It is NOT a completion flag —
 Discord / PayPal / tax steps stay live predicates. The column is read in exactly one place,
 `GET /api/editor/onboarding`, AFTER the roadmap is built, so it cannot reach the claim gate
 or the payout gate.
+
+⚠️ **2026-08-31 — a twenty-first directory (130 → 131):
+`20260831130000_video_clips_deleted_at`. This one IS pending.** Clip retention (owner:
+*"video clips should not stay in S3 forever after posting ... delete them after the video has
+already been posted"*). ONE statement: `ALTER TABLE "Video" ADD COLUMN "clipsDeletedAt"
+TIMESTAMP(3)`.
+
+⛳ **NO PRE-FLIGHT QUERY.** Nullable, no default, no index, no constraint and no FK, so it
+cannot reject a pre-existing row. NULL means "the object is still in S3", which is the honest
+value for every existing row and is also what makes `worker/clip-retention-sweep.ts` start
+from a clean slate rather than believing a decade of history was already swept.
 
 ⚠️ **2026-08-31 — a twentieth directory (129 → 130):
 `20260831120000_drive_watch_folder_post_window`. This one IS pending.** The daily posting
@@ -557,7 +568,7 @@ Production is unaffected (it applied main's copies first and will simply skip th
 Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 `migration_name`s recorded `applied`) and diffing against those directory names:
 
-**43 are pending**, in apply order (this is also filesystem/lexical order, which is what
+**44 are pending**, in apply order (this is also filesystem/lexical order, which is what
 `prisma migrate deploy` uses — Prisma does NOT reorder by dependency):
 
 ```
@@ -604,6 +615,7 @@ Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 20260828120000_creator_roadmap_display_stamps
 20260829120000_editor_onboarding_dismissed
 20260831120000_drive_watch_folder_post_window
+20260831130000_video_clips_deleted_at
 ```
 
 `20260820120000_user_editors_may_work_outside` is additive only: ONE NOT NULL

@@ -1782,6 +1782,19 @@ model Video {
   driveFileId   String? // Google Drive file ID — prevents duplicate imports
   createdAt     DateTime @default(now())
 
+  /// When the clip-retention sweep deleted this video's BYTES from S3.
+  ///
+  /// Owner ruling, 2026-08-31: *"video clips should not stay in S3 forever
+  /// after posting. That's dumb. Delete them after the video has already been
+  /// posted"*. `worker/clip-retention-sweep.ts` is the only writer.
+  ///
+  /// The ROW survives (captions, duration, the PlatformPost links and the
+  /// thumbnail all still read it) — only `storagePath`'s object is gone, so
+  /// `/api/videos/[id]/stream` will 404 from here on. Non-null is also the
+  /// sweep's idempotency marker: a second tick never re-deletes, and a support
+  /// question ("where did my file go?") has a dated answer.
+  clipsDeletedAt DateTime?
+
   user              User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   scheduledPosts    ScheduledPost[] @relation("ScheduledPostVideo")
   /// Rows where THIS video is the editor's delivered cut (ScheduledPost.editedVideoId).

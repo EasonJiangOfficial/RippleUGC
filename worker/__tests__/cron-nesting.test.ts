@@ -187,6 +187,11 @@ describe("worker — no cron is registered inside another cron's callback (#76)"
     // canonical copy (the one that also files an ops alert on an early stop)
     // stays. No warmup cron is involved in this delta: all three warmup crons
     // were already gone at 50 -> 47 above.
-    expect(sites.length).toBe(50);
+    //
+    // 50 -> 51 (2026-08-31, clip retention). "clip-retention-sweep" ("0 * * * *",
+    // role `housekeeping`) deletes a posted video's S3 object once EVERY post
+    // using it is genuinely published past the grace period, on BOTH rails.
+    // Owner: *"video clips should not stay in S3 forever after posting"*.
+    expect(sites.length).toBe(51);
   });
 });

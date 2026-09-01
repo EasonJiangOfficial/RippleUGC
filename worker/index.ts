@@ -3521,6 +3521,32 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
 });
 
 
+// ─── Clip retention sweep — runs hourly ────────────────────────────────────
+// Owner ruling 2026-08-31: posted footage must not sit in S3 forever. This
+// tick deletes `Video.storagePath`'s object once EVERY post using it is
+// genuinely published and past the grace period, on BOTH rails (normal =
+// publishHandoff NULL, boosted = SHEET_PUBLISHED). SHEET_WRITTEN is refused by
+// name — the partner has not posted yet and is about to download that file.
+//
+// ⚠️ DESTRUCTIVE and fleet-wide single-flight: two worker processes running
+// this at once would double-delete and double-stamp. The cron lock is the only
+// thing preventing that; worker/__tests__/clip-retention-cron.source.test.ts
+// pins both the lock and the call site.
+if (roles.has("housekeeping")) cron.schedule("0 * * * *", () => {
+  // 30 min TTL — up to 200 S3 DeleteObject round trips per tick.
+  void safeWithCronLock("clip-retention-sweep", 30 * 60 * 1000, async () => {
+    try {
+      const { runClipRetentionSweep } = await import("@/worker/clip-retention-sweep");
+      const r = await runClipRetentionSweep();
+      console.log(
+        `[cron] clip-retention-sweep: ${r.scanned} scanned, ${r.deleted} deleted, ${r.kept} kept, ${r.failed} failed`,
+      );
+    } catch (err) {
+      console.error("[cron] Clip retention sweep error:", err);
+    }
+  });
+});
+
 // ─── Creator trend alerts — runs daily at 05:30 UTC ─────────────────────────
 // Evaluates the 9-type creator trend catalog (lib/alerts/creator-trends) for
 // every BRAND-role org (brands AND communities) and upserts CreatorTrendAlert

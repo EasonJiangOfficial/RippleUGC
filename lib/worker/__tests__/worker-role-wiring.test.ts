@@ -169,7 +169,7 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     if (/cron\.schedule\(/.test(l)) cronLineIdxs.push(idx);
   });
 
-  it("registers exactly 44 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
+  it("registers exactly 51 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
     // 41 -> 42: escrow epic U7 added the "escrow-reconcile" daily cron
     // (worker/index.ts, "0 3 * * *", gated on roles.has("housekeeping")).
     // 42 -> 43: U7 round 2 scope addition added the "escrow-deposit-release"
@@ -271,7 +271,13 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // a "retry sibling". It never was one. Both copies took the same lock, so
     // the sweep did not double-run; the cost was a redundant registration and
     // a lock contention every ten minutes. The canonical copy remains.
-    expect(cronLineIdxs.length).toBe(50);
+    //
+    // 50 -> 51 (2026-08-31, clip retention). "clip-retention-sweep"
+    // ("0 * * * *", role `housekeeping`) deletes a posted video's S3 object
+    // once EVERY post using it is genuinely published past the grace period,
+    // on both the normal (publishHandoff NULL) and boosted (SHEET_PUBLISHED)
+    // rails. Owner: *"video clips should not stay in S3 forever after posting"*.
+    expect(cronLineIdxs.length).toBe(51);
   });
 
   it("does not register the retired Outstand reconcile cron", () => {
