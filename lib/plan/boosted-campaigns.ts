@@ -227,11 +227,28 @@ export const BOOSTED_CAMPAIGN_MARGIN_CENTS =
 /**
  * Boosted campaigns INCLUDED in each tier's subscription price.
  *
- * Owner, 2026-08-08: PRO includes 1, MAX includes 3. Those are not rounding —
- * they are $25 and $75 a month of partner cost that the plan price carries
- * whether or not the customer ever uses them, and they are subtracted BEFORE
- * the credit allotment in the margin arithmetic (lib/credits/plans.ts). Moving
- * either one by one campaign moves that tier's floor by ~17 points on PRO.
+ * ⛳ OWNER, 2026-08-31, VERBATIM: *"For Pro Yeah limited to three boosted
+ * campaigns. Once they meet the three, then obviously make them upgrade to
+ * max, which is unlimited boosted campaigns."* PRO moved 1 → 3 and MAX moved
+ * 3 → `Infinity` on that ruling. It superseded the 2026-08-08 split (PRO 1,
+ * MAX 3).
+ *
+ * ⚠️ THIS IS REAL MONEY, NOT A MARKETING NUMBER.
+ * `BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH` is $25/month PAID TO THE PARTNER per
+ * campaign, whether or not the customer uses the slot, and it is subtracted
+ * BEFORE the credit allotment in the margin arithmetic (lib/credits/plans.ts):
+ *   · PRO's floor moves from $25 to $75/month of partner cost per subscriber.
+ *   · MAX's is UNBOUNDED per subscriber. Nothing in this repo caps it — see
+ *     `boostedCampaignEntitlement`. That is the owner's stated deal, recorded
+ *     here rather than quietly bounded by a number they did not ask for.
+ *
+ * ⛳ AND PAST THE INCLUSION THERE IS NO LONGER ANYTHING TO SELL. The owner's
+ * "make them upgrade to max" is a REFUSAL, not an upsell to a paid extra:
+ * `quoteCampaignBoost` returns `upgradeRequired` and `boostCampaign` refuses
+ * with `PLAN_BOOST_CAP` instead of charging. The recurring
+ * `BOOSTED_CAMPAIGN` price still exists and is still charged MONTHLY for rows
+ * that are already beyond an inclusion — it just cannot be entered into any
+ * more.
  *
  * A `Record<PlanTier, …>` so a new tier is a compile error rather than an
  * unbudgeted zero — or, worse, an unbudgeted `undefined` that arithmetic turns
@@ -262,14 +279,62 @@ export const INCLUDED_BOOSTED_CAMPAIGNS: Readonly<Record<PlanTier, number>> =
   Object.freeze({
     FREE: 0,
     LITE: 0,
-    PRO: 1,
-    MAX: 3,
+    PRO: 3,
+    MAX: Infinity,
     ADMIN: Infinity,
   });
 
-/** How many boosted campaigns this plan's price already covers (PRO 1, MAX 3). */
+/** How many boosted campaigns this plan's price already covers (PRO 3, MAX unlimited). */
 export function includedBoostedCampaigns(plan: PrismaPlan): number {
   return INCLUDED_BOOSTED_CAMPAIGNS[planTierFromDb(plan)];
+}
+
+/**
+ * ⛳⛳ THE THREE FUNCTIONS THAT KEEP `Infinity` HONEST. Use them; never print or
+ * `JSON.stringify` an allowance raw.
+ *
+ * MAX became unlimited on 2026-08-31, so this number now crosses the wire on a
+ * PAYING tier — before that only ADMIN was `Infinity` and the hazard was
+ * mostly theoretical. `JSON.stringify(Infinity)` is `null`, and a client doing
+ * `?? 0` on the far side then shows a MAX subscriber ZERO included campaigns,
+ * which is exactly backwards. `${Infinity}` in a template literal prints the
+ * word "Infinity", and "3 of Infinity" is not a sentence anyone should read.
+ *
+ * So: {@link includedCountForWire} at every `NextResponse.json` boundary,
+ * {@link isUnlimitedIncluded} for the branch, {@link formatIncludedCount} for
+ * the label. `null` IS the wire spelling of unlimited — it is never "unknown"
+ * and never zero.
+ */
+export function isUnlimitedIncluded(count: number | null): boolean {
+  return count === null || !Number.isFinite(count);
+}
+
+/** `Infinity` → `null` (unlimited). Every other number passes through. */
+export function includedCountForWire(count: number): number | null {
+  return Number.isFinite(count) ? count : null;
+}
+
+/** How an allowance READS. Never "Infinity", never "null", never "0 of null". */
+export function formatIncludedCount(count: number | null): string {
+  return isUnlimitedIncluded(count) ? "Unlimited" : String(count);
+}
+
+/**
+ * ⛳ THE ONE SENTENCE A CREATOR AT THEIR CAP READS — server refusal and client
+ * label, from one function so they cannot drift.
+ *
+ * It NAMES THE WAY OUT, because the owner's ruling is an upgrade and not a
+ * price: *"Once they meet the three, then obviously make them upgrade to max,
+ * which is unlimited boosted campaigns"* (2026-08-31). ⛔ Never add a credit
+ * figure or a top-up prompt to it — there is nothing beyond the inclusion to
+ * buy any more.
+ */
+export function planBoostCapMessage(includedCount: number): string {
+  const deals = includedCount === 1 ? "boosted UGC Deal" : "boosted UGC Deals";
+  return (
+    `Your plan includes ${includedCount} ${deals} and you are using all of them. ` +
+    "Upgrade to Max for unlimited boosted UGC Deals."
+  );
 }
 
 /**
@@ -277,12 +342,18 @@ export function includedBoostedCampaigns(plan: PrismaPlan): number {
  * to 1 boosted for trial") ═══════════════════════════════════════════════════
  *
  * A trial-funded account resolves `effectivePlan` to MAX (lib/plan-entitlement.ts),
- * so without this it inherits MAX's FULL inclusion of 3 boosted campaigns —
- * real partner cost, not a marketing number: `BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH`
- * (below) is $25/month PER campaign, so one trial signup could cost up to
- * $75/month against a trial the owner otherwise budgets at $17.50 of editor
- * pay (5 edits × `EDITOR_PAY_RATE_CENTS_V3`, lib/trial-gate.ts). That is the
- * leak this constant closes.
+ * so without this it inherits MAX's FULL inclusion — real partner cost, not a
+ * marketing number: `BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH` (below) is
+ * $25/month PER campaign, against a trial the owner otherwise budgets at
+ * $17.50 of editor pay (5 edits × `EDITOR_PAY_RATE_CENTS_V3`,
+ * lib/trial-gate.ts). That is the leak this constant closes.
+ *
+ * ⛔⛔ AND IT MATTERS FAR MORE SINCE 2026-08-31, WHEN MAX BECAME UNLIMITED.
+ * The inclusion this cap clamps is no longer 3 (a $75/month leak) — it is
+ * `Infinity` (an UNBOUNDED one). `Math.min(Infinity, 1)` is 1, so the clamp
+ * still holds exactly as written; what changed is the size of the hole it is
+ * the only thing standing in front of. ⛔ Never let a trial read
+ * `includedBoostedCampaigns` without this clamp.
  *
  * ⚠️ 1, NOT 0. One boosted campaign is what makes "auto-warmup" REACHABLE AT
  * ALL: `isExternalHandoffPlan` (the premium rail) also requires the post's
@@ -684,11 +755,28 @@ export interface BoostedCampaignQuote {
   readonly remainingIncluded: number;
   /** Does THIS boost fall inside the inclusion? */
   readonly withinInclusion: boolean;
-  /** Credits this boost costs NOW. 0 inside the inclusion, else
-   *  {@link BOOSTED_CAMPAIGN_CREDITS_PER_MONTH}. */
+  /**
+   * ⛳ THE ANSWER IS "UPGRADE", NOT "PAY" (owner, 2026-08-31: *"Once they meet
+   * the three, then obviously make them upgrade to max"*).
+   *
+   * True when this plan may boost, but every included slot is taken. Only PRO
+   * can reach it: MAX includes `Infinity`. `boostCampaign` REFUSES on it
+   * (`PLAN_BOOST_CAP`, or `TRIAL_BOOST_CAP` for a trial-funded account) — it
+   * is never a price, never a top-up prompt, and never a paid extra.
+   */
+  readonly upgradeRequired: boolean;
+  /**
+   * Credits turning this boost on costs NOW.
+   *
+   * ⚠️ ALWAYS 0 SINCE 2026-08-31, and that is not an oversight: a boost you are
+   * allowed to make is inside your inclusion, and one outside it is refused
+   * rather than sold. The field stays because the wire and the panel read it —
+   * and because {@link BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} is still charged
+   * MONTHLY by the driver for rows already beyond an inclusion
+   * (`splitBoostedCampaignRoster`), which is a different question from this one.
+   */
   readonly chargeCredits: number;
-  /** Credits it will cost EVERY period after this one, if left on. Same number
-   *  — a boost is a recurring charge, and the quote says so out loud. */
+  /** Credits it will cost EVERY period after this one, if left on. Same number. */
   readonly recurringCredits: number;
 }
 
@@ -703,15 +791,16 @@ export function quoteCampaignBoost(
   const entitledCount = boostedCampaignEntitlement(plan, purchasedAddOns, creditMetered);
   const remainingIncluded = Math.max(0, entitledCount - activeCountExcludingThis);
   const withinInclusion = eligible && remainingIncluded > 0;
-  const chargeCredits = !eligible || withinInclusion
-    ? 0
-    : BOOSTED_CAMPAIGN_CREDITS_PER_MONTH;
+  // Eligible, but out of slots. The owner's answer to that is Max, not a bill.
+  const upgradeRequired = eligible && !withinInclusion;
+  const chargeCredits = 0;
   return {
     eligible,
     activeCount: activeCountExcludingThis,
     entitledCount,
     remainingIncluded,
     withinInclusion,
+    upgradeRequired,
     chargeCredits,
     recurringCredits: chargeCredits,
   };
