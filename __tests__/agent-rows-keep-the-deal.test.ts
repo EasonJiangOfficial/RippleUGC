@@ -185,6 +185,21 @@ const prismaMock: Record<string, never> | Record<string, unknown> = {
   // The creation gate: this creator HAS a linked account on a live campaign, so
   // the route proceeds to the thing this file is actually about.
   connectedAccount: { count: vi.fn(async () => 1) },
+  // ⛳ ADDED 2026-08-31 with the route's lapsed-trial refusal, which reads the
+  // user row on EVERY batch (it used to be read only when a row was marked
+  // premium or sent to the editors). A PAID creator: `stripeSubscriptionId`
+  // short-circuits `needsTrialDecision` before the clock is consulted, so this
+  // file keeps testing deal resolution and not the trial.
+  user: {
+    findUnique: vi.fn(async () => ({
+      id: OWNER,
+      plan: "PRO",
+      trialEndsAt: null,
+      trialDecisionMade: false,
+      stripeSubscriptionId: "sub_test",
+      scheduledPosts: [],
+    })),
+  },
   trendVideo: { findMany: vi.fn(async () => []) },
   publicCreatorVideo: { findMany: vi.fn(async () => []) },
   video: { findMany: vi.fn(async () => []) },

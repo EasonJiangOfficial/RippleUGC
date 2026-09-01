@@ -303,30 +303,43 @@ describe("POST /api/posts/batch-plan — no trial post cap", () => {
     expect(store.rows).toHaveLength(50);
   });
 
-  it("a LAPSED trial collapses to the FREE day cap, not to unlimited", async () => {
-    // ⚠️ PRE-EXISTING BEHAVIOUR, PINNED HERE FOR THE FIRST TIME — it is NOT a
-    // consequence of deleting the post cap. `remainingTrialPosts` answered
-    // `Infinity` whenever `isTrialFunded` was false, and a LAPSED trial is
-    // exactly that, so the 403 this file used to assert never fired for an
-    // expired creator either: the day cap was always the only ceiling on this
-    // route. What stops the account is `effectivePlan` resolving it to FREE,
-    // whose `postsPerDay` is 3.
+  it("⛳ a LAPSED trial is REFUSED 403 — the gap this file filed is closed", async () => {
+    // ⬅️ INVERTED 2026-08-31, NOT DELETED. It read "a LAPSED trial collapses to
+    // the FREE day cap, not to unlimited" and asserted THREE rows landed, with
+    // a note filing the hole rather than widening the pass that found it:
     //
-    // ⚠️ AND IT IS A REAL GAP, FILED RATHER THAN WIDENED HERE: this route never
-    // calls `canCreatePost`, so the decision wall `needsTrialDecision` puts in
-    // front of every other create path is absent, and a lapsed trial can plan
-    // 3 rows a day on a tier V2 says no longer exists. Closing it is a change
-    // to the route's gate ordering, not to the trial rule, so it is reported
-    // rather than smuggled into this pass.
+    //   *"AND IT IS A REAL GAP, FILED RATHER THAN WIDENED HERE: this route
+    //   never calls `canCreatePost`, so the decision wall `needsTrialDecision`
+    //   puts in front of every other create path is absent, and a lapsed trial
+    //   can plan 3 rows a day on a tier V2 says no longer exists."*
+    //
+    // The gap is real and now closed. A batch row is minted WITH its `videoId`
+    // attached, so it never crosses `PATCH /api/posts/[id]`'s
+    // `videoId && !post.videoId` branch — the one place the design puts
+    // `canCreatePost` for a row that has become able to publish (see the
+    // VIDEOLESS case directly below, which relies on exactly that branch). The
+    // creator could therefore write targets onto a planned row and publish on
+    // the free API rail with no trial check anywhere in between.
+    //
+    // ⚠️ WHAT IS *NOT* INVERTED, AND MUST NOT BE: the original observation that
+    // the OLD 403 never fired here. `remainingTrialPosts` answered `Infinity`
+    // whenever `isTrialFunded` was false — which a lapsed trial is — so nothing
+    // is being "restored". This refusal is new, and it is the trial CLOCK
+    // (`needsTrialDecision` → `isTrialOver`), never a post count.
     store.trialPostsPublished = 0;
     store.user = {
       ...TRIALING_USER,
       trialEndsAt: new Date(Date.now() - 24 * 3600_000),
     };
 
-    await route.POST(planReq({ items: fiftyVideoedItems() }));
+    const res = await route.POST(planReq({ items: fiftyVideoedItems() }));
 
-    expect(store.rows).toHaveLength(3);
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { upgradeRequired?: boolean }).upgradeRequired).toBe(
+      true,
+    );
+    // The WHOLE batch, and before the first insert — not a three-row prefix.
+    expect(store.rows).toHaveLength(0);
   });
 
   it("still plans VIDEOLESS shells — they have never metered on any path", async () => {

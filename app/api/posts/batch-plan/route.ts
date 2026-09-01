@@ -59,9 +59,16 @@
  *     403-at-zero / truncate-at-1-to-5 ceiling built on `remainingTrialPosts`,
  *     for the hours the trial ended at "seven days or five videos". Posting on
  *     the API rail is free on every plan, so a trialing creator's fiftieth
- *     batch row costs Ripple nothing. A LAPSED trial is still refused, by
- *     `canCreatePost`'s `needsTrialDecision` on the single-post path and by
- *     the plan wall — on the clock, not on a count.
+ *     batch row costs Ripple nothing.
+ *
+ *   A LAPSED TRIAL → 403, NOTHING CREATED, on the clock and never on a count.
+ *     ⚠️ THIS ROUTE IS WHERE THE REFUSAL LIVES, NOT SOMEWHERE ELSE. Until
+ *     2026-08-31 this docblock claimed the lapsed cohort was already caught
+ *     "by `canCreatePost` on the single-post path", and it was not: `PATCH
+ *     /api/posts/[id]` calls `canCreatePost` only on the draft→real transition
+ *     (`videoId && !post.videoId`), and a batch row is minted WITH its video
+ *     attached, so it skips that door for the rest of its life. See the guard
+ *     itself for the full trace of what a planned row can still become.
  *
  *   EDITOR ASSIGNMENT NOT ALLOWED / NOT AFFORDABLE → 403 / 402, NOTHING CREATED.
  *     Added 2026-08 for the owner's third leg (*"assigning vids for auto
@@ -137,8 +144,10 @@ import {
   EFFECTIVE_PLAN_SELECT,
   effectivePlan,
   remainingPostsToday,
+  trialEndedReason,
   type EffectivePlanUser,
 } from "@/lib/plan";
+import { needsTrialDecision } from "@/lib/trial-gate";
 import { resolvePremiumRailGate } from "@/lib/plan/premium-rail-gate";
 import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 import { resolveCreatorEditRequestGate } from "@/lib/editor/creator-requests";
@@ -1223,25 +1232,83 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // column's doc comment in schema.prisma.
     const batchGroupId = editCount > 1 ? createId() : null;
 
+    // ⛳ THE LAPSED TRIAL — READ ONCE, FOR EVERY BATCH, NOT ONLY A PAID ONE.
+    //
+    // The load used to sit behind `if (premiumCount > 0 || editCount > 0)`,
+    // because the effective plan was needed only by the two paid marks. It is
+    // now unconditional: the trial refusal below applies to a PLAIN batch too,
+    // and the plan is the only place the answer lives.
+    const planUser = await prisma.user.findUnique({
+      where: { id: userId! },
+      select: EFFECTIVE_PLAN_SELECT,
+    });
+    if (!planUser) {
+      return NextResponse.json({ error: "User not found" }, { status: 404 });
+    }
+
+    // ═══ ⛳ A LAPSED TRIAL MAY NOT PLAN. FILED 2026-08-31, CLOSED HERE. ══════
+    //
+    // This route had NEVER consulted the trial gate — not since it was written.
+    // The 403-at-zero ceiling it used to carry was built on `remainingTrialPosts`,
+    // which answered `Infinity` whenever `isTrialFunded` was false, i.e. for
+    // exactly the lapsed cohort; so the old refusal never fired for an expired
+    // creator either, and deleting it with the rest of the post-count rule
+    // removed nothing that worked.
+    //
+    // ─── WHY A PLANNED ROW IS NOT HARMLESS ──────────────────────────────────
+    // Planning is not publishing, and a batch-planned row cannot publish itself:
+    // it lands `SCHEDULED`, targetless and unenqueued, and `__tests__/design/
+    // batch-plan-not-auto-publishable.test.ts` pins the three properties that
+    // keep `recoverDriveTargetlessShells` from ever claiming it. But the creator
+    // can still promote it BY HAND, and that promotion is UNGATED for a row that
+    // already carries a video:
+    //
+    //   · `POST /api/posts` calls `canCreatePost` — refused. ✅
+    //   · `POST /api/posts/draft` mints a VIDEOLESS shell; attaching a video to
+    //     it later is a `PATCH /api/posts/[id]` on the `videoId && !post.videoId`
+    //     branch, which calls `canCreatePost` — refused. ✅
+    //   · a BATCH row arrives WITH its `videoId` already attached, so that
+    //     branch never fires. Writing targets onto it later takes the
+    //     `promotesToPublishable` seam, which charges credits and enqueues the
+    //     publish and asks NOTHING about the trial. ❌
+    //
+    // So "plan the rows now, decide on a plan later" was in fact "publish on the
+    // free API rail forever", and the day cap it fell back to was FREE's three
+    // a day. The gate belongs at the moment a row gains a video — which is the
+    // reason `PATCH` puts it there — and this route is the only creation path
+    // that reaches that moment without asking.
+    //
+    // ─── ⛔ WHY NOT `canCreatePost` ITSELF ──────────────────────────────────
+    // `needsTrialDecision` is the SAME predicate `canCreatePost` calls, from the
+    // single authority in lib/trial-gate.ts, so no second trial rule is spelled
+    // here. What is deliberately NOT reused is `canCreatePost`'s BOOLEAN, which
+    // folds the trial rule together with the DAY CAP. This route must not refuse
+    // on the day cap:
+    //   · the cap is applied PER ITEM by `allocateDayCap` below — seventeen land
+    //     and three are deferred, which is the whole design (see the header), and
+    //   · a VIDEOLESS shell does not consume the cap at all, so a blanket 403
+    //     would refuse a batch of shells from a creator merely at today's quota
+    //     — the second, stricter cap the day-cap block explicitly refuses to
+    //     invent.
+    //
+    // THE WHOLE BATCH, not per item: a lapsed trial is a property of the
+    // ACCOUNT, so not one item in the request could ever be allowed to land.
+    // Refused BEFORE any row is written, like the premium and editor refusals.
+    if (needsTrialDecision(planUser)) {
+      return NextResponse.json(
+        { error: trialEndedReason(), upgradeRequired: true },
+        { status: 403 },
+      );
+    }
+
     // Resolved ONCE for both paid marks. It MUST be the EFFECTIVE plan: a
     // lapsed trial still stores MAX while `effectivePlan` collapses it to FREE.
-    let plan: Plan | null = null;
+    const plan: Plan = effectivePlan(planUser as EffectivePlanUser);
     // Is this ACCOUNT credit-metered? Resolved alongside `plan` from the SAME
     // row, because a TRIALING creator resolves to MAX and is nonetheless
     // outside the credit system (owner, 2026-08-13) — see
     // `isCreditMeteredUser`, lib/credits/plans.ts.
-    let creditMetered = false;
-    if (premiumCount > 0 || editCount > 0) {
-      const planUser = await prisma.user.findUnique({
-        where: { id: userId! },
-        select: EFFECTIVE_PLAN_SELECT,
-      });
-      if (!planUser) {
-        return NextResponse.json({ error: "User not found" }, { status: 404 });
-      }
-      plan = effectivePlan(planUser as EffectivePlanUser);
-      creditMetered = isCreditMeteredUser({ ...planUser, plan });
-    }
+    const creditMetered = isCreditMeteredUser({ ...planUser, plan });
 
     if (premiumCount > 0) {
       // ⛳ THE SHARED PREDICATE, IN ITS REAL ORDER (2026-08-15).

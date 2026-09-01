@@ -52,6 +52,12 @@ const store = vi.hoisted(() => ({
   missOnce: new Set<string>(),
   remaining: null as number | null,
   /**
+   * The creator's `trialEndsAt`. `null` (the default) is "no trial marker at
+   * all", which is what every case outside the lapsed-trial block below wants —
+   * see the `user` double.
+   */
+  trialEndsAt: null as Date | null,
+  /**
    * The creator's campaign rows, filtered by the REAL admission where clause
    * below — so this suite exercises `plannableCampaignWhere` rather than
    * asserting against a stub that always says yes.
@@ -207,27 +213,37 @@ const prismaDouble = vi.hoisted(() => {
       ),
     },
     /**
-     * ⛳ THE TRIAL CEILING READS THE USER ROW, SO THE FIXTURE MUST HAVE ONE.
+     * ⛳ THE TRIAL REFUSAL READS THE USER ROW, SO THE FIXTURE MUST HAVE ONE.
      *
-     * The gate's second ceiling (`remainingTrialPosts`, lib/plan.ts) is kept
-     * REAL here — only `remainingPostsToday` is mocked above — and it opens
-     * with `prisma.user.findUnique({ select: EFFECTIVE_PLAN_SELECT })`. With no
+     * The route's lapsed-trial guard is kept REAL here — only
+     * `remainingPostsToday` is mocked above — and it opens with
+     * `prisma.user.findUnique({ select: EFFECTIVE_PLAN_SELECT })`. With no
      * `user` delegate at all that threw, and every case in this file came back
      * 500 rather than exercising the day cap it exists to pin.
      *
-     * ⚠️ NO `trialEndsAt`, ON PURPOSE. `isTrialFunded` (lib/trial-gate.ts) is
-     * false without it, so `remainingTrialPosts` answers `Infinity`, the trial
-     * ceiling maps to `null`, and the binding cap is the day cap alone — which
-     * is exactly what this file's cases were written against. Give this row a
-     * `trialEndsAt` and every case here silently starts measuring the trial's
-     * five instead.
+     * ⚠️ REWRITTEN 2026-08-31. This block used to describe `remainingTrialPosts`
+     * and a POST-COUNT ceiling ("give this row a `trialEndsAt` and every case
+     * here silently starts measuring the trial's five"). That function and that
+     * ceiling are both deleted — the trial ends on the clock and on nothing else
+     * (lib/trial-gate.ts, `isTrialOver`). What reads this row now is
+     * `needsTrialDecision`.
+     *
+     * ⚠️ `trialEndsAt` STILL DEFAULTS TO `null`, AND STILL ON PURPOSE — but for
+     * a different reason: with no trial marker `needsTrialDecision` returns
+     * false immediately, so every case outside the lapsed-trial block below
+     * meets the day cap alone, exactly as written. Cases that DO want the trial
+     * set `store.trialEndsAt`; `stripeSubscriptionId` is cleared with it,
+     * because a real subscription short-circuits the predicate before the clock
+     * is ever consulted.
      */
     user: {
       findUnique: vi.fn(async () => ({
         id: "u1",
-        plan: "PRO",
-        stripeSubscriptionId: "sub_test",
-        trialEndsAt: null,
+        plan: store.trialEndsAt ? "MAX" : "PRO",
+        stripeSubscriptionId: store.trialEndsAt ? null : "sub_test",
+        trialEndsAt: store.trialEndsAt,
+        trialDecisionMade: false,
+        scheduledPosts: [],
       })),
     },
     /**
@@ -356,6 +372,9 @@ const prismaDouble = vi.hoisted(() => {
 vi.mock("@/lib/prisma", () => ({ prisma: prismaDouble }));
 
 const { POST } = await import("@/app/api/posts/batch-plan/route");
+// The REAL sentence (the `@/lib/plan` mock above spreads `importOriginal`), so
+// the lapsed-trial case below cannot drift from the copy the route sends.
+const { trialEndedReason } = await import("@/lib/plan");
 
 function body(count: number, over: Record<string, unknown> = {}) {
   return {
@@ -390,6 +409,7 @@ beforeEach(() => {
   store.failOnRef = null;
   store.missOnce.clear();
   store.remaining = null;
+  store.trialEndsAt = null;
   store.campaigns = [...DEFAULT_CAMPAIGNS];
   vi.clearAllMocks();
 });
@@ -512,6 +532,103 @@ describe("the batch is refused AS ONE THING", () => {
  * lib/campaigns/creator-scope.ts. These tests fail the moment the two drift
  * again in EITHER direction.
  */
+/**
+ * ═══ ⛳ THE LAPSED TRIAL — CLOSED 2026-08-31, HAVING NEVER BEEN GATED ═══════
+ *
+ * This route has never consulted the trial gate. It once carried a ceiling
+ * built on `remainingTrialPosts`, but that function answered `Infinity`
+ * whenever `isTrialFunded` was false — i.e. for exactly the lapsed cohort — so
+ * the 403 it was supposed to raise could not fire for an expired creator, and
+ * deleting it with the rest of the post-count rule removed nothing that worked.
+ *
+ * ⚠️ THE REASON A REFUSAL IS OWED AT ALL, because "planning is not publishing"
+ * is a real argument and it does not hold here. A batch row cannot publish
+ * ITSELF (`__tests__/design/batch-plan-not-auto-publishable.test.ts` pins
+ * that), but the creator can promote it by hand, and that promotion is ungated
+ * for a row that ALREADY carries a video: `PATCH /api/posts/[id]` calls
+ * `canCreatePost` only on the draft→real transition (`videoId && !post.videoId`),
+ * and a batch row is minted with its `videoId` attached, so it never crosses
+ * that branch. Writing targets onto it takes the `promotesToPublishable` seam,
+ * which charges credits and enqueues the publish and asks nothing about the
+ * trial. Every OTHER create path meets `canCreatePost` at the moment a row
+ * gains a video; this was the one that did not.
+ *
+ * ⚠️ AND WHY IT IS NOT `canCreatePost` ITSELF — the property the last two cases
+ * here exist to hold. `canCreatePost` folds the trial rule together with the
+ * DAY CAP, and this route must refuse on the first and never on the second.
+ */
+describe("a lapsed trial may not plan", () => {
+  /** Seven days past. The clock is the whole of `isTrialOver` now. */
+  const LAPSED = new Date(Date.now() - 8 * 24 * 3_600_000);
+  /** Mid-window. */
+  const LIVE = new Date(Date.now() + 3 * 24 * 3_600_000);
+
+  it("⛳ refuses the WHOLE batch 403 and creates NOTHING", async () => {
+    store.trialEndsAt = LAPSED;
+    // Uncapped day allowance, so nothing but the trial can be saying no.
+    store.remaining = null;
+    const res = await post(body(10));
+    expect(res.status).toBe(403);
+    const json = (await res.json()) as {
+      error: string;
+      upgradeRequired?: boolean;
+    };
+    // `upgradeRequired` is what the client turns into the decide-a-plan CTA;
+    // a bare 403 reads as a permissions bug to the creator.
+    expect(json.upgradeRequired).toBe(true);
+    // The SENTENCE comes from `trialEndedReason` — not typed here, so the copy
+    // and the day count can only ever move together.
+    expect(json.error).toBe(trialEndedReason());
+    // Refused BEFORE the first insert, like the premium and editor refusals.
+    expect(store.posts).toHaveLength(0);
+    expect(store.claims).toHaveLength(0);
+  });
+
+  it("GUARDS THE GUARD: a LIVE trial still plans its whole batch", async () => {
+    // Without this, a broken predicate that refused every trial account —
+    // or every account with a `trialEndsAt` at all — would pass the case
+    // above and lock out the cohort the trial exists for. `trial@ripple.local`
+    // is this row.
+    store.trialEndsAt = LIVE;
+    const res = await post(body(10));
+    expect(res.status).toBe(200);
+    expect(store.posts).toHaveLength(10);
+  });
+
+  it("⛳ refuses a VIDEOLESS batch too — this is not a day cap in disguise", async () => {
+    // The distinction that forbids reusing `canCreatePost`'s boolean here. A
+    // videoless planner shell has never metered against `postsPerDay` on ANY
+    // create path (see "a videoless batch never asks the day cap" above), so a
+    // gate that refused these would be the second, stricter cap this route
+    // refuses to invent. A LAPSED TRIAL is a different fact — it is about the
+    // ACCOUNT, not about today — so it refuses these too.
+    store.trialEndsAt = LAPSED;
+    const items = Array.from({ length: 5 }, (_, i) => ({
+      ref: `plain-${i}`,
+      scheduledAt: "2026-09-01T09:00:00.000Z",
+    }));
+    const res = await post({ batchRunId: "run-1", items });
+    expect(res.status).toBe(403);
+    expect(store.posts).toHaveLength(0);
+  });
+
+  it("GUARDS THE GUARD: a creator merely AT today's cap is not 403'd", async () => {
+    // The other half of the same property, from the other side: no trial, no
+    // room left today. `canCreatePost` would answer `allowed: false` for this
+    // account, and if the route had reused that boolean these fifty shells
+    // would be refused. They must land.
+    store.trialEndsAt = null;
+    store.remaining = 0;
+    const items = Array.from({ length: 5 }, (_, i) => ({
+      ref: `plain-${i}`,
+      scheduledAt: "2026-09-01T09:00:00.000Z",
+    }));
+    const res = await post({ batchRunId: "run-1", items });
+    expect(res.status).toBe(200);
+    expect(store.posts).toHaveLength(5);
+  });
+});
+
 describe("the door admits exactly what the picker offers", () => {
   /**
    * Every row the picker's query drops. Mirrors the `where` +
