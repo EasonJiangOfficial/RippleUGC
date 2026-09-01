@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   COMMUNITY_FUNDING_ENDED_BODY,
   COMMUNITY_FUNDING_ENDED_HEADLINE,
+  EXISTING_SUBSCRIBER_CREDIT_NOTE,
   FREE_PLAN_RETIRED_HEADLINE,
   TRIAL_ENDED_HEADLINE,
   communityFundingEndingBody,
@@ -90,6 +91,8 @@ export default function PricingDecidePage() {
   const [interval, setInterval] = useState<Interval>("yearly");
   const [action, setAction] = useState<Action>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Where a refusal says to go next, when it says so (see `choosePaid`). */
+  const [errorHref, setErrorHref] = useState<string | null>(null);
 
   const confirming = searchParams.get("status") === "success";
 
@@ -177,6 +180,17 @@ export default function PricingDecidePage() {
   const [walled, setWalled] = useState(true);
 
   /**
+   * Does this visitor already hold a LIVE Stripe subscription?
+   *
+   * ⚠️ IT ONLY DRIVES COPY. The server decides what actually happens
+   * (lib/stripe/live-plan-change.ts); this just makes sure a subscriber is
+   * told where their money goes BEFORE they click, instead of finding out
+   * from a card statement that never gets smaller. `false` until the payload
+   * lands, so an unknown visitor is never shown a claim about their billing.
+   */
+  const [subscribed, setSubscribed] = useState(false);
+
+  /**
    * ═══ THE TYPEFORM GATE — OWNER RULING ═══════════════════════════════════
    *
    * *"this decide screen should now lead with the type form. The only
@@ -247,6 +261,7 @@ export default function PricingDecidePage() {
         // Set only for a Creator Catalyst member whose comped access has
         // ended (lib/plan-expiry.ts). Absent on every other payload.
         setWalled(data.needsDecision !== false);
+        setSubscribed(data.hasLiveSubscription === true);
         // A cohort member BEFORE the cutoff. Set on the same field the banner
         // reads, so the two surfaces can never disagree about who is warned.
         if (typeof data.communityFundingEndsAt === "string") {
@@ -282,6 +297,7 @@ export default function PricingDecidePage() {
   const choosePaid = useCallback(
     async (tier: SoldTier) => {
       setError(null);
+      setErrorHref(null);
       setAction(tier);
       try {
         const res = await fetch(`/api/pricing/decision/${tier}`, {
@@ -294,18 +310,28 @@ export default function PricingDecidePage() {
           window.location.href = data.url;
           return;
         }
-        if (data?.error === "Already subscribed") {
-          router.replace("/dashboard");
-          return;
-        }
+        // ⛔ NO SILENT BOUNCE. This used to `router.replace("/dashboard")` on
+        // `error === "Already subscribed"`, and that is how the real blocker
+        // stayed invisible: the three decision routes answered EVERY live
+        // subscriber with that 409, so the whole still-subscribed merge-day
+        // cohort clicked a plan, was thrown back to the dashboard with no
+        // message, and stayed on the plan they wanted to leave. The routes no
+        // longer refuse them (they change the plan in place), and a failure
+        // now has to SAY something — a paywall that navigates away on error
+        // is a paywall nobody can report a bug against.
         setError(data?.error || "Could not start checkout. Please try again.");
+        // `nextHref` rides along on the one refusal that has somewhere to go:
+        // a shortened commitment (yearly → monthly), which belongs to the
+        // Stripe portal because only it shows the new price and start date.
+        setErrorHref(typeof data?.nextHref === "string" ? data.nextHref : null);
         setAction(null);
       } catch {
         setError("Could not start checkout. Please try again.");
+        setErrorHref(null);
         setAction(null);
       }
     },
-    [interval, router],
+    [interval],
   );
 
   if (confirming) {
@@ -407,7 +433,20 @@ export default function PricingDecidePage() {
       {error && (
         <div className="mt-6 flex max-w-[620px] items-start gap-2 rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_14%,transparent)] p-2.5 text-[13px] leading-[1.45] text-[var(--color-danger)]">
           <AlertCircle size={15} className="mt-[1px] shrink-0" />
-          <p>{error}</p>
+          <p>
+            {error}
+            {errorHref ? (
+              <>
+                {" "}
+                <Link
+                  href={errorHref}
+                  className="underline underline-offset-2"
+                >
+                  Go to billing
+                </Link>
+              </>
+            ) : null}
+          </p>
         </div>
       )}
 
@@ -625,6 +664,19 @@ export default function PricingDecidePage() {
           );
         })}
       </div>
+
+      {/* ── WHAT A STEP DOWN DOES TO MONEY ALREADY PAID ───────────────
+          Under the cards, not inside a per-button confirm step. Two reasons:
+          this is the one screen the merge-day cohort has to get through, and
+          an extra click on it is friction on a paywall; and the sentence is
+          something to read BEFORE choosing, not an obstacle placed after the
+          choice is made. Only a live subscriber sees it — it is a claim about
+          THEIR billing and would be false to anyone else. */}
+      {subscribed && (
+        <p className="mt-4 max-w-[720px] text-[13px] leading-[1.6] text-[var(--text-muted)]">
+          {EXISTING_SUBSCRIBER_CREDIT_NOTE}
+        </p>
+      )}
 
       {/* ── Full comparison ─────────────────────────────────────────── */}
       <div className="mt-10 overflow-hidden rounded-xl border border-[var(--glass-border)] bg-[var(--surface)]">

@@ -79,7 +79,13 @@ describe("every subscription write records the amount alongside the price id", (
   // disk, so a rename fails loudly rather than vacuously passing.
   const WRITERS = [
     "app/api/stripe/webhook/route.ts",
-    "app/api/stripe/checkout/route.ts",
+    // ⚠️ MOVED 2026-08-31, NOT DELETED. The in-place subscription update used
+    // to be inline in app/api/stripe/checkout/route.ts; it is now shared with
+    // the three /api/pricing/decision routes, because those refused a live
+    // subscriber outright and /pricing/decide bounced them to the dashboard.
+    // The route entry is replaced by the module it now calls — dropping it
+    // without this line would have made the guard vacuous for that write.
+    "lib/stripe/live-plan-change.ts",
     "lib/plan.ts",
     "app/api/admin/route.ts",
     "app/api/pricing/decision/free/route.ts",

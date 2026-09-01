@@ -31,6 +31,22 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export { TRIAL_FREE_POSTS };
 
 /**
+ * ═══ THE DAY BOUND, FOR EVERY SURFACE THAT SHOWS IT ═══════════════════════
+ *
+ * Owner, 2026-08-31, overriding his own 2026-08-15 ruling: *"When I said there
+ * was no clock, I didn't think about the system enough back then. Override
+ * that and implement the seven-day trial thing again"*, and on the sidebar
+ * widget: *"it should show the bar counting down seven days as well"*.
+ *
+ * ⚠️ THE TOTAL IS DERIVED FROM `TRIAL_DURATION_MS`, NEVER TYPED. That constant
+ * is what actually stamps `trialEndsAt` (lib/stripe.ts, lib/auth.ts,
+ * lib/plan/creator-trial-grant.ts). A literal 7 here would keep rendering 7
+ * after somebody changed the trial to 14, which is the exact class of bug
+ * this whole module exists to prevent.
+ */
+export const TRIAL_TOTAL_DAYS = Math.round(TRIAL_DURATION_MS / DAY_MS);
+
+/**
  * ═══ WHERE A TRIAL CREATOR GOES TO UPGRADE ════════════════════════════════
  *
  * Owner, 2026-08-31, verbatim: *"For the trial period allow them to top up if
@@ -58,11 +74,21 @@ export const TRIAL_UPGRADE_HREF = "/pricing/decide";
 export const TRIAL_SHORT_LABEL = `${TRIAL_FREE_POSTS} free posts`;
 
 /**
- * The one honest sentence. It states the ONLY bound there is, and says out loud
- * that there is no other — a creator who reads "5 free videos" will otherwise
- * assume a clock, because every other free trial they have ever used had one.
+ * The one honest sentence. It names BOTH bounds and which one wins.
+ *
+ * ⚠️ REWRITTEN 2026-08-31. It read *"Your trial ends after 5 posted videos.
+ * There is no time limit."* — written on 2026-08-15, when the owner had just
+ * deleted the clock. He put the clock back on 2026-08-31 (*"Override that and
+ * implement the seven-day trial thing again"*) and `isTrialOver`
+ * (lib/trial-gate.ts) has enforced BOTH bounds ever since, so the second
+ * half of that sentence became a promise the code was already breaking — on
+ * the landing page and on /pricing, the two surfaces a creator reads BEFORE
+ * they sign up.
+ *
+ * Both numbers are interpolated, never typed: this module exists because five
+ * surfaces each hand-typed the trial's size and three of them were wrong.
  */
-export const TRIAL_LIMIT_SENTENCE = `Your trial ends after ${TRIAL_FREE_POSTS} posted videos. There is no time limit.`;
+export const TRIAL_LIMIT_SENTENCE = `Your trial ends at whichever comes first: ${TRIAL_FREE_POSTS} published videos, or ${TRIAL_TOTAL_DAYS} days.`;
 
 /** What the trial includes, for a pricing bullet. */
 export const TRIAL_INCLUDES_SENTENCE = `${TRIAL_FREE_POSTS} free posts with full Max access, no card required.`;
@@ -94,22 +120,6 @@ export const FREE_PLAN_RETIRED_HEADLINE = "Ripple no longer has a free plan";
 export function trialPostsRemaining(used: number): number {
   return Math.max(0, TRIAL_FREE_POSTS - used);
 }
-
-/**
- * ═══ THE DAY BOUND, FOR EVERY SURFACE THAT SHOWS IT ═══════════════════════
- *
- * Owner, 2026-08-31, overriding his own 2026-08-15 ruling: *"When I said there
- * was no clock, I didn't think about the system enough back then. Override
- * that and implement the seven-day trial thing again"*, and on the sidebar
- * widget: *"it should show the bar counting down seven days as well"*.
- *
- * ⚠️ THE TOTAL IS DERIVED FROM `TRIAL_DURATION_MS`, NEVER TYPED. That constant
- * is what actually stamps `trialEndsAt` (lib/stripe.ts, lib/auth.ts,
- * lib/plan/creator-trial-grant.ts). A literal 7 here would keep rendering 7
- * after somebody changed the trial to 14, which is the exact class of bug
- * this whole module exists to prevent.
- */
-export const TRIAL_TOTAL_DAYS = Math.round(TRIAL_DURATION_MS / DAY_MS);
 
 /**
  * Whole days left in the trial, rounded UP so the last partial day still reads
@@ -275,3 +285,21 @@ export function communityFundingDaysLeft(
   const ms = endsAt.getTime() - now.getTime();
   return Math.max(0, Math.ceil(ms / 86_400_000));
 }
+
+/**
+ * ═══ WHAT A LIVE SUBSCRIBER'S MONEY DOES WHEN THEY STEP DOWN ══════════════
+ *
+ * Added 2026-08-31, with the fix that lets a live subscriber pick a plan on
+ * /pricing/decide at all (lib/stripe/live-plan-change.ts). That change moves
+ * them onto the new price IN PLACE with `proration_behavior:
+ * "create_prorations"`, and Stripe does not refund a negative proration — it
+ * lands on the customer's credit balance and eats their next invoices.
+ *
+ * The owner accepted that outcome (*"On the downgrade credit thing, yeah
+ * that's fine"*), which makes it a thing the buyer must be TOLD rather than
+ * left to discover on a card statement that never gets smaller.
+ *
+ * ⛔ IT NEVER SAYS "REFUND". There is no refund path and there must not be one.
+ */
+export const EXISTING_SUBSCRIBER_CREDIT_NOTE =
+  "You are already subscribed. Moving to a smaller plan takes effect straight away, and the unused part of what you already paid becomes credit against your next invoices. It is not refunded to your card.";

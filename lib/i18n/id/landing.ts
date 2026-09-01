@@ -635,7 +635,7 @@ export const landing = {
     "Posting otomatis lewat API gratis di semua paket: kredit hanya untuk posting yang dikerjakan tim dan untuk editing. Tim Ripple memanaskan akun kamu dan memposting untuk kamu.",
 
   "trial.limitSentence":
-    "Trial kamu berakhir setelah {posts} video diposting. Tidak ada batas waktu.",
+    "Trial kamu berakhir pada yang lebih dulu tercapai: {posts} video yang diterbitkan, atau {days} hari.",
   "trial.shortLabel": "{posts} postingan gratis",
   "trial.includesSentence":
     "{posts} postingan gratis dengan akses penuh Max, tanpa kartu.",

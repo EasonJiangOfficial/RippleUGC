@@ -1581,6 +1581,24 @@ export async function getPlanStatus(userId: string) {
     trialUser,
     trialDecisionMade: user.trialDecisionMade,
     needsDecision,
+    /**
+     * Does this account hold a REAL (`sub_…`) Stripe subscription right now?
+     *
+     * Added 2026-08-31 for /pricing/decide, which has to tell a live
+     * subscriber that stepping down produces a CREDIT and not a refund
+     * (EXISTING_SUBSCRIBER_CREDIT_NOTE, app/trial-copy.ts) before they click.
+     * Nothing on this payload answered that: `isPro`/`plan` are the EFFECTIVE
+     * tier and are true for a comped or trialing account too.
+     *
+     * ⚠️ PRESENTATION ONLY. The server re-reads the subscription from Stripe
+     * on every change (lib/stripe/live-plan-change.ts); this never grants or
+     * refuses anything.
+     *
+     * ⚠️ `isRealStripeSubscriptionId`, not truthiness — `admin-override` and
+     * `dual-account-max` are sentinels, not subscriptions, and telling one of
+     * those accounts about a proration credit would be false.
+     */
+    hasLiveSubscription: isRealStripeSubscriptionId(user.stripeSubscriptionId),
     // TRUE only for a Creator Catalyst member whose comped access has ended.
     // /pricing/decide reads it to pick the honest headline. Deleted with
     // COMMUNITY_FUNDED_BRAND_ID (lib/plan-expiry.ts).

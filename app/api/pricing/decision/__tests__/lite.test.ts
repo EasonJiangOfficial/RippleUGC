@@ -25,16 +25,38 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
+// ── The IN-PLACE plan change a LIVE subscriber now gets (2026-08-31) ───────
+// This route used to answer a live subscriber with `409 "Already subscribed"`
+// and /pricing/decide turned that into a silent `router.replace("/dashboard")`.
+// It now runs the SAME `applyLivePlanChange` /api/stripe/checkout runs
+// (lib/stripe/live-plan-change.ts), so these are the collaborators that path
+// needs. The module itself is NOT mocked — the point of the test below is that
+// the real update call is made, with the real proration/cancel_at arguments.
+const mockSubRetrieve = vi.fn();
+const mockSubUpdate = vi.fn();
+vi.mock("@/lib/stripe-billed-amount", () => ({
+  subscriptionBilledAmount: () => ({ amountCents: 4900, interval: "month" }),
+}));
+vi.mock("@/lib/credits/activation", () => ({
+  grantCreditsOnPlanActivation: vi.fn(async () => {}),
+}));
+vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn(async () => {}) }));
+
 const mockCheckoutCreate = vi.fn();
 vi.mock("@/lib/stripe", () => ({
   stripe: {
     checkout: {
       sessions: { create: (...a: unknown[]) => mockCheckoutCreate(...a) },
     },
+    subscriptions: {
+      retrieve: (...a: unknown[]) => mockSubRetrieve(...a),
+      update: (...a: unknown[]) => mockSubUpdate(...a),
+    },
   },
   PLANS: {
     LITE: { monthlyPriceId: "price_lite_month", yearlyPriceId: "price_lite_year" },
   },
+  planForPriceId: (id: string) => (id === "price_lite_month" ? "LITE" : null),
 }));
 
 const mockGetOrCreateCustomer = vi.fn();
@@ -82,6 +104,8 @@ const eligible = {
 describe("POST /api/pricing/decision/lite", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockSubRetrieve.mockResolvedValue(null);
+    mockSubUpdate.mockResolvedValue(null);
     process.env.NEXTAUTH_URL = "https://app.test";
     mockRequireSession.mockResolvedValue({ userId: "u1", error: null });
     mockUserUpdate.mockResolvedValue({});
@@ -102,16 +126,138 @@ describe("POST /api/pricing/decision/lite", () => {
     );
   });
 
-  it("refuses (409) a user who already holds a real Stripe subscription — no second subscription", async () => {
+  /**
+   * ⚠️ THIS TEST ASSERTED A 409 UNTIL 2026-08-31, AND THAT 409 WAS THE BUG.
+   *
+   * A live subscriber is exactly who /pricing/decide sends here on merge day —
+   * the 38 still-subscribed users, and the 24 Creator Catalyst members on live
+   * MAX subscriptions. Refusing them meant the page bounced every one of them
+   * back to the dashboard, silently, still on the plan they were trying to
+   * leave. They are now moved IN PLACE instead, and the refusal keeps only the
+   * job it was actually doing: never a SECOND subscription.
+   */
+  it("moves a live PRO subscriber onto Lite IN PLACE — no second subscription", async () => {
     mockUserFindUnique.mockResolvedValue({
       ...eligible,
       plan: "PRO",
       stripeSubscriptionId: "sub_live_pro",
+      stripePriceId: "price_pro_month",
+      stripePriceInterval: "month",
+    });
+    mockSubRetrieve.mockResolvedValue({
+      id: "sub_live_pro",
+      status: "active",
+      items: {
+        data: [
+          {
+            id: "si_1",
+            price: { id: "price_pro_month", recurring: { interval: "month" } },
+          },
+        ],
+      },
+      cancel_at: null,
+    });
+    mockSubUpdate.mockResolvedValue({
+      id: "sub_live_pro",
+      items: { data: [{ price: { id: "price_lite_month" } }] },
+      cancel_at: null,
     });
 
     const res = await POST(makeReq({ interval: "monthly" }));
 
-    expect(res.status).toBe(409);
+    expect(res.status).toBe(200);
+    expect((await res.json()).url).toBe("https://app.test/dashboard?upgraded=true");
+    // ⛔ The one thing the old 409 was genuinely protecting.
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+    expect(mockSubUpdate).toHaveBeenCalledTimes(1);
+    const [subId, params] = mockSubUpdate.mock.calls[0];
+    expect(subId).toBe("sub_live_pro");
+    expect(params.items).toEqual([{ id: "si_1", price: "price_lite_month" }]);
+    expect(params.proration_behavior).toBe("create_prorations");
+    expect(params.cancel_at_period_end).toBe(false);
+    expect(params.cancel_at).toBeNull();
+  });
+
+  /**
+   * ═══ THE MERGE-DAY COHORT, EXACTLY AS THEY ARRIVE ════════════════════════
+   * A Creator Catalyst member on a LIVE MAX subscription that
+   * scripts/creator-catalyst-winddown.mts has already stamped with an explicit
+   * `cancel_at` of 2026-09-15, choosing the cheapest plan on /pricing/decide.
+   * Three properties have to survive that one click or it costs them money:
+   * the proration, the period-end flag, AND the independent `cancel_at`
+   * timestamp — clearing the flag does not clear the timestamp.
+   */
+  it("a live MAX subscriber with a scheduled cancellation steps down to Lite, prorated, with BOTH cancel fields cleared", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      ...eligible,
+      plan: "MAX",
+      stripeCustomerId: "cus_catalyst",
+      stripeSubscriptionId: "sub_catalyst",
+      stripePriceId: "price_max_month",
+      stripePriceInterval: "month",
+    });
+    mockSubRetrieve.mockResolvedValue({
+      id: "sub_catalyst",
+      status: "active",
+      items: {
+        data: [
+          {
+            id: "si_max",
+            price: { id: "price_max_month", recurring: { interval: "month" } },
+          },
+        ],
+      },
+      // 2026-09-15T00:00:00Z — the wind-down's explicit timestamp.
+      cancel_at: 1_789_430_400,
+      cancel_at_period_end: false,
+    });
+    mockSubUpdate.mockResolvedValue({
+      id: "sub_catalyst",
+      items: { data: [{ price: { id: "price_lite_month" } }] },
+      cancel_at: null,
+    });
+
+    const res = await POST(makeReq({ interval: "monthly" }));
+
+    expect(res.status).toBe(200);
+    // ⛔ NOT a second subscription. That would double-bill the overlap and be
+    // invisible to every cleanup path (one `stripeSubscriptionId` per row).
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+    const params = mockSubUpdate.mock.calls[0][1];
+    expect(params.proration_behavior).toBe("create_prorations");
+    expect(params.cancel_at_period_end).toBe(false);
+    expect(params.cancel_at).toBeNull();
+    // And the DB stops walling them: the response's null cancel_at is written
+    // back, so `needsExpiredPlanDecision` no longer fires on the 15th.
+    const written = mockUserUpdate.mock.calls[0][0].data;
+    expect(written.plan).toBe("LITE");
+    expect(written.planExpiresAt).toBeNull();
+    expect(written.trialDecisionMade).toBe(true);
+  });
+
+  /**
+   * ⛔ A FAILURE MUST SAY SOMETHING. The decide page used to navigate away on
+   * the 409 this path replaced, which is how the whole blocker stayed
+   * invisible. The route now answers with a message the page can render.
+   */
+  it("tells the user when the in-place change fails, instead of falling through to a second subscription", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      ...eligible,
+      plan: "MAX",
+      stripeSubscriptionId: "sub_live_max",
+      stripePriceId: "price_max_month",
+      stripePriceInterval: "month",
+    });
+    // A transient Stripe error — NOT `resource_missing`, so it must not be
+    // mistaken for a deleted subscription and turned into a new checkout.
+    mockSubRetrieve.mockRejectedValue(
+      Object.assign(new Error("stripe is down"), { code: "api_error" }),
+    );
+
+    const res = await POST(makeReq({ interval: "monthly" }));
+
+    expect(res.status).toBe(502);
+    expect((await res.json()).error).toBeTruthy();
     expect(mockCheckoutCreate).not.toHaveBeenCalled();
   });
 

@@ -38,30 +38,38 @@ const COPY_SURFACES = [
   "lib/notifications.ts",
 ];
 
-// ⚠️⚠️ KNOWN STALE, AND DELIBERATELY NOT CHANGED HERE (2026-08-31) ⚠️⚠️
+// ⚠️ REWRITTEN 2026-08-31 — THE COPY MOVED, SO THE ASSERTIONS MOVED WITH IT.
 //
-// `TRIAL_LIMIT_SENTENCE` still reads "There is no time limit", and since the
-// owner brought the seven-day clock back that sentence is FALSE on
-// /pricing and the landing page. It is not fixed in this pass for one reason:
-// the three translated `trial.*` strings are mirrored key-for-key in
-// `lib/i18n/en/landing/pricing.ts` (guarded by
-// lib/i18n/__tests__/landing-pricing-copy-matches-source.test.ts) plus four
-// other locales, and that directory is owned by another agent working in it
-// right now. Changing the constant alone would break their file; changing both
-// would collide with their edits.
+// The previous pass left a note here saying `TRIAL_LIMIT_SENTENCE` was known
+// stale ("There is no time limit") and could not be fixed because another
+// agent owned lib/i18n. It is fixed now: the owner put the seven-day bound
+// back on 2026-08-31, `isTrialOver` (lib/trial-gate.ts) enforces BOTH bounds,
+// and the sentence says so — in English and in all four translations, which
+// moved in the same commit.
 //
-// The assertions below are left ASSERTING CURRENT BEHAVIOUR rather than
-// weakened or deleted — a red test here would be a worse signal than an honest
-// note. The replacement copy, all five locales, is handed over in the report.
-describe("the trial's copy states one number and no deadline", () => {
-  it("the sentence names five posts and says out loud that there is no clock", () => {
+// ⛔ THESE ARE NOT WEAKENED CHECKS. The old pair asserted "says there is no
+// clock" and "no user-facing string promises days". Both are inverted rather
+// than deleted: the sentence must now name BOTH bounds, and every OTHER
+// user-facing trial string must still promise no days, because only this one
+// sentence carries the day bound.
+describe("the trial's copy states both bounds and which one wins", () => {
+  it("the sentence names the post budget AND the day bound", () => {
     expect(TRIAL_LIMIT_SENTENCE).toContain(String(TRIAL_FREE_POSTS));
-    expect(TRIAL_LIMIT_SENTENCE.toLowerCase()).toContain("no time limit");
+    expect(TRIAL_LIMIT_SENTENCE).toContain(String(TRIAL_TOTAL_DAYS));
+    // "whichever comes first" is the load-bearing half: five videos OR seven
+    // days on its own reads as a promise of the other one.
+    expect(TRIAL_LIMIT_SENTENCE.toLowerCase()).toContain("whichever comes first");
+    expect(TRIAL_LIMIT_SENTENCE.toLowerCase()).not.toContain("no time limit");
   });
 
-  it("no user-facing string promises days", () => {
+  it("the day bound is derived, never typed", () => {
+    // A literal 7 in the sentence would keep reading 7 after somebody moved
+    // the trial to 14 — the exact class of bug app/trial-copy.ts exists for.
+    expect(TRIAL_TOTAL_DAYS).toBe(Math.round(TRIAL_DURATION_MS / 86_400_000));
+  });
+
+  it("no OTHER user-facing string promises days", () => {
     for (const s of [
-      TRIAL_LIMIT_SENTENCE,
       TRIAL_SHORT_LABEL,
       TRIAL_INCLUDES_SENTENCE,
       TRIAL_ENDED_HEADLINE,

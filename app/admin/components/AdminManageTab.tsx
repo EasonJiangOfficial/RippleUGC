@@ -1,5 +1,5 @@
 "use client";
-import { TRIAL_FREE_POSTS } from "@/app/trial-copy";
+import { TRIAL_FREE_POSTS, TRIAL_TOTAL_DAYS } from "@/app/trial-copy";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { motion } from "framer-motion";
@@ -320,7 +320,7 @@ export default function AdminManageTab({
                 <button
                   onClick={() => {
                     const input = prompt(
-                      `Grant or revoke the free trial for ${u.name || u.email}\nCurrent: ${u.trialUser ? u.trialPostsLeft + " free posts left" : u.trialEndsAt ? "used up" : "no trial"}\n\nThe trial is ${TRIAL_FREE_POSTS} posted videos with no time limit. Enter any non-zero number to GRANT a fresh trial, or 0 to REVOKE it:`,
+                      `Grant or revoke the free trial for ${u.name || u.email}\nCurrent: ${u.trialUser ? u.trialPostsLeft + " free posts left" : u.trialEndsAt ? "used up" : "no trial"}\n\nThe trial ends at whichever comes first: ${TRIAL_FREE_POSTS} posted videos, or ${TRIAL_TOTAL_DAYS} days. Enter any non-zero number to GRANT a fresh trial, or 0 to REVOKE it:`,
                       String(u.trialPostsLeft ?? 1)
                     );
                     if (input === null) return;

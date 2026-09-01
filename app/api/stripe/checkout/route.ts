@@ -13,57 +13,26 @@ import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
-import { stripe, PLANS, planForPriceId } from "@/lib/stripe";
-import { subscriptionBilledAmount } from "@/lib/stripe-billed-amount";
+import { stripe, PLANS } from "@/lib/stripe";
 import { getOrCreateStripeCustomer } from "@/lib/stripe-customer";
 import { isRealStripeSubscriptionId } from "@/lib/plan";
 import { recordAlert } from "@/lib/alerts/record";
-import { grantCreditsOnPlanActivation } from "@/lib/credits/activation";
 import { applyReferralDiscountToCheckoutSessionParams } from "@/lib/referral/checkout-discount";
+// ⛔ ONE in-place update path for every surface that sells to a LIVE
+// subscriber — /pricing, /billing AND /pricing/decide. See its header: the
+// decide screen's three routes each answered a live subscriber with a 409 and
+// the page bounced them to /dashboard, silently, still on their old plan.
+import {
+  applyLivePlanChange,
+  isYearlyCommitment,
+  moneyDownRefusal,
+} from "@/lib/stripe/live-plan-change";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
 const schema = z.object({
   tier: z.enum(["LITE", "PRO", "MAX"]).default("PRO"),
   interval: z.enum(["monthly", "yearly"]),
 });
-
-function moneyDownRefusal(): NextResponse {
-  return NextResponse.json(
-    {
-      error:
-        "Changing to a smaller plan happens in billing, so you can see the new price and when it starts.",
-      nextHref: "/billing",
-    },
-    { status: 409 },
-  );
-}
-
-/** Current yearly price ids. Empty env ids never match (see planForPriceId). */
-function isKnownYearlyPriceId(priceId: string | null | undefined): boolean {
-  if (!priceId) return false;
-  // Optional: checkout-route tests mock PLANS without LITE. A missing tier
-  // must not 500 a live PRO/MAX upgrade.
-  const yearlyIds = [
-    PLANS.LITE?.yearlyPriceId,
-    PLANS.PRO?.yearlyPriceId,
-    PLANS.MAX?.yearlyPriceId,
-  ];
-  return yearlyIds.includes(priceId);
-}
-
-function isYearlyCommitment(user: {
-  stripePriceInterval: string | null;
-  stripePriceId: string | null;
-}): boolean {
-  return user.stripePriceInterval === "year" || isKnownYearlyPriceId(user.stripePriceId);
-}
-
-function liveItemIsYearly(price: { id?: string; recurring?: { interval?: string } | null } | string | null | undefined): boolean {
-  if (!price || typeof price === "string") {
-    return typeof price === "string" && isKnownYearlyPriceId(price);
-  }
-  return price.recurring?.interval === "year" || isKnownYearlyPriceId(price.id);
-}
 
 export async function POST(req: NextRequest) {
   const { userId, error } = await requireSession();
@@ -206,186 +175,20 @@ export async function POST(req: NextRequest) {
     // stripeCustomerId (the "No such customer" checkout breaker).
     const customerId = await getOrCreateStripeCustomer(user);
 
-    if (isRealStripeSubscriptionId(user.stripeSubscriptionId)) {
-      // Only upgrade IN PLACE when the subscription is still LIVE. A trial that
-      // ended (canceled / incomplete_expired / unpaid) can no longer be updated
-      // by Stripe — attempting `subscriptions.update` throws, which is exactly
-      // why a trial-expired user got "Couldn't start checkout" and could never
-      // re-subscribe. For any non-live (or vanished) subscription, fall through
-      // to a fresh Checkout session below.
-      const subscription = await stripe.subscriptions
-        .retrieve(user.stripeSubscriptionId)
-        .catch((err: unknown) => {
-          // ONLY a genuinely-missing subscription (deleted on Stripe) should
-          // fall through to a new checkout. A transient error (network / 5xx)
-          // must NOT silently create a DUPLICATE sub for a customer whose
-          // existing sub is actually live — rethrow so it surfaces as a 502.
-          if (
-            err &&
-            typeof err === "object" &&
-            "code" in err &&
-            (err as { code?: string }).code === "resource_missing"
-          ) {
-            return null;
-          }
-          throw err;
-        });
-      const LIVE_STATUSES = new Set(["active", "trialing", "past_due"]);
-      // A LIVE subscription must be upgraded IN PLACE — it must never fall
-      // through to a second Checkout (that would double-bill). Only a non-live
-      // or missing sub falls through. A live sub with no billable item is an
-      // abnormal Stripe state → 409, not a silent duplicate.
-      if (subscription && LIVE_STATUSES.has(subscription.status)) {
-        const existingItem = subscription.items.data[0];
-        if (!existingItem) {
-          return NextResponse.json(
-            { error: "Existing subscription has no billable item" },
-            { status: 409 },
-          );
-        }
+    // A LIVE subscription is changed IN PLACE — it must never fall through to
+    // a second Checkout (that would double-bill). `applyLivePlanChange`
+    // returns null only for a non-live or vanished subscription, which is the
+    // one case that legitimately needs a fresh session.
+    const inPlace = await applyLivePlanChange({
+      user,
+      priceId,
+      interval: parsed.data.interval,
+      fallbackTier: parsed.data.tier,
+      successUrl: `${process.env.NEXTAUTH_URL}/dashboard?upgraded=true`,
+      logLabel: "stripe/checkout",
+    });
+    if (inPlace) return inPlace;
 
-        // Already on the requested price — a duplicate submit (or one that
-        // raced a prior request to completion) landing here must be a no-op,
-        // never a second `create_prorations` update against the same item.
-        if (existingItem.price.id === priceId) {
-          return NextResponse.json({
-            url: `${process.env.NEXTAUTH_URL}/dashboard?upgraded=true`,
-          });
-        }
-
-        // Live Stripe is the source of truth when the DB interval column is
-        // null or stale (it was added later). A yearly item must not be
-        // swapped to monthly here — that is the portal's job.
-        if (
-          parsed.data.interval === "monthly" &&
-          liveItemIsYearly(existingItem.price)
-        ) {
-          return moneyDownRefusal();
-        }
-
-        // Idempotency: collapse a double-submit / network-retry of THIS SAME
-        // upgrade intent (same subscription, same item, same target price)
-        // into a single Stripe call so it can't double-prorate — without
-        // permanently blocking a later, genuine re-upgrade to that price.
-        // Same coarse-bucket trick as matchJobId (lib/queue.ts): a 60s window
-        // collapses a burst of retries while guaranteeing a trigger that
-        // arrives after the window still goes through. Stripe itself also
-        // expires an idempotency key after 24h.
-        const idempotencyKey = `stripe-checkout-upgrade:${user.stripeSubscriptionId}:${existingItem.id}:${priceId}:${Math.floor(Date.now() / 60_000)}`;
-
-        const updatedSubscription = await stripe.subscriptions.update(
-          user.stripeSubscriptionId,
-          {
-            items: [{ id: existingItem.id, price: priceId }],
-            proration_behavior: "create_prorations",
-            // ⚠️ BUYING A PLAN UN-SCHEDULES A PENDING CANCELLATION. Without
-            // this, a customer whose subscription is already set to end —
-            // every one of the ~40 the V2 merge-day sweep schedules
-            // (scripts/v2-merge-day-lite-migration.mts), plus anyone who
-            // cancelled themselves and changed their mind — would swap onto
-            // the new price here and STILL lose the plan at period end. The
-            // DB write below records `planExpiresAt` from the RESPONSE, so it
-            // lands as null in the same breath and the pending-expiry warning
-            // clears with it.
-            //
-            // It is also what makes proration work as the owner expects: the
-            // switch happens ON THE EXISTING SUBSCRIPTION, so Stripe credits
-            // the unused part of the old price against the new one. A fresh
-            // subscription alongside the old one would double-bill the
-            // overlap instead.
-            cancel_at_period_end: false,
-            // ⛔ AND `cancel_at` TOO — THEY ARE TWO SEPARATE FIELDS AND ONE
-            // DOES NOT CLEAR THE OTHER. `cancel_at_period_end: false` above
-            // only clears the "end at the period boundary" flag; an EXPLICIT
-            // `cancel_at` timestamp survives it untouched
-            // (node_modules/stripe/types/SubscriptionsResource.d.ts — the two
-            // are independent `SubscriptionUpdateParams` keys, and `cancel_at`
-            // is `Emptyable`, i.e. it has to be emptied on purpose).
-            //
-            // ⚠️ THAT IS NOT A HYPOTHETICAL. `scripts/creator-catalyst-
-            // winddown.mts` sets `cancel_at` — never `cancel_at_period_end` —
-            // on 24 live Creator Catalyst subscriptions, dated
-            // COMMUNITY_FUNDING_ENDS_AT (2026-09-15, lib/plan-expiry.ts).
-            // Without this line a member who BUYS A V2 PLAN on 1 September
-            // swaps onto the new price here, gets `planExpiresAt` written back
-            // as 2026-09-15 from the response below, is walled by
-            // `needsExpiredPlanDecision` on the 15th, AND has Stripe delete the
-            // subscription they just paid for on the same day. Owner ruling,
-            // 2026-08-31: *"For September 15th only cancel the plan if they
-            // have not already chosen one of the new plans"*.
-            //
-            // Pinned by app/api/stripe/__tests__/checkout-clears-pending-
-            // cancellation.test.ts.
-            cancel_at: null,
-            metadata: { userId: user.id },
-          },
-          { idempotencyKey },
-        );
-        const updatedPriceId =
-          updatedSubscription.items.data[0]?.price.id ?? priceId;
-        const updatedPlan = planForPriceId(updatedPriceId) ?? parsed.data.tier;
-        const planExpiresAt = updatedSubscription.cancel_at
-          ? new Date(updatedSubscription.cancel_at * 1000)
-          : null;
-
-        await prisma.user.update({
-          where: { id: user.id },
-          data: {
-            plan: updatedPlan,
-            stripeSubscriptionId: updatedSubscription.id,
-            stripePriceId: updatedPriceId,
-            // Record WHAT IS BILLED after the in-place item swap — this path
-            // returns to /dashboard without waiting for the webhook, so it must
-            // leave the amount as fresh as the price id it just wrote.
-            ...(() => {
-              const billed = subscriptionBilledAmount(updatedSubscription);
-              return {
-                stripePriceAmountCents: billed.amountCents,
-                stripePriceInterval: billed.interval,
-              };
-            })(),
-            planExpiresAt,
-            trialDecisionMade: true,
-          },
-        });
-
-        // HYPER CREDITS — this is the IN-PLACE upgrade path, and it redirects
-        // straight to /dashboard. The `customer.subscription.updated` webhook
-        // grants too (activatePro), but it lands asynchronously and this user
-        // is already looking at the app; the grant is idempotent per
-        // (user, billing period), so calling it twice costs nothing. A PRO→MAX
-        // upgrade inside a cycle is topped up to MAX's allotment here — see
-        // lib/credits/activation.ts. Best-effort: the plan write is committed
-        // and the nightly cron re-grants, so a failure must not 502 an upgrade.
-        try {
-          await grantCreditsOnPlanActivation(user.id);
-        } catch (creditErr) {
-          console.error(
-            "[stripe/checkout] at-upgrade credit grant failed (non-fatal):",
-            creditErr,
-          );
-          try {
-            await recordAlert({
-              severity: "ERROR",
-              source: ALERT_SOURCES.API_STRIPE_CHECKOUT,
-              code: ALERT_CODES.CREDIT_ACTIVATION_GRANT_FAILED,
-              message: `At-upgrade credit grant failed for user ${user.id}: ${creditErr instanceof Error ? creditErr.message : String(creditErr)}`,
-              error: creditErr,
-              entityType: "user",
-              entityId: user.id,
-              context: { plan: updatedPlan, priceId: updatedPriceId },
-            });
-          } catch {
-            // A failed ALERT must not 502 an upgrade that already committed.
-          }
-        }
-
-        return NextResponse.json({
-          url: `${process.env.NEXTAUTH_URL}/dashboard?upgraded=true`,
-        });
-      }
-      // Non-live subscription → fall through to a new Checkout session.
-    }
 
     const sessionParams = await applyReferralDiscountToCheckoutSessionParams(
       user.id,

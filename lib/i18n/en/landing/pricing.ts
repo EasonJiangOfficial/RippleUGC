@@ -48,6 +48,7 @@ import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 import { INCLUDED_BOOSTED_CAMPAIGNS } from "@/lib/plan/boosted-campaigns";
 import { PLAN_LIMITS } from "@/lib/plan-features";
 import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
+import { TRIAL_TOTAL_DAYS } from "@/app/trial-copy";
 import type { SoldTier } from "@/lib/pricing-display";
 import type { Translator, Vars } from "@/lib/i18n/catalogue";
 
@@ -269,7 +270,7 @@ export const landingPricing = {
     "Auto-posting through the API is free on every plan: credits are only for hands-on posting and for editing. The Ripple team warms your accounts up and posts for you.",
 
   "trial.limitSentence":
-    "Your trial ends after {posts} posted videos. There is no time limit.",
+    "Your trial ends at whichever comes first: {posts} published videos, or {days} days.",
   "trial.shortLabel": "{posts} free posts",
   "trial.includesSentence":
     "{posts} free posts with full Max access, no card required.",
@@ -359,4 +360,11 @@ export function planNotIncludedLite(t: LandingT): string[] {
  * and three of them were wrong; a catalogue that bakes `5` into four
  * languages would rebuild that bug in four more places.
  */
-export const TRIAL_VARS: Vars = { posts: TRIAL_FREE_POSTS };
+export const TRIAL_VARS: Vars = {
+  posts: TRIAL_FREE_POSTS,
+  // ⚠️ `{days}` JOINED `{posts}` ON 2026-08-31, when the owner put the
+  // seven-day bound back and `trial.limitSentence` started naming BOTH. Same
+  // rule as the post count: derived from `TRIAL_DURATION_MS`, never typed, so
+  // moving the trial to 14 days cannot leave four languages saying 7.
+  days: TRIAL_TOTAL_DAYS,
+};
