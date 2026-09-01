@@ -228,6 +228,12 @@ describe("GET /api/posts — the window must not spend its budget on finished wo
         targets: { none: {} },
         description: "",
         creativePhase: "NOT_STARTED",
+        // ⛳ NARROWS the hide, never widens it (2026-08-31). An abandoned Plan
+        // flow leaves a row that matches every column above while an
+        // `EditRequest` holds 4 charged EDIT credits pointing at it, so the
+        // dismiss hid paid work forever. See
+        // `__tests__/abandoned-plan-flow-editing-row.test.ts`.
+        plannedEditRequests: { none: {} },
       });
       expect(call.take).toBeLessThanOrEqual(PLANNER_ROW_CAP);
     }

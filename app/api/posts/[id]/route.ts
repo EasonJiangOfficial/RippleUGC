@@ -5451,6 +5451,16 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
       // creator already paid an editor for must never be mistaken for an empty
       // daily shell and soft-cancelled out of the planner.
       _count: { select: { targets: true, plannedEditRequests: true } },
+      // The LIVE ones, separately: a job still out at an editor is what makes
+      // the delete itself a refusal (below). Status literals rather than the
+      // `EDIT_REQUEST_STATUS` map, the same way `lib/editor/videos.ts` spells
+      // `creativePhase` — this file must not pull the editing domain module in
+      // for one `where`.
+      plannedEditRequests: {
+        where: { status: { in: ["AVAILABLE", "CLAIMED"] } },
+        select: { id: true },
+        take: 1,
+      },
     },
   });
   if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -5492,6 +5502,34 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
     });
   }
 
+  // ⛔ A ROW AN EDITOR IS HOLDING IS NOT THE CREATOR'S TO THROW AWAY YET.
+  //
+  // The Plan flow hands the clips off from its CLIPS step, three screens before
+  // the flow ends, and a hand-off to Ripple's pool charges 4 EDIT credits. So
+  // an abandoned flow leaves a row that looks blank and costs money. It used to
+  // pass the shell test below, get soft-cancelled by the planner's row X, and
+  // then be hidden by `GET /api/posts` forever — paid work, no row. Excluding
+  // it from the shell test alone would have swapped that for a HARD delete,
+  // which is worse: `EditRequest.scheduledPostId` is `onDelete: SetNull`, so
+  // the job would survive with nothing pointing back at it.
+  //
+  // Same shape as the PUBLISHED refusal above, and it names the way out: the
+  // creator cancels the editing job (which refunds the credits) and the row is
+  // then an ordinary row again.
+  //
+  // `?.` because a hand-built fixture row need not carry the relation; the
+  // `include` above is what guarantees it in production and it is typed, so
+  // this cannot silently stop reading a real one.
+  if ((post.plannedEditRequests?.length ?? 0) > 0) {
+    return NextResponse.json(
+      {
+        error:
+          "Your clips are with the editors, so this row cannot be deleted yet. Open the row and cancel the editing job first, then delete it.",
+      },
+      { status: 409 },
+    );
+  }
+
   // Empty auto-generated planner shells: soft-cancel instead of hard-delete so
   // ensure-daily-rows todayCount still counts the slot (user dismiss persists).
   if (
@@ -5501,7 +5539,7 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
       creativePhase: post.creativePhase,
       description: post.description,
       targetCount: post._count.targets,
-      hasEditRequest: post._count.plannedEditRequests > 0,
+      hasEditRequest: (post._count.plannedEditRequests ?? 0) > 0,
     })
   ) {
     // CAS the soft-cancel on the (id, status, publishJobId) tuple read above so a

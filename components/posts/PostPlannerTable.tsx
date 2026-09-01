@@ -244,6 +244,15 @@ interface ApiPost {
   /** Server-default NOT_STARTED — see prisma/schema.prisma CreativePhase. */
   creativePhase: string;
   editorState?: string;
+  /**
+   * Derived by `GET /api/posts`: this row has a LIVE `EditRequest`
+   * (AVAILABLE or CLAIMED). The Plan flow sends clips off from its clips step,
+   * before the caption, platform and schedule steps are answered, and a
+   * hand-off to Ripple's editor pool leaves `creativePhase` alone — so without
+   * this the row of an abandoned Plan flow was silent about the 4 EDIT credits
+   * it had already cost.
+   */
+  atEditors?: boolean;
   /** Creator approved the edit while still in FEEDBACK. */
   footageApprovedAt?: string | null;
   /**
@@ -3562,6 +3571,18 @@ function Row({
               footageApprovedAt={post.footageApprovedAt}
               onUpdated={(patch) => onFootageUpdate(patch)}
             />
+            {post.atEditors ? (
+              /* Same TAG idiom as "Approved" below: a tinted, low-contrast
+                 chip, never a filled pill. It is a READ of the live edit
+                 request, so it clears itself when the cut lands or the
+                 request is cancelled. No em dash, no raw palette class. */
+              <span
+                className="inline-flex items-center rounded-md bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-warning)]"
+                data-testid="at-editors-tag"
+              >
+                With editors
+              </span>
+            ) : null}
             {post.footageApprovedAt && phase === "FEEDBACK" ? (
               /* Status TAG per spec: 1px current-colour border, 2px radius,
                  transparent fill — never a filled pill. `--color-success` is
