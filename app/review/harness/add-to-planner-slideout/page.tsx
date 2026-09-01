@@ -20,7 +20,9 @@ import type { HarnessPlannerCaseId } from "@/e2e/visual/fixtures/add-to-planner-
  * ever reaches a real endpoint or the (production) database.
  *
  * `?case=` selects the fixture: `stored-script` (default) | `no-script` |
- * `long-script` — see HARNESS_PLANNER_CASES.
+ * `long-script` | `instagram-link` | `tiktok-link` | `no-post-url` — see
+ * HARNESS_PLANNER_CASES. The last three cover the POST DETAILS "View on
+ * <Platform>" link added for the owner's 2026-09-01 ask.
  */
 function Inner() {
   const caseId = (useSearchParams().get("case") ??
