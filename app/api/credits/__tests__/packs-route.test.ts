@@ -28,6 +28,13 @@ const session = vi.hoisted(() => ({
    * test modelling a TRIALING creator sets it to `false` explicitly.
    */
   creditMetered: null as boolean | null,
+  /**
+   * Is Ripple's trial paying for this account? Owner, 2026-08-31: *"don't allow
+   * them to buy credits on trial. If they try to, tell them to upgrade to one
+   * of the plans"*. Defaults false — only a test modelling a TRIALING creator
+   * sets it.
+   */
+  trialFunded: false,
 }));
 vi.mock("@/lib/editor/creator-session", () => ({
   requireCreatorWithPlan: vi.fn(async () => ({
@@ -35,6 +42,7 @@ vi.mock("@/lib/editor/creator-session", () => ({
     plan: session.plan,
     creditMetered:
       session.creditMetered ?? ["PRO", "MAX"].includes(session.plan as string),
+    trialFunded: session.trialFunded,
     error: session.error,
   })),
 }));
@@ -49,6 +57,7 @@ beforeEach(() => {
   session.plan = "PRO";
   session.error = null;
   session.creditMetered = null;
+  session.trialFunded = false;
   for (const v of ALL_ENV_VARS) {
     PREV[v] ??= process.env[v];
     delete process.env[v];
@@ -191,13 +200,56 @@ describe("OWNER SPEC Q8 — a non-metered plan is told, not sold", () => {
     );
   });
 
+  /**
+   * ⚠️ Companion to the topup route's own trial case. A trial that ever reads
+   * as credit-metered must STILL be sent an empty pack list, or /credits
+   * renders Buy buttons that the top-up route then 403s — the exact
+   * list/purchase disagreement the ADMIN reversal was about.
+   */
+  it("a funded trial is never sold packs, even if it reads as credit-metered", async () => {
+    for (const p of CREDIT_PACKS) process.env[p.priceEnvVar] = `price_${p.id}`;
+    session.plan = "MAX";
+    session.trialFunded = true;
+    session.creditMetered = true;
+
+    const { body } = await call();
+
+    expect(body.purchasable).toBe(false);
+    // Q8: a non-purchasable creator is sent no figures at all, not even a size.
+    expect(body.packs).toEqual([]);
+  });
+
   it("list purchasable and topup admit the SAME set — a Buy button never 403s", () => {
     // The invariant was never "ADMIN is refused"; it is that the list and the
-    // purchase agree. Both now read `creditMetered` plus the one named plan.
+    // purchase agree. Both read `creditMetered` plus the one named plan, and
+    // — since 2026-08-31 — both exclude a funded trial FIRST.
     const packsSrc = readFileSync(join(__dirname, "../packs/route.ts"), "utf8");
     const topupSrc = readFileSync(join(__dirname, "../topup/route.ts"), "utf8");
-    expect(packsSrc).toMatch(/const purchasable = creditMetered \|\| plan === "ADMIN"/);
+    expect(packsSrc).toMatch(
+      /const purchasable = !trialFunded && \(creditMetered \|\| plan === "ADMIN"\)/,
+    );
     expect(topupSrc).toMatch(/if \(!creditMetered && plan !== "ADMIN"\)/);
+  });
+
+  /**
+   * ═══ NO CREDIT TOP-UPS ON THE TRIAL (owner, 2026-08-31) ══════════════════
+   * Verbatim: *"don't allow them to buy credits on trial. If they try to, tell
+   * them to upgrade to one of the plans"*.
+   *
+   * ⚠️ PINNED ON `trialFunded`, NOT ON `creditMetered`, AND THAT IS THE WHOLE
+   * POINT OF THE TEST. A funded trial is not credit-metered TODAY, so both
+   * routes would already refuse it by accident. The SAME 2026-08-31 ruling
+   * funds the trial with real credits (lib/credits/trial-grant.ts) — the
+   * change most likely to make a trial read as metered and silently re-open
+   * both surfaces to the one cohort the owner excluded.
+   */
+  it("both routes exclude a funded trial on its OWN flag, not via creditMetered", () => {
+    const packsSrc = readFileSync(join(__dirname, "../packs/route.ts"), "utf8");
+    const topupSrc = readFileSync(join(__dirname, "../topup/route.ts"), "utf8");
+    expect(packsSrc).toMatch(/!trialFunded/);
+    expect(topupSrc).toMatch(/if \(trialFunded\)/);
+    // And the refusal must send them somewhere, not just say no.
+    expect(topupSrc).toMatch(/Upgrade to one of the plans/i);
   });
 });
 

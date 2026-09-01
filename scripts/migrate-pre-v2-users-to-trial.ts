@@ -1,4 +1,42 @@
 /**
+ * ⛔⛔⛔ SUPERSEDED 2026-08-31 — DO NOT RUN THIS AS THE MERGE-DAY MIGRATION. ⛔⛔⛔
+ * ═══════════════════════════════════════════════════════════════════════════
+ * Owner, 2026-08-31, verbatim, reversing the 2026-08-15 ruling this file was
+ * written to carry out:
+ *
+ *   "For the paying users on v2 merge, everyone should be transitioning to the
+ *    lite plan. If they're still subscribed, put them on lite. If their plan
+ *    expired because they're in Creator Catalyst, then just make them choose.
+ *    Obviously put them on the decide screen."
+ *
+ * LITE IS CORRECT AGAIN. The ruling recorded below — *"transition all of them
+ * to the trial not lite then"* — is no longer what happens on merge day, and
+ * this script's central promise ("NEVER `plan`") is now the wrong behaviour for
+ * that job: it would leave every still-subscribed PRO/MAX customer on their old
+ * plan under V2 pricing.
+ *
+ * ⇒ THE MERGE-DAY TOOL IS `scripts/v2-merge-day-lite-migration.mts`.
+ *   It moves still-subscribed users to LITE and reports — without touching —
+ *   the cohorts the app already routes to /pricing/decide
+ *   (`needsFreePlanUpgrade`, `needsExpiredPlanDecision`).
+ *
+ * ═══ WHAT THIS FILE IS STILL FOR — IT IS NOT DEAD ═════════════════════════
+ * The plan sweep was only ever one of its three writes. The other two have no
+ * other writer and are still owed:
+ *   · `migratedFromV1At` — the V1→V2 cohort marker, read by the in-app notice
+ *     (lib/plan/v1-migration-notice.ts) and by the WHERE of
+ *     `scripts/send-v1-migration-emails.ts`.
+ *   · `creatorTrialGrantedAt` / `trialEndsAt` — the trial flag and its window.
+ * Nothing about the LITE ruling changes who is owed an explanation of the
+ * migration, so this stays runnable FOR THAT. It is simply no longer the thing
+ * that decides anybody's plan.
+ *
+ * ⚠️ ORDER, IF BOTH ARE RUN: this one FIRST, the LITE sweep SECOND. This script
+ * selects on `User.plan IN ('PRO','MAX')` (see "PRE-V2 USER", DEFINED below),
+ * so running it after the sweep would find the swept payers already on LITE and
+ * silently skip marking them as migrated — the cohort most owed the notice.
+ * ═══════════════════════════════════════════════════════════════════════════
+ *
  * ONE-SHOT — mark every pre-V2 user as migrated, and flag the trial cohort.
  * Re-runnable, idempotent.
  *

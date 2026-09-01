@@ -65,14 +65,24 @@ export interface CreditPacksResponse {
 }
 
 export async function GET(): Promise<NextResponse> {
-  const { plan, creditMetered, error } = await requireCreatorWithPlan();
+  const { plan, creditMetered, trialFunded, error } = await requireCreatorWithPlan();
   if (error) return error;
 
-  // A trialing creator is not credit-metered, so they are never sold credits.
-  // ADMIN is the one unmetered plan that MAY buy — see the docblock; the
-  // top-up route admits exactly the same set, so the list never offers a pack
-  // whose Buy button would 403.
-  const purchasable = creditMetered || plan === "ADMIN";
+  // A trialing creator is never sold credits. Owner, 2026-08-31: *"don't allow
+  // them to buy credits on trial. If they try to, tell them to upgrade to one
+  // of the plans"*.
+  //
+  // ⚠️ `trialFunded` IS TESTED EXPLICITLY AND FIRST, not left to fall out of
+  // `creditMetered`. It used to fall out of it — a funded trial is not metered
+  // — but the SAME 2026-08-31 ruling funds the trial with real credits
+  // (lib/credits/trial-grant.ts), and the moment that makes a trial read as
+  // metered this line would start offering packs to the one cohort the owner
+  // excluded. `POST /api/credits/topup` refuses on exactly this flag, in
+  // exactly this order, so the list and the purchase cannot drift apart —
+  // which is the invariant the ADMIN reversal above was about.
+  //
+  // ADMIN is the one unmetered plan that MAY buy — see the docblock.
+  const purchasable = !trialFunded && (creditMetered || plan === "ADMIN");
 
   return NextResponse.json({
     purchasable,

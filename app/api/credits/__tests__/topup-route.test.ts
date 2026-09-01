@@ -27,6 +27,13 @@ const session = vi.hoisted(() => ({
    * test modelling a TRIALING creator sets it to `false` explicitly.
    */
   creditMetered: null as boolean | null,
+  /**
+   * Is Ripple's trial paying for this account? Owner, 2026-08-31: *"don't allow
+   * them to buy credits on trial. If they try to, tell them to upgrade to one
+   * of the plans"*. Defaults false — only a test modelling a TRIALING creator
+   * sets it.
+   */
+  trialFunded: false,
 }));
 vi.mock("@/lib/editor/creator-session", () => ({
   requireCreatorWithPlan: vi.fn(async () => ({
@@ -34,6 +41,7 @@ vi.mock("@/lib/editor/creator-session", () => ({
     plan: session.plan,
     creditMetered:
       session.creditMetered ?? ["PRO", "MAX"].includes(session.plan as string),
+    trialFunded: session.trialFunded,
     error: session.error,
   })),
 }));
@@ -78,6 +86,7 @@ beforeEach(() => {
   session.plan = "PRO";
   session.error = null;
   session.creditMetered = null;
+  session.trialFunded = false;
   guard.response = null;
   process.env.NEXTAUTH_URL = "http://localhost:3000";
   process.env.STRIPE_CREDIT_TOPUP_PRICE_ID = "price_topup";
@@ -147,6 +156,64 @@ describe("OWNER SPEC Q8 — LITE cannot buy credits", () => {
     const { status, body } = await call();
     expect(status).toBe(200);
     expect(body.url).toBe("https://stripe.test/cs_1");
+    expect(mockSessionsCreate).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * ═══ NO BUYING CREDITS ON THE TRIAL (owner, 2026-08-31) ════════════════════
+ * Verbatim: *"don't allow them to buy credits on trial. If they try to, tell
+ * them to upgrade to one of the plans"*.
+ *
+ * ⚠️ THE REFUSAL IS SERVER-SIDE BECAUSE HIDING IS NOT ENFORCEMENT. /credits
+ * asks GET /api/credits/packs and renders what it gets, so a trialing creator
+ * sees no packs — but this route is reachable with a bare fetch and it mints a
+ * real Stripe Checkout session against a real card. The rule has to live here.
+ */
+describe("NO CREDIT TOP-UPS ON THE TRIAL", () => {
+  it("refuses a trialing creator and never reaches Stripe", async () => {
+    // The trial resolves to MAX — a plan that otherwise buys freely. Only the
+    // trial flag distinguishes them, which is why the route reads it directly.
+    session.plan = "MAX";
+    session.trialFunded = true;
+
+    const { status, body } = await call();
+
+    expect(status).toBe(403);
+    expect(mockSessionsCreate).not.toHaveBeenCalled();
+    // "Upgrade to one of the plans" — the owner asked for a way forward, not
+    // a bare refusal.
+    expect(body.error).toMatch(/upgrade to one of the plans/i);
+    expect(body.upgrade).toBe(true);
+  });
+
+  /**
+   * ⚠️ THE REGRESSION THIS EXISTS TO CATCH. A funded trial is not
+   * credit-metered today, so the pre-existing `!creditMetered` gate already
+   * refuses it — by accident. The SAME 2026-08-31 ruling funds the trial with
+   * real credits (lib/credits/trial-grant.ts). If that ever makes a trial read
+   * as METERED, the old gate opens and starts charging trial users' cards.
+   * Here the trial is metered AND still refused.
+   */
+  it("still refuses when the trial reads as credit-metered", async () => {
+    session.plan = "MAX";
+    session.trialFunded = true;
+    session.creditMetered = true;
+
+    const { status, body } = await call();
+
+    expect(status).toBe(403);
+    expect(body.error).toMatch(/upgrade to one of the plans/i);
+    expect(mockSessionsCreate).not.toHaveBeenCalled();
+  });
+
+  it("does not refuse a paying MAX creator who is not on a trial", async () => {
+    session.plan = "MAX";
+    session.trialFunded = false;
+
+    const { status } = await call();
+
+    expect(status).toBe(200);
     expect(mockSessionsCreate).toHaveBeenCalledTimes(1);
   });
 });

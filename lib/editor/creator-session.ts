@@ -19,6 +19,7 @@ import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { EFFECTIVE_PLAN_SELECT, effectivePlan } from "@/lib/plan";
 import { isCreditMeteredUser } from "@/lib/credits/plans";
+import { isTrialFunded } from "@/lib/trial-gate";
 import type { Plan } from "@prisma/client";
 
 export type CreatorPlanSession =
@@ -42,14 +43,40 @@ export type CreatorPlanSession =
        * and derived once.
        */
       creditMetered: boolean;
+      /**
+       * Is Ripple's free trial paying for this account right now?
+       * `isTrialFunded` (lib/trial-gate.ts).
+       *
+       * ⚠️ DELIBERATELY SEPARATE FROM `creditMetered`, NOT DERIVABLE FROM IT.
+       * `creditMetered` is false for a trial AND for LITE/FREE, so it cannot
+       * tell those two apart — and they must not receive the same answer. The
+       * owner ruled on 2026-08-31: *"don't allow them to buy credits on trial.
+       * If they try to, tell them to upgrade to one of the plans"*. That is a
+       * TRIAL-specific message, and a LITE user is not on a trial.
+       *
+       * ⚠️ AND IT SURVIVES THE TRIAL GAINING CREDITS. The same 2026-08-31
+       * ruling funds the trial with {@link TRIAL_CREDIT_GRANT}
+       * (lib/credits/trial-grant.ts). If that ever makes a trialing account
+       * read as metered, `creditMetered` flips to true and the top-up route
+       * would START SELLING to the exact cohort the owner just excluded. This
+       * flag does not move with it.
+       */
+      trialFunded: boolean;
       error: null;
     }
-  | { userId: null; plan: null; creditMetered: false; error: NextResponse };
+  | {
+      userId: null;
+      plan: null;
+      creditMetered: false;
+      trialFunded: false;
+      error: NextResponse;
+    };
 
 /** Resolve the acting creator and their EFFECTIVE plan, or an error response. */
 export async function requireCreatorWithPlan(): Promise<CreatorPlanSession> {
   const { userId, error } = await requireSession();
-  if (error) return { userId: null, plan: null, creditMetered: false, error };
+  if (error)
+    return { userId: null, plan: null, creditMetered: false, trialFunded: false, error };
 
   const user = await prisma.user.findUnique({
     where: { id: userId! },
@@ -60,6 +87,7 @@ export async function requireCreatorWithPlan(): Promise<CreatorPlanSession> {
       userId: null,
       plan: null,
       creditMetered: false,
+      trialFunded: false,
       error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
     };
   }
@@ -69,6 +97,7 @@ export async function requireCreatorWithPlan(): Promise<CreatorPlanSession> {
     userId: userId!,
     plan,
     creditMetered: isCreditMeteredUser({ ...user, plan }),
+    trialFunded: isTrialFunded({ ...user, plan }),
     error: null,
   };
 }

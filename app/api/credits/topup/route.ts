@@ -136,12 +136,42 @@ function resolvePack(raw: unknown): PackResolution {
 }
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
-  const { userId, plan, creditMetered, error } = await requireCreatorWithPlan();
+  const { userId, plan, creditMetered, trialFunded, error } =
+    await requireCreatorWithPlan();
   if (error) return error;
 
   // Billing mutations are blocked while an admin is acting as this account.
   const guarded = await guardAdminImpersonation();
   if (guarded) return guarded;
+
+  // ═══ NO BUYING CREDITS ON THE TRIAL ═══════════════════════════════════════
+  // Owner, 2026-08-31, verbatim: *"don't allow them to buy credits on trial. If
+  // they try to, tell them to upgrade to one of the plans"*.
+  //
+  // ⚠️ THIS IS THE ENFORCEMENT. /credits hides the packs from a trialing
+  // creator, and hiding is not a rule — this route is reachable with a fetch,
+  // and it mints a Stripe Checkout session that really charges a card. So the
+  // refusal is here, on the server, before any price is resolved and long
+  // before Stripe is called.
+  //
+  // ⚠️ CHECKED BEFORE `creditMetered`, AND THAT ORDER IS THE WHOLE POINT.
+  // Today a funded trial is NOT credit-metered, so it would already fall into
+  // the 403 below — with the WRONG SENTENCE ("Your plan doesn't use credits"),
+  // which tells a trialing creator nothing about what to do next. And the same
+  // 2026-08-31 ruling funds the trial with real credits
+  // (lib/credits/trial-grant.ts), which is exactly the change that could flip
+  // `creditMetered` to true and drop the trial straight through to checkout.
+  // Keying on `trialFunded` holds under both.
+  if (trialFunded) {
+    return NextResponse.json(
+      {
+        error:
+          "Credit top-ups aren't part of the free trial. Upgrade to one of the plans to buy credits.",
+        upgrade: true,
+      },
+      { status: 403 },
+    );
+  }
 
   // Trial-aware — see lib/editor/creator-session.ts. ADMIN is admitted on
   // purpose (see the docblock); LITE/FREE and a funded trial are not.
