@@ -143,7 +143,7 @@ export default function AdminStatsTab({
     "clip-retention-sweep": { label: "Clip Retention Sweep", description: "Hourly. Deletes S3 bytes once every post using a clip is published, after the 7 day grace" },
     "refresh-orchestrator": { label: "Refresh Orchestrator", description: "Hourly liveness stamp for the view refresh lanes" },
     "health-alert-digest": { label: "Health Alert Digest", description: "Rolls up system health alerts every 10 minutes" },
-    "escrow-disburse": { label: "Escrow Disbursement", description: "Releases held campaign funds every 5 minutes" },
+    "escrow-disburse": { label: "Escrow Disbursement", description: "Releases held UGC Deal funds every 5 minutes" },
   };
 
   /** kebab-case service id to a readable fallback label. */
