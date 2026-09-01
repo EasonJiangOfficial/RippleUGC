@@ -94,13 +94,42 @@ function installStubs(): void {
     onerror: (() => void) | null = null;
     close(): void {}
   };
+  // ⛳ THE UPLOADER IS STUBBED TOO, or `?state=composer` never arrives. The
+  // composer's platforms step — the one that mounts the rail control — sits
+  // BEHIND the video step, and that step only completes when
+  // `uploadVideoFile` (lib/upload/video-upload.ts) gets a presign back and
+  // finishes its PUT. Both are answered here: `/api/videos/presign` returns a
+  // fake id and url, and `XMLHttpRequest` (what `xhrPut` uses) reports an
+  // immediate 200. Without these the capture stops on "Upload a video to
+  // continue" and proves nothing about the step after it.
   window.fetch = (async (input: RequestInfo | URL) => {
     const url = String(typeof input === "string" ? input : (input as Request).url ?? input);
     if (url.includes("/api/credits")) {
       return jsonResponse({ balance: 400, credits: 400 });
     }
+    if (url.includes("/api/videos/presign")) {
+      return jsonResponse({ videoId: "vid-harness-1", uploadUrl: "https://stub.invalid/put" });
+    }
     return jsonResponse({});
   }) as typeof window.fetch;
+  class StubXhr {
+    status = 200;
+    responseText = "";
+    upload = { onprogress: null as ((e: ProgressEvent) => void) | null };
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    onabort: (() => void) | null = null;
+    getResponseHeader(): string | null {
+      return '"stub-etag"';
+    }
+    open(): void {}
+    setRequestHeader(): void {}
+    abort(): void {}
+    send(): void {
+      setTimeout(() => this.onload?.(), 0);
+    }
+  }
+  (w as unknown as { XMLHttpRequest: unknown }).XMLHttpRequest = StubXhr;
 }
 
 const COMPOSER_CAMPAIGNS: ReadonlyArray<ComposerCampaign> = [

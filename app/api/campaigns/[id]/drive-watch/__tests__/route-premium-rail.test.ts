@@ -309,7 +309,7 @@ describe("drive-watch — postToAccountIds must be on the folder's rail", () => 
     // Names the ids AND the way out — the account list is not editable from the
     // error, so "invalid" alone would be an instruction nobody can follow.
     expect(body.error).toContain("acct-api");
-    expect(body.error).toMatch(/boosted posting off/i);
+    expect(body.error).toMatch(/pick normal posting/i);
   });
 
   it("refuses partner handles on a NORMAL-rail folder", async () => {

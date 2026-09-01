@@ -240,6 +240,17 @@ async function openPanel(opts: Parameters<typeof wireFetch>[0]) {
 }
 
 const toggle = () => screen.queryByTestId("drive-premium-rail-toggle");
+/**
+ * ⛳ A SEGMENTED RADIO GROUP SINCE 2026-08-31. Owner, verbatim: *"This is not
+ * the type of toggle I want... It should just be like both of them are there
+ * and then you switch between them"*. `toggle()` is now the GROUP; each rail
+ * is its own radio under it, so "turn boosted off" is "pick the Normal posting
+ * segment" and "reads ON by default" is "the Boosted radio is checked".
+ */
+const railRadio = (rail: "BOOSTED" | "NORMAL") =>
+  screen.getByTestId(`drive-premium-rail-toggle-${rail}`) as HTMLInputElement;
+const chooseRail = (rail: "BOOSTED" | "NORMAL") =>
+  fireEvent.click(railRadio(rail));
 const block = () => screen.queryByTestId("drive-premium-rail-toggle-block");
 /**
  * The Drive-only scope note. The shared control's copy is written for ONE post
@@ -273,7 +284,8 @@ describe("Drive auto-post — the folder's rail control", () => {
     expect(t).not.toBeNull();
     // NULL means "follow the campaign", and a boosted campaign's default IS the
     // boosted rail — showing OFF would misdescribe what the next import does.
-    expect(t!.getAttribute("aria-checked")).toBe("true");
+    expect(railRadio("BOOSTED").checked).toBe(true);
+    expect(railRadio("NORMAL").checked).toBe(false);
     // The shared control's copy is per-POST; this is a folder default charged
     // for every import, so the scope has to be stated or the price reads wrong.
     expect(scopeNote()).not.toBeNull();
@@ -281,7 +293,7 @@ describe("Drive auto-post — the folder's rail control", () => {
 
   it("sends premiumRail: false when the creator turns boosted OFF", async () => {
     await openPanel({ fulfilment: "BOOSTED" });
-    fireEvent.click(toggle()!);
+    chooseRail("NORMAL");
     const body = await save();
     expect(body.premiumRail).toBe(false);
   });
@@ -329,7 +341,7 @@ describe("Drive auto-post — the account list follows the rail", () => {
 
   it("shows only the creator's own accounts once boosted is OFF", async () => {
     await openPanel({ fulfilment: "BOOSTED" });
-    fireEvent.click(toggle()!);
+    chooseRail("NORMAL");
     await waitFor(() =>
       expect(screen.queryByText(/mohammedstudies/)).not.toBeNull(),
     );
@@ -338,7 +350,7 @@ describe("Drive auto-post — the account list follows the rail", () => {
 
   it("never sends the other rail's accounts after a flip", async () => {
     await openPanel({ fulfilment: "BOOSTED" });
-    fireEvent.click(toggle()!);
+    chooseRail("NORMAL");
     const body = await save();
     expect(body.premiumRail).toBe(false);
     expect(body.postToAccountIds).toEqual(["acct-tiktok"]);

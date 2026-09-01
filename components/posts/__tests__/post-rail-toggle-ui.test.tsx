@@ -72,6 +72,23 @@ class FakeEventSource {
 }
 
 const TOGGLE = "post-rail-toggle";
+/**
+ * ⛳ THE RAIL IS A SEGMENTED RADIO GROUP SINCE 2026-08-31. Owner, verbatim:
+ * *"This is not the type of toggle I want. I want a toggle between boosted and
+ * normal posting. It should not be like a switch toggle. It should just be like
+ * both of them are there and then you switch between them"*.
+ *
+ * So a flip is "click the OTHER segment", never "click the switch", and the
+ * armed rail is read from the native `checked` of that segment's radio instead
+ * of from `aria-checked` on a `role="switch"`. The assertions in this file are
+ * the SAME assertions; only the shape of the control they read has changed.
+ */
+type Rail = "BOOSTED" | "NORMAL";
+const railRadio = (rail: Rail, prefix = TOGGLE) =>
+  screen.getByTestId(`${prefix}-${rail}`) as HTMLInputElement;
+const chooseRail = (rail: Rail, prefix = TOGGLE) =>
+  fireEvent.click(railRadio(rail, prefix));
+
 const GUIDANCE = "normal-rail-warmup-note";
 const COST_LABEL = "schedule-post-cost-label";
 
@@ -199,19 +216,53 @@ async function selectAccount() {
 describe("the rail toggle on a BOOSTED deal", () => {
   it("renders, and starts on boosted — the option that spends", async () => {
     await openCompose("BOOSTED");
-    const toggle = await screen.findByTestId(TOGGLE);
-    // `role="switch"` + aria-checked is the accessible statement of the
-    // default; a screen reader must be able to hear which rail is armed.
-    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    await screen.findByTestId(TOGGLE);
+    // Both rails are on screen and BOOSTED is the checked one — a real radio
+    // group, so a screen reader hears "Boosted, selected, 1 of 2" rather than
+    // "Boosted posting, on".
+    expect(railRadio("BOOSTED").checked).toBe(true);
+    expect(railRadio("NORMAL").checked).toBe(false);
     // Boosted is the selected rail, so the guidance about the OTHER one is
     // not on screen yet.
     expect(screen.queryByTestId(GUIDANCE)).toBeNull();
   });
 
+  /**
+   * ⛳ A RADIO GROUP, NOT TWO BUTTONS. A segmented control that picks one of N
+   * mutually exclusive things has to ANNOUNCE that: "Boosted, selected, 1 of
+   * 2", and arrow keys have to move between the cells. The deal page's own
+   * strip (app/campaigns/[id]) is a `role="group"` of `aria-pressed` buttons
+   * with no arrow-key handling, which is a filter's shape — so this one opts
+   * into `SegmentedTabs`' `radio` mode instead of copying that.
+   *
+   * ⚠️ WHAT IS PINNED HERE IS THE SHAPE, because the BEHAVIOUR is the
+   * browser's. Each cell is a native `<input type="radio">` sharing one name,
+   * so roving tab order, ArrowLeft/ArrowRight/Home/End and the selected-state
+   * announcement come from the platform and cannot rot in our code. jsdom does
+   * not implement radio arrow navigation, so asserting it here would test
+   * nothing; it was verified in a real browser instead (Chromium: ArrowRight
+   * moves BOOSTED → NORMAL, ArrowLeft back, and one Tab leaves the group).
+   * What CAN rot is this markup — a hand-rolled pair of buttons would pass
+   * every other test in this file — so that is what this guards.
+   */
+  it("is a radio group with a name, one radio per rail, and the armed one checked", async () => {
+    await openCompose("BOOSTED");
+    const group = await screen.findByRole("radiogroup", { name: "Posting rail" });
+    expect(group).toBeTruthy();
+    const radios = screen.getAllByRole("radio");
+    expect(radios).toHaveLength(2);
+    // One shared `name` is what makes the browser treat them as ONE group.
+    const names = new Set(radios.map((r) => r.getAttribute("name")));
+    expect(names.size).toBe(1);
+    expect([...names][0]).toBeTruthy();
+    expect(railRadio("BOOSTED").checked).toBe(true);
+    expect(railRadio("NORMAL").checked).toBe(false);
+  });
+
   it("switching to normal drops the credit figure to nothing, and back restores it", async () => {
     await openCompose("BOOSTED");
     await selectAccount();
-    const toggle = await screen.findByTestId(TOGGLE);
+    await screen.findByTestId(TOGGLE);
 
     // ON the boosted rail: the button carries the real per-platform figure.
     const boosted = await screen.findByTestId(COST_LABEL);
@@ -225,15 +276,15 @@ describe("the rail toggle on a BOOSTED deal", () => {
 
     // OFF: normal API posting is free, so there is NO figure on the button —
     // `postRailCost` says zero, and zero credits is rendered as no charge.
-    fireEvent.click(toggle);
+    chooseRail("NORMAL");
     await waitFor(() => expect(screen.queryByTestId(COST_LABEL)).toBeNull());
     expect(
       postRailCost({ rail: "NORMAL", unitCredits: UNIT, platformCount: 1 })
         .credits,
     ).toBe(0);
 
-    // …and back, so the switch is genuinely two-way.
-    fireEvent.click(toggle);
+    // …and back, so the control is genuinely two-way.
+    chooseRail("BOOSTED");
     await waitFor(() =>
       expect(screen.getByTestId(COST_LABEL).textContent).toContain(
         String(expected),
@@ -243,11 +294,12 @@ describe("the rail toggle on a BOOSTED deal", () => {
 
   it("says warm-up is not included once the normal rail is chosen", async () => {
     await openCompose("BOOSTED");
-    fireEvent.click(await screen.findByTestId(TOGGLE));
+    await screen.findByTestId(TOGGLE);
+    chooseRail("NORMAL");
     const note = await screen.findByTestId(GUIDANCE);
     expect(note.textContent).toMatch(/auto-warm-up is\s+not included/i);
     // The way OUT is named on the surface that has one.
-    expect(note.textContent).toMatch(/boosted posting/i);
+    expect(note.textContent).toMatch(/pick Boosted/i);
   });
 });
 
@@ -255,10 +307,11 @@ describe("a NORMAL deal", () => {
   it("renders no toggle at all — not a disabled one", async () => {
     await openCompose("NORMAL");
     expect(screen.queryByTestId(TOGGLE)).toBeNull();
-    // Nothing wearing a switch role is offering the rail either.
-    for (const el of screen.queryAllByRole("switch")) {
-      expect(el.getAttribute("data-testid")).not.toBe(TOGGLE);
-    }
+    // …and neither segment is on screen on its own, so there is nothing to
+    // pick and nothing wearing a dead control's shape.
+    expect(screen.queryByTestId(`${TOGGLE}-BOOSTED`)).toBeNull();
+    expect(screen.queryByTestId(`${TOGGLE}-NORMAL`)).toBeNull();
+    expect(screen.queryAllByRole("radiogroup")).toHaveLength(0);
   });
 
   it("still gets the guidance, pointing at a boosted deal", async () => {

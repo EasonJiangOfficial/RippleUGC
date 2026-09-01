@@ -26,6 +26,7 @@ import { DateField } from "@/components/ui/DateField";
  * flat field, and their labels onto the spec's micro-caps mono.
  */
 
+import { useId } from "react";
 import { tabClass } from "@/components/ui/Tabs";
 
 export interface SegmentedTabOption<T extends string> {
@@ -59,6 +60,26 @@ export interface SegmentedTabsProps<T extends string> {
   size?: "default" | "xs";
   /** Extra classes on the group container (spacing only). */
   className?: string;
+  /**
+   * Render a real RADIO GROUP instead of the default `role="group"` of
+   * `aria-pressed` toggle buttons.
+   *
+   * ⛳ WHY THIS EXISTS (2026-08-31). The default shape is a set of independent
+   * toggles, which is honest for a FILTER strip but wrong for a control that
+   * picks one of N mutually exclusive things: a screen reader announces
+   * "pressed", not "selected 1 of 2", and there is no arrow-key movement
+   * between the cells. `PostRailChoice` picks the rail a post goes out on, so
+   * it takes this mode.
+   *
+   * It is a NATIVE `<input type="radio">` per cell (visually hidden inside its
+   * label), so roving tab order, arrow keys, Home/End and the selected-state
+   * announcement all come from the browser rather than from a hand-rolled
+   * keydown handler. The existing callers are untouched: the default is still
+   * the button/`aria-pressed` group their tests assert.
+   */
+  radio?: boolean;
+  /** With `radio`, each cell's input gets `data-testid={`${testIdPrefix}-${value}`}`. */
+  testIdPrefix?: string;
 }
 
 /** Segmented pill control, styled like the Top-videos range tabs. */
@@ -72,8 +93,14 @@ export function SegmentedTabs<T extends string>({
   fill = false,
   size = "default",
   className = "",
+  radio = false,
+  testIdPrefix,
 }: SegmentedTabsProps<T>) {
   const xs = size === "xs";
+  // One radio NAME per mounted control, so two segmented controls on one page
+  // (the planner slide-out and the composer both mount a rail picker) are two
+  // independent groups instead of one group of four.
+  const groupName = useId();
   const container = [
     "flex items-center p-0.5 surface-secondary transition-opacity",
     fill ? "w-full gap-0.5" : "flex-wrap gap-1",
@@ -97,24 +124,49 @@ export function SegmentedTabs<T extends string>({
     // that is unchanged.
     xs ? "rounded-sm px-1.5 py-0.5 text-control" : "rounded-md px-2.5 py-1 text-xs",
   ].join(" ");
+  const active = "bg-[var(--surface)] text-themed shadow-sm";
+  const idle = "text-themed-muted hover:text-themed";
+  // The label carries the ring because the input it wraps is `sr-only`; the
+  // button variant keeps its own `focus-visible:` classes from `segment`.
+  const labelRing =
+    "inline-flex items-center justify-center cursor-pointer has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[var(--ring)] has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-[var(--background)]";
   return (
-    <div role="group" aria-label={ariaLabel} className={container}>
-      {options.map((t) => (
-        <button
-          key={t.value}
-          type="button"
-          aria-pressed={value === t.value}
-          disabled={disableButtons ? disabled : undefined}
-          onClick={() => onChange(t.value)}
-          className={`${segment} ${
-            value === t.value
-              ? "bg-[var(--surface)] text-themed shadow-sm"
-              : "text-themed-muted hover:text-themed"
-          }`}
-        >
-          {t.label}
-        </button>
-      ))}
+    <div
+      role={radio ? "radiogroup" : "group"}
+      aria-label={ariaLabel}
+      className={container}
+    >
+      {options.map((t) =>
+        radio ? (
+          <label
+            key={t.value}
+            className={`${segment} ${labelRing} ${value === t.value ? active : idle}`}
+          >
+            <input
+              type="radio"
+              className="sr-only"
+              name={groupName}
+              value={t.value}
+              checked={value === t.value}
+              disabled={disableButtons ? disabled : undefined}
+              data-testid={testIdPrefix ? `${testIdPrefix}-${t.value}` : undefined}
+              onChange={() => onChange(t.value)}
+            />
+            {t.label}
+          </label>
+        ) : (
+          <button
+            key={t.value}
+            type="button"
+            aria-pressed={value === t.value}
+            disabled={disableButtons ? disabled : undefined}
+            onClick={() => onChange(t.value)}
+            className={`${segment} ${value === t.value ? active : idle}`}
+          >
+            {t.label}
+          </button>
+        ),
+      )}
     </div>
   );
 }

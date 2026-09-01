@@ -49,7 +49,7 @@ describe("resolvePostToAccountIds — the rail", () => {
     // Names the offending id AND the way out, because the creator cannot fix
     // this from the error alone — the fix is the toggle, not the list.
     expect(!out.ok && out.error).toContain("mine");
-    expect(!out.ok && out.error).toMatch(/boosted posting off/i);
+    expect(!out.ok && out.error).toMatch(/pick normal posting/i);
   });
 
   it("says the opposite thing on the normal rail — the fix differs", () => {
@@ -61,7 +61,7 @@ describe("resolvePostToAccountIds — the rail", () => {
       rail: "NORMAL",
     });
     expect(out.ok).toBe(false);
-    expect(!out.ok && out.error).toMatch(/turn boosted posting on/i);
+    expect(!out.ok && out.error).toMatch(/pick boosted/i);
   });
 
   it("the FOREIGN-account rejection still wins — it is the security one", () => {
