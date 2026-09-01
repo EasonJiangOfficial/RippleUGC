@@ -250,23 +250,13 @@ export function CampaignCard({
             </span>
           </div>
 
-          {(campaign.connectedAccounts?.length ?? 0) > 0 ? (
-            <div className="flex flex-wrap gap-2">
-              {campaign.connectedAccounts!.map((account) => (
-                <div
-                  key={account.id}
-                  className="flex items-center gap-1.5 rounded-sm border border-[var(--hairline)] px-2 py-0.5 font-mono text-mono-data text-themed-muted"
-                >
-                  <PlatformGlyph platform={account.platform} />
-                  @{account.username}
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="font-mono text-micro uppercase text-themed-dim">
-              No accounts linked
-            </p>
-          )}
+          {/* ⛔ NO ACCOUNT CHIPS ON THE CARD (owner, 2026-08-31: *"dont
+              list the attached social media accounts on the cards"*). The
+              handles are a detail of the deal, not a way to tell two deals
+              apart in a grid, and three of them wrapped to two rows and
+              outweighed the name. They are still on the deal page itself,
+              and the delete dialog still names them - that one is a warning
+              about what is being removed, not decoration. */}
         </div>
       </div>
     </div>

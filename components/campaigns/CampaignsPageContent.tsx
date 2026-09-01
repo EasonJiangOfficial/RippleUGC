@@ -261,35 +261,13 @@ function CampaignCard({
             <span>{campaign._count?.scheduledPosts ?? 0} scheduled posts</span>
           </div>
 
-          {(campaign.connectedAccounts?.length ?? 0) > 0 ? (
-            <div className="flex flex-wrap gap-2">
-              {campaign.connectedAccounts!.map((account) => {
-                // Exhaustive per-platform glyphs. The old IG-else-TikTok
-                // ternary rendered YouTube/Facebook accounts with a TikTok
-                // icon, which read as "connected the wrong platform".
-                const platform = account.platform.toUpperCase();
-                return (
-                  <div
-                    key={account.id}
-                    className="flex items-center gap-1.5 surface-secondary rounded-full px-2.5 py-1 text-xs text-themed-muted"
-                  >
-                    {platform === "INSTAGRAM" ? (
-                      <Instagram className="w-3 h-3 text-[var(--color-instagram)]" />
-                    ) : platform === "YOUTUBE" ? (
-                      <YouTubeIcon className="w-3 h-3 text-[var(--color-danger)]" />
-                    ) : platform === "FACEBOOK" ? (
-                      <FacebookIcon className="w-3 h-3 text-[var(--chart-facebook)]" />
-                    ) : (
-                      <TikTokIcon className="w-3 h-3 text-themed" />
-                    )}
-                    {formatHandle(account.username)}
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <p className="text-xs text-themed-dim">No accounts linked</p>
-          )}
+          {/* ⛔ NO ACCOUNT CHIPS ON THE CARD (owner, 2026-08-31: *"dont
+              list the attached social media accounts on the cards"*). The
+              handles are a detail of the deal, not a way to tell two deals
+              apart in a grid, and three of them wrapped to two rows and
+              outweighed the name. They are still on the deal page itself,
+              and the delete dialog still names them - that one is a warning
+              about what is being removed, not decoration. */}
         </div>
 
       </Card>
