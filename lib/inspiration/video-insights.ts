@@ -70,6 +70,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { engagementVelocity } from "@/lib/inspiration/trends";
+import { safeExternalHref } from "@/lib/planner/reference-video";
 
 export type VideoInsightsSource =
   | "PUBLIC_CREATOR_VIDEO"
@@ -103,6 +104,21 @@ export interface VideoInsights {
   readonly postedAt: string | null;
   readonly creatorHandle: string | null;
   readonly followerCount: number | null;
+  /**
+   * Link to the ORIGINAL post on Instagram/TikTok/YouTube. Owner, 2026-09-01:
+   * *"on inspriatoin posts there should be a link to the actual post on the
+   * social media platform"*.
+   *
+   * Served from here rather than threaded as a prop because all THREE backing
+   * models carry a `postUrl` column and every panel that shows post details
+   * already fetches this payload — one field here reaches every surface.
+   *
+   * The column is non-nullable in the schema, but a scraped row can still
+   * hold an empty string or junk, so it is passed through `safeExternalHref`:
+   * `null` here means "no usable link", and the panel renders nothing rather
+   * than a dead anchor.
+   */
+  readonly postUrl: string | null;
   // ─── Transcript ───────────────────────────────────────────────────────────
   readonly transcript: string | null;
 }
@@ -171,6 +187,7 @@ async function getPublicCreatorVideoInsights(
       postedAt: true,
       caption: true,
       transcript: true,
+      postUrl: true,
       creatorId: true,
       creator: { select: { username: true, followerCount: true } },
     },
@@ -208,6 +225,7 @@ async function getPublicCreatorVideoInsights(
     postedAt: row.postedAt ? row.postedAt.toISOString() : null,
     creatorHandle: row.creator.username,
     followerCount: row.creator.followerCount,
+    postUrl: safeExternalHref(row.postUrl ?? null),
     transcript: row.transcript,
   };
 }
@@ -224,6 +242,7 @@ async function getTrendingFormatExampleInsights(
       commentCount: true,
       postedAt: true,
       caption: true,
+      postUrl: true,
     },
   });
   if (!row) return null;
@@ -248,6 +267,7 @@ async function getTrendingFormatExampleInsights(
     // No creator relation on this model at all.
     creatorHandle: null,
     followerCount: null,
+    postUrl: safeExternalHref(row.postUrl ?? null),
     // No transcript/enrichment columns on this model at all.
     transcript: null,
   };
@@ -266,6 +286,7 @@ async function getTrendVideoInsights(
       postedAt: true,
       caption: true,
       transcript: true,
+      postUrl: true,
       creatorHandle: true,
       platform: true,
     },
@@ -318,6 +339,7 @@ async function getTrendVideoInsights(
     // No creator RELATION on this model at all (see module doc) — no
     // follower-count column anywhere on or reachable from TrendVideo.
     followerCount: null,
+    postUrl: safeExternalHref(row.postUrl ?? null),
     transcript: row.transcript,
   };
 }
