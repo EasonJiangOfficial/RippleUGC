@@ -89,6 +89,12 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import {
+  earliestScheduleMs,
+  leadTimeRefusal,
+  scheduleLeadTime,
+} from "@/lib/scheduling/lead-time";
+
 import { ReferenceVideoType, type Plan } from "@prisma/client";
 import { createId } from "@paralleldrive/cuid2";
 
@@ -1175,6 +1181,41 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       return i.premiumRail === true || Boolean(id && campaignBoostedById.get(id));
     }).length;
     const editCount = items.filter((i) => i.autoEdit === true).length;
+
+    // ── The boosted rail's 3-hour lead time (owner, 2026-08-31) ────────────
+    // This door had NO time floor of any kind, so a boosted batch could be
+    // planned for ten minutes out — a handoff no partner can service. The
+    // rule is the same one `POST /api/posts` and `PATCH /api/posts/[id]`
+    // enforce, from the same constant (`lib/scheduling/lead-time.ts`).
+    //
+    // ⛔ THE WHOLE BATCH, EVEN FOR ONE ROW — the same rule the premium gate
+    // below states. Planning the far-enough rows and dropping the rest is the
+    // half-planned batch this route refuses everywhere else. Named rather
+    // than counted, so the creator knows WHICH row to move.
+    const boostedLead = scheduleLeadTime({ boosted: true });
+    const nowMsForLead = Date.now();
+    const tooSoonBoosted = items.filter((i) => {
+      const id = resolveRowDeal(i.campaignId, campaignId);
+      const isBoosted =
+        i.premiumRail === true || Boolean(id && campaignBoostedById.get(id));
+      return (
+        isBoosted &&
+        new Date(i.scheduledAt).getTime() - nowMsForLead < boostedLead.ms
+      );
+    });
+    if (tooSoonBoosted.length > 0) {
+      return NextResponse.json(
+        {
+          error: leadTimeRefusal(boostedLead, nowMsForLead),
+          code: "BOOSTED_MIN_LEAD_TIME",
+          earliestAt: new Date(
+            earliestScheduleMs(boostedLead, nowMsForLead),
+          ).toISOString(),
+          tooSoonAt: tooSoonBoosted.map((i) => i.scheduledAt),
+        },
+        { status: 400 },
+      );
+    }
 
     // ⛳ THE `/auto-edit` DELIVERIES PAGE'S BATCH-FOLDER ID (EditRequest.
     // batchGroupId). Minted ONCE for this whole call, and ONLY when it is

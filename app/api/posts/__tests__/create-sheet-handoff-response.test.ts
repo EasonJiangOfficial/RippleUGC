@@ -161,7 +161,11 @@ import { HANDOFF_SHEET_ENV_VARS } from "@/lib/sheets/handoff-config";
 
 const USER_ID = "user-1";
 const ACCOUNT_ID = "acct-ig-1";
-const SCHEDULED_ISO = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+// 4 hours out, not 2. These fixtures post on the BOOSTED rail, which since
+// 2026-08-31 requires 3 hours of lead time (`lib/scheduling/lead-time.ts`) —
+// the partner posts these by hand off the Sheet. At 2 hours every case here
+// would 400 on the lead time and never reach the handoff behaviour under test.
+const SCHEDULED_ISO = new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString();
 const ORIGINAL_ENV = { ...process.env };
 
 /**

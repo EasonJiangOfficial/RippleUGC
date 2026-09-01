@@ -6,6 +6,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
+import {
+  earliestScheduleMs,
+  leadTimeRefusal,
+  scheduleLeadTime,
+} from "@/lib/scheduling/lead-time";
+
 import { resolveActingUserId } from "@/lib/community";
 import {
   scopeRowAdmission,
@@ -509,31 +515,42 @@ export async function POST(req: NextRequest) {
   // enough for BullMQ to pick up the job. Only honored when there's
   // no lead-time requirement, since approval needs real lead time and can't
   // be skipped. The UI should disable the Post Now checkbox in that case.
-  let minBufferMs: number;
-  let minBufferLabel: string;
-  if (needsLeadTime) {
-    minBufferMs = 5 * 60 * 1000;
-    minBufferLabel = "5 minutes";
-  } else if (postNow) {
-    minBufferMs = 10 * 1000;
-    minBufferLabel = "10 seconds";
-  } else {
-    minBufferMs = 30 * 1000;
-    minBufferLabel = "30 seconds";
-  }
+  //
+  // ⚠️ BOOSTED OVERRIDES ALL THREE (owner, 2026-08-31): a boosted post is
+  // posted BY HAND by a partner off the Google Sheet, so it needs 3 hours of
+  // lead time and "Post Now" is not a thing that can be honoured on that rail.
+  // The ladder itself now lives in `lib/scheduling/lead-time.ts` so this route,
+  // PATCH /api/posts/[id], the batch door and the two compose surfaces all read
+  // ONE constant. Do not re-inline it here.
+  const lead = scheduleLeadTime({
+    boosted: stampedPremiumRail,
+    needsApproval: needsLeadTime,
+    postNow,
+  });
+  const minBufferMs = lead.ms;
   // Post Now = publish as soon as BullMQ can pick the job up. The time picker is
   // minute-granular, so the UI rounds "now" up to the next whole minute (up to
   // ~60s away) — overriding to now + the minimal buffer makes it genuinely
   // immediate. Only when no lead time is required (approval can't be
   // skipped). This also means the early "must be in the future" sanity check
   // never blocks Post Now even if the client sends the current minute.
-  if (postNow && !needsLeadTime) {
+  // ⚠️ NOT on the boosted rail — there `minBufferMs` is 3 hours, and silently
+  // rewriting the creator's time three hours forward is exactly the "silently
+  // rewrite it" behaviour the ruling forbids. Boosted falls through to the
+  // refusal below, which NAMES the earliest time it would accept.
+  if (postNow && !needsLeadTime && !stampedPremiumRail) {
     scheduledDate = new Date(Date.now() + minBufferMs);
   }
 
   if (scheduledDate.getTime() - Date.now() < minBufferMs) {
+    const nowMs = Date.now();
     return NextResponse.json(
-      { error: `Posts must be scheduled at least ${minBufferLabel} in the future` },
+      {
+        error: leadTimeRefusal(lead, nowMs),
+        code: stampedPremiumRail ? "BOOSTED_MIN_LEAD_TIME" : undefined,
+        // The instant, so a browser can re-say it in the creator's own zone.
+        earliestAt: new Date(earliestScheduleMs(lead, nowMs)).toISOString(),
+      },
       { status: 400 }
     );
   }

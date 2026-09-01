@@ -5,6 +5,12 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import {
+  earliestScheduleMs,
+  leadTimeRefusal,
+  scheduleLeadTime,
+} from "@/lib/scheduling/lead-time";
+
 import { Prisma, type Plan, type ScheduledPost } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
@@ -2242,11 +2248,34 @@ async function patchHandler(
   // so a blank-draft slideout save with the Post Now toggle on always
   // clears the buffer (the slideout rounds to the next minute mark +15s
   // ahead which is only sometimes ≥ 30s in the future).
-  const minBufferMs = postNow ? 10 * 1000 : 30 * 1000;
-  const minBufferLabel = postNow ? "10 seconds" : "30 seconds";
-  if (newDate && newDate.getTime() - Date.now() < minBufferMs) {
+  //
+  // ⚠️ AND BOOSTED OVERRIDES BOTH (owner, 2026-08-31). `effectivePremiumRail`
+  // is the rail this post will be on AFTER this write, resolved ~550 lines
+  // above — so a request that FLIPS the rail to boosted is judged against the
+  // 3-hour floor, not against the rail the row is leaving. That is the
+  // toggle-flip case: a time picked 30 minutes out on the normal rail cannot
+  // be carried onto the boosted rail by a PATCH.
+  const lead = scheduleLeadTime({ boosted: effectivePremiumRail, postNow });
+  const minBufferMs = lead.ms;
+  // ⚠️ THE FLIP WITH NO NEW DATE IS THE ONE THAT GETS THROUGH OTHERWISE.
+  // A creator can PATCH `premiumRail: true` and send NO `scheduledAt` at all,
+  // leaving a time 30 minutes out sitting on the boosted rail — the exact
+  // "silently submit it" outcome the ruling names. So when, and ONLY when, this
+  // request is what MOVES the post onto the boosted rail, the row's existing
+  // time is judged too. A caption autosave on a post already near its time is
+  // untouched, because it neither carries a date nor flips the rail.
+  const railFlippingToBoosted =
+    nextPremiumRail === true && post.premiumRail !== true;
+  const judgedDate =
+    newDate ?? (railFlippingToBoosted ? post.scheduledAt : undefined);
+  if (judgedDate && judgedDate.getTime() - Date.now() < minBufferMs) {
+    const nowMs = Date.now();
     return NextResponse.json(
-      { error: `Posts must be scheduled at least ${minBufferLabel} in the future` },
+      {
+        error: leadTimeRefusal(lead, nowMs),
+        code: effectivePremiumRail ? "BOOSTED_MIN_LEAD_TIME" : undefined,
+        earliestAt: new Date(earliestScheduleMs(lead, nowMs)).toISOString(),
+      },
       { status: 400 }
     );
   }
@@ -5418,7 +5447,10 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
     include: {
       video: { select: { id: true, storagePath: true } },
       engagementSessions: { select: { id: true } },
-      _count: { select: { targets: true } },
+      // `plannedEditRequests` — see `AutoShellFields.hasEditRequest`. A row the
+      // creator already paid an editor for must never be mistaken for an empty
+      // daily shell and soft-cancelled out of the planner.
+      _count: { select: { targets: true, plannedEditRequests: true } },
     },
   });
   if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -5469,6 +5501,7 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
       creativePhase: post.creativePhase,
       description: post.description,
       targetCount: post._count.targets,
+      hasEditRequest: post._count.plannedEditRequests > 0,
     })
   ) {
     // CAS the soft-cancel on the (id, status, publishJobId) tuple read above so a

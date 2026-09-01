@@ -173,7 +173,11 @@ holder.current = merged;
 import { POST } from "@/app/api/posts/route";
 
 const NOW = new Date("2026-08-14T12:00:00.000Z").getTime();
-const SCHEDULED_ISO = "2026-08-14T14:00:00.000Z";
+// NOW + 4 hours. This request is on the BOOSTED rail, which needs 3 hours of
+// lead time since 2026-08-31 (`lib/scheduling/lead-time.ts`); the old +2h
+// fixture now 400s on the lead time before the tutorial-prefix guard is ever
+// consulted, which would make every assertion here vacuous.
+const SCHEDULED_ISO = "2026-08-14T16:00:00.000Z";
 
 function req(description: string): NextRequest {
   return new NextRequest("http://localhost/api/posts", {

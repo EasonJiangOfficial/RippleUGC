@@ -93,14 +93,24 @@ import {
   campaignConnectMode,
   type CampaignConnectMode,
 } from "@/lib/connected-account/admin-connect-policy";
-import { sameRailWhere } from "@/lib/connected-account/rails";
+import {
+  PARTNER_PROVIDER,
+  sameRailWhere,
+} from "@/lib/connected-account/rails";
 
 /**
  * Display marker on a handle-only row. A plain String column — not an enum,
  * not a User role. `castProviderName` already throws on it, which is the
  * second publish-edge guard. Do NOT add this to `ProviderName`.
+ *
+ * ⛳ DECLARED IN `rails.ts` AND RE-EXPORTED HERE. This module imports `prisma`,
+ * so a `"use client"` compose surface cannot import from it — and the compose
+ * surfaces need this marker to show one rail's accounts at a time
+ * (`accountMatchesRail`). Two literals in one directory is exactly the drift
+ * `rails.ts` warns about, so the string lives once, in the pure module, and
+ * every existing importer of this name keeps working unchanged.
  */
-export const PARTNER_PROVIDER = "PARTNER";
+export { PARTNER_PROVIDER };
 
 /** The only token a partner-managed row may ever hold. Never a real credential. */
 export const PARTNER_ACCESS_TOKEN = "";
@@ -479,10 +489,19 @@ export async function adminConnectAccountToCampaign(
           );
         }
 
-        // ── Platform slot: re-checked FRESH, PER RAIL ───────────────────────
-        // One live account per platform per campaign PER RAIL — the same rule
-        // the creator's attach route enforces (`sameRailWhere`). Re-binding the
-        // SAME account is idempotent and must not trip on itself.
+        // ── Platform slot: re-checked FRESH, API RAIL ONLY ──────────────────
+        // One live account per platform per campaign ON THE API RAIL — the same
+        // rule the creator's attach route enforces (`sameRailWhere(true)`).
+        // Re-binding the SAME account is idempotent and must not trip on itself.
+        //
+        // ⚠️ THE PARTNER RAIL HAS NO SLOT (owner, 2026-08-31). A boosted deal is
+        // delivered by a partner who may run SEVERAL handles on one platform —
+        // *"boosted campaigns could have a different amount of accounts"* — so a
+        // token-less handle is never refused for occupancy. See
+        // {@link adminAttachPartnerHandle} for the same ruling on the mint path.
+        // The API rail keeps its slot: two OAuth accounts for one platform on
+        // one campaign is still a genuine conflict, because posting would not
+        // know which one to publish through.
         //
         // ⚠️ THE RAIL IS RESOLVED WITH A `count`, NOT BY SELECTING THE TOKEN.
         // `accessToken` is in CONNECTED_ACCOUNT_FORBIDDEN_SELECT_FIELDS and
@@ -495,22 +514,24 @@ export async function adminConnectAccountToCampaign(
             (await tx.connectedAccount.count({
               where: { id: account.id, ...sameRailWhere(true) },
             })) === 1;
-          const occupied = await tx.connectedAccount.findFirst({
-            where: {
-              campaignId: input.campaignId,
-              platform: account.platform,
-              disconnectedAt: null,
-              id: { not: account.id },
-              ...sameRailWhere(accountIsApiRail),
-            },
-            select: { username: true },
-          });
-          if (occupied) {
-            throw new AdminConnectRefusalError(
-              "PLATFORM_SLOT_TAKEN",
-              `This campaign already has a ${String(account.platform).toLowerCase()} ` +
-                `account (@${occupied.username}). Detach it first.`,
-            );
+          if (accountIsApiRail) {
+            const occupied = await tx.connectedAccount.findFirst({
+              where: {
+                campaignId: input.campaignId,
+                platform: account.platform,
+                disconnectedAt: null,
+                id: { not: account.id },
+                ...sameRailWhere(true),
+              },
+              select: { username: true },
+            });
+            if (occupied) {
+              throw new AdminConnectRefusalError(
+                "PLATFORM_SLOT_TAKEN",
+                `This campaign already has a ${String(account.platform).toLowerCase()} ` +
+                  `account (@${occupied.username}). Detach it first.`,
+              );
+            }
           }
         }
 
@@ -635,7 +656,8 @@ function isPartnerHandlePlatform(value: string): value is PartnerHandlePlatform 
  * {@link adminConnectAccountToCampaign}:
  *   1. re-read the campaign; refuse unless ADMIN_CONTROLLED
  *   2. upsert on `userId_platform_platformUserId`
- *   3. re-check the platform slot (`PLATFORM_SLOT_TAKEN`)
+ *   3. (no platform-slot check — the partner rail is a SET, not a slot;
+ *      see the comment at the write site for the 2026-08-31 ruling)
  *   4. write the `AdminAccountConnection` row in the same tx
  *
  * ⛔ Does NOT call any fingerprint / anti-trial-recycle writer — a synthetic
@@ -718,31 +740,28 @@ export async function adminAttachPartnerHandle(
           );
         }
 
-        // Occupancy BEFORE upsert so a taken slot never writes. Exclude the
-        // existing row (same handle, this campaign) so re-add is idempotent.
+        // ⛳ NO OCCUPANCY CHECK HERE — ON PURPOSE (owner, 2026-08-31).
         //
-        // PARTNER RAIL ONLY (2026-08-29). This function mints a token-less
-        // partner handle, so the slot it claims is the PARTNER slot. The
-        // creator's OWN OAuth account for the same platform holds the API-rail
-        // slot on the same deal and must not make this attach look taken —
-        // that is the whole point of the deal carrying two sets.
-        const occupied = await tx.connectedAccount.findFirst({
-          where: {
-            campaignId: input.campaignId,
-            platform,
-            disconnectedAt: null,
-            ...sameRailWhere(false),
-            ...(existing ? { id: { not: existing.id } } : {}),
-          },
-          select: { username: true },
-        });
-        if (occupied) {
-          throw new AdminConnectRefusalError(
-            "PLATFORM_SLOT_TAKEN",
-            `This campaign already has a ${String(platform).toLowerCase()} ` +
-              `account (@${occupied.username}). Detach it first.`,
-          );
-        }
+        // 2026-08-29 this function claimed a PARTNER-rail slot: one partner
+        // handle per platform per campaign. The owner hit that refusal live —
+        // adding a second Instagram handle to "Boosted Demo Deal" was answered
+        // with *"This campaign already has a instagram account
+        // (@ripple_partner). Detach it first."* — and ruled it wrong: boosted
+        // delivery is a human partner who may run SEVERAL accounts on one
+        // platform for one deal (*"boosted campaigns could have a different
+        // amount of accounts"*). So the partner rail is a SET, not a slot.
+        //
+        // ⚠️ THIS DOES NOT WEAKEN THE API RAIL. The creator's own OAuth account
+        // for the same platform is still one-per-campaign — enforced in
+        // `adminConnectAccountToCampaign` above and in the creator attach route,
+        // both via `sameRailWhere(true)`. Nothing here can create a token-bearing
+        // row: the upsert below pins `accessToken: PARTNER_ACCESS_TOKEN` ("").
+        //
+        // The two real guards that remain are the ones that protect somebody
+        // ELSE's data, and both still run: HANDLE_ON_ANOTHER_CAMPAIGN above
+        // (never steal a handle from another deal) and the unique key
+        // (userId, platform, platformUserId), which makes re-adding the SAME
+        // handle to the SAME campaign idempotent rather than duplicating it.
 
         const upserted = await tx.connectedAccount.upsert({
           where: {

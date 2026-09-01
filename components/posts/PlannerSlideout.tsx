@@ -87,8 +87,18 @@ import {
 import { TikTokPreviewCard } from "@/components/posts/TikTokPreviewCard";
 import { ReviewLinkShare } from "@/components/posts/ReviewLinkShare";
 import { BoostedMark, BoostedRailNote } from "@/components/posts/BoostedMark";
-import { PostRailChoice } from "@/components/posts/PostRailChoice";
+import {
+  PostRailChoice,
+  emptyRailNotice,
+  railSwitchNotice,
+} from "@/components/posts/PostRailChoice";
+import { accountMatchesRail } from "@/lib/connected-account/rails";
 import type { PostRail } from "@/lib/credits/premium-post-cost";
+import {
+  BOOSTED_MIN_LEAD_MINUTES,
+  leadTimeRefusal,
+  scheduleLeadTime,
+} from "@/lib/scheduling/lead-time";
 import {
   CAMPAIGN_FULFILMENT,
   isPartnerRailCampaign,
@@ -1036,6 +1046,44 @@ export function PlannerSlideout({
   const [script, setScript] = useState("");
   const [hashtags, setHashtags] = useState(campaignDefaultHashtags ?? "");
   const [scheduledAt, setScheduledAt] = useState("");
+  /**
+   * ⛳ THE BOOSTED RAIL'S 3-HOUR FLOOR (owner, 2026-08-31). A boosted post is
+   * posted BY HAND by a partner off the Google Sheet, so it needs three hours
+   * of lead time. DERIVED from `premiumRail`, never its own state — flipping
+   * the rail toggle re-derives it in the same render, so the picker's floor
+   * moves with the toggle and `leadTimeWarning` below appears the moment a
+   * time that was fine on the normal rail stops being fine on the boosted one.
+   * The number is the server's constant; the two cannot disagree.
+   */
+  const minLeadMinutes = premiumRail
+    ? BOOSTED_MIN_LEAD_MINUTES
+    : runWarmup
+      ? 5
+      : 0;
+  /**
+   * Non-null when the CURRENTLY PICKED time is inside the lead-time window.
+   * ⚠️ Shown, never auto-corrected: silently pushing the creator's chosen time
+   * three hours forward is exactly the silent rewrite the ruling forbids.
+   * Recomputed every render (two `Date` reads — cheaper than memoising), so a
+   * rail flip surfaces it immediately.
+   */
+  const leadTimeWarning = (() => {
+    if (!scheduledAt) return null;
+    const when = new Date(scheduledAt).getTime();
+    if (Number.isNaN(when)) return null;
+    const lead = scheduleLeadTime({ boosted: premiumRail });
+    const nowMs = Date.now();
+    if (when - nowMs >= lead.ms) return null;
+    return leadTimeRefusal(lead, nowMs, (ms) =>
+      new Date(ms).toLocaleString(undefined, {
+        weekday: "short",
+        hour: "numeric",
+        minute: "2-digit",
+        month: "short",
+        day: "numeric",
+      }),
+    );
+  })();
   const [selectedAccounts, setSelectedAccounts] = useState<Set<string>>(
     new Set()
   );
@@ -1068,11 +1116,52 @@ export function PlannerSlideout({
 
   // ─── Filter valid accounts ──────────────────────────────────────────────────
 
+  /**
+   * ⛳ THE ACCOUNTS THIS RAIL CAN ACTUALLY POST TO (owner, 2026-08-31: *"The
+   * account list should switch because boosted campaigns could have a
+   * different amount of accounts or different accounts connected than the
+   * normal posting"*).
+   *
+   * ⚠️ FILTERED ONLY WHERE THERE IS A CHOICE. `rail` is state that exists on
+   * every deal but only MEANS anything when `boostLive` — it initialises to
+   * "BOOSTED" and a normal deal renders no switch, so keying the list off it
+   * unconditionally would show a normal deal only the partner handles it does
+   * not have and hide every account it does. `listRail` is that guard: null on
+   * a deal with no switch, and the list is then exactly what it always was.
+   */
+  const listRail = boostLive ? rail : null;
   const validAccounts = campaignAccounts.filter((a) => {
     if (!YOUTUBE_ENABLED && a.platform === "YOUTUBE") return false;
+    // DISPLAY predicate on the display marker — the client never holds
+    // `accessToken`. `assertApiRail` is still what stops a publish.
+    if (listRail && !accountMatchesRail(a, listRail)) return false;
     if (!a.tokenExpiresAt) return true;
     return new Date(a.tokenExpiresAt) > new Date();
   });
+
+  /**
+   * ⛳ FLIPPING THE TOGGLE MUST NOT KEEP A SELECTION FROM THE OTHER RAIL.
+   *
+   * The two rails are DISJOINT — an account is a partner handle or it is one of
+   * the creator's own — so there is never an intersection to carry over. Three
+   * API handles chosen, then boosted turned on, are not targets any more, and a
+   * post that publishes to an account the creator can no longer SEE is the
+   * exact bug this feature exists to prevent.
+   *
+   * So the picks are replaced with the new rail's accounts, matching what
+   * opening the slide-out and switching deal already do, and the swap is
+   * ANNOUNCED. Silent is the one thing it must not be.
+   */
+  const railSeedRef = useRef(rail);
+  useEffect(() => {
+    if (!open || !boostLive) return;
+    if (railSeedRef.current === rail) return;
+    railSeedRef.current = rail;
+    setSelectedAccounts(new Set(validAccounts.map((a) => a.id)));
+    toast.info(railSwitchNotice(rail));
+    // `validAccounts` is a fresh array each render; the ref guard above is what
+    // makes this fire once per actual flip rather than once per render.
+  }, [open, boostLive, rail, validAccounts, toast]);
 
   // ─── Initialize form when panel opens ───────────────────────────────────────
 
@@ -1085,6 +1174,9 @@ export function PlannerSlideout({
     // The rail choice is per POST, so it goes back to the boosted default on
     // every open — a NORMAL pick must not follow the creator to the next post.
     setRail("BOOSTED");
+    // Keep the flip detector in step with the reset, so reopening a slide-out
+    // that was left on NORMAL is not read as a creator flipping the switch.
+    railSeedRef.current = "BOOSTED";
     setFile(null);
     setIsUploading(false);
     setUploadProgress(0);
@@ -2274,6 +2366,11 @@ export function PlannerSlideout({
     const scheduleDate = new Date(scheduledAt);
     if (isNaN(scheduleDate.getTime()) || scheduleDate <= new Date()) {
       return toast.error("Schedule time must be in the future.");
+    }
+    // The boosted floor, said before the round trip. The server enforces the
+    // same rule from the same constant — this is convenience, not enforcement.
+    if (leadTimeWarning) {
+      return toast.error(leadTimeWarning);
     }
 
     // TikTok compliance: every selected TikTok account must have all
@@ -4834,10 +4931,20 @@ export function PlannerSlideout({
             }}
             min={getLocalNow()}
             className="w-full"
-            // Buffer mirrors the backend: 5 min if warmup must run before
-            // publish, else 0 (any future time).
-            minLeadMinutes={runWarmup ? 5 : 0}
+            // Buffer mirrors the backend, from the backend's own constant:
+            // 3 hours on the boosted rail (the partner posts these by hand),
+            // else 5 min if warmup must run before publish, else 0.
+            minLeadMinutes={minLeadMinutes}
           />
+          {leadTimeWarning && (
+            <p
+              role="status"
+              data-testid="lead-time-warning"
+              className="mt-2 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-2.5 py-2 text-xs text-[var(--color-danger)]"
+            >
+              {leadTimeWarning}
+            </p>
+          )}
         </div>
 
         {/* ─── Require approval — the creator's own pre-publish hold ──────────
@@ -4913,16 +5020,27 @@ export function PlannerSlideout({
             Accounts
           </label>
           {validAccounts.length === 0 ? (
-            <div className="py-4 text-center border border-dashed border-themed rounded-xl">
-              <p className="text-sm text-themed-dim">
-                No connected accounts.
+            /* ⛳ AN EMPTY RAIL SAYS WHICH RAIL IS EMPTY. A boosted deal can hold
+               partner handles and no accounts of the creator's own, or the
+               reverse, so "No connected accounts." on a deal that plainly HAS
+               accounts reads as a broken screen. The way out differs too: only
+               the Ripple team can add a partner handle, so the connect link is
+               a false affordance on the boosted rail and is not offered there. */
+            <div
+              data-testid="accounts-empty-rail"
+              className="py-4 text-center border border-dashed border-themed rounded-xl"
+            >
+              <p className="mx-auto max-w-sm px-3 text-sm text-themed-dim">
+                {listRail ? emptyRailNotice(listRail) : "No connected accounts."}
               </p>
-              <a
-                href={`/campaigns/${campaignId}`}
-                className="text-xs text-[var(--link)] hover:underline mt-1 inline-block"
-              >
-                Connect accounts
-              </a>
+              {listRail !== "BOOSTED" && (
+                <a
+                  href={`/campaigns/${campaignId}`}
+                  className="text-xs text-[var(--link)] hover:underline mt-1 inline-block"
+                >
+                  Connect accounts
+                </a>
+              )}
             </div>
           ) : (
             <div className="space-y-2">

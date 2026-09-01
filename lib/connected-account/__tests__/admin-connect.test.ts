@@ -727,12 +727,23 @@ describe("§7 adminAttachPartnerHandle — mint a handle-only row", () => {
     expect(upsert.create).toMatchObject({ username: "jamie" });
   });
 
-  // ═══ THE SLOT IS PER RAIL (owner, 2026-08-29) ═══════════════════════════
-  // *"make sure this error doesnt count the normal accounts attached to the
-  // boosted campaign"*. A boosted deal holds TWO sets: the partner's
-  // token-less handles and the creator's own OAuth accounts. A partner handle
-  // may only ever collide with ANOTHER PARTNER HANDLE.
-  it("the partner slot probe is narrowed to the PARTNER rail, so a creator's own account cannot take it", async () => {
+  // ═══ THE PARTNER RAIL IS A SET, NOT A SLOT (owner, 2026-08-31) ══════════
+  // 2026-08-29 narrowed the occupancy probe to the partner rail so a
+  // creator's own OAuth account could no longer take the partner's place.
+  // 2026-08-31 went further: the owner hit *"This campaign already has a
+  // instagram account (@ripple_partner). Detach it first."* while adding a
+  // SECOND partner handle to one boosted deal, and ruled the refusal wrong —
+  // *"boosted campaigns could have a different amount of accounts"*. A human
+  // partner may run several handles on one platform for one deal, so the
+  // partner rail has no per-platform slot at all.
+  //
+  // ⚠️ THIS IS NOT "the check was deleted". The API rail keeps its slot (see
+  // `adminConnectAccountToCampaign` above, which still refuses a second
+  // token-bearing account for one platform on one campaign), and the two
+  // guards that protect somebody ELSE's data still run below:
+  // HANDLE_ON_ANOTHER_CAMPAIGN, and the (userId, platform, platformUserId)
+  // unique key that makes a repeat add idempotent instead of duplicating.
+  it("a SECOND partner handle on the same platform ATTACHES — no occupancy probe is issued at all", async () => {
     happyPartner();
     const r = await adminAttachPartnerHandle({
       adminUserId: "admin_9",
@@ -741,12 +752,84 @@ describe("§7 adminAttachPartnerHandle — mint a handle-only row", () => {
       handle: "jamie",
     });
     expect(r.ok).toBe(true);
-    // `sameRailWhere(false)` — the creator's Instagram (a non-empty
-    // ciphertext token) is excluded from this probe by SQL, so it can never
-    // be reported back as "This campaign already has a instagram account".
-    expect(db.accountFindFirst.mock.calls[0][0]).toMatchObject({
-      where: { campaignId: "camp_b", platform: "INSTAGRAM", accessToken: "" },
+    // Pinned on the ABSENCE of the query, not on its arguments: a probe that
+    // is never made cannot refuse, whatever already sits on the campaign.
+    expect(db.accountFindFirst).not.toHaveBeenCalled();
+    expect(db.accountUpsert).toHaveBeenCalledTimes(1);
+  });
+
+  it("a partner handle attaches even when a LIVE partner handle for the same platform is already on the deal", async () => {
+    happyPartner();
+    // A probe, if one existed, would find this. It must not be consulted.
+    db.accountFindFirst.mockResolvedValue({ username: "ripple_partner" });
+    const r = await adminAttachPartnerHandle({
+      adminUserId: "admin_9",
+      campaignId: "camp_b",
+      platform: "INSTAGRAM",
+      handle: "easonjiangabc",
     });
+    expect(r.ok).toBe(true);
+    expect(r.reason).toBeUndefined();
+    expect(db.accountUpsert).toHaveBeenCalledTimes(1);
+  });
+
+  // ═══ RULE 1, THE CROSS-RAIL CASE (owner, 2026-08-31) ════════════════════
+  // *"for normal posting and boosted posting the accounts connected can have
+  // the same usernames"*. The SAME handle on both rails of one campaign is
+  // two DIFFERENT rows: the API-rail row keyed on the platform's real user id,
+  // and the partner row keyed on `partner:<handle>`. Nothing may make one
+  // block the other.
+  it("the same username on the API rail does not block the partner rail — different platformUserId, no probe", async () => {
+    happyPartner();
+    // The creator's own OAuth Instagram, same username, already on the deal.
+    db.accountFindFirst.mockResolvedValue({ username: "easonjiangabc" });
+    const r = await adminAttachPartnerHandle({
+      adminUserId: "admin_9",
+      campaignId: "camp_b",
+      platform: "INSTAGRAM",
+      handle: "easonjiangabc",
+    });
+    expect(r.ok).toBe(true);
+    const upsert = db.accountUpsert.mock.calls[0][0] as {
+      where: { userId_platform_platformUserId: { platformUserId: string } };
+      create: Record<string, unknown>;
+    };
+    // The partner row can never collide with the OAuth row on the unique key:
+    // the OAuth row carries the platform's real id, this one is namespaced.
+    expect(upsert.where.userId_platform_platformUserId.platformUserId).toBe(
+      "partner:easonjiangabc",
+    );
+    expect(upsert.create).toMatchObject({
+      username: "easonjiangabc",
+      accessToken: PARTNER_ACCESS_TOKEN,
+      provider: PARTNER_PROVIDER,
+    });
+  });
+
+  // The mirror on the bind path: `adminConnectAccountToCampaign` binds a row
+  // that already exists, so it can be handed a token-less partner row. When it
+  // is, the API rail's slot rule must not be applied to it.
+  it("binding a token-less PARTNER row skips the platform-slot check entirely", async () => {
+    db.campaignFindUnique.mockResolvedValue(BOOSTED);
+    db.accountCount.mockResolvedValue(0); // 0 = no API rail: a partner row
+    db.accountFindFirst
+      .mockResolvedValueOnce(ACCOUNT)
+      .mockResolvedValueOnce({ username: "ripple_partner" }); // would refuse
+    db.accountUpdate.mockResolvedValue({
+      id: "acct_1",
+      platform: "INSTAGRAM",
+      username: "creatorhandle",
+      campaignId: "camp_b",
+    });
+    db.adminUpsert.mockResolvedValue({ id: "aac_1" });
+    const r = await adminConnectAccountToCampaign({
+      adminUserId: "admin_9",
+      campaignId: "camp_b",
+      connectedAccountId: "acct_1",
+    });
+    expect(r.ok).toBe(true);
+    // Only the account lookup ran — the occupancy probe was never issued.
+    expect(db.accountFindFirst).toHaveBeenCalledTimes(1);
   });
 
   it("⛔ a password-shaped handle is INVALID_HANDLE, writes nothing", async () => {
@@ -772,22 +855,6 @@ describe("§7 adminAttachPartnerHandle — mint a handle-only row", () => {
     expect(db.writesTotal).toBe(0);
   });
 
-  it("⛔ a SECOND partner handle on the same platform is still refused, BEFORE upsert", async () => {
-    db.campaignFindUnique.mockResolvedValue(BOOSTED);
-    db.accountFindUnique.mockResolvedValue(null);
-    db.accountFindFirst.mockResolvedValue({ username: "already_there" });
-    const r = await adminAttachPartnerHandle({
-      adminUserId: "admin_9",
-      campaignId: "camp_b",
-      platform: "INSTAGRAM",
-      handle: "jamie",
-    });
-    expect(r.reason).toBe("PLATFORM_SLOT_TAKEN");
-    expect(r.message).toContain("@already_there");
-    expect(db.accountUpsert).not.toHaveBeenCalled();
-    expect(db.adminUpsert).not.toHaveBeenCalled();
-  });
-
   it("⛔ handle already bound to another campaign → HANDLE_ON_ANOTHER_CAMPAIGN, no upsert, no detach", async () => {
     db.campaignFindUnique.mockResolvedValue(BOOSTED);
     db.accountFindUnique.mockResolvedValue({
@@ -811,7 +878,12 @@ describe("§7 adminAttachPartnerHandle — mint a handle-only row", () => {
     expect(db.writesTotal).toBe(0);
   });
 
-  it("re-adding the SAME handle on THIS campaign is idempotent (slot probe excludes self)", async () => {
+  // Idempotency used to rest on the slot probe excluding the row itself. The
+  // probe is gone (owner, 2026-08-31 — the partner rail is a set), so this now
+  // pins the thing that ACTUALLY makes a repeat add idempotent and always did:
+  // the upsert's (userId, platform, platformUserId) unique key. Re-adding
+  // @Jamie updates the one row rather than minting a second.
+  it("re-adding the SAME handle on THIS campaign is idempotent (one upsert on the unique key)", async () => {
     db.campaignFindUnique.mockResolvedValue(BOOSTED);
     db.accountFindUnique.mockResolvedValue({
       id: "acct_partner",
@@ -833,8 +905,16 @@ describe("§7 adminAttachPartnerHandle — mint a handle-only row", () => {
       handle: "@Jamie",
     });
     expect(r.ok).toBe(true);
-    expect(db.accountFindFirst.mock.calls[0][0]).toMatchObject({
-      where: { id: { not: "acct_partner" }, platform: "INSTAGRAM", campaignId: "camp_b" },
+    expect(db.accountUpsert).toHaveBeenCalledTimes(1);
+    expect(db.accountUpsert.mock.calls[0][0]).toMatchObject({
+      where: {
+        userId_platform_platformUserId: {
+          userId: "creator_1",
+          platform: "INSTAGRAM",
+          platformUserId: "partner:jamie",
+        },
+      },
+      update: { campaignId: "camp_b", disconnectedAt: null },
     });
   });
 });

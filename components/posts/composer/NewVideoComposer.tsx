@@ -92,6 +92,11 @@ import {
   usePostingPaused,
 } from "@/components/PostingPausedGate";
 import { resolveYouTubeTitle } from "@/lib/planner/youtube-title";
+import {
+  BOOSTED_MIN_LEAD_MINUTES,
+  leadTimeRefusal,
+  scheduleLeadTime,
+} from "@/lib/scheduling/lead-time";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -222,7 +227,15 @@ import {
   PlatformsStep,
 } from "@/components/posts/composer/ComposerPlatformsStep";
 import { isPartnerRailCampaign } from "@/lib/plan/boosted-campaigns";
-import { PostRailChoice } from "@/components/posts/PostRailChoice";
+import {
+  PostRailChoice,
+  emptyRailNotice,
+  railSwitchNotice,
+} from "@/components/posts/PostRailChoice";
+import {
+  accountMatchesRail,
+  type DisplayRail,
+} from "@/lib/connected-account/rails";
 import type { PostRail } from "@/lib/credits/premium-post-cost";
 import {
   EditCostNote,
@@ -253,6 +266,18 @@ export interface ComposerAccount {
    * test fixture without it simply reads as healthy.
    */
   readonly tokenExpired?: boolean;
+  /**
+   * ⛳ WHICH RAIL THIS ACCOUNT IS ON, as the browser can see it.
+   *
+   * `"PARTNER"` marks an admin-set partner handle (`PARTNER_PROVIDER`), which
+   * is the boosted rail; anything else is the creator's own OAuth account, the
+   * normal rail. Read ONLY through `accountMatchesRail` — the safety predicate
+   * is the token, at the publish edge, and the browser never holds it.
+   *
+   * Optional so a cached payload or a fixture without it reads as "not a
+   * partner handle", the pre-2026-08-31 behaviour.
+   */
+  readonly provider?: string | null;
 }
 
 /**
@@ -353,6 +378,11 @@ export interface NewVideoComposerProps {
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
 
+/** Same danger tokens `DateTimePicker` uses for its own lead-time refusal, so
+ *  the picker and the notice under it read as one control. */
+const LEAD_WARNING_CLASS =
+  "mt-2 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-2.5 py-2 text-xs text-[var(--color-danger)]";
+
 /** `YYYY-MM-DDTHH:MM` for `<DateTimePicker />`, `minutes` from now. */
 function localDatetimeIn(minutes: number): string {
   return localDatetimeAt(Date.now() + minutes * 60_000);
@@ -379,9 +409,20 @@ function localDatetimeAt(ms: number): string {
  */
 function eligibleAccounts(
   accounts: ReadonlyArray<ComposerAccount>,
+  /**
+   * ⛳ THE RAIL BEING SHOWN, or null where there is no rail switch to obey.
+   *
+   * ⚠️ EVERY SEEDING SITE MUST PASS THE RAIL OF THE CAMPAIGN IT IS SEEDING,
+   * not the rail of the campaign currently on screen. A seed that ticks the
+   * other rail's accounts leaves them SELECTED AND INVISIBLE — chosen targets
+   * the creator cannot see, which is the whole defect this filtering prevents.
+   */
+  rail?: DisplayRail | null,
 ): ComposerAccount[] {
   return accounts.filter(
-    (a) => !a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date(),
+    (a) =>
+      (!rail || accountMatchesRail(a, rail)) &&
+      (!a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date()),
   );
 }
 
@@ -855,6 +896,112 @@ export function NewVideoComposer({
    */
   const [rail, setRail] = useState<PostRail>("BOOSTED");
   const premiumRail = composerCampaignBoosted && rail === "BOOSTED";
+  /**
+   * ⛳ THE BOOSTED RAIL'S 3-HOUR FLOOR, IN THE UI (owner, 2026-08-31).
+   *
+   * A boosted post is posted BY HAND by a partner off the Google Sheet, so it
+   * needs three hours of lead time. This is derived from `premiumRail`, NOT
+   * held in its own state — so flipping the rail toggle re-derives it in the
+   * same render, the picker's floor moves with it, and the notice below the
+   * picker appears the moment a time that was fine on the normal rail stops
+   * being fine on the boosted one. The number itself is the server's constant
+   * (`lib/scheduling/lead-time.ts`); the picker and the API cannot disagree.
+   */
+  const minLeadMinutes = premiumRail ? BOOSTED_MIN_LEAD_MINUTES : 5;
+  /**
+   * ⛳ MOVE OUR OWN DEFAULT, NEVER THE CREATOR'S PICK.
+   *
+   * The composer opens at now + 60 min. On a boosted deal that is inside the
+   * 3-hour window, so the form would open already invalid and refuse the first
+   * click — a bad first impression of a rule the creator has not broken yet.
+   *
+   * ⚠️ THE `touched` REF IS THE WHOLE POINT. Once the creator has picked a
+   * time, this stops: a time they chose is theirs, and quietly sliding it three
+   * hours forward is exactly the silent rewrite the ruling forbids. Then
+   * `leadTimeWarning` says so out loud instead.
+   */
+  const scheduledTouchedRef = useRef(false);
+  useEffect(() => {
+    if (!premiumRail || scheduledTouchedRef.current) return;
+    const when = new Date(scheduledAt).getTime();
+    if (!Number.isNaN(when) && when - Date.now() < BOOSTED_MIN_LEAD_MINUTES * 60_000) {
+      // +15 so a slow step-through does not land back inside the window.
+      setScheduledAt(localDatetimeIn(BOOSTED_MIN_LEAD_MINUTES + 15));
+    }
+  }, [premiumRail, scheduledAt]);
+  /**
+   * Non-null when the CURRENTLY PICKED time is inside the lead-time window.
+   * ⚠️ Shown, never auto-corrected: silently pushing the creator's chosen time
+   * three hours forward is the "silently rewrite it" the ruling forbids.
+   */
+  const leadTimeWarning = useMemo(() => {
+    const when = new Date(scheduledAt).getTime();
+    if (Number.isNaN(when)) return null;
+    const lead = scheduleLeadTime({ boosted: premiumRail });
+    const nowMs = Date.now();
+    if (when - nowMs >= lead.ms) return null;
+    return leadTimeRefusal(lead, nowMs, (ms) =>
+      new Date(ms).toLocaleString(undefined, {
+        weekday: "short",
+        hour: "numeric",
+        minute: "2-digit",
+        month: "short",
+        day: "numeric",
+      }),
+    );
+  }, [scheduledAt, premiumRail]);
+
+  /**
+   * ⛳ WHICH RAIL'S ACCOUNTS THE LIST SHOWS (owner, 2026-08-31: *"The account
+   * list should switch because boosted campaigns could have a different amount
+   * of accounts or different accounts connected than the normal posting"*).
+   *
+   * Null means "do not filter", and it is null in exactly the two cases where
+   * `rail` is not a creator's answer to anything:
+   *   NORMAL deal  no switch renders, and `rail` still holds its "BOOSTED"
+   *                initial value — filtering on it would empty a list that has
+   *                nothing to do with the partner.
+   *   A BATCH      every row carries its own deal, so `railChoice` renders no
+   *                switch there either (see it above). One filter over a union
+   *                of several deals would answer for rows it does not own.
+   *
+   * Takes the campaign as an argument rather than closing over the one on
+   * screen: the seeding paths run at the moment a DIFFERENT campaign is picked,
+   * when `composerCampaignBoosted` still describes the outgoing one.
+   */
+  const railForCampaign = useCallback(
+    (c?: { readonly fulfilment?: string | null } | null): DisplayRail | null =>
+      !batch && c?.fulfilment === "BOOSTED" ? rail : null,
+    [batch, rail],
+  );
+  const listRail = railForCampaign(campaign);
+
+  /**
+   * ⛳ FLIPPING THE TOGGLE MUST NOT KEEP A SELECTION FROM THE OTHER RAIL.
+   *
+   * The rails are DISJOINT (`accountMatchesRail`), so there is never an
+   * intersection to carry over: accounts ticked on one rail are simply not
+   * targets on the other. Leaving them ticked would send the post to accounts
+   * the creator can no longer SEE on this screen, which is the defect the whole
+   * filter exists to prevent.
+   *
+   * The picks are therefore REPLACED with the new rail's accounts — the same
+   * opt-out default `handleCampaignChange` already applies when the deal
+   * changes, so the platforms step is never left unsubmittable — and the swap
+   * is SAID OUT LOUD rather than happening quietly.
+   */
+  const railSeedRef = useRef(rail);
+  useEffect(() => {
+    if (!listRail) return;
+    if (railSeedRef.current === rail) return;
+    railSeedRef.current = rail;
+    setAccountIds(
+      eligibleAccounts(campaign?.connectedAccounts ?? [], listRail).map(
+        (a) => a.id,
+      ),
+    );
+    toast.info(railSwitchNotice(rail));
+  }, [listRail, rail, campaign, toast]);
 
   /**
    * ⛳ THE PRICE OF PRESSING "Schedule it" (owner, 2026-08-27: *"you need to
@@ -1028,11 +1175,15 @@ export function NewVideoComposer({
     const out: ComposerAccount[] = [];
     for (const a of pool) {
       if (composerAccountIsStale(a) || seen.has(a.id)) continue;
+      // ⛳ ONE RAIL AT A TIME. DISPLAY predicate on the display marker — the
+      // browser never holds `accessToken`; `assertApiRail` still guards the
+      // publish edge. Null `listRail` leaves the list exactly as it was.
+      if (listRail && !accountMatchesRail(a, listRail)) continue;
       seen.add(a.id);
       out.push(a);
     }
     return out;
-  }, [batch, batchCampaignIds, campaignById, campaign]);
+  }, [batch, batchCampaignIds, campaignById, campaign, listRail]);
 
   /**
    * ⛳ THE ACCOUNTS, GROUPED BY UGC DEAL — owner, 2026-08-23: *"sort these
@@ -1742,9 +1893,14 @@ export function NewVideoComposer({
   useEffect(() => {
     if (!campaignId && campaigns.length === 1) {
       setCampaignId(campaigns[0].id);
-      setAccountIds(eligibleAccounts(campaigns[0].connectedAccounts).map((a) => a.id));
+      setAccountIds(
+        eligibleAccounts(
+          campaigns[0].connectedAccounts,
+          railForCampaign(campaigns[0]),
+        ).map((a) => a.id),
+      );
     }
-  }, [campaigns, campaignId]);
+  }, [campaigns, campaignId, railForCampaign]);
 
   // Both flow inputs arrive from fetches and can change MID-FLOW: `campaigns`
   // on a refetch or a campaign created in another tab, and `editingAvailable`
@@ -1944,10 +2100,13 @@ export function NewVideoComposer({
       setCampaignId(id);
       const next = campaigns.find((c) => c.id === id);
       setAccountIds(
-        eligibleAccounts(next ? next.connectedAccounts : []).map((a) => a.id),
+        eligibleAccounts(
+          next ? next.connectedAccounts : [],
+          railForCampaign(next),
+        ).map((a) => a.id),
       );
     },
-    [campaignId, campaigns],
+    [campaignId, campaigns, railForCampaign],
   );
 
   const resetAll = useCallback(() => {
@@ -1969,7 +2128,11 @@ export function NewVideoComposer({
     hashtagsTouchedRef.current = false;
     // Fresh arrival, opt-out default: every eligible account of the (surviving)
     // campaign starts selected — see `eligibleAccounts`.
-    setAccountIds(eligibleAccounts(campaign?.connectedAccounts ?? []).map((a) => a.id));
+    setAccountIds(
+      eligibleAccounts(campaign?.connectedAccounts ?? [], listRail).map(
+        (a) => a.id,
+      ),
+    );
     setScheduledAt(localDatetimeIn(60));
     setReference(null);
     setUploadPct(0);
@@ -2015,7 +2178,7 @@ export function NewVideoComposer({
     // anyway — but carrying a spent id forward would make "which run is this"
     // unanswerable from the row.
     batchRunIdRef.current = "";
-  }, [campaign]);
+  }, [campaign, listRail]);
 
   // ─── Upload ───────────────────────────────────────────────────────────────
 
@@ -3077,6 +3240,13 @@ export function NewVideoComposer({
     const when = new Date(scheduledAt);
     if (Number.isNaN(when.getTime()) || when <= new Date()) {
       preflightError("Pick a schedule time in the future.");
+      return;
+    }
+    // The boosted floor, said BEFORE the request rather than after it. The
+    // server enforces the same rule from the same constant — this only spares
+    // the creator a round trip, it is not the enforcement.
+    if (leadTimeWarning) {
+      preflightError(leadTimeWarning);
       return;
     }
 
@@ -4390,16 +4560,33 @@ export function NewVideoComposer({
               hasCampaigns={campaigns.length > 0}
               accounts={availableAccounts}
               accountGroups={accountGroups}
+              /* THE SAME NODE the schedule step mounts — one rail state, one
+                 control, shown wherever the creator is. Here it sits directly
+                 above the list it rewrites, which is the point of the whole
+                 change; there it sits beside the price it sets. */
+              railControl={railChoice}
               /* ⛳ NO DEAL, NO ACCOUNTS TO OFFER — and it says why rather than
                  showing an empty list. The deal is what authorises an account,
                  so with none chosen anywhere there is genuinely nothing to
                  show. It does NOT block: the step is optional in a batch and
                  the accounts can be set on each video later. */
+              /* ⛳ AN EMPTY RAIL SAYS WHICH RAIL IS EMPTY. A boosted deal can
+                 hold partner handles and none of the creator's own, or the
+                 reverse, so the generic "No live accounts on this UGC deal
+                 yet." would be a flat lie on a deal that plainly has accounts.
+                 Deferred to the stale-account message when there is one: "these
+                 need reconnecting" is the more actionable fact. */
               emptyNote={
                 batch && batchCampaignIds.length === 0
                   ? "Each video posts to the accounts its own UGC deal allows. Pick a deal on the videos step, or choose the accounts later on each video."
-                  : undefined
+                  : listRail && staleAccounts.length === 0
+                    ? emptyRailNotice(listRail)
+                    : undefined
               }
+              /* Connecting an account IS the fix on the normal rail. It is NOT
+                 on the boosted rail: only the Ripple team can add a partner
+                 handle, so the button would be a false affordance. */
+              emptyNoteConnect={listRail === "NORMAL"}
               staleAccounts={staleAccounts}
               accountIds={accountIds}
               costNote={postCostNote}
@@ -4439,11 +4626,22 @@ export function NewVideoComposer({
                 <DateTimePicker
                   value={scheduledAt}
                   onChange={(v) => {
+                    scheduledTouchedRef.current = true;
                     setScheduledAt(v);
                     if (batch) fillTimes(v, gapHours);
                   }}
-                  min={localDatetimeIn(5)}
+                  min={localDatetimeIn(minLeadMinutes)}
+                  minLeadMinutes={minLeadMinutes}
                 />
+                {leadTimeWarning && (
+                  <p
+                    role="status"
+                    data-testid="lead-time-warning"
+                    className={LEAD_WARNING_CLASS}
+                  >
+                    {leadTimeWarning}
+                  </p>
+                )}
               </div>
               {/*
                 Owner, verbatim: "for the scheduling section of the plan post
@@ -4564,7 +4762,8 @@ export function NewVideoComposer({
                           <DateTimePicker
                             value={timesByRef[item.ref] ?? ""}
                             onChange={(v) => setOneTime(item.ref, v)}
-                            min={localDatetimeIn(5)}
+                            min={localDatetimeIn(minLeadMinutes)}
+                            minLeadMinutes={minLeadMinutes}
                             size="sm"
                             className="shrink-0"
                             triggerAriaLabel={`Date and time for ${item.label}`}
