@@ -18,6 +18,27 @@
  * this codebase (see lib/inspiration/media-proxy.ts), so routing it here
  * would open a panel that can never play anything.
  *
+ * ── The two rulings COEXIST; the second did not replace the first ───────────
+ * Owner, 2026-09-01, verbatim: "on inspriatoin posts there should be a link
+ * to the actual post on the social media platform". That is NOT a reversal of
+ * the "there shouldn't be a button to do that" ruling above, and neither one
+ * has expired:
+ *   - The 2026 earlier ruling is about WATCHING: nobody should have to leave
+ *     RippleUGC to see the video. The inline player stays, the tiles stay
+ *     buttons (not link-outs), and the TikTok S3 mirroring stays. Do NOT turn
+ *     a tile back into an <a href={postUrl}>.
+ *   - The 2026-09-01 ruling is about CITING: beside a working player, a link
+ *     to the source post is a reference, not an escape hatch. It lives in
+ *     VideoInsightsPanel's POST DETAILS section ("View on <Platform>"), a
+ *     plain secondary text link, never a competing button.
+ * The link's URL comes from the insights payload
+ * (lib/inspiration/video-insights.ts `postUrl`, already passed through
+ * `safeExternalHref`), so it reaches every surface that renders post details
+ * — this slide-out, AddToPlannerSlideout, and the editor job slide-out —
+ * without any new prop plumbing. YOUTUBE items never reach this slide-out at
+ * all (see above), so the change adds no second link anywhere a YouTube tile
+ * already links out on its own.
+ *
  * NOT playback-only. An earlier revision of this module doc described the
  * panel that way and metrics were deliberately left out on that reading of
  * an earlier owner instruction — the owner's direct follow-up reversed that:

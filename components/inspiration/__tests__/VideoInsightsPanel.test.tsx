@@ -36,6 +36,7 @@ const FULL_DATA: VideoInsights = {
   postedAt: "2026-07-20T12:00:00.000Z",
   creatorHandle: "bigcreator",
   followerCount: 500_000,
+  postUrl: "https://www.instagram.com/reel/AbCdEf123/",
   transcript: "This is the hook. This is the rest of the script.",
 };
 
@@ -51,6 +52,7 @@ const EMPTY_DATA: VideoInsights = {
   postedAt: null,
   creatorHandle: null,
   followerCount: null,
+  postUrl: null,
   transcript: null,
 };
 
@@ -387,5 +389,53 @@ describe("VideoInsightsPanel — showPerformance (the editor's opt-out)", () => 
     // information for an editor.
     const section = await screen.findByTestId("insights-section-post-details");
     expect(section.textContent).toContain("Instagram");
+  });
+});
+
+// ─── Link to the original post (owner, 2026-09-01) ───────────────────────────
+// "on inspriatoin posts there should be a link to the actual post on the
+// social media platform". Coexists with the older "no button to leave and
+// watch" ruling — see VideoPreviewSlideout.tsx's module doc.
+describe("VideoInsightsPanel — link to the original post", () => {
+  it("renders a new-tab link named for the platform, in post details", async () => {
+    mockFetchOnce(200, FULL_DATA);
+    render(<VideoInsightsPanel item={ITEM} />);
+
+    const link = (await screen.findByTestId(
+      "insights-post-url",
+    )) as HTMLAnchorElement;
+    expect(link.getAttribute("href")).toBe(
+      "https://www.instagram.com/reel/AbCdEf123/",
+    );
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(link.textContent).toContain("View on Instagram");
+    // It belongs to POST DETAILS, not a section of its own.
+    expect(
+      screen.getByTestId("insights-section-post-details").contains(link),
+    ).toBe(true);
+  });
+
+  it("names TikTok when the item is a TikTok post", async () => {
+    mockFetchOnce(200, {
+      ...FULL_DATA,
+      postUrl: "https://www.tiktok.com/@c/video/123",
+    });
+    render(<VideoInsightsPanel item={{ ...ITEM, platform: "TIKTOK" }} />);
+    const link = await screen.findByTestId("insights-post-url");
+    expect(link.textContent).toContain("View on TikTok");
+  });
+
+  it("renders NO link and no empty row when postUrl is null (unusable URL)", async () => {
+    mockFetchOnce(200, { ...FULL_DATA, postUrl: null });
+    render(<VideoInsightsPanel item={ITEM} />);
+    await screen.findByTestId("insights-section-post-details");
+    expect(screen.queryByTestId("insights-post-url")).toBeNull();
+  });
+
+  it("is shown to editors too — post details are the brief", async () => {
+    mockFetchOnce(200, FULL_DATA);
+    render(<VideoInsightsPanel item={ITEM} showPerformance={false} />);
+    expect(await screen.findByTestId("insights-post-url")).toBeTruthy();
   });
 });
