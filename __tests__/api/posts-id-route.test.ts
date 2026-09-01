@@ -149,7 +149,35 @@ vi.mock("@/lib/prisma", () => ({
       delete: (args: unknown) => videoDeleteMock(args),
     },
     connectedAccount: {
-      findMany: (args: unknown) => connectedAccountFindManyMock(args),
+      /**
+       * ⚠️ TWO DIFFERENT QUESTIONS REACH THIS ONE METHOD, and only the first is
+       * what `connectedAccountFindManyMock`'s queued `...Once` values model.
+       *
+       *   1. OWNERSHIP — `{ id: { in }, userId }`. The queue answers it.
+       *   2. THE RAIL PROBE — the same ids PLUS a `sameRailWhere` fragment
+       *      (`accessToken`), added by the target-rail guard in
+       *      app/api/posts/[id]/route.ts so a boosted-stamped post cannot be
+       *      finalized onto the creator's own API accounts.
+       *
+       * Routing (2) into the shared queue would consume the value queued for
+       * (1) and shift every later expectation by one. It is answered here
+       * instead, from the fixture's own truth: every post in this file is
+       * NORMAL rail and every account is one of the creator's own OAuth
+       * accounts, so the API-rail probe returns the ids it was asked about and
+       * a partner-rail probe returns none. The guard's OWN behaviour is pinned
+       * non-vacuously in app/api/posts/[id]/__tests__/target-rail-guard.test.ts.
+       */
+      findMany: (args: unknown) => {
+        const where = (args as { where?: { accessToken?: unknown; id?: { in?: string[] } } })
+          ?.where;
+        if (where?.accessToken !== undefined) {
+          const apiRail = typeof where.accessToken === "object";
+          return Promise.resolve(
+            apiRail ? (where.id?.in ?? []).map((id) => ({ id })) : [],
+          );
+        }
+        return connectedAccountFindManyMock(args);
+      },
     },
     postTarget: {
       create: (args: unknown) => postTargetCreateMock(args),
