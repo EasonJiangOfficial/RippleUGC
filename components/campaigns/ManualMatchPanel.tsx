@@ -5,6 +5,7 @@ import type { KeyboardEvent, ReactNode } from "react";
 import {
   Ban,
   DollarSign,
+  Info,
   ExternalLink,
   Instagram,
   Eye,
@@ -14,6 +15,12 @@ import {
   X,
   Plus,
 } from "lucide-react";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/shadcn/tooltip";
 import { getPlatformVideoUrl, formatHandle } from "@/lib/platform-display";
 import {
   FacebookIcon,
@@ -1177,12 +1184,34 @@ export function ManualMatchPanel({
         <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-themed bg-[var(--surface-secondary)] px-4 py-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <DollarSign className="w-4 h-4 text-themed-dim shrink-0" />
+            {/* ⛔ THE EXPLANATION IS A HOVER, NOT A LINE (owner, 2026-08-31:
+                *"move this subtext into an i icon"*). It states a rule people
+                query when the number surprises them, so it has to stay
+                reachable - it just does not need to sit under the label all
+                the time. A real <button> trigger, so Radix opens it on focus
+                as well as hover and a keyboard can reach it. */}
             <div className="min-w-0">
-              <p className="text-xs font-semibold text-themed">Total payout</p>
-              <p className="text-[11px] text-themed-dim truncate">
-                Each video pays once on its best platform, including its share
-                of any view bonus
-              </p>
+              <span className="inline-flex items-center gap-1.5">
+                <p className="text-xs font-semibold text-themed">Total payout</p>
+                <TooltipProvider delayDuration={0}>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label="How total payout is worked out"
+                        data-testid="total-payout-info"
+                        className="inline-flex items-center justify-center rounded-sm text-themed-dim transition-colors hover:text-themed-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-primary)]"
+                      >
+                        <Info className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="bottom" className="max-w-xs">
+                      Each video pays once on its best platform, including its
+                      share of any view bonus.
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              </span>
             </div>
           </div>
           <span className="text-base font-medium text-themed tabular-nums shrink-0">
