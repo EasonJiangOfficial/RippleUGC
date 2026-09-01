@@ -134,14 +134,28 @@ describe("DiscordJoinValuePanel — what it renders", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("makes the VALUE obvious before it asks for anything", () => {
+  it("⛔ does NOT describe the channels - it asks for the one thing to do", () => {
+    // ⚠️ SUPERSEDED 2026-08-31. This used to assert BOTH channel rows rendered,
+    // named, each carrying "nobody else in the server can see it". Owner, on
+    // the rendered card: *"it looks too fucking chunky. Get rid of the part
+    // talking about the editor channel and support channel. Just mention
+    // connecting to Discord. The creator will see the channels themselves once
+    // they join"*.
+    //
+    // The rule the old test was reaching for still holds and is asserted below:
+    // the card must carry the WAY FORWARD. What changed is that two paragraphs
+    // of promise are not how you earn one click.
     render(<DiscordJoinValuePanel gate={gate({})} />);
-    // Both channels, named, with what each is for.
-    expect(screen.getByText("Support")).toBeTruthy();
-    expect(screen.getByText("Editing")).toBeTruthy();
-    // BOTH rows carry the promise now that editors no longer read either
-    // channel, so this is getAll rather than get.
-    expect(screen.getAllByText(/nobody else in the server can see it/i).length).toBe(2);
+    expect(screen.queryByText("Support")).toBeNull();
+    expect(screen.queryByText("Editing")).toBeNull();
+    expect(screen.queryByText(/nobody else in the server can see it/i)).toBeNull();
+    // Still says which feature this is, and still offers the action. The
+    // header is asserted through the panel's own element rather than by text:
+    // "Ripple Discord" also appears in `gate.message`, so a bare text query is
+    // ambiguous and would pass on the message alone even if the header went.
+    const panel = screen.getByTestId("discord-join-value-panel");
+    expect(panel.querySelector("header")?.textContent).toMatch(/ripple discord/i);
+    expect(screen.getByTestId("discord-join-status-detail")).toBeTruthy();
   });
 
   it("states exactly what the overwrites grant, and names nobody who cannot read", () => {
@@ -151,10 +165,15 @@ describe("DiscordJoinValuePanel — what it renders", () => {
     // it — the list is the Admin role alone — so naming editors became wrong in
     // the OTHER direction, telling a creator their editor reads a room the
     // editor cannot open.
+    // ⚠️ The POSITIVE half of this test is gone with the channel rows
+    // (2026-08-31). The NEGATIVE half is the half that ever protected anyone,
+    // and it now holds trivially but must keep holding: a card that names a
+    // reader who cannot actually open the room is the bug this test was
+    // re-keyed twice to prevent. Re-adding channel prose without re-checking
+    // DISCORD_COMMUNITY_STAFF_ROLE_IDS is how it comes back.
     render(<DiscordJoinValuePanel gate={gate({})} />);
-    expect(screen.getAllByText(/nobody else in the server can see it/i).length).toBe(2);
-    // Nobody outside "the Ripple team" is claimed as a reader.
     expect(screen.queryByText(/editor who works on your videos/i)).toBeNull();
+    expect(screen.queryByText(/only you and the ripple team/i)).toBeNull();
   });
 
   it("shows the argument even when provisioning FAILED — they should know what is missing", () => {
@@ -163,7 +182,9 @@ describe("DiscordJoinValuePanel — what it renders", () => {
         gate={gate({ allowed: true, reason: "member", channels: "failed", channelMessage: "we could not open them" })}
       />,
     );
-    expect(screen.getByText("Support")).toBeTruthy();
+    // The channel rows are gone, so what "they should know what is missing"
+    // means is now exactly this: the failure sentence itself, verbatim.
+    expect(screen.queryByText("Support")).toBeNull();
     expect(screen.getByText("we could not open them")).toBeTruthy();
   });
 

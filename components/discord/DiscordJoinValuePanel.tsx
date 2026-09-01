@@ -105,19 +105,20 @@ export function resolveJoinStatus(gate: CreatorDiscordJoinGateView): JoinStatusL
   }
 }
 
-/** What a creator actually gets. Two rows, because there are two channels. */
-const VALUE_ROWS: ReadonlyArray<{ label: string; body: string }> = [
-  {
-    label: "Support",
-    body:
-      "Your own channel for anything about your account, posting or payouts. Nobody else in the server can see it, only you and Ripple staff.",
-  },
-  {
-    label: "Editing",
-    body:
-      "Your own channel for raw footage and edit requests. Nobody else in the server can see it, only you and the Ripple team.",
-  },
-];
+/**
+ * ⛔ THE TWO CHANNEL ROWS ARE GONE (owner, 2026-08-31: *"it looks too fucking
+ * chunky. Get rid of the part talking about the editor channel and support
+ * channel. Just mention connecting to Discord. The creator will see the
+ * channels themselves once they join"*).
+ *
+ * They described the support and editing channels at length, above the button
+ * that was the only thing to do on the card. Two paragraphs of promise to earn
+ * one click is the wrong trade, and the channels explain themselves the moment
+ * a creator is inside the server.
+ *
+ * What survives is the part that cannot be seen from outside: the STATE (are
+ * you in, did the channels open) and the way forward.
+ */
 
 export function DiscordJoinValuePanel({
   gate,
@@ -145,7 +146,7 @@ export function DiscordJoinValuePanel({
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--hairline)] p-3.5">
         <span className="inline-flex items-center gap-2 font-mono text-micro uppercase text-themed-muted">
           <DiscordIcon className="h-3.5 w-3.5" />
-          Your private channels
+          Ripple Discord
         </span>
         <span
           className="inline-flex items-center gap-1.5 font-mono text-micro uppercase"
@@ -159,19 +160,6 @@ export function DiscordJoinValuePanel({
         </span>
       </header>
 
-      {/* ── The argument. Shown whatever the state: a creator deciding whether
-             to bother needs the reason, and a creator whose channels failed
-             needs to know what they are missing. ── */}
-      <ul className="divide-y divide-[var(--hairline)]">
-        {VALUE_ROWS.map((row) => (
-          <li key={row.label} className="flex flex-col gap-1 p-3.5 sm:flex-row sm:gap-4">
-            <span className="shrink-0 font-mono text-micro uppercase text-themed-dim sm:w-20 sm:pt-0.5">
-              {row.label}
-            </span>
-            <p className="min-w-0 text-body-sm text-themed-muted">{row.body}</p>
-          </li>
-        ))}
-      </ul>
 
       {/* ── The honest sentence for wherever they actually are.
              ONLY on the joined path. When the gate is closed the sentence IS
