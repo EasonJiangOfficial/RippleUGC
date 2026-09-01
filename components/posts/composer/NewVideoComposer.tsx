@@ -243,6 +243,7 @@ import type { PostRail } from "@/lib/credits/premium-post-cost";
 import {
   EditCostNote,
   PremiumPostCostNote,
+  PremiumPostCostSuffix,
 } from "@/components/credits/ActionCostNote";
 import {
   DealEdge,
@@ -5009,19 +5010,45 @@ export function NewVideoComposer({
             ) : isLastStep ? (
               <span className="inline-flex items-center gap-2">
                 <Check className="h-4 w-4" />
-                {!batch
-                  ? "Schedule it"
-                  : // ⛳ ONLY PROMISES THE EDITOR WHEN EVERY VIDEO IS GOING
-                    // THERE. A mixed batch — some with clips, some already cut
-                    // — schedules all of them and sends only the ones with
-                    // clips, so "Send 3 videos to Maya" would be a lie on the
-                    // one control that commits the batch.
-                    batchSendsClips &&
-                      batchItems.every((i) => i.files.length > 0)
+                {!batch ? (
+                  <>
+                    Schedule it
+                    {/* ⛳ THE PRICE, ON THE CONTROL THAT SPENDS IT. The
+                        sentence above the button was not the button — the same
+                        half-fix the planner slide-out already had corrected.
+                        Identical props to `postCostNote` a few lines up, so
+                        the label and the sentence cannot disagree, and
+                        identical to `PlannerSlideout`'s own suffix, so the two
+                        schedule controls quote one number.
+
+                        ⚠️ NOT IN A BATCH. Every row carries its own deal and
+                        its own targets, so `accountIds.length` is not that
+                        batch's fan-out and a single figure would misprice it.
+                        Renders nothing on the normal rail, on a pending boost,
+                        and for anyone unmetered (trial/LITE) or ADMIN — all of
+                        that falls out of the component. */}
+                    <PremiumPostCostSuffix
+                      partnerRail={premiumRail}
+                      boostLive={composerCampaignBoosted}
+                      platformCount={accountIds.length}
+                      /* Same id the planner slide-out's suffix carries, so one
+                         assertion covers both schedule controls. */
+                      testId="schedule-post-cost-label"
+                    />
+                  </>
+                ) : (
+                  // ⛳ ONLY PROMISES THE EDITOR WHEN EVERY VIDEO IS GOING
+                  // THERE. A mixed batch — some with clips, some already cut —
+                  // schedules all of them and sends only the ones with clips,
+                  // so "Send 3 videos to Maya" would be a lie on the one
+                  // control that commits the batch.
+                  batchSendsClips &&
+                    batchItems.every((i) => i.files.length > 0)
                     ? batchHandoffLabel(batchItems.length, clipsAccess.editorName)
                     : `Schedule ${batchItems.length} video${
                         batchItems.length === 1 ? "" : "s"
-                      }`}
+                      }`
+                )}
               </span>
             ) : (
               "Continue"
