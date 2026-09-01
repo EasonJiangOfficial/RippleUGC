@@ -230,7 +230,11 @@ interface ApiCampaign {
    * and nothing has been charged. Read through `isPartnerRailCampaign`, never
    * compared here.
    */
-  boostRequestedAt?: string | null;
+  // ⛔ `boostRequestedAt` WAS DECLARED HERE AND WAS REMOVED 2026-08-31.
+  // Nothing displays a pending boost any more (owner: *"what is pending
+  // boost ... that shoudlnt be a thing"*); `isPartnerRailCampaign` reads
+  // `fulfilment` alone. Re-declaring it here is how the false "Boosted"
+  // badge comes back. Guarded by __tests__/boosted-label-reads-fulfilment.test.ts.
 }
 
 interface ApiTarget {
@@ -2860,11 +2864,11 @@ function PhaseSection({
             lib/planner/creative-phase.ts sitting outside Tailwind's content
             globs. */}
         <span
-          className={`inline-flex items-center px-2 py-0.5 rounded-sm text-micro font-mono uppercase ${pill.className}`}
+          className={`inline-flex items-center px-2 py-0.5 rounded-sm text-micro ${pill.className}`}
         >
           {pill.label}
         </span>
-        <span className="text-micro font-mono uppercase nums text-themed-dim">
+        <span className="text-micro nums text-themed-dim">
           {totalPosts} {totalPosts === 1 ? "post" : "posts"}
         </span>
         <div className="flex-1 h-px bg-[var(--surface-secondary)] ml-2" />
@@ -3543,7 +3547,7 @@ function Row({
               its opacity animates) so hovering never reflows the row. */}
           <span
             data-testid="phase-pill"
-            className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-sm text-micro font-mono uppercase ring-1 ring-inset ring-transparent transition-[box-shadow,background-color] duration-state ease-state ${phasePill.className} ${
+            className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-sm text-micro ring-1 ring-inset ring-transparent transition-[box-shadow,background-color] duration-state ease-state ${phasePill.className} ${
               phaseLocked
                 ? "opacity-60"
                 : "group-hover/phase:ring-current/50 group-focus-visible/phase:ring-current/50"

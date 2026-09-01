@@ -75,7 +75,7 @@ function PhasePill({
   const pill = PHASE_PILL_STYLES[phase];
   return (
     <span
-      className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-medium ${pill.className} ${dimmed ? "opacity-40" : ""}`}
+      className={`inline-flex items-center px-2 py-0.5 rounded-sm text-micro ${pill.className} ${dimmed ? "opacity-40" : ""}`}
     >
       {pill.label}
     </span>

@@ -504,14 +504,14 @@ function PhaseSection({
           aria-hidden="true"
         />
         <span
-          className={`inline-flex items-center gap-1.5 font-mono text-micro uppercase ${
+          className={`inline-flex items-center gap-1.5 text-micro ${
             PHASE_TONE[group.phase] ?? "text-themed-muted"
           }`}
         >
           <span className="h-[7px] w-[7px] shrink-0 bg-current" aria-hidden="true" />
           {phaseLabel}
         </span>
-        <span className="font-mono text-micro nums uppercase text-themed-dim">
+        <span className="text-micro nums text-themed-dim">
           {group.totalPosts === 1
             ? t("planner.count.one", { count: group.totalPosts })
             : t("planner.count.many", { count: group.totalPosts })}
