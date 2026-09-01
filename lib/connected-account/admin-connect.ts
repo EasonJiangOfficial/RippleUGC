@@ -349,6 +349,42 @@ export type AdminAttachPartnerRefusal =
   | "HANDLE_ON_ANOTHER_CAMPAIGN";
 
 /**
+ * ⛳⛳ ONE ACCOUNT PER PLATFORM, **PER RAIL** — THE REFUSAL COPY, WRITTEN ONCE.
+ *
+ * Owner, 2026-08-31, in two statements that were briefly collapsed into one and
+ * must not be again:
+ *   · *"for normal posting and boosted posting the accounts connected can have
+ *     the same usernames"* — the SAME handle on BOTH rails of one deal is fine.
+ *     That is what `sameRailWhere` partitions, and it is why the probe is
+ *     rail-scoped rather than deleted.
+ *   · *"why are there 2 instagram accounts on one ugc deal thats a bug"* — two
+ *     DIFFERENT handles on ONE rail is not fine, on either rail.
+ *
+ * ⛔ 2026-08-31 (earlier the same day) over-applied the first statement and
+ * dropped `adminAttachPartnerHandle`'s probe entirely, on the reading that the
+ * partner rail is "a set, not a slot". That shipped a deal holding
+ * `@ripple_trial_instagram` AND `@ripple_trial_instagram2`. The rule is per
+ * RAIL, never per DEAL — restoring the probe with `sameRailWhere(false)` gives
+ * the owner what they asked for in both statements at once.
+ *
+ * The copy NAMES THE OCCUPANT, because "detach it first" is unactionable
+ * otherwise, and says **UGC Deal** rather than "campaign"
+ * (__tests__/no-user-facing-campaign-copy.guard.test.ts). It avoids "a/an" so
+ * one string serves every platform without an article-agreement bug.
+ */
+function platformSlotTakenMessage(
+  platform: string,
+  username: string | null | undefined,
+  apiRail: boolean,
+): string {
+  return (
+    `@${username ?? "another account"} already holds the ` +
+    `${String(platform).toLowerCase()} ${apiRail ? "posting" : "partner"} slot ` +
+    `on this UGC Deal. Detach it first.`
+  );
+}
+
+/**
  * Thrown INSIDE the atomic transaction in {@link adminConnectAccountToCampaign}
  * to abort it and report a REFUSAL. An interactive `$transaction` rolls back
  * automatically on ANY throw from its callback — this is how a refusal
@@ -489,19 +525,17 @@ export async function adminConnectAccountToCampaign(
           );
         }
 
-        // ── Platform slot: re-checked FRESH, API RAIL ONLY ──────────────────
-        // One live account per platform per campaign ON THE API RAIL — the same
-        // rule the creator's attach route enforces (`sameRailWhere(true)`).
+        // ── Platform slot: re-checked FRESH, ON THE ACCOUNT'S OWN RAIL ─────
+        // One live account per platform per campaign PER RAIL — the same rule
+        // the creator's attach route enforces, asked with the same predicate.
         // Re-binding the SAME account is idempotent and must not trip on itself.
         //
-        // ⚠️ THE PARTNER RAIL HAS NO SLOT (owner, 2026-08-31). A boosted deal is
-        // delivered by a partner who may run SEVERAL handles on one platform —
-        // *"boosted campaigns could have a different amount of accounts"* — so a
-        // token-less handle is never refused for occupancy. See
-        // {@link adminAttachPartnerHandle} for the same ruling on the mint path.
-        // The API rail keeps its slot: two OAuth accounts for one platform on
-        // one campaign is still a genuine conflict, because posting would not
-        // know which one to publish through.
+        // ⚠️ THE PROBE IS RAIL-SCOPED, NOT RAIL-GATED. It runs on BOTH rails and
+        // compares only against the account's OWN rail, so the owner's
+        // *"the accounts connected can have the same usernames"* (one handle,
+        // both rails, one deal) stays legal while two DIFFERENT handles on one
+        // rail is refused on either rail. See {@link platformSlotTakenMessage}
+        // for the ruling this restores and the over-application it undoes.
         //
         // ⚠️ THE RAIL IS RESOLVED WITH A `count`, NOT BY SELECTING THE TOKEN.
         // `accessToken` is in CONNECTED_ACCOUNT_FORBIDDEN_SELECT_FIELDS and
@@ -514,24 +548,25 @@ export async function adminConnectAccountToCampaign(
             (await tx.connectedAccount.count({
               where: { id: account.id, ...sameRailWhere(true) },
             })) === 1;
-          if (accountIsApiRail) {
-            const occupied = await tx.connectedAccount.findFirst({
-              where: {
-                campaignId: input.campaignId,
-                platform: account.platform,
-                disconnectedAt: null,
-                id: { not: account.id },
-                ...sameRailWhere(true),
-              },
-              select: { username: true },
-            });
-            if (occupied) {
-              throw new AdminConnectRefusalError(
-                "PLATFORM_SLOT_TAKEN",
-                `This campaign already has a ${String(account.platform).toLowerCase()} ` +
-                  `account (@${occupied.username}). Detach it first.`,
-              );
-            }
+          const occupied = await tx.connectedAccount.findFirst({
+            where: {
+              campaignId: input.campaignId,
+              platform: account.platform,
+              disconnectedAt: null,
+              id: { not: account.id },
+              ...sameRailWhere(accountIsApiRail),
+            },
+            select: { username: true },
+          });
+          if (occupied) {
+            throw new AdminConnectRefusalError(
+              "PLATFORM_SLOT_TAKEN",
+              platformSlotTakenMessage(
+                String(account.platform),
+                occupied.username,
+                accountIsApiRail,
+              ),
+            );
           }
         }
 
@@ -740,28 +775,39 @@ export async function adminAttachPartnerHandle(
           );
         }
 
-        // ⛳ NO OCCUPANCY CHECK HERE — ON PURPOSE (owner, 2026-08-31).
+        // ⛳ THE PARTNER RAIL'S OWN SLOT — one partner handle per platform per
+        // deal, asked with `sameRailWhere(false)`, the SAME predicate the API
+        // rail's probe above uses with `true`. Read
+        // {@link platformSlotTakenMessage} for the owner's two rulings and the
+        // one this restores: a deal that held BOTH `@ripple_trial_instagram`
+        // and `@ripple_trial_instagram2` was the bug this closes.
         //
-        // 2026-08-29 this function claimed a PARTNER-rail slot: one partner
-        // handle per platform per campaign. The owner hit that refusal live —
-        // adding a second Instagram handle to "Boosted Demo Deal" was answered
-        // with *"This campaign already has a instagram account
-        // (@ripple_partner). Detach it first."* — and ruled it wrong: boosted
-        // delivery is a human partner who may run SEVERAL accounts on one
-        // platform for one deal (*"boosted campaigns could have a different
-        // amount of accounts"*). So the partner rail is a SET, not a slot.
+        // ⚠️ IT CANNOT SEE THE API RAIL, BY CONSTRUCTION. `sameRailWhere(false)`
+        // is `{ accessToken: "" }`, so the creator's own OAuth Instagram — same
+        // username or not — never occupies this slot. That is the other half of
+        // the owner's ruling and the reason this is a rail-scoped probe rather
+        // than a per-deal one.
         //
-        // ⚠️ THIS DOES NOT WEAKEN THE API RAIL. The creator's own OAuth account
-        // for the same platform is still one-per-campaign — enforced in
-        // `adminConnectAccountToCampaign` above and in the creator attach route,
-        // both via `sameRailWhere(true)`. Nothing here can create a token-bearing
-        // row: the upsert below pins `accessToken: PARTNER_ACCESS_TOKEN` ("").
-        //
-        // The two real guards that remain are the ones that protect somebody
-        // ELSE's data, and both still run: HANDLE_ON_ANOTHER_CAMPAIGN above
-        // (never steal a handle from another deal) and the unique key
-        // (userId, platform, platformUserId), which makes re-adding the SAME
-        // handle to the SAME campaign idempotent rather than duplicating it.
+        // Re-adding the SAME handle is idempotent, not a refusal: `existing` is
+        // excluded by id below, and the (userId, platform, platformUserId)
+        // unique key makes the upsert a no-op update. HANDLE_ON_ANOTHER_CAMPAIGN
+        // above is the separate guard that never steals from another deal.
+        const partnerOccupied = await tx.connectedAccount.findFirst({
+          where: {
+            campaignId: input.campaignId,
+            platform,
+            disconnectedAt: null,
+            ...(existing ? { id: { not: existing.id } } : {}),
+            ...sameRailWhere(false),
+          },
+          select: { username: true },
+        });
+        if (partnerOccupied) {
+          throw new AdminConnectRefusalError(
+            "PLATFORM_SLOT_TAKEN",
+            platformSlotTakenMessage(platform, partnerOccupied.username, false),
+          );
+        }
 
         const upserted = await tx.connectedAccount.upsert({
           where: {

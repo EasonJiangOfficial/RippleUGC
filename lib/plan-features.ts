@@ -333,16 +333,26 @@ function campaignsCell(count: number): string {
 function boostedCampaignsCell(tier: PlanTier): string | boolean {
   const included = INCLUDED_BOOSTED_CAMPAIGNS[tier];
   if (included === 0) return false;
-  // ⛔ MAX's inclusion is `Infinity`, which must never reach a cell as the word
-  // "Infinity".
+  // ⛔ An UNLIMITED INCLUSION must never reach a cell as the word "Infinity".
+  // Only ADMIN is shaped this way now — MAX's inclusion became a plain 3 on
+  // 2026-08-31 — but the branch stays because the record allows it.
   if (isUnlimitedIncluded(included)) return "Unlimited";
+  const ceiling = BOOSTED_CAMPAIGN_CEILING[tier];
   // ⛳ BOTH NUMBERS, because there are two (owner, 2026-08-31: *"no for pro
   // it's 1 boosted campaign included, with a ceiling of 3"*). The inclusion is
-  // free; the band up to the ceiling is sold at the rate table's price; past
-  // the ceiling the answer is Max.
+  // free; the band above it is sold at the rate table's price.
+  //
+  // ⛔ THE CEILING IS THE HALF THAT CAN BE `Infinity` — MAX is 3 included with
+  // NO cap (*"theres no cap of how many they can pay for"*). Interpolating it
+  // would print "each up to Infinity" in the comparison table, so an unbounded
+  // ceiling is said in WORDS. `isUnlimitedIncluded` is the shared predicate for
+  // "not a finite allowance"; it reads either number.
+  const band = isUnlimitedIncluded(ceiling)
+    ? "each, no cap"
+    : `each up to ${ceiling}`;
   return (
     `${included} included, then ${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits/mo ` +
-    `each up to ${BOOSTED_CAMPAIGN_CEILING[tier]}`
+    band
   );
 }
 
@@ -431,15 +441,19 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
   {
     // The one campaign axis that DOES cost money — the partner's phone farm
     // warms the accounts up and posts by hand, at $25/month of real cost to
-    // Ripple. PRO bundles ONE and allows up to THREE, MAX bundles UNLIMITED
-    // (owner, 2026-08-31: *"no for pro it's 1 boosted campaign included, with
-    // a ceiling of 3"*). LITE is `false` — not unavailable, because LITE has
-    // no premium rail at all (lib/plan/publish-routing.ts).
+    // Ripple. PRO bundles ONE and allows up to THREE; MAX bundles THREE and
+    // allows UNLIMITED, sold at the same price past the third (owner,
+    // 2026-08-31: *"no for pro it's 1 boosted campaign included, with a
+    // ceiling of 3"* and *"3 boosted ugc deals are included in the
+    // subscription … theres no cap of how many they can pay for"*). LITE is
+    // `false` — not unavailable, because LITE has no premium rail at all
+    // (lib/plan/publish-routing.ts).
     //
     // The number is DERIVED from INCLUDED_BOOSTED_CAMPAIGNS, so this row
     // cannot drift from the margin arithmetic in lib/credits/plans.ts, which
     // subtracts the INCLUDED campaigns (never the ceiling) before the credits.
-    // ⚠️ MAX's is UNBOUNDED partner cost per subscriber — nothing caps it.
+    // ⚠️ MAX carries 3 x $25 of BUNDLED partner cost; everything past the third
+    // is sold, so the unbounded half is revenue rather than unbudgeted cost.
     feature: "Boosted campaigns (warmed up & posted for you)",
     name: "Boosted campaigns (warmed up & posted for you)",
     lite: false,

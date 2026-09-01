@@ -648,7 +648,8 @@ export const landing = {
   "plan.included.max.2": "{refreshes} view refresh kada araw",
   "plan.included.max.3":
     "{credits} credits kada buwan para sa premium na pag-post at pag-edit",
-  "plan.included.max.4": "Walang limiteng boosted campaign na kasama na",
+  "plan.included.max.4":
+    "{boosted} boosted campaign na kasama na, pagkatapos {boostedCredits} credits bawat isa, walang limitasyon",
   "plan.included.max.5": "Batch import mula sa Google Drive",
   "plan.included.max.6": "Scraper ng video na pagkukunan ng ideya",
   "plan.included.max.7": "AI research agent",

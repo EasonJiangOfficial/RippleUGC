@@ -186,9 +186,15 @@ describe("what the creator is told before they confirm", () => {
     expect(screen.getByTestId("boost-included-used").textContent).toBe("3 of 3");
   });
 
-  it("⛔ ON MAX IT READS \"Unlimited\" — never \"3 of Infinity\", never \"3 of null\"", async () => {
+  it("⛔ AN UNLIMITED INCLUSION READS \"Unlimited\" — never \"3 of Infinity\", never \"3 of null\"", async () => {
     // `Infinity` does not survive JSON: the server maps it to `null` and this
     // panel must read `null` as UNLIMITED rather than as zero or unknown.
+    //
+    // ⬅️ RE-POINTED 2026-08-31. This was headed "ON MAX". MAX's INCLUSION is a
+    // plain 3 now (owner: *"3 boosted ugc deals are included in the
+    // subscription"*) and takes the COUNTED branch, asserted directly above as
+    // "3 of 3". An unlimited inclusion is ADMIN-shaped — but it is still a
+    // wire shape this panel must render, so the case stays.
     await mountWith(
       preview({ activeCount: 3, entitledCount: null, remainingIncluded: null }),
     );
@@ -200,7 +206,7 @@ describe("what the creator is told before they confirm", () => {
     expect(stat.textContent).not.toContain("null");
     expect(stat.textContent).not.toContain("0");
     const quote = screen.getByTestId("boost-quote");
-    expect(quote.textContent).toMatch(/unlimited boosted UGC Deals/i);
+    expect(quote.textContent).toMatch(/your plan includes unlimited boosted UGC Deals/i);
   });
 });
 
@@ -411,10 +417,12 @@ describe("⛔ the silences", () => {
     await mountWith(preview({ eligible: false, blockedReason: "PLAN_NOT_ELIGIBLE" }));
 
     const copy = await screen.findByTestId("boost-ineligible");
-    // ⬅️ 2026-08-31: "Pro includes one boosted campaign and Max includes three"
-    // became "Pro includes three boosted UGC Deals and Max includes unlimited".
+    // ⬅️ 2026-08-31, twice. First "Max includes three" became "Max includes
+    // unlimited"; then the owner separated the two numbers — *"3 boosted ugc
+    // deals are included in the subscription … theres no cap of how many they
+    // can pay for"* — so the copy names the INCLUSION and the absent CEILING.
     expect(copy.textContent).toMatch(/Pro\s+includes one boosted UGC Deal and allows up to three/i);
-    expect(copy.textContent).toMatch(/Max includes unlimited/i);
+    expect(copy.textContent).toMatch(/Max includes three and has no limit on how many more/i);
     expect(screen.queryByRole("button", { name: /Boost this UGC Deal: included/i })).toBeNull();
   });
 

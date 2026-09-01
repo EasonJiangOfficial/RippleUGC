@@ -162,16 +162,27 @@ describe("boosted vs normal — money", () => {
     expect(second.recurringCredits).toBe(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH);
   });
 
-  it("MAX is UNLIMITED — there is no paid slot and no ceiling", () => {
-    // Owner, 2026-08-31: *"upgrade to max, which is unlimited boosted
-    // campaigns"*. Both of MAX's numbers are Infinity, so nothing it does can
-    // ever be priced or refused.
-    expect(INCLUDED_BOOSTED_CAMPAIGNS.MAX).toBe(Infinity);
+  it("MAX is 3 INCLUDED and NO CEILING — never refused, but priced past the 3rd", () => {
+    // Owner, 2026-09-01, verbatim: *"for the max bounds I mean 3 boosted ugc
+    // deals are included in the subscription, and the user can spend credits
+    // to do new ones for unlimited amount after that theres no cap of how many
+    // they can pay for"*.
+    //
+    // ⛔ THIS ASSERTED BOTH NUMBERS WERE `Infinity`. That made every MAX boost
+    // free and unbounded — no debit ever fired and the $25/month partner cost
+    // had no ceiling. The INCLUSION is finite; only the CEILING is not.
+    expect(INCLUDED_BOOSTED_CAMPAIGNS.MAX).toBe(3);
     expect(BOOSTED_CAMPAIGN_CEILING.MAX).toBe(Infinity);
-    for (const n of [0, 3, 50]) {
+    for (const n of [0, 1, 2]) {
       const q = quoteCampaignBoost("MAX", n);
-      expect(q.chargeCredits).toBe(0);
-      expect(q.upgradeRequired).toBe(false);
+      expect(q.chargeCredits, `${n}`).toBe(0);
+      expect(q.upgradeRequired, `${n}`).toBe(false);
+    }
+    for (const n of [3, 50]) {
+      const q = quoteCampaignBoost("MAX", n);
+      expect(q.chargeCredits, `${n}`).toBe(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH);
+      // No ceiling means no upgrade prompt, at any roster size.
+      expect(q.upgradeRequired, `${n}`).toBe(false);
     }
   });
 

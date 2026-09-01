@@ -596,7 +596,8 @@ export const landing = {
   "plan.included.max.2": "روزانہ {refreshes} ویو ریفریشز",
   "plan.included.max.3":
     "پریمیم پوسٹنگ اور ایڈیٹنگ کے لیے ہر ماہ {credits} کریڈٹس",
-  "plan.included.max.4": "لا محدود بوسٹڈ کمپینز شامل",
+  "plan.included.max.4":
+    "{boosted} بوسٹڈ کمپینز شامل، اس کے بعد فی کمپین {boostedCredits} کریڈٹس، کوئی حد نہیں",
   "plan.included.max.5": "Google Drive بیچ امپورٹ",
   "plan.included.max.6": "ویڈیو انسپیریشن اسکریپر",
   "plan.included.max.7": "AI ریسرچ ایجنٹ",

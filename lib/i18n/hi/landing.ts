@@ -640,7 +640,8 @@ export const landing = {
   "plan.included.max.2": "हर दिन {refreshes} व्यू रिफ़्रेश",
   "plan.included.max.3":
     "प्रीमियम पोस्टिंग और एडिटिंग के लिए हर महीने {credits} क्रेडिट",
-  "plan.included.max.4": "अनलिमिटेड बूस्टेड कैंपेन शामिल",
+  "plan.included.max.4":
+    "{boosted} बूस्टेड कैंपेन शामिल, उसके बाद {boostedCredits} क्रेडिट प्रति कैंपेन, कोई सीमा नहीं",
   "plan.included.max.5": "Google Drive से बैच इम्पोर्ट",
   "plan.included.max.6": "वीडियो इंस्पिरेशन स्क्रैपर",
   "plan.included.max.7": "AI रिसर्च एजेंट",

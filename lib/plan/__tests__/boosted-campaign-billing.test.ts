@@ -260,27 +260,53 @@ describe("⛳ SOMETHING CAN FINALLY SET A CAMPAIGN TO BOOSTED", () => {
     });
   });
 
-  it("MAX IS UNLIMITED — nothing it boosts is ever charged or refused", async () => {
-    // Owner, 2026-08-31: *"upgrade to max, which is unlimited boosted
-    // campaigns"*. Both of MAX's numbers are Infinity, so there is no fourth
-    // slot to price and no ceiling to hit.
+  it("⛳⛳ MAX IS 3 FREE THEN SOLD, AND NEVER REFUSED — the 4th and 5th cost 30 each", async () => {
+    // Owner, 2026-09-01, verbatim: *"for the max bounds I mean 3 boosted ugc
+    // deals are included in the subscription, and the user can spend credits
+    // to do new ones for unlimited amount after that theres no cap of how many
+    // they can pay for"*.
+    //
+    // ⛔ THIS TEST USED TO ASSERT `[0, 0, 0, 0, 0]`. A revision earlier the
+    // same day set MAX's INCLUSION to `Infinity` as well as its ceiling, so
+    // every MAX boost took the free branch: nothing was ever debited and the
+    // $25/month partner cost had no upper bound. THREE facts have to hold at
+    // once and this walks all three, because collapsing them is exactly how
+    // that shipped:
+    //   1. the first three are FREE (the inclusion),
+    //   2. the fourth and fifth are CHARGED (there is no ceiling to refuse at),
+    //   3. nothing is ever `PLAN_BOOST_CAP` (MAX's ceiling is Infinity).
     await fundCreator("u1", "MAX", MID_CYCLE);
     const ids = ["c1", "c2", "c3", "c4", "c5"];
     for (const id of ids) fp.seedCampaign({ id, userId: "u1" });
 
-    const charged: number[] = [];
-    for (const id of ids) {
+    const before = (await balanceOf("u1"))!;
+    const charged: Array<number | string> = [];
+    for (const [i, id] of ids.entries()) {
       const res = await boostCampaign({
         userId: "u1",
         plan: "MAX",
         campaignId: id,
         // Distinct instants so boostedAt orders them — same period.
-        now: new Date(MID_CYCLE.getTime() + charged.length * 1000),
+        now: new Date(MID_CYCLE.getTime() + i * 1000),
       });
-      charged.push(res.ok ? res.chargedCredits : -1);
+      charged.push(res.ok ? res.chargedCredits : res.reason);
     }
 
-    expect(charged).toEqual([0, 0, 0, 0, 0]);
+    expect(charged).toEqual([0, 0, 0, PRICE, PRICE]);
+    // The debit is REAL, not just a reported number.
+    expect(await balanceOf("u1")).toBe(before - 2 * PRICE);
+    // All five are actually boosted — the paid band is a price, never a refusal.
+    for (const id of ids) expect(fulfilmentOf(id)).toBe("BOOSTED");
+
+    // ⛳ AND EACH PAID ONE CARRIES ITS (campaign, period) IDEMPOTENCY KEY, so
+    // the monthly sweep in this same period writes nothing a second time.
+    const user = fp.users.get("u1")!;
+    expect(boostChargeEntries().map((e) => e.idempotencyKey).sort()).toEqual(
+      [
+        boostedCampaignChargeKey("c4", billingCycleKey(user, MID_CYCLE)),
+        boostedCampaignChargeKey("c5", billingCycleKey(user, MID_CYCLE)),
+      ].sort(),
+    );
   });
 
   it("⛔⛔ PRO'S CEILING IS 3: 1 free, 2 SOLD, and the 4th REFUSED", async () => {

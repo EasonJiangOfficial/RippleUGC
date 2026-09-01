@@ -47,8 +47,8 @@
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 import {
   BOOSTED_CAMPAIGN_CEILING,
+  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   INCLUDED_BOOSTED_CAMPAIGNS,
-  formatIncludedCount,
 } from "@/lib/plan/boosted-campaigns";
 import { PLAN_LIMITS } from "@/lib/plan-features";
 import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
@@ -268,12 +268,14 @@ export const landingPricing = {
   "plan.included.max.2": "{refreshes} view refreshes per day",
   "plan.included.max.3":
     "{credits} credits a month for premium posting & editing",
-  // ⛔ NO `{boosted}` TOKEN HERE ANY MORE. MAX includes `Infinity` since
-  // 2026-08-31 (owner: *"upgrade to max, which is unlimited boosted
-  // campaigns"*) and interpolating it would print the word "Infinity" on the
-  // landing card. The English source says "Unlimited" and so does every
-  // locale, in its own words.
-  "plan.included.max.4": "Unlimited boosted campaigns included",
+  // ⛳ `{boosted}` IS BACK AND IT IS A PLAIN 3. MAX's INCLUSION stopped being
+  // `Infinity` on 2026-08-31 (owner: *"3 boosted ugc deals are included in the
+  // subscription, and the user can spend credits to do new ones for unlimited
+  // amount after that theres no cap"*). Only the CEILING is unbounded, and it
+  // is said in WORDS ("no cap") precisely because `Infinity` must never be
+  // interpolated into copy.
+  "plan.included.max.4":
+    "{boosted} boosted campaigns included, then {boostedCredits} credits each, no cap",
   "plan.included.max.5": "Google Drive batch import",
   "plan.included.max.6": "Video inspiration scraper",
   "plan.included.max.7": "AI research agent",
@@ -332,9 +334,10 @@ const PLAN_INCLUDED_VARS: Record<SoldTier, Vars> = {
     posts: PLAN_LIMITS.max.postsPerDay,
     refreshes: PLAN_LIMITS.max.refreshesPerDay,
     credits: MONTHLY_CREDIT_ALLOTMENT.MAX,
-    // FORMATTED, not raw: MAX's inclusion is `Infinity`, and any locale that
-    // still interpolates `{boosted}` must read "Unlimited", never "Infinity".
-    boosted: formatIncludedCount(INCLUDED_BOOSTED_CAMPAIGNS.MAX),
+    // RAW, because MAX's inclusion is a plain 3 since 2026-08-31. Its CEILING
+    // is the unbounded one and no card interpolates that.
+    boosted: INCLUDED_BOOSTED_CAMPAIGNS.MAX,
+    boostedCredits: BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   },
 };
 

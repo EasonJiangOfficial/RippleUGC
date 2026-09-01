@@ -253,7 +253,7 @@ describe("the Q16 constraint, RE-RUN with a credit finally worth something", () 
     expect(editorCostDollars(CREDITS_PER_MONTH.MAX)).toBe(166.25);
   });
 
-  it("⛔ PRO'S FLOOR IS BACK ABOVE WATER; MAX IS STILL UNBOUNDED (owner, 2026-08-31)", () => {
+  it("⛔ BOTH FLOORS ARE ABOVE WATER — PRO 30%, MAX 31% (owner, 2026-08-31)", () => {
     // ⬅️ ADDED 2026-08-08. Q16's constraint was "rate < plan price ÷ max edits",
     // which only bounded the LOSS. The owner's ladder set a TARGET instead, and
     // this is it — computed from the real plan prices and the real bundled-campaign
@@ -271,6 +271,15 @@ describe("the Q16 constraint, RE-RUN with a credit finally worth something", () 
     // are REVENUE (30 credits = $30 against $25 of partner cost) rather than
     // cost. Do not re-point this at BOOSTED_CAMPAIGN_CEILING.
     //
+    // ⛳⛳ MAX IS THE SAME LESSON, LEARNED TWICE. Later on 2026-08-31 MAX's
+    // INCLUSION was briefly `Infinity` too, which put its worst case at
+    // −Infinity: unbounded partner cost against a fixed $349. The owner's
+    // actual model is *"3 boosted ugc deals are included in the subscription,
+    // and the user can spend credits to do new ones for unlimited amount after
+    // that theres no cap of how many they can pay for"* — so 3 x $25 = $75 is
+    // bundled and everything above it is SOLD. Only the CEILING is unbounded,
+    // and an unbounded ceiling costs nothing: those deals are revenue.
+    //
     // This is the WORST case (every credit on editing). Realistic usage is a mix,
     // which the owner modelled at ~46% and ~45%.
     const bundledCost = (tier: "pro" | "max") =>
@@ -282,12 +291,14 @@ describe("the Q16 constraint, RE-RUN with a credit finally worth something", () 
     const maxMargin =
       MONTHLY_LIST_PRICE.max - bundledCost("max") - editorCostDollars(CREDITS_PER_MONTH.MAX);
     expect(bundledCost("pro")).toBe(25);
-    expect(bundledCost("max")).toBe(Infinity);
+    expect(bundledCost("max")).toBe(75);
     expect(proMargin).toBe(45.25);
     expect(Math.round((proMargin / MONTHLY_LIST_PRICE.pro) * 100)).toBe(30);
-    // Nothing in the repo bounds MAX's boosted count, so its worst case is not
-    // a small number — it is no number.
-    expect(maxMargin).toBe(-Infinity);
+    // $349 − $75 bundled − $166.25 of editor pay = $107.75, a 31% floor: the
+    // top tier is the better one, which is the shape it should have had all
+    // along. Every deal past the included 3 improves it further.
+    expect(maxMargin).toBe(107.75);
+    expect(Math.round((maxMargin / MONTHLY_LIST_PRICE.max) * 100)).toBe(31);
   });
 
   it("📌 HISTORY: v2's UNTAKEN LEVER — a 3-credit flat premium post would have lifted PRO's floor to ~36%", () => {

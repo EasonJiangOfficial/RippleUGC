@@ -158,8 +158,10 @@ describe("the campaign's boost panel", () => {
     expect((await screen.findByTestId("boost-ineligible")).textContent).toMatch(
       /Pro\s+includes one boosted UGC Deal and allows up to three/i,
     );
+    // ⬅️ RE-POINTED 2026-08-31 (later the same day). MAX's INCLUSION is a
+    // finite 3 and only its CEILING is unbounded, so the refusal names both.
     expect((await screen.findByTestId("boost-ineligible")).textContent).toMatch(
-      /Max includes unlimited/i,
+      /Max includes three and has no limit on how many more/i,
     );
     await expectUpgradeLink("boost-ineligible-upgrade");
   });

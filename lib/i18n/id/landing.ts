@@ -619,7 +619,8 @@ export const landing = {
   "plan.included.max.2": "{refreshes} pembaruan views per hari",
   "plan.included.max.3":
     "{credits} kredit sebulan untuk posting & editing premium",
-  "plan.included.max.4": "Kampanye boosted tanpa batas termasuk",
+  "plan.included.max.4":
+    "{boosted} kampanye boosted termasuk, lalu {boostedCredits} kredit per kampanye, tanpa batas",
   "plan.included.max.5": "Impor massal dari Google Drive",
   "plan.included.max.6": "Scraper inspirasi video",
   "plan.included.max.7": "Agen riset AI",

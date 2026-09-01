@@ -50,6 +50,7 @@ import {
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 import {
   BOOSTED_CAMPAIGN_CEILING,
+  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   INCLUDED_BOOSTED_CAMPAIGNS,
 } from "@/lib/plan/boosted-campaigns";
 import { PLAN_LIMITS } from "@/lib/plan-features";
@@ -83,6 +84,7 @@ const PLAN_VARS: Record<SoldTier, Record<string, string | number>> = {
     refreshes: PLAN_LIMITS.max.refreshesPerDay,
     credits: MONTHLY_CREDIT_ALLOTMENT.MAX,
     boosted: INCLUDED_BOOSTED_CAMPAIGNS.MAX,
+    boostedCredits: BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   },
 };
 

@@ -95,16 +95,23 @@ describe("StepReview · a boosted UGC Deal is priced where it is confirmed", () 
     );
   });
 
-  it("MAX reads 'Unlimited included' — the inclusion has no denominator to count against", async () => {
-    // Owner, 2026-08-31: *"upgrade to max, which is unlimited boosted
-    // campaigns"*. MAX's inclusion is `Infinity`, so "N left of Infinity" is
-    // not a sentence — `formatIncludedCount`/`isUnlimitedIncluded` say it in
-    // words instead. New assertion, added with the ruling.
+  it("MAX counts against THREE included, and prices the rest with NO cap", async () => {
+    // ⬅️ INVERTED 2026-08-31. This asserted "Unlimited included", from a
+    // revision that made MAX's INCLUSION `Infinity` as well as its ceiling.
+    // The owner's actual model is *"3 boosted ugc deals are included in the
+    // subscription, and the user can spend credits to do new ones for
+    // unlimited amount after that theres no cap of how many they can pay
+    // for"* — so the inclusion HAS a denominator and the ceiling does not.
     renderReview("BOOSTED", { metered: true, plan: "MAX" });
 
     expect((await screen.findByTestId("boosted-included-count")).textContent).toMatch(
-      /unlimited included/i,
+      /left of\s*3\s*included/i,
     );
+    // ⛳ AND THE PAID BAND IS OFFERED, WITHOUT PRINTING "Infinity" AS ITS
+    // BOUND. MAX's ceiling is unbounded, so the chip says it in words.
+    const chip = (await screen.findByTestId("boosted-price")).textContent ?? "";
+    expect(chip).toMatch(/no cap/i);
+    expect(chip).not.toContain("Infinity");
   });
 
   it("says WHEN the monthly charge falls due, and does not claim money has moved", async () => {

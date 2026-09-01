@@ -115,7 +115,7 @@ describe("the two kinds of campaign", () => {
 });
 
 describe("what each plan includes (owner, 2026-08-31)", () => {
-  it("⛳⛳ PRO INCLUDES 1 FREE WITH A CEILING OF 3; MAX IS UNLIMITED ON BOTH", () => {
+  it("⛳⛳ PRO IS 1 FREE / CEILING 3; MAX IS 3 FREE / NO CEILING", () => {
     // Owner, 2026-08-31, verbatim: *"no for pro it's 1 boosted campaign
     // included, with a ceiling of 3"*.
     //
@@ -131,7 +131,15 @@ describe("what each plan includes (owner, 2026-08-31)", () => {
     // below.
     expect(INCLUDED_BOOSTED_CAMPAIGNS.PRO).toBe(1);
     expect(BOOSTED_CAMPAIGN_CEILING.PRO).toBe(3);
-    expect(INCLUDED_BOOSTED_CAMPAIGNS.MAX).toBe(Infinity);
+    // ⛳ MAX, owner 2026-08-31, verbatim: *"3 boosted ugc deals are included
+    // in the subscription, and the user can spend credits to do new ones for
+    // unlimited amount after that theres no cap of how many they can pay
+    // for"*. So MAX is the tier where the two constants are MOST different.
+    //
+    // ⛔ A REVISION EARLIER THE SAME DAY SET **BOTH** TO `Infinity`. Every MAX
+    // boost was then free and unbounded — nothing debited, partner cost with
+    // no upper bound. With 3 included, everything past the 3rd is revenue.
+    expect(INCLUDED_BOOSTED_CAMPAIGNS.MAX).toBe(3);
     expect(BOOSTED_CAMPAIGN_CEILING.MAX).toBe(Infinity);
   });
 
@@ -259,23 +267,29 @@ describe("entitlement — who may run a boosted campaign at all", () => {
     expect(boostedCampaignEntitlement("PRO")).toBe(1);
     expect(boostedCampaignCeilingEntitlement("PRO")).toBe(3);
     expect(boostedCampaignCeilingEntitlement("MAX")).toBe(Infinity);
-    expect(boostedCampaignEntitlement("MAX")).toBe(Infinity);
+    expect(boostedCampaignEntitlement("MAX")).toBe(3);
     expect(boostedCampaignEntitlement("PRO", 4)).toBe(5);
-    // Infinity + anything is still Infinity: an add-on cannot make an
-    // unlimited allowance smaller or finite.
-    expect(boostedCampaignEntitlement("MAX", 2)).toBe(Infinity);
+    // MAX's INCLUSION is finite now, so an add-on does add on top of it. Its
+    // CEILING is the unbounded half, and Infinity + anything stays Infinity.
+    expect(boostedCampaignEntitlement("MAX", 2)).toBe(5);
+    expect(boostedCampaignCeilingEntitlement("MAX", 2)).toBe(Infinity);
   });
 
-  it("⛔ NOTHING BOUNDS MAX — recorded, not quietly capped", () => {
-    // Owner, 2026-08-31: *"upgrade to max, which is unlimited boosted
-    // campaigns"*. Every boosted campaign is $25/month of REAL partner spend,
-    // so one Max subscriber creating fifty of them is $1,250/month of cost
-    // against a $349 plan. There is no counter-cap anywhere in this repo and
-    // the owner did not ask for one — this test exists so the day someone adds
-    // one, they have to change a test that says out loud that it is a product
-    // decision and not a bug fix.
-    expect(boostedCampaignEntitlement("MAX", 0, true)).toBe(Infinity);
-    expect(Number.isFinite(INCLUDED_BOOSTED_CAMPAIGNS.MAX)).toBe(false);
+  it("⛔ NOTHING BOUNDS MAX'S **CEILING** — but its inclusion is a finite 3", () => {
+    // Owner, 2026-08-31: *"the user can spend credits to do new ones for
+    // unlimited amount after that theres no cap of how many they can pay
+    // for"*. So MAX has no ceiling, and this test exists so the day someone
+    // adds one they have to change a test that says out loud it is a product
+    // decision, not a bug fix.
+    //
+    // ⛳ THE OTHER HALF IS WHAT MAKES IT AFFORDABLE. Each boosted deal is
+    // $25/month of REAL partner spend. Unbounded FREE deals would be $1,250 of
+    // cost against a $349 plan at fifty of them; unbounded PAID deals are 30
+    // credits ($30) against that $25, so the tier funds its own growth.
+    expect(boostedCampaignCeilingEntitlement("MAX", 0, true)).toBe(Infinity);
+    expect(Number.isFinite(BOOSTED_CAMPAIGN_CEILING.MAX)).toBe(false);
+    expect(boostedCampaignEntitlement("MAX", 0, true)).toBe(3);
+    expect(Number.isFinite(INCLUDED_BOOSTED_CAMPAIGNS.MAX)).toBe(true);
   });
 
   it("⛔ a plan with no premium rail gets ZERO, whatever it bought", () => {
@@ -289,7 +303,7 @@ describe("entitlement — who may run a boosted campaign at all", () => {
   });
 
   it("a negative add-on count cannot subtract from the inclusion", () => {
-    expect(boostedCampaignEntitlement("MAX", -10)).toBe(Infinity);
+    expect(boostedCampaignEntitlement("MAX", -10)).toBe(3);
     expect(boostedCampaignEntitlement("PRO", -10)).toBe(1);
   });
 });
@@ -311,9 +325,10 @@ describe("the trial cap (owner, 2026-08-14: \"cap it to 1 boosted for trial\")",
     expect(boostedCampaignEntitlement("PRO", 0, false)).toBe(1);
   });
 
-  it("a genuinely paying MAX account gets the unlimited inclusion", () => {
-    expect(boostedCampaignEntitlement("MAX")).toBe(Infinity);
-    expect(boostedCampaignEntitlement("MAX", 0, true)).toBe(Infinity);
+  it("a genuinely paying MAX account gets 3 free and no ceiling", () => {
+    expect(boostedCampaignEntitlement("MAX")).toBe(3);
+    expect(boostedCampaignEntitlement("MAX", 0, true)).toBe(3);
+    expect(boostedCampaignCeilingEntitlement("MAX", 0, true)).toBe(Infinity);
   });
 
   it("a genuinely paying PRO account gets 1 free and a ceiling of 3 (owner, 2026-08-31)", () => {
@@ -322,10 +337,10 @@ describe("the trial cap (owner, 2026-08-14: \"cap it to 1 boosted for trial\")",
   });
 
   it("⛔ THE TRIAL'S CEILING IS CLAMPED TOO, not just its inclusion", () => {
-    // A trial resolves effectivePlan to MAX, so BOTH of its numbers are
-    // Infinity before the clamp. Clamping only the inclusion would leave a
-    // trial an UNBOUNDED ceiling — and every campaign past the first would be
-    // sold at a price a trial account is never actually debited for.
+    // A trial resolves effectivePlan to MAX, whose CEILING is Infinity before
+    // the clamp. Clamping only the inclusion would leave a trial an UNBOUNDED
+    // ceiling — and every campaign past the first would be sold at a price a
+    // trial account is never actually debited for.
     expect(boostedCampaignEntitlement("MAX", 0, false)).toBe(TRIAL_BOOSTED_CAMPAIGN_CAP);
     expect(boostedCampaignCeilingEntitlement("MAX", 0, false)).toBe(
       TRIAL_BOOSTED_CAMPAIGN_CAP,
@@ -383,14 +398,21 @@ describe("usage — REPORTING, never a gate", () => {
     expect(u.unbilledCostCents).toBe(0);
   });
 
-  it("⛳ a MAX creator is NEVER over-entitled, however many they run", () => {
-    // Unlimited means the overage arithmetic must stay at zero rather than
-    // going NaN on `Infinity - 50`, which is what would blank the admin
-    // dashboard cell.
+  it("⛳ a MAX creator PAST THE INCLUDED 3 reports overage — it is cost the CREDITS cover", () => {
+    // ⬅️ INVERTED 2026-08-31 when MAX's inclusion stopped being `Infinity`.
+    // `boostedCampaignUsage` REPORTS and never gates (read its docblock), and
+    // `overEntitled` is not an error state — on MAX it now means "past the 3
+    // the subscription carries", which is exactly the band that is SOLD at 30
+    // credits against $25 of partner cost. The admin roll-up must show that
+    // cost rather than round it away to zero.
     const u = boostedCampaignUsage("MAX", 50);
-    expect(u.overageCount).toBe(0);
-    expect(u.unbilledCostCents).toBe(0);
-    expect(u.overEntitled).toBe(false);
+    expect(u.entitledCount).toBe(3);
+    expect(u.overageCount).toBe(47);
+    expect(u.unbilledCostCents).toBe(47 * BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH);
+    expect(u.overEntitled).toBe(true);
+    // ⛳ AND IT IS STILL NOT A GATE — 47 paid deals is a legal MAX roster,
+    // because MAX has no ceiling. Nothing may read this flag as a refusal.
+    expect(boostedCampaignCeilingEntitlement("MAX")).toBe(Infinity);
   });
 
   it("an INELIGIBLE plan's every boosted campaign is overage", () => {
@@ -416,7 +438,10 @@ describe("⛳ THE LADDER'S ARITHMETIC — bundled campaigns are cost, not decora
     // against $25 of partner cost, so they are revenue and must not appear
     // here as cost.
     expect(bundled("PRO")).toBe(25);
-    expect(bundled("MAX")).toBe(Infinity);
+    // ⛳ MAX IS 3 x $25 = $75, NOT `Infinity`. Before 2026-08-31 MAX's
+    // inclusion WAS `Infinity`, so this line read `Infinity` and the floor
+    // below was `-Infinity`: a tier whose bundled cost had no upper bound.
+    expect(bundled("MAX")).toBe(75);
 
     // Worst case: every credit spent on editing at $0.875 (4 credits buys an
     // edit that pays a human $3.50).
@@ -433,11 +458,17 @@ describe("⛳ THE LADDER'S ARITHMETIC — bundled campaigns are cost, not decora
     expect(floor("pro", "PRO")).toBe(45.25);
     expect(Math.round((floor("pro", "PRO") / MONTHLY_LIST_PRICE.pro) * 100)).toBe(30);
 
-    // ⛔ MAX HAS NO FLOOR AT ALL ANY MORE. Unlimited boosted campaigns at $25
-    // each is unbounded cost against a fixed $349 price. Nothing in this repo
-    // caps it (see the entitlement describe above); the owner asked for
-    // unlimited and this is what unlimited costs.
-    expect(floor("max", "MAX")).toBe(-Infinity);
+    // ⛳ $349 − $75 of bundled partner cost (3 x $25) − $166.25 of editor pay
+    // (190 credits, all spent on edits at $0.875/credit) = $107.75/month, a
+    // 31% floor — BETTER than Pro's 30%, which is the shape a top tier should
+    // have. A revision that made MAX's inclusion unlimited put this at
+    // −Infinity: unbounded cost against a fixed price.
+    //
+    // ⛳ AND EVERY DEAL PAST THE 3rd IMPROVES IT. Those are sold at 30 credits
+    // ($30) against $25 of partner cost, so growth past the inclusion is
+    // margin, not leak. That is what makes "no cap" affordable.
+    expect(floor("max", "MAX")).toBe(107.75);
+    expect(Math.round((floor("max", "MAX") / MONTHLY_LIST_PRICE.max) * 100)).toBe(31);
   });
 
   it("un-bundling PRO's one included campaign would move its floor by ~17 points", () => {
@@ -526,7 +557,10 @@ describe("⛳⛳ UNLIMITED ACROSS JSON — `Infinity` does not survive the wire"
 
   it("survives the hop as null, and reads back as UNLIMITED — never 0, never null", () => {
     const wire = JSON.parse(
-      JSON.stringify({ entitledCount: includedCountForWire(INCLUDED_BOOSTED_CAMPAIGNS.MAX) }),
+      // ⬅️ THE CEILING, NOT THE INCLUSION, SINCE 2026-08-31. MAX's inclusion
+      // is a plain 3 now; its CEILING is the unbounded number that still
+      // crosses this wire (BoostPreview.ceilingCount).
+      JSON.stringify({ entitledCount: includedCountForWire(BOOSTED_CAMPAIGN_CEILING.MAX) }),
     ) as { entitledCount: number | null };
     expect(wire.entitledCount).toBeNull();
     expect(isUnlimitedIncluded(wire.entitledCount)).toBe(true);
@@ -660,12 +694,14 @@ describe("⛳ FIRST COME, FIRST FREE — which boosted campaign is the free one"
     expect(roster.chargeable.map((c) => c.id)).toEqual(["a"]);
   });
 
-  it("⛳ MAX's UNLIMITED inclusion swallows the whole roster — nothing is chargeable", () => {
-    // ⬅️ 2026-08-31 (owner: *"max, which is unlimited boosted campaigns"*).
-    // The ordering still runs; there is simply never a slot to lose. ⚠️ This is
-    // also the assertion that would catch `Infinity` being read as 0 or NaN:
-    // either would push every campaign into `chargeable` and bill a MAX
-    // subscriber for their whole roster.
+  it("⛳ MAX's THREE included go to the OLDEST three; the rest are chargeable", () => {
+    // ⬅️ INVERTED 2026-08-31 (owner: *"3 boosted ugc deals are included in the
+    // subscription … theres no cap of how many they can pay for"*). Before
+    // that MAX's inclusion was `Infinity` and this asserted an empty
+    // `chargeable`, i.e. a MAX roster of any size billed nothing at all.
+    //
+    // First come, first free: the ordering is by `boostedAt`, so a, b, c are
+    // the included three whatever order they arrive in this array.
     const roster = splitBoostedCampaignRoster(
       "MAX",
       ["e", "d", "c", "b", "a"].map((id, i) => ({
@@ -673,9 +709,9 @@ describe("⛳ FIRST COME, FIRST FREE — which boosted campaign is the free one"
         boostedAt: at(`2026-0${5 - i}-01`),
       })),
     );
-    expect(roster.included.map((c) => c.id)).toEqual(["a", "b", "c", "d", "e"]);
-    expect(roster.chargeable).toEqual([]);
-    expect(roster.periodCredits).toBe(0);
+    expect(roster.included.map((c) => c.id)).toEqual(["a", "b", "c"]);
+    expect(roster.chargeable.map((c) => c.id)).toEqual(["d", "e"]);
+    expect(roster.periodCredits).toBe(2 * BOOSTED_CAMPAIGN_CREDITS_PER_MONTH);
   });
 });
 
@@ -717,13 +753,29 @@ describe("⛳ THE QUOTE — what ONE MORE costs, before the creator confirms", (
     expect(q.remainingIncluded).toBe(0);
   });
 
-  it("⛳ MAX never needs an upgrade — the inclusion never runs out", () => {
-    const q = quoteCampaignBoost("MAX", 99);
-    expect(q.withinInclusion).toBe(true);
-    expect(q.upgradeRequired).toBe(false);
-    expect(q.entitledCount).toBe(Infinity);
-    expect(q.ceilingCount).toBe(Infinity);
-    expect(q.remainingIncluded).toBe(Infinity);
+  it("⛳ MAX never needs an upgrade — but past the included 3 it is SOLD, not free", () => {
+    // Owner, 2026-08-31: *"3 boosted ugc deals are included … theres no cap of
+    // how many they can pay for"*. Both halves in one quote: never
+    // `upgradeRequired` (no ceiling to hit), and never free past the third.
+    const fourth = quoteCampaignBoost("MAX", 3);
+    expect(fourth.withinInclusion).toBe(false);
+    expect(fourth.upgradeRequired).toBe(false);
+    expect(fourth.chargeCredits).toBe(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH);
+    expect(fourth.recurringCredits).toBe(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH);
+    expect(fourth.remainingIncluded).toBe(0);
+
+    const hundredth = quoteCampaignBoost("MAX", 99);
+    expect(hundredth.upgradeRequired).toBe(false);
+    expect(hundredth.chargeCredits).toBe(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH);
+    expect(hundredth.entitledCount).toBe(3);
+    expect(hundredth.ceilingCount).toBe(Infinity);
+
+    // …and the first three are still free.
+    for (const existing of [0, 1, 2]) {
+      const q = quoteCampaignBoost("MAX", existing);
+      expect(q.withinInclusion, `${existing}`).toBe(true);
+      expect(q.chargeCredits, `${existing}`).toBe(0);
+    }
   });
 
   it("⛔ THE CEILING IS MEASURED OVER THE **TOTAL** ROSTER, NOT THE FREE-SLOT RACE", () => {

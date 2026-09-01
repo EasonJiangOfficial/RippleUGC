@@ -76,8 +76,8 @@ import {
 } from "@/lib/landing/earnings-flow";
 import {
   BOOSTED_CAMPAIGN_CEILING,
+  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   INCLUDED_BOOSTED_CAMPAIGNS,
-  formatIncludedCount,
 } from "@/lib/plan/boosted-campaigns";
 import { MAX_ONLY_BENEFIT_LABELS } from "@/lib/plan/max-benefits";
 import { PLAN_LIMITS, PLAN_RAILS_SUMMARY } from "./plan-features";
@@ -488,11 +488,17 @@ export const PLAN_LANDING_INCLUDED: Record<SoldTier, readonly string[]> = {
     campaignLabel(PLAN_LIMITS.max.campaigns),
     `${PLAN_LIMITS.max.refreshesPerDay} view refreshes per day`,
     `${MONTHLY_CREDIT_ALLOTMENT.MAX} credits a month for premium posting & editing`,
-    // ⛔ NOT `${INCLUDED_BOOSTED_CAMPAIGNS.MAX}` — it is `Infinity` since
-    // 2026-08-31 (owner: *"upgrade to max, which is unlimited boosted
-    // campaigns"*) and a template literal would print the word "Infinity" on
-    // the pricing card. Still derived, through the one formatter.
-    `${formatIncludedCount(INCLUDED_BOOSTED_CAMPAIGNS.MAX)} boosted campaigns included`,
+    // ⛳ MAX'S TWO NUMBERS ARE DIFFERENT NUMBERS. Owner, 2026-08-31: *"3
+    // boosted ugc deals are included in the subscription, and the user can
+    // spend credits to do new ones for unlimited amount after that theres no
+    // cap of how many they can pay for"*. So the INCLUSION is a plain 3 and
+    // the CEILING is unbounded — the bullet must say both halves or it reads
+    // as either "only 3" or "all free", and both are wrong.
+    //
+    // ⛔ NO `${BOOSTED_CAMPAIGN_CEILING.MAX}` HERE — that one IS `Infinity`
+    // and a template literal would print the word on the pricing card. The
+    // ceiling is stated in words ("no cap") instead.
+    `${INCLUDED_BOOSTED_CAMPAIGNS.MAX} boosted campaigns included, then ${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits each, no cap`,
     "Google Drive batch import",
     "Video inspiration scraper",
     // ⬇️ MAX IS THE ONLY TIER THAT STILL SAYS THIS (2026-08-31).

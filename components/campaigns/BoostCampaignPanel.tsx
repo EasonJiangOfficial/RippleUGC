@@ -12,12 +12,16 @@
  *
  *   1. WHETHER THIS ONE IS FREE. Owner, 2026-08-31: *"no for pro it's 1
  *      boosted campaign included, with a ceiling of 3"*. Pro's FIRST is free;
- *      its 2nd and 3rd cost 30 credits a month each; Max is unlimited. A
+ *      its 2nd and 3rd cost 30 credits a month each. Max includes THREE and
+ *      sells every one after that at the same price, with no ceiling (owner,
+ *      2026-08-31: *"3 boosted ugc deals are included in the subscription …
+ *      theres no cap of how many they can pay for"*). A
  *      creator told "30 credits" when the answer is "included" will not press
  *      the button, and one told "included" when the answer is 30 credits a
  *      month for ever will open a ticket.
  *   2. HOW MUCH OF THE INCLUSION IS LEFT. "1 of 1" is the number that explains
- *      why the next one costs. ⛔ On Max it reads "Unlimited" — never
+ *      why the next one costs. ⛔ Where the INCLUSION is unlimited it reads
+ *      "Unlimited" — that is ADMIN-shaped now, not Max — never
  *      "3 of Infinity" and never "3 of null" (`Infinity` does not survive JSON;
  *      the wire spelling of unlimited is `null`).
  *   3. WHAT HAPPENS AT THE CEILING. Owner: *"Once they meet the three, then
@@ -373,7 +377,7 @@ export function BoostCampaignPanel({
           >
             {BOOSTED_BENEFIT_HEADLINE} Your plan does not include it. Pro
             includes one boosted UGC Deal and allows up to three. Max includes
-            unlimited.
+            three and has no limit on how many more you can buy.
           </p>
           {/* ⚠️ THE LINK THAT WAS NEVER HERE. This panel named the two plans
               that would fix the refusal and shipped nothing to press — the
@@ -575,8 +579,12 @@ export function BoostCampaignPanel({
                 Boosting this UGC Deal is{" "}
                 <span className="font-mono tabular-nums">included</span> in your
                 plan
+                {/* ⛳ THE UNLIMITED BRANCH IS ABOUT THE **INCLUSION**, and
+                    since 2026-08-31 that is ADMIN-shaped, not Max: Max
+                    includes a finite 3 and reads the counted branch. Saying
+                    "Max includes unlimited" here would now be false copy. */}
                 {unlimitedIncluded
-                  ? ", and Max includes unlimited boosted UGC Deals."
+                  ? ", and your plan includes unlimited boosted UGC Deals."
                   : `, ${preview.remainingIncluded ?? 0} of ${preview.entitledCount ?? 0} still free.`}
               </>
             ) : (

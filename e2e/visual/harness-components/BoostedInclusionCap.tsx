@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * Visual harness — PRO's THREE included boosted UGC Deals, MAX's UNLIMITED, and
- * the refusal at the cap.
+ * Visual harness — PRO's one included boosted UGC Deal and its ceiling of
+ * three, MAX's three included with no ceiling, and the refusal at PRO's cap.
  *
  * Owner, 2026-08-31, verbatim: *"For Pro Yeah limited to three boosted
  * campaigns. Once they meet the three, then obviously make them upgrade to max,
@@ -10,10 +10,11 @@
  * shows up in the UI"*. That last sentence is what this harness exists to
  * prove: the cap has to be VISIBLE, and at the cap the screen has to name Max.
  *
- * ⛔ THE STATE THAT MOST NEEDS SEEING IS THE UNLIMITED ONE. `Infinity` does not
- * survive JSON — the wire spelling is `null` — so the two ways this breaks are
- * "3 of Infinity" and "3 of 0", and only a rendered capture tells them apart
- * from the correct "Unlimited".
+ * ⛔ THE STATE THAT MOST NEEDS SEEING IS MAX'S, BECAUSE IT CARRIES BOTH SHAPES
+ * AT ONCE: a FINITE inclusion of 3 and an UNBOUNDED ceiling. `Infinity` does
+ * not survive JSON — the wire spelling is `null` — so the ways this breaks are
+ * "3 of Infinity", "3 of 0", and (the one that actually shipped on 2026-08-31)
+ * an inclusion that is `null` too, which reads "Unlimited" and charges nobody.
  *
  * LEVEL 3 (e2e/visual/README.md): the REAL `BoostCampaignPanel` is imported and
  * only `window.fetch` is stubbed, in this wrapper's render body so the stub is
@@ -33,8 +34,14 @@ import { INCLUDED_BOOSTED_CAMPAIGNS } from "@/lib/plan/boosted-campaigns";
 const BELOW_CAP = "camp-pro-below-cap";
 /** A PRO creator with all three used — the refusal. */
 const AT_CAP = "camp-pro-at-cap";
-/** A MAX creator: unlimited, over the wire as `null`. */
-const UNLIMITED = "camp-max-unlimited";
+/**
+ * A MAX creator who has spent all THREE included deals and is buying a 4th.
+ * Owner, 2026-08-31: *"3 boosted ugc deals are included in the subscription,
+ * and the user can spend credits to do new ones for unlimited amount after
+ * that theres no cap of how many they can pay for"* — so the INCLUSION has a
+ * denominator ("3 of 3") and the CEILING is the `null` one.
+ */
+const MAX_PAID = "camp-max-paid-fourth";
 
 function preview(over: Partial<BoostPreviewWire>): BoostPreviewWire {
   return {
@@ -88,16 +95,21 @@ function installStubFetch() {
           }),
         );
       }
-      if (url.includes(UNLIMITED)) {
-        // ⛔ THE WIRE SHAPE, NOT A CONVENIENCE. This is exactly what
-        // `includedCountForWire(Infinity)` puts on the wire.
+      if (url.includes(MAX_PAID)) {
+        // ⛔ THE WIRE SHAPE, NOT A CONVENIENCE. `ceilingCount: null` is exactly
+        // what `includedCountForWire(Infinity)` puts on the wire — and
+        // `entitledCount: 3` is exactly what it does NOT touch, because MAX's
+        // inclusion is finite. A revision that made both `null` shipped a tier
+        // where every deal was free and nothing was ever debited.
         return json(
           preview({
-            campaignId: UNLIMITED,
+            campaignId: MAX_PAID,
             activeCount: 3,
-            entitledCount: null,
-            remainingIncluded: null,
+            entitledCount: 3,
+            remainingIncluded: 0,
             ceilingCount: null,
+            chargeCredits: 30,
+            recurringCredits: 30,
           }),
         );
       }
@@ -154,8 +166,9 @@ export function BoostedInclusionCap() {
           Harness: the included allowance, and the cap
         </h1>
         <p className="mt-1 text-body-sm text-themed-muted">
-          Pro includes {INCLUDED_BOOSTED_CAMPAIGNS.PRO} free with a ceiling of 3; Max is unlimited. Judge
-          both themes at 1440 and at 390.
+          Pro includes {INCLUDED_BOOSTED_CAMPAIGNS.PRO} free with a ceiling of 3; Max includes{" "}
+          {INCLUDED_BOOSTED_CAMPAIGNS.MAX} free with no ceiling at all. Judge both themes at 1440
+          and at 390.
         </p>
       </div>
 
@@ -174,10 +187,10 @@ export function BoostedInclusionCap() {
       </Section>
 
       <Section
-        title="Max · unlimited (the wire says null)"
-        note="Must read Unlimited. Never '3 of Infinity', never '3 of 0'."
+        title="Max · the paid 4th (3 included spent, no ceiling)"
+        note="'Included used' must read 3 of 3 and the quote must be 30 credits a month, never 'included'. 'Boosted now' has no denominator because Max has no cap: never '3 of Infinity', never '3 of 0'."
       >
-        <BoostCampaignPanel campaignId={UNLIMITED} />
+        <BoostCampaignPanel campaignId={MAX_PAID} />
       </Section>
 
       <Section

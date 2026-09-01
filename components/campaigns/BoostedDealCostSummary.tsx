@@ -130,9 +130,10 @@ export function BoostedDealCostSummary({ footnote }: BoostedDealCostSummaryProps
               direction; an unlabelled figure here would put two contradictory
               readings on one product.
 
-              ⛔ MAX's inclusion is `Infinity` since 2026-08-31, so the "left of
-              N" arithmetic has no denominator there — it says so in words
-              instead. Never "Infinity left". */}
+              ⛔ AN UNLIMITED INCLUSION has no denominator for "left of N", so
+              it says so in words instead. Never "Infinity left". MAX's
+              inclusion became a plain 3 on 2026-08-31 and this branch is now
+              ADMIN-shaped only, but the record still allows the shape. */}
           {isUnlimitedIncluded(included) ? (
             "Unlimited included"
           ) : (
@@ -145,9 +146,15 @@ export function BoostedDealCostSummary({ footnote }: BoostedDealCostSummaryProps
           )}
         </span>
       )}
-      {/* ⛔ ONLY WHERE THERE IS SOMETHING TO SELL. On Max every deal is
-          included, so an "extra" chip there would price a purchase that can
-          never happen. */}
+      {/* ⛔ ONLY WHERE THERE IS SOMETHING TO SELL — an inclusion that never
+          runs out has no paid band above it, so an "extra" chip would price a
+          purchase that can never happen.
+
+          ⛳ THE CEILING IS THE OTHER `Infinity`. MAX is 3 included and NO cap
+          (owner, 2026-08-31: *"theres no cap of how many they can pay for"*),
+          so the chip must still appear on MAX and must NOT print the word
+          "Infinity" as its bound — it says "no cap" instead. Same rule, other
+          number: never render either allowance raw. */}
       {!isUnlimitedIncluded(included) && boostedCampaignCeiling(plan) > included && (
         <span className="border border-themed px-2 py-0.5 text-[11px] text-themed-muted">
           Extra:{" "}
@@ -155,10 +162,17 @@ export function BoostedDealCostSummary({ footnote }: BoostedDealCostSummaryProps
             {BOOSTED_CAMPAIGN_CREDITS_PER_MONTH}
           </span>{" "}
           credits ({dollars(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH)}) a month per UGC
-          Deal, up to{" "}
-          <span className="font-mono tabular-nums">
-            {boostedCampaignCeiling(plan)}
-          </span>
+          Deal
+          {isUnlimitedIncluded(boostedCampaignCeiling(plan)) ? (
+            ", no cap"
+          ) : (
+            <>
+              , up to{" "}
+              <span className="font-mono tabular-nums">
+                {boostedCampaignCeiling(plan)}
+              </span>
+            </>
+          )}
         </span>
       )}
       <span className="border border-themed px-2 py-0.5 text-[11px] text-themed-muted">

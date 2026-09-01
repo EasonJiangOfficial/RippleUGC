@@ -119,9 +119,10 @@ export async function offerBoostedSlotPickerIfNewlyEntitled(
     await createNotification({
       userId,
       type: BOOSTED_SLOT_PICKER_NOTIFICATION_TYPE,
-      // ⛔ NEVER `${Infinity}` — MAX's inclusion is unlimited since 2026-08-31
-      // and a template literal would print the word "Infinity" in a
-      // notification title. `formatIncludedCount` is the one spelling.
+      // ⛔ NEVER `${Infinity}` in copy. MAX's INCLUSION became a plain 3 on
+      // 2026-08-31, so the `unlimited` branch is ADMIN-shaped only now — but
+      // the record still allows an unlimited inclusion and a template literal
+      // would print the word "Infinity" in a notification title.
       title: unlimited
         ? "Unlimited free boosted campaigns included"
         : `${entitledCount} free boosted ${pluralCampaigns(entitledCount)} included`,

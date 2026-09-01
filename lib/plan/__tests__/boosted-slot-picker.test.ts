@@ -38,14 +38,19 @@ describe("⛳ the three trigger cases, one predicate", () => {
     );
   });
 
-  it("a legacy user who UPGRADES to MAX is offered UNLIMITED, never the word Infinity", async () => {
+  it("a legacy user who UPGRADES to MAX is offered its THREE included slots", async () => {
+    // ⬅️ 2026-08-31: MAX's inclusion stopped being `Infinity` and became a
+    // plain 3 (owner: *"3 boosted ugc deals are included in the
+    // subscription"*). Only its CEILING is unbounded, and the picker offers
+    // FREE slots, so it counts the inclusion.
     await offerBoostedSlotPickerIfNewlyEntitled("u1", "MAX", true);
 
     expect(createNotificationMock).toHaveBeenCalledWith(
-      expect.objectContaining({ dedupeKey: boostedSlotPickerDedupeKey("u1", Infinity) }),
+      expect.objectContaining({ dedupeKey: boostedSlotPickerDedupeKey("u1", 3) }),
     );
     const call = createNotificationMock.mock.calls[0][0];
-    expect(call.title).toContain("Unlimited");
+    expect(call.title).toContain("3");
+    // The `Infinity`-never-reaches-copy rule still holds on every tier.
     expect(`${call.title}${call.body}`).not.toContain("Infinity");
   });
 

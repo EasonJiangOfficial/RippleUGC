@@ -108,9 +108,14 @@ export async function GET() {
     return NextResponse.json({
       available: true,
       eligible: entitledCount > 0,
-      // ⛳ Infinity → null, EXPLICITLY. MAX includes unlimited boosted deals
-      // since 2026-08-31 and `Infinity` does not survive JSON. See
-      // BoostPreview.entitledCount for why `?? 0` on the far side is banned.
+      // ⛳ Infinity → null, EXPLICITLY, on BOTH numbers — but only the CEILING
+      // is ever unbounded now. MAX's INCLUSION became a plain 3 on 2026-09-01
+      // (owner: *"3 boosted ugc deals are included in the subscription … theres
+      // no cap of how many they can pay for"*), so `entitledCount` crosses as a
+      // real number and `ceilingCount` is the one that becomes `null`. Mapped
+      // rather than left to `JSON.stringify`, which would turn Infinity into
+      // `null` by accident. See BoostPreview.entitledCount for why `?? 0` on
+      // the far side is banned.
       entitledCount: includedCountForWire(entitledCount),
       ceilingCount: includedCountForWire(ceilingCount),
       usedIncluded,

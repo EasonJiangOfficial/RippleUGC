@@ -235,7 +235,20 @@ export const BOOSTED_CAMPAIGN_MARGIN_CENTS =
  *
  * PRO is 1 free and a ceiling of 3: the 2nd and 3rd are SOLD at
  * {@link BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits a month each, and the 4th
- * is refused with "upgrade to Max". MAX is unlimited on both.
+ * is refused with "upgrade to Max".
+ *
+ * ⛳ MAX IS 3 FREE AND **NO CEILING** — owner, 2026-08-31, verbatim: *"for the
+ * max bounds I mean 3 boosted ugc deals are included in the subscription, and
+ * the user can spend credits to do new ones for unlimited amount after that
+ * theres no cap of how many they can pay for"*. So MAX is the tier where the
+ * two numbers are MOST different: a plain 3 here, `Infinity` in the ceiling.
+ *
+ * ⛔ A REVISION EARLIER THE SAME DAY SET MAX'S **INCLUSION** TO `Infinity` TOO.
+ * That made every MAX boost free and unbounded — nothing was ever debited, and
+ * the partner cost had no upper bound at all, which is the exact shape of loss
+ * the PRO note below describes. With 3 included, each MAX deal past the 3rd is
+ * REVENUE (30 credits = $30 against $25 of partner cost), so the tier funds its
+ * own growth instead of leaking on it.
  *
  * ⛔ A PREVIOUS REVISION OVERLOADED THE INCLUSION AS THE CEILING (PRO 3 free,
  * nothing sellable past it). That made PRO LOSS-MAKING — $149 − $75 of bundled
@@ -251,9 +264,11 @@ export const BOOSTED_CAMPAIGN_MARGIN_CENTS =
  * margin arithmetic (lib/credits/plans.ts):
  *   · PRO carries $25/month of partner cost per subscriber. The 2nd and 3rd
  *     campaigns are REVENUE (30 credits = $30 against $25 of cost), not cost.
- *   · MAX's is UNBOUNDED per subscriber. Nothing in this repo caps it — see
- *     `boostedCampaignEntitlement`. That is the owner's stated deal, recorded
- *     here rather than quietly bounded by a number they did not ask for.
+ *   · MAX carries $75/month of partner cost per subscriber (3 x $25) against a
+ *     $349 price. Everything past the 3rd is REVENUE, not cost, at the same 30
+ *     credits = $30 against $25. MAX's CEILING is still unbounded — the owner's
+ *     *"theres no cap of how many they can pay for"* — but "unbounded" now
+ *     describes what they may BUY, never what the subscription gives away.
  *
  * A `Record<PlanTier, …>` so a new tier is a compile error rather than an
  * unbudgeted zero — or, worse, an unbudgeted `undefined` that arithmetic turns
@@ -285,7 +300,7 @@ export const INCLUDED_BOOSTED_CAMPAIGNS: Readonly<Record<PlanTier, number>> =
     FREE: 0,
     LITE: 0,
     PRO: 1,
-    MAX: Infinity,
+    MAX: 3,
     ADMIN: Infinity,
   });
 
@@ -315,12 +330,12 @@ export const BOOSTED_CAMPAIGN_CEILING: Readonly<Record<PlanTier, number>> =
     ADMIN: Infinity,
   });
 
-/** How many boosted campaigns this plan's price already covers, FREE (PRO 1, MAX unlimited). */
+/** How many boosted campaigns this plan's price already covers, FREE (PRO 1, MAX 3). */
 export function includedBoostedCampaigns(plan: PrismaPlan): number {
   return INCLUDED_BOOSTED_CAMPAIGNS[planTierFromDb(plan)];
 }
 
-/** The most boosted campaigns this plan may hold at all, free + paid (PRO 3, MAX unlimited). */
+/** The most boosted campaigns this plan may hold at all, free + paid (PRO 3, MAX unbounded). */
 export function boostedCampaignCeiling(plan: PrismaPlan): number {
   return BOOSTED_CAMPAIGN_CEILING[planTierFromDb(plan)];
 }

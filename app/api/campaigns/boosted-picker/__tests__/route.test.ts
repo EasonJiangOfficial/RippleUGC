@@ -80,17 +80,21 @@ describe("GET — what the picker shows", () => {
     expect(await res.json()).toMatchObject({
       available: true,
       eligible: true,
-      // ⬅️ INVERTED 2026-08-31. This asserted `entitledCount: 3` for MAX.
-      // Owner, verbatim: *"For Pro Yeah limited to three boosted campaigns.
-      // Once they meet the three, then obviously make them upgrade to max,
-      // which is unlimited boosted campaigns."* MAX's inclusion is now
-      // `Infinity`, and `null` IS its wire spelling (`includedCountForWire`
-      // — `JSON.stringify(Infinity)` is `null` anyway, so the route maps it
-      // deliberately instead of by accident). ⛔ `null` here is UNLIMITED,
-      // never "unknown" and never zero: a client doing `?? 0` on the far
-      // side would show a MAX subscriber zero included deals.
-      entitledCount: null,
-      // MAX's CEILING is unlimited too — both numbers, both mapped.
+      // ⛳ MAX'S TWO NUMBERS ARE DIFFERENT NUMBERS, AND THIS IS THE ROUTE
+      // THAT SHIPS BOTH. Owner, 2026-08-31: *"3 boosted ugc deals are
+      // included in the subscription, and the user can spend credits to do
+      // new ones for unlimited amount after that theres no cap of how many
+      // they can pay for"*.
+      //   · INCLUSION: a plain 3, crossing as 3.
+      //   · CEILING:   unbounded, and `null` IS its wire spelling
+      //     (`includedCountForWire` — `JSON.stringify(Infinity)` is `null`
+      //     anyway, so the route maps it deliberately instead of by
+      //     accident). ⛔ `null` here is UNLIMITED, never "unknown" and never
+      //     zero: a client doing `?? 0` would cap a MAX subscriber at zero.
+      //
+      // A revision earlier the same day had BOTH as `null`, i.e. unlimited
+      // FREE deals. That is the bug this asymmetry pins.
+      entitledCount: 3,
       ceilingCount: null,
       campaigns: [
         { id: "c1", boosted: false },
@@ -173,10 +177,9 @@ describe("POST — server-authoritative selection", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({
       ok: true,
-      // ⬅️ INVERTED 2026-08-31 (was `entitledCount: 3`). MAX is
-      // `Infinity` now — owner: *"upgrade to max, which is unlimited
-      // boosted campaigns"* — and unlimited crosses the wire as `null`.
-      entitledCount: null,
+      // MAX's INCLUSION is a plain 3 (owner, 2026-08-31), so it crosses as
+      // 3. Only its CEILING is the unlimited one that becomes `null`.
+      entitledCount: 3,
       results: [
         { campaignId: "c1", ok: true },
         { campaignId: "c2", ok: true },
