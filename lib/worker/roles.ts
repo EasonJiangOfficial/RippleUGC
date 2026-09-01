@@ -168,6 +168,14 @@ export const ROLE_QUEUES: Record<WorkerRole, readonly string[]> = {
     "media-url-backfill",
     "email-outbox",
     "lesson-transcode",
+    // Cover-picker filmstrip (worker/filmstrip.ts). Housekeeping because
+    // ffmpeg already lives on this service — but for the OPPOSITE reason to
+    // lesson-transcode above: a creator IS waiting on this one, staring at the
+    // cover picker. It earns the role by being CHEAP (seeked single-frame
+    // grabs that range-read the source instead of downloading it), not by
+    // being batch work, which is why its worker runs concurrency 3 rather
+    // than lesson-transcode's 1.
+    "video-filmstrip",
     // Discord trending-drops (U7, tmp/PLAN-discord-trending-drops.md §6.2) —
     // concurrency-1 worker shared by both the scheduled sweep and /trending.
     "discord-trend-drop",

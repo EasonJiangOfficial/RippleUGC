@@ -384,6 +384,10 @@ if (roles.has("housekeeping")) require("./email-outbox");        // post-mortem 
 // the scrape service's mirror pool is user-facing, so x264 must not share its
 // CPU. See worker/lesson-transcode.ts.
 if (roles.has("housekeeping")) require("./lesson-transcode");
+// Cover-picker filmstrip. Housekeeping because ffmpeg already lives on this
+// service, but unlike the two above a creator IS waiting on it — see
+// worker/filmstrip.ts for why that changes its concurrency and not its role.
+if (roles.has("housekeeping")) require("./filmstrip");
 
 // ─── Process-level safety net (pre-launch hardening) ─────────────────────────
 // The crons below are scheduled as fire-and-forget `void safeWithCronLock(...)`.

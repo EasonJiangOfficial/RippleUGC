@@ -393,6 +393,10 @@ describe("worker/index.ts — role-gated require() sites match ROLE_QUEUES", () 
     // Lesson-video transcode (2026-08-02). Housekeeping, NOT scrape — see the
     // ROLE_QUEUES comment in lib/worker/roles.ts.
     "./lesson-transcode": "housekeeping",
+    // Cover-picker filmstrip (2026-09-01). Housekeeping because ffmpeg already
+    // runs on that service; NOT scrape, whose user-facing mirror pool it would
+    // compete with. See worker/filmstrip.ts.
+    "./filmstrip": "housekeeping",
   };
 
   // Which queue(s) each required module registers (per the ROLE_QUEUES doc
@@ -414,6 +418,7 @@ describe("worker/index.ts — role-gated require() sites match ROLE_QUEUES", () 
     "./media-url-backfill": ["media-url-backfill"],
     "./email-outbox": ["email-outbox"],
     "./lesson-transcode": ["lesson-transcode"],
+    "./filmstrip": ["video-filmstrip"],
   };
 
   const requireRe =
@@ -424,8 +429,8 @@ describe("worker/index.ts — role-gated require() sites match ROLE_QUEUES", () 
     found.push({ role: m[1], modPath: m[2] });
   }
 
-  it("finds exactly 13 role-gated require() sites — pinned; update ONLY when a role-gated module is added to/removed from index.ts", () => {
-    expect(found.length).toBe(13);
+  it("finds exactly 14 role-gated require() sites — pinned; update ONLY when a role-gated module is added to/removed from index.ts", () => {
+    expect(found.length).toBe(14);
     expect(found.map((f) => f.modPath).sort()).toEqual(
       Object.keys(REQUIRE_ROLE).sort(),
     );

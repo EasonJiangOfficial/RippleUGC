@@ -1524,3 +1524,64 @@ export async function enqueueTrendManualTrigger(
     ...data,
   } satisfies DiscordTrendDropManualTriggerJobData);
 }
+
+// ─── Cover filmstrip queue ──────────────────────────────────────────────────
+// `VideoCoverPicker` scrubs a server-rendered sprite of stills instead of a
+// `<video>` element, because a browser cannot decode most of what this product
+// is uploaded (iPhone `.mov`/HEVC, Mac `.mov`/ProRes). ffmpeg renders that
+// sprite. See lib/posts/filmstrip.ts for the whole design.
+//
+// It runs HERE and not in the route for the same reason `lesson-transcode`
+// does: ffmpeg has never run inside the Next app, and @ffmpeg-installer's
+// per-platform binary is not traced into a Vercel function — a route that
+// works locally and ENOENTs in production is worse than a spinner. The job
+// itself is light (seeked range reads, seconds), so unlike a lesson encode a
+// creator IS waiting on it; that is what sizes the worker's concurrency, not
+// this file.
+
+export const filmstripQueue = new Queue("video-filmstrip", {
+  connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
+  defaultJobOptions: {
+    // TWO, and the second is for infrastructure only. The handler classifies
+    // its own failures: a media verdict (no video stream, no readable
+    // duration) RETURNS `{ ok: false }` rather than throwing, so it completes
+    // on attempt 1 and the route reads that verdict and refuses honestly. What
+    // retries is an expired signed URL or a network blip.
+    attempts: 2,
+    backoff: { type: "fixed", delay: 5_000 },
+    // Kept long enough that a poll arriving after the job finished can still
+    // read a terminal verdict off the completed job.
+    removeOnComplete: { count: 200 },
+    // NOT removed on failure. The jobId is `filmstrip:<videoId>`, so a
+    // retained failed job is what stops every 2-second poll from enqueuing the
+    // same doomed work again.
+    removeOnFail: { count: 500 },
+  },
+});
+
+// The payload type is defined ONCE, beside the handler that reads it.
+export type { FilmstripJobData } from "@/lib/posts/filmstrip";
+import type { FilmstripJobData } from "@/lib/posts/filmstrip";
+
+/**
+ * One job per video, so polling cannot fan out.
+ *
+ * ⛔ NO COLON. BullMQ builds its Redis keys by joining on `:` and REJECTS a
+ * custom job id containing one — `Error: Custom Id cannot contain :`. The first
+ * live run of the cover picker died on exactly that, and it fails at `add()`
+ * time, so the route 500s and the picker spins rather than showing frames.
+ */
+export function filmstripJobId(videoId: string): string {
+  return `filmstrip-${videoId}`;
+}
+
+/** Enqueue the filmstrip render. Idempotent: BullMQ ignores a duplicate jobId
+ *  while the previous one is still waiting, active, completed or failed. */
+export async function enqueueFilmstrip(videoId: string): Promise<void> {
+  await filmstripQueue.add(
+    "video-filmstrip",
+    { videoId } satisfies FilmstripJobData,
+    { jobId: filmstripJobId(videoId) },
+  );
+}
