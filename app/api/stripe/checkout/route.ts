@@ -260,6 +260,22 @@ export async function POST(req: NextRequest) {
           {
             items: [{ id: existingItem.id, price: priceId }],
             proration_behavior: "create_prorations",
+            // ⚠️ BUYING A PLAN UN-SCHEDULES A PENDING CANCELLATION. Without
+            // this, a customer whose subscription is already set to end —
+            // every one of the ~40 the V2 merge-day sweep schedules
+            // (scripts/v2-merge-day-lite-migration.mts), plus anyone who
+            // cancelled themselves and changed their mind — would swap onto
+            // the new price here and STILL lose the plan at period end. The
+            // DB write below records `planExpiresAt` from the RESPONSE, so it
+            // lands as null in the same breath and the pending-expiry warning
+            // clears with it.
+            //
+            // It is also what makes proration work as the owner expects: the
+            // switch happens ON THE EXISTING SUBSCRIPTION, so Stripe credits
+            // the unused part of the old price against the new one. A fresh
+            // subscription alongside the old one would double-bill the
+            // overlap instead.
+            cancel_at_period_end: false,
             metadata: { userId: user.id },
           },
           { idempotencyKey },

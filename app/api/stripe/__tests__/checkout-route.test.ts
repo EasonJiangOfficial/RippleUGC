@@ -132,6 +132,14 @@ describe("POST /api/stripe/checkout", () => {
       {
         items: [{ id: "si_1", price: "price_max_month" }],
         proration_behavior: "create_prorations",
+        // ⚠️ BUYING A PLAN UN-SCHEDULES A PENDING CANCELLATION. Stripe:
+        // "Updating a subscription set to cancel on a future date no longer
+        // clears the cancellation status. To clear the cancellation status,
+        // specify cancel_at_period_end=false." Without it, every customer the
+        // V2 merge-day sweep schedules to end
+        // (scripts/v2-merge-day-lite-migration.mts) would buy a V2 plan here
+        // and STILL lose it at their old period end.
+        cancel_at_period_end: false,
         metadata: { userId: "u1" },
       },
       // Idempotency key is derived from the subscription/item/target-price

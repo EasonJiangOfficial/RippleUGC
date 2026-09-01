@@ -26,12 +26,14 @@ vi.mock("@/lib/prisma", () => ({
 // ── stripe ───────────────────────────────────────────────────────────────────
 const mockSubCancel = vi.fn();
 const mockSubList = vi.fn();
+const mockSubUpdate = vi.fn();
 vi.mock("@/lib/stripe", () => ({
   planForPriceId: vi.fn(),
   stripe: {
     subscriptions: {
       cancel: (...a: unknown[]) => mockSubCancel(...a),
       list: (...a: unknown[]) => mockSubList(...a),
+      update: (...a: unknown[]) => mockSubUpdate(...a),
     },
   },
 }));
@@ -379,6 +381,73 @@ describe("cancelStripeSubscription", () => {
     mockSubCancel.mockRejectedValue(new Error("stripe 500"));
 
     await expect(cancelStripeSubscription("u1")).resolves.toBeUndefined();
+  });
+
+  // ── { atPeriodEnd: true } — the V2 merge-day shape ─────────────────────────
+  // The owner's 2026-08-31 ruling: the NEXT charge must not happen, but the
+  // cycle they already paid for is honoured in full. Same helper, one option —
+  // scripts/v2-merge-day-lite-migration.mts must never grow a second
+  // cancellation path.
+
+  it("schedules the end instead of cancelling when atPeriodEnd is set", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_real",
+    });
+    mockSubUpdate.mockResolvedValue({});
+
+    await cancelStripeSubscription("u1", { atPeriodEnd: true });
+
+    expect(mockSubUpdate).toHaveBeenCalledWith("sub_real", {
+      cancel_at_period_end: true,
+    });
+    // ⛔ NOTHING is cancelled outright — that would take back paid-for time and
+    // open a refund conversation nobody asked for.
+    expect(mockSubCancel).not.toHaveBeenCalled();
+  });
+
+  it("still cancels immediately by default — every pre-existing caller is unchanged", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_real",
+    });
+    mockSubCancel.mockResolvedValue({});
+
+    await cancelStripeSubscription("u1");
+
+    expect(mockSubCancel).toHaveBeenCalledWith("sub_real", { prorate: false });
+    expect(mockSubUpdate).not.toHaveBeenCalled();
+  });
+
+  it("applies atPeriodEnd to every subscription on the customer-wide fallback", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: null,
+    });
+    mockSubList.mockResolvedValue({ data: [{ id: "sub_a" }, { id: "sub_b" }] });
+    mockSubUpdate.mockResolvedValue({});
+
+    await cancelStripeSubscription("u1", { atPeriodEnd: true });
+
+    expect(mockSubUpdate).toHaveBeenCalledWith("sub_a", {
+      cancel_at_period_end: true,
+    });
+    expect(mockSubUpdate).toHaveBeenCalledWith("sub_b", {
+      cancel_at_period_end: true,
+    });
+    expect(mockSubCancel).not.toHaveBeenCalled();
+  });
+
+  it("swallows a Stripe failure on the atPeriodEnd path too — the sweep must verify, not trust", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_real",
+    });
+    mockSubUpdate.mockRejectedValue(new Error("stripe 500"));
+
+    await expect(
+      cancelStripeSubscription("u1", { atPeriodEnd: true }),
+    ).resolves.toBeUndefined();
   });
 });
 

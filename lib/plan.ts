@@ -982,30 +982,52 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
 /**
  * Cancel any active Stripe subscription for a user.
  * Call this before deleting a user to avoid orphaned billing.
+ *
+ * ═══ TWO SHAPES, ONE PATH ══════════════════════════════════════════════════
+ * `atPeriodEnd: false` (THE DEFAULT, and every pre-existing caller) ends the
+ * subscription NOW with `prorate: false` — the account-teardown shape, used by
+ * `/api/admin`, `/api/admin/brands` and `/api/brand/delete` where the user or
+ * brand is going away and there is nothing left to honour.
+ *
+ * `atPeriodEnd: true` schedules the end instead: the NEXT charge never happens
+ * and the already-paid cycle is honoured in full. Added for the V2 merge-day
+ * sweep (`scripts/v2-merge-day-lite-migration.mts`), where the customer is
+ * staying and only their plan is ending. It is an OPTION here rather than a
+ * second helper on purpose — one cancellation path, one place that knows about
+ * the `sub_` / sentinel distinction and the customer-wide fallback.
+ *
+ * ⚠️ IT SWALLOWS STRIPE ERRORS, deliberately (a teardown must not fail a user
+ * deletion) and unchanged by this option. A caller that needs to KNOW the
+ * cancellation landed must read the subscription back — the merge-day sweep
+ * does exactly that.
  */
-export async function cancelStripeSubscription(userId: string): Promise<void> {
+export async function cancelStripeSubscription(
+  userId: string,
+  opts: { atPeriodEnd?: boolean } = {},
+): Promise<void> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: { stripeCustomerId: true, stripeSubscriptionId: true },
   });
   if (!user) return;
 
+  const end = (subscriptionId: string) =>
+    opts.atPeriodEnd
+      ? stripe.subscriptions.update(subscriptionId, {
+          cancel_at_period_end: true,
+        })
+      : stripe.subscriptions.cancel(subscriptionId, { prorate: false });
+
   try {
     if (isRealStripeSubscriptionId(user.stripeSubscriptionId)) {
-      await stripe.subscriptions.cancel(user.stripeSubscriptionId, {
-        prorate: false,
-      });
+      await end(user.stripeSubscriptionId);
     } else if (user.stripeCustomerId) {
       const subs = await stripe.subscriptions.list({
         customer: user.stripeCustomerId,
         status: "active",
         limit: 10,
       });
-      await Promise.all(
-        subs.data.map((sub) =>
-          stripe.subscriptions.cancel(sub.id, { prorate: false }),
-        ),
-      );
+      await Promise.all(subs.data.map((sub) => end(sub.id)));
     }
   } catch (err) {
     console.error("[cancelStripeSubscription] Failed:", err);
