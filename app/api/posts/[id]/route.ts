@@ -29,7 +29,7 @@ import { syncReviewLinkForPostSafe } from "@/lib/review-link/auto-mint";
 import { approvalToggleOffLockReason } from "@/lib/review-link/decision-record";
 import { applyApprovalToggleToReviewLinkSafe } from "@/lib/review-link/approval-toggle";
 import { revokeReviewLinksForVideo } from "@/lib/review-link/token";
-import { createSignedDownloadUrl, deleteStorageObject, getPublicUrl } from "@/lib/storage";
+import { createSignedDownloadUrl, deleteStorageObject, deleteVideoObject, getPublicUrl } from "@/lib/storage";
 import { toNum, toNumOrNull, roundCents } from "@/lib/money";
 import {
   computeCpmPay,
@@ -4058,7 +4058,8 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
 
   if (post.video) {
     try {
-      await deleteStorageObject(post.video.storagePath);
+      // See `DELETE /api/videos` — the Instagram-compat sibling has to go too.
+      await deleteVideoObject(post.video.storagePath);
     } catch (err) {
       console.error(`[posts] Failed to delete storage object ${post.video.storagePath}, aborting delete:`, err);
       return NextResponse.json(
