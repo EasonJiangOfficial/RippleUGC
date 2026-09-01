@@ -253,7 +253,10 @@ describe("the fetch path", () => {
 
     render(<SidebarCredits />);
     await waitFor(() => expect(screen.getByTestId("sidebar-credits-amount")).toBeTruthy());
-    expect(fetchMock).toHaveBeenCalledWith("/api/credits/balance");
+    // ⛔ NEVER CACHED — the money readout, and the top-up return polls it.
+    expect(fetchMock).toHaveBeenCalledWith("/api/credits/balance", {
+      cache: "no-store",
+    });
   });
 
   it("FAILS QUIET, NOT FAILS ZERO — a failed fetch shows nothing, never a zero", async () => {

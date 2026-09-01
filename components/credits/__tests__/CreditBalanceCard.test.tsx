@@ -194,7 +194,10 @@ describe("the fetch path", () => {
 
     render(<CreditBalanceCard />);
     await waitFor(() => expect(screen.getByTestId("credit-balance-amount")).toBeTruthy());
-    expect(fetchMock).toHaveBeenCalledWith("/api/credits/balance");
+    // ⛔ NEVER CACHED — the money readout, and the top-up return polls it.
+    expect(fetchMock).toHaveBeenCalledWith("/api/credits/balance", {
+      cache: "no-store",
+    });
     expect(screen.getByTestId("credit-balance-amount").textContent).toBe("42 credits");
   });
 

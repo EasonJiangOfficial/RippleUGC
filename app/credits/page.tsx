@@ -60,6 +60,7 @@ import {
 import { useCreditBalance, credits } from "@/components/credits/use-credit-balance";
 import { premiumPostTotalCredits } from "@/components/credits/ActionCostNote";
 import { CreditStatement } from "@/components/credits/CreditStatement";
+import { rememberTopup } from "@/components/credits/topup-return";
 
 const SLIDER =
   "w-full accent-[var(--link)] cursor-pointer";
@@ -208,12 +209,24 @@ function CreditsPageInner() {
           }),
         });
         const body = (await res.json().catch(() => null)) as
-          | { url?: string | null; error?: string }
+          | { url?: string | null; credits?: number; error?: string }
           | null;
         if (!res.ok || !body?.url) {
           setBusyPack(null);
           toast.error(body?.error ?? "Couldn't start the purchase. Please try again.");
           return;
+        }
+        // The baseline the RETURN leg compares against. `credits` is the
+        // SERVER's pack size off this same response, and the balance is what
+        // this page is showing right now, so `TopupReturnCelebration` can tell
+        // "the webhook already landed" apart from "it has not landed yet" —
+        // which look identical without a pre-purchase number. Grants nothing;
+        // see components/credits/topup-return.ts.
+        if (typeof body.credits === "number" && balance?.metered) {
+          rememberTopup({
+            credits: body.credits,
+            balanceBefore: balance.balanceCredits,
+          });
         }
         window.location.href = body.url;
       } catch {
@@ -221,7 +234,7 @@ function CreditsPageInner() {
         toast.error("Couldn't reach the checkout. Please try again.");
       }
     },
-    [busyPack, searchParams, toast],
+    [balance, busyPack, searchParams, toast],
   );
 
   const unlimited = balance !== null && !balance.metered && "unlimited" in balance;

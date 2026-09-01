@@ -12,6 +12,7 @@ import { ToastProvider } from "@/lib/toast-context";
 import { PendingInviteResolver } from "@/components/invites/PendingInviteResolver";
 import { isResolvingPendingInvite } from "@/lib/invites/pending-invite-storage";
 import { ToastWrapper } from "@/components/ui/ToastWrapper";
+import { TopupReturnCelebration } from "@/components/credits/TopupReturnCelebration";
 import { Menu } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -402,6 +403,10 @@ export const AppLayout = ({
     return (
       <ToastProvider>
         <ToastWrapper />
+        {/* The Stripe credit top-up return (`?topup=success|cancelled`).
+            Mounted next to the toaster, not on a page, because the return
+            path is a server-owned map that can name any surface. */}
+        <TopupReturnCelebration />
         {/* Auto-join a pending brand/community invite once signed in (covers
             shell-less surfaces the register redirect lands on: onboarding, and
             the invite pages themselves). */}
@@ -447,6 +452,8 @@ export const AppLayout = ({
   return (
     <ToastProvider>
       <ToastWrapper />
+      {/* See the shell-less branch above: one mount per ToastProvider. */}
+      <TopupReturnCelebration />
       {/* Auto-join a pending brand/community invite once signed in (the
           shell-full path, e.g. /dashboard where the register redirect lands). */}
       {canResolvePendingInvite && <PendingInviteResolver />}

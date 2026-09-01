@@ -16,6 +16,7 @@
  * may invent a number.
  */
 import { useCallback, useEffect, useState } from "react";
+import { CREDITS_CHANGED_EVENT } from "./topup-return";
 
 /** Mirrors `CreditBalanceResponse` in app/api/credits/balance/route.ts. */
 export type CreditBalanceView =
@@ -68,7 +69,9 @@ export function useCreditBalance(
     setLoading(true);
     setFailed(false);
     try {
-      const res = await fetch("/api/credits/balance");
+      // ⛔ NEVER CACHED. This is the money readout, and the top-up return
+      // polls it precisely to watch the number move.
+      const res = await fetch("/api/credits/balance", { cache: "no-store" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setBalance((await res.json()) as CreditBalanceView);
     } catch {
@@ -85,6 +88,21 @@ export function useCreditBalance(
   useEffect(() => {
     if (provided !== undefined) setBalance(provided);
   }, [provided]);
+
+  /**
+   * Catch up when something else in the app moves the balance — today the
+   * Stripe top-up return (`TopupReturnCelebration`), which polls until the
+   * webhook lands and then announces it. Every self-fetching surface listens,
+   * so the sidebar readout cannot sit on a stale number while the celebration
+   * on the same page names a new one. A `provided` balance is owned by its
+   * caller and is left alone.
+   */
+  useEffect(() => {
+    if (provided !== undefined) return;
+    const onChanged = () => void reload();
+    window.addEventListener(CREDITS_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(CREDITS_CHANGED_EVENT, onChanged);
+  }, [provided, reload]);
 
   return { balance, loading, failed, reload };
 }

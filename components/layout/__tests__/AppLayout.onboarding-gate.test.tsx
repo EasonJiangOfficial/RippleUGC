@@ -127,6 +127,15 @@ vi.mock("@/components/shadcn/ripple-loader", () => ({
 }));
 vi.mock("@/lib/toast-context", () => ({
   ToastProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  // The shell mounts TopupReturnCelebration, which reads the toast actions.
+  // The stub has to mirror the real module or the whole layout fails to render.
+  useToast: () => ({
+    success: () => {},
+    error: () => {},
+    warning: () => {},
+    info: () => {},
+    dismiss: () => {},
+  }),
 }));
 vi.mock("@/components/ui/ToastWrapper", () => ({ ToastWrapper: () => null }));
 vi.mock("@/components/shadcn/sheet", () => ({
