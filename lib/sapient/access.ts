@@ -21,9 +21,15 @@
  * SPENDS credits — editing and premium posting — and the ledger gates those,
  * not this module.
  *
- * FREE is still refused, and so is a TRIAL-FUNDED account (see
- * `isSoftwareFeatureEligible`, lib/plan-entitlement.ts). That is the half of
- * this gate that must never loosen.
+ * FREE is still refused. That is the half of this gate that must never loosen.
+ *
+ * ⚠️ A TRIAL IS NOW ADMITTED (owner, 2026-08-31: *"Trial gets max feature
+ * set"*). This paragraph used to say a trial-funded account was refused here
+ * too, under the 2026-08-14 ruling that the trial was three capabilities
+ * (auto-posting, auto-warmup, auto-editing) rather than a tier. That ruling is
+ * superseded: a live trial resolves to MAX and gets MAX's features, so
+ * `isSoftwareFeatureEligible` admits it. A trial that is OVER is still refused,
+ * because `effectivePlan` no longer resolves it to MAX.
  */
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
@@ -88,11 +94,16 @@ export async function requireSapientAccess(): Promise<SapientAccess> {
   // deleted it; such a row now resolves to MAX and is admitted by the MAX entry
   // of the tier set, which is the correct reason.)
   //
-  // ⚠️ A USER-LEVEL PREDICATE, NOT `isSoftwareFeaturePlan(plan)` (2026-08-14).
-  // AI Video Feedback is not one of the trial's three capabilities
-  // (auto-posting, auto-warmup, auto-editing), so a trial-funded account
-  // resolving to MAX must still be refused here even though `plan` reads MAX.
-  // See lib/plan-entitlement.ts's docblock on isSoftwareFeatureEligible.
+  // ⚠️ STILL A USER-LEVEL PREDICATE, NOT `isSoftwareFeaturePlan(plan)` - but
+  // the REASON changed on 2026-08-31. It used to be here to refuse a
+  // trial-funded account that `plan` reported as MAX, because the trial was
+  // three capabilities and this was not one of them. The owner reversed that:
+  // *"Trial gets max feature set"*, so a live trial is now admitted.
+  //
+  // The user-level form is kept because it is still the honest question. It
+  // reads the USER, so an expired trial (which no longer resolves to MAX) and
+  // any future per-account carve-out are handled here rather than by a plan
+  // name that cannot express either. See isSoftwareFeatureEligible.
   if (!isAdmin && !isSoftwareFeatureEligible(user as EffectivePlanUser)) {
     return deny(403, "Video Feedback needs a paid plan.", {
       upgrade: true,
