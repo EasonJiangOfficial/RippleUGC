@@ -383,7 +383,7 @@ those objects and will fail with "already exists". This MUST be resolved (idempo
 or a squash/baseline) before this branch is deployed. Pinned by
 `prisma/__tests__/migration-apply-order.adversarial.test.ts`.
 
-`prisma/migrations/` on this branch has **133** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **134** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
@@ -458,6 +458,17 @@ TIMESTAMP(3)`.
 cannot reject a pre-existing row. NULL means "the object is still in S3", which is the honest
 value for every existing row and is also what makes `worker/clip-retention-sweep.ts` start
 from a clean slate rather than believing a decade of history was already swept.
+
+⚠️ **2026-09-01 — a twenty-third directory (133 → 134):
+`20260901090000_v2_loyalty_claimed_at`. This one IS pending.** The pre-V2 loyalty discount
+(owner: *"give them discount on the plans like 30% off ... for the first month since they were
+with us before v2"*). ONE statement:
+`ALTER TABLE "User" ADD COLUMN "v2LoyaltyClaimedAt" TIMESTAMP(3)`.
+
+⛳ **NO PRE-FLIGHT QUERY.** Nullable, no default, no index, no constraint, no FK and no
+backfill. NULL means "never claimed the 30%", which is the correct value for every existing
+row — including the merge-day cohort this discount exists for. Nothing reads the column until
+`STRIPE_V2_LOYALTY_COUPON_ID` is set, so applying it early changes no behaviour.
 
 ⚠️ **2026-08-31 — a twenty-second directory (131 → 132):
 `20260831140000_edit_request_asset_clips_deleted_at`. This one IS pending.** The second half
@@ -587,7 +598,7 @@ Production is unaffected (it applied main's copies first and will simply skip th
 Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 `migration_name`s recorded `applied`) and diffing against those directory names:
 
-**45 are pending**, in apply order (this is also filesystem/lexical order, which is what
+**46 are pending**, in apply order (this is also filesystem/lexical order, which is what
 `prisma migrate deploy` uses — Prisma does NOT reorder by dependency):
 
 ```
@@ -636,6 +647,7 @@ Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 20260831120000_drive_watch_folder_post_window
 20260831130000_video_clips_deleted_at
 20260831140000_edit_request_asset_clips_deleted_at
+20260901090000_v2_loyalty_claimed_at
 ```
 
 `20260820120000_user_editors_may_work_outside` is additive only: ONE NOT NULL

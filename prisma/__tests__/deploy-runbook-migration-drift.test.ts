@@ -199,7 +199,14 @@ const RUNBOOK_PATH = fileURLToPath(
 // FROM main and therefore ships to production on main's own deploy, ahead of
 // (or independently of) the V2 cutover. Listing it as V2-pending would tell the
 // operator to apply a migration production already has.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 133;
+// 133 -> 134 on 2026-09-01: 20260901090000_v2_loyalty_claimed_at adds ONE
+// column, "User"."v2LoyaltyClaimedAt" TIMESTAMP(3) — the write-once stamp that
+// makes the pre-V2 loyalty discount (30% off the first month,
+// lib/billing/v2-loyalty.ts) claimable exactly once per person. Nullable, no
+// default and NO BACKFILL: NULL ("never claimed") is correct for every existing
+// row, including the merge-day cohort the discount is for. It cannot fail on
+// apply, and nothing reads it until STRIPE_V2_LOYALTY_COUPON_ID is set.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 134;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
@@ -248,6 +255,7 @@ const EXPECTED_PENDING = [
   "20260831120000_drive_watch_folder_post_window",
   "20260831130000_video_clips_deleted_at",
   "20260831140000_edit_request_asset_clips_deleted_at",
+  "20260901090000_v2_loyalty_claimed_at",
 ];
 
 function migrationDirs(): string[] {

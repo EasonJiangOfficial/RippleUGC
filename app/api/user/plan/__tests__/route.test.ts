@@ -35,7 +35,9 @@ vi.mock("@/lib/session", () => ({
  * Prisma was mocked; it was not, and it is now. `null` = no such row = no
  * discount, which is the right default for every case asserted below.
  */
-const mockUserFindUnique = vi.hoisted(() => vi.fn(async () => null));
+const mockUserFindUnique = vi.hoisted(() =>
+  vi.fn(async (..._args: unknown[]) => null),
+);
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: { findUnique: (...a: unknown[]) => mockUserFindUnique(...a) },
