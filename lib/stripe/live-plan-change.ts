@@ -30,6 +30,16 @@ import { grantCreditsOnPlanActivation } from "@/lib/credits/activation";
 import { recordAlert } from "@/lib/alerts/record";
 import { isRealStripeSubscriptionId } from "@/lib/plan";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+// ⛔ THE PRE-V2 LOYALTY DISCOUNT REACHES *THIS* PATH TOO, and this is the path
+// that matters most for it: the ~40 still-subscribed merge-day users are
+// `status: "active"` (merely SCHEDULED to cancel), so they are changed in place
+// here and never see a Checkout Session. A discount wired only into Checkout
+// would give the cohort it was built for nothing. See lib/billing/v2-loyalty.ts.
+import {
+  V2_LOYALTY_METADATA_KEY,
+  V2_LOYALTY_METADATA_VALUE,
+  v2LoyaltySubscriptionDiscounts,
+} from "@/lib/billing/v2-loyalty";
 
 export type SoldTierName = "LITE" | "PRO" | "MAX";
 export type BillingInterval = "monthly" | "yearly";
@@ -86,6 +96,11 @@ function liveItemIsYearly(
 type LivePlanChangeUser = {
   id: string;
   stripeSubscriptionId: string | null;
+  // ── Read-only inputs to the pre-V2 loyalty decision, straight off the User
+  // row the caller already loaded. ⛔ NEVER from the request body.
+  migratedFromV1At: Date | null;
+  createdAt: Date;
+  v2LoyaltyClaimedAt: Date | null;
 };
 
 /**
@@ -170,6 +185,22 @@ export async function applyLivePlanChange(opts: {
   // guaranteeing a trigger arriving after the window still goes through.
   const idempotencyKey = `stripe-checkout-upgrade:${user.stripeSubscriptionId}:${existingItem.id}:${priceId}:${Math.floor(Date.now() / 60_000)}`;
 
+  // ═══ PRE-V2 LOYALTY — 30% OFF THE FIRST MONTH, ON THIS PATH TOO ═════════
+  // `undefined` when they are not eligible (or the coupon env var is unset),
+  // and `undefined` is deliberate: an EMPTY ARRAY tells Stripe to clear every
+  // discount on the subscription and inherit the customer's, which would strip
+  // a discount somebody else granted. Monthly only — `duration: "once"` means
+  // one INVOICE, and on a yearly item that invoice is a whole year.
+  //
+  // ⚠️ IT MEETS `create_prorations` BELOW AND THAT IS SAFE. Prorations are
+  // computed from the PRICE, not from the discounted amount, so the coupon
+  // cannot enlarge a credit Ripple owes; an invoice total floors at zero, so it
+  // cannot produce a negative charge. Worst case for Ripple is exactly 30% off
+  // one month. Worst case for the customer is that a downgrade credit already
+  // took the invoice to $0 and the 30% lands on nothing — they paid less than
+  // promised, never more. Full reasoning in lib/billing/v2-loyalty.ts.
+  const loyaltyDiscounts = v2LoyaltySubscriptionDiscounts(user, interval);
+
   const updatedSubscription = await stripe.subscriptions.update(
     user.stripeSubscriptionId,
     {
@@ -207,7 +238,15 @@ export async function applyLivePlanChange(opts: {
       // 2026-08-31: *"For September 15th only cancel the plan if they have
       // not already chosen one of the new plans"*.
       cancel_at: null,
-      metadata: { userId: user.id },
+      ...(loyaltyDiscounts ? { discounts: loyaltyDiscounts } : {}),
+      metadata: {
+        userId: user.id,
+        // Records on the Stripe object itself that this subscription bought in
+        // with the loyalty coupon — the webhook reads the same key.
+        ...(loyaltyDiscounts
+          ? { [V2_LOYALTY_METADATA_KEY]: V2_LOYALTY_METADATA_VALUE }
+          : {}),
+      },
     },
     { idempotencyKey },
   );
@@ -237,6 +276,13 @@ export async function applyLivePlanChange(opts: {
       planExpiresAt,
       // The buyer has now chosen a plan, so the /pricing/decide wall is done.
       trialDecisionMade: true,
+      // ONCE, PER PERSON. Stamped here — where the money actually moved — and
+      // only if it was not already stamped, so a later re-change can never
+      // rewrite when the offer was spent. `v2LoyaltyOffer` refuses a non-null
+      // stamp, so a second visit to this path gets no second discount.
+      ...(loyaltyDiscounts && !user.v2LoyaltyClaimedAt
+        ? { v2LoyaltyClaimedAt: new Date() }
+        : {}),
     },
   });
 

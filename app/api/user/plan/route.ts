@@ -17,6 +17,7 @@ import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { resolveActingUserId } from "@/lib/community";
+import { v2LoyaltyOffer } from "@/lib/billing/v2-loyalty";
 import {
   getPlanStatus,
   impersonationViewPlanStatus,
@@ -55,6 +56,33 @@ export async function GET(req: NextRequest) {
   const status = await getPlanStatus(userId!);
   if (!status) return NextResponse.json({ error: "User not found" }, { status: 404 });
 
+  // ═══ PRE-V2 LOYALTY — 30% OFF THE FIRST MONTH, DECIDED HERE ═══════════════
+  // ⛔ THE SERVER DECIDES; /pricing/decide ONLY DISPLAYS. There is no request
+  // field a client can set to become eligible — this reads three User columns
+  // and the coupon env var, and the two purchase routes re-run the SAME
+  // `v2LoyaltyOffer` before attaching anything to Stripe. A forged flag buys
+  // nothing.
+  //
+  // ⚠️ NULL WHENEVER THE OFFER CANNOT BE HONOURED — not eligible, already
+  // claimed, or `STRIPE_V2_LOYALTY_COUPON_ID` unset. The screen must never
+  // advertise a discount that would not be applied at checkout, so display and
+  // purchase read one function.
+  //
+  // Resolved on the MONTHLY interval because that is the only one that carries
+  // it (a `duration: "once"` coupon on a yearly item discounts a whole year).
+  // The client hides the block while the toggle is on Yearly.
+  const loyaltyUser = await prisma.user.findUnique({
+    where: { id: userId! },
+    select: {
+      migratedFromV1At: true,
+      createdAt: true,
+      v2LoyaltyClaimedAt: true,
+    },
+  });
+  const v2LoyaltyPercentOff = loyaltyUser
+    ? (v2LoyaltyOffer(loyaltyUser, "monthly")?.percentOff ?? null)
+    : null;
+
   // Drive STATUS — OPT-IN via ?drive=1. driveLinked = ANY watch folder with
   // live tokens. Impersonation views return the plain status above.
   //
@@ -79,10 +107,11 @@ export async function GET(req: NextRequest) {
     ]);
     return NextResponse.json({
       ...status,
+      v2LoyaltyPercentOff,
       createdAt: me?.createdAt?.toISOString() ?? null,
       driveLinked: linkedCount > 0,
     });
   }
 
-  return NextResponse.json(status);
+  return NextResponse.json({ ...status, v2LoyaltyPercentOff });
 }

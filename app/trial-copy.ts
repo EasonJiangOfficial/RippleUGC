@@ -302,3 +302,43 @@ export function communityFundingDaysLeft(
  */
 export const EXISTING_SUBSCRIBER_CREDIT_NOTE =
   "You are already subscribed. Moving to a smaller plan takes effect straight away, and the unused part of what you already paid becomes credit against your next invoices. It is not refunded to your card.";
+
+/**
+ * ═══ THE PRE-V2 LOYALTY DISCOUNT'S WORDS ══════════════════════════════════
+ * Owner, 2026-09-01: *"for the pre v2 loyalty yeah make sure 30% first month
+ * shows up on the decision screen for them"*. So it is stated on the screen
+ * where the choice is made, not discovered on a receipt.
+ *
+ * ⚠️ THE PERCENTAGE IS A PARAMETER, NEVER A TYPED NUMBER. It comes from
+ * `V2_LOYALTY_PERCENT_OFF` (lib/billing/v2-loyalty.ts), the same constant that
+ * decides what Stripe is actually sent — this file exists because five
+ * hand-typed trial claims once disagreed with the code, and a hand-typed "30%"
+ * here would be the sixth.
+ *
+ * ⚠️ THESE STRINGS ARE ENGLISH-ONLY, LIKE THE REST OF THIS FILE AND THE REST
+ * OF /pricing/decide. The i18n catalogue (lib/i18n) covers the EDITOR surface
+ * and the landing page; the decide screen has no locale hook and every other
+ * sentence on it — headline, cohort copy, EXISTING_SUBSCRIBER_CREDIT_NOTE —
+ * lives here as a plain constant. Translating one banner on an otherwise
+ * untranslated paywall would be inconsistent, not localised.
+ */
+export const V2_LOYALTY_EYEBROW = "You were here before V2";
+
+/** The banner body. `percentOff` comes from V2_LOYALTY_PERCENT_OFF. */
+export function v2LoyaltyBody(percentOff: number): string {
+  return (
+    `Thanks for being with Ripple before V2. Your first month is ${percentOff}% off ` +
+    `on whichever plan you pick below, applied automatically at checkout on monthly ` +
+    `billing. Month two onwards is the normal price shown on the card. If you are ` +
+    `already subscribed and moving to a smaller plan, your credit is used first, so ` +
+    `the discount can only ever make that first month cheaper, never dearer.`
+  );
+}
+
+/** The per-card line: "First month $69.30, then $99/mo." */
+export function v2LoyaltyFirstMonthNote(
+  discountedPrice: string,
+  fullPrice: string,
+): string {
+  return `First month $${discountedPrice}, then $${fullPrice}/mo`;
+}

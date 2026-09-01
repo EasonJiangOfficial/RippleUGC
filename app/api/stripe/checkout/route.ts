@@ -18,6 +18,10 @@ import { getOrCreateStripeCustomer } from "@/lib/stripe-customer";
 import { isRealStripeSubscriptionId } from "@/lib/plan";
 import { recordAlert } from "@/lib/alerts/record";
 import { applyReferralDiscountToCheckoutSessionParams } from "@/lib/referral/checkout-discount";
+// ⛔ PRE-V2 LOYALTY — 30% OFF THE FIRST MONTH, applied AFTER the referral
+// helper because a Stripe session takes at most ONE discount and the referral
+// promise belongs to a third party. See lib/billing/v2-loyalty.ts.
+import { applyV2LoyaltyDiscountToCheckoutSessionParams } from "@/lib/billing/v2-loyalty";
 // ⛔ ONE in-place update path for every surface that sells to a LIVE
 // subscriber — /pricing, /billing AND /pricing/decide. See its header: the
 // decide screen's three routes each answered a live subscriber with a 409 and
@@ -190,9 +194,10 @@ export async function POST(req: NextRequest) {
     if (inPlace) return inPlace;
 
 
-    const sessionParams = await applyReferralDiscountToCheckoutSessionParams(
-      user.id,
-      {
+    const sessionParams = applyV2LoyaltyDiscountToCheckoutSessionParams(
+      user,
+      parsed.data.interval,
+      await applyReferralDiscountToCheckoutSessionParams(user.id, {
         customer: customerId,
         mode: "subscription",
         allow_promotion_codes: true,
@@ -202,7 +207,7 @@ export async function POST(req: NextRequest) {
         subscription_data: {
           metadata: { userId: user.id },
         },
-      },
+      }),
     );
 
     const session = await stripe.checkout.sessions.create(sessionParams);

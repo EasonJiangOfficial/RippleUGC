@@ -29,6 +29,10 @@ import { prisma } from "@/lib/prisma";
 import { stripe, PLANS } from "@/lib/stripe";
 import { getOrCreateStripeCustomer } from "@/lib/stripe-customer";
 import { applyReferralDiscountToCheckoutSessionParams } from "@/lib/referral/checkout-discount";
+// ⛔ PRE-V2 LOYALTY — 30% OFF THE FIRST MONTH, applied AFTER the referral
+// helper because a Stripe session takes at most ONE discount and the referral
+// promise belongs to a third party. See lib/billing/v2-loyalty.ts.
+import { applyV2LoyaltyDiscountToCheckoutSessionParams } from "@/lib/billing/v2-loyalty";
 import {
   applyLivePlanChange,
   isYearlyCommitment,
@@ -137,9 +141,10 @@ export async function POST(req: NextRequest) {
   try {
     const customerId = await getOrCreateStripeCustomer(user);
 
-    const sessionParams = await applyReferralDiscountToCheckoutSessionParams(
-      user.id,
-      {
+    const sessionParams = applyV2LoyaltyDiscountToCheckoutSessionParams(
+      user,
+      parsed.data.interval,
+      await applyReferralDiscountToCheckoutSessionParams(user.id, {
         customer: customerId,
         mode: "subscription",
         allow_promotion_codes: true,
@@ -149,7 +154,7 @@ export async function POST(req: NextRequest) {
         subscription_data: {
           metadata: { userId: user.id },
         },
-      },
+      }),
     );
 
     const session = await stripe.checkout.sessions.create(sessionParams);

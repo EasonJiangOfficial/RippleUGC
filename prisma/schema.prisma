@@ -585,6 +585,31 @@ model User {
   /// route stamps `new Date()` for the SESSION user only.
   v1NoticeDismissedAt DateTime?
 
+  /// WHEN this user spent the pre-V2 loyalty discount (30% off the first
+  /// month — lib/billing/v2-loyalty.ts). NULL = never claimed, and NULL is the
+  /// default for every existing row, so no backfill and nobody loses an offer
+  /// they had not taken yet.
+  ///
+  /// ⚠️ WRITE-ONCE, AND IT IS THE ONLY THING THAT MAKES THE OFFER ONCE-ONLY.
+  /// Stripe's coupon is `duration: "once"`, which limits it to ONE INVOICE on
+  /// ONE subscription — it does not stop a person cancelling and re-subscribing
+  /// next month to take another 30%. This column does. It is stamped by the two
+  /// places the coupon is actually spent, and only after the money moved:
+  ///   · `applyLivePlanChange` (lib/stripe/live-plan-change.ts) — the in-place
+  ///     subscription update, stamped alongside the plan write it already does.
+  ///   · `activatePro` (app/api/stripe/webhook/route.ts) — the Checkout path,
+  ///     keyed on our own `subscription.metadata.v2Loyalty`, so it stamps only
+  ///     when the coupon really rode along AND only once payment completed.
+  ///     ⚠️ NOT at session creation: that would burn the discount for everyone
+  ///     who opens Stripe Checkout and backs out.
+  ///
+  /// ⚠️ A TIMESTAMP, NOT A BOOLEAN — same reason as `migratedFromV1At` above:
+  /// support triage and any later audit need WHEN, and it costs the same column.
+  /// ⛔ NEVER ACCEPTED FROM A CLIENT. Eligibility is decided server-side from
+  /// `migratedFromV1At` / `createdAt` and re-checked at purchase; the decide
+  /// screen only displays what the server already resolved.
+  v2LoyaltyClaimedAt DateTime?
+
   /// ─── THE ONBOARDING PAGE'S TWO DISPLAY STAMPS (/roadmap) ────────────────
   /// ⛔ NEITHER IS A COMPLETION FLAG, AND NEITHER MAY EVER BECOME ONE.
   /// The creator roadmap is LIVE PREDICATES over real state (accounts

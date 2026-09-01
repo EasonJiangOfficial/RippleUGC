@@ -51,6 +51,8 @@ import {
 import { recordConversion } from "@/lib/referral/attribution";
 import { isFirstPaidInvoiceForUser } from "@/lib/referral/conversion";
 import { handleReferralTransferWebhook } from "@/lib/referral/withdraw";
+// PRE-V2 LOYALTY — the CHECKOUT half of the once-only stamp. See below.
+import { subscriptionCarriedV2Loyalty } from "@/lib/billing/v2-loyalty";
 
 import {
   handleConnectedAccountPayoutEvent,
@@ -255,6 +257,22 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
       // Subscribing IS the trial decision — clear the pricing-decision gate
       // so a user who reaches Pro via Stripe checkout is never re-prompted.
       trialDecisionMade: true,
+      // ═══ PRE-V2 LOYALTY — THE ONCE-ONLY STAMP, CHECKOUT HALF ═══════════
+      // `subscription.metadata.v2Loyalty` is OUR OWN marker, set only by
+      // `applyV2LoyaltyDiscountToCheckoutSessionParams` when the 30% coupon
+      // really rode along on the session. Stamping HERE and not at session
+      // creation is the point: a person who opens Stripe Checkout and backs
+      // out must not lose an offer they were just shown. This handler runs on
+      // `checkout.session.completed`, i.e. after the money moved.
+      //
+      // ⚠️ WRITE-ONCE. `customer.subscription.updated` reaches this same
+      // function with the same metadata, and the webhook is retried for up to
+      // 3 days — so the stamp is only written when it is currently null, and
+      // the recorded date stays the date of the first claim.
+      ...(subscriptionCarriedV2Loyalty(subscription.metadata) &&
+      !user.v2LoyaltyClaimedAt
+        ? { v2LoyaltyClaimedAt: new Date() }
+        : {}),
     },
   });
 

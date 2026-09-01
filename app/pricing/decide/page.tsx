@@ -7,8 +7,11 @@ import {
   EXISTING_SUBSCRIBER_CREDIT_NOTE,
   FREE_PLAN_RETIRED_HEADLINE,
   TRIAL_ENDED_HEADLINE,
+  V2_LOYALTY_EYEBROW,
   communityFundingEndingBody,
   communityFundingEndingHeadline,
+  v2LoyaltyBody,
+  v2LoyaltyFirstMonthNote,
 } from "@/app/trial-copy";
 import { useRouter, useSearchParams } from "next/navigation";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -34,6 +37,7 @@ import {
   PLAN_CARD_HIGHLIGHTS,
   PLAN_CARD_TAGLINES,
   PRICING,
+  formatPrice,
   UGC_VIDEO_RATE,
   vidsForPrice,
   type SoldTier,
@@ -191,6 +195,26 @@ export default function PricingDecidePage() {
   const [subscribed, setSubscribed] = useState(false);
 
   /**
+   * ═══ THE PRE-V2 LOYALTY DISCOUNT — % OFF THE FIRST MONTH, OR NULL ═══════
+   * Owner, 2026-09-01: *"make sure 30% first month shows up on the decision
+   * screen for them"*.
+   *
+   * ⛔ THE NUMBER IS THE SERVER'S ANSWER, NOT A LOCAL DECISION. It arrives on
+   * `v2LoyaltyPercentOff` from GET /api/user/plan, which resolves it from the
+   * User row and the coupon env var through the SAME `v2LoyaltyOffer` the two
+   * purchase routes re-run before they attach anything to Stripe. Nothing here
+   * can make a visitor eligible, and there is no request field that could.
+   *
+   * ⚠️ NULL IS EVERY "NO" AT ONCE — not pre-V2, already claimed, or the coupon
+   * env var unset. So an ineligible visitor gets no banner, no "0% off" and no
+   * empty box: `null` renders NOTHING, and the whole page is behind the loader
+   * until `cohort` lands in the same response, so there is no flash either.
+   */
+  const [loyaltyPercentOff, setLoyaltyPercentOff] = useState<number | null>(
+    null,
+  );
+
+  /**
    * ═══ THE TYPEFORM GATE — OWNER RULING ═══════════════════════════════════
    *
    * *"this decide screen should now lead with the type form. The only
@@ -262,6 +286,12 @@ export default function PricingDecidePage() {
         // ended (lib/plan-expiry.ts). Absent on every other payload.
         setWalled(data.needsDecision !== false);
         setSubscribed(data.hasLiveSubscription === true);
+        // Absent on every payload that is not an eligible pre-V2 account.
+        setLoyaltyPercentOff(
+          typeof data.v2LoyaltyPercentOff === "number"
+            ? data.v2LoyaltyPercentOff
+            : null,
+        );
         // A cohort member BEFORE the cutoff. Set on the same field the banner
         // reads, so the two surfaces can never disagree about who is warned.
         if (typeof data.communityFundingEndsAt === "string") {
@@ -380,6 +410,17 @@ export default function PricingDecidePage() {
 
   const yearly = interval === "yearly";
 
+  /**
+   * The discount as it applies to WHAT IS ON SCREEN.
+   *
+   * ⚠️ MONTHLY ONLY, AND THE SERVER AGREES. The Stripe coupon is
+   * `duration: "once"`, which means one INVOICE — on a yearly plan that invoice
+   * is the whole year, so 30% off would be twelve months, not one. Both
+   * purchase paths refuse to attach it on `yearly`, so showing it here while
+   * the toggle says Yearly would advertise a discount checkout would not apply.
+   */
+  const loyalty = yearly ? null : loyaltyPercentOff;
+
   return (
     <div className="mx-auto w-full max-w-[1080px] px-6 py-12 sm:py-16">
       {/* ── One focal heading, left-aligned ─────────────────────────── */}
@@ -429,6 +470,23 @@ export default function PricingDecidePage() {
           </Link>
         )}
       </div>
+
+      {/* ── THE PRE-V2 LOYALTY DISCOUNT ──────────────────────────────
+          Above the cards, because it changes the price ON them, and a saving
+          discovered under a table is a saving nobody read. Rendered only when
+          the server said yes AND the monthly toggle is showing — see `loyalty`.
+          A neutral surface, not the success token: a discount is a LABEL, not
+          state (spec §6), and this page's one accent belongs to the Max CTA. */}
+      {loyalty ? (
+        <div className="mt-6 max-w-[720px] rounded-xl border border-[var(--glass-border)] bg-[var(--surface)] p-4">
+          <p className="text-[13px] font-medium text-[var(--text-primary)]">
+            {V2_LOYALTY_EYEBROW}
+          </p>
+          <p className="mt-1.5 text-[13px] leading-[1.6] text-[var(--text-muted)]">
+            {v2LoyaltyBody(loyalty)}
+          </p>
+        </div>
+      ) : null}
 
       {error && (
         <div className="mt-6 flex max-w-[620px] items-start gap-2 rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_14%,transparent)] p-2.5 text-[13px] leading-[1.45] text-[var(--color-danger)]">
@@ -596,6 +654,19 @@ export default function PricingDecidePage() {
                     ${monthly}/mo, the price of {videos} UGC videos at $
                     {UGC_VIDEO_RATE} each
                   </p>
+                  {/* Both numbers, together, so nobody is surprised by month
+                      two. `formatPrice` keeps 69.3 from rendering as a
+                      one-decimal price. */}
+                  {loyalty ? (
+                    <p className="mt-2 text-[13px] leading-[1.45] text-[var(--text-primary)]">
+                      {v2LoyaltyFirstMonthNote(
+                        formatPrice(
+                          Math.round(monthly * (100 - loyalty)) / 100,
+                        ),
+                        formatPrice(monthly),
+                      )}
+                    </p>
+                  ) : null}
                   <p className="mt-1 text-[13px] text-[var(--text-faint)]">
                     {yearly
                       ? `$${c.price.yearlyTotal}/year billed annually`
