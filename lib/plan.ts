@@ -53,6 +53,7 @@ import {
   needsTrialDecision,
   needsFreePlanUpgrade,
   isTrialFunded,
+  isTrialOver,
   TRIAL_FREE_POSTS,
 } from "@/lib/trial-gate";
 import { countTrialPostsPublished } from "@/lib/trial-posts";
@@ -1199,9 +1200,18 @@ export async function getPlanStatus(userId: string) {
   if (!user) return null;
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // ⚠️ THE TRIAL'S STATE IS A COUNT, NOT A CLOCK (owner ruling, 2026-08-15).
+  // ⚠️ THE TRIAL'S STATE IS A COUNT **AND** A CLOCK — whichever lands first.
   //
-  // Verbatim: *"for trial contradctions fix them it should be 5 free psots"*.
+  // The 2026-08-15 ruling below ("5 free psots") deleted the clock, and the
+  // owner OVERRODE it on 2026-08-31: *"When I said there was no clock, I didn't
+  // think about the system enough back then. Override that and implement the
+  // seven-day trial thing again"*. Both bounds are live; `isTrialOver`
+  // (lib/trial-gate.ts) is the one place they are combined. The paragraph that
+  // follows is kept as the history of WHY the count exists — it is not a
+  // statement that the clock is gone.
+  //
+  // Verbatim (2026-08-15, superseded on the clock): *"for trial contradctions
+  // fix them it should be 5 free psots"*.
   // These three lines used to read:
   //   isTrialing   = trialEndsAt > now
   //   trialExpired = trialEndsAt <= now
@@ -1218,8 +1228,10 @@ export async function getPlanStatus(userId: string) {
   // Clients render `postsRemaining` (already on this object) instead.
   //
   // `trialEndsAt` is still SELECTED and still returned — it is the marker that
-  // this account HAS a trial (a team-provisioned seat never gets one) and the
-  // decide page shows it as a start date. It is never compared to `now`.
+  // this account HAS a trial (a team-provisioned seat never gets one), it is
+  // what the sidebar derives its day countdown from CLIENT-side (`trialDaysLeft`,
+  // app/trial-copy.ts), and since 2026-08-31 it is compared to `now` again
+  // inside `isTrialOver`.
   // ═══════════════════════════════════════════════════════════════════════════
   // The trial's USAGE budget — posts that ACTUALLY went out (lib/trial-posts.ts).
   // Read unconditionally so `trial.postsUsed` / `postsRemaining` below are
@@ -1601,7 +1613,17 @@ export async function getPlanStatus(userId: string) {
       // cannot carry one), so a creator who has posted all 5 mid-window still
       // resolves to MAX here and `!isPro` would suppress the very banner they
       // need. Somebody with a subscription is the actual cohort to exclude.
-      trialExpired: trialBudgetSpent && !user.stripeSubscriptionId,
+      //
+      // ⚠️ BOTH BOUNDS, AT THE v2/catchup ← main MERGE (2026-08-31). This field
+      // read `trialBudgetSpent` alone on `v2/catchup` and `trialEndsAt <= now`
+      // alone on `main`; each side therefore told half the expired population
+      // its trial was still running. It is `isTrialOver` now — the SAME single
+      // authority `needsTrialDecision` above uses — so the banner and the wall
+      // can never disagree about whether the trial ended.
+      trialExpired:
+        hasTrial &&
+        !user.stripeSubscriptionId &&
+        isTrialOver({ ...user, trialPostsPublished }),
       trialEndsAt: user.trialEndsAt,
       // ═══ THE TRIAL POST BUDGET — all three numbers name the SAME thing ═════
       // `postsLimit` used to be `limits.postsPerDay`, a DAILY cap paired with a

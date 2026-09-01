@@ -53,6 +53,7 @@ import {
   type IncrementalSyncOptions,
 } from "@/lib/scrape/incremental-sync";
 import type {
+  MediaCover,
   PostingProvider,
   PublishOptions,
   PublishResult,
@@ -93,6 +94,7 @@ import {
 } from "./phantom-duplicate";
 import {
   buildBatchPublishBody,
+  buildPfmMediaItem,
   demuxBatchResults,
   type BatchPublishTarget,
   type DemuxedBatchResult,
@@ -566,10 +568,18 @@ export const postForMeProvider: PostingProvider = {
         throw new Error("YouTube publish requires options.youtube");
       }
       // Field names verified against PFM OpenAPI YoutubeConfigurationDto
-      // (https://api.postforme.dev/docs, 2026-05-20): title, privacy_status
-      // ("public" | "private" | "unlisted"), made_for_kids (boolean). The
-      // video description rides on the top-level `caption`. PFM has NO
-      // category_id field — categoryId is honored only on the direct path.
+      // (https://api.postforme.dev/docs, re-verified 2026-08-31): title,
+      // privacy_status ("public" | "private" | "unlisted"), made_for_kids
+      // (boolean). The video description rides on the top-level `caption`.
+      //
+      // ⚠️ CORRECTED 2026-08-31: this comment used to claim "PFM has NO
+      // category_id field". That was true on 2026-05-20 and is FALSE now —
+      // the live DTO carries category_id, description, tags,
+      // default_language, localizations, embeddable, license,
+      // public_stats_viewable, publish_at and recording_date. We still send
+      // only the three fields below; wiring `categoryId` through to PFM is
+      // real work with its own decisions, not a comment fix, so it stays on
+      // the direct path only until someone picks it up deliberately.
       platform_configurations.youtube = {
         title: options.youtube.title,
         privacy_status: options.youtube.privacyStatus,
@@ -594,7 +604,7 @@ export const postForMeProvider: PostingProvider = {
           ? " "
           : options.caption,
       social_accounts: [providerAccountId],
-      media: [{ url: options.videoUrl }],
+      media: [buildPfmMediaItem(options.videoUrl, options.cover)],
       external_id: buildExternalId(account, options),
       platform_configurations,
     };
@@ -1681,6 +1691,7 @@ export async function publishBatchPostForMe(params: {
   caption: string;
   platformCaption?: string;
   videoUrl: string;
+  cover?: MediaCover;
   externalId: string;
   onProviderPostCreated?: (providerPostId: string) => Promise<void>;
 }): Promise<BatchPublishResult> {
@@ -1705,7 +1716,7 @@ export async function publishBatchPostForMe(params: {
     params.caption,
     params.videoUrl,
     params.externalId,
-    { platformCaption: params.platformCaption },
+    { platformCaption: params.platformCaption, cover: params.cover },
   );
 
   // Same non-idempotent create semantics as the single publish: retry ONLY on

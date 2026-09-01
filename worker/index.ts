@@ -37,6 +37,7 @@ import {
 import { retryPublishTarget } from "@/lib/posts/retry-publish";
 import { isBatchEligible } from "@/lib/posting/batch-eligibility";
 import { publishBatchForPost } from "@/lib/posting/batch-publish";
+import { resolveVideoCover } from "@/lib/posts/cover";
 import {
   findStuckPublishingTargetsWithProviderId,
   recoverStuckPublishingTarget,
@@ -225,7 +226,7 @@ import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 // from this file's old local copy.
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 import { publishPostEvent } from "@/lib/redis-pubsub";
-import { canUploadVideo, EFFECTIVE_PLAN_SELECT } from "@/lib/plan";
+import { canUploadVideo } from "@/lib/plan";
 import { precondition } from "@/lib/guards";
 import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
 import { isPostingPaused } from "@/lib/posting/maintenance";
@@ -1055,6 +1056,10 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     const videoUrl = getPublicUrl(publishStoragePath);
     await log("INFO", `Video URL ready: ${videoUrl.substring(0, 150)}`);
 
+    // Creator-chosen cover, if any. `undefined` means we send no cover fields
+    // at all and the platform picks its own frame — the pre-feature default.
+    const cover = resolveVideoCover(post.video);
+
     // Build final caption = description + hashtags, with a campaign-default
     // fallback when the post's own hashtags are empty (buildFinalCaption) — so
     // hashtags publish on EVERY platform regardless of how the row was created.
@@ -1098,6 +1103,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
         },
         targets: post.targets.filter((t) => t.status !== "PUBLISHED"),
         videoUrl,
+        cover,
         finalCaption,
         postDescription: post.description,
         postHashtags: post.hashtags,
@@ -1296,6 +1302,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
         }
         const result = await publishForAccount(accountForPublish, {
           videoUrl,
+          cover,
           caption:
             account.platform === "YOUTUBE"
               ? buildYouTubePublishDescription(post.description)
@@ -2493,27 +2500,31 @@ if (roles.has("housekeeping")) cron.schedule("0 9 * * *", () => {
 // ─── Trial-budget notification cron — runs daily at 09:30 ───────────────────
 //
 // IMPORTANT: trial end does NOT auto-downgrade the plan and does NOT charge.
-// When the trial's post budget is spent the user keeps plan: "MAX" in the DB;
-// the app instead force-redirects them to the pricing decision page
-// (/pricing/decide) where they explicitly choose Free or a paid plan. That
-// decision flips `trialDecisionMade` (see app/api/pricing/decision/*). This
-// cron's ONLY job is to send notification emails — it never mutates a plan.
+// When a trial ends the user keeps plan: "MAX" in the DB; the app instead
+// force-redirects them to the pricing decision page (/pricing/decide) where they
+// explicitly choose Free or a paid plan. That decision flips `trialDecisionMade`
+// (see app/api/pricing/decision/*). This cron's ONLY job is to send notification
+// emails — it never mutates a plan.
 //
-// ⚠️ REKEYED FROM DAYS TO POSTS (owner ruling, 2026-08-15). This used to select
-// users whose `trialEndsAt` fell within ±24h of now and mail them "your trial
-// expires in N days". There is no clock any more — `trialEndsAt` is only the
-// MARKER that an account HAS a trial — so that window selects nothing
-// meaningful and the copy named a deadline that does not exist.
+// ⚠️ RESTORED AT THE v2/catchup <- main MERGE (2026-08-31), AND THE REVERT IT
+// UNDID WAS SILENT. `main`'s 7-day-clock revert rewrote this block to select on
+// `trialEndsAt` within ±24h and mail `sendTrialExpiryEmail(daysLeft)`. Because
+// this branch's version and `main`'s touched overlapping lines, git resolved
+// worker/index.ts WITHOUT A CONFLICT and simply took `main`'s — which would have
+// deleted the post-budget email (and `sendTrialBudgetEmail` with it) from a
+// branch that still has a post budget, with nothing in the merge to review.
+// Pinned by lib/__tests__/trial-gate.test.ts, which is what caught it.
 //
-// It now covers the same two cases, measured in videos:
-//   1. One free video left  → "1 free video left" email
-//   2. All of them posted   → "you have used all your free posts" email
+// It nudges on the trial's USAGE bound: at one free video left, and at zero.
+// Anything earlier is noise, and `sendTrialBudgetEmail` keys its messageKey on
+// the REMAINING COUNT, so a re-run cannot double-send the same nudge.
 //
-// ⚠️ THE ±24h WINDOW WAS THE OLD ANTI-SPAM AND IT IS GONE, so the dedupe moved
-// into the message key: `sendTrialBudgetEmail` keys on the REMAINING COUNT, not
-// on the day, and therefore sends each threshold exactly once ever. Without
-// that, "the budget is spent" being a STANDING condition would mail the same
-// creator every morning until they decided.
+// ⚠️ KNOWN UNDER-COVERAGE, DELIBERATE AND FILED: the trial now ALSO ends on the
+// SEVEN-DAY CLOCK (`isTrialOver`, lib/trial-gate.ts), and this cron does not
+// watch it — an account whose week runs out with videos to spare is gated by
+// `needsTrialDecision` but gets no email. Adding that arm is a behaviour change
+// to a second email variant, not a merge resolution, so it is left as a
+// follow-up rather than widened here. It under-notifies; it never lies.
 if (roles.has("housekeeping")) cron.schedule("30 9 * * *", () => {
   // 10 min TTL — one email per affected user; bounded by email throughput.
   void safeWithCronLock("trial-end-alerts", 10 * 60 * 1000, async () => {
@@ -4244,7 +4255,10 @@ const driveWatchWorker = roles.has("scrape") ? new Worker(
           select: {
             id: true,
             email: true,
-            ...EFFECTIVE_PLAN_SELECT,
+            plan: true,
+            trialEndsAt: true,
+            stripeSubscriptionId: true,
+            trialDecisionMade: true,
           },
         },
       },
@@ -4443,10 +4457,6 @@ type DriveWatchFolderWithRelations = Awaited<
     trialEndsAt: Date | null;
     stripeSubscriptionId: string | null;
     trialDecisionMade: boolean;
-    // The trial post budget — without it a SPENT trial resolves back to MAX and
-    // the poller keeps importing forever (owner ruling, 2026-08-15).
-    creatorTrialGrantedAt: Date | null;
-    scheduledPosts: { createdAt: Date }[];
   };
 };
 

@@ -118,6 +118,27 @@ function stubPlan(plan: string) {
           }),
       });
     }
+    // THE EDITING ROW'S SERVER ANSWER (added at the v2 <- main merge,
+    // 2026-08-31). `main` brought a second rule for this row: it is LIVE only
+    // when GET /api/creator/editing-queue says `visible`, and greyed
+    // "Coming soon" otherwise (owner, 2026-08-31). Before that rule the row was
+    // live for everyone and this stub never had to answer.
+    //
+    // `visible` is `hasAssignedEditor || poolEligible || hasInFlightEditing`
+    // (lib/editor/editing-page-access.ts). These fixtures carry no assigned
+    // editor and no job in flight, so the honest answer here is the
+    // POOL-ELIGIBLE arm alone — i.e. exactly the paying tiers. That keeps both
+    // cases below true to production: PRO/MAX get a live row, and LITE is left
+    // to the plan lock, which is what this file is really about.
+    if (String(url).includes("/api/creator/editing-queue")) {
+      return Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            visible: plan === "PRO" || plan === "MAX" || plan === "ADMIN",
+          }),
+      });
+    }
     return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
   });
 }

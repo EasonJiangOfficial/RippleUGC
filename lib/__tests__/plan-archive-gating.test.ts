@@ -21,11 +21,15 @@ const { prismaMock } = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/session", () => ({ requireSession: vi.fn() }));
 vi.mock("@/lib/stripe", () => ({ stripe: {}, planForPriceId: vi.fn() }));
-// Partial mock: lib/plan.ts also imports the trial BUDGET pieces
-// (TRIAL_POSTS_SELECT rides inside EFFECTIVE_PLAN_SELECT), so a mock that
-// returns only `needsTrialDecision` makes lib/plan.ts fail to load.
-vi.mock("@/lib/trial-gate", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/trial-gate")>()),
+// ⛳ SPREADS THE REAL MODULE (v2 merge, 2026-08-31). This stub listed
+// `needsTrialDecision` alone, which was the whole trial-gate surface `lib/plan.ts`
+// touched on `main`. This branch's `EFFECTIVE_PLAN_SELECT` also pulls
+// `TRIAL_POSTS_SELECT` (the trial's post budget rides along in the same Prisma
+// select), so a hand-listed mock now fails at import with "No export is defined".
+// Spreading keeps the one behaviour this file actually pins — the gate never
+// fires — without having to track every constant the gate grows.
+vi.mock("@/lib/trial-gate", async (importActual) => ({
+  ...(await importActual<typeof import("@/lib/trial-gate")>()),
   needsTrialDecision: () => false,
 }));
 

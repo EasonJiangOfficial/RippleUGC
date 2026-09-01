@@ -29,18 +29,6 @@ const PAST = new Date(Date.now() - TEN_DAYS); // clearly expired (real clock)
 const FUTURE = new Date(Date.now() + TEN_DAYS); // clearly active (real clock)
 const REAL_SUB = "sub_realStripe123";
 
-/**
- * A spent trial budget: five settled posts, the shape EFFECTIVE_PLAN_SELECT
- * produces. ⚠️ SINCE THE OWNER RULING (2026-08-15) A PAST `trialEndsAt` NO
- * LONGER ENDS A TRIAL — the trial is five posted videos and `trialEndsAt` is
- * only the marker that one exists. Every fixture below that means "this trial
- * is over" therefore carries this, not just a past date.
- */
-const SPENT = Array.from({ length: 5 }, (_, i) => ({
-  createdAt: new Date(2026, 0, i + 1),
-}));
-
-
 function user(overrides: Partial<CreatorTrialGrantUser> = {}): CreatorTrialGrantUser {
   return {
     plan: "FREE" as Plan,
@@ -52,10 +40,10 @@ function user(overrides: Partial<CreatorTrialGrantUser> = {}): CreatorTrialGrant
   };
 }
 
-describe("decideCreatorTrialGrant — GRANTS a fresh MAX trial (5 free posts)", () => {
+describe("decideCreatorTrialGrant — GRANTS a fresh 7-day MAX trial", () => {
   it("downgraded-to-FREE user (decided, expired trial) → grants", () => {
     const d = decideCreatorTrialGrant(
-      user({ plan: "FREE", trialDecisionMade: true, trialEndsAt: PAST, scheduledPosts: SPENT }),
+      user({ plan: "FREE", trialDecisionMade: true, trialEndsAt: PAST }),
       NOW,
     );
     expect(d.grant).toBe(true);
@@ -80,7 +68,7 @@ describe("decideCreatorTrialGrant — GRANTS a fresh MAX trial (5 free posts)", 
     // needsTrialDecision. Keying off STORED plan would wrongly no-op this — the
     // whole point of the directive. Prove we grant.
     const d = decideCreatorTrialGrant(
-      user({ plan: "MAX", trialEndsAt: PAST, trialDecisionMade: false, scheduledPosts: SPENT }),
+      user({ plan: "MAX", trialEndsAt: PAST, trialDecisionMade: false }),
       NOW,
     );
     expect(d.grant).toBe(true);

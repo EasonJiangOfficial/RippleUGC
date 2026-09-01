@@ -11,6 +11,7 @@ import { PopularCreatorsSection } from "./PopularCreatorsSection";
 import { TrendingFormatsSection } from "./TrendingFormatsSection";
 import { TrendingNowSection } from "./TrendingNowSection";
 import { AskPanel } from "./AskPanel";
+import { TranscribeUrlPanel } from "./TranscribeUrlPanel";
 import { NicheFilterChips, type NicheOption } from "./NicheFilterChips";
 import {
   rippleAgentAccess,
@@ -72,6 +73,7 @@ interface NicheApiItem {
  *
  * Layout hierarchy:
  *  1. Page header + the Ask research console (hero).
+ *  1b. The standalone paste-a-link transcription tool.
  *  2. A single shared niche bar that scopes the three discovery sections.
  *  3. Discovery sections: Trending Now, Tracked Competitors, Popular
  *     Creators, Trending Formats — each with a distinct accent identity.
@@ -236,6 +238,12 @@ function ProContent({
           live here — and the locked plate it rendered — are gone; see the
           PlanState docblock at the top of this file. */}
       <AskPanel access={access} />
+
+      {/* Standalone transcription tool. Sits BETWEEN the console and the niche
+          bar on purpose: it takes a pasted URL, not a niche, so it is not part
+          of the niche-scoped discovery zone below. Available to every Pro
+          user, unlike the Max-only research console above. */}
+      <TranscribeUrlPanel />
 
       {/* Discovery zone — one shared niche bar scopes every section below. */}
       <div className="space-y-10">

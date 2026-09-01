@@ -81,22 +81,24 @@ function expired(overrides: Partial<TrialGateUser> = {}): TrialGateUser {
 }
 
 describe("needsTrialDecision — gate fires", () => {
-  it("gates a user who has posted all five free videos and has not decided (plan still MAX)", () => {
-    expect(needsTrialDecision(user({ scheduledPosts: SPENT }), NOW)).toBe(true);
+  // ⛳ THESE TWO CAME FROM `main` AND NOW SAY `expired()` INSTEAD OF `user()`
+  // (v2/catchup <- main merge, 2026-08-31). On `main` the fixture default was a
+  // PAST `trialEndsAt`, so `user()` alone WAS an expired trial. This branch
+  // defaults to FUTURE (a LIVE trial, so a case that means to test the COUNT
+  // cannot pass on the clock by accident), which left both cases asserting that
+  // a still-running trial gates — the opposite of their names. Naming the bound
+  // explicitly restores exactly what each was written to prove.
+  it("gates an expired-trial user who has not decided (plan still MAX)", () => {
+    expect(needsTrialDecision(expired(), NOW)).toBe(true);
   });
 
-  it("gates a spent-budget user even if their plan reads FREE", () => {
-    // Defensive: keying off plan would miss this; the rule keys off the budget.
-    expect(
-      needsTrialDecision(user({ plan: "FREE", scheduledPosts: SPENT }), NOW),
-    ).toBe(true);
+  it("gates an expired-trial user even if their plan reads FREE", () => {
+    // Defensive: keying off plan would miss this; the rule keys off the bounds.
+    expect(needsTrialDecision(expired({ plan: "FREE" }), NOW)).toBe(true);
   });
 
-  it("gates on the FIFTH video, not the sixth", () => {
-    expect(
-      needsTrialDecision(user({ scheduledPosts: SPENT.slice(0, 4) }), NOW),
-    ).toBe(false);
-    expect(needsTrialDecision(user({ scheduledPosts: SPENT }), NOW)).toBe(true);
+  it("gates exactly at the moment the trial ends", () => {
+    expect(needsTrialDecision(user({ trialEndsAt: NOW }), NOW)).toBe(true);
   });
 });
 
@@ -267,14 +269,14 @@ describe("needsTrialDecision — TWO triggers, whichever comes first", () => {
 });
 
 describe("needsTrialDecision — decision precedence", () => {
-  it("a made decision overrides a spent trial", () => {
-    const decided = user({ scheduledPosts: SPENT, trialDecisionMade: true });
+  it("a made decision overrides an expired trial", () => {
+    const decided = user({ trialEndsAt: PAST, trialDecisionMade: true });
     expect(needsTrialDecision(decided, NOW)).toBe(false);
   });
 
   it("a subscription overrides a not-yet-made decision", () => {
     const subbed = user({
-      scheduledPosts: SPENT,
+      trialEndsAt: PAST,
       trialDecisionMade: false,
       stripeSubscriptionId: "sub_paid",
     });

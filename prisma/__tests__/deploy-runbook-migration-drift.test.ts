@@ -186,7 +186,20 @@ const RUNBOOK_PATH = fileURLToPath(
 // ADD COLUMN IF NOT EXISTS, nullable, no default and NO BACKFILL: NULL ("the
 // object is still in S3") is correct for every existing row, so it cannot fail on
 // apply and nothing reads the column except worker/clip-retention-sweep.ts.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 132;
+// 132 -> 133 on 2026-08-31: 20260831120000_video_cover_image, arriving with the
+// v2/catchup <- main forward-merge (main #1579, "let creators choose a video
+// cover image"). It adds TWO nullable columns, "Video"."coverImagePath" (TEXT)
+// and "Video"."coverFrameMs" (INTEGER), with no default and NO BACKFILL: NULL on
+// both ("no chosen cover — the platform picks its own frame") is correct for
+// every existing row. The two are mutually exclusive at the application layer,
+// not in the schema.
+//
+// ⚠️ IT IS DELIBERATELY *NOT* ADDED TO `EXPECTED_PENDING` BELOW. That list is
+// the set of migrations THIS BRANCH adds on top of production; this one came
+// FROM main and therefore ships to production on main's own deploy, ahead of
+// (or independently of) the V2 cutover. Listing it as V2-pending would tell the
+// operator to apply a migration production already has.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 133;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [

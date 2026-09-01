@@ -94,11 +94,15 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 const mockCancelStripeSubscription = vi.fn();
-vi.mock("@/lib/plan", async (importOriginal) => ({
-  // Partial mock: the route also reads EFFECTIVE_PLAN_SELECT (the select that
-  // carries the trial post budget), so a total mock leaves it undefined and
-  // every case 500s.
-  ...(await importOriginal<typeof import("@/lib/plan")>()),
+// EFFECTIVE_PLAN_SELECT ADDED AT THE v2 MERGE (2026-08-31). On `main` this
+// route hand-listed four columns in its Prisma `select`; on this branch it
+// spreads `EFFECTIVE_PLAN_SELECT`, so the row carries the trial's POST BUDGET
+// that the gate reads. Without it the mock throws "No export is defined" at
+// import. It is re-exported from `@/lib/plan-entitlement`, a leaf with no
+// next-auth / Prisma imports, so the REAL select object can be used here rather
+// than a stand-in that would silently drop the budget fields.
+vi.mock("@/lib/plan", async () => ({
+  EFFECTIVE_PLAN_SELECT: (await import("@/lib/plan-entitlement")).EFFECTIVE_PLAN_SELECT,
   cancelStripeSubscription: (...args: unknown[]) => mockCancelStripeSubscription(...args),
   isRealStripeSubscriptionId: (id: string | null | undefined) =>
     typeof id === "string" && id.startsWith("sub_"),
@@ -108,15 +112,6 @@ import { POST } from "../free/route";
 import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 
 const EXPIRED = new Date(Date.now() - 24 * 60 * 60 * 1000);
-/**
- * ⚠️ A PAST `trialEndsAt` NO LONGER ENDS A TRIAL (owner ruling, 2026-08-15):
- * it is only the MARKER that an account HAS one, and the trial ends after five
- * POSTED videos. Every fixture that means "this trial is over" therefore also
- * carries a spent budget — the rows EFFECTIVE_PLAN_SELECT returns.
- */
-const SPENT = Array.from({ length: 5 }, (_, i) => ({
-  createdAt: new Date(2026, 0, i + 1),
-}));
 
 describe("POST /api/pricing/decision/free", () => {
   beforeEach(() => {
@@ -149,7 +144,6 @@ describe("POST /api/pricing/decision/free", () => {
       plan: "PRO",
       stripeSubscriptionId: null,
       trialEndsAt: EXPIRED,
-      scheduledPosts: SPENT,
       trialDecisionMade: false,
       trialPostsPublished: TRIAL_FREE_POSTS,
     });
@@ -198,7 +192,6 @@ describe("POST /api/pricing/decision/free", () => {
       plan: "MAX",
       stripeSubscriptionId: null,
       trialEndsAt: EXPIRED,
-      scheduledPosts: SPENT,
       trialDecisionMade: false,
       trialPostsPublished: TRIAL_FREE_POSTS,
     });
@@ -227,7 +220,6 @@ describe("POST /api/pricing/decision/free", () => {
       plan: "FREE",
       stripeSubscriptionId: null,
       trialEndsAt: EXPIRED,
-      scheduledPosts: SPENT,
       trialDecisionMade: true,
     });
 
@@ -261,7 +253,6 @@ describe("POST /api/pricing/decision/free", () => {
       plan: "PRO",
       stripeSubscriptionId: "sub_live_customer",
       trialEndsAt: EXPIRED,
-      scheduledPosts: SPENT,
       trialDecisionMade: true,
     });
 
@@ -300,7 +291,6 @@ describe("POST /api/pricing/decision/free", () => {
       plan: "FREE",
       stripeSubscriptionId: "admin-override",
       trialEndsAt: EXPIRED,
-      scheduledPosts: SPENT,
       trialDecisionMade: true,
     });
 
@@ -329,7 +319,6 @@ describe("POST /api/pricing/decision/free", () => {
       plan: "PRO",
       stripeSubscriptionId: "sub_paid",
       trialEndsAt: EXPIRED,
-      scheduledPosts: SPENT,
       trialDecisionMade: false,
     });
 

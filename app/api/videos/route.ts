@@ -44,7 +44,12 @@ async function deleteHandler(req: NextRequest) {
 
   const video = await prisma.video.findFirst({
     where: { id, userId: userId! },
-    select: { id: true, storagePath: true, thumbnailPath: true },
+    select: {
+      id: true,
+      storagePath: true,
+      thumbnailPath: true,
+      coverImagePath: true,
+    },
   });
   if (!video) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
@@ -127,6 +132,11 @@ async function deleteHandler(req: NextRequest) {
   await deleteStorageObject(video.storagePath);
   if (video.thumbnailPath) {
     await deleteStorageObject(video.thumbnailPath).catch(() => {});
+  }
+  // An uploaded published cover is a third object under this video. Best
+  // effort like the thumbnail — a stray cover is wasted bytes, not a leak.
+  if (video.coverImagePath) {
+    await deleteStorageObject(video.coverImagePath).catch(() => {});
   }
   await prisma.video.delete({ where: { id } });
 

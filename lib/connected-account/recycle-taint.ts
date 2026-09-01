@@ -7,7 +7,7 @@
  * account to FREE when it connects a social account first fingerprinted by a
  * DIFFERENT, non-paying user — so a throwaway account can never re-obtain a
  * trial on recycled socials. POST /api/user/enable-creator now places
- * qualifying rows on the PERMANENT MAX plan — strictly stronger than the free
+ * qualifying rows on the PERMANENT MAX plan — strictly stronger than the 7-day
  * trial the rail exists to deny — so the placement must be denied to exactly
  * the rows the rail has acted (or would act) against.
  *

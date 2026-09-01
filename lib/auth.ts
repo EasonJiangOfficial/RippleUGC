@@ -2,7 +2,6 @@ import { NextAuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import GoogleProvider from "next-auth/providers/google";
 import { prisma } from "@/lib/prisma";
-import { TRIAL_DURATION_MS } from "@/lib/stripe";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { verifyCredentials, type VerifiedUser } from "@/lib/auth/credentials";
@@ -257,10 +256,7 @@ export const authOptions: NextAuthOptions = {
             image: (profile as { picture?: string }).picture ?? null,
             emailVerified: true,
             plan: "MAX",
-            // Marker only — the trial ends on posted videos, not on this date
-            // (owner ruling 2026-08-15). Uses the SAME constant registration
-            // does rather than a second hardcoded 7.
-            trialEndsAt: new Date(Date.now() + TRIAL_DURATION_MS),
+            trialEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
           },
         });
 
