@@ -204,9 +204,9 @@ describe("POST /api/stripe/checkout", () => {
       id: "u1",
       email: "catalyst@example.com",
       name: "Catalyst Member",
-      // A step UP, deliberately: a live subscriber stepping DOWN a tier is
-      // refused in place by `moneyDownRefusal` long before the update call, so
-      // a downgrade would never exercise the `cancel_at` line at all.
+      // A step UP. (A step DOWN reaches the same update call since
+      // 2026-08-31 — plan-transitions.test.ts pins `cancel_at: null` on that
+      // path too, so neither direction can lose this line.)
       plan: "PRO",
       stripeCustomerId: "cus_1",
       stripeSubscriptionId: "sub_1",
@@ -467,7 +467,24 @@ describe("POST /api/stripe/checkout", () => {
     expect(body.url).toBe("https://checkout.stripe.test/s");
   });
 
-  it("returns 409 and does NOT touch Stripe when a MAX user tries to downgrade to PRO via checkout", async () => {
+  /**
+   * ═══ OWNER RULING, 2026-08-31 — A TIER STEP DOWN IS ALLOWED IN PLACE ══════
+   *
+   * This test used to assert the OPPOSITE: MAX → PRO on a live subscription
+   * 409'd with `moneyDownRefusal` and never reached Stripe. That refusal broke
+   * merge day. Every still-subscribed user is routed to /pricing/decide and
+   * asked to pick Lite, Pro or Max, and 24 Creator Catalyst members hold live
+   * MAX subscriptions — so the product 409'd the cheapest option it had just
+   * told them to choose.
+   *
+   * The guard was protecting against an in-place swap that "bills the wrong
+   * price or strips entitlement already paid for". That is a COMMITMENT
+   * shrink, and it still refuses (see plan-transitions.test.ts). A tier step
+   * down at the same interval prorates instead: Stripe credits the unused part
+   * of the old price. Owner on that credit: *"yeah that's fine"* — it is a
+   * customer credit balance, never a refund, and no refund path exists.
+   */
+  it("lets a live MAX subscriber step DOWN to PRO in place, prorated (owner ruling 2026-08-31)", async () => {
     mockUserFindUnique.mockResolvedValue({
       id: "u1",
       email: "max@example.com",
@@ -475,6 +492,58 @@ describe("POST /api/stripe/checkout", () => {
       plan: "MAX",
       stripeCustomerId: "cus_max",
       stripeSubscriptionId: "sub_max",
+      stripePriceId: "price_max_month",
+      stripePriceInterval: "month",
+    });
+    mockSubscriptionRetrieve.mockResolvedValue({
+      id: "sub_max",
+      status: "active",
+      items: { data: [{ id: "si_1", price: { id: "price_max_month" } }] },
+    });
+    mockSubscriptionUpdate.mockResolvedValue({
+      id: "sub_max",
+      cancel_at: null,
+      items: { data: [{ id: "si_1", price: { id: "price_pro_month" } }] },
+    });
+
+    const res = await POST(req({ tier: "PRO", interval: "monthly" }));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(mockSubscriptionUpdate).toHaveBeenCalledWith(
+      "sub_max",
+      expect.objectContaining({
+        items: [{ id: "si_1", price: "price_pro_month" }],
+        proration_behavior: "create_prorations",
+        // ⚠️ BOTH pending-cancellation fixes survive the step down. They are
+        // independent Stripe fields and one does not clear the other.
+        cancel_at_period_end: false,
+        cancel_at: null,
+      }),
+      expect.anything(),
+    );
+    // ⛔ In place, never a second subscription — that is the path that prorates.
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+    expect(mockUserUpdate).toHaveBeenCalledWith({
+      where: { id: "u1" },
+      data: expect.objectContaining({
+        plan: "PRO",
+        stripePriceId: "price_pro_month",
+      }),
+    });
+    expect(body.url).toBe("http://localhost:3000/dashboard?upgraded=true");
+  });
+
+  it("still 409s a COMMITMENT shrink and does NOT touch Stripe (the half of the guard that stays)", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "max@example.com",
+      name: "Max User",
+      plan: "MAX",
+      stripeCustomerId: "cus_max",
+      stripeSubscriptionId: "sub_max",
+      stripePriceId: "price_max_year",
+      stripePriceInterval: "year",
     });
 
     const res = await POST(req({ tier: "PRO", interval: "monthly" }));

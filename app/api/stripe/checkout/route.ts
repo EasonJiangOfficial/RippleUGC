@@ -112,9 +112,10 @@ export async function POST(req: NextRequest) {
 
   // ⛔ TOMBSTONE. A hard-coded MAX → PRO refusal ran here and returned bare
   // prose with no `nextHref`, so the client had nothing to turn into a button —
-  // and it shadowed `moneyDownRefusal()` below, which is the general rule
-  // (any tier step DOWN, or a yearly → monthly commitment shrink, on a live
-  // subscription) and carries the route. Do not reinstate a per-pair guard.
+  // and it shadowed `moneyDownRefusal()` below, which is the general rule and
+  // carries the route. Do not reinstate a per-pair guard. (That rule is now a
+  // COMMITMENT shrink only — a tier step down on a live subscription is
+  // allowed in place. See the block below for the owner ruling.)
 
   // Price first — same-tier monthly↔yearly used to 409 as "Already subscribed"
   // because the old guard keyed only on `user.plan === tier`.
@@ -142,24 +143,41 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Already subscribed" }, { status: 409 });
   }
 
-  const SELF_SERVE_TIER_RANK: Record<"LITE" | "PRO" | "MAX", number> = {
-    LITE: 1,
-    PRO: 2,
-    MAX: 3,
-  };
-  const currentRank =
-    user.plan === "LITE" || user.plan === "PRO" || user.plan === "MAX"
-      ? SELF_SERVE_TIER_RANK[user.plan]
-      : 0;
-  const targetRank = SELF_SERVE_TIER_RANK[parsed.data.tier];
-  const steppingDownTier = currentRank > targetRank;
-  // Interval shrink is money DOWN even when the tier goes UP. /pricing lets a
-  // yearly PRO subscriber toggle monthly and click Max; gating only on
-  // `currentRank === targetRank` used to swap that in place and eat the year.
+  // ═══ MONEY DOWN, NARROWED TO THE COMMITMENT — OWNER RULING 2026-08-31 ═══
+  //
+  // This guard used to refuse EVERY step down on a live subscription: a lower
+  // TIER or a shorter INTERVAL. The tier half was wrong, and it was wrong on
+  // the one day it mattered most. On merge day still-subscribed users are
+  // routed to /pricing/decide and told to pick Lite, Pro or Max; the 24
+  // Creator Catalyst members with live MAX subscriptions
+  // (scripts/creator-catalyst-winddown.mts) reach the same screen at their
+  // 2026-09-15 cutoff. A MAX subscriber choosing Lite IS a tier step down, so
+  // the product 409'd the cheapest option it had just told them to choose.
+  //
+  // ⚠️ WHAT THE GUARD WAS PROTECTING, so it is not lost by accident. Its
+  // rationale (header of app/api/stripe/__tests__/plan-transitions.test.ts,
+  // and commit 15a3d026b before it) was that an in-place item swap downward
+  // "either bills the wrong price or strips entitlement the customer has
+  // already paid for". That is TRUE of a COMMITMENT SHRINK: swapping a YEARLY
+  // item to monthly mid-year throws away months already paid for, and the
+  // Stripe portal is the only screen that shows the new price and the
+  // effective date and takes a confirmation first. It is NOT true of a tier
+  // step down at the SAME interval — `create_prorations` on the EXISTING
+  // subscription credits the unused part of the old price instead.
+  //
+  // ⛔ THAT CREDIT IS A CREDIT, NOT A REFUND. Stripe does not refund a
+  // negative proration; it lands as a customer credit balance that eats the
+  // next invoices. Owner, 2026-08-31, asked about exactly that: *"On the
+  // downgrade credit thing, yeah that's fine"*. Do not build a refund path.
+  //
+  // So the rule is now: a live subscriber may move to a lower TIER in place,
+  // but never onto a SHORTER interval. The second `moneyDownRefusal()` below
+  // enforces the same interval rule against LIVE Stripe rather than the DB
+  // columns, and both keep refusing.
   const shorteningCommitment =
     isYearlyCommitment(user) && parsed.data.interval === "monthly";
 
-  if (hasLiveSubscription && (steppingDownTier || shorteningCommitment)) {
+  if (hasLiveSubscription && shorteningCommitment) {
     return moneyDownRefusal();
   }
 

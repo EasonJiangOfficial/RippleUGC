@@ -21,13 +21,25 @@
  *   · MONEY UP  (higher tier, or monthly→yearly) — in-place `subscriptions.
  *     update` with `create_prorations`. They pay the difference now, Stripe
  *     prorates, and they land back on /dashboard entitled immediately.
- *   · MONEY DOWN (lower tier, or yearly→monthly) — NOT checkout's job. An
- *     in-place item swap on a downgrade either bills the wrong price or strips
- *     entitlement the customer has already paid for, depending on the proration
- *     mode; both are worse than the cancel we are trying to prevent. It is
- *     refused with `nextHref: "/billing"` so the refusal carries a real button,
- *     and /billing hands it to the Stripe portal, which shows the price and the
- *     effective date and takes the confirmation.
+ *   · TIER STEP DOWN at the SAME interval — ALSO in place, since 2026-08-31.
+ *     It used to be refused with the interval shrink below, under the same
+ *     "bills the wrong price / strips paid-for entitlement" reasoning. That
+ *     reasoning does not hold here: `create_prorations` on the EXISTING
+ *     subscription credits the unused part of the old price. And the refusal
+ *     broke merge day — every still-subscribed user is routed to
+ *     /pricing/decide to pick Lite, Pro or Max, and the 24 Creator Catalyst
+ *     members on live MAX subscriptions reach it at their 2026-09-15 cutoff,
+ *     so the product 409'd the cheapest plan it had just told them to choose.
+ *     ⚠️ Stripe does NOT refund a negative proration — it becomes a customer
+ *     credit balance against future invoices. Owner ruling, 2026-08-31:
+ *     *"On the downgrade credit thing, yeah that's fine"*. No refund path.
+ *   · MONEY DOWN ON THE COMMITMENT (yearly→monthly) — STILL not checkout's
+ *     job, and this half of the guard is unchanged. An in-place swap here
+ *     drops the customer onto the monthly price while they have already paid
+ *     for the rest of the year. It is refused with `nextHref: "/billing"` so
+ *     the refusal carries a real button, and /billing hands it to the Stripe
+ *     portal, which shows the price and the effective date and takes the
+ *     confirmation.
  *   · NOWHERE (same tier, same price) — still 409, and ONLY here.
  *
  * Every Stripe call is a fake. Nothing in this file may reach the network.
@@ -309,13 +321,79 @@ describe("same-tier interval change (P2 — was structurally unreachable)", () =
   });
 });
 
-describe("downgrade refusals carry a route (P2)", () => {
-  for (const [from, fromPrice, to] of [
-    ["PRO", "price_pro_month", "LITE"],
-    ["MAX", "price_max_month", "PRO"],
-    ["MAX", "price_max_year", "LITE"],
+describe("a live subscriber may step DOWN a tier in place (owner ruling, 2026-08-31)", () => {
+  // The merge-day case, and the reason the tier half of the guard was
+  // narrowed: /pricing/decide offers Lite, Pro and Max to people who already
+  // hold a live subscription, and 24 of them are on MAX.
+  for (const [from, fromPrice, to, toPrice, interval] of [
+    ["PRO", "price_pro_month", "LITE", "price_lite_month", "monthly"],
+    ["MAX", "price_max_month", "PRO", "price_pro_month", "monthly"],
+    ["MAX", "price_max_month", "LITE", "price_lite_month", "monthly"],
+    ["MAX", "price_max_year", "LITE", "price_lite_year", "yearly"],
   ] as const) {
-    it(`${from} → ${to} refuses with a reachable nextHref, not bare prose`, async () => {
+    it(`${from} → ${to} (${interval}) swaps the price in place, prorated, with no second subscription`, async () => {
+      subscriber(from, fromPrice);
+      mockSubscriptionUpdate.mockResolvedValue({
+        id: "sub_1",
+        cancel_at: null,
+        items: { data: [{ id: "si_1", price: { id: toPrice } }] },
+      });
+
+      const res = await POST(req({ tier: to, interval }));
+      const body = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(mockSubscriptionUpdate).toHaveBeenCalledWith(
+        "sub_1",
+        expect.objectContaining({
+          items: [{ id: "si_1", price: toPrice }],
+          // The credit for the unused part of the old price comes from THIS.
+          proration_behavior: "create_prorations",
+          // ⚠️ Both fixes from earlier tonight survive the step down. Neither
+          // clears the other, and the Catalyst wind-down sets `cancel_at`.
+          cancel_at_period_end: false,
+          cancel_at: null,
+        }),
+        expect.anything(),
+      );
+      // ⛔ Never a second subscription — the in-place update is the ONLY path
+      // that prorates. A fresh Checkout would double-bill the overlap.
+      expect(mockCheckoutCreate).not.toHaveBeenCalled();
+      expect(mockUserUpdate).toHaveBeenCalledWith({
+        where: { id: "u1" },
+        data: expect.objectContaining({ plan: to, stripePriceId: toPrice }),
+      });
+      expect(body.url).toBe("http://localhost:3000/dashboard?upgraded=true");
+    });
+  }
+
+  it("a step UP still works — narrowing the guard did not disturb the upgrade path", async () => {
+    subscriber("LITE", "price_lite_month");
+    mockSubscriptionUpdate.mockResolvedValue({
+      id: "sub_1",
+      cancel_at: null,
+      items: { data: [{ id: "si_1", price: { id: "price_max_month" } }] },
+    });
+
+    const res = await POST(req({ tier: "MAX", interval: "monthly" }));
+
+    expect(res.status).toBe(200);
+    expect(mockSubscriptionUpdate).toHaveBeenCalled();
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+  });
+});
+
+describe("what the guard STILL refuses: a shorter commitment", () => {
+  // Unchanged behaviour, kept pinned. A yearly subscriber cannot shorten to
+  // monthly through checkout no matter which tier they aim at — that is the
+  // case where an in-place swap really does strip paid-for entitlement.
+  for (const [from, fromPrice, to] of [
+    ["PRO", "price_pro_year", "LITE"],
+    ["MAX", "price_max_year", "LITE"],
+    ["MAX", "price_max_year", "PRO"],
+    ["PRO", "price_pro_year", "MAX"],
+  ] as const) {
+    it(`${from} yearly → ${to} monthly refuses with a reachable nextHref, not bare prose`, async () => {
       subscriber(from, fromPrice);
 
       const res = await POST(req({ tier: to, interval: "monthly" }));
@@ -364,9 +442,9 @@ describe("downgrade refusals carry a route (P2)", () => {
 });
 
 describe("the refusal body is consumable by planRefusalAction", () => {
-  it("a downgrade refusal yields the 'Manage billing' action", async () => {
+  it("a commitment-shrink refusal yields the 'Manage billing' action", async () => {
     const { planRefusalAction } = await import("@/lib/plan/refusal-action");
-    subscriber("MAX", "price_max_month");
+    subscriber("MAX", "price_max_year");
 
     const res = await POST(req({ tier: "PRO", interval: "monthly" }));
     const action = planRefusalAction(await res.json());
