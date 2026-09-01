@@ -152,9 +152,18 @@ describe("ProfileEditor", () => {
     expect((screen.getByPlaceholderText("Tell brands what you make and who you make it for.") as HTMLTextAreaElement).maxLength).toBe(1000);
     expect(screen.getByText("Niches")).toBeTruthy();
     expect(screen.getByText("Public contact email")).toBeTruthy();
+    // ⚠️ SUPERSEDED 2026-08-31. This asserted the field's hint text, which the
+    // owner removed along with every other subtext on this page: four separate
+    // screenshots, each captioned "remove the subtext". Eight section/toggle
+    // descriptions and three field hints went with it.
+    //
+    // Flipped to a GUARD rather than deleted. The label above already proves
+    // the field renders, so simply dropping this line would have left the page
+    // free to grow its explanatory copy back one hint at a time - which is how
+    // it got here.
     expect(
-      screen.getByText("Add a public contact email to show Connect with me. Not your login email."),
-    ).toBeTruthy();
+      screen.queryByText(/Add a public contact email to show Connect with me/),
+    ).toBeNull();
     expect((screen.getByPlaceholderText("you@brandmail.com") as HTMLInputElement).value).toBe(
       "jane@public.example",
     );
