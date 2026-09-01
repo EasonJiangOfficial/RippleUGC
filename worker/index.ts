@@ -469,6 +469,19 @@ function safeWithCronLock(
     });
 }
 
+/** Bytes as a short human string for a heartbeat `message` line. */
+function formatFreedBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = bytes / 1024;
+  let i = 0;
+  while (value >= 1024 && i < units.length - 1) {
+    value /= 1024;
+    i++;
+  }
+  return `${value.toFixed(value >= 10 || i === 0 ? 0 : 1)} ${units[i]}`;
+}
+
 /** Helper to record a service heartbeat after a cron/job run. */
 async function heartbeat(
   service: ServiceName,
@@ -3535,6 +3548,12 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
 if (roles.has("housekeeping")) cron.schedule("0 * * * *", () => {
   // 30 min TTL — up to 200 S3 DeleteObject round trips per tick.
   void safeWithCronLock("clip-retention-sweep", 30 * 60 * 1000, async () => {
+    // Stamped into the heartbeat hash at the END of the tick (both halves), so
+    // the admin panel can answer "what did the sweep actually delete?" — the
+    // whole point of the feature — instead of only "did the cron fire". A tick
+    // that threw writes an `error` heartbeat, so a sweep that has silently
+    // stopped freeing bytes cannot look identical to one that found nothing.
+    const sweepStart = Date.now();
     try {
       const { runClipRetentionSweep, runEditAssetRetentionSweep } = await import("@/worker/clip-retention-sweep");
       const r = await runClipRetentionSweep();
@@ -3550,8 +3569,24 @@ if (roles.has("housekeeping")) cron.schedule("0 * * * *", () => {
       console.log(
         `[cron] clip-retention-sweep assets: ${a.requestsScanned} requests, ${a.scanned} scanned, ${a.deleted} deleted, ${a.kept} kept, ${a.failed} failed, ${a.bytes} bytes`,
       );
+      const deleted = r.deleted + a.deleted;
+      const freed = r.bytes + a.bytes;
+      const failed = r.failed + a.failed;
+      await heartbeat(
+        "clip-retention-sweep",
+        failed > 0 ? "error" : "ok",
+        `Deleted ${deleted} object${deleted === 1 ? "" : "s"}, freed ${formatFreedBytes(freed)}` +
+          ` (scanned ${r.scanned + a.scanned}, kept ${r.kept + a.kept}, failed ${failed})`,
+        Date.now() - sweepStart,
+      );
     } catch (err) {
       console.error("[cron] Clip retention sweep error:", err);
+      await heartbeat(
+        "clip-retention-sweep",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - sweepStart,
+      );
     }
   });
 });

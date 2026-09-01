@@ -244,4 +244,7 @@ export const HEARTBEAT_OWNER: Record<ServiceName, WorkerRole> = {
   "escrow-deposit-release": "housekeeping",
   "escrow-disburse": "housekeeping",
   "escrow-wise-reconcile": "housekeeping",
+  // Hourly S3 retention sweep — registered under `roles.has("housekeeping")`
+  // in worker/index.ts (the `cron.schedule("0 * * * *")` clip-retention block).
+  "clip-retention-sweep": "housekeeping",
 };

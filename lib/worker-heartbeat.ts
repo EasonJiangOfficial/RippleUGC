@@ -41,7 +41,8 @@ export type ServiceName =
   | "escrow-reconcile"
   | "escrow-deposit-release"
   | "escrow-disburse"
-  | "escrow-wise-reconcile";
+  | "escrow-wise-reconcile"
+  | "clip-retention-sweep";
 
 export interface ServiceHeartbeat {
   service: ServiceName;
@@ -159,6 +160,13 @@ export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   "escrow-disburse": 20 * 60 * 1000,
   // Escrow Wise ambiguous-payout reconcile (U4, registered by U7) — every 30 min.
   "escrow-wise-reconcile": 90 * 60 * 1000,
+  // Raw-clip + edit-asset S3 retention sweep — hourly, minute 0, behind
+  // safeWithCronLock("clip-retention-sweep") across replicas. 3h = the hourly
+  // cadence plus two missed ticks, matching refresh-orchestrator's margin so a
+  // Railway redeploy straddling the top of the hour is not a false CRITICAL.
+  // This one is DESTRUCTIVE, so a stale heartbeat is the only signal that
+  // bytes have stopped being reclaimed — do not widen it further.
+  "clip-retention-sweep": 3 * 60 * 60 * 1000,
 };
 
 /**
@@ -269,4 +277,92 @@ export async function readAllHeartbeats(): Promise<AllHeartbeats> {
   }
 
   return { services, workerStartedAt };
+}
+
+// ─── "Is the worker alive?" ─────────────────────────────────────────────────
+//
+// `workerStartedAt` is written ONCE, at boot (`writeWorkerStarted`). It proves
+// the process started; it proves nothing about whether it is still running.
+// A boot stamp from three days ago on a crashed worker looks identical to one
+// on a healthy worker, which is exactly the trap this helper exists to avoid.
+//
+// The honest liveness signal is the MOST RECENT heartbeat from ANY service,
+// because every worker role writes one on a short cadence:
+//   · publish      — `posting-bot` idle stamp, at most every 10 min from the
+//                    60 s scheduled-overdue-recovery tick (IDLE_HEARTBEAT_INTERVAL_MS)
+//   · housekeeping — `escrow-disburse` (5 min), `health-alert-digest` (10 min),
+//                    `sapient-poll-sweep` (10 min)
+//   · enrich       — `refresh-orchestrator` stamps EVERY hourly tick, skips included
+//
+// WHAT IT PROVES: some worker replica executed a scheduled tick recently.
+// WHAT IT DOES NOT PROVE: that EVERY replica/role is up. A dead `enrich`
+// service is invisible here while `housekeeping` keeps stamping — that is what
+// the per-service `stale` flags and the staleness alerting are for.
+
+/** A heartbeat newer than this means a worker tick ran recently. */
+export const WORKER_LIVE_WINDOW_MS = 15 * 60 * 1000;
+/** Older than this and no role's short-cadence cron is firing at all. */
+export const WORKER_QUIET_WINDOW_MS = 60 * 60 * 1000;
+
+export type WorkerLivenessState =
+  /** Never reported at all — not the same fact as "reported long ago". */
+  | "never"
+  | "alive"
+  | "quiet"
+  | "down";
+
+export interface WorkerLiveness {
+  state: WorkerLivenessState;
+  /** ISO timestamp of the newest heartbeat across every service, or null. */
+  lastSeenAt: string | null;
+  /** Which service wrote that newest heartbeat. */
+  lastSeenService: string | null;
+  /** Age of `lastSeenAt` in ms, or null when nothing has ever been written. */
+  ageMs: number | null;
+  /** Boot stamp. Informational only — see the note above. */
+  startedAt: string | null;
+}
+
+/**
+ * PURE — no IO, no `Date.now()`; the caller supplies `now` so this is testable.
+ */
+export function summarizeWorkerLiveness(
+  all: AllHeartbeats,
+  now: number,
+): WorkerLiveness {
+  let lastSeenAt: string | null = null;
+  let lastSeenService: string | null = null;
+  let newest = -Infinity;
+
+  for (const [name, hb] of Object.entries(all.services)) {
+    const t = new Date(hb.lastRunAt).getTime();
+    if (!Number.isFinite(t) || t <= newest) continue;
+    newest = t;
+    lastSeenAt = hb.lastRunAt;
+    lastSeenService = name;
+  }
+
+  if (lastSeenAt === null) {
+    return {
+      state: "never",
+      lastSeenAt: null,
+      lastSeenService: null,
+      ageMs: null,
+      startedAt: all.workerStartedAt,
+    };
+  }
+
+  const ageMs = now - newest;
+  return {
+    state:
+      ageMs <= WORKER_LIVE_WINDOW_MS
+        ? "alive"
+        : ageMs <= WORKER_QUIET_WINDOW_MS
+          ? "quiet"
+          : "down",
+    lastSeenAt,
+    lastSeenService,
+    ageMs,
+    startedAt: all.workerStartedAt,
+  };
 }
