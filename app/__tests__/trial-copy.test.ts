@@ -254,16 +254,23 @@ describe("trialClosestBound — the bar shows whichever comes first", () => {
  * Stripe SDK out of the client bundle) makes re-inlining a tempting "fix".
  */
 describe("the stamp and the gate are ONE constant (kept from main, rewritten)", () => {
-  it("lib/stripe.ts re-exports the gate's TRIAL_DURATION_MS instead of redefining it", () => {
+  it("lib/stripe.ts RE-EXPORTS TRIAL_DURATION_MS instead of redefining it", () => {
+    // ⚠️ THE OWNING MODULE IS NOT ASSERTED BY PATH, ON PURPOSE. It has already
+    // moved twice — lib/stripe.ts -> lib/trial-gate.ts (to keep the Stripe SDK
+    // out of the client bundle) -> lib/trial-duration.ts (a leaf, to break an
+    // import cycle). Pinning today's path would fail the next legitimate move
+    // while catching nothing. The PROPERTY that matters is that `lib/stripe.ts`
+    // forwards the constant rather than declaring a second copy of the number.
     const src = read("lib/stripe.ts");
-    expect(src).toMatch(
-      /export\s*\{\s*TRIAL_DURATION_MS\s*\}\s*from\s*"@\/lib\/trial-gate"/,
-    );
+    expect(src).toMatch(/export\s*\{\s*TRIAL_DURATION_MS\s*\}\s*from\s*"@\//);
     // No second definition anywhere in the module.
     expect(src).not.toMatch(/const\s+TRIAL_DURATION_MS\s*=/);
   });
 
   it("the value Stripe stamps IS the value the gate enforces", async () => {
+    // Whatever module owns it, these three must be the same number: what
+    // registration stamps, what `isTrialOver` compares against, and what the
+    // copy renders.
     const gate = await import("@/lib/trial-gate");
     const stripeMod = await import("@/lib/stripe");
     expect(stripeMod.TRIAL_DURATION_MS).toBe(gate.TRIAL_DURATION_MS);
