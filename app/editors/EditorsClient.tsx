@@ -48,6 +48,8 @@ import {
   EDIT_REQUEST_CLAIM_WINDOW_HOURS,
   EDIT_REQUEST_DELIVERY_WINDOW_HOURS,
 } from "@/lib/editor/windows";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
+import { LanguagePopover } from "@/components/i18n/LanguagePopover";
 
 /* Facts the guard test pins to the source constants (see header). */
 const PAY_PER_EDIT_CREDITS = "3.50";
@@ -203,73 +205,123 @@ function SectionHead({ idx, title, note }: { idx: string; title: string; note?: 
 /** Primary CTA. On a display surface the Klein fill is only 1.71:1 against
     the panel, so the lifted border is what gives it a shape (spec, Empty
     states). Hover darkens the fill toward the panel; press drops 1px. */
-function ApplyCta({ label = "Apply to edit" }: { label?: string }) {
+function ApplyCta() {
+  const t = useEditorT("landing");
   return (
     <Link
       href="/become-editor"
       className="inline-flex h-11 items-center border border-[var(--loud-border)] bg-[var(--accent-fill)] px-6 text-control text-[var(--accent-fill-label)] transition-colors duration-state ease-state hover:bg-[color-mix(in_srgb,var(--accent-fill)_82%,var(--loud))] active:translate-y-px"
     >
-      {label}
+      {t("editors.cta.apply")}
     </Link>
   );
 }
 
-const SPECS: Array<[string, string]> = [
-  ["Pay per delivered edit", PAY_PER_EDIT_CREDITS + " CR"],
-  ["One credit", CREDIT_VALUE_USD + " USD"],
-  ["Active claims, max", String(MAX_ACTIVE_CLAIMS)],
-  ["Delivery window", EDIT_REQUEST_DELIVERY_WINDOW_HOURS + "H FROM CLAIM"],
-];
-
-const STEPS: Array<{ idx: string; title: string; body: string }> = [
-  {
-    idx: "01",
-    title: "Apply once",
-    body: "Sign up to Ripple and apply from a single page. A person reviews every application, so approval is manual, not instant.",
-  },
-  {
-    idx: "02",
-    title: "Claim from the queue",
-    body: `Creators submit footage that needs an editor and the jobs land in a shared queue. Take what fits, up to ${MAX_ACTIVE_CLAIMS} at a time.`,
-  },
-  {
-    idx: "03",
-    title: `Deliver inside ${EDIT_REQUEST_DELIVERY_WINDOW_HOURS} hours`,
-    body: "The clock starts when you claim, not when the job is posted. The deadline is written onto the job the moment you take it.",
-  },
-  {
-    idx: "04",
-    title: "Watch the balance move",
-    body: `Every delivered edit adds ${PAY_PER_EDIT_CREDITS} credits to your editor balance, and a credit is a dollar.`,
-  },
-];
-
-const RULES: Array<{ figure: string; title: string; body: string }> = [
-  {
-    figure: String(MAX_ACTIVE_CLAIMS),
-    title: "Active claims at once",
-    body: "Deliver one to take another. The cap keeps every claimed job a job that actually ships.",
-  },
-  {
-    figure: EDIT_REQUEST_CLAIM_WINDOW_HOURS + "H",
-    title: "Claim window",
-    body: "A job nobody takes is cancelled and refunded to the creator. The queue never silts up with dead work.",
-  },
-  {
-    figure: EDIT_REQUEST_DELIVERY_WINDOW_HOURS + "H",
-    title: "Delivery deadline",
-    body: "Measured from your claim. Miss it and the job is released back to the queue, so claim what you can finish.",
-  },
-  {
-    figure: "1:1",
-    title: "Credits to dollars",
-    body: "One credit is one US dollar. The rate on the job is the rate on your balance, with nothing to decode.",
-  },
-];
-
 /* ── The page ─────────────────────────────────────────────────────────── */
 
 export function EditorsClient() {
+  const t = useEditorT("landing");
+
+  /* ── SPECS / STEPS / RULES ────────────────────────────────────────────
+     These three were module-level `const` arrays of English prose until
+     2026-09-01, and that is exactly the shape the translation guard cannot
+     see: `__tests__/design/editor-surface-is-translated.test.ts` reads JSX
+     text, copy attributes and `toast.*` arguments, never a string literal
+     inside an array initialiser. A guard-green sweep would have left a third
+     of this page in English.
+
+     A module constant cannot call a hook, so they are built HERE instead, out
+     of catalogue keys. Twelve rows, rebuilt per render: no `useMemo`, because
+     memoising twelve `t()` lookups costs more code than it saves.
+
+     ⚠️ EVERY FIGURE IS A `{token}`, NEVER GLUED ONTO A TRANSLATED STRING.
+     `translate()` wraps a substituted value in FSI…PDI, which is the only
+     thing keeping `72` on the correct side of an Urdu sentence. The bare
+     mono readouts (`3.50 CR`, `24H`, `1:1`) are digits and unit codes, not
+     copy, and stay as they are. */
+  /* ⚠️ `ltr` MARKS A MONO READOUT, AND IT IS NOT DECORATION. `3.50 CR` is a
+     figure and its unit code: ONE left-to-right run that means nothing in the
+     other order. In an Urdu paragraph the digits and the `CR` are two separate
+     LTR runs with a neutral space between them, so bidi rule L1 orders them
+     right to left and the plate reads `CR 3.50` and `USD $1.00`. Seen
+     rendered, not reasoned about. `dir="ltr"` on the cell is the fix: it makes
+     that one cell its own LTR context, which is what the value actually is.
+     ⛔ The delivery window is NOT one of these. It is a translated sentence
+     ("کلیم سے {hours}H") and must read in the page's own direction. */
+  const specs: Array<{ label: string; value: string; ltr: boolean }> = [
+    {
+      label: t("editors.specs.pay"),
+      value: PAY_PER_EDIT_CREDITS + " CR",
+      ltr: true,
+    },
+    {
+      label: t("editors.specs.credit"),
+      value: CREDIT_VALUE_USD + " USD",
+      ltr: true,
+    },
+    {
+      label: t("editors.specs.claims"),
+      value: String(MAX_ACTIVE_CLAIMS),
+      ltr: true,
+    },
+    {
+      label: t("editors.specs.delivery"),
+      // "24H", not 24: the unit code must sit INSIDE the bidi isolate.
+      value: t("editors.specs.deliveryValue", {
+        hours: EDIT_REQUEST_DELIVERY_WINDOW_HOURS + "H",
+      }),
+      ltr: false,
+    },
+  ];
+
+  const steps = [
+    {
+      idx: "01",
+      title: t("editors.steps.apply.title"),
+      body: t("editors.steps.apply.body"),
+    },
+    {
+      idx: "02",
+      title: t("editors.steps.claim.title"),
+      body: t("editors.steps.claim.body", { max: MAX_ACTIVE_CLAIMS }),
+    },
+    {
+      idx: "03",
+      title: t("editors.steps.deliver.title", {
+        hours: EDIT_REQUEST_DELIVERY_WINDOW_HOURS,
+      }),
+      body: t("editors.steps.deliver.body"),
+    },
+    {
+      idx: "04",
+      title: t("editors.steps.balance.title"),
+      body: t("editors.steps.balance.body", { credits: PAY_PER_EDIT_CREDITS }),
+    },
+  ];
+
+  const rules = [
+    {
+      figure: String(MAX_ACTIVE_CLAIMS),
+      title: t("editors.rules.claims.title"),
+      body: t("editors.rules.claims.body"),
+    },
+    {
+      figure: EDIT_REQUEST_CLAIM_WINDOW_HOURS + "H",
+      title: t("editors.rules.claimWindow.title"),
+      body: t("editors.rules.claimWindow.body"),
+    },
+    {
+      figure: EDIT_REQUEST_DELIVERY_WINDOW_HOURS + "H",
+      title: t("editors.rules.delivery.title"),
+      body: t("editors.rules.delivery.body"),
+    },
+    {
+      figure: "1:1",
+      title: t("editors.rules.parity.title"),
+      body: t("editors.rules.parity.body"),
+    },
+  ];
+
   return (
     <div className="min-h-screen bg-[var(--background)] text-themed">
       {/* ── Nav — this route is shell-less; it carries its own minimal bar.
@@ -285,10 +337,15 @@ export function EditorsClient() {
              masthead band (components/auth/AuthShell.tsx:29). */}
       <header className="surface-display">
         <nav className="mx-auto flex h-14 w-full max-w-[1200px] items-center justify-between px-5 sm:px-8">
-          <Link href="/" aria-label="Ripple home" className="flex items-center">
+          <Link
+            href="/"
+            aria-label={t("editors.nav.home")}
+            className="flex items-center"
+          >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/logo-white.webp"
+              // i18n-exempt: a brand name, identical in all five languages.
               alt="Ripple"
               className="h-6 w-auto sm:h-7"
               width={1353}
@@ -299,24 +356,43 @@ export function EditorsClient() {
               besides the lockup, so it may NOT be hidden on mobile — it used
               to carry `hidden sm:inline`, which left a phone with just
               Sign in / Apply and no route out of the editor funnel. */}
-          <div className="flex items-center gap-4 sm:gap-5">
+          <div className="flex items-center gap-2 sm:gap-3">
+            {/* ── THE LANGUAGE SELECTOR ─────────────────────────────────────
+                This page recruits editors in Pakistan, India, the Philippines
+                and Indonesia, and it is the door to /become-editor. Both read
+                the SAME `ripple.editor.locale` key (app/editors/page.tsx says
+                why the provider is `persist={false}`), so the language picked
+                HERE is the language the application form opens in.
+
+                ⚠️ `triggerClassName` IS NOT COSMETIC. This nav sits on the
+                display surface (`--loud`, a near-black instrument panel that
+                does not change with the theme), and the popover's default
+                trigger is painted in the ordinary themed tokens, which are
+                near-black on near-black here. The loud palette is what makes
+                it visible, and it matches the sibling links exactly. */}
+            <LanguagePopover
+              side="bottom"
+              align="end"
+              testId="editors-language-popover-trigger"
+              triggerClassName="text-[var(--loud-muted)] hover:border-[var(--loud-border)] hover:bg-transparent hover:text-[var(--loud-text)] data-[state=open]:bg-transparent data-[state=open]:text-[var(--loud-text)]"
+            />
             <Link
               href="/"
               className="text-control text-[var(--loud-muted)] transition-colors duration-state ease-state hover:text-[var(--loud-text)]"
             >
-              For creators
+              {t("editors.nav.forCreators")}
             </Link>
             <Link
               href="/login"
               className="text-control text-[var(--loud-muted)] transition-colors duration-state ease-state hover:text-[var(--loud-text)]"
             >
-              Sign in
+              {t("editors.nav.signIn")}
             </Link>
             <Link
               href="/become-editor"
               className="inline-flex h-8 items-center border border-[var(--loud-border)] bg-[var(--accent-fill)] px-4 text-control text-[var(--accent-fill-label)] transition-colors duration-state ease-state hover:bg-[color-mix(in_srgb,var(--accent-fill)_82%,var(--loud))] active:translate-y-px"
             >
-              Apply
+              {t("editors.nav.apply")}
             </Link>
           </div>
         </nav>
@@ -328,16 +404,16 @@ export function EditorsClient() {
           <div className="mx-auto w-full max-w-[1200px] px-5 pb-40 pt-12 sm:px-8 sm:pt-16 lg:pb-44">
             <Reveal>
               <p className="inline-block shield px-2 py-1 font-mono text-micro uppercase text-[var(--loud-muted)]">
-                Ripple editor marketplace
+                {t("editors.hero.eyebrow")}
               </p>
             </Reveal>
             <Reveal delay={0.08}>
               {/* The break is controlled so the display line never snaps
                   mid-phrase; on mobile the clamp floor wraps it naturally. */}
               <h1 className="mt-6 text-display-1 text-[var(--loud-text)]">
-                Claim the job.
+                {t("editors.hero.titleLine1")}
                 <br className="hidden sm:block" />{" "}
-                Cut it. Get paid.
+                {t("editors.hero.titleLine2")}
               </h1>
             </Reveal>
 
@@ -345,10 +421,7 @@ export function EditorsClient() {
               <div>
                 <Reveal delay={0.16}>
                   <p className="inline-block max-w-[46ch] shield p-3 text-body text-[var(--loud-muted)]">
-                    Ripple&apos;s creators submit short-form footage that needs
-                    an editor. You take the jobs you want from a live queue,
-                    deliver inside the window, and earn credits that withdraw as
-                    dollars.
+                    {t("editors.hero.body")}
                   </p>
                 </Reveal>
                 <Reveal delay={0.24}>
@@ -358,7 +431,7 @@ export function EditorsClient() {
                       href="#ledger"
                       className="inline-flex h-11 items-center border border-[var(--loud-border)] shield px-6 text-control text-[var(--loud-text)] transition-colors duration-state ease-state hover:border-[var(--loud-link)] active:translate-y-px"
                     >
-                      See the numbers
+                      {t("editors.hero.seeNumbers")}
                     </a>
                   </div>
                 </Reveal>
@@ -370,17 +443,22 @@ export function EditorsClient() {
                 <dl className="shield border border-[var(--loud-hairline)]">
                   <div className="border-b border-[var(--loud-hairline)] px-4 py-2.5">
                     <span className="font-mono text-micro uppercase text-[var(--loud-muted)]">
-                      The job, on paper
+                      {t("editors.specs.heading")}
                     </span>
                   </div>
-                  {SPECS.map(([label, value]) => (
+                  {specs.map((spec) => (
                     <div
-                      key={label}
+                      key={spec.label}
                       className="flex items-baseline justify-between gap-6 border-b border-[var(--loud-hairline)] px-4 py-3 last:border-b-0"
                     >
-                      <dt className="text-body-sm text-[var(--loud-muted)]">{label}</dt>
-                      <dd className="nums font-mono text-body text-[var(--loud-text)]">
-                        {value}
+                      <dt className="text-body-sm text-[var(--loud-muted)]">
+                        {spec.label}
+                      </dt>
+                      <dd
+                        dir={spec.ltr ? "ltr" : undefined}
+                        className="nums font-mono text-body text-[var(--loud-text)]"
+                      >
+                        {spec.value}
                       </dd>
                     </div>
                   ))}
@@ -400,10 +478,10 @@ export function EditorsClient() {
               draw
               style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}
             />
-            <span className="absolute bottom-3 left-5 shield px-2 py-1 font-mono text-micro uppercase text-[var(--loud-muted)] sm:left-8">
-              Edit queue / live trace
+            <span className="absolute bottom-3 start-5 shield px-2 py-1 font-mono text-micro uppercase text-[var(--loud-muted)] sm:start-8">
+              {t("editors.trace.label")}
             </span>
-            <span className="absolute bottom-3 right-5 shield px-2 py-1 font-mono text-micro uppercase text-[var(--loud-muted)] sm:right-8">
+            <span className="absolute bottom-3 end-5 shield px-2 py-1 font-mono text-micro uppercase text-[var(--loud-muted)] sm:end-8">
               T+{EDIT_REQUEST_DELIVERY_WINDOW_HOURS}H
             </span>
           </div>
@@ -414,12 +492,12 @@ export function EditorsClient() {
         {/* ── 01 · The loop ─────────────────────────────────────────── */}
         <section id="how" className="mx-auto w-full max-w-[1200px] px-5 py-20 sm:px-8 sm:py-28">
           <SectionHead
-            idx="01 / The loop"
-            title="Four steps, no meetings"
-            note="No briefs to chase and no clients to invoice. The queue is the whole relationship."
+            idx={t("editors.loop.idx")}
+            title={t("editors.loop.title")}
+            note={t("editors.loop.note")}
           />
           <div className="mt-12">
-            {STEPS.map((step, i) => (
+            {steps.map((step, i) => (
               <Reveal key={step.idx} delay={i * 0.06}>
                 <div className="grid grid-cols-1 gap-3 border-t border-[var(--hairline)] py-6 last:border-b sm:grid-cols-[80px_1fr_2fr] sm:gap-8 sm:py-8">
                   <span className="nums font-mono text-mono-data text-themed-dim">
@@ -437,9 +515,9 @@ export function EditorsClient() {
         <section id="ledger" className="border-t border-[var(--hairline)]">
           <div className="mx-auto grid w-full max-w-[1200px] grid-cols-1 gap-12 px-5 py-20 sm:px-8 sm:py-28 lg:grid-cols-[2fr_3fr] lg:gap-16">
             <SectionHead
-              idx="02 / The money"
-              title="One edit, itemised"
-              note="The whole price list is four lines, and every figure is the number the system actually enforces."
+              idx={t("editors.money.idx")}
+              title={t("editors.money.title")}
+              note={t("editors.money.note")}
             />
             <Reveal delay={0.1} className="self-center">
               {/* The frame: 1px load-bearing border + a second hairline at a
@@ -450,44 +528,71 @@ export function EditorsClient() {
               >
                 <div className="border-b border-[var(--hairline)] px-5 py-3">
                   <span className="font-mono text-micro uppercase text-themed-muted">
-                    Rate card / per edit
+                    {t("editors.rate.heading")}
                   </span>
                 </div>
                 <dl className="nums font-mono">
+                  {/* ⚠️ `earn` IS A FLAG, NOT A STRING COMPARISON. This
+                      branch used to read `label === "You earn"` to pick the
+                      Klein highlight. The moment the label became a TRANSLATED
+                      value that comparison stopped matching, in silence, and
+                      the one line the whole rate card exists to emphasise
+                      rendered as an ordinary row in four of five languages. */}
                   {(
                     [
-                      ["Creator pays", CREATOR_PAYS_CREDITS + " CR"],
-                      ["You earn", PAY_PER_EDIT_CREDITS + " CR"],
-                      ["Ripple keeps", RIPPLE_KEEPS_CREDITS + " CR"],
+                      {
+                        key: "editors.rate.creatorPays",
+                        value: CREATOR_PAYS_CREDITS + " CR",
+                        earn: false,
+                      },
+                      {
+                        key: "editors.rate.youEarn",
+                        value: PAY_PER_EDIT_CREDITS + " CR",
+                        earn: true,
+                      },
+                      {
+                        key: "editors.rate.rippleKeeps",
+                        value: RIPPLE_KEEPS_CREDITS + " CR",
+                        earn: false,
+                      },
                     ] as const
-                  ).map(([label, value]) => (
+                  ).map((row) => (
                     <div
-                      key={label}
+                      key={row.key}
                       className="flex items-baseline justify-between gap-6 border-b border-[var(--hairline)] px-5 py-3.5"
                     >
-                      <dt className="text-body-sm text-themed-muted">{label}</dt>
-                      <dd className={
-                        label === "You earn"
-                          ? "text-heading-3 text-[var(--link)]"
-                          : "text-body text-themed"
-                      }>
-                        {value}
+                      <dt className="text-body-sm text-themed-muted">
+                        {t(row.key)}
+                      </dt>
+                      {/* dir="ltr": see the `ltr` note on `specs` above. */}
+                      <dd
+                        dir="ltr"
+                        className={
+                          row.earn
+                            ? "text-heading-3 text-[var(--link)]"
+                            : "text-body text-themed"
+                        }
+                      >
+                        {row.value}
                       </dd>
                     </div>
                   ))}
                   <div className="flex items-baseline justify-between gap-6 px-5 py-3.5">
-                    <dt className="text-body-sm text-themed-muted">1 credit</dt>
-                    <dd className="text-body text-themed">{CREDIT_VALUE_USD} USD</dd>
+                    <dt className="text-body-sm text-themed-muted">
+                      {t("editors.rate.oneCredit")}
+                    </dt>
+                    <dd dir="ltr" className="text-body text-themed">
+                      {t("editors.rate.creditValue", {
+                        value: CREDIT_VALUE_USD,
+                      })}
+                    </dd>
                   </div>
                 </dl>
               </div>
               <p className="mt-6 max-w-[58ch] text-body-sm text-themed-muted">
-                Credits accrue to your editor balance as you deliver. When you
-                want cash, you request a withdrawal. Requesting does not send
-                money. Ripple pays your PayPal by hand, so it is not instant.
-                No auto-pay, no SLA. The minimum is {WITHDRAWAL_MINIMUM_CREDITS}{" "}
-                credits. A tax form (W-9 in the US, W-8BEN elsewhere) must be
-                on file first.
+                {t("editors.rate.withdrawal", {
+                  minimum: WITHDRAWAL_MINIMUM_CREDITS,
+                })}
               </p>
             </Reveal>
           </div>
@@ -497,15 +602,18 @@ export function EditorsClient() {
         <section id="rules" className="border-t border-[var(--hairline)]">
           <div className="mx-auto w-full max-w-[1200px] px-5 py-20 sm:px-8 sm:py-28">
             <SectionHead
-              idx="03 / The discipline"
-              title="The queue keeps time"
-              note="Hard limits are what make the work real: every job in the queue is funded, deadlined, and refundable."
+              idx={t("editors.discipline.idx")}
+              title={t("editors.discipline.title")}
+              note={t("editors.discipline.note")}
             />
             <div className="mt-12 grid grid-cols-1 sm:grid-cols-2">
-              {RULES.map((rule, i) => (
+              {rules.map((rule, i) => (
                 <Reveal key={rule.title} delay={i * 0.06}>
-                  <div className="flex h-full gap-6 border-t border-[var(--hairline)] py-7 sm:pr-10">
-                    <span className="nums w-20 shrink-0 font-mono text-heading-1 text-[var(--link)]">
+                  <div className="flex h-full gap-6 border-t border-[var(--hairline)] py-7 sm:pe-10">
+                    <span
+                      dir="ltr"
+                      className="nums w-20 shrink-0 text-start font-mono text-heading-1 text-[var(--link)]"
+                    >
                       {rule.figure}
                     </span>
                     <div>
@@ -536,19 +644,19 @@ export function EditorsClient() {
           <div className="relative mx-auto flex w-full max-w-[1200px] flex-col items-start gap-8 px-5 py-24 sm:px-8 sm:py-32">
             <Reveal>
               <h2 className="text-display-2 text-[var(--loud-text)]">
-                The queue is open.
+                {t("editors.closing.title")}
               </h2>
             </Reveal>
             <Reveal delay={0.1}>
               <div className="flex flex-wrap items-center gap-5">
                 <ApplyCta />
                 <span className="shield px-2 py-1 text-body-sm text-[var(--loud-muted)]">
-                  Already approved?{" "}
+                  {t("editors.closing.alreadyApproved")}{" "}
                   <Link
                     href="/login"
                     className="text-[var(--loud-link)] underline underline-offset-4"
                   >
-                    Sign in
+                    {t("editors.nav.signIn")}
                   </Link>
                 </span>
               </div>
@@ -560,17 +668,17 @@ export function EditorsClient() {
       <footer className="border-t border-[var(--hairline)]">
         <div className="mx-auto flex w-full max-w-[1200px] flex-wrap items-center justify-between gap-4 px-5 py-8 sm:px-8">
           <span className="font-mono text-micro uppercase text-themed-dim">
-            Ripple / editors
+            {t("editors.footer.wordmark")}
           </span>
           <div className="flex items-center gap-6">
             <Link href="/" className="text-control text-themed-muted transition-colors duration-state ease-state hover:text-themed">
-              For creators
+              {t("editors.nav.forCreators")}
             </Link>
             <Link href="/privacy" className="text-control text-themed-muted transition-colors duration-state ease-state hover:text-themed">
-              Privacy
+              {t("editors.footer.privacy")}
             </Link>
             <Link href="/terms" className="text-control text-themed-muted transition-colors duration-state ease-state hover:text-themed">
-              Terms
+              {t("editors.footer.terms")}
             </Link>
           </div>
         </div>

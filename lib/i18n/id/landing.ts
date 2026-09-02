@@ -638,4 +638,73 @@ export const landing = {
   "trial.limitSentence": "Trial kamu berakhir setelah {days} hari.",
   "trial.shortLabel": "Trial gratis {days} hari",
   "trial.includesSentence": "Akses penuh Max, tanpa kartu.",
+
+  // ─── /editors (halaman rekrutmen editor) ────────────────────────────────
+  "editors.nav.home": "Beranda Ripple",
+  "editors.nav.forCreators": "Untuk kreator",
+  "editors.nav.signIn": "Masuk",
+  "editors.nav.apply": "Daftar",
+  "editors.cta.apply": "Daftar jadi editor",
+  "editors.hero.eyebrow": "Marketplace editor Ripple",
+  "editors.hero.titleLine1": "Ambil pekerjaannya.",
+  "editors.hero.titleLine2": "Edit. Dapat bayaran.",
+  "editors.hero.body":
+    "Para kreator Ripple mengirim footage short form yang butuh editor. Kamu memilih pekerjaan dari antrean langsung, mengirim hasilnya sebelum tenggat, dan mendapat kredit yang bisa dicairkan jadi dolar.",
+  "editors.hero.seeNumbers": "Lihat angkanya",
+  "editors.specs.heading": "Pekerjaannya, di atas kertas",
+  "editors.specs.pay": "Bayaran per edit terkirim",
+  "editors.specs.credit": "Satu kredit",
+  "editors.specs.claims": "Klaim aktif, maksimal",
+  "editors.specs.delivery": "Tenggat pengiriman",
+  "editors.specs.deliveryValue": "{hours} DARI KLAIM",
+  "editors.trace.label": "Antrean edit / jejak langsung",
+  "editors.loop.idx": "01 / Alurnya",
+  "editors.loop.title": "Empat langkah, tanpa rapat",
+  "editors.loop.note":
+    "Tidak perlu mengejar brief dan tidak perlu menagih klien. Antrean itulah seluruh hubungannya.",
+  "editors.steps.apply.title": "Daftar sekali saja",
+  "editors.steps.apply.body":
+    "Daftar ke Ripple dan ajukan lamaran dari satu halaman. Setiap lamaran ditinjau orang, jadi persetujuannya manual, bukan instan.",
+  "editors.steps.claim.title": "Ambil dari antrean",
+  "editors.steps.claim.body":
+    "Kreator mengirim footage yang butuh editor dan pekerjaannya masuk ke antrean bersama. Ambil yang cocok untukmu, hingga {max} sekaligus.",
+  "editors.steps.deliver.title": "Kirim dalam {hours} jam",
+  "editors.steps.deliver.body":
+    "Waktu mulai berjalan saat kamu mengambil pekerjaan, bukan saat pekerjaan itu diposting. Tenggatnya langsung tercatat begitu kamu mengambilnya.",
+  "editors.steps.balance.title": "Lihat saldonya bertambah",
+  "editors.steps.balance.body":
+    "Setiap edit yang terkirim menambah {credits} kredit ke saldo editormu, dan satu kredit sama dengan satu dolar.",
+  "editors.money.idx": "02 / Uangnya",
+  "editors.money.title": "Satu edit, dirinci",
+  "editors.money.note":
+    "Seluruh daftar harganya hanya empat baris, dan setiap angkanya adalah angka yang benar benar dijalankan sistem.",
+  "editors.rate.heading": "Kartu tarif / per edit",
+  "editors.rate.creatorPays": "Kreator membayar",
+  "editors.rate.youEarn": "Kamu dapat",
+  "editors.rate.rippleKeeps": "Ripple mengambil",
+  "editors.rate.oneCredit": "1 kredit",
+  "editors.rate.creditValue": "{value} USD",
+  "editors.rate.withdrawal":
+    "Kredit terkumpul di saldo editormu setiap kali kamu mengirim hasil. Saat butuh uang tunai, kamu mengajukan penarikan. Mengajukan bukan berarti uangnya langsung dikirim. Ripple membayar PayPal kamu secara manual, jadi tidak instan. Tidak ada pembayaran otomatis, tidak ada SLA. Minimalnya {minimum} kredit. Formulir pajak (W-9 di AS, W-8BEN di luar AS) harus sudah terkirim lebih dulu.",
+  "editors.discipline.idx": "03 / Aturannya",
+  "editors.discipline.title": "Antrean yang menjaga waktu",
+  "editors.discipline.note":
+    "Batas yang tegas itulah yang membuat pekerjaannya nyata: setiap pekerjaan di antrean sudah dibayar di muka, punya tenggat, dan bisa dikembalikan.",
+  "editors.rules.claims.title": "Klaim aktif sekaligus",
+  "editors.rules.claims.body":
+    "Kirim satu dulu untuk mengambil yang berikutnya. Batas ini menjaga agar setiap pekerjaan yang diambil benar benar selesai.",
+  "editors.rules.claimWindow.title": "Tenggat klaim",
+  "editors.rules.claimWindow.body":
+    "Pekerjaan yang tidak diambil siapa pun akan dibatalkan dan dananya dikembalikan ke kreator. Antrean tidak pernah tersumbat pekerjaan mati.",
+  "editors.rules.delivery.title": "Tenggat pengiriman",
+  "editors.rules.delivery.body":
+    "Dihitung sejak kamu mengambilnya. Kalau lewat, pekerjaannya dilepas kembali ke antrean, jadi ambil yang sanggup kamu selesaikan.",
+  "editors.rules.parity.title": "Kredit ke dolar",
+  "editors.rules.parity.body":
+    "Satu kredit sama dengan satu dolar AS. Tarif di pekerjaan itu sama dengan tarif di saldomu, tidak ada yang perlu ditebak.",
+  "editors.closing.title": "Antreannya terbuka.",
+  "editors.closing.alreadyApproved": "Sudah disetujui?",
+  "editors.footer.wordmark": "Ripple / editor",
+  "editors.footer.privacy": "Privasi",
+  "editors.footer.terms": "Ketentuan",
 } satisfies Namespace;

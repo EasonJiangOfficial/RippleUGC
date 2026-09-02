@@ -5,6 +5,9 @@ import { join } from "path";
 // same way the page itself imports lib/editor/windows.ts.
 import { formatCredits } from "@/lib/credits/cash-value";
 import { priceCredits } from "@/lib/credits/rates";
+// The page's copy lives in the catalogue now, so the copy assertions below
+// read it from there. Pure data, no React and no Prisma.
+import { en } from "@/lib/i18n/en";
 
 /**
  * /editors — EVERY FIGURE ON THE PITCH PAGE IS THE CODE'S FIGURE.
@@ -119,25 +122,38 @@ describe("/editors landing — advertised withdrawal rail matches what editors c
   });
 
   it("the pitch page's withdrawal copy matches in-app earnings, not auto-pay", () => {
-    // Scoped to the visible marketing paragraph, not the file-header comment
-    // block, which legitimately discusses lib/editor/payout.ts's admin-only
-    // WISE rail as an implementation note rather than a promise to editors.
-    const paragraph = pageSource.match(
-      /want cash, you request a withdrawal\.[^`]*?on file first\./,
-    );
-    expect(paragraph).not.toBeNull();
-    expect(paragraph![0]).toMatch(/PayPal/);
-    expect(paragraph![0]).not.toMatch(/Wise/);
+    /**
+     * ⚠️ THE PARAGRAPH MOVED TO THE CATALOGUE, 2026-09-01 — SAME ASSERTIONS.
+     * `/editors` is translated now (`lib/i18n/en/landing/editors.ts` plus hi,
+     * tl, ur and id), so the sentence no longer exists as a string literal in
+     * `EditorsClient.tsx` and a `pageSource` regex can no longer see it. It is
+     * read from the ENGLISH catalogue instead, which is the same copy the page
+     * renders and the source every translation is checked against.
+     *
+     * Nothing here was relaxed: every promise this test refused before, it
+     * still refuses. The one change of SHAPE is the minimum, which used to be
+     * pinned as the literal JSX `{WITHDRAWAL_MINIMUM_CREDITS}{" "}`. It is now
+     * an interpolation token, and BOTH halves are checked — the catalogue must
+     * carry `{minimum}` (never a hard-coded number a constant change would
+     * silently orphan), and the page must be the thing that fills it from
+     * `WITHDRAWAL_MINIMUM_CREDITS`.
+     */
+    const paragraph = en.landing["editors.rate.withdrawal"];
+    expect(paragraph).toMatch(/want cash, you request a withdrawal\./);
+    expect(paragraph).toMatch(/on file first\./);
+    expect(paragraph).toMatch(/PayPal/);
+    expect(paragraph).not.toMatch(/Wise/);
     // In-app (EditorEarningsView): requesting does not send money; paid by
     // hand; not instant. Recruiting must not promise auto-pay or an SLA.
-    expect(paragraph![0]).toMatch(/does not send\s+money/);
-    expect(paragraph![0]).toMatch(/by hand/);
-    expect(paragraph![0]).toMatch(/not instant/);
-    expect(paragraph![0]).toMatch(/No auto-pay, no SLA/);
-    expect(paragraph![0]).not.toMatch(/payouts go out/);
-    expect(paragraph![0]).toContain(
-      `{WITHDRAWAL_MINIMUM_CREDITS}{" "}`,
-    );
+    expect(paragraph).toMatch(/does not send\s+money/);
+    expect(paragraph).toMatch(/by hand/);
+    expect(paragraph).toMatch(/not instant/);
+    expect(paragraph).toMatch(/No auto-pay, no SLA/);
+    expect(paragraph).not.toMatch(/payouts go out/);
+    // The floor is a TOKEN in the copy and the CONSTANT at the call site.
+    expect(paragraph).toContain("{minimum} credits");
+    expect(paragraph).not.toMatch(/\d+ credits/);
+    expect(pageSource).toContain("minimum: WITHDRAWAL_MINIMUM_CREDITS,");
   });
 
   it("the accrual kill flag stays off — recruiting copy must not enable payouts", () => {

@@ -668,4 +668,73 @@ export const landing = {
   "trial.limitSentence": "Matatapos ang trial mo pagkatapos ng {days} araw.",
   "trial.shortLabel": "{days}-araw na libreng trial",
   "trial.includesSentence": "Buong Max access, walang kailangang card.",
+
+  // ─── /editors (pahina ng pag hire ng editor) ────────────────────────────
+  "editors.nav.home": "Home ng Ripple",
+  "editors.nav.forCreators": "Para sa mga creator",
+  "editors.nav.signIn": "Mag sign in",
+  "editors.nav.apply": "Mag apply",
+  "editors.cta.apply": "Mag apply bilang editor",
+  "editors.hero.eyebrow": "Marketplace ng mga editor ng Ripple",
+  "editors.hero.titleLine1": "Kunin ang trabaho.",
+  "editors.hero.titleLine2": "I edit mo. Bayad ka.",
+  "editors.hero.body":
+    "Nagpapasa ang mga creator ng Ripple ng short form na footage na kailangan ng editor. Ikaw ang pumipili ng trabaho mula sa live na pila, naghahatid ka bago matapos ang window, at kumikita ka ng credits na nawi withdraw bilang dolyar.",
+  "editors.hero.seeNumbers": "Tingnan ang mga numero",
+  "editors.specs.heading": "Ang trabaho, nakasulat",
+  "editors.specs.pay": "Bayad kada naihatid na edit",
+  "editors.specs.credit": "Isang credit",
+  "editors.specs.claims": "Aktibong claim, pinakamarami",
+  "editors.specs.delivery": "Window ng paghahatid",
+  "editors.specs.deliveryValue": "{hours} MULA SA CLAIM",
+  "editors.trace.label": "Pila ng edit / live na trace",
+  "editors.loop.idx": "01 / Ang siklo",
+  "editors.loop.title": "Apat na hakbang, walang meeting",
+  "editors.loop.note":
+    "Walang brief na hahabulin at walang kliyenteng sisingilin. Ang pila na ang buong relasyon.",
+  "editors.steps.apply.title": "Mag apply nang isang beses",
+  "editors.steps.apply.body":
+    "Mag sign up sa Ripple at mag apply sa iisang pahina. May taong nagrerepaso sa bawat aplikasyon, kaya manual ang approval, hindi instant.",
+  "editors.steps.claim.title": "Kumuha mula sa pila",
+  "editors.steps.claim.body":
+    "Nagpapasa ang mga creator ng footage na kailangan ng editor at napupunta ang mga trabaho sa isang shared na pila. Kunin ang bagay sa iyo, hanggang {max} nang sabay sabay.",
+  "editors.steps.deliver.title": "Ihatid sa loob ng {hours} oras",
+  "editors.steps.deliver.body":
+    "Nagsisimula ang orasan kapag kinuha mo ang trabaho, hindi kapag na post ito. Nakasulat na ang deadline sa trabaho sa sandaling kunin mo ito.",
+  "editors.steps.balance.title": "Panoorin ang paggalaw ng balanse",
+  "editors.steps.balance.body":
+    "Bawat naihatid na edit ay nagdaragdag ng {credits} credits sa balanse mo bilang editor, at ang isang credit ay isang dolyar.",
+  "editors.money.idx": "02 / Ang pera",
+  "editors.money.title": "Isang edit, hati hati",
+  "editors.money.note":
+    "Apat na linya lang ang buong price list, at bawat pigura ay ang numerong talagang ipinatutupad ng sistema.",
+  "editors.rate.heading": "Rate card / kada edit",
+  "editors.rate.creatorPays": "Binabayaran ng creator",
+  "editors.rate.youEarn": "Kinikita mo",
+  "editors.rate.rippleKeeps": "Napupunta sa Ripple",
+  "editors.rate.oneCredit": "1 credit",
+  "editors.rate.creditValue": "{value} USD",
+  "editors.rate.withdrawal":
+    "Naiipon ang credits sa balanse mo bilang editor habang naghahatid ka. Kapag gusto mo ng cash, humihiling ka ng withdrawal. Ang paghiling ay hindi nagpapadala ng pera. Manu mano binabayaran ng Ripple ang PayPal mo, kaya hindi ito instant. Walang auto pay, walang SLA. Ang minimum ay {minimum} credits. Kailangan munang naka file ang tax form (W-9 sa US, W-8BEN sa labas nito).",
+  "editors.discipline.idx": "03 / Ang disiplina",
+  "editors.discipline.title": "Ang pila ang nagbabantay ng oras",
+  "editors.discipline.note":
+    "Ang mahigpit na limitasyon ang gumagawang totoo sa trabaho: bawat trabaho sa pila ay pondado, may deadline, at pwedeng i refund.",
+  "editors.rules.claims.title": "Aktibong claim nang sabay",
+  "editors.rules.claims.body":
+    "Maghatid ng isa para makakuha ng isa pa. Sinisigurado ng limitasyon na bawat kinuhang trabaho ay talagang natatapos.",
+  "editors.rules.claimWindow.title": "Window ng claim",
+  "editors.rules.claimWindow.body":
+    "Ang trabahong walang kumukuha ay kinakansela at isinasauli ang bayad sa creator. Hindi nababarahan ang pila ng patay na trabaho.",
+  "editors.rules.delivery.title": "Deadline ng paghahatid",
+  "editors.rules.delivery.body":
+    "Sinusukat mula sa pagkuha mo. Kapag lumagpas ka, babalik ang trabaho sa pila, kaya kunin lang ang kaya mong tapusin.",
+  "editors.rules.parity.title": "Credits patungong dolyar",
+  "editors.rules.parity.body":
+    "Ang isang credit ay isang US dolyar. Ang rate sa trabaho ay ang rate sa balanse mo, walang kailangang unawain pa.",
+  "editors.closing.title": "Bukas ang pila.",
+  "editors.closing.alreadyApproved": "Aprubado ka na?",
+  "editors.footer.wordmark": "Ripple / mga editor",
+  "editors.footer.privacy": "Privacy",
+  "editors.footer.terms": "Mga tuntunin",
 } satisfies Namespace;

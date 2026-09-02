@@ -160,6 +160,25 @@ const SURFACE_ROOTS = [
   "components/landing",
   "components/pricing",
   "components/i18n",
+  /**
+   * ═══ THE EDITORS' PITCH PAGE, 2026-09-01 ════════════════════════════════
+   *
+   * Owner: *"for the translation on editors page it should carry over to the
+   * become editor route and form"*. `/become-editor` and its form were already
+   * translated and already on this list; `/editors`, the public front door that
+   * leads to them, had no i18n at all, so there was nothing to carry FROM.
+   *
+   * ⚠️ THIS GUARD ALONE DOES NOT COVER THIS FILE, AND SAYING SO IS THE POINT.
+   * `EditorsClient.tsx` keeps its copy in three module-level data arrays
+   * (`SPECS`, `STEPS`, `RULES`). This guard reads JSX text, copy attributes and
+   * `toast.*` arguments — it cannot see a string literal inside an array
+   * initialiser, so it would have gone green with a third of the page still in
+   * English. That is the same miss the `components/workspace/dashboard` note
+   * above describes, arriving by a different door. The arrays were extracted by
+   * hand and deliberately; if this page grows another one, it needs the same
+   * treatment and this guard will NOT tell you.
+   */
+  "app/editors",
 ];
 
 /**

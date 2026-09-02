@@ -614,4 +614,73 @@ export const landing = {
   "trial.limitSentence": "آپ کا ٹرائل {days} دن بعد ختم ہوتا ہے۔",
   "trial.shortLabel": "{days} دن کا مفت ٹرائل",
   "trial.includesSentence": "پوری Max رسائی، کارڈ کی ضرورت نہیں۔",
+
+  // ─── /editors (ایڈیٹر بھرتی کا صفحہ) ─────────────────────────────────────
+  "editors.nav.home": "Ripple ہوم",
+  "editors.nav.forCreators": "کری ایٹرز کے لیے",
+  "editors.nav.signIn": "سائن اِن",
+  "editors.nav.apply": "اپلائی کریں",
+  "editors.cta.apply": "ایڈیٹنگ کے لیے اپلائی کریں",
+  "editors.hero.eyebrow": "Ripple ایڈیٹر مارکیٹ پلیس",
+  "editors.hero.titleLine1": "جاب کلیم کریں۔",
+  "editors.hero.titleLine2": "ایڈٹ کریں۔ پیسے لیں۔",
+  "editors.hero.body":
+    "Ripple کے کری ایٹرز ایسی شارٹ فارم فوٹیج بھیجتے ہیں جسے ایڈیٹر کی ضرورت ہوتی ہے۔ آپ لائیو قطار سے اپنی پسند کی جابز لیتے ہیں، مقررہ وقت کے اندر ڈیلیور کرتے ہیں، اور ایسے کریڈٹ کماتے ہیں جو ڈالر بن کر نکلتے ہیں۔",
+  "editors.hero.seeNumbers": "اعداد و شمار دیکھیں",
+  "editors.specs.heading": "جاب، کاغذ پر",
+  "editors.specs.pay": "ہر ڈیلیور شدہ ایڈٹ کی ادائیگی",
+  "editors.specs.credit": "ایک کریڈٹ",
+  "editors.specs.claims": "زیادہ سے زیادہ ایکٹو کلیمز",
+  "editors.specs.delivery": "ڈیلیوری ونڈو",
+  "editors.specs.deliveryValue": "کلیم سے {hours}",
+  "editors.trace.label": "ایڈٹ قطار / لائیو ٹریس",
+  "editors.loop.idx": "01 / سلسلہ",
+  "editors.loop.title": "چار مراحل، کوئی میٹنگ نہیں",
+  "editors.loop.note":
+    "نہ بریف کے پیچھے بھاگنا، نہ کلائنٹ کو انوائس بھیجنا۔ قطار ہی سارا تعلق ہے۔",
+  "editors.steps.apply.title": "ایک بار اپلائی کریں",
+  "editors.steps.apply.body":
+    "Ripple پر سائن اپ کریں اور ایک ہی صفحے سے اپلائی کریں۔ ہر درخواست کو ایک انسان دیکھتا ہے، اس لیے منظوری دستی ہے، فوری نہیں۔",
+  "editors.steps.claim.title": "قطار سے جاب لیں",
+  "editors.steps.claim.body":
+    "کری ایٹرز ایسی فوٹیج بھیجتے ہیں جسے ایڈیٹر چاہیے اور وہ جابز ایک مشترکہ قطار میں آتی ہیں۔ جو آپ کو موزوں لگے وہ لیں، ایک وقت میں {max} تک۔",
+  "editors.steps.deliver.title": "{hours} گھنٹوں کے اندر ڈیلیور کریں",
+  "editors.steps.deliver.body":
+    "گھڑی اُس وقت شروع ہوتی ہے جب آپ جاب لیتے ہیں، اُس وقت نہیں جب وہ پوسٹ ہوئی تھی۔ جس لمحے آپ جاب لیتے ہیں، ڈیڈلائن اُسی پر لکھ دی جاتی ہے۔",
+  "editors.steps.balance.title": "بیلنس بڑھتا دیکھیں",
+  "editors.steps.balance.body":
+    "ہر ڈیلیور شدہ ایڈٹ آپ کے ایڈیٹر بیلنس میں {credits} کریڈٹ شامل کرتا ہے، اور ایک کریڈٹ ایک ڈالر ہے۔",
+  "editors.money.idx": "02 / پیسہ",
+  "editors.money.title": "ایک ایڈٹ، مکمل تفصیل",
+  "editors.money.note":
+    "پوری قیمت کی فہرست چار سطروں کی ہے، اور ہر عدد وہی ہے جو سسٹم واقعی نافذ کرتا ہے۔",
+  "editors.rate.heading": "ریٹ کارڈ / فی ایڈٹ",
+  "editors.rate.creatorPays": "کری ایٹر ادا کرتا ہے",
+  "editors.rate.youEarn": "آپ کماتے ہیں",
+  "editors.rate.rippleKeeps": "Ripple رکھتا ہے",
+  "editors.rate.oneCredit": "1 کریڈٹ",
+  "editors.rate.creditValue": "{value} USD",
+  "editors.rate.withdrawal":
+    "جیسے جیسے آپ ڈیلیور کرتے ہیں، کریڈٹ آپ کے ایڈیٹر بیلنس میں جمع ہوتے جاتے ہیں۔ جب آپ کو نقد چاہیے تو آپ وِد ڈرال کی درخواست کرتے ہیں۔ درخواست کرنے سے پیسہ نہیں بھیجا جاتا۔ Ripple آپ کے PayPal پر ہاتھ سے ادائیگی کرتا ہے، اس لیے یہ فوری نہیں ہوتا۔ نہ آٹو پے، نہ کوئی SLA۔ کم از کم {minimum} کریڈٹ چاہییں۔ پہلے ٹیکس فارم (US میں W-9، باقی جگہوں پر W-8BEN) فائل پر ہونا ضروری ہے۔",
+  "editors.discipline.idx": "03 / نظم",
+  "editors.discipline.title": "قطار وقت کا حساب رکھتی ہے",
+  "editors.discipline.note":
+    "سخت حدیں ہی کام کو حقیقی بناتی ہیں: قطار کی ہر جاب فنڈ شدہ، ڈیڈلائن والی اور قابلِ واپسی ہے۔",
+  "editors.rules.claims.title": "ایک وقت میں ایکٹو کلیمز",
+  "editors.rules.claims.body":
+    "ایک ڈیلیور کریں، تب دوسرا لیں۔ یہ حد ہر لی گئی جاب کو ایسی جاب رکھتی ہے جو واقعی مکمل ہوتی ہے۔",
+  "editors.rules.claimWindow.title": "کلیم ونڈو",
+  "editors.rules.claimWindow.body":
+    "جو جاب کوئی نہیں لیتا وہ منسوخ ہو کر کری ایٹر کو واپس کر دی جاتی ہے۔ قطار میں کبھی مردہ کام جمع نہیں ہوتا۔",
+  "editors.rules.delivery.title": "ڈیلیوری ڈیڈلائن",
+  "editors.rules.delivery.body":
+    "یہ آپ کے کلیم سے شمار ہوتی ہے۔ چوک گئے تو جاب واپس قطار میں چلی جاتی ہے، اس لیے اتنا ہی لیں جتنا مکمل کر سکیں۔",
+  "editors.rules.parity.title": "کریڈٹ سے ڈالر",
+  "editors.rules.parity.body":
+    "ایک کریڈٹ ایک US ڈالر ہے۔ جاب پر جو ریٹ ہے وہی آپ کے بیلنس پر ہے، کچھ سمجھنے کی ضرورت نہیں۔",
+  "editors.closing.title": "قطار کھلی ہے۔",
+  "editors.closing.alreadyApproved": "پہلے سے منظور شدہ ہیں؟",
+  "editors.footer.wordmark": "Ripple / ایڈیٹرز",
+  "editors.footer.privacy": "پرائیویسی",
+  "editors.footer.terms": "شرائط",
 } satisfies Namespace;

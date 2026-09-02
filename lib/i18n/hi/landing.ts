@@ -658,4 +658,73 @@ export const landing = {
   "trial.limitSentence": "आपका ट्रायल {days} दिन बाद ख़त्म होता है.",
   "trial.shortLabel": "{days} दिन का फ़्री ट्रायल",
   "trial.includesSentence": "पूरा Max एक्सेस, कार्ड की ज़रूरत नहीं.",
+
+  // ─── /editors (एडिटर भर्ती पेज) ─────────────────────────────────────────
+  "editors.nav.home": "Ripple होम",
+  "editors.nav.forCreators": "क्रिएटर्स के लिए",
+  "editors.nav.signIn": "साइन इन",
+  "editors.nav.apply": "अप्लाई करें",
+  "editors.cta.apply": "एडिट करने के लिए अप्लाई करें",
+  "editors.hero.eyebrow": "Ripple एडिटर मार्केटप्लेस",
+  "editors.hero.titleLine1": "जॉब क्लेम करें.",
+  "editors.hero.titleLine2": "एडिट करें. पैसे पाएँ.",
+  "editors.hero.body":
+    "Ripple के क्रिएटर ऐसी शॉर्ट फ़ॉर्म फ़ुटेज भेजते हैं जिसे एडिटर की ज़रूरत होती है. आप लाइव क्यू से अपनी पसंद की जॉब लेते हैं, विंडो के अंदर डिलीवर करते हैं, और ऐसे क्रेडिट कमाते हैं जो डॉलर बनकर निकलते हैं.",
+  "editors.hero.seeNumbers": "नंबर देखें",
+  "editors.specs.heading": "जॉब, काग़ज़ पर",
+  "editors.specs.pay": "हर डिलीवर हुए एडिट का पेमेंट",
+  "editors.specs.credit": "एक क्रेडिट",
+  "editors.specs.claims": "एक्टिव क्लेम, ज़्यादा से ज़्यादा",
+  "editors.specs.delivery": "डिलीवरी विंडो",
+  "editors.specs.deliveryValue": "क्लेम से {hours}",
+  "editors.trace.label": "एडिट क्यू / लाइव ट्रेस",
+  "editors.loop.idx": "01 / लूप",
+  "editors.loop.title": "चार स्टेप, कोई मीटिंग नहीं",
+  "editors.loop.note":
+    "न ब्रीफ़ के पीछे भागना, न क्लाइंट को इनवॉइस भेजना. क्यू ही पूरा रिश्ता है.",
+  "editors.steps.apply.title": "एक बार अप्लाई करें",
+  "editors.steps.apply.body":
+    "Ripple पर साइन अप करें और एक ही पेज से अप्लाई करें. हर एप्लिकेशन को एक इंसान देखता है, इसलिए अप्रूवल मैनुअल है, तुरंत नहीं.",
+  "editors.steps.claim.title": "क्यू से जॉब क्लेम करें",
+  "editors.steps.claim.body":
+    "क्रिएटर ऐसी फ़ुटेज भेजते हैं जिसे एडिटर चाहिए और वे जॉब एक शेयर्ड क्यू में आती हैं. जो आपको सूट करे वो लें, एक साथ {max} तक.",
+  "editors.steps.deliver.title": "{hours} घंटे के अंदर डिलीवर करें",
+  "editors.steps.deliver.body":
+    "घड़ी तब शुरू होती है जब आप क्लेम करते हैं, तब नहीं जब जॉब पोस्ट हुई थी. जिस पल आप जॉब लेते हैं, डेडलाइन उसी पर लिख दी जाती है.",
+  "editors.steps.balance.title": "बैलेंस बढ़ता देखें",
+  "editors.steps.balance.body":
+    "हर डिलीवर हुआ एडिट आपके एडिटर बैलेंस में {credits} क्रेडिट जोड़ता है, और एक क्रेडिट एक डॉलर है.",
+  "editors.money.idx": "02 / पैसा",
+  "editors.money.title": "एक एडिट, पूरा हिसाब",
+  "editors.money.note":
+    "पूरी प्राइस लिस्ट चार लाइन की है, और हर आँकड़ा वही है जो सिस्टम सच में लागू करता है.",
+  "editors.rate.heading": "रेट कार्ड / प्रति एडिट",
+  "editors.rate.creatorPays": "क्रिएटर देता है",
+  "editors.rate.youEarn": "आप कमाते हैं",
+  "editors.rate.rippleKeeps": "Ripple रखता है",
+  "editors.rate.oneCredit": "1 क्रेडिट",
+  "editors.rate.creditValue": "{value} USD",
+  "editors.rate.withdrawal":
+    "जैसे जैसे आप डिलीवर करते हैं, क्रेडिट आपके एडिटर बैलेंस में जुड़ते जाते हैं. जब आपको कैश चाहिए, तो आप विदड्रॉल की रिक्वेस्ट करते हैं. रिक्वेस्ट करने से पैसा नहीं भेजा जाता. Ripple आपके PayPal पर हाथ से पेमेंट करता है, इसलिए यह तुरंत नहीं होता. न ऑटो पे, न कोई SLA. कम से कम {minimum} क्रेडिट चाहिए. पहले एक टैक्स फ़ॉर्म (US में W-9, बाक़ी जगह W-8BEN) फ़ाइल पर होना ज़रूरी है.",
+  "editors.discipline.idx": "03 / अनुशासन",
+  "editors.discipline.title": "क्यू समय का हिसाब रखता है",
+  "editors.discipline.note":
+    "सख़्त लिमिट ही काम को असली बनाती हैं: क्यू की हर जॉब फ़ंडेड, डेडलाइन वाली और रिफ़ंडेबल है.",
+  "editors.rules.claims.title": "एक साथ एक्टिव क्लेम",
+  "editors.rules.claims.body":
+    "एक डिलीवर करें, तभी दूसरा लें. यह लिमिट हर क्लेम की गई जॉब को ऐसी जॉब रखती है जो सच में पूरी होती है.",
+  "editors.rules.claimWindow.title": "क्लेम विंडो",
+  "editors.rules.claimWindow.body":
+    "जिस जॉब को कोई नहीं लेता वह कैंसिल होकर क्रिएटर को रिफ़ंड हो जाती है. क्यू में कभी मरा हुआ काम जमा नहीं होता.",
+  "editors.rules.delivery.title": "डिलीवरी डेडलाइन",
+  "editors.rules.delivery.body":
+    "यह आपके क्लेम से गिनी जाती है. चूक गए तो जॉब वापस क्यू में चली जाती है, इसलिए उतना ही क्लेम करें जितना पूरा कर सकें.",
+  "editors.rules.parity.title": "क्रेडिट से डॉलर",
+  "editors.rules.parity.body":
+    "एक क्रेडिट एक US डॉलर है. जॉब पर जो रेट है वही आपके बैलेंस पर है, कुछ भी समझने की ज़रूरत नहीं.",
+  "editors.closing.title": "क्यू खुला है.",
+  "editors.closing.alreadyApproved": "पहले से अप्रूव्ड हैं?",
+  "editors.footer.wordmark": "Ripple / एडिटर्स",
+  "editors.footer.privacy": "प्राइवेसी",
+  "editors.footer.terms": "टर्म्स",
 } satisfies Namespace;

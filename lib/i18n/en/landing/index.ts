@@ -14,7 +14,7 @@
  * `translate()`, mounted by the same `EditorLocaleProvider`. Nothing about a
  * second i18n system was added, and nothing should be.
  *
- * ═══ WHY THREE FILES AND ONE SPREAD ═══════════════════════════════════════
+ * ═══ WHY FOUR FILES AND ONE SPREAD ═══════════════════════════════════════
  * A namespace is a FLAT `Record<string, string>` (see catalogue.ts). Splitting
  * the English side by the component it serves let three extractions run at
  * once without any two of them editing the same file, and it keeps a 300-key
@@ -28,9 +28,11 @@
 import { landingPage } from "./page";
 import { landingDemo } from "./demo";
 import { landingPricing } from "./pricing";
+import { landingEditors } from "./editors";
 
 export const landing = {
   ...landingPage,
   ...landingDemo,
   ...landingPricing,
+  ...landingEditors,
 } as const;

@@ -75,6 +75,13 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // 129 -> 135: the three withdrawal status words and the three tax `who`
   // sentences, both re-keyed off values the SERVER still composes.
   earnings: 135,
+  // 110 -> 155 (2026-09-01): the CREATOR's own /editing page. `app/editing/page.tsx`
+  // now mounts `EditorLocaleProvider`, and `components/creator-editing/**` was
+  // 100% hard-coded English, so the selector on that page changed nothing. The
+  // 45 `creatorPage.*` keys are the whole surface (chrome, empty and error
+  // states, the ask card, the submit panel, the withdraw control and the two
+  // reachable state notes), translated in hi, tl, ur and id in the same commit;
+  // nothing parked as pending. Raised as work lands, never lowered.
   jobs: 110,
   // ⚠️ NEW NAMESPACE, 2026-08-31: the LANDING page. Owner: *"also have it on
   // the landing page nav bar too to translate the landing page"*. 419 keys, in
@@ -101,7 +108,14 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // English side added it. Owner: *"add an editors item in the nav bar on the
   // landing page to get to the editors landing page"*. Translated in hi, tl,
   // ur and id in the same commit; nothing parked as pending.
-  landing: 460,
+  //
+  // 460 -> 514 (2026-09-01): the 54 `editors.*` keys, the whole of `/editors`
+  // (`app/editors/EditorsClient.tsx`). Owner: *"for the translation on editors
+  // page it should carry over to the become editor route and form"*. The pitch
+  // page that leads to `/become-editor` had no i18n at all, so there was
+  // nothing to carry from. Translated in hi, tl, ur and id in the same commit;
+  // nothing parked as pending.
+  landing: 514,
 };
 
 describe("the Indonesian catalogue", () => {

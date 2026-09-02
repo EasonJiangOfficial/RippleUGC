@@ -72,37 +72,32 @@ import { translatorFor, type MessageKey } from "@/lib/i18n/catalogue";
  * English is not a second copy of the words: `lib/i18n/en/jobs.ts` is the only
  * place they are written, and `EN` reads them back out.
  *
- * ⚠️ WHY THE ENGLISH SIDE STILL EXISTS — AND THE 2026-09-01 CORRECTION.
- * This block used to read: *"`/editing` is the CREATOR planner. It renders
- * outside `EditorLocaleProvider`, and it must keep its exact words no matter
- * what an editor picked."* THE FIRST SENTENCE IS NO LONGER TRUE. Owner,
- * 2026-09-01: *"I wante the language selector more on the editing page not on
- * the main landing page"*. `app/editing/page.tsx` now mounts
- * `EditorLocaleProvider persist={false}`, so the creator's own queue follows
- * the language THAT READER picked, in their own browser.
+ * ⚠️ WHY THE ENGLISH SIDE STILL EXISTS. `/editing` is the CREATOR planner.
+ * It renders outside `EditorLocaleProvider`, and it must keep its exact words
+ * no matter what an editor picked. It gets them for free, because `useEditorT`
+ * falls back to the English translator outside the provider, so not one call
+ * site needs a `viewer === "EDITOR"` branch.
  *
- * The second sentence was never the real constraint anyway. There is one
- * locale for one person (`localStorage["ripple.editor.locale"]`, the same key
- * the workspace, the landing page and `/become-editor` all read), never "the
- * editor's language leaking onto the creator's screen" — a creator who has
- * chosen nothing still reads English, because English is the default.
+ * ⚠️ THIS PARAGRAPH WAS REWRITTEN ON 2026-09-01 AND PUT BACK THE SAME DAY.
+ * A language selector was briefly added to `/editing`, which meant mounting a
+ * provider here, which made the sentence above false for a few hours. The
+ * owner then corrected the brief: *"I dont want the language selector on the
+ * editing page creator side I want it on editors route landing page and on the
+ * editor side becuase the editors are most likely international"*, and *"for
+ * creators most fo them understand english so dont ahve the language selector
+ * creator side"*.
  *
- * `EN` therefore does NOT exist for `/editing` any more. It exists for the
- * screens that still render outside a provider (`/pricing`, the planner
- * slide-out, admin), where `useEditorT` correctly falls back to English, so
- * not one call site needs a `viewer === "EDITOR"` branch.
+ * So the sentence above is true again, and the reason it is true is a PRODUCT
+ * ruling rather than an accident of wiring: the creator side reads English on
+ * purpose. The three places the control does live are `/editors`, the editor
+ * rail (`components/editor/EditorLanguageSelect.tsx`) and editor settings
+ * (`components/settings/EditorLanguageCard.tsx`) - all of them the editor's.
  *
- * ⚠️ THE HONEST GAP, and it is the follow-up this change leaves behind:
- * `components/creator-editing/EditingQueueView.tsx` and
- * `components/creator-editing/editing-queue-format.ts` are NOT in
- * `SURFACE_ROOTS` in `__tests__/design/editor-surface-is-translated.test.ts`
- * and carry roughly 25 hard-coded English strings between them (the h1, the
- * one-line subhead, the empty and error states, the submit panel, and
- * `stateNote`). So switching language on `/editing` today translates the JOB
- * ROWS — which is the work, and is fully catalogued — and leaves that chrome
- * in English. Extracting it is a bounded, separate piece of work; when it
- * lands, add `components/creator-editing` to `SURFACE_ROOTS` in the same
- * commit so the guard starts holding the line.
+ * ⛔ THEREFORE `jobBadge()` KEEPS `labelKey: null` FOR THE CREATOR, and the
+ * three creator arms of `liveStateMessage()` keep `key: null`. Those nulls
+ * were briefly replaced with real `creatorPage.*` keys and reverted with the
+ * rest. They are not an oversight to tidy up later - they say "this viewer
+ * reads English", which is now a decision somebody made out loud.
  */
 const EN = translatorFor("en", "jobs");
 type JobsKey = MessageKey<"jobs">;
