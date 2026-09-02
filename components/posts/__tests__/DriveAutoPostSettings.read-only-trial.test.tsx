@@ -150,8 +150,8 @@ describe("DriveAutoPostSettings — trial user with an existing Drive connection
 
     // Select the campaign — the picker itself must never be locked (view-level
     // navigation, not an action).
-    const select = await screen.findByDisplayValue("Select a UGC deal...");
-    fireEvent.change(select, { target: { value: CAMPAIGN_ID } });
+    fireEvent.click(await screen.findByTestId("drive-campaign-select"));
+    fireEvent.click(await screen.findByRole("option", { name: /Campaign/ }));
 
     await screen.findByText("Trial Creator Uploads");
     expect(screen.getByText("Paused")).toBeInTheDocument();
@@ -173,8 +173,8 @@ describe("DriveAutoPostSettings — trial user with an existing Drive connection
     const fetchMock = installFetch(CONNECTED_DRIVE_WATCH);
     render(<DriveAutoPostSettings />);
 
-    const select = await screen.findByDisplayValue("Select a UGC deal...");
-    fireEvent.change(select, { target: { value: CAMPAIGN_ID } });
+    fireEvent.click(await screen.findByTestId("drive-campaign-select"));
+    fireEvent.click(await screen.findByRole("option", { name: /Campaign/ }));
     await screen.findByText("Trial Creator Uploads");
 
     fireEvent.click(screen.getByTestId("drive-disconnect"));
@@ -232,8 +232,8 @@ describe("DriveAutoPostSettings — trial user with an existing Drive connection
     vi.stubGlobal("fetch", fetchMock);
 
     render(<DriveAutoPostSettings />);
-    const select = await screen.findByDisplayValue("Select a UGC deal...");
-    fireEvent.change(select, { target: { value: CAMPAIGN_ID } });
+    fireEvent.click(await screen.findByTestId("drive-campaign-select"));
+    fireEvent.click(await screen.findByRole("option", { name: /Campaign/ }));
 
     await screen.findByText("Trial Creator Uploads");
     expect(planCall).toBeGreaterThan(0);

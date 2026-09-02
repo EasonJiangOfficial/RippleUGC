@@ -62,6 +62,18 @@ function formatHourOption(hour: number): string {
 import { DriveUploaderInstructions } from "@/components/posts/DriveUploaderInstructions";
 import { SetDefaultHashtagsPrompt } from "@/components/posts/SetDefaultHashtagsPrompt";
 import {
+  DealEdge,
+  DealOptionRow,
+  dealEdgeStyle,
+} from "@/components/posts/composer/DealOptionRow";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
+import {
   DRIVE_CAPTION_CUSTOM_HELP,
   DRIVE_CAPTION_CUSTOM_LABEL,
   DRIVE_CAPTION_FILENAME_EXAMPLE,
@@ -140,6 +152,10 @@ interface Campaign {
    *  route uses `include:`, which selects every campaign scalar); this type
    *  simply never declared it. Same shape as PlannerSlideout's copy. */
   fulfilment?: "NORMAL" | "BOOSTED" | null;
+  /** Signed display URL for the deal's own logo, from `/api/campaigns`
+   *  (`resolveDisplayImage(c.logo)`). Drawn by `DealOptionRow`; absent is a
+   *  real state there (coloured initial tile), never a broken image. */
+  logoUrl?: string | null;
   dailyVideos?: number;
   defaultHashtags?: string | null;
   connectedAccounts: CampaignAccount[];
@@ -548,6 +564,41 @@ export function DriveAutoPostSettings({
   const driveCampaignHashtagsAreBrandOwned = Boolean(
     driveCampaign?.brandId && driveCampaign?.brand?.orgType !== "COMMUNITY",
   );
+  /**
+   * ⛳ "FORCE YOU TO SET THEM" — owner, 2026-09-02: *"You shouldn't be
+   * overwriting the hashtags for Google Drive posting. It should just use the
+   * default hashtags in the campaign or if that's not set it should just force
+   * you to set them"*.
+   *
+   * There is exactly ONE hashtag source for a Drive post and it is
+   * `Campaign.defaultHashtags` (`resolveFillHashtags`, lib/drive/slot-fill.ts;
+   * same chain in lib/posts/final-caption.ts). No folder-level override exists
+   * — the `DriveWatchFolder` model has no hashtag column — so there is no
+   * stored per-folder value to migrate or drop. The panel's job is only to make
+   * the deal's value impossible to leave empty.
+   *
+   * ⚠️ WHICH DOOR IT BLOCKS, AND WHY THAT ONE. Two readings were available:
+   * refuse the CONNECTION, or accept it and refuse to SCHEDULE. The second one
+   * manufactures the worst state this feature has — a folder that reads
+   * "Watching" and quietly posts nothing, which is invisible until a creator
+   * notices a week of empty days. So the block sits on the two doors that
+   * CREATE or CHANGE a watch folder (`handleConnectDrive`,
+   * `handleSaveDriveSettings`), and the editor that clears it is mounted
+   * directly above them. A folder is therefore never connected without a
+   * hashtag value, and an existing folder keeps running while its deal is
+   * fixed — nothing is silently switched off underneath a creator.
+   *
+   * ⚠️ NEVER FOR A BRAND-OWNED DEAL. The campaign PATCH strips `defaultHashtags`
+   * for brand-sponsored replicas, so the creator has no control that could
+   * satisfy the block — gating them would be a dead end with no way out.
+   */
+  const driveCampaignNeedsHashtags = Boolean(
+    driveCampaign &&
+      !driveCampaignHashtagsAreBrandOwned &&
+      !(driveCampaign.defaultHashtags ?? "").trim(),
+  );
+  const DRIVE_HASHTAGS_REQUIRED_MESSAGE =
+    "Set the default hashtags for this UGC Deal first. Every video this folder posts uses them.";
   // YouTube is excluded from Drive Watch: every YouTube upload requires
   // YouTube needs per-post settings (privacy + an explicit COPPA
   // made-for-kids choice; category for direct accounts). These are now
@@ -867,6 +918,12 @@ export function DriveAutoPostSettings({
       toast.error("Please select a UGC deal first.");
       return;
     }
+    // See `driveCampaignNeedsHashtags`: a folder is never connected without the
+    // hashtags every one of its posts will carry.
+    if (driveCampaignNeedsHashtags) {
+      toast.error(DRIVE_HASHTAGS_REQUIRED_MESSAGE);
+      return;
+    }
     oauthPendingRef.current = true;
     // launchOAuthWithPopupFallback (NOT openOAuthPopup): a BLOCKED desktop popup
     // now falls back to a same-tab redirect instead of doing nothing; mobile
@@ -948,6 +1005,10 @@ export function DriveAutoPostSettings({
 
   const handleSaveDriveSettings = async () => {
     if (!driveCampaignId) return;
+    if (driveCampaignNeedsHashtags) {
+      toast.error(DRIVE_HASHTAGS_REQUIRED_MESSAGE);
+      return;
+    }
     if (!selectedFolderId) {
       toast.error("Please select a folder.");
       return;
@@ -1260,6 +1321,10 @@ export function DriveAutoPostSettings({
   const hasExistingDriveConnection = Boolean(driveWatch?.driveConnected);
   const readOnlyTrialView = !isPro && hasExistingDriveConnection;
   const lockedNoAccess = !isPro && !hasExistingDriveConnection;
+  /** Caption mode rides the drive-watch PATCH, so it is writable exactly when
+   *  that row exists and this view is allowed to act on it. */
+  const captionEditable =
+    Boolean(driveWatch?.driveConnected) && !readOnlyTrialView;
 
   return (
     <div className="space-y-4">
@@ -1299,23 +1364,54 @@ export function DriveAutoPostSettings({
                   </a>
                 </p>
               ) : (
-                <div className="relative">
-                  <select
-                    value={driveCampaignId}
-                    onChange={(e) => setDriveCampaignId(e.target.value)}
-                    className="w-full appearance-none bg-[var(--surface-secondary)] border border-themed focus:border-[var(--border-strong)] rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all"
+                /* ⛳ THE SAME DEAL ROW THE POSTING FLOW DRAWS, NOT A THIRD ONE.
+                   Owner, 2026-09-02: *"the selector shouldnt be a default
+                   selector, use the same selector components as the posting
+                   flow ... it should have the icon of the ugc deal, name,
+                   color stripe, boosted status"*.
+
+                   A native `<option>` can hold TEXT and nothing else, which is
+                   why this panel showed a bare deal name while the composer's
+                   campaign step and the batch flow's `VideosStep` both show the
+                   logo, the deal's own colour on a bled left edge, and the
+                   boosted mark. `DealOptionRow` is already the ONE
+                   implementation of that row (extracted 2026-08-27 precisely so
+                   a second copy could not drift) and `SelectItem` takes real
+                   children, so this mounts it verbatim — same component, same
+                   `isPartnerRailCampaign` boosted predicate, same
+                   `campaignEdgeColors` clamp.
+
+                   ⚠️ NO ACCOUNT COUNT. `DealOptionRow` drops the figure when it
+                   is not given one, and that is the right answer here: this
+                   panel's postable set is rail-filtered further down
+                   (`driveCampaignAccounts` / `accountMatchesRail`), so a raw
+                   `connectedAccounts.length` would promise targets the accounts
+                   card then refuses. */
+                <Select
+                  value={driveCampaignId || undefined}
+                  onValueChange={setDriveCampaignId}
+                >
+                  <SelectTrigger
+                    aria-label="UGC Deal"
+                    data-testid="drive-campaign-select"
+                    className="relative h-auto min-h-[3.25rem] w-full overflow-hidden rounded-xl pl-4"
+                    style={dealEdgeStyle(driveCampaign?.color)}
                   >
-                    <option value="" className="bg-[var(--surface)] text-[var(--foreground)]">
-                      Select a UGC deal...
-                    </option>
+                    {driveCampaign ? <DealEdge /> : null}
+                    <SelectValue placeholder="Select a UGC deal...">
+                      {driveCampaign ? (
+                        <DealOptionRow campaign={driveCampaign} />
+                      ) : null}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
                     {campaigns.map((c) => (
-                      <option key={c.id} value={c.id} className="bg-[var(--surface)] text-[var(--foreground)]">
-                        {c.name}
-                      </option>
+                      <SelectItem key={c.id} value={c.id}>
+                        <DealOptionRow compact campaign={c} />
+                      </SelectItem>
                     ))}
-                  </select>
-                  <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-themed-dim pointer-events-none" />
-                </div>
+                  </SelectContent>
+                </Select>
               )}
             </div>
 
@@ -1346,6 +1442,14 @@ export function DriveAutoPostSettings({
                 <label className="flex items-center gap-2 text-sm font-medium text-themed-muted mb-2">
                   <Hash className="w-4 h-4" />
                   Default hashtags
+                  {driveCampaignNeedsHashtags && (
+                    <span
+                      className="text-xs font-normal text-[var(--color-warning)]"
+                      data-testid="drive-hashtags-required"
+                    >
+                      Required before this folder can post
+                    </span>
+                  )}
                 </label>
                 {driveCampaignHashtagsAreBrandOwned ? (
                   // Brand-sponsored replica: the brand owns defaultHashtags and
@@ -1399,6 +1503,106 @@ export function DriveAutoPostSettings({
                     : "space-y-5"
                 }
               >
+                {/* ⛳ CAPTION — HOISTED TO THE TOP OF THE SECTION AND NO LONGER
+                    HIDDEN UNTIL A FOLDER IS CONNECTED. Owner, 2026-09-02: *"I
+                    dont see the ui for caption setting on google drive, it
+                    should be set on caption is set to file name"*.
+
+                    The control existed (`DriveCaptionMode`, shipped #1314) but
+                    it opened the reconfiguration block ~250 lines down, behind
+                    `driveWatch?.driveConnected` — so a creator who had picked a
+                    deal and not yet finished the Google consent saw only the
+                    grey filename note in the setup instructions and no control
+                    at all. The setting they were being asked about was
+                    invisible at exactly the moment they were deciding.
+
+                    ⚠️ SHOWN ALWAYS, WRITABLE ONLY WHEN THERE IS SOMETHING TO
+                    WRITE TO. `captionMode` is saved by the drive-watch PATCH,
+                    which needs a watch row, so before connect the radios are
+                    `disabled` and say why. Rendering them live would be a
+                    control whose Save button does not exist yet, and the value
+                    would not survive the OAuth redirect. Read-only trial view
+                    gets the same treatment for the same reason — it withholds
+                    actions, not information. The default shown is FILENAME,
+                    which is also what `normalizeDriveCaptionMode` resolves for
+                    every folder that never stored a mode.
+
+                    Inside the `lockedNoAccess` wrapper on purpose: caption mode
+                    is folder reconfiguration, which is Pro. */}
+                <div
+                  className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4"
+                  data-testid="drive-caption-settings"
+                >
+                  <h3 className="text-sm font-medium text-themed-muted mb-3 flex items-center gap-2">
+                    <Type className="w-4 h-4" />
+                    Caption
+                  </h3>
+                  <div className="space-y-3">
+                    <label className="flex items-start gap-3 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="driveCaptionMode"
+                        checked={captionMode === DRIVE_CAPTION_MODE_FILENAME}
+                        onChange={() => setCaptionMode(DRIVE_CAPTION_MODE_FILENAME)}
+                        disabled={!captionEditable}
+                        className="accent-[var(--color-primary)] mt-1"
+                        data-testid="drive-caption-mode-filename"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-sm text-themed">
+                          {DRIVE_CAPTION_FILENAME_LABEL}
+                        </p>
+                        <p className="text-xs text-themed-dim leading-relaxed mt-1">
+                          {DRIVE_CAPTION_FILENAME_HELP}
+                        </p>
+                        <p className="text-xs text-themed-muted leading-relaxed mt-1">
+                          {DRIVE_CAPTION_FILENAME_EXAMPLE}
+                        </p>
+                      </div>
+                    </label>
+                    <label className="flex items-start gap-3 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="driveCaptionMode"
+                        checked={captionMode === DRIVE_CAPTION_MODE_CUSTOM}
+                        onChange={() => setCaptionMode(DRIVE_CAPTION_MODE_CUSTOM)}
+                        disabled={!captionEditable}
+                        className="accent-[var(--color-primary)] mt-1"
+                        data-testid="drive-caption-mode-custom"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm text-themed">
+                          {DRIVE_CAPTION_CUSTOM_LABEL}
+                        </p>
+                        <p className="text-xs text-themed-dim leading-relaxed mt-1">
+                          {DRIVE_CAPTION_CUSTOM_HELP}
+                        </p>
+                        {captionMode === DRIVE_CAPTION_MODE_CUSTOM && (
+                          <textarea
+                            value={customCaption}
+                            onChange={(e) => setCustomCaption(e.target.value)}
+                            maxLength={DRIVE_CAPTION_MAX_LENGTH}
+                            rows={3}
+                            disabled={!captionEditable}
+                            placeholder="Caption for every video in this folder"
+                            className="mt-2 w-full bg-[var(--surface-secondary)] border border-themed rounded-xl px-3 py-2 text-sm text-themed focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
+                            data-testid="drive-custom-caption"
+                          />
+                        )}
+                      </div>
+                    </label>
+                    {!captionEditable && (
+                      <p
+                        className="text-xs text-themed-dim"
+                        data-testid="drive-caption-locked-note"
+                      >
+                        Connect the Drive folder below to change this. New
+                        folders start on the file name.
+                      </p>
+                    )}
+                  </div>
+                </div>
+
                 {/* Drive Folder Card */}
                 <div className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4">
                   <h3 className="text-sm font-medium text-themed-muted mb-3 flex items-center gap-2">
@@ -1421,10 +1625,23 @@ export function DriveAutoPostSettings({
                         variant="primary"
                         size="sm"
                         onClick={handleConnectDrive}
+                        disabled={driveCampaignNeedsHashtags}
+                        data-testid="drive-connect-button"
                       >
                         <HardDrive className="w-4 h-4 mr-2" />
                         Connect Google Drive
                       </Button>
+                      {/* The reason is said HERE, beside the disabled control,
+                          not only in the toast the click would have raised —
+                          the fix is the editor two blocks up. */}
+                      {driveCampaignNeedsHashtags && (
+                        <p
+                          className="text-xs text-[var(--color-warning)]"
+                          data-testid="drive-connect-blocked-hashtags"
+                        >
+                          {DRIVE_HASHTAGS_REQUIRED_MESSAGE}
+                        </p>
+                      )}
                     </div>
                   ) : (
                     /* Connected */
@@ -1572,75 +1789,14 @@ export function DriveAutoPostSettings({
                   </div>
                 </div>
 
-                {/* Caption + schedule — reconfiguration (caption mode,
-                    interval/custom times, which accounts, platform defaults,
-                    Save, Pause/Resume). All ACTIONS, so withheld in the
-                    read-only trial view; status + Disconnect above are all
-                    that view needs. */}
+                {/* Schedule + accounts — reconfiguration (interval/custom
+                    times, which accounts, platform defaults, Save,
+                    Pause/Resume). All ACTIONS, so withheld in the read-only
+                    trial view; status + Disconnect above are all that view
+                    needs. ⛳ THE CAPTION CARD USED TO OPEN THIS BLOCK and now
+                    sits at the top of the section — see its own note there. */}
                 {driveWatch?.driveConnected && !readOnlyTrialView && (
                   <>
-                    <div
-                      className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4"
-                      data-testid="drive-caption-settings"
-                    >
-                      <h3 className="text-sm font-medium text-themed-muted mb-3 flex items-center gap-2">
-                        <Type className="w-4 h-4" />
-                        Caption
-                      </h3>
-                      <div className="space-y-3">
-                        <label className="flex items-start gap-3 cursor-pointer">
-                          <input
-                            type="radio"
-                            name="driveCaptionMode"
-                            checked={captionMode === DRIVE_CAPTION_MODE_FILENAME}
-                            onChange={() => setCaptionMode(DRIVE_CAPTION_MODE_FILENAME)}
-                            className="accent-[var(--color-primary)] mt-1"
-                            data-testid="drive-caption-mode-filename"
-                          />
-                          <div className="min-w-0">
-                            <p className="text-sm text-themed">
-                              {DRIVE_CAPTION_FILENAME_LABEL}
-                            </p>
-                            <p className="text-xs text-themed-dim leading-relaxed mt-1">
-                              {DRIVE_CAPTION_FILENAME_HELP}
-                            </p>
-                            <p className="text-xs text-themed-muted leading-relaxed mt-1">
-                              {DRIVE_CAPTION_FILENAME_EXAMPLE}
-                            </p>
-                          </div>
-                        </label>
-                        <label className="flex items-start gap-3 cursor-pointer">
-                          <input
-                            type="radio"
-                            name="driveCaptionMode"
-                            checked={captionMode === DRIVE_CAPTION_MODE_CUSTOM}
-                            onChange={() => setCaptionMode(DRIVE_CAPTION_MODE_CUSTOM)}
-                            className="accent-[var(--color-primary)] mt-1"
-                            data-testid="drive-caption-mode-custom"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <p className="text-sm text-themed">
-                              {DRIVE_CAPTION_CUSTOM_LABEL}
-                            </p>
-                            <p className="text-xs text-themed-dim leading-relaxed mt-1">
-                              {DRIVE_CAPTION_CUSTOM_HELP}
-                            </p>
-                            {captionMode === DRIVE_CAPTION_MODE_CUSTOM && (
-                              <textarea
-                                value={customCaption}
-                                onChange={(e) => setCustomCaption(e.target.value)}
-                                maxLength={DRIVE_CAPTION_MAX_LENGTH}
-                                rows={3}
-                                placeholder="Caption for every video in this folder"
-                                className="mt-2 w-full bg-[var(--surface-secondary)] border border-themed rounded-xl px-3 py-2 text-sm text-themed focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
-                                data-testid="drive-custom-caption"
-                              />
-                            )}
-                          </div>
-                        </label>
-                      </div>
-                    </div>
-
                     {/* ⛳ THE FOLDER'S RAIL (owner, 2026-08-31: *"for Boosted
                         campaigns on the Google Drive thing, the user should be
                         able to select if they want it normally posted or

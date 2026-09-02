@@ -2437,13 +2437,14 @@ const SURFACES: Surface[] = [
     path: `/review/harness/drive-rail-choice?world=${world}`,
     settleMs: 400,
     action: async (page: Page) => {
-      // `state: "attached"` — an <option> inside a native <select> never
-      // satisfies Playwright's visibility check, so a plain waitFor() times
-      // out even though the list has loaded.
-      await page
-        .getByRole("option", { name: "Sleep Gummies" })
-        .waitFor({ state: "attached" });
-      await page.getByRole("combobox").first().selectOption("camp-drive");
+      // ⛳ RE-EXPRESSED 2026-09-02: the deal picker is a Radix `Select`
+      // mounting `DealOptionRow` now, not a native `<select>` (owner: *"the
+      // selector shouldnt be a default selector, use the same selector
+      // components as the posting flow"*). Its options only exist once the
+      // trigger is open, so the control is CLICKED rather than
+      // `selectOption`-ed. Same deal is chosen; same states follow.
+      await page.getByTestId("drive-campaign-select").click();
+      await page.getByRole("option", { name: /Sleep Gummies/ }).click();
       // The rail control sits under the "Post to" heading; wait for the
       // section, then let the gate fetch settle so the screenshot is never of
       // a loading shell.
