@@ -24,7 +24,13 @@ import userEvent from "@testing-library/user-event";
 // --- Mocks (mirroring AccountsConnectFlow.component.test.tsx) --------------
 
 const openOAuthPopupMock = vi.fn();
-vi.mock("@/lib/oauth-popup", () => ({
+// Partial mock: only the three LAUNCH entry points are stubbed, so the popup
+// is recorded instead of really opened. Everything else (watchPopupClosed,
+// isPopupDefinitelyOpen) comes from the real module — a hand-written full mock
+// silently loses whatever the component starts using next, which is exactly
+// how this file broke when the connect flow adopted watchPopupClosed.
+vi.mock(import("@/lib/oauth-popup"), async (importOriginal) => ({
+  ...(await importOriginal()),
   openOAuthPopup: (url: string) => openOAuthPopupMock(url),
   startOAuthFlow: (url: string) => ({
     mode: "popup" as const,

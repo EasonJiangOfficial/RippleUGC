@@ -46,7 +46,14 @@ import {
 const openOAuthPopupMock = vi.fn();
 let forceRedirectMobile = false;
 const navigateMock = vi.fn();
-vi.mock("@/lib/oauth-popup", () => ({
+// Partial mock: the LAUNCH entry points are stubbed so no real popup opens.
+// Everything else — `watchPopupClosed` above all — stays REAL, because the
+// popup-closed watchdog these tests exercise IS that helper. A hand-written
+// full mock silently drops whatever the connect flow adopts next, which turns
+// a missing export into an exception inside `runConnect` and a spinner that
+// never clears for a reason unrelated to the behaviour under test.
+vi.mock(import("@/lib/oauth-popup"), async (importOriginal) => ({
+  ...(await importOriginal()),
   openOAuthPopup: (url: string) => openOAuthPopupMock(url),
   startOAuthFlow: (url: string) => {
     if (forceRedirectMobile) {
