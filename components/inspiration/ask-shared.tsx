@@ -35,12 +35,10 @@ import type { ReactNode } from "react";
 import {
   Copy,
   Check,
-  ArrowUpRight,
   AlertTriangle,
   Search,
   CalendarPlus,
 } from "lucide-react";
-import { MeaningIcon } from "@/components/ui/MeaningIcon";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import ReactMarkdown from "react-markdown";
 import type { Components } from "react-markdown";
@@ -316,60 +314,40 @@ export function relativeTime(iso: string): string {
 }
 
 /**
- * A suggestion chip. The chip SUBMITS `question` verbatim — the full,
- * unmangled sentence — and clamps only what's painted, via `truncate`, with
- * the whole question in `title` for hover. See `buildAskSuggestions`' doc for
- * the bug this replaced (the clamped display string was being submitted as
- * the real question, breaking campaign scoping).
+ * ONE starter chip, for BOTH kinds of starter.
+ *
+ * ⛳ THERE USED TO BE TWO CHIP COMPONENTS and the owner read the result as two
+ * sections even after they were put under one heading (*"combine these
+ * sections why are they separate and look different"*, 2026-09-01). Filled
+ * rectangles with coloured icon tiles above outlined pills IS two sections,
+ * whatever the heading says. So there is now one shape, one border, one
+ * surface, one type size and one padding across all nine.
+ *
+ * ⚠️ THE WRITE-VERSUS-ASK DIFFERENCE STILL HAS TO BE VISIBLE. Four of these
+ * put rows into, or take rows out of, the creator's planner; five only return
+ * an answer. The difference moved from a whole different component to the
+ * quietest thing that still carries it, and it is NOT colour:
+ *   1. A small leading `CalendarPlus` glyph, in the same muted ink as the
+ *      sentence. Present on a write, absent on a question — so the signal is
+ *      a mark, not a hue, and survives greyscale.
+ *   2. `sr-only` words in front of the sentence, so the same fact reaches a
+ *      screen reader, which cannot see a glyph at all.
+ *   3. Order — the writes come first, always.
+ * The caption under the grid names the glyph out loud, so the Confirm promise
+ * is anchored to the mark rather than to a position on the page.
+ *
+ * ⚠️ The chip SUBMITS `sentence` verbatim. Campaign scoping matches the
+ * creator's real deal names against the sentence, so a display-clamped string
+ * must never be the thing that is sent, and the `sr-only` prefix must never
+ * reach `onSelect`.
  */
-export function AskSuggestionChip({
-  question,
-  onSelect,
-}: {
-  question: string;
-  onSelect: (question: string) => void;
-}) {
-  return (
-    <button
-      type="button"
-      title={question}
-      onClick={() => onSelect(question)}
-      data-ask-suggestion=""
-      data-ask-suggestion-kind="ask"
-      className="group inline-flex max-w-full items-center gap-1.5 rounded-full border border-themed px-3 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
-    >
-      <span data-ask-suggestion-text="" className="min-w-0 truncate">
-        {question}
-      </span>
-      <ArrowUpRight className="h-3 w-3 shrink-0 text-themed-dim transition-colors group-hover:text-[var(--color-primary)]" />
-    </button>
-  );
-}
-
-/**
- * An ACTION chip — a pill that puts rows in, or takes rows out of, the
- * creator's planner.
- *
- * ⛳ IT MUST NOT LOOK LIKE THE QUESTION PILLS, AND THE DIFFERENCE MUST SURVIVE
- * GREYSCALE. Three signals carry it, none of them colour alone:
- *   1. Shape — a rectangle at the button radius, next to full-radius pills.
- *   2. A coloured icon TILE, through `MeaningIcon`. The meaning is `schedule`
- *      because a planner row IS a queued post; the hue is never named here.
- *   3. The sentence is printed WHOLE, on two lines if it needs them, because
- *      a creator learning what the agent can do has to read the verb.
- *
- * Blue stays the ACTION accent and is not used here: the send button is the
- * one filled blue element in this view.
- *
- * ⚠️ The chip SUBMITS `sentence` verbatim, same rule as `AskSuggestionChip` —
- * campaign scoping matches the creator's real deal names against the question
- * text, so a display-clamped string must never be the thing that is sent.
- */
-export function AskActionChip({
+export function AskStarterChip({
   sentence,
+  writes = false,
   onSelect,
 }: {
   sentence: string;
+  writes?: boolean;
   onSelect: (sentence: string) => void;
 }) {
   return (
@@ -378,20 +356,21 @@ export function AskActionChip({
       title={sentence}
       onClick={() => onSelect(sentence)}
       data-ask-suggestion=""
-      data-ask-suggestion-kind="do"
-      className="group flex w-full items-center gap-2.5 rounded-lg border border-themed surface-secondary px-2.5 py-2 text-left transition-colors hover:bg-themed-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+      data-ask-suggestion-kind={writes ? "do" : "ask"}
+      className="group flex w-full items-start gap-1.5 rounded-lg border border-themed surface-secondary px-2.5 py-2 text-left transition-colors hover:bg-themed-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
     >
-      <MeaningIcon
-        meaning="schedule"
-        icon={CalendarPlus}
-        tile
-        size={14}
-        tileSize={26}
-      />
+      {writes && (
+        <CalendarPlus
+          aria-hidden
+          data-ask-suggestion-writes-glyph=""
+          className="mt-0.5 h-3.5 w-3.5 shrink-0 text-themed-dim transition-colors group-hover:text-themed-muted"
+        />
+      )}
       <span
         data-ask-suggestion-text=""
         className="min-w-0 flex-1 text-xs leading-snug text-themed-muted transition-colors group-hover:text-themed"
       >
+        {writes && <span className="sr-only">Writes to your planner: </span>}
         {sentence}
       </span>
     </button>
@@ -399,27 +378,23 @@ export function AskActionChip({
 }
 
 /**
- * The starter block: ONE section, not two.
- *
- * ⛳ IT USED TO BE TWO HEADED SECTIONS and the owner asked why (*"combine
- * these options why is it 2 separate sections"*, 2026-09-01). It is now a
- * single heading over both kinds of starter. The kinds are still telling
- * apart — that was never the heading's job. `AskActionChip` and
- * `AskSuggestionChip` already differ by SHAPE and by an icon tile, and the
- * caption under the action grid names them out loud ("The cards above ...")
- * so the safety promise can never read forward onto the question pills.
+ * The starter block: ONE set of nine, not two sections.
  *
  * ⛳ IT LIVES IN THE EMPTY STATE, NOT ABOVE THE COMPOSER. That placement IS
  * the layout fix. The chips used to be crammed into a strip between a large
  * empty answer area and the composer, wrapping onto three ragged rows at
  * 1440 and five at 390 (owner: *"looks cramped ... the container is smaller
  * than it should be"*). The room they needed was already on the screen,
- * directly above them, doing nothing. Nothing was loosened to fix it: the
- * paddings, the type sizes and the pill geometry are unchanged, the block
- * simply moved into the space it was starved next to.
+ * directly above them, doing nothing.
  *
- * ACTIONS COME FIRST because they are the capability nobody knew existed. The
- * questions were always discoverable; writing to the planner was not.
+ * ⛳ ONE GRID, ONE CHIP, ONE HEADING. Two headed groups of two differently
+ * shaped chips read as two sections however they were labelled (owner:
+ * *"combine these options why is it 2 separate sections"*, then *"combine
+ * these sections why are they separate and look different"*, 2026-09-01).
+ * `AskStarterChip` carries the write-versus-ask difference now; see its doc.
+ *
+ * ACTIONS COME FIRST because they are the capability nobody knew existed, and
+ * because the order is itself one of the three signals.
  */
 export function AskStarters({
   actions,
@@ -431,35 +406,34 @@ export function AskStarters({
   onSelect: (sentence: string) => void;
 }) {
   return (
-    <div className="w-full space-y-3">
+    <div className="w-full space-y-2">
       <p className="font-mono text-[10px] uppercase tracking-wider text-themed-dim">
         Ask the agent
       </p>
 
-      {actions.length > 0 && (
-        <div className="space-y-2">
-          <div className="grid gap-2 sm:grid-cols-2">
-            {actions.map((a) => (
-              <AskActionChip key={a.text} sentence={a.text} onSelect={onSelect} />
-            ))}
-          </div>
-          {/* Propose-then-confirm, said once, and pointed BACKWARDS at the
-              cards. A creator has to know a card is safe to press before they
-              will press one, and the question pills below write nothing, so
-              the sentence must not read forward onto them. */}
-          <p className="text-[11px] leading-relaxed text-themed-dim">
-            The cards above write rows to your planner. The agent shows you the
-            rows first. Nothing changes until you press Confirm.
-          </p>
-        </div>
-      )}
+      <div className="grid gap-2 sm:grid-cols-2">
+        {actions.map((a) => (
+          <AskStarterChip
+            key={a.text}
+            sentence={a.text}
+            writes
+            onSelect={onSelect}
+          />
+        ))}
+        {questions.map((q) => (
+          <AskStarterChip key={q} sentence={q} onSelect={onSelect} />
+        ))}
+      </div>
 
-      {questions.length > 0 && (
-        <div className="flex flex-wrap gap-2">
-          {questions.map((q) => (
-            <AskSuggestionChip key={q} question={q} onSelect={onSelect} />
-          ))}
-        </div>
+      {/* Propose-then-confirm, said once, and anchored to the GLYPH rather
+          than to a position. The two kinds are no longer separated by a rule
+          or a heading, so a sentence that said "the cards above" would read
+          onto the questions, which write nothing and need no Confirm. */}
+      {actions.length > 0 && (
+        <p className="text-[11px] leading-relaxed text-themed-dim">
+          A calendar mark means the agent writes rows to your planner. It shows
+          you the rows first, and nothing changes until you press Confirm.
+        </p>
       )}
     </div>
   );
