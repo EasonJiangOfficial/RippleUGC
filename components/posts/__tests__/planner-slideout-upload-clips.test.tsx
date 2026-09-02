@@ -383,13 +383,7 @@ describe("planner table rows — the hand-off is NOT here any more", () => {
   it("a row in FILMING with a video renders nothing", async () => {
     stubFetch(makePost(), WITH_EDITOR);
     const { container } = render(
-      <FootageWorkflowActions
-        postId="post-1"
-        creativePhase="FILMING"
-        editorState="NOT_STARTED"
-        hasVideo
-        onUpdated={vi.fn()}
-      />,
+      <FootageWorkflowActions creativePhase="FILMING" />,
     );
 
     await waitFor(() => expect(container.textContent).toBe(""));
@@ -400,13 +394,7 @@ describe("planner table rows — the hand-off is NOT here any more", () => {
   it("a NOT_STARTED row renders nothing either", async () => {
     stubFetch(makePost(), WITH_EDITOR);
     const { container } = render(
-      <FootageWorkflowActions
-        postId="post-1"
-        creativePhase="NOT_STARTED"
-        editorState="NOT_STARTED"
-        hasVideo={false}
-        onUpdated={vi.fn()}
-      />,
+      <FootageWorkflowActions creativePhase="NOT_STARTED" />,
     );
 
     await waitFor(() => expect(container.textContent).toBe(""));
@@ -420,13 +408,9 @@ describe("planner table rows — the hand-off is NOT here any more", () => {
     stubFetch(makePost(), WITH_EDITOR);
     render(
       <FootageWorkflowActions
-        postId="post-1"
         creativePhase="FEEDBACK"
-        editorState="DONE"
-        hasVideo
         videoId="raw-1"
         editedVideoId="cut-1"
-        onUpdated={vi.fn()}
       />,
     );
 

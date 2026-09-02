@@ -317,19 +317,18 @@ export const CREATOR_EDITING_STATE_META: Record<
    * word "Delivered", and the "All" filter on the jobs list draws both states
    * in one column, so two different things wore one green word side by side.
    *
-   * The state is still `DELIVERED` — the enum, the column derivation and the
-   * editor's own catalogue key are untouched. Only the creator's word changed,
-   * and it changed to the ACTION the state actually gates: the row mounts
-   * `EditorDeliveryCard`, whose whole content is "Use this video" / "Request
-   * changes" / "Keep my original". So the badge names the decision the creator
-   * owes rather than restating what the editor already did.
+   * ⚠️ THE FIX IS THAT THE TWO WORDS DIFFER, NOT WHICH TWO WORDS THEY ARE.
+   * This briefly read "Review the cut", naming the decision the row asks for.
+   * The owner overruled it, 2026-09-01: *"in use and delivered are fine
+   * statuses just use those as the labels"*. The collision is still solved —
+   * "Delivered" and "In use" are different words — and the state names are
+   * what he reads them as, so the badges now say them.
    *
-   * ⚠️ NOT "Waiting on you": `liveStateLine` already prints exactly that,
-   * with a span, on the same row (lib/editing/jobs-list.ts). A badge repeating
-   * it would be the third telling of one fact on one card.
+   * The state is still `DELIVERED`: the enum, the column derivation and the
+   * editor's own catalogue key were never touched by any of this.
    */
   DELIVERED: {
-    label: "Review the cut",
+    label: "Delivered",
     // ⚠️ AMBER, NOT GREEN, AND THE HUE IS HALF THE FIX. Two green badges in
     // one list read as the same thing at a glance even after the words differ.
     // Green now means SETTLED on this page and nothing else (IN_USE,
@@ -339,12 +338,15 @@ export const CREATOR_EDITING_STATE_META: Record<
     needsYou: true,
   },
   IN_USE: {
-    // Owner, 2026-09-01: *"rename 'on the post' to 'delivered'"*. WORDS ONLY —
-    // the state is still `IN_USE` (videoId === editedVideoId, the condition
-    // that releases the publish hold in lib/posts/editor-hold.ts) and nothing
-    // was renamed in the schema or the state vocabulary. The word is his and
-    // it stays; the state it used to collide with is the one that moved.
-    label: "Delivered",
+    // Owner, 2026-09-01, twice. First *"rename 'on the post' to 'delivered'"*,
+    // which landed on the word DELIVERED already had. Then, once both states
+    // were on screen together: *"in use and delivered are fine statuses just
+    // use those as the labels"*. So this is the STATE NAME, and the other half
+    // of the old collision went back to being the state name too.
+    //
+    // WORDS ONLY, throughout: `IN_USE` is still videoId === editedVideoId, the
+    // condition that releases the publish hold in lib/posts/editor-hold.ts.
+    label: "In use",
     tone: "text-[var(--color-success)]",
     needsYou: false,
   },

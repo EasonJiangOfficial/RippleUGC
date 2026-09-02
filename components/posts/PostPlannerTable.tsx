@@ -3585,16 +3585,16 @@ function Row({
         </StatusPicker>
         {!isPlaceholder ? (
           <>
+            {/* The row STATES the hold; it takes no footage decision. The
+                "Approve video" button that used to live here went on
+                2026-09-01 (owner: *"remove it from the row, you cant even
+                watch the video"*), and with it the last prop this needed
+                beyond the two video ids. `onFootageUpdate` is unchanged and
+                still serves the slide-out paths above. */}
             <FootageWorkflowActions
-              postId={post.id}
               creativePhase={phase}
-              editorState={post.editorState ?? "NOT_STARTED"}
-              hasVideo={Boolean(post.video?.id)}
               videoId={post.video?.id ?? post.videoId ?? null}
               editedVideoId={post.editedVideoId}
-              brandId={brandId}
-              footageApprovedAt={post.footageApprovedAt}
-              onUpdated={(patch) => onFootageUpdate(patch)}
             />
             {post.atEditors ? (
               /* Same TAG idiom as "Approved" below: a tinted, low-contrast

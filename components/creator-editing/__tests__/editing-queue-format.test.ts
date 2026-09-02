@@ -450,11 +450,13 @@ describe("the creator's seven badges are seven different badges", () => {
     // DELIVERED asks the creator to pick a video; IN_USE is the post already
     // publishing the cut. Same tab boundary, opposite meanings, so they must
     // not share a colour either.
-    expect(CREATOR_EDITING_STATE_META.DELIVERED.label).toBe("Review the cut");
+    // The owner's words, 2026-09-01: *"in use and delivered are fine statuses
+    // just use those as the labels"*. Two DIFFERENT words is the whole fix.
+    expect(CREATOR_EDITING_STATE_META.DELIVERED.label).toBe("Delivered");
     expect(CREATOR_EDITING_STATE_META.DELIVERED.tone).not.toBe(
       CREATOR_EDITING_STATE_META.IN_USE.tone,
     );
-    expect(CREATOR_EDITING_STATE_META.IN_USE.label).toBe("Delivered");
+    expect(CREATOR_EDITING_STATE_META.IN_USE.label).toBe("In use");
     expect(CREATOR_EDITING_STATE_META.IN_USE.tone).toBe(
       CREATOR_EDITING_STATE_META.EDITOR_FINISHED.tone,
     );
