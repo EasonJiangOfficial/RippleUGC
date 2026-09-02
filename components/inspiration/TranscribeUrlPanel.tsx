@@ -114,10 +114,6 @@ export function TranscribeUrlPanel() {
               >
                 Get the script from any link
               </h2>
-              <p className="max-w-xl text-sm leading-relaxed text-themed-muted">
-                Paste an Instagram or TikTok video link and we&apos;ll write out
-                everything that is said in it.
-              </p>
             </div>
           </div>
 

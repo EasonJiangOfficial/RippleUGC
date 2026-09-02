@@ -1060,15 +1060,6 @@ export function AskPanel({
                 >
                   Ask the research agent
                 </h2>
-                <p className="max-w-xl text-sm leading-relaxed text-themed-muted">
-                  Every answer is grounded in real trending videos, creators,
-                  and formats
-                  <span className="hidden sm:inline">
-                    {" "}
-                    from your niches, with sources you can open
-                  </span>
-                  .
-                </p>
               </div>
             </div>
 
