@@ -86,7 +86,9 @@ import { priceCredits } from "@/lib/credits/rates";
 import {
   DEFAULT_PLATFORM_COUNT,
   MAX_VIDEOS_PER_MONTH,
+  centsPerCredit,
   estimateCredits,
+  packSavingPercent,
   recommendPack,
   type CreditPack,
   type PublicCreditPack,
@@ -99,31 +101,53 @@ import { rememberTopup } from "@/components/credits/topup-return";
 const SLIDER = "w-full accent-[var(--link)] cursor-pointer";
 
 /**
- * Where the DRAG stops. `MAX_VIDEOS_PER_MONTH` is 1000 and stays the real
+ * Where the DRAG stops. `MAX_VIDEOS_PER_MONTH` is 2000 and stays the real
  * ceiling — the number field beside the slider accepts it — but a 0-1000 track
  * puts every realistic value in its first 3%, which is how the owner's
  * screenshot ended up reading 386 videos a month. A track a creator can
  * actually aim with is worth more than a track that reaches a value nobody
  * drags to on purpose.
+ *
+ * ⬅️ RAISED 60 -> 300 (2026-09-01). Owner: *"I don't think you understand the
+ * scale of how many videos UGC creators post. Some posts like 300 videos a
+ * month … make sure the sliders go up to 300."* A track that stopped at 60 could
+ * not express the heaviest real customer at all: they hit the end of it and had
+ * to know to type. 300 is the owner's stated ceiling for the DRAG;
+ * `MAX_VIDEOS_PER_MONTH` (2000) is still the real one and the number field
+ * beside the slider still accepts it.
  */
-const SLIDER_MAX_VIDEOS = 60;
+const SLIDER_MAX_VIDEOS = 300;
 
-/** The pack art. Keyed by the pack token the server owns, so a pack this
- *  runtime cannot sell simply never looks one up. */
-const PACK_ART: Record<CreditPack["id"], { src: string; alt: string }> = {
-  refill: {
+/**
+ * The pack art. Keyed by the pack token the server owns, so a pack this runtime
+ * cannot sell simply never looks one up.
+ *
+ * ⚠️ PARTIAL ON PURPOSE, AND THE LADDER SHIFTED UP ONE RUNG (2026-09-01). The
+ * Agency pack made the ladder five long, and five cards do not fit this page at
+ * any width. Refill left the grid for the "just topping up?" row under it (see
+ * `cardPacks` below), so it needs no art: hence `Partial`, and a card draws a
+ * plate only when there is one.
+ *
+ * The four cards that remain keep the ESCALATION the art exists to show — loose
+ * coins, a heap, a mound, an overflowing chest — so each file moved one rung up.
+ * The FILENAMES therefore no longer match the pack that renders them; the `alt`
+ * text describes the picture actually shown, which is the half that has to be
+ * true. Renaming four webp files would be churn for a decoration.
+ */
+const PACK_ART: Partial<Record<CreditPack["id"], { src: string; alt: string }>> = {
+  starter: {
     src: "/credits/pack-refill.webp",
     alt: "Three Ripple credit coins lying loose",
   },
-  starter: {
+  creator: {
     src: "/credits/pack-starter.webp",
     alt: "A low heap of Ripple credit coins",
   },
-  creator: {
+  studio: {
     src: "/credits/pack-creator.webp",
     alt: "A tall mound of Ripple credit coins",
   },
-  studio: {
+  agency: {
     src: "/credits/pack-studio.webp",
     alt: "An open blue chest overflowing with Ripple credit coins",
   },
@@ -141,6 +165,69 @@ const ART_PX = 140;
  * the planner rather than to a generic page.
  */
 const ORIGINS = new Set(["create", "editing"]);
+
+/**
+ * "$0.80" from 80 cents. ALWAYS two decimals: the per-credit rate is the number
+ * a heavy buyer compares rungs with, and $1 vs $0.95 is the entire comparison.
+ */
+function perCreditLabel(cents: number): string {
+  return `$${(cents / 100).toFixed(2)}`;
+}
+
+/**
+ * "$1,400" / "$637" from cents. Whole dollars stay whole (every pack price is
+ * a round dollar today) and a stray cent is still shown rather than hidden,
+ * because this is the figure the checkout is about to charge.
+ */
+function priceLabel(cents: number): string {
+  return `$${(cents / 100).toLocaleString("en-US", {
+    minimumFractionDigits: cents % 100 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+/**
+ * The volume-discount line: what a credit costs on this rung, and how much
+ * cheaper that is than the entry rung.
+ *
+ * ⚠️ NOTHING HERE IS TYPED IN. Owner, 2026-09-01: *"As the credit packages
+ * increase add some discounts"*. Both figures are derived from the Stripe
+ * amount the packs route sends with each pack (`priceCents`), so:
+ *   • a pack whose price this runtime could not read renders NOTHING, rather
+ *     than a made-up saving;
+ *   • the baseline pack, and a ladder that is still flat $1/credit, render no
+ *     BADGE at all — never "0% off" — because `packSavingPercent` returns 0
+ *     for all three cases;
+ *   • the day the remaining discounted Stripe prices exist, these badges
+ *     become correct with no code change, whatever numbers were chosen.
+ */
+function PerCreditNote({
+  pack,
+  packs,
+  className,
+}: {
+  pack: PublicCreditPack;
+  packs: readonly PublicCreditPack[];
+  className?: string;
+}) {
+  const rate = centsPerCredit(pack);
+  if (rate === null || pack.priceCents === undefined) return null;
+  const saving = packSavingPercent(pack, packs);
+  return (
+    <p className={cn("flex flex-wrap items-center gap-x-2 gap-y-1 text-label", className)}>
+      <span className="font-mono nums text-themed">{priceLabel(pack.priceCents)}</span>
+      {saving > 0 && (
+        <span
+          data-testid={`credit-pack-saving-${pack.id}`}
+          className="border border-[var(--link)] px-1.5 py-0.5 font-mono text-micro uppercase text-[var(--link)]"
+        >
+          Save {saving}%
+        </span>
+      )}
+      <span className="text-themed-muted">{perCreditLabel(rate)} per credit</span>
+    </p>
+  );
+}
 
 function Row({
   label,
@@ -266,6 +353,39 @@ function CreditsPageInner() {
   const recommended = useMemo(
     () => (packs?.length ? recommendPack(estimate.totalCredits, packs) : null),
     [estimate.totalCredits, packs],
+  );
+
+  /**
+   * ═══ FOUR CARDS, NOT FIVE (2026-09-01) ═══════════════════════════════════
+   * The Agency pack makes the ladder five rungs long, and five cards do not fit
+   * this page at any width: the container is `max-w-5xl` (1024px), so five
+   * across leaves ~180px per card for a 140px render, a heading, a figure, a
+   * blurb and a 44px button, and at 375 it is five stacked screens before the
+   * estimator is even reached.
+   *
+   * Refill is the rung that earns demotion rather than a smaller card. It is
+   * not a size anyone SHOPS for: it exists for "I am 2 credits short of the
+   * edit in front of me" (see lib/credits/packs.ts). So it becomes a single
+   * "just topping up?" row under the grid, and the four sizes a creator
+   * actually chooses between keep full cards.
+   *
+   * ⚠️ THE BADGE FOLLOWS IT. `recommendPack` still runs over EVERY sellable
+   * pack, Refill included, so a small month (16 videos = 24 credits) still
+   * recommends Refill — and that row therefore renders the same "covers your
+   * month" marker a card does. Dropping Refill from the recommendation instead
+   * would up-sell a 100-credit pack for a 24-credit month.
+   */
+  const cardPacks = useMemo(() => packs?.filter((p) => p.id !== "refill") ?? [], [packs]);
+  const refillPack = useMemo(() => packs?.find((p) => p.id === "refill") ?? null, [packs]);
+
+  /**
+   * Does this runtime actually give a volume discount? DERIVED, so the sentence
+   * that promises one cannot outlive the prices that back it: while the ladder
+   * is still flat $1/credit this is false and the line is not rendered.
+   */
+  const hasVolumeDiscount = useMemo(
+    () => (packs ?? []).some((p) => packSavingPercent(p, packs ?? []) > 0),
+    [packs],
   );
 
   // ONE source for both figures — the versioned table the ledger charges
@@ -483,6 +603,7 @@ function CreditsPageInner() {
           <p className="text-label text-themed-muted">
             One payment. Credits never expire and stack on top of your monthly
             allowance.
+            {hasVolumeDiscount && " Bigger packs cost less per credit."}
           </p>
         </div>
 
@@ -515,19 +636,23 @@ function CreditsPageInner() {
             </p>
           </div>
         ) : (
-          <div
-            className={cn(
-              "mt-4 grid gap-4",
-              packs.length >= 4
-                ? "sm:grid-cols-2 lg:grid-cols-4"
-                : packs.length === 3
-                  ? "md:grid-cols-3"
-                  : packs.length === 2
-                    ? "sm:grid-cols-2"
-                    : "max-w-sm",
-            )}
-          >
-            {packs.map((pack) => {
+          <>
+            <div
+              className={cn(
+                "mt-4 grid gap-4",
+                cardPacks.length >= 4
+                  ? "sm:grid-cols-2 lg:grid-cols-4"
+                  : cardPacks.length === 3
+                    ? "md:grid-cols-3"
+                    : cardPacks.length === 2
+                      ? "sm:grid-cols-2"
+                      : "max-w-sm",
+                // A runtime with ONLY the Refill price configured has no cards
+                // at all, and an empty grid would still print its top margin.
+                cardPacks.length === 0 && "hidden",
+              )}
+            >
+            {cardPacks.map((pack) => {
               const isPick = recommended?.id === pack.id;
               const art = PACK_ART[pack.id];
               return (
@@ -545,12 +670,13 @@ function CreditsPageInner() {
                       separates them from the copy without adding a card edge
                       inside a card. Explicit width/height on the image, so a
                       four-across row cannot reflow as the files land. */}
-                  <div
-                    className={cn(
-                      "flex h-[168px] items-center justify-center border-b border-[var(--hairline)]",
-                      "bg-[color-mix(in_srgb,var(--link)_7%,transparent)]",
-                    )}
-                  >
+                  {art && (
+                    <div
+                      className={cn(
+                        "flex h-[168px] items-center justify-center border-b border-[var(--hairline)]",
+                        "bg-[color-mix(in_srgb,var(--link)_7%,transparent)]",
+                      )}
+                    >
                     {/* `unoptimized` IS LOAD-BEARING, not a shortcut. Next's
                         optimizer re-encodes these to JPEG at this size, which
                         DROPS THE ALPHA CHANNEL — the cut-out coins came back
@@ -569,7 +695,8 @@ function CreditsPageInner() {
                       loading="eager"
                       className="h-[140px] w-[140px] object-contain"
                     />
-                  </div>
+                    </div>
+                  )}
 
                   <div className="flex flex-1 flex-col p-5">
                     {/* THE BADGE HAS A RESERVED SLOT ON EVERY CARD, NOT JUST
@@ -605,6 +732,7 @@ function CreditsPageInner() {
                         credits
                       </span>
                     </p>
+                    <PerCreditNote pack={pack} packs={packs} className="mt-2" />
                     <p className="mt-3 flex-1 text-label text-themed-muted">
                       {pack.blurb}
                     </p>
@@ -640,7 +768,65 @@ function CreditsPageInner() {
                 </div>
               );
             })}
-          </div>
+            </div>
+
+            {/* ─── JUST TOPPING UP? ────────────────────────────────────────
+                The Refill rung as one row rather than a fifth card — see
+                `cardPacks` above for why it left the grid. It keeps its
+                `credit-pack-refill` / `credit-pack-buy-refill` hooks, so the
+                pack is exactly as buyable as it was, and it carries the same
+                recommendation marker a card does. */}
+            {refillPack && (
+              <div
+                className="mt-4 flex flex-wrap items-center justify-between gap-3 surface-card px-5 py-4"
+                data-testid={`credit-pack-${refillPack.id}`}
+              >
+                <div className="min-w-0">
+                  <p className="text-body-sm text-themed">
+                    Just topping up? {refillPack.name} is {refillPack.credits} credits.
+                  </p>
+                  <p className="mt-1 text-label text-themed-muted">{refillPack.blurb}</p>
+                  <PerCreditNote pack={refillPack} packs={packs} className="mt-1" />
+                </div>
+                <div className="flex items-center gap-3">
+                  {recommended?.id === refillPack.id && (
+                    <span className="flex items-center gap-1 font-mono text-micro uppercase text-[var(--link)]">
+                      <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      Covers your month
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void buy(refillPack)}
+                    disabled={busyPack !== null}
+                    data-testid={`credit-pack-buy-${refillPack.id}`}
+                    className={cn(
+                      // h-11 = the same 44px touch floor the pack buttons use.
+                      "flex h-11 shrink-0 items-center justify-center gap-1.5 px-4 text-control font-medium transition-colors duration-state ease-state disabled:cursor-not-allowed disabled:opacity-50",
+                      recommended?.id === refillPack.id
+                        ? "glass-button-primary"
+                        : "glass-button",
+                    )}
+                  >
+                    {busyPack === refillPack.id ? (
+                      <>
+                        <RippleLoader
+                          variant="inline"
+                          hideLabel
+                          color="current"
+                          label="Opening checkout"
+                          size={14}
+                        />
+                        Opening checkout…
+                      </>
+                    ) : (
+                      `Buy ${refillPack.name}`
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
         )}
       </section>
 

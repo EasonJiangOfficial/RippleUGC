@@ -79,6 +79,21 @@ const LEDGER = {
   ],
 };
 
+/**
+ * Fixture only — see the note where it is used. These are the LIVE Stripe
+ * amounts in cents as of 2026-09-01 ($25 / $95 / $270 / $637 / $1,400), copied
+ * so the harness shows the same rounding the real page does: Studio is $637,
+ * i.e. $0.849 a credit, which is the case that proves the badge rounds DOWN to
+ * 15% rather than up to 16%.
+ */
+const HARNESS_PRICE_CENTS: Record<string, number> = {
+  refill: 2_500,
+  starter: 9_500,
+  creator: 27_000,
+  studio: 63_700,
+  agency: 140_000,
+};
+
 function installStubFetch(admin: boolean) {
   const real = window.fetch.bind(window);
   window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -99,7 +114,17 @@ function installStubFetch(admin: boolean) {
       return new Response(
         JSON.stringify({
           purchasable: true,
-          packs: CREDIT_PACKS.map(toPublicPack),
+          // `priceCents` is what the real route reads from Stripe at request
+          // time, and it is what the page derives its "save N%" badge and its
+          // per-credit rate from. A harness that omitted it would screenshot a
+          // page with the discount row missing on every card — i.e. it would
+          // review the one state we most need to look at. These amounts are
+          // the intended ladder ($1.00 down to $0.80 a credit) and are a
+          // FIXTURE: nothing reads them outside this file, and the live page
+          // takes Stripe's word instead.
+          packs: CREDIT_PACKS.map((pack) =>
+            toPublicPack(pack, HARNESS_PRICE_CENTS[pack.id]),
+          ),
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       );

@@ -103,16 +103,32 @@ describe("what a $1 credit IMPLIES elsewhere — the half of this pair that live
    * re-read what the owner has to create in Stripe. Deriving the expectation
    * from `CREDIT_PACKS` would make it pass for any ladder at all.
    *
-   * SO: the owner must create FOUR one-time Stripe prices — $25, $100, $300 and
-   * $750 — named by `STRIPE_CREDIT_PACK_REFILL_PRICE_ID`,
-   * `STRIPE_CREDIT_TOPUP_PRICE_ID`, `STRIPE_CREDIT_PACK_CREATOR_PRICE_ID` and
-   * `STRIPE_CREDIT_PACK_STUDIO_PRICE_ID`. Only the second exists today; the
-   * other three packs are inert until their price ids are set (`sellablePacks`,
-   * and `GET /api/credits/packs`, which is what stops /credits offering them).
+   * ⬅️ A FIFTH PACK ON 2026-09-01: `agency`, 1750 credits, ABOVE the Studio.
+   * Owner: *"Some posts like 300 videos a month. There's no credit package that
+   * will suit that right now."* 300 videos posted and edited is 1650 credits,
+   * so the ladder's top rung covered under half of its heaviest customer. The
+   * list below is still a LITERAL for the same reason it always was.
+   *
+   * SO: the owner must create FIVE one-time Stripe prices, named by
+   * `STRIPE_CREDIT_PACK_REFILL_PRICE_ID`, `STRIPE_CREDIT_TOPUP_PRICE_ID`,
+   * `STRIPE_CREDIT_PACK_CREATOR_PRICE_ID`, `STRIPE_CREDIT_PACK_STUDIO_PRICE_ID`
+   * and `STRIPE_CREDIT_PACK_AGENCY_PRICE_ID`. A pack whose id is unset is inert
+   * (`sellablePacks`, and `GET /api/credits/packs`, which is what stops
+   * /credits offering it).
+   *
+   * ⚠️ FACE VALUE IS NOT THE PRICE ANY MORE, AND THIS TEST IS ABOUT FACE VALUE.
+   * Owner, same day: *"As the credit packages increase add some discounts"* —
+   * so the bigger rungs are SOLD BELOW the $1.00/credit face value computed
+   * here (the intent is $0.95 / $0.90 / $0.85 / $0.80 per credit). This
+   * assertion is unaffected: `creditsToCents` converts CREDITS TO FACE VALUE,
+   * which is what a credit is worth when spent, not what it was bought for.
+   * The discount lives in Stripe and is derived from there at request time
+   * (`packSavingPercent`, lib/credits/packs.ts) precisely so no second copy of
+   * a price exists in this repo to disagree with it.
    */
-  it("implies pack prices of $25 / $100 / $300 / $750 — NOT verifiable from this repo", () => {
+  it("implies pack FACE VALUES of $25 / $100 / $300 / $750 / $1750 — NOT verifiable from this repo", () => {
     const implied = CREDIT_PACKS.map((p) => creditsToCents(p.credits) / 100);
-    expect(implied).toEqual([25, 100, 300, 750]);
+    expect(implied).toEqual([25, 100, 300, 750, 1750]);
     // And there is genuinely no amount stored next to them to compare against —
     // only a price-id env var name. That absence is the design, not an omission.
     for (const pack of CREDIT_PACKS) {

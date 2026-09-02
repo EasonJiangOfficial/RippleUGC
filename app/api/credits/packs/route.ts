@@ -51,6 +51,7 @@
  */
 import { NextResponse } from "next/server";
 import { sellablePacks, toPublicPack, type PublicCreditPack } from "@/lib/credits/packs";
+import { packPriceCents } from "@/lib/credits/pack-prices";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 
 export interface CreditPacksResponse {
@@ -84,10 +85,24 @@ export async function GET(): Promise<NextResponse> {
   // ADMIN is the one unmetered plan that MAY buy — see the docblock.
   const purchasable = !trialFunded && (creditMetered || plan === "ADMIN");
 
+  // Not merely hidden by the client: a non-metered creator is never SENT the
+  // list, so no future render path can surface it. Q8 also means the Stripe
+  // lookup below never runs for them — a price IS a number, and they get none.
+  if (!purchasable) {
+    return NextResponse.json({ purchasable, packs: [] } satisfies CreditPacksResponse);
+  }
+
+  // ═══ THE PRICE RIDES ALONG SO THE DISCOUNT CAN BE DERIVED ════════════════
+  // Owner, 2026-09-01: *"As the credit packages increase add some discounts"*.
+  // The page computes each pack's per-credit rate and its saving against the
+  // entry rung from THIS number, so the badge is always the discount Stripe
+  // will actually charge. `packPriceCents` fails open: an unresolvable amount
+  // simply omits `priceCents`, and the pack is still sold with no badge.
+  const sellable = sellablePacks();
+  const amounts = await packPriceCents(sellable);
+
   return NextResponse.json({
     purchasable,
-    // Not merely hidden by the client: a non-metered creator is never SENT the
-    // list, so no future render path can surface it.
-    packs: purchasable ? sellablePacks().map(toPublicPack) : [],
+    packs: sellable.map((pack) => toPublicPack(pack, amounts.get(pack.id))),
   } satisfies CreditPacksResponse);
 }

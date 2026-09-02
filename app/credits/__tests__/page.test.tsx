@@ -428,3 +428,177 @@ describe("sizing", () => {
     );
   });
 });
+
+/**
+ * ═══ 300 VIDEOS A MONTH — THE SCALE THE PAGE HAD TO GROW INTO ══════════════
+ * Owner, 2026-09-01: *"I don't think you understand the scale of how many
+ * videos UGC creators post. Some posts like 300 videos a month. There's no
+ * credit package that will suit that right now. Create one and make sure the
+ * sliders go up to 300."* Both halves are asserted here: the track reaches it,
+ * and the pack that gets the badge there can actually pay for the month.
+ */
+describe("the heavy creator: 300 videos a month", () => {
+  const videosSlider = () =>
+    screen.getByLabelText("Videos a month") as HTMLInputElement;
+  const editedSlider = () =>
+    screen.getByLabelText("…of those, edited for you") as HTMLInputElement;
+
+  const setVideos = (n: number) =>
+    fireEvent.change(videosSlider(), { target: { value: String(n) } });
+  const setEdited = (n: number) =>
+    fireEvent.change(editedSlider(), { target: { value: String(n) } });
+
+  it("BOTH tracks reach 300 — a heavy creator never runs out of slider", async () => {
+    stubFetch({ balance: METERED });
+    render(<CreditsPage />);
+    await waitFor(() => expect(screen.getByTestId("credits-estimate")).toBeTruthy());
+
+    expect(videosSlider().max).toBe("300");
+    setVideos(300);
+    // The edited track is clamped to the videos track, so it only reaches 300
+    // once 300 videos are posted — which is exactly the ceiling case.
+    expect(editedSlider().max).toBe("300");
+  });
+
+  it("300 posted AND 300 edited quotes the month and badges Agency", async () => {
+    stubFetch({ balance: METERED });
+    render(<CreditsPage />);
+    await waitFor(() => expect(screen.getByTestId("credit-pack-agency")).toBeTruthy());
+
+    setVideos(300);
+    setEdited(300);
+
+    const expected =
+      300 * priceCredits("PREMIUM_POST", DEFAULT_PLATFORM_COUNT) +
+      300 * priceCredits("EDIT");
+    await waitFor(() =>
+      expect(screen.getByTestId("credits-estimate").textContent).toBe(
+        `${expected} credits / month`,
+      ),
+    );
+    // The badge lives on exactly one card, and it is the only pack big enough.
+    expect(screen.getByTestId("credit-pack-agency").textContent).toMatch(
+      /covers your month/i,
+    );
+    expect(screen.getByTestId("credit-pack-studio").textContent).not.toMatch(
+      /covers your month/i,
+    );
+  });
+
+  it("300 posted with NOTHING edited still fits Studio — nobody is up-sold", async () => {
+    stubFetch({ balance: METERED });
+    render(<CreditsPage />);
+    await waitFor(() => expect(screen.getByTestId("credit-pack-studio")).toBeTruthy());
+
+    setVideos(300);
+    setEdited(0);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("credits-estimate").textContent).toBe(
+        `${300 * priceCredits("PREMIUM_POST", DEFAULT_PLATFORM_COUNT)} credits / month`,
+      ),
+    );
+    expect(screen.getByTestId("credit-pack-studio").textContent).toMatch(
+      /covers your month/i,
+    );
+    expect(screen.getByTestId("credit-pack-agency").textContent).not.toMatch(
+      /covers your month/i,
+    );
+  });
+
+  it("⛔ you cannot be quoted for editing more videos than you post", async () => {
+    stubFetch({ balance: METERED });
+    render(<CreditsPage />);
+    await waitFor(() => expect(screen.getByTestId("credits-estimate")).toBeTruthy());
+
+    setVideos(300);
+    setEdited(300);
+    // Dropping the videos count must drag the edited count down with it, or the
+    // page would quote "edit 300 of 20 videos" until the next interaction.
+    setVideos(20);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("credits-estimate").textContent).toBe(
+        `${
+          20 * priceCredits("PREMIUM_POST", DEFAULT_PLATFORM_COUNT) +
+          20 * priceCredits("EDIT")
+        } credits / month`,
+      ),
+    );
+    expect(Number(editedSlider().value)).toBe(20);
+  });
+});
+
+/**
+ * ═══ THE VOLUME DISCOUNT IS RENDERED FROM STRIPE'S OWN AMOUNT ══════════════
+ * Owner, 2026-09-01: *"As the credit packages increase add some discounts"*.
+ * The page never states a percentage; it divides the price the packs route
+ * sent by the pack size and compares that to the entry rung. So these tests
+ * feed prices, not percentages.
+ */
+describe("volume discount", () => {
+  const priced = (rates: Record<string, number>) =>
+    SELLABLE.map((p) =>
+      rates[p.id] === undefined
+        ? p
+        : { ...p, priceCents: Math.round(p.credits * rates[p.id]) },
+    );
+
+  it("shows the per-credit rate and the saving off the entry rung", async () => {
+    stubFetch({
+      balance: METERED,
+      packs: {
+        purchasable: true,
+        // $1.00 / $0.95 / $0.90 / $0.85 / $0.80 per credit.
+        packs: priced({ refill: 100, starter: 95, creator: 90, studio: 85, agency: 80 }),
+      },
+    });
+    render(<CreditsPage />);
+    await waitFor(() => expect(screen.getByTestId("credit-pack-agency")).toBeTruthy());
+
+    expect(screen.getByTestId("credit-pack-saving-agency").textContent).toContain(
+      "Save 20%",
+    );
+    expect(screen.getByTestId("credit-pack-saving-studio").textContent).toContain(
+      "Save 15%",
+    );
+    expect(screen.getByTestId("credit-pack-agency").textContent).toContain(
+      "$0.80 per credit",
+    );
+    // ⛔ The baseline rung is the one that must say nothing.
+    expect(screen.queryByTestId("credit-pack-saving-refill")).toBeNull();
+    expect(screen.getByTestId("credit-pack-refill").textContent).toContain(
+      "$1.00 per credit",
+    );
+  });
+
+  it("⛔ a FLAT ladder badges nothing — today's real state, and not '0% off'", async () => {
+    stubFetch({
+      balance: METERED,
+      packs: {
+        purchasable: true,
+        packs: priced({ refill: 100, starter: 100, creator: 100, studio: 100, agency: 100 }),
+      },
+    });
+    render(<CreditsPage />);
+    await waitFor(() => expect(screen.getByTestId("credit-pack-agency")).toBeTruthy());
+
+    for (const p of CREDIT_PACKS) {
+      expect(screen.queryByTestId(`credit-pack-saving-${p.id}`)).toBeNull();
+    }
+    expect(screen.queryByText(/0% off|save 0/i)).toBeNull();
+    // And the promise in the section header is not made either.
+    expect(screen.queryByText(/cost less per credit/i)).toBeNull();
+  });
+
+  it("says nothing at all when the runtime could not read a price", async () => {
+    stubFetch({ balance: METERED });
+    render(<CreditsPage />);
+    await waitFor(() => expect(screen.getByTestId("credit-pack-agency")).toBeTruthy());
+
+    for (const p of CREDIT_PACKS) {
+      expect(screen.queryByTestId(`credit-pack-saving-${p.id}`)).toBeNull();
+    }
+    expect(screen.queryByText(/per credit$/)).toBeNull();
+  });
+});

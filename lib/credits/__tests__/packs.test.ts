@@ -11,6 +11,9 @@ import { describe, it, expect } from "vitest";
 import { priceCredits } from "@/lib/credits/rates";
 import {
   CREDIT_PACKS,
+  centsPerCredit,
+  packSavingPercent,
+  toPublicPack,
   DEFAULT_PLATFORM_COUNT,
   MAX_PLATFORMS_PER_POST,
   MAX_VIDEOS_PER_MONTH,
@@ -120,8 +123,67 @@ describe("recommendPack", () => {
 
   it("falls back to the LARGEST when nothing covers it, never to nothing", () => {
     // 30 videos all edited = 180 credits at v2; a bigger month can exceed even
-    // Studio. "We can't help you" is the wrong answer — packs stack.
-    expect(recommendPack(10_000)?.id).toBe("studio");
+    // the top pack. "We can't help you" is the wrong answer — packs stack.
+    // ⬅️ MOVED studio -> agency on 2026-09-01 with the new top rung. This is
+    // the same assertion, not a weaker one: it pins whatever the LARGEST pack
+    // is, and the largest changed.
+    expect(recommendPack(10_000)?.id).toBe("agency");
+  });
+
+  /**
+   * ═══ THE OWNER'S OWN SCALE, PRICED THROUGH THE REAL TABLE ════════════════
+   * Owner, 2026-09-01: *"Some posts like 300 videos a month. There's no credit
+   * package that will suit that right now."* These are the two ends of that
+   * month, and NOTHING here is a literal credit figure: every expectation is
+   * derived through `priceCredits`, so appending a rate version moves the test
+   * with the ladder instead of freezing yesterday's prices into an assertion.
+   */
+  describe("300 videos a month — the scale the Agency pack exists for", () => {
+    it("300 posted AND all 300 edited is covered by Agency, the new top rung", () => {
+      const e = estimateCredits(300, 300);
+      // 300 * (0.5 * 3 platforms) + 300 * 4 = 1650 under rate table v3.
+      expect(e.totalCredits).toBe(
+        300 * priceCredits("PREMIUM_POST", DEFAULT_PLATFORM_COUNT) +
+          300 * priceCredits("EDIT"),
+      );
+      const pick = recommendPack(e.totalCredits);
+      expect(pick?.id).toBe("agency");
+      // The badge must mean what it says: the pack has to actually COVER it.
+      expect(pick!.credits).toBeGreaterThanOrEqual(e.totalCredits);
+    });
+
+    it("⛳ THE BUG: the old top rung could not cover that month at all", () => {
+      const studio = CREDIT_PACKS.find((p) => p.id === "studio")!;
+      expect(studio.credits).toBeLessThan(estimateCredits(300, 300).totalCredits);
+    });
+
+    it("300 posted with NOTHING edited still fits Studio, so nobody is up-sold", () => {
+      const e = estimateCredits(300, 0);
+      expect(e.totalCredits).toBe(
+        300 * priceCredits("PREMIUM_POST", DEFAULT_PLATFORM_COUNT),
+      );
+      expect(recommendPack(e.totalCredits)?.id).toBe("studio");
+    });
+
+    it("clamps edited to posted, so 'edit 400 of 300 videos' can never be quoted", () => {
+      const e = estimateCredits(300, 400);
+      expect(e.edited).toBe(300);
+      expect(e.totalCredits).toBe(estimateCredits(300, 300).totalCredits);
+    });
+
+    it("the Agency blurb stays honest at 1750 credits", () => {
+      const agency = CREDIT_PACKS.find((p) => p.id === "agency")!;
+      const post = priceCredits("PREMIUM_POST", DEFAULT_PLATFORM_COUNT);
+      const combo = post + priceCredits("EDIT");
+      // Both figures ROUND DOWN — a blurb may never promise a post the pack
+      // cannot pay for.
+      expect(agency.blurb).toBe(
+        `${Math.floor(agency.credits / post)} premium posts, or ` +
+          `${Math.floor(agency.credits / combo)} with an edit each, ` +
+          `at ${DEFAULT_PLATFORM_COUNT} platforms per post.`,
+      );
+      expect(Math.floor(agency.credits / combo)).toBeGreaterThanOrEqual(300);
+    });
   });
 
   it("returns null only when there is genuinely nothing to sell", () => {
@@ -161,6 +223,17 @@ describe("rate-table integrity", () => {
     expect(allActionsPriced()).toBe(true);
   });
 
+  it("⛳ the slider ceiling can express what the LARGEST pack buys", () => {
+    // The coupling that hung the suite when the Agency pack landed: a pack that
+    // buys more posts than `MAX_VIDEOS_PER_MONTH` allows cannot be reasoned
+    // about by the estimator at all, and the blurb above it then promises a
+    // month the page cannot quote. Adding a bigger pack must raise the ceiling.
+    const biggest = Math.max(...CREDIT_PACKS.map((p) => p.credits));
+    expect(estimateCredits(MAX_VIDEOS_PER_MONTH, 0).totalCredits).toBeGreaterThan(
+      biggest,
+    );
+  });
+
   it("pack sizes ascend, so 'smallest that covers' is well defined", () => {
     const sizes = CREDIT_PACKS.map((p) => p.credits);
     expect([...sizes].sort((a, b) => a - b)).toEqual(sizes);
@@ -175,10 +248,30 @@ describe("rate-table integrity", () => {
     // `estimateCredits`, the exact function the /credits slider calls, so
     // the two can never quote different numbers for the same budget again.
     for (const pack of CREDIT_PACKS) {
+      // ⚠️ BOUNDED, AND THE BOUND IS ASSERTED (2026-09-01). These loops used to
+      // be unbounded and the Agency pack (1,750 credits, i.e. 1,166 posts) hung
+      // them forever: `estimateCredits` clamps at `MAX_VIDEOS_PER_MONTH`, so
+      // once a pack buys more posts than the ceiling can express the condition
+      // is true at every n. The failure mode was the worst kind — a vitest file
+      // that printed nothing and never exited, which reads as a broken machine
+      // rather than a broken ladder. The bound turns that into a failing
+      // assertion, and the ceiling is now raised so it is never reached.
       let posts = 0;
-      while (estimateCredits(posts + 1, 0).totalCredits <= pack.credits) posts++;
+      while (
+        posts < MAX_VIDEOS_PER_MONTH &&
+        estimateCredits(posts + 1, 0).totalCredits <= pack.credits
+      ) {
+        posts++;
+      }
       let combos = 0;
-      while (estimateCredits(combos + 1, combos + 1).totalCredits <= pack.credits) combos++;
+      while (
+        combos < MAX_VIDEOS_PER_MONTH &&
+        estimateCredits(combos + 1, combos + 1).totalCredits <= pack.credits
+      ) {
+        combos++;
+      }
+      expect(posts).toBeLessThan(MAX_VIDEOS_PER_MONTH);
+      expect(combos).toBeLessThan(MAX_VIDEOS_PER_MONTH);
       // ⬅️ SHORTENED 2026-08-31 with the blurb itself: the redesign moved the
       // packs above the estimator, so "like the estimate above" pointed the
       // wrong way and came out. The two DERIVED figures are what this case is
@@ -190,5 +283,96 @@ describe("rate-table integrity", () => {
       // slider's "Assumes N platforms per post" label reads from.
       expect(pack.blurb).toContain(`${DEFAULT_PLATFORM_COUNT} platforms`);
     }
+  });
+});
+
+/**
+ * ═══ THE VOLUME DISCOUNT IS DERIVED FROM STRIPE, NOT DECLARED ══════════════
+ * Owner, 2026-09-01: *"As the credit packages increase add some discounts"*.
+ * The whole point of these tests is that NO percentage exists in the source to
+ * assert against — every figure below is computed from a price and a pack size,
+ * which is exactly what the page does. So when the owner creates the remaining
+ * discounted Stripe prices, or picks different amounts than planned, the badges
+ * follow the checkout instead of contradicting it.
+ */
+describe("packSavingPercent / centsPerCredit", () => {
+  /** The intended ladder: $1.00 / $0.95 / $0.90 / $0.85 / $0.80 per credit. */
+  const LADDER = [
+    { id: "refill", credits: 25, priceCents: 2_500 },
+    { id: "starter", credits: 100, priceCents: 9_500 },
+    { id: "creator", credits: 300, priceCents: 27_000 },
+    { id: "studio", credits: 750, priceCents: 63_700 },
+    { id: "agency", credits: 1750, priceCents: 140_000 },
+  ];
+
+  it("reads the per-credit rate off the price, in cents", () => {
+    expect(centsPerCredit(LADDER[0])).toBe(100);
+    expect(centsPerCredit(LADDER[4])).toBe(80);
+  });
+
+  it("quotes each rung against the SMALLEST pack, rounding the saving DOWN", () => {
+    const pct = (id: string) =>
+      packSavingPercent(LADDER.find((p) => p.id === id)!, LADDER);
+    // $0.849/credit is a 15.06% saving; the badge may never round UP.
+    expect(pct("starter")).toBe(5);
+    expect(pct("creator")).toBe(10);
+    expect(pct("studio")).toBe(15);
+    expect(pct("agency")).toBe(20);
+  });
+
+  it("⛔ the baseline pack gets NO badge — never '0% off'", () => {
+    expect(packSavingPercent(LADDER[0], LADDER)).toBe(0);
+  });
+
+  it("⛔ a FLAT ladder badges nothing at all, which is today's real state", () => {
+    // Only Agency's discounted price exists so far; the rest are still $1 per
+    // credit. Every rung must therefore render no badge rather than a made-up
+    // one, and this stays true if the owner never discounts at all.
+    const flat = LADDER.map((p) => ({ ...p, priceCents: p.credits * 100 }));
+    for (const pack of flat) expect(packSavingPercent(pack, flat)).toBe(0);
+  });
+
+  it("the baseline is the smallest PRICED pack, so an unpriced rung can't skew it", () => {
+    // Refill has no price here, so Starter ($0.95) becomes the baseline and
+    // Agency's saving shrinks accordingly — 20% off $1.00 is 15.7% off $0.95.
+    const partial = LADDER.map((p) =>
+      p.id === "refill" ? { credits: p.credits } : p,
+    );
+    expect(packSavingPercent(partial[4], partial)).toBe(15);
+  });
+
+  it("an unknown price is silent, never a zero rate or a NaN percent", () => {
+    expect(centsPerCredit({ credits: 100 })).toBeNull();
+    expect(packSavingPercent({ credits: 100 }, LADDER)).toBe(0);
+    expect(packSavingPercent(LADDER[4], [])).toBe(0);
+    // No price anywhere: nothing to compare against, so nothing is claimed.
+    const unpriced = LADDER.map((p) => ({ credits: p.credits }));
+    for (const pack of unpriced) expect(packSavingPercent(pack, unpriced)).toBe(0);
+  });
+
+  it("a pack that is somehow DEARER per credit is 0, not a negative badge", () => {
+    const inverted = [
+      { credits: 25, priceCents: 2_000 },
+      { credits: 1750, priceCents: 350_000 },
+    ];
+    expect(packSavingPercent(inverted[1], inverted)).toBe(0);
+  });
+});
+
+describe("toPublicPack carries the price only when there IS one", () => {
+  const studio = CREDIT_PACKS.find((p) => p.id === "studio")!;
+
+  it("attaches a resolved amount", () => {
+    expect(toPublicPack(studio, 63_700).priceCents).toBe(63_700);
+  });
+
+  it("omits the key entirely when the amount is unknown or nonsense", () => {
+    for (const bad of [undefined, null, 0, -1, Number.NaN]) {
+      expect(toPublicPack(studio, bad)).not.toHaveProperty("priceCents");
+    }
+  });
+
+  it("still never ships the env var name", () => {
+    expect(toPublicPack(studio, 63_700)).not.toHaveProperty("priceEnvVar");
   });
 });

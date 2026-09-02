@@ -47,8 +47,27 @@ vi.mock("@/lib/editor/creator-session", () => ({
   })),
 }));
 
+const stripeMock = vi.hoisted(() => ({
+  /** priceId -> unit_amount, or a thrown error when the id is absent. */
+  amounts: new Map<string, number>(),
+  retrieved: [] as string[],
+}));
+vi.mock("@/lib/stripe", () => ({
+  getStripe: () => ({
+    prices: {
+      retrieve: async (id: string) => {
+        stripeMock.retrieved.push(id);
+        const amount = stripeMock.amounts.get(id);
+        if (amount === undefined) throw new Error("No such price");
+        return { unit_amount: amount };
+      },
+    },
+  }),
+}));
+
 import { GET } from "../packs/route";
 import { CREDIT_PACKS } from "@/lib/credits/packs";
+import { __resetPackPriceCache } from "@/lib/credits/pack-prices";
 
 const ALL_ENV_VARS = CREDIT_PACKS.map((p) => p.priceEnvVar);
 const PREV: Record<string, string | undefined> = {};
@@ -62,6 +81,12 @@ beforeEach(() => {
     PREV[v] ??= process.env[v];
     delete process.env[v];
   }
+  stripeMock.amounts.clear();
+  stripeMock.retrieved.length = 0;
+  // The route caches an amount for the life of the process (a Stripe Price's
+  // unit_amount is immutable), so a test that changed the fixture would
+  // otherwise read the previous test's answer.
+  __resetPackPriceCache();
 });
 
 async function call() {
@@ -119,7 +144,7 @@ describe("only what can actually be charged for", () => {
     expect(body.packs).toEqual([]);
   });
 
-  it("returns every pack once all four are configured, smallest first", async () => {
+  it("returns every pack once they are all configured, smallest first", async () => {
     // Derived from the table so a pack added tomorrow is covered here.
     for (const p of CREDIT_PACKS) process.env[p.priceEnvVar] = `price_${p.id}`;
     const { body } = await call();
@@ -261,5 +286,67 @@ describe("auth", () => {
     });
     const res = await GET();
     expect(res.status).toBe(401);
+  });
+});
+
+/**
+ * ═══ THE PRICE ON THE WIRE — WHAT THE DISCOUNT IS DERIVED FROM ═════════════
+ * Owner, 2026-09-01: *"As the credit packages increase add some discounts"*.
+ * /credits computes the badge from `priceCents`, so this route is the seam
+ * where a WRONG or INVENTED price would become a wrong claim on a sales page.
+ * Two properties matter: the amount is Stripe's, and its absence is survivable.
+ */
+describe("the Stripe amount rides along, and its absence is survivable", () => {
+  it("sends what Stripe charges, per pack, in cents", async () => {
+    for (const p of CREDIT_PACKS) process.env[p.priceEnvVar] = `price_${p.id}`;
+    stripeMock.amounts.set("price_refill", 2_500);
+    stripeMock.amounts.set("price_agency", 140_000);
+
+    const { body } = await call();
+    const byId = new Map(
+      body.packs.map((p: { id: string; priceCents?: number }) => [p.id, p.priceCents]),
+    );
+    expect(byId.get("refill")).toBe(2_500);
+    expect(byId.get("agency")).toBe(140_000);
+  });
+
+  it("⛔ OMITS the key for a pack Stripe could not answer for — never guesses", async () => {
+    for (const p of CREDIT_PACKS) process.env[p.priceEnvVar] = `price_${p.id}`;
+    stripeMock.amounts.set("price_agency", 140_000);
+
+    const { body } = await call();
+    for (const pack of body.packs) {
+      // Every pack is still SOLD; only the priced one carries a figure.
+      expect(Object.keys(pack)).toContain("id");
+      if (pack.id !== "agency") expect(pack).not.toHaveProperty("priceCents");
+    }
+    expect(body.packs.length).toBe(CREDIT_PACKS.length);
+  });
+
+  it("a runtime Stripe never answers for still sells every pack", async () => {
+    for (const p of CREDIT_PACKS) process.env[p.priceEnvVar] = `price_${p.id}`;
+    const { body } = await call();
+    expect(body.packs.length).toBe(CREDIT_PACKS.length);
+    for (const pack of body.packs) {
+      expect(Object.keys(pack).sort()).toEqual(["blurb", "credits", "id", "name"]);
+    }
+  });
+
+  it("Q8: a non-purchasable plan is not even PRICED — no Stripe call, no number", async () => {
+    for (const p of CREDIT_PACKS) process.env[p.priceEnvVar] = `price_${p.id}`;
+    stripeMock.amounts.set("price_agency", 140_000);
+    session.plan = "LITE";
+
+    const { body } = await call();
+    expect(body.packs).toEqual([]);
+    expect(stripeMock.retrieved).toEqual([]);
+  });
+
+  it("asks Stripe ONCE per price id, however many times the page asks", async () => {
+    process.env.STRIPE_CREDIT_PACK_AGENCY_PRICE_ID = "price_agency";
+    stripeMock.amounts.set("price_agency", 140_000);
+    await call();
+    await call();
+    expect(stripeMock.retrieved).toEqual(["price_agency"]);
   });
 });

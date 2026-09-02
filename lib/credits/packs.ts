@@ -84,16 +84,26 @@ export const DEFAULT_PLATFORM_COUNT = 3;
 export const MAX_PLATFORMS_PER_POST = 4;
 
 /**
- * Slider ceiling. 1,000/mo, not 30: agencies and multi-account operators run
- * far past one-a-day, and a ceiling that stops at 30 quietly refuses to quote
- * the customers with the biggest bill. The edited slider is clamped to this
- * one rather than carrying its own maximum, so raising the ceiling raises both.
+ * Slider ceiling. Agencies and multi-account operators run far past one-a-day,
+ * and a ceiling that stops low quietly refuses to quote the customers with the
+ * biggest bill. The edited slider is clamped to this one rather than carrying
+ * its own maximum, so raising the ceiling raises both.
  *
- * At the top end (1,000 premium-posted, all edited) the month costs 6,000
+ * ⚠️ IT MUST STAY ABOVE WHAT THE LARGEST PACK BUYS — 1,000 WAS NOT, AND THAT
+ * HUNG THE SUITE (2026-09-01). The Agency pack (1,750 credits) buys 1,166
+ * premium posts at the default fan-out, which a 1,000 ceiling cannot express:
+ * `estimateCredits` saturates, so
+ * `while (estimateCredits(n + 1, 0).totalCredits <= pack.credits) n++` in the
+ * blurb-vs-estimator test never terminated. It did not fail, it SPUN — a
+ * vitest file that produced no output at all. Raised to 2,000, which covers
+ * the top pack with room, and pinned by a guard in this module's own test so
+ * the next pack cannot re-arm it.
+ *
+ * At the top end (2,000 premium-posted, all edited) the month costs 11,000
  * credits — more than any single pack, which is why `recommendPack` falls back
  * to the largest instead of returning nothing.
  */
-export const MAX_VIDEOS_PER_MONTH = 1000;
+export const MAX_VIDEOS_PER_MONTH = 2000;
 
 /**
  * Price a month of intended usage.
@@ -152,7 +162,7 @@ export function estimateCredits(
  */
 export interface CreditPack {
   /** Stable token. The topup route maps it to a price from a CLOSED table. */
-  id: "refill" | "starter" | "creator" | "studio";
+  id: "refill" | "starter" | "creator" | "studio" | "agency";
   name: string;
   credits: number;
   priceEnvVar: string;
@@ -168,12 +178,97 @@ export interface CreditPack {
  * cannot carry either the variable's NAME or (by a later careless edit) its
  * value. The client sends back only `id`; the server re-resolves the price.
  */
-export type PublicCreditPack = Omit<CreditPack, "priceEnvVar">;
+export type PublicCreditPack = Omit<CreditPack, "priceEnvVar"> & {
+  /**
+   * What Stripe charges for this pack, in cents — read from the live Price at
+   * request time, never stored here. OPTIONAL because it can genuinely be
+   * unknown: a runtime with no `STRIPE_SECRET_KEY`, or a Stripe call that
+   * failed, must still sell the pack. Everything derived from it degrades to
+   * "no discount shown" rather than to a wrong number.
+   *
+   * ⚠️ IT IS NOT IN `CreditPack`. There is deliberately NO price literal in
+   * this table (lib/credits/__tests__/cash-value.test.ts asserts the absence):
+   * Stripe is the one place a price lives, and a second copy here could drift
+   * from what the creator is actually charged.
+   */
+  priceCents?: number;
+};
 
-/** Strip the server-only field. The one place the wire shape is produced. */
-export function toPublicPack(pack: CreditPack): PublicCreditPack {
+/**
+ * Strip the server-only field. The one place the wire shape is produced.
+ * `priceCents` is attached ONLY when the caller resolved a real amount — see
+ * lib/credits/pack-prices.ts, which is the server-side half.
+ */
+export function toPublicPack(
+  pack: CreditPack,
+  priceCents?: number | null,
+): PublicCreditPack {
   const { priceEnvVar: _priceEnvVar, ...rest } = pack;
-  return rest;
+  return typeof priceCents === "number" && Number.isFinite(priceCents) && priceCents > 0
+    ? { ...rest, priceCents }
+    : rest;
+}
+
+/**
+ * ═══ THE VOLUME DISCOUNT IS DERIVED, NEVER TYPED ═══════════════════════════
+ * Owner, 2026-09-01: *"As the credit packages increase add some discounts"*.
+ * The obvious implementation — a `discountPercent: 20` beside each pack — is
+ * the one thing that must not be built. Stripe is where a price actually
+ * lives; a percentage written here would be a THIRD copy of a number (Stripe's
+ * amount, the pack size, the claim) and the first two can move without the
+ * third. At the time of writing only some of the discounted Stripe prices
+ * exist, so a hardcoded ladder would already be advertising a discount this
+ * runtime does not charge.
+ *
+ * So: the per-credit rate comes from the price Stripe reports, and the saving
+ * is measured against the CHEAPEST-BY-SIZE pack that has one. The moment the
+ * remaining prices are created the badges become correct on their own, and if
+ * the owner picks different numbers than planned, nothing here disagrees with
+ * the checkout.
+ */
+export interface PricedLike {
+  credits: number;
+  priceCents?: number;
+}
+
+/** Cents per credit, or `null` when this runtime does not know the price. */
+export function centsPerCredit(pack: PricedLike): number | null {
+  if (typeof pack.priceCents !== "number" || !Number.isFinite(pack.priceCents)) {
+    return null;
+  }
+  if (!Number.isFinite(pack.credits) || pack.credits <= 0) return null;
+  return pack.priceCents / pack.credits;
+}
+
+/**
+ * The baseline every saving is quoted against: the SMALLEST pack that has a
+ * known price. Smallest, not "the most expensive per credit" — the ladder is
+ * meant to get cheaper as it grows, and measuring against the entry rung is
+ * what makes "20% off" mean the thing a buyer thinks it means. Returns `null`
+ * when no pack has a price, which is a real state (no Stripe key configured).
+ */
+function baselineCentsPerCredit(packs: readonly PricedLike[]): number | null {
+  const priced = packs
+    .filter((p) => centsPerCredit(p) !== null)
+    .sort((a, b) => a.credits - b.credits);
+  return priced.length ? centsPerCredit(priced[0]) : null;
+}
+
+/**
+ * Whole percent off the baseline per-credit rate. **0 means "show nothing"**:
+ * the baseline pack itself, a flat ladder where every pack costs the same per
+ * credit, and an unknown price all return 0, so a "0% off" badge can never be
+ * rendered. Rounded DOWN, so the badge never claims a bigger saving than the
+ * checkout gives.
+ */
+export function packSavingPercent(
+  pack: PricedLike,
+  packs: readonly PricedLike[],
+): number {
+  const rate = centsPerCredit(pack);
+  const base = baselineCentsPerCredit(packs);
+  if (rate === null || base === null || base <= 0 || rate >= base) return 0;
+  return Math.floor(((base - rate) / base) * 100);
 }
 
 /**
@@ -247,6 +342,33 @@ const RAW_CREDIT_PACKS: readonly Omit<CreditPack, "blurb">[] = [
     name: "Studio",
     credits: 750,
     priceEnvVar: "STRIPE_CREDIT_PACK_STUDIO_PRICE_ID",
+  },
+  // ═══ THE TOP RUNG IS SIZED FROM THE OWNER'S OWN SCALE (2026-09-01) ══════
+  // Owner: *"I don't think you understand the scale of how many videos UGC
+  // creators post. Some posts like 300 videos a month. There's no credit
+  // package that will suit that right now."* He is right and it is not close:
+  // 300 videos posted AND edited is
+  // 300 * (PREMIUM_POST * DEFAULT_PLATFORM_COUNT + EDIT) = 1650 credits under
+  // rate table v3, while the old top rung (Studio, 750) covered under half of
+  // it. A ladder whose largest pack cannot cover its heaviest real customer
+  // makes the estimator's "covers your month" badge unreachable for exactly
+  // the creator spending the most.
+  //
+  // 1750 clears 1650 with a margin rather than landing on it exactly: a
+  // creator who posts 310 videos should not fall off the top of the ladder
+  // the month they grow.
+  //
+  // ⚠️ ITS STRIPE PRICE DOES NOT EXIST YET, AND THAT IS SAFE. `sellablePacks`
+  // filters on the price env var being set and `GET /api/credits/packs` is
+  // what /credits renders from, so this pack is INERT — never shown, never
+  // buyable — until a one-time $1750 price exists and
+  // STRIPE_CREDIT_PACK_AGENCY_PRICE_ID is set. Every pack below it shipped
+  // the same way.
+  {
+    id: "agency",
+    name: "Agency",
+    credits: 1750,
+    priceEnvVar: "STRIPE_CREDIT_PACK_AGENCY_PRICE_ID",
   },
 ];
 
