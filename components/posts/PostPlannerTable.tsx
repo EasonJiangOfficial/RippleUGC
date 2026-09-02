@@ -154,6 +154,7 @@ import {
   seedCampaignIdForAddRow,
 } from "@/lib/planner/add-row-slot";
 import { deleteActionFor } from "@/lib/planner/delete-decision";
+import { boostedFreezeLockReason } from "@/lib/scheduling/lead-time";
 import { PLANNER_UNDO_MS } from "@/lib/planner/deferred-delete";
 import { usePlannerDeferredDelete } from "@/lib/hooks/usePlannerDeferredDelete";
 import { PlannerUndoSnackbar } from "@/components/posts/PlannerUndoSnackbar";
@@ -314,6 +315,13 @@ interface ApiPost {
    * switch) and when the planner is being read under "View as".
    */
   reviewLink?: ReviewLinkSurface | null;
+  /**
+   * The row's RESOLVED rail (`ScheduledPost.premiumRail`), not its campaign's
+   * fulfilment. `GET /api/posts` uses `include:`, so the column already rode the
+   * wire; the row simply never read it. Drives the boosted change freeze on the
+   * X icon — see `boostedFreezeLockReason`.
+   */
+  premiumRail?: boolean;
 }
 
 function formatScheduled(iso: string): string {
@@ -1032,6 +1040,16 @@ export function PostPlannerTable({
    */
   const handleRowDeleteRequest = useCallback(
     (post: ApiPost) => {
+      // ⛳ THE BOOSTED CHANGE FREEZE. Placed on the shared entry point rather
+      // than the X icon alone: this delete is OPTIMISTIC (the row is pulled from
+      // local state before the request is even sent), so a frozen row would
+      // vanish, come back 409, and snap back. `DELETE /api/posts/[id]` is still
+      // the authority; this only keeps the planner honest about it.
+      const frozen = boostedFreezeLockReason(post);
+      if (frozen) {
+        toast.error(frozen);
+        return;
+      }
       const action = deleteActionFor({
         postId: post.id,
         status: post.status,
@@ -1051,7 +1069,7 @@ export function PostPlannerTable({
           return;
       }
     },
-    [handleDeletePost],
+    [handleDeletePost, toast],
   );
 
   // ─── FIX 4 — Drag and drop ──────────────────────────────────────────────
@@ -3309,6 +3327,10 @@ function Row({
       status: post.status,
       creativePhase: post.creativePhase,
     }) !== "hidden";
+  // ⛳ Boosted change freeze — the row is with the partner, so the X is dead.
+  // Same predicate the DELETE route uses, read from the row's own resolved
+  // rail; placeholder rows are synthetic and have neither field.
+  const boostedDeleteLock = isPlaceholder ? null : boostedFreezeLockReason(post);
 
   // Whether the DATE cell offers the inline calendar. Mirrors the PATCH
   // route's own `editableStatuses`, so the affordance can never appear on a
@@ -3384,8 +3406,11 @@ function Row({
               ? "Dismiss this placeholder slot"
               : "Delete this post"
           }
+          disabled={boostedDeleteLock !== null}
+          title={boostedDeleteLock ?? undefined}
           onClick={(e) => {
             e.stopPropagation();
+            if (boostedDeleteLock) return;
             onDeleteRequest();
           }}
           onKeyDown={(e) => {
@@ -3393,7 +3418,7 @@ function Row({
             // user activates the icon with Enter / Space.
             if (e.key === "Enter" || e.key === " ") e.stopPropagation();
           }}
-          className="absolute top-1.5 right-1.5 p-1 rounded-md text-themed-dim opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--background)] transition-opacity"
+          className="absolute top-1.5 right-1.5 p-1 rounded-md text-themed-dim opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--background)] transition-opacity disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-themed-dim disabled:group-hover:opacity-60"
         >
           <X className="w-3.5 h-3.5" />
         </button>

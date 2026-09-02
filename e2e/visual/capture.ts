@@ -1048,6 +1048,34 @@ const SURFACES: Surface[] = [
     path: "/review/harness/planner-campaign-tag",
     settleMs: 700,
   },
+  // ═══ The boosted change freeze, on the row's delete control ═══════════════
+  // Owner: *"I shouldn't be able to delete a row from Postponer if the post is
+  // boosted and already scheduled within three hours"*. The X is hover-revealed,
+  // so the capture HOVERS the frozen row for real rather than forcing a class:
+  // what is being judged is that a creator who reaches for it finds it dead and
+  // reads why, not that a disabled attribute exists in the DOM.
+  //
+  // Desktop only for the hovered state (there is no hover on a touch viewport);
+  // the resting capture below runs at both widths so the 390px row is judged too.
+  {
+    slug: "planner-boosted-delete-lock-hovered",
+    path: "/review/harness/planner-boosted-delete-lock",
+    settleMs: 700,
+    viewports: ["desktop"],
+    action: async (page) => {
+      const locked = page
+        .locator('[data-testid="planner-row"]')
+        .filter({ hasText: "goes live in 40 minutes" })
+        .first();
+      await locked.hover();
+      await page.waitForTimeout(200);
+    },
+  },
+  {
+    slug: "planner-boosted-delete-lock",
+    path: "/review/harness/planner-boosted-delete-lock",
+    settleMs: 700,
+  },
   // Campaign picker dropdown (owner: "what happened to this being a
   // dropdown"), backported from V2's shadcn Select. Real PlannerSlideout,
   // `needsCampaignPicker` path (no campaign pre-assigned), four campaigns

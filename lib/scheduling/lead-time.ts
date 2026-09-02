@@ -107,3 +107,108 @@ export function leadTimeRefusal(
     : `Posts must be scheduled at least ${lead.label} in the future. ` +
         `Pick ${when} or later.`;
 }
+
+/**
+ * ═══ THE SAME WINDOW, SEEN FROM THE OTHER END: THE CHANGE FREEZE ═══════════
+ *
+ * `BOOSTED_MIN_LEAD_MS` above refuses to SCHEDULE a boosted post less than three
+ * hours out, because there is no time to hand it to a person. This is that one
+ * fact read backwards: once a scheduled boosted post is inside those same three
+ * hours the person ALREADY HAS IT, so it can no longer be cancelled, deleted,
+ * moved, or pulled off the partner rail.
+ *
+ * ⚠️ DERIVED, NEVER RETYPED. This used to be its own `3 * 60 * 60 * 1000`
+ * literal in `lib/scheduling/destination.ts` — a second copy of the number that
+ * could drift from the first. `destination.ts` now re-exports these two, so the
+ * whole product still imports the freeze from wherever it always did.
+ *
+ * ⚠️ AND IT LIVES HERE BECAUSE THIS MODULE IS PURE. `destination.ts` imports
+ * prisma, so no `"use client"` surface can read it — which is exactly why the
+ * planner could offer a Delete button the server was always going to refuse.
+ */
+export const BOOSTED_CHANGE_FREEZE_MS = BOOSTED_MIN_LEAD_MS;
+
+/**
+ * The instant a boosted post stopped being changeable, or `null` if it is still
+ * open (or was never on the partner rail).
+ *
+ * ⚠️ THIS IS INSTANT ARITHMETIC, AND THAT IS DELIBERATE — IT IS *WHY* IT IS
+ * DST-CORRECT, NOT A GAP IN IT. "Three hours before an instant" is a DURATION
+ * between two instants, and `Date.getTime()` is UTC milliseconds, so no timezone
+ * participates and none can distort it. DST changes the WALL-CLOCK LABEL of an
+ * instant, never the distance between two of them.
+ *
+ * Converting to `America/New_York` wall time and subtracting there is what WOULD
+ * break: across the spring-forward transition the wall clock jumps an hour, so a
+ * post at 03:30 EDT would read 3.0 wall-hours from 23:30 EST the night before
+ * while being only 2.0 real hours away — unfreezing a post a human is already
+ * holding. `handoff-content-sync.test.ts` and the unit's own DST cases pin the
+ * real-duration behaviour on both transitions.
+ *
+ * (`utcToEtCells` is still the right tool for TELLING the creator when the
+ * freeze began — that is a wall-clock label, which is exactly what it makes.)
+ *
+ * A post whose time has already PASSED but has not published reads as frozen:
+ * `scheduledAt - now` is negative, which is inside the window. That is the
+ * protective answer — staff are overdue on that row and may be posting it right
+ * now — and it needs no special case.
+ */
+export function boostedChangeFrozenFrom(
+  post: { premiumRail: boolean; scheduledAt: Date | null },
+  now: Date = new Date(),
+): Date | null {
+  if (!post.premiumRail || !post.scheduledAt) return null;
+  // Strictly LESS than the window: at exactly T-3h the creator may still change
+  // it, matching "they should be able to change the posting time 3 hours before".
+  if (post.scheduledAt.getTime() - now.getTime() >= BOOSTED_CHANGE_FREEZE_MS) {
+    return null;
+  }
+  return new Date(post.scheduledAt.getTime() - BOOSTED_CHANGE_FREEZE_MS);
+}
+
+/**
+ * ═══ THE UI HALF: WHY A DELETE BUTTON IS DEAD BEFORE IT IS PRESSED ═════════
+ *
+ * The refusal itself is server-side and stays that way (`boostedFreezeResponse`
+ * in `app/api/posts/[id]/route.ts` answers 409 to PATCH-cancel, PATCH-reschedule,
+ * PATCH-unboost and DELETE alike). This exists ONLY so the planner can grey the
+ * control out first — the planner deletes OPTIMISTICALLY, so without it the row
+ * vanished, the DELETE came back 409, and the row snapped back with a toast.
+ *
+ * Returns the sentence to show, or `null` when the control is free to act.
+ * Deliberately reads the SAME two fields the server reads and nothing else, so
+ * the button and the route cannot disagree about which posts are locked.
+ *
+ * Takes the wire shape (`scheduledAt` as an ISO string) because that is what a
+ * planner row holds; a `Date` is accepted too so a server caller can share it.
+ */
+export function boostedFreezeLockReason(
+  post: {
+    premiumRail?: boolean | null;
+    scheduledAt?: string | Date | null;
+  },
+  now: Date = new Date(),
+): string | null {
+  const at =
+    post.scheduledAt == null
+      ? null
+      : post.scheduledAt instanceof Date
+        ? post.scheduledAt
+        : new Date(post.scheduledAt);
+  if (at && Number.isNaN(at.getTime())) return null;
+  const frozenFrom = boostedChangeFrozenFrom(
+    { premiumRail: post.premiumRail === true, scheduledAt: at },
+    now,
+  );
+  return frozenFrom ? BOOSTED_FREEZE_LOCK_COPY : null;
+}
+
+/**
+ * One sentence, in the words the planner already uses ("boosted", "partner"),
+ * saying the true thing: the post is out of Ripple's hands, not merely refused.
+ *
+ * ⛔ NO EM DASH. `__tests__/design/interaction-contract.test.ts` forbids them in
+ * user-visible copy; a colon does the same job.
+ */
+export const BOOSTED_FREEZE_LOCK_COPY =
+  "This boosted post goes live in under 3 hours, so our partner already has it: it can no longer be cancelled or deleted.";

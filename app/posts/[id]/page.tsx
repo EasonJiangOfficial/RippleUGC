@@ -24,6 +24,7 @@ import { isReconnectNoticeMootForPostStatus } from "@/lib/posts/session-invalida
 import { ViewsOverTimeChart, type ViewHistorySeriesInput } from "@/components/posts/ViewsOverTimeChart";
 import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
+import { boostedFreezeLockReason } from "@/lib/scheduling/lead-time";
 import { getPlatformPostUrl, formatHandle } from "@/lib/platform-display";
 import { formatViewCount, formatCompactCount } from "@/lib/format-views";
 import {
@@ -163,6 +164,9 @@ interface PostData {
     readonly decidedAt: string | null;
   } | null;
   readonly scheduledAt: string;
+  /** The row's RESOLVED rail. GET /api/posts/[id] uses `include:`, so the
+   *  column already rides the wire. Drives the boosted change freeze below. */
+  readonly premiumRail?: boolean;
   readonly createdAt: string;
   readonly video: {
     readonly id: string;
@@ -904,6 +908,9 @@ export default function PostDetailPage() {
     script: post.script,
   };
   const targetlessIncomplete = isTargetlessIncomplete(targetlessStatusArgs);
+  // ⛳ Boosted change freeze — see `boostedFreezeLockReason`. Null on a normal
+  // post and on a boosted one still more than 3 hours out.
+  const boostedDeleteLock = boostedFreezeLockReason(post);
 
   return (
     <div className="max-w-4xl mx-auto space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
@@ -931,9 +938,15 @@ export default function PostDetailPage() {
               {post.status}
             </Badge>
           )}
+          {/* ⛳ The boosted change freeze — the partner already has this post,
+              so the route will refuse. Same predicate, so the button and the
+              409 cannot disagree. */}
           <button
-            disabled={isDeleting}
+            disabled={isDeleting || boostedDeleteLock !== null}
+            title={boostedDeleteLock ?? undefined}
+            aria-disabled={boostedDeleteLock !== null}
             onClick={async () => {
+              if (boostedDeleteLock) return;
               if (!confirm("Are you sure you want to delete this post? This will remove the video and all data permanently.")) return;
               setIsDeleting(true);
               try {
@@ -953,7 +966,7 @@ export default function PostDetailPage() {
                 setIsDeleting(false);
               }
             }}
-            className="flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] rounded-lg transition-all"
+            className="flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] rounded-lg transition-all disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <Trash2 className="w-3 h-3" />
             {isDeleting ? "Deleting..." : "Delete"}

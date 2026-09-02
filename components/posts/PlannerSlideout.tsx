@@ -95,6 +95,7 @@ import { accountMatchesRail } from "@/lib/connected-account/rails";
 import type { PostRail } from "@/lib/credits/premium-post-cost";
 import {
   BOOSTED_MIN_LEAD_MINUTES,
+  boostedFreezeLockReason,
   leadTimeRefusal,
   scheduleLeadTime,
 } from "@/lib/scheduling/lead-time";
@@ -810,6 +811,18 @@ export function PlannerSlideout({
   // matching POST /api/posts. A pending deal keeps its previous value (true,
   // downgraded server-side) — only a live boost can be switched off here.
   const premiumRail = campaignBoosted && (!boostLive || rail === "BOOSTED");
+
+  /**
+   * ⛳ THE BOOSTED CHANGE FREEZE, AS THE DELETE BUTTON SEES IT.
+   *
+   * Reads the SAVED row (`existingPost.premiumRail`), never the `premiumRail`
+   * form value above — the form value is what a NEW post would be stamped with,
+   * and the freeze is about the row the partner already holds. Null on a
+   * compose-mode slideout, which has no row to lock.
+   */
+  const boostedDeleteLock = existingPost
+    ? boostedFreezeLockReason(existingPost)
+    : null;
 
   // ─── Reference video (paste-a-link) ────────────────────────────────────────
   // Attaching a reference from a pasted URL is only available on a saved
@@ -3999,9 +4012,17 @@ export function PlannerSlideout({
               already unreachable dead code (no live caller). See git history
               for the original implementation if the warmup feature is ever
               restored. */}
+          {/* ⛳ THE BOOSTED FREEZE, AS AN AFFORDANCE (see
+              `boostedFreezeLockReason`). The 409 that actually stops this lives
+              in `DELETE /api/posts/[id]`; this only makes sure the creator never
+              presses a button that was never going to work. Read from the SAME
+              two fields the route reads, so the two cannot disagree. */}
           <button
-            disabled={isDeleting}
+            disabled={isDeleting || boostedDeleteLock !== null}
+            title={boostedDeleteLock ?? undefined}
+            aria-disabled={boostedDeleteLock !== null}
             onClick={async () => {
+              if (boostedDeleteLock) return;
               if (!confirm("Delete this post? This removes the video and all data permanently.")) return;
               setIsDeleting(true);
               try {
@@ -4019,12 +4040,20 @@ export function PlannerSlideout({
                 setIsDeleting(false);
               }
             }}
-            className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] rounded-lg transition-all ml-auto"
+            className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] rounded-lg transition-all ml-auto disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)]"
           >
             <Trash2 className="w-3 h-3" />
             {isDeleting ? "Deleting..." : "Delete"}
           </button>
         </div>
+        {boostedDeleteLock && (
+          <p
+            data-testid="boosted-delete-lock"
+            className="pt-2 text-[11px] leading-relaxed text-themed-dim"
+          >
+            {boostedDeleteLock}
+          </p>
+        )}
 
         {/* Reference video viewer — opened from the attached-reference chip
             above. Unlink PATCHes the reference-video route back to null. */}
