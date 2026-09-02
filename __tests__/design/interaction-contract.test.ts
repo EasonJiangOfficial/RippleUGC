@@ -80,7 +80,7 @@ describe("the shared Button carries the contract, not just the harness one", () 
   });
 });
 
-const LANDING_HELD_BACK = join("app", "page.tsx");
+const LANDING_HELD_BACK = join("app", "LandingClient.tsx");
 
 describe("no focus ring is painted in a hardcoded palette colour", () => {
   // A focus ring is the one place the system has exactly one legal colour.

@@ -25,7 +25,7 @@ function stripComments(src: string): string {
     .replace(/(^|[^:])\/\/[^\n]*/g, "$1"); // // line comments (skip URLs' `://`)
 }
 
-const landingSource = readFileSync(new URL("../page.tsx", import.meta.url), "utf8");
+const landingSource = readFileSync(new URL("../LandingClient.tsx", import.meta.url), "utf8");
 const landingActive = stripComments(landingSource);
 
 const pricingSource = readFileSync(new URL("../pricing/page.tsx", import.meta.url), "utf8");
