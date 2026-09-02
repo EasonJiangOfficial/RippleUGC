@@ -7,7 +7,7 @@
  */
 import type { ConnectedAccount } from "@prisma/client";
 import { assertRealPublishAllowed } from "@/lib/publish-kill-switch";
-import { assertApiRail } from "@/lib/connected-account/rails";
+import { assertApiRail, hasApiRail } from "@/lib/connected-account/rails";
 import { getProvider } from "./registry";
 import { assertProviderSupportsPlatform } from "./platform-support";
 import {
@@ -124,6 +124,25 @@ export async function syncPostsForAccount(
   options: SyncOptions = {},
 ): Promise<SyncResult> {
   if (account.disconnectedAt) return { synced: 0, errors: 0 };
+  // A PARTNER-RAIL (BOOSTED) HANDLE IS NOT A FAILED SYNC — IT IS NOT OURS TO
+  // FETCH. It has no credential at all (`accessToken: ""`), so
+  // `getProviderForAccount` throws `NoApiRailError` for it. At a PUBLISH edge
+  // that refusal is exactly right. On a READ it is not: every view-refresh
+  // caller wraps this call in a try/catch that turns a throw into a counted
+  // error string, so one boosted handle on a campaign made the creator's
+  // "Refresh Views" report a sync failure naming an account they can never
+  // reconnect, and the payday cron + auto-refresh tick logged the same thing
+  // once per boosted handle per run. On a MIXED deal that noise sat beside the
+  // normal-rail accounts that had synced perfectly.
+  //
+  // Boosted posts are refreshed on their own rail, by
+  // worker/partner-analytics-refresh.ts, which joins on the post link a staff
+  // member pastes into the handoff Sheet. Until that link exists there is no
+  // PlatformPost to refresh, which is "not published yet", not an error.
+  // Returning "nothing synced" says exactly that, writes nothing, and cannot
+  // touch a platform. The publish edges keep asserting the rail and keep
+  // throwing (lib/__tests__/api-rail-guard.test.ts).
+  if (!hasApiRail(account)) return { synced: 0, errors: 0 };
   const provider = await getProviderForAccount(account);
   return provider.syncPosts(account, options);
 }
