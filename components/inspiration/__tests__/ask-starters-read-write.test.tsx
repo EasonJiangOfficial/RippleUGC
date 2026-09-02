@@ -12,14 +12,22 @@
  * be a whole second component — a filled rectangle with a coloured icon tile,
  * against outlined full-radius pills. The owner read that as two sections
  * even once both groups sat under one heading (*"combine these sections why
- * are they separate and look different"*), so all nine starters now share one
+ * are they separate and look different"*), so all starters now share one
  * shape, one border, one surface and one type size.
+ *
+ * ⚠️ THE SET WAS CUT FROM NINE STARTERS TO FOUR ON 2026-09-02. Owner: *"Only
+ * choose four options to keep"*. The ratio changed from 4 writes / 5 questions
+ * to 2 and 2 — and THE RATIO CHANGING DOES NOT MAKE THE DISTINCTION LESS
+ * IMPORTANT, so every assertion below is unchanged in intent. Two writes and
+ * two questions, rather than four of either kind, because four writes would
+ * read as a bulk-edit tool and four questions would hide that the agent can
+ * act at all.
  *
  * What this file pins is therefore the OPPOSITE PAIR, and both halves matter:
  *   - SAMENESS: every starter is the same chip, so it reads as one set.
  *   - DIFFERENCE: a write still announces itself, through a leading glyph AND
  *     through `sr-only` words, because a glyph reaches nobody using a screen
- *     reader. Colour is deliberately NOT the assertion, and never was.
+ *     reader, AND through order. Colour is deliberately NOT the assertion.
  *
  * ⛔ Do not delete this file to make a redesign pass. It is the reason a
  * future refactor cannot quietly make a destructive starter look harmless.
@@ -37,17 +45,25 @@ import {
 const CAMPAIGNS = [{ name: "Phrasly" }];
 const NICHES = [{ name: "Study" }];
 
-function renderStarters(onSelect = vi.fn()) {
+/**
+ * The exact four the owner kept, in render order, with both tokens resolved.
+ * Two writes then two questions.
+ */
+const THE_FOUR = [
+  "Add 7 videos to Phrasly from the top trending Study videos this week",
+  "Clear my empty planner rows that still have no videos on them",
+  "What are the most popular vids for Study right now?",
+  "What are the trending hooks right now?",
+];
+
+function renderStarters(
+  onSelect = vi.fn(),
+  { campaigns = CAMPAIGNS, niches = NICHES } = {},
+) {
   render(
     <AskStarters
-      actions={buildAskActionSuggestions({
-        campaigns: CAMPAIGNS,
-        niches: NICHES,
-      })}
-      questions={buildAskSuggestions({
-        campaigns: CAMPAIGNS,
-        niches: NICHES,
-      })}
+      actions={buildAskActionSuggestions({ campaigns, niches })}
+      questions={buildAskSuggestions({ niches })}
       onSelect={onSelect}
     />,
   );
@@ -63,10 +79,32 @@ function renderStarters(onSelect = vi.fn()) {
 }
 
 describe("read and write starters are one set, and still tell apart", () => {
-  it("renders both kinds, each tagged", () => {
-    const { writes, reads } = renderStarters();
-    expect(writes.length).toBeGreaterThan(0);
-    expect(reads.length).toBeGreaterThan(0);
+  it("shows exactly the four the owner kept — two writes, two questions", () => {
+    const { all, writes, reads } = renderStarters();
+    expect(all.map((el) => el.title)).toEqual(THE_FOUR);
+    expect(writes).toHaveLength(2);
+    expect(reads).toHaveLength(2);
+  });
+
+  it("still shows four chips for a creator with no UGC Deal and no niche", () => {
+    // Every one of the four has to read sensibly with nothing to interpolate,
+    // or the panel goes ragged on exactly the account that needs it most.
+    const { all, writes, reads } = renderStarters(vi.fn(), {
+      campaigns: [],
+      niches: [],
+    });
+    expect(writes).toHaveLength(2);
+    expect(reads).toHaveLength(2);
+    expect(all.map((el) => el.title)).toEqual([
+      "Add 7 videos to my planner from the top trending videos this week",
+      "Clear my empty planner rows that still have no videos on them",
+      "What are the trending hooks right now?",
+      "What are the trending formats this week?",
+    ]);
+    for (const el of all) {
+      // No dangling token, no double space where a name should have been.
+      expect(el.title).not.toMatch(/undefined|null|<|\s{2,}/);
+    }
   });
 
   it("gives every starter the same shape and surface — one set, not two", () => {
@@ -116,7 +154,8 @@ describe("read and write starters are one set, and still tell apart", () => {
     renderStarters();
     const promise = screen.getByText(/nothing changes until you press Confirm/i);
     // It has to name the mark. "The cards above" would read onto the
-    // questions now that nothing separates the two kinds on screen.
+    // questions now that nothing separates the two kinds on screen — and with
+    // only four chips the two kinds sit even closer together.
     expect(promise.textContent).toMatch(/calendar mark/i);
   });
 

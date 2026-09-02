@@ -76,7 +76,6 @@ import {
 } from "@/lib/landing/earnings-flow";
 import {
   BOOSTED_CAMPAIGN_CEILING,
-  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   INCLUDED_BOOSTED_CAMPAIGNS,
 } from "@/lib/plan/boosted-campaigns";
 import { MAX_ONLY_BENEFIT_LABELS } from "@/lib/plan/max-benefits";
@@ -325,7 +324,14 @@ export const PLAN_CARD_TAGLINES: Record<SoldTier, string> = {
   // of real absences the Pro card sells against: boosted campaigns and the
   // credits that buy editing + premium posting. The corner help bot and
   // /support are on every plan, so they are not a tier claim.
-  lite: "Auto-posting and the full inspiration library. No credits, no boosted campaigns.",
+  // ⬅️ "campaigns" -> "UGC Deals" (2026-09-02). The bullets on this very card
+  // were relabelled the same day, so the tagline was the last line making one
+  // card call the same thing by two names. Repo rule: the UI says UGC Deal,
+  // never campaign. It survived because
+  // __tests__/no-user-facing-campaign-copy.guard.test.ts skips PLAIN string
+  // literals in `.ts` files entirely — see the report; the guard's hole, not
+  // an exemption.
+  lite: "Auto-posting and the full inspiration library. No credits, no boosted UGC Deals.",
   // ⚠️ NEITHER TAGLINE MAY NAME A PRO-GATED FEATURE AS MAX'S DIFFERENTIATOR.
   // MAX's used to read "Maximum reach & the AI research agent", which PRO has
   // had since 2026-08. That constraint stands.
@@ -352,7 +358,7 @@ export const PLAN_CARD_TAGLINES: Record<SoldTier, string> = {
   // differentiator the moment LITE got every feature as well. What PRO actually
   // adds over LITE is exactly two things, so the tagline names them — in the
   // customer's words, per the rule above.
-  pro: "Boosted campaigns, plus the credits for hands-on posting and editing.",
+  pro: "Boosted UGC Deals, plus the credits for hands-on posting and editing.",
   max: "The API-posting ceiling money can't buy on Pro: 100 a day.",
 };
 
@@ -471,7 +477,7 @@ export const PLAN_LANDING_INCLUDED: Record<SoldTier, readonly string[]> = {
     // Owner, 2026-08-31: *"no for pro it's 1 boosted campaign included, with a
     // ceiling of 3"*. BOTH numbers, both DERIVED, so the card cannot drift
     // from what the server entitles or from what it will still sell.
-    `${INCLUDED_BOOSTED_CAMPAIGNS.PRO} boosted campaign included, up to ${BOOSTED_CAMPAIGN_CEILING.PRO}`,
+    `${INCLUDED_BOOSTED_CAMPAIGNS.PRO} boosted UGC Deal included, add up to ${BOOSTED_CAMPAIGN_CEILING.PRO}`,
     "Google Drive batch import",
     "Video inspiration scraper",
     // ⛔ NO "AI research agent" HERE (removed 2026-08-31) — same owner ruling
@@ -498,7 +504,31 @@ export const PLAN_LANDING_INCLUDED: Record<SoldTier, readonly string[]> = {
     // ⛔ NO `${BOOSTED_CAMPAIGN_CEILING.MAX}` HERE — that one IS `Infinity`
     // and a template literal would print the word on the pricing card. The
     // ceiling is stated in words ("no cap") instead.
-    `${INCLUDED_BOOSTED_CAMPAIGNS.MAX} boosted campaigns included, then ${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits each, no cap`,
+  // ⬅️ THE OVERAGE PRICE LEFT THIS LINE (2026-09-02). Owner, reading his own
+  // rule off the Max card: *"what does this mean, theres 3 boosted campaigns
+  // included what do you mean 30 credits each"* → *"remove the credit cost of
+  // a cmapaign in the benefit"*.
+  //
+  // ⚠️ THE LINE WAS NEVER WRONG — 3 free, extras at 30 credits a month each,
+  // unlimited, is exactly the rule. "each" was the ambiguity: it reads as
+  // though the three INCLUDED ones cost 30 credits each. The author of the
+  // rule misread it, so a stranger has no chance.
+  //
+  // ⛔ THE PRICE IS NOT DELETED FROM THE PRODUCT. It is still stated where a
+  // creator actually buys one — components/campaigns/BoostCampaignPanel.tsx
+  // and BoostedDealCostSummary.tsx — and in the /pricing comparison table
+  // (`boostedCampaignsCell`, lib/plan-features.ts), which exists to state
+  // exact terms side by side. A feature checklist is not a rate card.
+  //
+  // ⚠️ "NO CAP" SURVIVES IN WORDS, because unlimited-vs-capped is the real
+  // difference between MAX and PRO and losing it would flatten the two tiers.
+  // It is "add as many more as you want" now, which says the same thing
+  // without implying the extras are free.
+  //
+  // ⚠️ AND IT SAYS "UGC Deal" NOW. It said "campaign" for the whole of its
+  // life; see the report on why
+  // __tests__/no-user-facing-campaign-copy.guard.test.ts never saw it.
+    `${INCLUDED_BOOSTED_CAMPAIGNS.MAX} boosted UGC Deals included, add as many more as you want`,
     "Google Drive batch import",
     "Video inspiration scraper",
     // ⬇️ MAX IS THE ONLY TIER THAT STILL SAYS THIS (2026-08-31).
@@ -550,22 +580,49 @@ export { PLAN_RAILS_SUMMARY };
  * tier. It is also NOT the reason to upgrade to PRO, which does not have it
  * either.
  *
- * What replaces them is the honest reason to upgrade, and it is exactly two
- * things:
- *   · BOOSTED CAMPAIGNS — the owner's explicit exclusion. A person warms the
- *     accounts up and posts by hand; LITE has no premium rail at all
- *     (lib/plan/publish-routing.ts).
- *   · CREDITS — LITE is OUTSIDE the credit system, not on a zero balance
- *     (lib/credits/plans.ts). Editing (4 credits) and premium posting (0.5 per
- *     platform) are unreachable in consequence.
+ * ⬅️ REWRITTEN 2026-09-02, BECAUSE THE TWO ENTRIES READ AS ONE. Owner,
+ * looking at the Lite card: *"These are the same features. Why did you list
+ * them twice as not having it in the Lite plan?"* They were not literally the
+ * same — one was the partner rail, one was the currency — but a reader cannot
+ * tell "Boosted campaigns" from "Credits for editing & premium posting" when
+ * both mean "the paid, hands-on half of the product". Two rows a reader cannot
+ * separate is a list that has failed at its job, whatever the code says.
+ *
+ * ⛳ SO THE SPLIT IS NOW BY CAPABILITY, NOT BY MECHANISM, and it is the split
+ * the owner named himself: *"It should mention how it's not having the
+ * editors, like auto editing."*
+ *   · VIDEO EDITING — auto-editing and editor requests. Real and concrete, and
+ *     the thing he actually misses. It used to be spelled "credits", which is
+ *     the internal mechanism (4 credits per edit, lib/credits/plans.ts) and
+ *     means nothing to somebody who has never bought one.
+ *   · BOOSTED UGC DEALS — a person warms the accounts up and posts by hand.
+ *     LITE has no premium rail at all (lib/plan/publish-routing.ts).
+ *
+ * ⚠️ "PREMIUM POSTING" IS NOT LOST, it moved into row two where it belongs:
+ * premium posting IS the real-device rail, so naming it beside editing was
+ * half of why the two rows blurred together.
+ *
+ * ⛔ STILL NO RESEARCH AGENT, and this is the one unchanged decision here.
+ * It is MAX-only (owner: *"allow the new pro plan to have the inspiration page
+ * but don't allow them to have the ripple agent"*), so it IS absent from LITE
+ * — but the comparison table (PLAN_FEATURES) states that once already, and
+ * PRO does not have it either, so it is not a reason to upgrade. Owner,
+ * 2026-09-02: *"It should not mention not having the ripple agent."* A test
+ * forbids the phrase appearing in this array.
+ *
+ * ⛔ AND STILL NO GOOGLE DRIVE IMPORT. He also asked for that one, and it
+ * would make the card FALSE: "Google Drive batch import" is in
+ * `PLAN_LANDING_INCLUDED.lite` because LITE genuinely has it. Removing it from
+ * LITE is an entitlement change affecting existing subscribers, not a copy
+ * edit. Held pending his answer; do not soften the included bullet either.
  *
  * Both are stated as the CAPABILITY the buyer misses, not as an internal
  * mechanism, because "you have no credit balance" means nothing to someone who
  * has never bought a credit.
  */
 export const PLAN_LANDING_NOT_INCLUDED_LITE = [
-  "Boosted campaigns (warmed up & posted for you)",
-  "Credits for editing & premium posting",
+  "Video editing (auto-editing and editor requests)",
+  "Boosted UGC Deals (warmed up and posted for you)",
 ] as const;
 
 /**

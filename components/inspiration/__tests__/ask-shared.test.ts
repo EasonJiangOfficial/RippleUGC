@@ -1,17 +1,23 @@
 /**
- * `buildAskSuggestions` — the pure builder behind the Ask console's
- * contextual suggestion chips (campaign-level, niche-level, general).
+ * `buildAskSuggestions` — the pure builder behind the Ask console's QUESTION
+ * starter chips.
+ *
+ * ⚠️ CUT FROM FIVE CHIPS TO TWO ON 2026-09-02. Owner: *"Only choose four
+ * options to keep"*, on the `ASK THE AGENT` panel. Four starters total, split
+ * two writes (`buildAskActionSuggestions`) and two questions (here), so the
+ * panel still shows both kinds of thing the agent can do.
  *
  * Pins the cap/ordering rule documented in ask-shared.tsx's module doc:
- *  - ASK_SUGGESTIONS_CAP = 5 total chips.
- *  - GENERAL_ASK_SUGGESTIONS (2 items) are always the last two slots.
- *  - The remaining 3 slots are a round-robin interleave of campaign chips
- *    then niche chips (campaign[0], niche[0], campaign[1], niche[1], ...).
- *  - Each campaign/niche contributes exactly ONE chip, phrasing alternating
- *    by its own index within its tier ("most popular vids" for even, "best
- *    hooks" for odd) — never two chips for the same entity.
- *  - Blank/whitespace-only names are dropped before indexing.
- *  - No campaigns and no niches -> exactly the general chips, never empty.
+ *  - ASK_SUGGESTIONS_CAP = 2 question chips.
+ *  - Slot 1 is the creator's FIRST niche, phrased "most popular vids".
+ *  - GENERAL_ASK_SUGGESTIONS backfills from the front, so "trending hooks"
+ *    ALWAYS renders and "trending formats" appears ONLY as the degrade
+ *    backfill for a creator with no niche (a 3-chip panel with an empty grid
+ *    cell is a worse first impression than a chip from the same nine).
+ *  - CAMPAIGNS ARE NOT AN INPUT. A niche is a research question; a UGC Deal is
+ *    data the creator already owns. The deal-scoped question chip was one of
+ *    the five that were cut.
+ *  - Blank/whitespace-only names are dropped, so no chip reads "for right now?".
  */
 import { describe, it, expect } from "vitest";
 import {
@@ -21,111 +27,57 @@ import {
 } from "@/components/inspiration/ask-shared";
 
 describe("buildAskSuggestions", () => {
-  it("pins the cap and the general list", () => {
-    expect(ASK_SUGGESTIONS_CAP).toBe(5);
+  it("pins the cap and the general list, hooks first", () => {
+    expect(ASK_SUGGESTIONS_CAP).toBe(2);
     expect(GENERAL_ASK_SUGGESTIONS).toEqual([
-      "What are the trending formats this week?",
       "What are the trending hooks right now?",
+      "What are the trending formats this week?",
     ]);
   });
 
-  it("returns exactly the general chips when there are no campaigns and no niches", () => {
+  it("never returns more than two chips, whatever it is given", () => {
+    const many = Array.from({ length: 8 }, (_, i) => ({ name: `Niche ${i}` }));
+    expect(buildAskSuggestions({}).length).toBe(ASK_SUGGESTIONS_CAP);
+    expect(buildAskSuggestions({ niches: many }).length).toBe(
+      ASK_SUGGESTIONS_CAP,
+    );
+  });
+
+  it("backfills to a full two-chip row when there is no niche, so the panel never goes ragged", () => {
     expect(buildAskSuggestions({})).toEqual(GENERAL_ASK_SUGGESTIONS);
-    expect(buildAskSuggestions({ campaigns: [], niches: [] })).toEqual(
+    expect(buildAskSuggestions({ niches: [] })).toEqual(
       GENERAL_ASK_SUGGESTIONS,
     );
   });
 
-  it("never returns an empty row even with no args at all", () => {
-    expect(buildAskSuggestions({}).length).toBeGreaterThan(0);
-  });
-
-  it("campaign-only: alternates phrasing by index, appends the general chips", () => {
-    const result = buildAskSuggestions({
-      campaigns: [{ name: "Phrasly" }, { name: "Higgsfield" }],
-    });
-    expect(result).toEqual([
-      "What are the most popular vids for Phrasly right now?",
-      "What are the best hooks for Higgsfield right now?",
-      ...GENERAL_ASK_SUGGESTIONS,
+  it("puts the creator's first niche in slot 1 and 'trending hooks' in slot 2", () => {
+    expect(
+      buildAskSuggestions({ niches: [{ name: "Study" }, { name: "Fitness" }] }),
+    ).toEqual([
+      "What are the most popular vids for Study right now?",
+      "What are the trending hooks right now?",
     ]);
   });
 
-  it("niche-only: same alternating phrasing, appends the general chips", () => {
-    const result = buildAskSuggestions({
-      niches: [{ name: "Skincare" }, { name: "Fitness" }],
-    });
-    expect(result).toEqual([
-      "What are the most popular vids for Skincare right now?",
-      "What are the best hooks for Fitness right now?",
-      ...GENERAL_ASK_SUGGESTIONS,
-    ]);
+  it("gives one niche exactly ONE chip — never a second phrasing of the same name", () => {
+    const result = buildAskSuggestions({ niches: [{ name: "Study" }] });
+    expect(result.filter((c) => c.includes("Study"))).toHaveLength(1);
+    expect(result.some((c) => c.startsWith("What are the best hooks for"))).toBe(
+      false,
+    );
   });
 
-  it("both: round-robin interleaves campaign then niche before the general chips", () => {
+  it("blank or whitespace-only names are skipped, and never produce 'for right now?'", () => {
     const result = buildAskSuggestions({
-      campaigns: [{ name: "Phrasly" }, { name: "Higgsfield" }],
-      niches: [{ name: "Skincare" }, { name: "Fitness" }],
+      niches: [{ name: "   " }, { name: "Study" }, { name: "" }],
     });
-    // personalSlots = 5 - 2 = 3, so only the first 3 interleaved entries
-    // survive: campaign[0], niche[0], campaign[1] — niche[1] is cut by the
-    // cap, proving general chips are never crowded out.
     expect(result).toEqual([
-      "What are the most popular vids for Phrasly right now?",
-      "What are the most popular vids for Skincare right now?",
-      "What are the best hooks for Higgsfield right now?",
-      ...GENERAL_ASK_SUGGESTIONS,
-    ]);
-    expect(result).toHaveLength(5);
-  });
-
-  it("blank or whitespace-only names are skipped and never shift another entity's phrasing", () => {
-    const result = buildAskSuggestions({
-      campaigns: [{ name: "   " }, { name: "Phrasly" }, { name: "" }],
-    });
-    // "Phrasly" becomes index 0 among the SURVIVING names (blanks dropped
-    // before indexing), so it gets the even-index "most popular vids"
-    // phrasing, not "best hooks", and no chip ever reads "for   right now?".
-    expect(result).toEqual([
-      "What are the most popular vids for Phrasly right now?",
-      ...GENERAL_ASK_SUGGESTIONS,
+      "What are the most popular vids for Study right now?",
+      "What are the trending hooks right now?",
     ]);
     for (const chip of result) {
       expect(chip).not.toMatch(/for\s+right now\?/);
     }
-  });
-
-  it("over-cap: a creator with many campaigns and niches still sees only 5 chips, always ending in the general pair", () => {
-    const campaigns = Array.from({ length: 12 }, (_, i) => ({
-      name: `Campaign ${i}`,
-    }));
-    const niches = Array.from({ length: 8 }, (_, i) => ({
-      name: `Niche ${i}`,
-    }));
-    const result = buildAskSuggestions({ campaigns, niches });
-
-    expect(result).toHaveLength(5);
-    expect(result.slice(-2)).toEqual(GENERAL_ASK_SUGGESTIONS);
-
-    // Never 2 chips for the same campaign/niche name (no entity gets both
-    // the "most popular vids" and the "best hooks" phrasing).
-    const personal = result.slice(0, 3);
-    const namesSeen = personal.map((s) =>
-      s.replace(/^What are the (most popular vids|best hooks) for /, "").replace(
-        / right now\?$/,
-        "",
-      ),
-    );
-    expect(new Set(namesSeen).size).toBe(namesSeen.length);
-
-    // A mix, not one tier crowding the other out — since campaign[0] comes
-    // first in the round-robin, the first 3 personal slots are exactly
-    // campaign[0], niche[0], campaign[1].
-    expect(personal).toEqual([
-      "What are the most popular vids for Campaign 0 right now?",
-      "What are the most popular vids for Niche 0 right now?",
-      "What are the best hooks for Campaign 1 right now?",
-    ]);
   });
 
   /**
@@ -133,37 +85,19 @@ describe("buildAskSuggestions", () => {
    * than 40 chars was clamped, with a trailing "…", inside the returned
    * sentence. That was the bug, not the contract: `AskPanel` submits the
    * builder's string verbatim as the real question, so clicking the chip
-   * literally asked the research agent about
-   * `"Summer Skincare Refresh — Extremely Lon… right now?"`. It also broke
-   * campaign scoping silently, because `matchAskCampaign` token-matches the
-   * question text against real campaign names and a truncated name matches
-   * nothing — a scoped question quietly became an unscoped one.
-   *
-   * Long names are now clamped for DISPLAY ONLY, in CSS, by
-   * `AskSuggestionChip` (`truncate`, full text in `title`). The builder is
-   * pure text and must hand back the whole name.
+   * literally asked the research agent about a mangled name. Long names are
+   * now clamped for DISPLAY ONLY, in CSS, by `AskStarterChip` (full text in
+   * `title`). The builder is pure text and must hand back the whole name.
    */
-  it("puts the FULL campaign name in the question, however long — display clamping is CSS-only", () => {
+  it("puts the FULL niche name in the question, however long — display clamping is CSS-only", () => {
     const longName =
-      "Summer Skincare Refresh — Extremely Long Campaign Name For Wrap Testing";
+      "Study With Me And Late Night Revision — Extremely Long Niche Name For Wrap Testing";
     expect(longName.length).toBeGreaterThan(40);
 
-    const [chip] = buildAskSuggestions({ campaigns: [{ name: longName }] });
+    const [chip] = buildAskSuggestions({ niches: [{ name: longName }] });
 
-    expect(chip).toBe(
-      `What are the most popular vids for ${longName} right now?`,
-    );
-    // No ellipsis anywhere — the submitted question is never mangled.
+    expect(chip).toBe(`What are the most popular vids for ${longName} right now?`);
     expect(chip).not.toContain("…");
-    // The whole name survives verbatim, so campaign token matching works.
     expect(chip).toContain(longName);
-  });
-
-  it("a single campaign with no niches still shows a 3-chip row (1 personal + 2 general)", () => {
-    const result = buildAskSuggestions({ campaigns: [{ name: "Phrasly" }] });
-    expect(result).toEqual([
-      "What are the most popular vids for Phrasly right now?",
-      ...GENERAL_ASK_SUGGESTIONS,
-    ]);
   });
 });

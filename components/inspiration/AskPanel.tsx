@@ -395,13 +395,12 @@ export function AskPanel({
     };
   }, []);
 
+  // Niches ONLY: since the 2026-09-02 cut to four starters the two question
+  // chips are the niche one and a general one, so campaigns no longer feed
+  // this builder (they still feed the write pills below). See ask-shared.tsx.
   const suggestions = useMemo(
-    () =>
-      buildAskSuggestions({
-        campaigns: suggestionCampaigns,
-        niches: suggestionNiches,
-      }),
-    [suggestionCampaigns, suggestionNiches],
+    () => buildAskSuggestions({ niches: suggestionNiches }),
+    [suggestionNiches],
   );
 
   /**

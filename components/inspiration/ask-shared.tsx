@@ -107,26 +107,35 @@ export interface HistoryItem {
  * console and `AskPanelFullPage` as a prop, per this file's whole reason for
  * existing (no cross-panel imports).
  *
+ * ═══ CUT FROM FIVE QUESTION CHIPS TO TWO — 2026-09-02 ══════════════════════
+ * Owner: *"Only choose four options to keep"*, on the `ASK THE AGENT` panel.
+ * Four starters total, split TWO writes and TWO questions, so the panel still
+ * shows both kinds of thing the agent can do (all-writes would read as a bulk
+ * edit tool; all-questions would hide that it can act at all).
+ *
+ * The two questions that survived are the NICHE research chip and the
+ * no-token `"trending hooks"` chip. Deliberately NOT the campaign/deal
+ * variant: a niche is a research question, a UGC Deal is data the creator
+ * already owns and can read off their own planner.
+ *
+ * ⚠️ `campaigns` is therefore no longer an input here at all. It still feeds
+ * `buildAskActionSuggestions` below, which does name the creator's deal.
+ *
  * Cap and ordering rule (pinned in
  * `components/inspiration/__tests__/ask-shared.test.ts` — change both
  * together):
- *  - `ASK_SUGGESTIONS_CAP` = 5 total chips.
- *  - The two `GENERAL_ASK_SUGGESTIONS` are always the last two slots,
- *    reserved up front, so the row never loses its general fallback to a
- *    creator with many campaigns/niches.
- *  - The remaining (cap - general.length) = 3 slots are filled by a
- *    round-robin interleave of campaign chips and niche chips (campaign
- *    first each round: campaign[0], niche[0], campaign[1], niche[1], ...),
- *    so a creator with several campaigns AND niches sees a MIX, not one
- *    tier crowding the other out.
- *  - Each campaign/niche contributes exactly ONE chip (never two) — the
- *    phrasing alternates by that entity's own index within its tier
- *    ("most popular vids" for even indexes, "best hooks" for odd), which is
- *    what keeps a creator with e.g. 12 campaigns from seeing 5 chips all
- *    naming the same campaign.
- *  - A campaign/niche whose name is blank or whitespace-only is dropped
- *    before indexing (so it never shifts another entity's phrasing or
- *    produces "...for right now?").
+ *  - `ASK_SUGGESTIONS_CAP` = 2 question chips.
+ *  - Slot 1 is the creator's FIRST niche, if they have one.
+ *  - `GENERAL_ASK_SUGGESTIONS` backfills from the front, so
+ *    `"What are the trending hooks right now?"` (index 0) is the chip that
+ *    ALWAYS renders, and `"What are the trending formats this week?"`
+ *    (index 1) appears ONLY for a creator with no niche resolved. That
+ *    second entry is a DEGRADE BACKFILL, not a fifth starter: without it a
+ *    brand-new creator sees a ragged 3-chip panel with an empty grid cell,
+ *    which is a worse first impression than a chip from the same nine the
+ *    owner was choosing between. The panel never shows more than four.
+ *  - A niche whose name is blank or whitespace-only is dropped, so no chip
+ *    ever reads "...for right now?".
  *  - The name goes in WHOLE, however long. It used to be clamped to 40 chars
  *    with a trailing "…" *inside the sentence*, and `AskPanel` submitted that
  *    sentence verbatim — so clicking the chip literally asked the research
@@ -136,60 +145,37 @@ export interface HistoryItem {
  *    name matches nothing. Long names are now clamped for DISPLAY ONLY, in
  *    CSS, by `AskSuggestionChip` — the submitted string is always the full
  *    question.
- *  - Zero campaigns AND zero niches (including: still loading, or the fetch
- *    failed) → the interleave is empty, so the function returns exactly
+ *  - Zero niches (including: still loading, or the fetch failed) → the two
  *    `GENERAL_ASK_SUGGESTIONS` — never an empty row, never a spinner.
  */
 export interface AskSuggestionEntity {
   name: string;
 }
 
-/** Always-available chips — shown whenever there's room, last two slots. */
+/**
+ * Always-available chips, IN FALLBACK ORDER. Index 0 is the one the owner
+ * kept and always renders; index 1 only ever fills the niche slot when the
+ * creator has no niche (see the cap rule above).
+ */
 export const GENERAL_ASK_SUGGESTIONS = [
-  "What are the trending formats this week?",
   "What are the trending hooks right now?",
+  "What are the trending formats this week?",
 ];
 
-export const ASK_SUGGESTIONS_CAP = 5;
+export const ASK_SUGGESTIONS_CAP = 2;
 
 function trimmedNames(entities: readonly AskSuggestionEntity[]): string[] {
   return entities.map((e) => e.name.trim()).filter((name) => name.length > 0);
 }
 
-/** One chip per name, alternating phrasing by index within this tier. */
-function tierChips(names: readonly string[]): string[] {
-  return names.map((name, i) =>
-    i % 2 === 0
-      ? `What are the most popular vids for ${name} right now?`
-      : `What are the best hooks for ${name} right now?`,
-  );
-}
-
 export function buildAskSuggestions({
-  campaigns = [],
   niches = [],
 }: {
-  campaigns?: readonly AskSuggestionEntity[];
   niches?: readonly AskSuggestionEntity[];
 }): string[] {
-  const campaignChips = tierChips(trimmedNames(campaigns));
-  const nicheChips = tierChips(trimmedNames(niches));
-
-  // Round-robin interleave: campaign[0], niche[0], campaign[1], niche[1], ...
-  const interleaved: string[] = [];
-  const rounds = Math.max(campaignChips.length, nicheChips.length);
-  for (let i = 0; i < rounds; i++) {
-    if (campaignChips[i]) interleaved.push(campaignChips[i]);
-    if (nicheChips[i]) interleaved.push(nicheChips[i]);
-  }
-
-  if (interleaved.length === 0) {
-    return GENERAL_ASK_SUGGESTIONS;
-  }
-
-  const personalSlots = ASK_SUGGESTIONS_CAP - GENERAL_ASK_SUGGESTIONS.length;
+  const niche = trimmedNames(niches)[0];
   return [
-    ...interleaved.slice(0, Math.max(personalSlots, 0)),
+    ...(niche ? [`What are the most popular vids for ${niche} right now?`] : []),
     ...GENERAL_ASK_SUGGESTIONS,
   ].slice(0, ASK_SUGGESTIONS_CAP);
 }
@@ -208,6 +194,23 @@ export function buildAskSuggestions({
  * ⛳ THESE ARE DISCOVERY, NOT SYNTAX. The creator may type any wording; a pill
  * is one worked example they can edit. Nothing here is a command grammar, and
  * no pill exists to paper over a routing gap.
+ *
+ * ═══ CUT FROM FOUR WRITE PILLS TO TWO — 2026-09-02 ═════════════════════════
+ * Owner: *"Only choose four options to keep"*. Two writes and two questions
+ * (see `buildAskSuggestions` above for the other half of that split).
+ *
+ * The two that survived are ADD and REMOVE — opposite ends of the same job,
+ * so two slots still show the range. Cut: "Plan a week of rows ... each with
+ * its reference attached" (ADD + ATTACH) and "Take the reference videos off
+ * my upcoming <deal> planner rows" (DETACH).
+ *
+ * ⚠️ CUTTING A PILL DOES NOT CUT A CAPABILITY. Both tools are unchanged and
+ * the creator can still ask for either in their own words. But DETACH now has
+ * no starter, so `unplan_planner_rows`' detach-only mode (keep the row, drop
+ * the reference) is no longer discoverable anywhere a creator looks — it is
+ * reachable only by typing. If that mode matters, it needs a home somewhere
+ * other than a starter chip. Multi-row week planning is NOT lost: the
+ * surviving ADD pill already asks for 7 rows across a week.
  *
  * ═══ WHAT MAY BE PROMISED, AND WHAT MAY NOT ════════════════════════════════
  * The agent has exactly TWO write-shaped tools, and this list is bounded by
@@ -270,27 +273,20 @@ export function buildAskActionSuggestions({
 
   const target = campaign ?? "my planner";
   const nicheClause = niche ? `${niche} ` : "";
-  const rowsOf = campaign ? `${campaign} planner rows` : "planner rows";
 
   return [
-    // ADD — the owner's worked example: quantity, campaign, niche, window.
+    // ADD — the owner's worked example: quantity, deal, niche, window. The
+    // flagship pill: it FILLS an empty planner, which is the whole job. With
+    // neither token resolved it degrades to "Add 7 videos to my planner from
+    // the top trending videos this week", which is true and reads cleanly.
     {
       kind: "do",
       text: `Add ${ACTION_ROW_COUNT} videos to ${target} from the top trending ${nicheClause}videos this week`,
     },
-    // ADD + ATTACH — the only true way to say "attach a reference".
-    {
-      kind: "do",
-      text: `Plan a week of rows from the videos going viral in ${
-        niche ?? "my niche"
-      }, each with its reference attached`,
-    },
-    // DETACH — keep the row, drop the reference.
-    {
-      kind: "do",
-      text: `Take the reference videos off my upcoming ${rowsOf}`,
-    },
-    // REMOVE — whole rows, and only the ones nothing was filmed for.
+    // REMOVE — whole rows, and only the ones nothing was filmed for. The
+    // counterpart to the add pill: one makes work, one tidies up, so the pair
+    // shows the RANGE of the write tools with only two slots. It also carries
+    // no token at all, so it can never degrade.
     {
       kind: "do",
       text: "Clear my empty planner rows that still have no videos on them",
@@ -321,11 +317,14 @@ export function relativeTime(iso: string): string {
  * sections why are they separate and look different"*, 2026-09-01). Filled
  * rectangles with coloured icon tiles above outlined pills IS two sections,
  * whatever the heading says. So there is now one shape, one border, one
- * surface, one type size and one padding across all nine.
+ * surface, one type size and one padding across every starter.
  *
- * ⚠️ THE WRITE-VERSUS-ASK DIFFERENCE STILL HAS TO BE VISIBLE. Four of these
- * put rows into, or take rows out of, the creator's planner; five only return
- * an answer. The difference moved from a whole different component to the
+ * ⚠️ THE WRITE-VERSUS-ASK DIFFERENCE STILL HAS TO BE VISIBLE, AND A CHANGE OF
+ * RATIO DOES NOT MAKE IT LESS IMPORTANT. The set was cut from nine starters to
+ * four on 2026-09-02 (owner: *"Only choose four options to keep"*) and all
+ * three signals below survived that cut untouched. Two of these put rows into,
+ * or take rows out of, the creator's planner; two only return an answer. The
+ * difference moved from a whole different component to the
  * quietest thing that still carries it, and it is NOT colour:
  *   1. A small leading `CalendarPlus` glyph, in the same muted ink as the
  *      sentence. Present on a write, absent on a question — so the signal is
@@ -378,7 +377,13 @@ export function AskStarterChip({
 }
 
 /**
- * The starter block: ONE set of nine, not two sections.
+ * The starter block: ONE set of four, not two sections.
+ *
+ * ⛳ FOUR, NOT NINE (2026-09-02, owner: *"Only choose four options to keep"*).
+ * Two writes then two questions. The `sm:grid-cols-2` grid is unchanged and
+ * needed no change: four chips fill it as a clean 2x2 with no empty cell,
+ * where nine left a ragged half-row. Below `sm` it is one column, four rows.
+ * That is the whole reason the split is 2+2 rather than 3+1 or 4+0.
  *
  * ⛳ IT LIVES IN THE EMPTY STATE, NOT ABOVE THE COMPOSER. That placement IS
  * the layout fix. The chips used to be crammed into a strip between a large

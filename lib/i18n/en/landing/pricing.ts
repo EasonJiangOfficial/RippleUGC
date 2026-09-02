@@ -47,7 +47,6 @@
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 import {
   BOOSTED_CAMPAIGN_CEILING,
-  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   INCLUDED_BOOSTED_CAMPAIGNS,
 } from "@/lib/plan/boosted-campaigns";
 import { PLAN_LIMITS } from "@/lib/plan-features";
@@ -314,9 +313,9 @@ export const landingPricing = {
   // ⬅️ RETRANSLATED 2026-08-31 to byte-match PLAN_CARD_TAGLINES.lite, which
   // stopped saying "Every feature." when the research agent became MAX-only.
   "plan.tagline.lite":
-    "Auto-posting and the full inspiration library. No credits, no boosted campaigns.",
+    "Auto-posting and the full inspiration library. No credits, no boosted UGC Deals.",
   "plan.tagline.pro":
-    "Boosted campaigns, plus the credits for hands-on posting and editing.",
+    "Boosted UGC Deals, plus the credits for hands-on posting and editing.",
   "plan.tagline.max":
     "The API-posting ceiling money can't buy on Pro: 100 a day.",
 
@@ -337,7 +336,7 @@ export const landingPricing = {
   // ⛳ TWO NUMBERS: `{boosted}` is what the price includes free, `{ceiling}`
   // is the most Pro may hold (owner, 2026-08-31: *"no for pro it's 1 boosted
   // campaign included, with a ceiling of 3"*). Every locale carries both.
-  "plan.included.pro.4": "{boosted} boosted campaign included, up to {ceiling}",
+  "plan.included.pro.4": "{boosted} boosted UGC Deal included, add up to {ceiling}",
   "plan.included.pro.5": "Google Drive batch import",
   "plan.included.pro.6": "Video inspiration scraper",
   // ⛔ NO `pro.7` either, same date, same ruling. `max.7` STAYS — MAX is the
@@ -355,7 +354,7 @@ export const landingPricing = {
   // is said in WORDS ("no cap") precisely because `Infinity` must never be
   // interpolated into copy.
   "plan.included.max.4":
-    "{boosted} boosted campaigns included, then {boostedCredits} credits each, no cap",
+    "{boosted} boosted UGC Deals included, add as many more as you want",
   "plan.included.max.5": "Google Drive batch import",
   "plan.included.max.6": "Video inspiration scraper",
   "plan.included.max.7": "AI research agent",
@@ -364,8 +363,8 @@ export const landingPricing = {
   "plan.included.max.8":
     "Four times the planner runway: 120 open slots per UGC Deal, not 30",
 
-  "plan.notIncludedLite.0": "Boosted campaigns (warmed up & posted for you)",
-  "plan.notIncludedLite.1": "Credits for editing & premium posting",
+  "plan.notIncludedLite.0": "Video editing (auto-editing and editor requests)",
+  "plan.notIncludedLite.1": "Boosted UGC Deals (warmed up and posted for you)",
 
   "plan.railsSummary":
     "Automatic posting is free on every plan, and it needs an account that is already warmed up, because it does not warm one up for you. The Ripple team warms your accounts up on real phones and posts for you. Credits are only for hands-on posting and for editing.",
@@ -417,7 +416,6 @@ const PLAN_INCLUDED_VARS: Record<SoldTier, Vars> = {
     // RAW, because MAX's inclusion is a plain 3 since 2026-08-31. Its CEILING
     // is the unbounded one and no card interpolates that.
     boosted: INCLUDED_BOOSTED_CAMPAIGNS.MAX,
-    boostedCredits: BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   },
 };
 
